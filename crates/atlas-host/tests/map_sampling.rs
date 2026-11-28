@@ -303,6 +303,7 @@ fn capture_layout_depends_on_footprint_not_map_profile() {
             let scope = Scope {
                 world: atlas_map::Id::from_name("world"),
                 area: atlas_map::Id::from_name("area"),
+                lineage: None,
                 area_name: "Map".into(),
                 space: atlas_map::Id::from_name("space"),
                 world_geography: profile == Profile::World,

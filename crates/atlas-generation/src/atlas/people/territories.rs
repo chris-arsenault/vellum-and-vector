@@ -12,7 +12,6 @@ use crate::{
         poi::map_records::{self, Record},
     },
     human::identity,
-    identity::area_record_id,
     storage::Band,
 };
 use serde_json::json;
@@ -71,7 +70,7 @@ fn territory(
     if let Some(seat) = &seat {
         attributes.insert(
             "seat".into(),
-            area_record_id(state.scope.world, false, state.scope.area, seat).into(),
+            state.scope.lineage().record(false, seat).into(),
         );
     }
     let mut feature = map_records::generated(
@@ -168,7 +167,7 @@ fn districts(state: &mut State, realm: &Tradition, leads: &[i32]) -> io::Result<
         let mut attributes = serde_json::Map::new();
         attributes.insert(
             "seat".into(),
-            area_record_id(state.scope.world, false, state.scope.area, &town.id).into(),
+            state.scope.lineage().record(false, &town.id).into(),
         );
         let mut feature = map_records::generated(
             state,

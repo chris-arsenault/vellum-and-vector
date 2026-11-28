@@ -136,12 +136,9 @@ pub fn observe(
             continue;
         }
         observed.push(Observation {
-            id: crate::identity::area_record_id(
-                state.world_id(),
-                false,
-                state.area_id(),
-                &format!("wild-survey:{path}:{}", feature.id),
-            ),
+            id: state
+                .lineage()
+                .record(false, &format!("wild-survey:{path}:{}", feature.id)),
             name: feature.name,
             geometry,
         });

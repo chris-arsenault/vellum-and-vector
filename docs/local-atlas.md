@@ -334,18 +334,19 @@ Experiments keep all outputs under
 `.artifacts/local-atlas/experiments/`.
 
 For example, compare household placement on a captured City. Trade binds the City census
-guidance for the placement pass. A City map settles in several turns a round: a round's
-first turn keeps the round's name (`round-1/human.land.gather`), and later turns add
-theirs (`round-1/turn-2/human.land.gather`).
+guidance for the placement pass. A Region map names a round's steps by the round
+(`round-1/human.land.gather`). A City map settles in several turns a round and names each
+turn's steps by the round and the turn (`round-1/turn-1/human.land.gather`,
+`round-1/turn-2/human.land.gather`).
 
 ```json
 {
   "name": "City household catchments",
   "source": { "kind": "captured", "map": "Nishi-resident-capture" },
   "only": [
-    { "process": "human.land.trade", "invocation": "round-1/human.land.trade" },
-    { "process": "human.land.feed", "invocation": "round-1/human.land.feed" },
-    { "process": "human.land.gather", "invocation": "round-1/human.land.gather" }
+    { "process": "human.land.trade", "invocation": "round-1/turn-1/human.land.trade" },
+    { "process": "human.land.feed", "invocation": "round-1/turn-1/human.land.feed" },
+    { "process": "human.land.gather", "invocation": "round-1/turn-1/human.land.gather" }
   ],
   "observe": {
     "channel": "Population",
@@ -354,7 +355,10 @@ theirs (`round-1/turn-2/human.land.gather`).
   },
   "search": {
     "kind": "sweep",
-    "target": { "process": "human.land.gather", "invocation": "round-1/human.land.gather" },
+    "target": {
+      "process": "human.land.gather",
+      "invocation": "round-1/turn-1/human.land.gather"
+    },
     "parameter": "catchmentSpans",
     "values": [1, 2, 4]
   }

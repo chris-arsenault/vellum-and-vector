@@ -122,7 +122,7 @@ impl State {
             None
         };
         RegionalPublisher {
-            world: self.scope.world,
+            lineage: self.scope.lineage(),
             area: self.scope.area,
             space: Some(self.scope.space),
             chart: Chart {

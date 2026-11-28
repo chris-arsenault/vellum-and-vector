@@ -63,6 +63,10 @@ pub struct Field {
 #[derive(Serialize, Deserialize)]
 pub struct Geography {
     pub id: Id,
+    /// The world's lineage: its seed's. A world made before lineages were kept has none
+    /// and names its records under the identity it is stored by.
+    #[serde(default)]
+    pub lineage: Option<Id>,
     pub version: u64,
     pub reference: Reference,
     pub areas: BTreeMap<Id, MappedArea>,
@@ -83,6 +87,21 @@ pub struct Prepared {
     pub contracted: BTreeSet<Id>,
 }
 impl Geography {
+    /// The namespaces `area`'s generation names its records in: the world's lineage, and
+    /// the area's own, which a refined map keeps from its capture and the world's own map
+    /// takes from the world's. An area that kept none is named by its stored identity.
+    pub fn lineage(&self, area: &Area) -> atlas_generation::identity::Lineage {
+        use atlas_generation::identity::Lineage;
+        let kept = match &area.map {
+            Some(map) => map.lineage,
+            None if area.parent_id.is_none() => self.lineage.map(Lineage::root),
+            None => None,
+        };
+        Lineage {
+            world: self.lineage.unwrap_or(self.id),
+            area: kept.unwrap_or(area.id),
+        }
+    }
     pub fn has_generated_geography(&self) -> bool {
         self.generations.iter().any(|run| {
             run.area_id
@@ -150,6 +169,7 @@ impl Geography {
         let scope = Scope {
             world: self.id,
             area: area.id,
+            lineage: Some(self.lineage(area)),
             area_name: area.name.clone(),
             space,
             world_geography: area.profile == Profile::World,

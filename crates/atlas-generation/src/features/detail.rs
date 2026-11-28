@@ -4,7 +4,8 @@ use atlas_map::Id;
 use std::io;
 
 pub struct Scope<'a> {
-    pub world: Id,
+    /// The namespaces the map names its own representation of an inherited record in.
+    pub lineage: crate::identity::Lineage,
     pub owns_map_geography: bool,
     pub is_descendant: &'a dyn Fn(Id, Id) -> bool,
 }
@@ -64,7 +65,7 @@ pub fn put_generated_detail(
         return Ok(true);
     }
     // The record's representation in this area.
-    let id = Id::v5(previous.id, &feature.area_id.to_bytes());
+    let id = Id::v5(previous.id, &scope.lineage.area.to_bytes());
     previous.detail.insert(
         feature.area_id,
         Representation {

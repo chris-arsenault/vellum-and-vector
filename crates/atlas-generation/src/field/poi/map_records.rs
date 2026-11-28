@@ -7,7 +7,6 @@ use crate::{
         records::{Attributes, Relation},
         Feature, State as FeatureState,
     },
-    identity::area_record_id,
     rock::ground::GroundField,
     scale::{LengthUnit, MapScale},
 };
@@ -19,7 +18,11 @@ pub trait MapState: State {
     fn geometry_precision(&self) -> f64;
     fn chart(&self) -> Chart<'_>;
     fn footprint(&self) -> &Geometry;
-    fn world_id(&self) -> atlas_map::Id;
+    /// The namespaces the map's records are named in.
+    fn lineage(&self) -> crate::identity::Lineage;
+    /// What a space is called where a name is hashed.
+    fn space_name(&self, space: Option<atlas_map::Id>) -> atlas_map::Id;
+    /// The stored map that holds a record. It never names one.
     fn area_id(&self) -> atlas_map::Id;
     fn area_name(&self) -> &str;
     fn generation_domain(&self, layer: &str) -> Option<String>;
@@ -52,7 +55,7 @@ pub fn generated(state: &impl MapState, record: Record<'_>) -> io::Result<Featur
             .geometry(&record.geometry, state.spatial())
             .map_err(io::Error::other)?
     };
-    let id = area_record_id(state.world_id(), false, state.area_id(), record.key);
+    let id = state.lineage().record(false, record.key);
     let named = state.geographic_name(record.key, record.kind, &geometry, &record.attributes)?;
     let previous = state.retained_feature_name(id);
     let name = previous

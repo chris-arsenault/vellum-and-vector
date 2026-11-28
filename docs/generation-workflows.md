@@ -497,8 +497,13 @@ to the implementation choices described here.
 
 Configured process sequences operate on a shared working map. Each step checks that a
 selected step earlier wrote what it needs, applies its changes and validates what it
-wrote. Generation is deterministic within a run of one version of the code, and output
-may change whenever the generator does.
+wrote. Generation is deterministic for one version of the code. Every draw is hashed
+from the world's seed and from names, and every name generation gives is hashed in the
+map's lineage: a world's lineage is its seed's, and a refined map's is its parent's
+lineage and what was selected on it. The same world, and the same selection refined from
+the same parent, therefore come out the same each time they are generated. The identity
+a map is stored under is made at random; it says which stored map holds a record and
+names nothing. Output may change whenever the generator does.
 
 This structure governs initial world generation. Independent regional maps build the
 same physical field on their own lattice and run the regional schedule described

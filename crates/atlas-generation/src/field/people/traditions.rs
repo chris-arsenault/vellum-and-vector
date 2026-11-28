@@ -101,6 +101,7 @@ pub struct Traditions {
     pub known: Vec<Tradition>,
 }
 pub struct Context {
+    /// The world's lineage: the namespace a tradition's entity is named in.
     pub world: atlas_map::Id,
     // hpc-exempt: named world entities indexed by stable identity.
     pub entities: BTreeMap<atlas_map::Id, Entity>,

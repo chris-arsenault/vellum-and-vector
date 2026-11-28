@@ -107,7 +107,7 @@ pub(crate) fn register(registry: &mut Registry) -> io::Result<()> {
                 state.town.fields = land::establish(
                     bounds,
                     &traces,
-                    &state.scope.area.to_string(),
+                    &state.scope.lineage().area.to_string(),
                     |p| site::shares(state.field(), p),
                     state.spatial.as_ref(),
                     state.town.scale(),

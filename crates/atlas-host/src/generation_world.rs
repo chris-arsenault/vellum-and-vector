@@ -54,8 +54,11 @@ impl CreateWorld {
         let layers = layers::builtin();
         let mut settings = self.settings.map_or_else(defaults::settings, Ok)?;
         settings.normalize()?;
+        // The world's records are named from its seed, never from the identity it is
+        // stored under: the same seed makes the same world again.
+        let lineage = atlas_generation::identity::Lineage::of_world(self.seed).world;
         let world = json!({
-            "id":self.id, "name":name, "seed":self.seed, "version":1, "owner":"creator",
+            "id":self.id, "lineage":lineage, "name":name, "seed":self.seed, "version":1, "owner":"creator",
             "reference":{"id":reference, "domain":footprint, "topology":"planar", "boundaryMode":boundary,
                 "units":"metre", "axes":"east,north,up", "verticalDatum":"Sea level", "precision":0.000001, "version":1},
             "areas":{root.to_string():{"id":root, "name":name, "parentId":null, "profile":"world", "footprint":footprint,

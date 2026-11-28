@@ -220,7 +220,7 @@ fn way(
         );
     }
     RegionalPublisher {
-        world: state.world_id(),
+        lineage: state.lineage(),
         area: state.area_id(),
         space,
         chart: state.chart(),
@@ -306,7 +306,7 @@ impl Writer<'_> {
         }
         features.put(drawn.feature.clone())?;
         let regional = RegionalPublisher {
-            world: publisher.world,
+            lineage: publisher.lineage,
             area: publisher.area,
             space: publisher.space,
             chart: crate::features::chart::Chart {
@@ -331,9 +331,10 @@ pub fn publish(
     progress: impl FnMut(f64, &str),
 ) -> io::Result<()> {
     let publisher = generated::Publisher {
-        world: state.world_id(),
+        lineage: state.lineage(),
         area: state.area_id(),
         space: options.space,
+        space_name: state.space_name(options.space),
         owns_map_geography: options.owns_map_geography,
         chart: state.chart(),
         precision: state.geometry_precision(),

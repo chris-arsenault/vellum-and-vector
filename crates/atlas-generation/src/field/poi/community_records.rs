@@ -16,7 +16,6 @@ use crate::{
         places::{Place as KnownPlace, Places},
         traditions::Traditions,
     },
-    identity::area_record_id,
 };
 use atlas_map::Geometry;
 use std::{cell::Ref, io, rc::Rc};
@@ -37,7 +36,7 @@ pub fn developed(state: &impl CommunityState) -> bool {
     !state.regional() || state.regional_round() > 0
 }
 pub fn local_id(state: &impl MapState, key: &str) -> atlas_map::Id {
-    area_record_id(state.world_id(), state.regional(), state.area_id(), key)
+    state.lineage().record(state.regional(), key)
 }
 pub fn local_record(state: &impl MapState, record: Record<'_>) -> io::Result<Feature> {
     if !state.regional() {
@@ -54,7 +53,7 @@ pub fn local_record(state: &impl MapState, record: Record<'_>) -> io::Result<Fea
         )?
     };
     RegionalPublisher {
-        world: state.world_id(),
+        lineage: state.lineage(),
         area: state.area_id(),
         space: None,
         chart: state.chart(),

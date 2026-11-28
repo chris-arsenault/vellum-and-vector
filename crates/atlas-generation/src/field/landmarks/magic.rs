@@ -58,7 +58,9 @@ pub struct System {
 }
 #[derive(Clone)]
 pub struct Scene {
+    /// The world's lineage: the namespace a landmark's source is named in.
     pub world: atlas_map::Id,
+    /// The stored map and space that hold the sources. They never name one.
     pub area: atlas_map::Id,
     pub space: atlas_map::Id,
     pub systems: Vec<System>,

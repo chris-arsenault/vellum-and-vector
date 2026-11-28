@@ -245,6 +245,10 @@ mod tests {
         let region = Region {
             world: atlas_map::Id::from_name("world"),
             area: atlas_map::Id::from_name("child"),
+            lineage: atlas_generation::identity::Lineage {
+                world: atlas_map::Id::from_name("world"),
+                area: atlas_map::Id::from_name("child"),
+            },
             parent: atlas_map::Id::from_name("parent"),
             operation: atlas_map::Id::from_name("capture"),
             footprint: rectangle(Bounds(0.0, 0.0, 100.0, 100.0)),

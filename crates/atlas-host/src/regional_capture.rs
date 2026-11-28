@@ -107,8 +107,13 @@ pub struct Selection<'a> {
     pub city: Option<CityChoice>,
 }
 pub struct Region<'a> {
+    /// The stored world and map: they hold the captured records and name the child's
+    /// numerical resources, which no two stored maps may share.
     world: Id,
     area: Id,
+    /// The namespaces the child's records are named in: told by the parent's lineage and
+    /// the selection, so the same selection captures the same names again.
+    lineage: atlas_generation::identity::Lineage,
     parent: Id,
     operation: Id,
     footprint: Geometry,
@@ -123,11 +128,16 @@ impl Region<'_> {
     }
     /// A record the capture makes from a text key, such as a network node at a point.
     fn keyed(&self, kind: &str, key: &[u8]) -> Id {
-        let mut name = self.area.to_bytes().to_vec();
-        name.extend_from_slice(kind.as_bytes());
-        name.push(0);
-        name.extend_from_slice(key);
-        Id::v5(self.world, &name)
+        self.lineage.captured(kind, key)
+    }
+    /// A numerical resource the capture makes for the stored child: its key is the stored
+    /// map's own, so two maps of one selection never share a resource.
+    fn resource(&self, kind: &str, key: &[u8]) -> Id {
+        atlas_generation::identity::Lineage {
+            world: self.world,
+            area: self.area,
+        }
+        .captured(kind, key)
     }
     fn clip(&self, geometry: &Geometry) -> io::Result<Option<Geometry>> {
         self.spatial
@@ -158,10 +168,17 @@ impl Selection<'_> {
         let geography: Geography = serde_json::from_value(document.world.clone())?;
         let parent = self.parent.reference.map_id;
         let footprint::Footprint { outline, extent } = self.footprint(&document, spatial)?;
+        let lineage = geography
+            .areas
+            .get(&parent)
+            .map(|parent| geography.lineage(&parent.area))
+            .ok_or_else(|| io::Error::other("The parent map is not in its world document"))?
+            .refined(&self.selected()?);
         // Records and fields are captured across the context band the child generates over.
         let region = Region {
             world: geography.id,
             area: self.id,
+            lineage,
             parent,
             operation: self.operation,
             footprint: extent,
@@ -210,7 +227,7 @@ impl Selection<'_> {
             area[key] = Value::Null;
         }
         // owner-direction(2026-10-29): later parent changes leave children's captured inputs unchanged.
-        area["map"] = json!({"sourceAreaId":parent,"sourceRevision":geography.version,
+        area["map"] = json!({"sourceAreaId":parent,"sourceRevision":geography.version,"lineage":lineage.area,
             "sourceMap":self.parent.reference,"refinementLevel":self.refinement_level(&outline, spatial)?,"extent":region.footprint});
         if let Some(real) = &self.real_scale {
             area["map"]["realScale"] = serde_json::to_value(real)?;
@@ -254,6 +271,21 @@ impl Selection<'_> {
             result.document.world[key] = json!({});
         }
         Ok(result)
+    }
+    /// What tells this selection from any other made on its parent: the settlement a city
+    /// map is opened at, or the selected geometry and, for a real-scale map, its kind and
+    /// hexes. The child's name, the detail it is laid at and its settings do not: the same
+    /// selection is the same map, and draws the same.
+    fn selected(&self) -> io::Result<Vec<u8>> {
+        if let Some(city) = self.city {
+            let mut key = b"city".to_vec();
+            key.extend_from_slice(&city.settlement.to_bytes());
+            return Ok(key);
+        }
+        let real = self
+            .real_scale
+            .map(|real| (real.kind, real.hex_size, real.hexes_across));
+        serde_json::to_vec(&(&self.selection.geometry, real)).map_err(io::Error::other)
     }
     fn validate(&self, source: &Document) -> io::Result<()> {
         if self.selection.parent != self.parent.reference

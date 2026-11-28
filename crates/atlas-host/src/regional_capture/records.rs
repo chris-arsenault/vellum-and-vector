@@ -262,14 +262,33 @@ mod tests {
         }))
         .unwrap()
     }
+    /// Whether a captured record is named in the selection's lineage and not in the
+    /// stored map: the same selection then names it alike on every map it is captured
+    /// to, and the stored map only holds it.
+    fn named_in_the_lineage(region: &Region<'_>, captured: Id, source: Id) -> bool {
+        let named = |lineage: atlas_generation::identity::Lineage| {
+            lineage.captured("feature", &source.to_bytes())
+        };
+        let stored = atlas_generation::identity::Lineage {
+            world: region.world,
+            area: region.area,
+        };
+        captured == named(region.lineage) && captured != named(stored)
+    }
     /// Features are clipped to the child, a placed magic source stays with the world
     /// document, and network reaches that meet share their node.
     #[test]
     fn parent_features_are_clipped_rebound_and_networked_once() {
         let spatial = NativeGeos::new(1e-6).unwrap();
+        // The child is stored as one map and named in another lineage: its records take
+        // the lineage's names and the stored map holds them.
         let region = Region {
             world: Id::from_name("world"),
             area: Id::from_name("child"),
+            lineage: atlas_generation::identity::Lineage {
+                world: Id::from_name("world of the seed"),
+                area: Id::from_name("this selection"),
+            },
             parent: Id::from_name("parent"),
             operation: Id::from_name("capture"),
             footprint: rectangle(Bounds(0.0, 0.0, 100.0, 100.0)),
@@ -330,6 +349,11 @@ mod tests {
         assert_retained_quarter(&output.features[3], district_id, &district_shape);
         let east = &output.features[1];
         assert_eq!(east.id, ids[&Id::from_name("east")]);
+        assert!(named_in_the_lineage(
+            &region,
+            east.id,
+            Id::from_name("east")
+        ));
         assert_eq!(east.place_id, Some(Id::from_name("east")));
         assert!(!east.protected && east.area_id == region.area);
         let Geometry::LineString { coordinates } = &east.geometry else {

@@ -19,7 +19,7 @@ use std::io;
 fn extent<'a>(scope: &'a Scope, input: &Inputs) -> generation::Scope<'a> {
     generation::Scope {
         identity: Identity {
-            world: scope.world,
+            lineage: scope.lineage(),
             area: scope.area,
             space: scope.space,
         },

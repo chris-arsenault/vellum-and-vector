@@ -89,8 +89,11 @@ impl poi::map_records::MapState for State {
     fn footprint(&self) -> &Geometry {
         &self.scope.footprint
     }
-    fn world_id(&self) -> atlas_map::Id {
-        self.scope.world
+    fn lineage(&self) -> crate::identity::Lineage {
+        self.scope.lineage()
+    }
+    fn space_name(&self, space: Option<atlas_map::Id>) -> atlas_map::Id {
+        self.scope.space_name(space)
     }
     fn area_id(&self) -> atlas_map::Id {
         self.scope.area

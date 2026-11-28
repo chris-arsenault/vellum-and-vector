@@ -85,12 +85,7 @@ pub fn roster(
     } else {
         short(counts.magic, magic)
     };
-    let ordinals = roster::free_ordinals(
-        scope.identity.world,
-        scope.identity.area,
-        landmarks,
-        landscape + magic,
-    );
+    let ordinals = roster::free_ordinals(scope.identity.lineage, landmarks, landscape + magic);
     let mut entries = roster::roster(seed, &ordinals[..landscape], scope.epochs, &LANDSCAPE_MIX);
     entries.extend(roster::roster(
         seed ^ 0x5a5a,

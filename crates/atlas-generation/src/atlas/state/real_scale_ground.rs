@@ -52,7 +52,7 @@ impl State {
     ) -> io::Result<Feature> {
         attributes.insert("nameStatus".into(), "label".into());
         RegionalPublisher {
-            world: self.scope.world,
+            lineage: self.scope.lineage(),
             area: self.scope.area,
             space: Some(self.scope.space),
             chart: Chart {
@@ -287,9 +287,11 @@ impl State {
                 });
             }
         }
-        // Each map scatters from its own identity, so a map keeps its trees when published again.
+        // Each map scatters from its own lineage, so the same map keeps its trees whenever
+        // it is generated or published again.
         let seed = self
             .scope
+            .lineage()
             .area
             .to_bytes()
             .into_iter()

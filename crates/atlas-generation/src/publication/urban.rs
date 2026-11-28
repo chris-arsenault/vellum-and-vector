@@ -3,7 +3,6 @@ use crate::{
     atlas::dispatch::{Input, Publication},
     execution::ExecutionResult,
     features::{Feature, State as FeatureState},
-    identity::area_record_id,
 };
 use std::io;
 pub(crate) fn publish(output: Publication<'_>, _: &Input) -> ExecutionResult<()> {
@@ -44,12 +43,10 @@ pub(crate) fn publish(output: Publication<'_>, _: &Input) -> ExecutionResult<()>
                 return Err(io::Error::other(format!("Unknown urban geography {other}")).into())
             }
         };
-        let id = area_record_id(
-            output.scope.world,
-            false,
-            output.scope.area,
-            &format!("urban-{}-{i}", e.kind),
-        );
+        let id = output
+            .scope
+            .lineage()
+            .record(false, &format!("urban-{}-{i}", e.kind));
         if output
             .features
             .get(id)?

@@ -22,6 +22,10 @@ pub struct Frame {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MapOwnership {
+    /// The map's own lineage, told by its parent's lineage and what was selected on it.
+    /// A map captured before lineages were kept has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lineage: Option<Id>,
     pub refinement_level: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub extent: Option<Geometry>,

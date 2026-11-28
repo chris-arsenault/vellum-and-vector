@@ -32,7 +32,10 @@ A City map settles in turns inside each round of land development. In a turn the
 households settle on what the city's steps last left; then the district programs, land
 claims, walls and works, principal roads and built ground answer where the households now
 stand. A round holds several turns, so the city's people and its fabric meet more often
-than its land is developed, and each turn stands for an equal part of the round's years.
+than its land is developed. A turn follows the methodology of every repeated interaction:
+the same steps run again on what the last turn left, and what cannot be done twice, the
+siting of the city's major works, is done once in the map's first turn. No step shares a
+round's amounts among its turns; what another turn adds is tuned in the processes.
 Household placement reads the previous turn's road access alongside food, work and
 city template guidance. Each captured census describes a population spread across a
 catchment. Neighbouring catchments overlap on reachable ground, where roads, workplaces
@@ -113,14 +116,12 @@ as a realm's seat, a contest for it and its civic order weigh how readily it def
 itself, and a draw for the era scales that weight into how threatened the era left it. The
 work the season gives is its means by how keenly that threat and the worth of the edge
 move it: an earlier era gives from its share of today's standing stock, and the present
-era's builders set out in a year dealt by chance. By the end of any turn the town will
-have given its walls what its supporters could do in the years since, or its standing
-stock if that is less, by how keenly it is moved; a turn gives what that comes to less
-what is already spent, and work a turn leaves unspent waits for the next. Told so, the
-years give the same work however many turns tell them. Keenness is read again each turn:
-a town gives more as its stock grows or it is moved more keenly, and one that builds up
-against its own line finds the rest worth less and may leave the wall unfinished. An era
-that passes quietly lays a stump or nothing.
+era's builders set out in a turn dealt by chance. In that turn and each one after, the
+town gives again: the share its keenness comes to of what it can still give, which is the
+standing stock it has not yet spent or what its supporters can do in the turn's years. A
+wall is so built up turn after turn, each turn reading the town as it has become: its
+stock, its people, and the worth of the line as building presses on it. An era that
+passes quietly lays a stump or nothing.
 
 Builders work one after another while the season has work to give. A builder takes the
 wall up where its line was left loose, in this turn or an earlier one, and carries it on
@@ -144,9 +145,8 @@ pulls down what it laid since it went wrong.
 Wall falls in patches that shift from era to era: a little everywhere, more where built
 ground presses on it and its stone is taken, more where the quarter about it lies in ruin.
 An era's wear follows each earlier era's building. As the present era passes, turn by
-turn, the walls of earlier eras lose what the era's patches cover by then, so an era told
-in many turns takes what it would take told in one. The present era keeps up the wall it
-is building.
+turn, the walls of earlier eras lose what the era's patches have come to cover. The
+present era keeps up the wall it is building.
 
 A wall shelters the ground it makes someone coming from outside the city go a long way
 round to reach, or keeps them from altogether: all the ground inside a closed circuit,

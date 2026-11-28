@@ -187,20 +187,20 @@ fn water_round(
     Ok(())
 }
 
-/// What a round's settlement turn is called among the recipe's occurrences. A round's
-/// first turn keeps the round's own name, so a map of one turn a round names its steps
-/// as it always has.
-fn turn_occurrence(round: usize, turn: usize) -> String {
-    if turn == 1 {
-        format!("round-{round}")
-    } else {
+/// What a settlement turn is called among the recipe's occurrences. A Region round
+/// settles once, under the round's name; every turn of a City round is named alike.
+fn turn_occurrence(city: bool, round: usize, turn: usize) -> String {
+    if city {
         format!("round-{round}/turn-{turn}")
+    } else {
+        format!("round-{round}")
     }
 }
 
 /// The settlement of one round, on the land the round has just developed. A City map
-/// settles in turns: in each the people settle on what the city's steps last left, and
-/// the city's claims, walls, roads and built ground answer where the people now stand.
+/// settles in turns, and a turn is the same steps run again on what the last turn left:
+/// the people settle, and the city's claims, walls, roads and built ground answer where
+/// the people now stand. What cannot be done twice is done once, in the map's first turn.
 fn develop_settlement(
     city: bool,
     society: bool,
@@ -209,13 +209,14 @@ fn develop_settlement(
     body: &mut Sequence,
     round: usize,
 ) -> io::Result<()> {
-    let occurrence = turn_occurrence(round, 1);
+    let occurrence = format!("round-{round}");
     body.push(invocation(
         "refinement.place-effects",
         &occurrence,
         Values::from_iter([("people".into(), society.into())]),
     ));
     // owner-direction(2026-11-28): city development repeats as turns inside each City refinement round; two turns per round is a starting value to judge by its results
+    // owner-direction(2026-11-28): extra turns follow the same methodology as all other interactions, where mostly the same processes are run and feed forward and back, with a one-time initialization for processes that cannot repeat; nothing is custom for turns
     let turns = if city { CITY_TURNS } else { 1 };
     for turn in 1..=turns {
         settle(city, society, &group, body, [round, turn])?;
@@ -229,6 +230,7 @@ fn develop_settlement(
 }
 
 /// One settlement turn of a round: the people's steps, then on a City map the city's.
+/// The map's first turn also sites the city's major works, which are sited once.
 fn settle(
     city: bool,
     society: bool,
@@ -236,7 +238,7 @@ fn settle(
     body: &mut Sequence,
     [round, turn]: [usize; 2],
 ) -> io::Result<()> {
-    let occurrence = turn_occurrence(round, turn);
+    let occurrence = turn_occurrence(city, round, turn);
     if city {
         body.push(invocation(
             "refinement.turn",
@@ -248,6 +250,13 @@ fn settle(
         settle_people(body, &occurrence);
     }
     if city {
+        if city_turn(round, turn) == 1 {
+            body.push(invocation(
+                "refinement.city-works",
+                &occurrence,
+                Values::new(),
+            ));
+        }
         settle_city(group, body, &occurrence)?;
     }
     Ok(())
@@ -266,17 +275,12 @@ fn settle_people(body: &mut Sequence, occurrence: &str) {
     }
 }
 
-/// The city's part of a settlement turn.
+/// The city's part of a settlement turn: the same steps in every turn.
 fn settle_city(
     group: &impl Fn(&'static str, &str, f64) -> io::Result<Sequence>,
     body: &mut Sequence,
     occurrence: &str,
 ) -> io::Result<()> {
-    body.push(invocation(
-        "refinement.city-works",
-        occurrence,
-        Values::new(),
-    ));
     // owner-direction(2026-11-24): district programs shape City geography before permanent district boundaries are drawn
     for slot in [
         "city.programs",
@@ -396,7 +400,7 @@ mod tests {
         let mut last = 0;
         for round in 1..=DEVELOPMENT_EXPOSURE.len() {
             for turn in 1..=CITY_TURNS {
-                let name = turn_occurrence(round, turn);
+                let name = turn_occurrence(true, round, turn);
                 let opens = at(format!("{name}/refinement.turn"));
                 let gathers = at(format!("{name}/human.land.gather"));
                 let walls = at(format!(
@@ -423,6 +427,37 @@ mod tests {
     }
 
     #[test]
+    fn every_city_turn_runs_the_same_steps_after_one_initialization() {
+        // In: the recipe of a City map.
+        // Out: every turn of every round runs the same steps in the same order. The one
+        // exception is what cannot be done twice: the city's major works are sited once,
+        // in the map's first turn. A turn is not a special kind of step.
+        let steps = steps(true);
+        let turn = |round: usize, turn: usize| -> Vec<String> {
+            let name = format!("{}/", turn_occurrence(true, round, turn));
+            steps
+                .iter()
+                .filter_map(|(step, _)| step.strip_prefix(&name))
+                .filter(|step| *step != "refinement.city-works")
+                .map(str::to_owned)
+                .collect()
+        };
+        let first = turn(1, 1);
+        assert!(first.len() > 10, "{first:?}");
+        for round in 1..=DEVELOPMENT_EXPOSURE.len() {
+            for at in 1..=CITY_TURNS {
+                assert_eq!(turn(round, at), first, "round {round}, turn {at}");
+            }
+        }
+        let sited: Vec<_> = steps
+            .iter()
+            .filter(|(step, _)| step.ends_with("/refinement.city-works"))
+            .collect();
+        assert_eq!(sited.len(), 1);
+        assert!(sited[0].0.starts_with(&turn_occurrence(true, 1, 1)));
+    }
+
+    #[test]
     fn a_region_round_settles_once_under_its_own_name() {
         // In: the recipe of a Region map with settlement on.
         // Out: no turns: the people gather once a round, under the round's name.
@@ -444,10 +479,15 @@ mod tests {
         let at = |id: &str| ids.iter().position(|i| i == id).unwrap();
         for round in 1..=DEVELOPMENT_EXPOSURE.len() {
             for turn in 1..=CITY_TURNS {
-                let r = turn_occurrence(round, turn);
+                let r = turn_occurrence(true, round, turn);
                 let growth = at(&format!("{r}/human.land.gather"));
-                let works = at(&format!("{r}/refinement.city-works"));
-                assert!(growth < works);
+                // The city's works are sited once, after the first turn's people settle.
+                let works = if city_turn(round, turn) == 1 {
+                    at(&format!("{r}/refinement.city-works"))
+                } else {
+                    growth
+                };
+                assert!(growth <= works);
                 let order = [
                     "city.programs/town.districts",
                     "city.claims/town.land-competition",
@@ -468,7 +508,7 @@ mod tests {
         let order = [
             format!(
                 "{}/built.layout/city.landscape/town.construction",
-                turn_occurrence(DEVELOPMENT_EXPOSURE.len(), CITY_TURNS)
+                turn_occurrence(true, DEVELOPMENT_EXPOSURE.len(), CITY_TURNS)
             ),
             "final/built.layout/city.partition/town.districts".into(),
             "final/built.layout/city.publish/town.urban-geography".into(),

@@ -70,18 +70,13 @@ impl Plain {
     }
     /// Reads the city as the wall step sees it in `round`.
     fn read<T>(&self, round: usize, read: impl FnOnce(&City) -> T) -> T {
-        self.read_told(&ROUNDS, round, read)
-    }
-    /// Reads the city as the wall step sees it in `round`, when its rounds stand for
-    /// the years in `told`.
-    fn read_told<T>(&self, told: &[f64], round: usize, read: impl FnOnce(&City) -> T) -> T {
         read(&City {
             mesh: &self.mesh,
             fields: &self.fields,
             capital: &self.capital,
             firm: &self.firm,
             round,
-            rounds: told,
+            rounds: &ROUNDS,
         })
     }
     /// The walls the city has after all its rounds.
@@ -92,12 +87,6 @@ impl Plain {
     pub(super) fn walls_after(&self, sponsors: &Sponsors, rounds: usize) -> Vec<Wall> {
         (1..=rounds).fold(Vec::new(), |walls, round| {
             self.read(round, |city| raise(city, sponsors, walls).unwrap())
-        })
-    }
-    /// The walls the city has when its years are told in rounds of `told` years each.
-    pub(super) fn walls_told(&self, sponsors: &Sponsors, told: &[f64]) -> Vec<Wall> {
-        (1..=told.len()).fold(Vec::new(), |walls, round| {
-            self.read_told(told, round, |city| raise(city, sponsors, walls).unwrap())
         })
     }
     /// The cells standing wall lies on.
@@ -731,49 +720,10 @@ fn a_gravely_threatened_town_lays_more_wall_than_one_barely_troubled() {
 }
 
 #[test]
-fn the_same_years_give_the_same_wall_however_many_rounds_tell_them() {
-    // In: one town whose work falls short of its circuit, with chance stilled, its
-    // era's years told in the three rounds of land development and in twice as many
-    // of half the length. Then a town of three eras under six rolls, told both ways.
-    // Out: the same length of new wall either way, a section or two aside, and of the
-    // older walls exactly the same sections left standing. A map that settles in more
-    // turns gives its walls more meetings with the town, not more work or more wear.
-    // This town's stock is what limits it and its ground does not change; the wall
-    // rule's own check covers a town its years limit and one that sets out late.
-    let whole = crate::field::refinement::people::DEVELOPMENT_EXPOSURE;
-    let halves: Vec<f64> = whole.iter().flat_map(|years| [years / 2.; 2]).collect();
-    let plain = Plain::city(60_000., 600.);
-    let mut short = town(&ONE_ERA, 0.02, 1);
-    short.wildness = 0.;
-    let [once, twice] = [&whole[..], &halves[..]].map(|told| laid(&plain.walls_told(&short, told)));
-    assert!(
-        once > 1_000. && (once - twice).abs() < 0.05 * once,
-        "{once} m told once, {twice} m told twice"
-    );
-    for roll in 1..=6 {
-        let sponsors = town(&THREE_ERAS, 1.5, roll);
-        let older = |told: &[f64]| -> Vec<Vec<bool>> {
-            plain
-                .walls_told(&sponsors, told)
-                .iter()
-                .filter(|wall| wall.inherited())
-                .map(|wall| {
-                    wall.sections
-                        .iter()
-                        .map(|section| section.stands())
-                        .collect()
-                })
-                .collect()
-        };
-        let (once, twice) = (older(&whole), older(&halves));
-        assert!(!once.is_empty() && once == twice, "roll {roll}");
-    }
-}
-
-#[test]
 fn a_closed_circuit_shelters_the_ground_inside_it_and_an_arc_little() {
     // In: a town with the work for its whole edge and chance stilled, so its builders
-    // close the circuit; then the same town with a fifth of the causes.
+    // close the circuit; then the same town barely moved, which gives a little each
+    // round and never enough for more than an arc.
     // Out: the closed circuit shelters square kilometres holding most of the town; the
     // lesser work shelters far less.
     let plain = Plain::city(60_000., 600.);
@@ -794,7 +744,8 @@ fn a_closed_circuit_shelters_the_ground_inside_it_and_an_arc_little() {
     let everyone: f64 = plain.fields.claims.iter().map(|x| x.people).sum();
     assert!(people(&whole[0].inside) > 0.5 * everyone);
     assert_eq!(whole[0].condition(), "maintained");
-    let part = raise(0.02);
+    let part = raise(0.005);
+    assert!(laid(&part) > 500., "{:?}", told(&part));
     let sheltered: f64 = part.iter().map(|wall| wall.area).sum();
     assert!(sheltered < 0.3 * whole[0].area, "{:?}", told(&part));
 }

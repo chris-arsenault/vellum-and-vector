@@ -598,9 +598,10 @@ fn network(state: &mut State, feature: Feature) -> io::Result<()> {
     let contracted = state.scope.contracted.contains(&feature.id);
     let scope = &state.scope;
     let publisher = Publisher {
-        world: scope.world,
+        lineage: scope.lineage(),
         area: scope.area,
         space: Some(scope.space),
+        space_name: scope.space_name(Some(scope.space)),
         owns_map_geography: scope.owns_map_geography,
         chart: Chart {
             domain: &scope.domain,
@@ -637,7 +638,7 @@ impl TownWriter for State {
         }
     }
     fn feature_id(&self, key: &str) -> Id {
-        crate::identity::generated_id(self.scope.area, key)
+        self.scope.lineage().own("generated", key)
     }
     fn part_name(&self, key: &str, work: &str, position: Point, town: &Town) -> io::Result<String> {
         Ok(self

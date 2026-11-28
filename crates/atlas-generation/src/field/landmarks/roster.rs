@@ -36,14 +36,19 @@ pub struct Taken {
     pub point: [f64; 2],
     pub reach: f64,
 }
-/// The landmark an area's roster places at `ordinal`: the area and ordinal are fixed-width.
-pub fn landmark_id(world: Id, area: Id, ordinal: usize) -> Id {
+/// The landmark a map's roster places at `ordinal`, named in the map's lineage: the area
+/// and ordinal are fixed-width.
+pub fn landmark_id(lineage: crate::identity::Lineage, ordinal: usize) -> Id {
     let mut name = b"landmark".to_vec();
-    name.extend_from_slice(&area.to_bytes());
+    name.extend_from_slice(&lineage.area.to_bytes());
     name.extend_from_slice(&(ordinal as u64).to_be_bytes());
-    Id::v5(world, &name)
+    Id::v5(lineage.world, &name)
 }
-pub fn free_ordinals(world: Id, area: Id, held: &[Landmark], count: usize) -> Vec<usize> {
+pub fn free_ordinals(
+    lineage: crate::identity::Lineage,
+    held: &[Landmark],
+    count: usize,
+) -> Vec<usize> {
     let held = held
         .iter()
         .map(|l| l.id)
@@ -52,7 +57,7 @@ pub fn free_ordinals(world: Id, area: Id, held: &[Landmark], count: usize) -> Ve
     let mut free = Vec::new();
     let mut ordinal = 0;
     while free.len() < count {
-        if !held.contains(&landmark_id(world, area, ordinal)) {
+        if !held.contains(&landmark_id(lineage, ordinal)) {
             free.push(ordinal);
         }
         ordinal += 1;
@@ -176,7 +181,9 @@ pub fn site(
 }
 #[derive(Clone, Copy)]
 pub struct Identity {
-    pub world: Id,
+    /// The namespaces the map's landmarks are named in.
+    pub lineage: crate::identity::Lineage,
+    /// The stored map and space that hold them. They never name one.
     pub area: Id,
     pub space: Id,
 }
@@ -208,7 +215,7 @@ pub fn generated(
         }
     };
     Ok(Landmark {
-        id: landmark_id(identity.world, identity.area, entry.ordinal),
+        id: landmark_id(identity.lineage, entry.ordinal),
         name: String::new(),
         kind: entry.kind,
         geometry,

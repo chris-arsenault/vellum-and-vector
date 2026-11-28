@@ -22,7 +22,7 @@ pub(super) fn catalogue(
                 place,
                 state.records.features.as_mut(),
                 &Scope {
-                    world: state.scope.world,
+                    lineage: state.scope.lineage(),
                     owns_map_geography: state.scope.owns_map_geography,
                     is_descendant: &|child, ancestor| state.scope.is_descendant(child, ancestor),
                 },
@@ -60,9 +60,10 @@ impl State {
         use crate::features::{chart::Chart, generated::Publisher};
         let contracted = self.scope.contracted.contains(&feature.id);
         Publisher {
-            world: self.scope.world,
+            lineage: self.scope.lineage(),
             area: self.scope.area,
             space: Some(self.scope.space),
+            space_name: self.scope.space_name(Some(self.scope.space)),
             owns_map_geography: self.scope.owns_map_geography,
             chart: Chart {
                 domain: &self.scope.domain,
@@ -97,9 +98,10 @@ impl State {
             progress,
         )?;
         let publisher = Publisher {
-            world: self.scope.world,
+            lineage: self.scope.lineage(),
             area: self.scope.area,
             space: Some(self.scope.space),
+            space_name: self.scope.space_name(Some(self.scope.space)),
             owns_map_geography: self.scope.owns_map_geography,
             chart: Chart {
                 domain: &self.scope.domain,

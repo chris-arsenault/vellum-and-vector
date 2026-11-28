@@ -65,6 +65,54 @@ function numericSubstitutes(path: string, text: string) {
   );
 }
 
+// Every draw repeats: generation names its records in the map's lineage, which is hashed
+// from the seed and the selection (`identity.rs`). The identity a map is stored under is
+// made at random; a name, a draw or an order taken from it differs on every generation.
+const storedNameGuidance =
+  "Each listed line names something by the identity its map is stored under, which is made " +
+  "at random, so the result changes each time the map is generated. Name it in the map's " +
+  "lineage instead: `scope.lineage()` or `state.lineage()` from " +
+  "crates/atlas-generation/src/identity.rs.";
+function storedNames(path: string, text: string): string[] {
+  const code = text.split("#[cfg(test)]")[0].replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g, "");
+  const stored = String.raw`(?:scope\s*\.\s*(?:world|area)\b|\b(?:area_id|world_id)\b(?:\s*\(\s*\))?)`;
+  const uses = [
+    new RegExp(String.raw`${stored}\s*\.\s*(?:to_bytes|to_string)\s*\(`, "g"),
+    new RegExp(String.raw`\b(?:Id::v5|semantic_id)\s*\(\s*&?\s*(?:\w+\s*\.\s*)*${stored}`, "g"),
+    /\bUuid::new_v4\b|\brandom_id\s*\(/g,
+  ];
+  return uses.flatMap((use) =>
+    [...code.matchAll(use)].map(
+      (match) => `${path}:${code.slice(0, match.index).split("\n").length}`
+    )
+  );
+}
+
+describe("Rust generation names nothing by a stored identity", () => {
+  it("no generation source keys a name on the identity its map is stored under", () => {
+    const generation = join(root, "crates/atlas-generation/src");
+    const files = rustFiles(generation).filter((file) => !file.endsWith("/identity.rs"));
+    expect(files.length).toBeGreaterThan(500);
+    expect(
+      files.flatMap((file) => storedNames(file, readFileSync(file, "utf8"))),
+      storedNameGuidance
+    ).toEqual([]);
+  });
+  it("finds a stored identity used as a name and passes a lineage", () => {
+    const found = (code: string) => storedNames("x.rs", code).length;
+    expect(found("let seed = self.scope.area.to_bytes();")).toBe(1);
+    expect(found("land::establish(&state.scope.area.to_string())")).toBe(1);
+    expect(found("let id = Id::v5(previous.id, &feature.area_id.to_bytes());")).toBe(1);
+    expect(found("semantic_id(\n    self.scope.world,\n    kind,\n    key,\n)")).toBe(1);
+    expect(found('Id::v5(state.area_id(), b"node")')).toBe(1);
+    expect(found("let area = random_id();")).toBe(1);
+    expect(found("let seed = self.scope.lineage().area.to_bytes();")).toBe(0);
+    expect(found('Id::v5(feature.id, b"regional reach")')).toBe(0);
+    expect(found("area_id: Some(state.scope.area),")).toBe(0);
+    expect(found("// scope.area.to_bytes() names nothing\n")).toBe(0);
+  });
+});
+
 describe("Rust foundation architecture", () => {
   it("recurring town processes ask for policies without reading the settlement identity", () => {
     const files = rustFiles(join(root, "crates/atlas-generation/src/processes/town"));

@@ -280,7 +280,7 @@ impl State {
     }
     pub(super) fn landmark_scene(&self) -> Scene {
         Scene {
-            world: self.scope.world,
+            world: self.scope.lineage().world,
             area: self.scope.area,
             space: self.scope.space,
             systems: self

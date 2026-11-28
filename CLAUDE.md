@@ -28,6 +28,18 @@ draws every piece in a second. Before reporting a rule done, list where chance e
 and what each draw changes on the map. CI fails a file that adds a draw or a noise call
 of its own.
 
+**Every draw repeats.** Owner direction, 2026-11-28. All chance is deterministic, hashed
+from known seeds and names, and every name is hashed in the map's lineage
+(`crates/atlas-generation/src/identity.rs`): a world's from its seed, a refined map's from
+its parent's lineage and its selection. The identity a map is stored under is random and
+never names a record, keys a draw or sets an order. The same map generated twice is the
+same map, so nothing is pinned to compare two runs.
+
+**Repeats are ordinary.** Owner direction, 2026-11-28. A round, a pass and a City map's
+settlement turn all follow one methodology: mostly the same processes run again and feed
+forward and back, after a one-time initialization for what cannot repeat. Never give a
+repeat a scheme of its own.
+
 ## Project instructions
 
 Read and follow [AGENTS.md](AGENTS.md) for the product direction, application

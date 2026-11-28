@@ -297,7 +297,7 @@ impl Request {
             rivers: self.capture.drainage.clone().map(Rc::new),
         });
         let domain = application::Domain {
-            people: people(frame.scope.world, self.entities, naming.clone()),
+            people: people(frame.scope.lineage().world, self.entities, naming.clone()),
             records: host.records,
             services: Services {
                 spatial: host.spatial.clone(),

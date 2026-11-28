@@ -39,9 +39,9 @@ pub(super) fn capture(
         let layout = layout(region, &original, source, &mut layouts, output)?;
         let field_id = string(&field, "id")?;
         // Numerical resources stay keyed by text; their keys are the captured identities.
-        let id = region.keyed("field", field_id.as_bytes()).to_string();
+        let id = region.resource("field", field_id.as_bytes()).to_string();
         let resource_id = region
-            .keyed(
+            .resource(
                 "samples",
                 format!("{}:{field_id}", region.operation).as_bytes(),
             )
@@ -75,7 +75,7 @@ pub(super) fn capture(
             };
             let mut patch = patch.clone();
             patch["id"] = region
-                .keyed("patch", string(&patch, "id")?.as_bytes())
+                .resource("patch", string(&patch, "id")?.as_bytes())
                 .to_string()
                 .into();
             patch["fieldId"] = id.clone().into();
@@ -106,7 +106,7 @@ fn layout(
         return Ok(id.clone());
     }
     let id = region
-        .keyed(
+        .resource(
             "layout",
             format!("{}:{geography}", region.operation).as_bytes(),
         )

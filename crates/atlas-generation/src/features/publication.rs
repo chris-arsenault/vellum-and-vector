@@ -4,7 +4,7 @@ use super::{
     records::Attributes,
     Feature, State,
 };
-use crate::{identity::semantic_id, spatial::SpatialKernel};
+use crate::spatial::SpatialKernel;
 use atlas_map::{Geometry, Id};
 use std::io;
 
@@ -24,7 +24,9 @@ pub struct RegionalRecord {
     pub named: Option<Named>,
 }
 pub struct RegionalPublisher<'a> {
-    pub world: Id,
+    /// The namespaces the map's records and nodes are named in.
+    pub lineage: crate::identity::Lineage,
+    /// The stored map that holds the records. It never names one.
     pub area: Id,
     pub space: Option<Id>,
     pub chart: Chart<'a>,
@@ -45,7 +47,7 @@ impl RegionalPublisher<'_> {
         attributes.insert("developedBy".into(), "regional".into());
         Ok(Feature {
             // Regional records are the area's own: its identity names them.
-            id: semantic_id(self.area, "regional", &record.key),
+            id: self.lineage.own("regional", &record.key),
             place_id: None,
             map_only: None,
             footprint: None,
@@ -96,7 +98,7 @@ impl RegionalPublisher<'_> {
             name.push(0);
             name.extend_from_slice(&x.to_bits().to_be_bytes());
             name.extend_from_slice(&y.to_bits().to_be_bytes());
-            let id = Id::v5(Id::v5(self.area, b"regional node"), &name);
+            let id = self.lineage.made(b"regional node", &name);
             let [x, y, z] = self.chart.position(*coordinate).coordinates();
             nodes.push(Node {
                 id,

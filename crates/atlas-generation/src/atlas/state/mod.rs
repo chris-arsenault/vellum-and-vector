@@ -74,6 +74,10 @@ use std::{
 pub struct Scope {
     pub world: atlas_map::Id,
     pub area: atlas_map::Id,
+    /// The namespaces this map's records are named in, where the map keeps them: a map
+    /// stored before lineages were kept names its records under its stored identities.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lineage: Option<crate::identity::Lineage>,
     pub area_name: String,
     pub space: atlas_map::Id,
     pub world_geography: bool,
@@ -102,6 +106,23 @@ pub struct Scope {
     pub city: Option<crate::features::context::CityRefinement>,
 }
 impl Scope {
+    /// The namespaces this map's generation names its records in. `world` and `area`
+    /// say which stored map this is and never name a record.
+    pub fn lineage(&self) -> crate::identity::Lineage {
+        self.lineage.unwrap_or(crate::identity::Lineage {
+            world: self.world,
+            area: self.area,
+        })
+    }
+    /// What a space is called where a name is hashed: the world's own space by the
+    /// world's lineage, any other space by its own identity, and no space by nothing.
+    pub fn space_name(&self, space: Option<atlas_map::Id>) -> atlas_map::Id {
+        match space {
+            Some(space) if space == self.world => self.lineage().world,
+            Some(space) => space,
+            None => atlas_map::Id::NIL,
+        }
+    }
     pub(crate) fn settled_outline(&self) -> &Geometry {
         self.city
             .as_ref()

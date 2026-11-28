@@ -22,9 +22,13 @@ pub fn put(
     Ok(true)
 }
 pub struct Publisher<'a> {
-    pub world: Id,
+    /// The namespaces the map's junctions are named in.
+    pub lineage: crate::identity::Lineage,
+    /// The stored map that holds the records. It never names one.
     pub area: Id,
     pub space: Option<Id>,
+    /// What the space is called in a junction's name.
+    pub space_name: Id,
     pub owns_map_geography: bool,
     pub chart: Chart<'a>,
     pub precision: f64,
@@ -45,15 +49,14 @@ impl Publisher<'_> {
     /// The junction at a point of a space: lines that meet there share it. A map that owns
     /// its geography keeps its own junctions.
     fn junction(&self, x: f64, y: f64) -> Id {
-        let owner = if self.owns_map_geography {
-            self.area
-        } else {
-            self.world
-        };
-        let mut name = self.space.unwrap_or(Id::NIL).to_bytes().to_vec();
+        let mut name = self.space_name.to_bytes().to_vec();
         name.extend_from_slice(&x.to_bits().to_be_bytes());
         name.extend_from_slice(&y.to_bits().to_be_bytes());
-        Id::v5(Id::v5(owner, b"generated junction"), &name)
+        if self.owns_map_geography {
+            self.lineage.made(b"generated junction", &name)
+        } else {
+            self.lineage.made_of_world(b"generated junction", &name)
+        }
     }
     pub fn network(
         &self,

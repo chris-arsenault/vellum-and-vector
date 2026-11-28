@@ -909,6 +909,20 @@ const directions: readonly OwnerDirection[] = [
     marks: ["crates/atlas-generation/src/atlas/regional/sequence.rs"],
     test: "crates/atlas-generation/src/atlas/regional/sequence.rs",
   },
+  {
+    direction:
+      "extra turns follow the same methodology as all other interactions, where mostly the same processes are run and feed forward and back, with a one-time initialization for processes that cannot repeat; nothing is custom for turns",
+    given: "2026-11-28",
+    marks: ["crates/atlas-generation/src/atlas/regional/sequence.rs"],
+    test: "crates/atlas-generation/src/atlas/regional/sequence.rs",
+  },
+  {
+    direction:
+      "all randoms are deterministic random using known seeds and hashes, so nothing needs pinning; this is corrected at the fundamental level",
+    given: "2026-11-28",
+    marks: ["crates/atlas-generation/src/identity.rs"],
+    test: "crates/atlas-generation/src/identity.rs",
+  },
 ];
 
 const root = join(__dirname, "../../..");

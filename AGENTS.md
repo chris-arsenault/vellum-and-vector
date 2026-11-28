@@ -74,6 +74,24 @@ thing on or off, and form that no noise field or walk shapes, mean it is not don
 architecture suite fails any file that adds a draw or a noise call of its own outside
 the library.
 
+**Every draw repeats.** Owner direction, 2026-11-28: all randoms are deterministic random
+using known seeds and hashes, so nothing needs pinning. Chance is hashed from the map's
+seed and from names, and every name generation gives is hashed in the map's lineage
+(`crates/atlas-generation/src/identity.rs`): a world's lineage is its seed's, and a
+refined map's is its parent's lineage and what was selected on it. The identity a map is
+stored under is made at random. It says which stored map holds a record and never names
+one, keys a draw or sets an order. Generate the same map twice and it is the same map;
+a setting or a code change then shows as itself, on the same dice. A map that differs
+between two runs of the same code has a defect, to be traced to the first step that
+differs.
+
+**Repeats are ordinary.** Owner direction, 2026-11-28: every repeated interaction follows
+one methodology. Mostly the same processes run again and feed forward and back, after a
+one-time initialization for what cannot repeat. A round, a pass and a City map's
+settlement turn are all this. Do not give a repeat a scheme of its own, such as sharing
+a round's amounts among its turns: another pass is another pass, and what it adds is
+tuned in the processes.
+
 ## Product and source authority
 
 Build the fictional-world atlas described in [docs/product-spec.md](docs/product-spec.md).
