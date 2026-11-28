@@ -73,12 +73,16 @@ const storedNameGuidance =
   "at random, so the result changes each time the map is generated. Name it in the map's " +
   "lineage instead: `scope.lineage()` or `state.lineage()` from " +
   "crates/atlas-generation/src/identity.rs.";
+// This net catches the plain spellings. A stored identity passed along under another name
+// (a publisher's `area`, a function's `owner`) gets through it, so the proof that a change
+// kept draws repeating is to generate the same map twice on the local atlas and compare.
 function storedNames(path: string, text: string): string[] {
-  const code = text.split("#[cfg(test)]")[0].replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g, "");
+  const code = text.replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g, "");
   const stored = String.raw`(?:scope\s*\.\s*(?:world|area)\b|\b(?:area_id|world_id)\b(?:\s*\(\s*\))?)`;
   const uses = [
-    new RegExp(String.raw`${stored}\s*\.\s*(?:to_bytes|to_string)\s*\(`, "g"),
+    new RegExp(String.raw`${stored}\s*\.\s*(?:to_bytes|to_string|0\b)\s*\(?`, "g"),
     new RegExp(String.raw`\b(?:Id::v5|semantic_id)\s*\(\s*&?\s*(?:\w+\s*\.\s*)*${stored}`, "g"),
+    new RegExp(String.raw`\bLineage\s*\{[^}]*${stored}`, "g"),
     /\bUuid::new_v4\b|\brandom_id\s*\(/g,
   ];
   return uses.flatMap((use) =>
@@ -106,6 +110,9 @@ describe("Rust generation names nothing by a stored identity", () => {
     expect(found("semantic_id(\n    self.scope.world,\n    kind,\n    key,\n)")).toBe(1);
     expect(found('Id::v5(state.area_id(), b"node")')).toBe(1);
     expect(found("let area = random_id();")).toBe(1);
+    expect(found("let seed = scope.area.0 as i32;")).toBe(1);
+    expect(found("Lineage { world: scope.world, area }")).toBe(1);
+    expect(found("#[cfg(test)]\nmod tests {}\nfn late() { scope.area.to_bytes(); }")).toBe(1);
     expect(found("let seed = self.scope.lineage().area.to_bytes();")).toBe(0);
     expect(found('Id::v5(feature.id, b"regional reach")')).toBe(0);
     expect(found("area_id: Some(state.scope.area),")).toBe(0);

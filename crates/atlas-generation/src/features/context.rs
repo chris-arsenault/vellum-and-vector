@@ -91,6 +91,14 @@ impl Context {
             .get(&id)
             .ok_or_else(|| format!("Missing area context: {id}"))
     }
+    /// The namespace a refined map names its own records in: the lineage it kept at its
+    /// capture, or its stored identity where it kept none.
+    pub fn named_in(&self, area: Id) -> Id {
+        self.areas
+            .get(&area)
+            .and_then(|area| area.map.as_ref()?.lineage)
+            .unwrap_or(area)
+    }
     pub fn lineage(&self, id: Id) -> Result<Vec<&Area>, String> {
         let mut seen = BTreeSet::new();
         let mut result = Vec::new();

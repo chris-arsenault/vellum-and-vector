@@ -133,8 +133,9 @@ impl Product<'_> {
                 channel: SURFACE,
                 labels,
             });
+            let held = [area, self.descriptor.context.named_in(area)];
             let hexes =
-                super::hexes::hex_features(real, frame, area, sources, ground.as_ref(), spatial)?
+                super::hexes::hex_features(real, frame, held, sources, ground.as_ref(), spatial)?
                     .into_iter()
                     .map(|feature| self.vectors.record(feature).map_err(io::Error::other))
                     .collect::<io::Result<Vec<_>>>()?;

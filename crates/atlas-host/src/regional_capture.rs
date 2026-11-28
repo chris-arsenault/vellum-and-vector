@@ -173,7 +173,7 @@ impl Selection<'_> {
             .get(&parent)
             .map(|parent| geography.lineage(&parent.area))
             .ok_or_else(|| io::Error::other("The parent map is not in its world document"))?
-            .refined(&self.selected()?);
+            .refined(&self.selected(&outline)?);
         // Records and fields are captured across the context band the child generates over.
         let region = Region {
             world: geography.id,
@@ -273,19 +273,20 @@ impl Selection<'_> {
         Ok(result)
     }
     /// What tells this selection from any other made on its parent: the settlement a city
-    /// map is opened at, or the selected geometry and, for a real-scale map, its kind and
-    /// hexes. The child's name, the detail it is laid at and its settings do not: the same
-    /// selection is the same map, and draws the same.
-    fn selected(&self) -> io::Result<Vec<u8>> {
+    /// map is opened at, or the outline the child map comes to and, for a real-scale map,
+    /// its kind and hex size. The outline is what the selection settles: a district's
+    /// own outline and a frame of hexes round the same point are two maps, and a choice
+    /// that changes nothing about the map is not a different one. The child's name, the
+    /// detail it is laid at and its settings tell nothing: the same selection is the
+    /// same map, and draws the same.
+    fn selected(&self, outline: &Geometry) -> io::Result<Vec<u8>> {
         if let Some(city) = self.city {
             let mut key = b"city".to_vec();
             key.extend_from_slice(&city.settlement.to_bytes());
             return Ok(key);
         }
-        let real = self
-            .real_scale
-            .map(|real| (real.kind, real.hex_size, real.hexes_across));
-        serde_json::to_vec(&(&self.selection.geometry, real)).map_err(io::Error::other)
+        let real = self.real_scale.map(|real| (real.kind, real.hex_size));
+        serde_json::to_vec(&(outline, real)).map_err(io::Error::other)
     }
     fn validate(&self, source: &Document) -> io::Result<()> {
         if self.selection.parent != self.parent.reference

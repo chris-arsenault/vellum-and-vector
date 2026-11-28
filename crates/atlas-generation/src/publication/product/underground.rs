@@ -54,7 +54,8 @@ impl Product<'_> {
         };
         let spatial = self.vectors.registry.spatial;
         let area = self.descriptor.area;
-        let hexes = super::hexes::hex_features(real, map.bounds, area, sources, None, spatial)?
+        let held = [area, self.descriptor.context.named_in(area)];
+        let hexes = super::hexes::hex_features(real, map.bounds, held, sources, None, spatial)?
             .into_iter()
             .map(|hex| {
                 let mut feature = self

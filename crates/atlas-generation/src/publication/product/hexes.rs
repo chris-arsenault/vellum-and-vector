@@ -60,10 +60,13 @@ pub fn hex_ground(marks: &BTreeMap<String, f64>, surface: Option<String>) -> Opt
         surface
     }
 }
+/// The hex records of a real-scale map. `area` is the stored map that holds them and
+/// `named` the namespace they are named in, so the same map names its hexes alike
+/// whenever it is published.
 pub fn hex_features(
     real: &RealScale,
     frame: Bounds,
-    area: atlas_map::Id,
+    [area, named]: [atlas_map::Id; 2],
     sources: &[(Geometry, &'static str)],
     ground: Option<&Ground<'_>>,
     spatial: &dyn SpatialKernel,
@@ -96,7 +99,7 @@ pub fn hex_features(
                 map_only: None,
                 place_id: None,
                 footprint: None,
-                id: hex.id(area),
+                id: hex.id(named),
                 name: format!("Hex {}, {}", hex.q, hex.r),
                 kind: "hex".into(),
                 layer_id: "hexes".into(),
