@@ -414,7 +414,7 @@ itself says which is which.
   constructed ground and runs the real steps round after round; see
   [the local atlas notes](docs/local-atlas.md#the-town-bench). City walls have one too:
   `crates/atlas-generation/src/processes/town/urban/defenses/bench.rs` puts a small
-  constructed city through the real wall step for a city map's three rounds; see
+  constructed city through the real wall step for a city map's settlement turns; see
   [the same notes](docs/local-atlas.md#the-city-wall-bench). A constructed city is clean
   and hides what ragged built ground, streams and outlying villages do to a rule, so
   that bench also replays ground captured from real city maps, in seconds. Look at a

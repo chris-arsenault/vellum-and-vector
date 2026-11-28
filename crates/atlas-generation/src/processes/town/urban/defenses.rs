@@ -48,7 +48,8 @@ const BUILT: f64 = 0.1;
 /// across the ribbon is in sight from the edge.
 const RIBBON: i8 = 3;
 const SIGHT: i8 = RIBBON + 2;
-/// The most builders who set out in one era, or one round of the present era.
+/// The most builders who set out in one era, or one round of the present era. It bounds
+/// the walk and measures nothing: the work a season gives is what limits its wall.
 const BUILDERS: usize = 24;
 /// How many of the sections a builder laid last this way are still its own work in
 /// hand: it does not take them for wall it has come upon. They reach far enough back
@@ -108,7 +109,8 @@ const FACING: f64 = 1.5;
 /// most weight when the wall is planned is the era's own.
 const LEAN: f64 = 0.6;
 const LEAN_TODAY: f64 = 0.25;
-/// The share of an edge's whole work below which an era does not begin a wall.
+/// The share of an edge's whole work below which a season's builders do not set out,
+/// on a wall new or begun; the present era keeps such work for a later round.
 const LEAST: f64 = 0.04;
 /// The wall work one supporter gives in a year, in metres of plain wall.
 const YEAR_WORK: f64 = 0.005;
@@ -118,7 +120,9 @@ const ERA_YEARS: f64 = 330.;
 const WEAR_PATCH: f64 = 260.;
 
 /// What a wall's builders read of the city in one round. The map gathers it from its
-/// fields; a test builds it from constructed ground.
+/// fields; a test builds it from constructed ground. A round here is one sitting of the
+/// wall step: a City map sits it once in every settlement turn, so its rounds are the
+/// map's turns, several to each round of land development.
 pub(super) struct City<'a> {
     pub mesh: &'a TriangularLattice,
     pub fields: &'a CityFields,
@@ -187,13 +191,18 @@ impl Sponsors {
         }
         (self.eras[era].1 / today).clamp(0., 1.)
     }
-    /// The round in which the present era's builders first set out: the era's chance
-    /// falls on one of the years the rounds stand for.
-    fn begins(&self, rounds: &[f64]) -> usize {
+    /// The year of the present era in which its builders set out: the era's chance falls
+    /// on one of the years the rounds together stand for.
+    fn sets_out(&self, rounds: &[f64]) -> f64 {
         let draw = self
             .chance("city.wall.begins")
             .unit([self.last() as f64, 0.]);
-        let mut year = draw * self.wildness * rounds.iter().sum::<f64>();
+        draw * self.wildness * rounds.iter().sum::<f64>()
+    }
+    /// The round in which the present era's builders first set out: the one that holds
+    /// the year they set out in.
+    fn begins(&self, rounds: &[f64]) -> usize {
+        let mut year = self.sets_out(rounds);
         for (index, years) in rounds.iter().enumerate() {
             if year < *years {
                 return index + 1;
@@ -201,6 +210,12 @@ impl Sponsors {
             year -= years;
         }
         rounds.len().max(1)
+    }
+    /// The years the present era's builders have had by the end of `round`, counted from
+    /// the year they set out in: the same at the end of the same year however many
+    /// rounds the years are told in.
+    fn years_at_work(&self, rounds: &[f64], round: usize) -> f64 {
+        (rounds.iter().take(round).sum::<f64>() - self.sets_out(rounds)).max(0.)
     }
 }
 
@@ -592,10 +607,23 @@ fn edge_to_walk(
     }
 }
 
+/// What the present era's town will have given its walls once its builders have had
+/// `years`: what its supporters could do in those years, or its standing stock if that
+/// is less, by how keenly it is moved.
+fn given(means: &Means, keen: f64, years: f64) -> f64 {
+    keen * means
+        .capacity
+        .min(means.supporters * YEAR_WORK * years.max(0.))
+}
+
 /// The work a season gives its walls. An era gives what its town could, by how keenly
 /// its threat and the worth of the edge moved it. The present era's builders set out in
-/// a year of the era dealt by chance and give, each round after, what their supporters
-/// can do in the years the round stands for, within the standing stock not yet spent.
+/// a year of the era dealt by chance, and each round the town gives what it will have
+/// given by the round's end, less what it has spent already. So the same years give the
+/// same work however many rounds they are told in, work a round leaves unspent waits
+/// for the next, and a town that has given its share gives more only as its stock grows
+/// or it is moved more keenly. Its keenness is read again each round: a town that
+/// builds up against its own line finds the rest of it worth less, and may leave it.
 fn work(
     city: &City,
     sponsors: &Sponsors,
@@ -607,23 +635,13 @@ fn work(
     if season.past() {
         return means.capacity * season.share * keen;
     }
-    if city.round < sponsors.begins(city.rounds) {
-        return 0.;
-    }
     let spent: f64 = walls
         .iter()
         .filter(|wall| !wall.inherited())
         .map(Wall::funded)
         .sum();
-    let years = city
-        .rounds
-        .get(city.round.saturating_sub(1))
-        .copied()
-        .unwrap_or(0.);
-    (means.capacity - spent)
-        .max(0.)
-        .min(means.supporters * YEAR_WORK * years)
-        * keen
+    let years = sponsors.years_at_work(city.rounds, city.round);
+    (given(means, keen, years) - spent).max(0.)
 }
 
 /// The cells a stretch between two points crosses.
@@ -1292,12 +1310,13 @@ fn build(
     Ok(())
 }
 
-/// Wall falls. Over `part` of an era, each standing section falls if it lies in the
-/// patches the era's wear covers: a little of the ground everywhere, more where built
-/// ground presses on the wall and its stone is taken, more where the quarter lies in
-/// ruin. The patches shift as `time` passes, so each era takes different stretches and
-/// what it takes it takes in runs. With `earlier` only walls of earlier eras wear: the
-/// present era's builders keep what they are building.
+/// Wall falls. Once `part` of an era has passed, each standing section has fallen if it
+/// lies in the patches the era's wear covers by then: a little of the ground everywhere,
+/// more where built ground presses on the wall and its stone is taken, more where the
+/// quarter lies in ruin. The patches are the era's own, told by `time`, so each era
+/// takes different stretches, what it takes it takes in runs, and an era told in many
+/// rounds takes what it would take told in one. With `earlier` only walls of earlier
+/// eras wear: the present era's builders keep what they are building.
 fn wear(
     city: &City,
     sponsors: &Sponsors,
@@ -1380,9 +1399,9 @@ fn elapsed(city: &City) -> f64 {
 }
 /// One round of the city's walls. The first round tells the town's past: each earlier
 /// era builds against the town as it then was and is followed by an era's wear. Every
-/// round the present era's builders walk and the round's share of an era's wear falls.
-/// The ground each wall shelters is then found again, so the next round's people and
-/// works gather behind what stands.
+/// round the present era's builders walk and the walls of earlier eras lose what the
+/// present era's wear covers by the round's end. The ground each wall shelters is then
+/// found again, so the next round's people and works gather behind what stands.
 // owner-direction(2026-11-28): a wall enclosing twice the built ground is acceptable only when that is not always the case; sometimes there are interior walls, no walls, half decayed walls or several walls
 pub(super) fn raise(
     city: &City,
@@ -1412,16 +1431,11 @@ pub(super) fn raise(
         share: 1.,
     };
     build(city, sponsors, &means, &mut walls, &now)?;
-    let years = city
-        .rounds
-        .get(city.round.saturating_sub(1))
-        .copied()
-        .unwrap_or(0.);
     wear(
         city,
         sponsors,
         &mut walls,
-        (last as f64 + elapsed(city), years / ERA_YEARS),
+        (last as f64 + 1., elapsed(city)),
         true,
     );
     shelter(
@@ -1557,8 +1571,8 @@ pub(super) fn invest(state: &State, u: &Urban, readiness: f64) -> io::Result<Vec
         fields: &u.fields,
         capital: &capital,
         firm: &firm,
-        round: r.round,
-        rounds: &crate::field::refinement::people::DEVELOPMENT_EXPOSURE,
+        round: r.city.turn,
+        rounds: &crate::field::refinement::people::CITY_TURN_YEARS,
     };
     let sponsors = sponsors(state, readiness)?;
     capture(state, &city, &sponsors)?;
@@ -1644,6 +1658,69 @@ mod tests {
             .all(|(tight, usual)| *tight > usual));
         // An order that builds no citadel leaves the edges as they were.
         assert_eq!(ring_shares(0.5), ring_shares(1.));
+    }
+
+    /// What a town has given its walls by the end of each round, spending all it is
+    /// given: the running total.
+    fn told(town: &Sponsors, means: &Means, keen: f64, rounds: &[f64]) -> Vec<f64> {
+        let mut spent = 0.;
+        (1..=rounds.len())
+            .map(|round| {
+                let years = town.years_at_work(rounds, round);
+                spent += (given(means, keen, years) - spent).max(0.);
+                spent
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_towns_wall_work_does_not_depend_on_how_its_years_are_told() {
+        // In: one town's means and keenness under twenty-four rolls, each dealing its
+        // own year to set out in; the era's years told in the three rounds of land
+        // development and in twice as many of half the length. First a town whose
+        // supporters are few beside its stock, so the years limit its work; then one
+        // whose supporters could spend its stock in a decade, so its stock does.
+        // Out: by the end of each round of land development the town has given the same
+        // work either way. Told in halves, a start late in a round still has that
+        // round's later years, and no half is too short to count.
+        let whole = crate::field::refinement::people::DEVELOPMENT_EXPOSURE;
+        let halves: Vec<f64> = whole.iter().flat_map(|years| [years / 2.; 2]).collect();
+        let means = |supporters: f64| Means {
+            occupied: vec![],
+            supporters,
+            capacity: 30_000.,
+        };
+        let (few, many) = (means(10_000.), means(600_000.));
+        let mut late = 0;
+        for roll in 1..=24 {
+            let town = Sponsors {
+                eras: vec![("now".into(), 60_000.)],
+                resolve: 1.,
+                present: 1.,
+                citadel: 1.,
+                fortune: f64::from(roll) / 97.,
+                wildness: 1.,
+            };
+            late += usize::from(town.begins(&whole) > 1);
+            for means in [&few, &many] {
+                let once = told(&town, means, 0.3, &whole);
+                let twice = told(&town, means, 0.3, &halves);
+                for (round, given) in once.iter().enumerate() {
+                    let halved = twice[2 * round + 1];
+                    assert!(
+                        (given - halved).abs() < 1e-6,
+                        "roll {roll}: {once:?} {twice:?}"
+                    );
+                }
+            }
+            // The years limit the first town to the end: it never gives its stock's share.
+            let last = *told(&town, &few, 0.3, &whole).last().unwrap();
+            assert!(
+                last > 0. && last < 0.3 * few.capacity,
+                "roll {roll}: {last}"
+            );
+        }
+        assert!(late >= 3, "{late} rolls set out after the first round");
     }
 
     #[test]

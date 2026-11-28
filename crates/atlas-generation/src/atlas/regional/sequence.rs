@@ -1,7 +1,7 @@
 //! Regional policy supplies local exposure; feature owners supply each process occurrence.
 use crate::{
     atlas::features::{invoke, work_span, Catalogue, Context, Policy},
-    field::refinement::people::DEVELOPMENT_EXPOSURE,
+    field::refinement::people::{city_turn, CITY_TURNS, DEVELOPMENT_EXPOSURE},
     parameters::Values,
     recipe::Sequence,
     sequence::SequenceNode,
@@ -58,8 +58,9 @@ fn refresh(catalogue: &Catalogue, context: &Context<'_>, occurrence: &str) -> io
 pub fn sequence(catalogue: &Catalogue, context: &Context<'_>) -> io::Result<Sequence> {
     rounds(catalogue, context, false)
 }
-/// City guidance contributes to household placement during the society group. Walls and
-/// the hot spots' towns read its result before the next refinement round.
+/// City guidance contributes to household placement during the society group. The
+/// city's claims, walls and roads read its result in the same settlement turn, and the
+/// next turn's households read theirs.
 pub fn city(catalogue: &Catalogue, context: &Context<'_>) -> io::Result<Sequence> {
     rounds(catalogue, context, true)
 }
@@ -118,7 +119,7 @@ fn rounds(catalogue: &Catalogue, context: &Context<'_>, city: bool) -> io::Resul
         }
         body.extend(group("epoch.ecology-evolve", &occurrence, span)?);
         body.extend(group("epoch.ecology-burial", &occurrence, span)?);
-        develop_settlement(city, society, group, span, &mut body, &occurrence)?;
+        develop_settlement(city, society, group, span, &mut body, round)?;
     }
     if city {
         // owner-direction(2026-11-24): City districts partition the developed main settlement after competing processes; ordinary streets and blocks belong to district maps
@@ -186,56 +187,110 @@ fn water_round(
     Ok(())
 }
 
+/// What a round's settlement turn is called among the recipe's occurrences. A round's
+/// first turn keeps the round's own name, so a map of one turn a round names its steps
+/// as it always has.
+fn turn_occurrence(round: usize, turn: usize) -> String {
+    if turn == 1 {
+        format!("round-{round}")
+    } else {
+        format!("round-{round}/turn-{turn}")
+    }
+}
+
+/// The settlement of one round, on the land the round has just developed. A City map
+/// settles in turns: in each the people settle on what the city's steps last left, and
+/// the city's claims, walls, roads and built ground answer where the people now stand.
 fn develop_settlement(
     city: bool,
     society: bool,
     group: impl Fn(&'static str, &str, f64) -> io::Result<Sequence>,
     span: f64,
     body: &mut Sequence,
-    occurrence: &str,
+    round: usize,
 ) -> io::Result<()> {
+    let occurrence = turn_occurrence(round, 1);
     body.push(invocation(
         "refinement.place-effects",
-        occurrence,
+        &occurrence,
         Values::from_iter([("people".into(), society.into())]),
     ));
-    if society {
-        for id in [
-            "human.land.trade",
-            "human.land.feed",
-            "human.land.gather",
-            "human.land.harden",
-            "settlement.built-maintenance",
-        ] {
-            body.push(invocation(id, occurrence, Values::new()));
-        }
-    }
-    if city {
-        body.push(invocation(
-            "refinement.city-works",
-            occurrence,
-            Values::new(),
-        ));
-        // owner-direction(2026-11-24): district programs shape City geography before permanent district boundaries are drawn
-        for slot in [
-            "city.programs",
-            "city.claims",
-            "city.invest",
-            "city.routes",
-            "city.landscape",
-        ] {
-            body.extend(group(slot, occurrence, 0.)?);
-        }
-        body.extend(group(
-            "city.routes",
-            &format!("{occurrence}/crossings"),
-            0.,
-        )?);
+    // owner-direction(2026-11-28): city development repeats as turns inside each City refinement round; two turns per round is a starting value to judge by its results
+    let turns = if city { CITY_TURNS } else { 1 };
+    for turn in 1..=turns {
+        settle(city, society, &group, body, [round, turn])?;
     }
     body.extend(group(
         "water.routing",
         &format!("{occurrence}/final-courses"),
         span,
+    )?);
+    Ok(())
+}
+
+/// One settlement turn of a round: the people's steps, then on a City map the city's.
+fn settle(
+    city: bool,
+    society: bool,
+    group: &impl Fn(&'static str, &str, f64) -> io::Result<Sequence>,
+    body: &mut Sequence,
+    [round, turn]: [usize; 2],
+) -> io::Result<()> {
+    let occurrence = turn_occurrence(round, turn);
+    if city {
+        body.push(invocation(
+            "refinement.turn",
+            &occurrence,
+            Values::from_iter([("turn".into(), city_turn(round, turn).into())]),
+        ));
+    }
+    if society {
+        settle_people(body, &occurrence);
+    }
+    if city {
+        settle_city(group, body, &occurrence)?;
+    }
+    Ok(())
+}
+
+/// The people's part of a settlement turn.
+fn settle_people(body: &mut Sequence, occurrence: &str) {
+    for id in [
+        "human.land.trade",
+        "human.land.feed",
+        "human.land.gather",
+        "human.land.harden",
+        "settlement.built-maintenance",
+    ] {
+        body.push(invocation(id, occurrence, Values::new()));
+    }
+}
+
+/// The city's part of a settlement turn.
+fn settle_city(
+    group: &impl Fn(&'static str, &str, f64) -> io::Result<Sequence>,
+    body: &mut Sequence,
+    occurrence: &str,
+) -> io::Result<()> {
+    body.push(invocation(
+        "refinement.city-works",
+        occurrence,
+        Values::new(),
+    ));
+    // owner-direction(2026-11-24): district programs shape City geography before permanent district boundaries are drawn
+    for slot in [
+        "city.programs",
+        "city.claims",
+        "city.invest",
+        "city.routes",
+        "city.landscape",
+    ] {
+        body.extend(group(slot, occurrence, 0.)?);
+    }
+    body.extend(group(
+        "city.routes",
+        &format!("{occurrence}/crossings"),
+        0.,
     )?);
     Ok(())
 }
@@ -278,16 +333,23 @@ mod tests {
     use super::*;
     use crate::atlas::features::{Selected, Selection};
 
-    #[test]
-    fn city_resolves_ground_and_crossings_each_round_before_the_final_partition() {
+    /// Every step of a City map's recipe, or a Region map's, with settlement on: its
+    /// name among the recipe's occurrences and the turn number it carries, if any.
+    fn steps(of_city: bool) -> Vec<(String, Option<u64>)> {
         let catalogue = Catalogue::default();
-        let selection = Selection::from([(
-            "built.layout".into(),
-            Selected {
-                enabled: true,
-                ..Default::default()
-            },
-        )]);
+        let selection: Selection = catalogue
+            .features
+            .iter()
+            .map(|feature| {
+                (
+                    feature.id.into(),
+                    Selected {
+                        enabled: true,
+                        ..Default::default()
+                    },
+                )
+            })
+            .collect();
         let context = Context {
             selection: &selection,
             policy: Policy::Regional,
@@ -298,40 +360,115 @@ mod tests {
             material: false,
             process: None,
         };
-        let ids: Vec<String> = city(&catalogue, &context)
+        let recipe = if of_city {
+            city(&catalogue, &context)
+        } else {
+            sequence(&catalogue, &context)
+        };
+        recipe
             .unwrap()
             .iter()
             .filter_map(|node| match node {
-                SequenceNode::Process { id, .. } => Some(id.clone()),
+                SequenceNode::Process { id, operation } => Some((
+                    id.clone(),
+                    operation.parameters.get("turn").and_then(|v| v.as_u64()),
+                )),
                 _ => None,
             })
+            .collect()
+    }
+
+    #[test]
+    fn a_city_round_settles_in_turns_each_answering_the_last() {
+        // In: the recipe of a City map.
+        // Out: every round holds CITY_TURNS turns. Each opens by telling the steps which
+        // turn of the whole map it is, then the people gather, then the city's claims,
+        // walls, roads and built ground answer; the next turn's people gather on that
+        // answer; and the round's water is routed once, after its last turn.
+        let steps = steps(true);
+        let at = |id: String| {
+            steps
+                .iter()
+                .position(|(step, _)| *step == id)
+                .unwrap_or_else(|| panic!("the City recipe has no step {id}"))
+        };
+        let mut opened = Vec::new();
+        let mut last = 0;
+        for round in 1..=DEVELOPMENT_EXPOSURE.len() {
+            for turn in 1..=CITY_TURNS {
+                let name = turn_occurrence(round, turn);
+                let opens = at(format!("{name}/refinement.turn"));
+                let gathers = at(format!("{name}/human.land.gather"));
+                let walls = at(format!(
+                    "{name}/built.layout/city.invest/town.collective-investment"
+                ));
+                let built = at(format!(
+                    "{name}/built.layout/city.landscape/town.construction"
+                ));
+                assert!(last < opens && opens < gathers && gathers < walls && walls < built);
+                opened.push(steps[opens].1);
+                last = built;
+            }
+            let routed = steps
+                .iter()
+                .position(|(step, _)| step.starts_with(&format!("round-{round}/final-courses/")))
+                .unwrap();
+            assert!(last < routed);
+            last = routed;
+        }
+        let numbered: Vec<_> = (1..=(DEVELOPMENT_EXPOSURE.len() * CITY_TURNS) as u64)
+            .map(Some)
             .collect();
+        assert_eq!(opened, numbered);
+    }
+
+    #[test]
+    fn a_region_round_settles_once_under_its_own_name() {
+        // In: the recipe of a Region map with settlement on.
+        // Out: no turns: the people gather once a round, under the round's name.
+        let steps = steps(false);
+        assert!(steps.iter().all(|(step, _)| !step.contains("turn")));
+        for round in 1..=DEVELOPMENT_EXPOSURE.len() {
+            let gathers = steps
+                .iter()
+                .filter(|(step, _)| step.ends_with("/human.land.gather"))
+                .filter(|(step, _)| step.starts_with(&format!("round-{round}/")))
+                .count();
+            assert_eq!(gathers, 1);
+        }
+    }
+
+    #[test]
+    fn city_resolves_ground_and_crossings_each_round_before_the_final_partition() {
+        let ids: Vec<String> = steps(true).into_iter().map(|(id, _)| id).collect();
         let at = |id: &str| ids.iter().position(|i| i == id).unwrap();
         for round in 1..=DEVELOPMENT_EXPOSURE.len() {
-            let r = format!("round-{round}");
-            let growth = at(&format!("{r}/human.land.gather"));
-            let works = at(&format!("{r}/refinement.city-works"));
-            assert!(growth < works);
-            let order = [
-                "city.programs/town.districts",
-                "city.claims/town.land-competition",
-                "city.invest/town.collective-investment",
-                "city.routes/town.movement",
-                "city.landscape/town.construction",
-            ]
-            .map(|operation| at(&format!("{r}/built.layout/{operation}")));
-            assert!(works < order[0] && order.windows(2).all(|p| p[0] < p[1]));
-            assert!(
-                order[3]
-                    < at(&format!(
-                        "{r}/crossings/built.layout/city.routes/town.movement"
-                    ))
-            );
+            for turn in 1..=CITY_TURNS {
+                let r = turn_occurrence(round, turn);
+                let growth = at(&format!("{r}/human.land.gather"));
+                let works = at(&format!("{r}/refinement.city-works"));
+                assert!(growth < works);
+                let order = [
+                    "city.programs/town.districts",
+                    "city.claims/town.land-competition",
+                    "city.invest/town.collective-investment",
+                    "city.routes/town.movement",
+                    "city.landscape/town.construction",
+                ]
+                .map(|operation| at(&format!("{r}/built.layout/{operation}")));
+                assert!(works < order[0] && order.windows(2).all(|p| p[0] < p[1]));
+                assert!(
+                    order[3]
+                        < at(&format!(
+                            "{r}/crossings/built.layout/city.routes/town.movement"
+                        ))
+                );
+            }
         }
         let order = [
             format!(
-                "round-{}/built.layout/city.landscape/town.construction",
-                DEVELOPMENT_EXPOSURE.len()
+                "{}/built.layout/city.landscape/town.construction",
+                turn_occurrence(DEVELOPMENT_EXPOSURE.len(), CITY_TURNS)
             ),
             "final/built.layout/city.partition/town.districts".into(),
             "final/built.layout/city.publish/town.urban-geography".into(),

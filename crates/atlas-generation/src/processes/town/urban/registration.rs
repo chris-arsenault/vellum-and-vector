@@ -384,7 +384,7 @@ pub fn register(registry: &mut Registry, operations: Option<&Operations>) -> io:
                     return Ok(());
                 };
                 let mut urban = std::mem::take(&mut region.city.urban);
-                let round = region.round;
+                let turn = region.city.turn;
                 let result = (|| -> io::Result<()> {
                     let Some(Evidence::City(domain)) = input.initial.bind(|source| {
                         Ok(match source {
@@ -459,12 +459,14 @@ pub fn register(registry: &mut Registry, operations: Option<&Operations>) -> io:
                         Task::Defense(readiness) => {
                             investment::defense(state, &mut urban, &domain, boundary, readiness)
                         }
-                        Task::Primary if urban.layout_round == Some(round) => {
+                        // A turn's first routes step lays the roads; its second opens
+                        // gates where they cross the walls the turn has raised.
+                        Task::Primary if urban.layout_turn == Some(turn) => {
                             circulation::crossings(state, &urban)
                         }
                         Task::Primary => {
                             circulation::routes(state, &mut urban, &domain, boundary)?;
-                            urban.layout_round = Some(round);
+                            urban.layout_turn = Some(turn);
                             Ok(())
                         }
                         Task::Programs(settings) => programs::compete(

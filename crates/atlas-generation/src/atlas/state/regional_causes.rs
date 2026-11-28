@@ -187,4 +187,10 @@ impl State {
         }
         Ok(())
     }
+    /// Opens a City map's settlement turn, the `turn`th of the whole map.
+    pub fn begin_city_turn(&mut self, turn: usize) -> io::Result<()> {
+        self.require_regional()?;
+        self.regional.as_mut().unwrap().city.turn = turn;
+        Ok(())
+    }
 }

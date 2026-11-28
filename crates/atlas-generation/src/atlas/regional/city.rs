@@ -178,7 +178,12 @@ pub(crate) fn wall_places(
         attributes.insert("outgrown".into(), wall.outgrown.into());
         attributes.insert("condition".into(), wall.condition().into());
         attributes.insert("standingShare".into(), wall.standing_share().into());
-        attributes.insert("raisedInRound".into(), wall.round.into());
+        // A wall records the settlement turn it was begun in; the map tells the round of
+        // land development that turn belongs to, and nought for an earlier era's wall.
+        let round = wall
+            .round
+            .div_ceil(crate::field::refinement::people::CITY_TURNS);
+        attributes.insert("raisedInRound".into(), round.into());
         attributes.insert("enclosedCells".into(), wall.inside.len().into());
         attributes.insert("gates".into(), wall.gates.len().into());
         attributes.insert("enclosureAreaM2".into(), wall.area.into());
@@ -453,6 +458,7 @@ pub(crate) fn trace_people(state: &State, stage: &str) -> io::Result<()> {
         serde_json::json!({
             "stage": stage,
             "round": state.regional.as_ref().map_or(0, |r| r.round),
+            "turn": state.regional.as_ref().map_or(0, |r| r.city.turn),
             "total": total.round(),
             "inside": within.round(),
             "band": (total - within).round(),

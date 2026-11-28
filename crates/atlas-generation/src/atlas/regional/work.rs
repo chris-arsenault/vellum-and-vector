@@ -47,6 +47,7 @@ pub struct Inputs {
 pub struct Occurrence {
     pub physical: PhysicalContext,
     pub round: usize,
+    pub turn: usize,
     pub people: bool,
 }
 pub type Operation = Command<State, Occurrence>;
@@ -54,6 +55,8 @@ pub struct Work {
     pub clear: Operation,
     pub context: Operation,
     pub round: Operation,
+    /// Opens a City map's settlement turn: later steps read which turn is under way.
+    pub turn: Operation,
     pub relief: Operation,
     pub water_initialize: Operation,
     pub water_evolution: Operation,
@@ -116,6 +119,9 @@ impl Work {
         let round = command("round", CommandKind::Event, vec![], move |state, step| {
             state.begin_regional_round(&round_input.causes, step.round)?;
             Ok(())
+        });
+        let turn = command("turn", CommandKind::Event, vec![], |state, step| {
+            Ok(state.begin_city_turn(step.turn)?)
         });
         let water_initialize =
             development::water(input.clone(), environment.clone(), reads, field, true);
@@ -194,6 +200,7 @@ impl Work {
             clear,
             context,
             round,
+            turn,
             relief,
             water_initialize,
             water_evolution,

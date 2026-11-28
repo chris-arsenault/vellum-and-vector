@@ -28,7 +28,12 @@ follows the connected concentration of residents and built ground around the set
 accounting for slope and standing water on the parent map. It opens at the
 regional level whose cells give that extent a region's triangle count. It runs the
 regional sequence. The society rounds refine population and built stock on the shared field.
-Household placement reads the previous round's road access alongside food, work and
+A City map settles in turns inside each round of land development. In a turn the
+households settle on what the city's steps last left; then the district programs, land
+claims, walls and works, principal roads and built ground answer where the households now
+stand. A round holds several turns, so the city's people and its fabric meet more often
+than its land is developed, and each turn stands for an equal part of the round's years.
+Household placement reads the previous turn's road access alongside food, work and
 city template guidance. Each captured census describes a population spread across a
 catchment. Neighbouring catchments overlap on reachable ground, where roads, workplaces
 and housing determine the fine distribution. Households carry their identities with them.
@@ -47,7 +52,7 @@ further, by the share of the circuit that stands: a wall begun protects little a
 ruined one less each time more of it falls out of use. A landmark that needs a wall
 counts any circuit that has been begun. The City passes both to the society rounds with its road access
 and reservations. District centres are founded on built ground and stand as far apart
-as that ground warrants in each round, so a city that gathers onto less ground founds
+as that ground warrants in each turn, so a city that gathers onto less ground founds
 more of them where it has come to stand. Land-use areas and districts cover ground that
 is built on; the rest of the map is its countryside and neighbouring villages. No step
 fills an outline or sets a coverage.
@@ -63,8 +68,8 @@ shape land use and movement across the district, with local variation from terra
 occupation and earlier rounds of development. A home or water source can explain a
 district-wide effect. The district retains that origin as detail. POI siting and major
 works remain independent. Magical effects depend on the corresponding medium. These choices change
-land claims, investment, access and construction. Each round
-reads the previous round's occupied ground and access on the shared lattice.
+land claims, investment, access and construction. Each turn
+reads the previous turn's occupied ground and access on the shared lattice.
 
 An institution or major work holds the ground round it as its precinct where its claim is
 stronger than the households'. Its claim falls with the walk from its door. Theirs rises
@@ -89,8 +94,8 @@ circuit, an arc open to one side, an old wall deep inside a later one, a stump, 
 and no wall at all are what the walks and the wear leave behind for different towns,
 histories and rolls.
 
-Each era the town's record tells of builds against the town as it then was, and each round
-of the present era builds against the city as it stands. The town is the city's built
+Each era the town's record tells of builds against the town as it then was, and each
+settlement turn of the present era builds against the city as it stands. The town is the city's built
 ground. An earlier era's town stood on the most crowded share of that ground equal to its
 share of today's people, and it did not grow evenly: a many-scaled field of the era's own
 tilts which ground it favoured, so each era's town leans its own way. Today's town is
@@ -102,17 +107,23 @@ the more worthwhile the likelier; a civic order that holds a citadel draws every
 round more crowded ground. An edge is the rim of one body of the town: the crowded ground
 joined to its most crowded place, with whatever gardens, yards and ponds that ground
 surrounds. A quarter as crowded that lies apart across open fields is not walled with it.
-A wall the present era has begun keeps the line it was begun on through the rounds that
+A wall the present era has begun keeps the line it was begun on through the turns that
 follow, though the town grows past it or gathers behind it. The town's site, its standing
 as a realm's seat, a contest for it and its civic order weigh how readily it defends
 itself, and a draw for the era scales that weight into how threatened the era left it. The
 work the season gives is its means by how keenly that threat and the worth of the edge
 move it: an earlier era gives from its share of today's standing stock, and the present
-era's builders set out in a year dealt by chance and give what their supporters can do in
-the years each round stands for. An era that passes quietly lays a stump or nothing.
+era's builders set out in a year dealt by chance. By the end of any turn the town will
+have given its walls what its supporters could do in the years since, or its standing
+stock if that is less, by how keenly it is moved; a turn gives what that comes to less
+what is already spent, and work a turn leaves unspent waits for the next. Told so, the
+years give the same work however many turns tell them. Keenness is read again each turn:
+a town gives more as its stock grows or it is moved more keenly, and one that builds up
+against its own line finds the rest worth less and may leave the wall unfinished. An era
+that passes quietly lays a stump or nothing.
 
 Builders work one after another while the season has work to give. A builder takes the
-wall up where its line was left loose, in this round or an earlier one, and carries it on
+wall up where its line was left loose, in this turn or an earlier one, and carries it on
 the way it was going. Where no end is loose it sets out anew, on a stretch of the edge
 with none of its town's wall in sight, toward the side the era's threat came from, with
 chance in the choosing, and carries a wall both ways from there. It keeps to a ribbon of
@@ -132,9 +143,10 @@ pulls down what it laid since it went wrong.
 
 Wall falls in patches that shift from era to era: a little everywhere, more where built
 ground presses on it and its stone is taken, more where the quarter about it lies in ruin.
-An era's wear follows each earlier era's building, and each round takes its share of an
-era's wear from the walls of earlier eras. The present era keeps up the wall it is
-building.
+An era's wear follows each earlier era's building. As the present era passes, turn by
+turn, the walls of earlier eras lose what the era's patches cover by then, so an era told
+in many turns takes what it would take told in one. The present era keeps up the wall it
+is building.
 
 A wall shelters the ground it makes someone coming from outside the city go a long way
 round to reach, or keeps them from altogether: all the ground inside a closed circuit,
@@ -142,7 +154,7 @@ the ground close behind a long arc, none behind a stump. Water and ground too st
 wall are crossed many times more slowly than firm ground: a stream hinders, and a broad
 river or a cliff holds an approach off as a wall does and completes a side. Sheltered
 ground is worth more to households and to investment by the share of the wall that
-stands, so people and works gather behind what stands before the next round's builders
+stands, so people and works gather behind what stands before the next turn's builders
 read the city. An earlier era's wall that shelters too small a share of today's people is
 outgrown, and districts that hold it carry it as a trait. Principal roads crossing
 standing wall establish gates. Every wall with a stretch still standing is on the
@@ -161,7 +173,7 @@ its approach. Its commissioned design supplies the physical grounds. Principal j
 connect incoming ways, works and economic destinations. Later journeys reuse those routes
 and connect emerging districts where the existing journey is too indirect. Regional approaches
 and district journeys converge on centres supported by trade, work and civic activity.
-Routes that carry several journeys gain width and improve access in the next round.
+Routes that carry several journeys gain width and improve access in the next turn.
 The reach of a district centre scales with the settled area and the local quarter size.
 The road process selects pairs of endpoints and their trip demand before routing. The router
 can serve a pair over existing streets or survey a new connection between the same destinations.

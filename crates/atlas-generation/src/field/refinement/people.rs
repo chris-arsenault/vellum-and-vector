@@ -20,6 +20,47 @@ use serde_json::Value;
 use std::{cell::RefCell, io, rc::Rc};
 
 pub const DEVELOPMENT_EXPOSURE: [f64; 3] = [250.0, 60.0, 20.0];
+/// How many times a City map settles inside each development round. In a turn the people
+/// settle on what the city's steps left, and the city's claims, walls, roads and built
+/// ground answer them, so a round of land development holds this many meetings of the two.
+pub const CITY_TURNS: usize = 2;
+/// The years each City turn stands for, in order: every round's exposure shared equally
+/// among that round's turns.
+pub const CITY_TURN_YEARS: [f64; DEVELOPMENT_EXPOSURE.len() * CITY_TURNS] = {
+    let mut years = [0.0; DEVELOPMENT_EXPOSURE.len() * CITY_TURNS];
+    let mut turn = 0;
+    while turn < years.len() {
+        years[turn] = DEVELOPMENT_EXPOSURE[turn / CITY_TURNS] / CITY_TURNS as f64;
+        turn += 1;
+    }
+    years
+};
+/// Which City turn of the whole map, counted from one, is turn `turn` of round `round`.
+pub const fn city_turn(round: usize, turn: usize) -> usize {
+    (round - 1) * CITY_TURNS + turn
+}
+
+#[cfg(test)]
+mod turn_tests {
+    use super::*;
+
+    #[test]
+    fn a_rounds_turns_share_its_years_and_are_numbered_through_the_map() {
+        // In: the years each development round stands for.
+        // Out: the turns of a round stand for equal parts of its years, nothing lost,
+        // and the turns count on from round to round.
+        for (round, years) in DEVELOPMENT_EXPOSURE.iter().enumerate() {
+            let turns = &CITY_TURN_YEARS[round * CITY_TURNS..(round + 1) * CITY_TURNS];
+            assert!(turns.iter().all(|turn| *turn == turns[0]));
+            assert!((turns.iter().sum::<f64>() - years).abs() < 1e-9);
+        }
+        assert_eq!(city_turn(1, 1), 1);
+        assert_eq!(
+            city_turn(DEVELOPMENT_EXPOSURE.len(), CITY_TURNS),
+            CITY_TURN_YEARS.len()
+        );
+    }
+}
 
 #[derive(Clone, Default)]
 pub struct Parent {

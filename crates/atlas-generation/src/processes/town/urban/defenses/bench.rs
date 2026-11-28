@@ -1,5 +1,5 @@
 //! The city wall bench: a small city constructed on level ground and put through the real
-//! wall step for the three rounds a city map runs, in well under a second. A test states
+//! wall step for every settlement turn a city map runs, in well under a second. A test states
 //! what goes in (how many townsfolk each era, what moves the town to defend itself, its
 //! roll, how crowded and how built its ground) and checks what walls come out.
 //!
@@ -12,8 +12,10 @@ use super::*;
 use crate::{lattice::WorldLatticeOptions, processes::town::urban::fields::Claims};
 use atlas_map::Bounds;
 
-/// The years the three rounds of a city map stand for.
-const ROUNDS: [f64; 3] = crate::field::refinement::people::DEVELOPMENT_EXPOSURE;
+/// The years each sitting of the wall step stands for on a city map: one sitting to
+/// each of the map's settlement turns.
+const ROUNDS: [f64; crate::field::refinement::people::CITY_TURN_YEARS.len()] =
+    crate::field::refinement::people::CITY_TURN_YEARS;
 /// The people a square kilometre of fully built ground holds.
 const FULL: f64 = 20_000.;
 /// The side of the bench's ground and the radius of its city's outline, in metres.
@@ -68,16 +70,21 @@ impl Plain {
     }
     /// Reads the city as the wall step sees it in `round`.
     fn read<T>(&self, round: usize, read: impl FnOnce(&City) -> T) -> T {
+        self.read_told(&ROUNDS, round, read)
+    }
+    /// Reads the city as the wall step sees it in `round`, when its rounds stand for
+    /// the years in `told`.
+    fn read_told<T>(&self, told: &[f64], round: usize, read: impl FnOnce(&City) -> T) -> T {
         read(&City {
             mesh: &self.mesh,
             fields: &self.fields,
             capital: &self.capital,
             firm: &self.firm,
             round,
-            rounds: &ROUNDS,
+            rounds: told,
         })
     }
-    /// The walls the city has after its three rounds.
+    /// The walls the city has after all its rounds.
     pub(super) fn walls(&self, sponsors: &Sponsors) -> Vec<Wall> {
         self.walls_after(sponsors, ROUNDS.len())
     }
@@ -85,6 +92,12 @@ impl Plain {
     pub(super) fn walls_after(&self, sponsors: &Sponsors, rounds: usize) -> Vec<Wall> {
         (1..=rounds).fold(Vec::new(), |walls, round| {
             self.read(round, |city| raise(city, sponsors, walls).unwrap())
+        })
+    }
+    /// The walls the city has when its years are told in rounds of `told` years each.
+    pub(super) fn walls_told(&self, sponsors: &Sponsors, told: &[f64]) -> Vec<Wall> {
+        (1..=told.len()).fold(Vec::new(), |walls, round| {
+            self.read_told(told, round, |city| raise(city, sponsors, walls).unwrap())
         })
     }
     /// The cells standing wall lies on.
@@ -153,7 +166,8 @@ pub(super) struct Recorded {
 }
 impl Recorded {
     /// Reads a town's captured rounds from `directory`, or nothing where a map has not
-    /// written them.
+    /// written every one of them: a map still running, or one made when a city map had
+    /// fewer turns, would be replayed against the wrong years.
     pub(super) fn of(directory: &std::path::Path, town: &str) -> Option<Self> {
         let rounds: Vec<Captured> = (1..=ROUNDS.len())
             .map_while(|round| {
@@ -162,6 +176,9 @@ impl Recorded {
                     .ok()
             })
             .collect();
+        if rounds.len() < ROUNDS.len() {
+            return None;
+        }
         let first = rounds.first()?;
         let mesh = Self::lattice(first);
         let nearest = Self::nearest(&mesh, first);
@@ -714,6 +731,46 @@ fn a_gravely_threatened_town_lays_more_wall_than_one_barely_troubled() {
 }
 
 #[test]
+fn the_same_years_give_the_same_wall_however_many_rounds_tell_them() {
+    // In: one town whose work falls short of its circuit, with chance stilled, its
+    // era's years told in the three rounds of land development and in twice as many
+    // of half the length. Then a town of three eras under six rolls, told both ways.
+    // Out: the same length of new wall either way, a section or two aside, and of the
+    // older walls exactly the same sections left standing. A map that settles in more
+    // turns gives its walls more meetings with the town, not more work or more wear.
+    // This town's stock is what limits it and its ground does not change; the wall
+    // rule's own check covers a town its years limit and one that sets out late.
+    let whole = crate::field::refinement::people::DEVELOPMENT_EXPOSURE;
+    let halves: Vec<f64> = whole.iter().flat_map(|years| [years / 2.; 2]).collect();
+    let plain = Plain::city(60_000., 600.);
+    let mut short = town(&ONE_ERA, 0.02, 1);
+    short.wildness = 0.;
+    let [once, twice] = [&whole[..], &halves[..]].map(|told| laid(&plain.walls_told(&short, told)));
+    assert!(
+        once > 1_000. && (once - twice).abs() < 0.05 * once,
+        "{once} m told once, {twice} m told twice"
+    );
+    for roll in 1..=6 {
+        let sponsors = town(&THREE_ERAS, 1.5, roll);
+        let older = |told: &[f64]| -> Vec<Vec<bool>> {
+            plain
+                .walls_told(&sponsors, told)
+                .iter()
+                .filter(|wall| wall.inherited())
+                .map(|wall| {
+                    wall.sections
+                        .iter()
+                        .map(|section| section.stands())
+                        .collect()
+                })
+                .collect()
+        };
+        let (once, twice) = (older(&whole), older(&halves));
+        assert!(!once.is_empty() && once == twice, "roll {roll}");
+    }
+}
+
+#[test]
 fn a_closed_circuit_shelters_the_ground_inside_it_and_an_arc_little() {
     // In: a town with the work for its whole edge and chance stilled, so its builders
     // close the circuit; then the same town with a fifth of the causes.
@@ -749,7 +806,7 @@ fn present(walls: &[Wall]) -> Option<&Wall> {
 
 #[test]
 fn a_wall_that_has_closed_is_not_laid_again_in_later_rounds() {
-    // In: a town with ample cause, under six rolls, read after each of its three rounds.
+    // In: a town with ample cause, under six rolls, read after each of its rounds.
     // Out: once its wall has no loose end, later rounds add nothing to it: no round
     // lays a second wall over the first. Most rolls close in their first round of
     // building, so later rounds are put to the question.
@@ -775,15 +832,16 @@ fn a_wall_that_has_closed_is_not_laid_again_in_later_rounds() {
 
 #[test]
 fn a_town_with_older_walls_inside_it_still_closes_its_new_wall() {
-    // In: three eras of growth and ample cause in each, under ten rolls: two older
-    // walls, standing in part, lie inside the edge today's builders walk. Only rolls
-    // whose present era sets out in the first round are read: that round gives the work
-    // of centuries, so nothing but the rule could leave the wall open.
+    // In: three eras of growth and ample cause in each, under twenty-four rolls: two
+    // older walls, standing in part, lie inside the edge today's builders walk. Only
+    // rolls whose present era sets out in the first round are read: its town has all it
+    // will give its walls from the start and more than a century to give it in, so
+    // nothing but the rule could leave the wall open.
     // Out: today's wall has no loose end and shelters square kilometres. Old wall lying
     // near does not draw its builders off their line or leave them circling.
     let plain = Plain::city(60_000., 600.);
     let mut read = 0;
-    for roll in 1..=10 {
+    for roll in 1..=24 {
         let sponsors = town(&THREE_ERAS, 3., roll);
         if sponsors.begins(&ROUNDS) != 1 {
             continue;

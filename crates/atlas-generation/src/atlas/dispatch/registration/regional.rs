@@ -37,18 +37,26 @@ fn specification(name: &str, products: Vec<String>, workspace: bool) -> io::Resu
     spec.contract.produces = products;
     spec.parameters = serde_json::from_value(serde_json::json!({
         "round":{"type":"number","unit":null,"required":false,"default":0},
+        "turn":{"type":"number","unit":null,"required":false,"default":0},
         "people":{"type":"boolean","unit":null,"required":false,"default":false}
     }))?;
     Ok(spec)
 }
-fn occurrence(input: &Input) -> ExecutionResult<Occurrence> {
-    let round = input.number("round")?;
-    if !round.is_finite() || round < 0.0 || round.fract() != 0.0 || round > usize::MAX as f64 {
-        return Err(io::Error::other("Regional round must be a nonnegative integer").into());
+/// A round or turn number as the recipe gives it: a whole count from nought.
+fn count(input: &Input, name: &str) -> ExecutionResult<usize> {
+    let count = input.number(name)?;
+    if !count.is_finite() || count < 0.0 || count.fract() != 0.0 || count > usize::MAX as f64 {
+        return Err(
+            io::Error::other(format!("Regional {name} must be a nonnegative integer")).into(),
+        );
     }
+    Ok(count as usize)
+}
+fn occurrence(input: &Input) -> ExecutionResult<Occurrence> {
     Ok(Occurrence {
         physical: input.physical.context,
-        round: round as usize,
+        round: count(input, "round")?,
+        turn: count(input, "turn")?,
         people: input.flag("people")?,
     })
 }
@@ -115,6 +123,7 @@ const COMMANDS: &[(&str, CommandSelect, bool)] = &[
     ("clear-products", |w| &w.clear, false),
     ("context", |w| &w.context, true),
     ("round", |w| &w.round, true),
+    ("turn", |w| &w.turn, true),
     ("relief", |w| &w.relief, true),
     ("water-initialize", |w| &w.water_initialize, true),
     ("water-evolution", |w| &w.water_evolution, true),

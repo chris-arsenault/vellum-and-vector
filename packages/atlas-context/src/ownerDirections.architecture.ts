@@ -902,6 +902,13 @@ const directions: readonly OwnerDirection[] = [
     marks: ["crates/atlas-generation/src/processes/town/urban/defenses.rs"],
     test: "crates/atlas-generation/src/processes/town/urban/defenses/bench.rs",
   },
+  {
+    direction:
+      "city development repeats as turns inside each City refinement round; two turns per round is a starting value to judge by its results",
+    given: "2026-11-28",
+    marks: ["crates/atlas-generation/src/atlas/regional/sequence.rs"],
+    test: "crates/atlas-generation/src/atlas/regional/sequence.rs",
+  },
 ];
 
 const root = join(__dirname, "../../..");

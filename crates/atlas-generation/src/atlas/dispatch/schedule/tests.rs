@@ -347,6 +347,14 @@ fn production_recipes_keep_each_registered_caller_and_epoch_boundary() {
             REGION,
             regional::sequence::sequence(&features, &region).unwrap(),
         ),
+        (
+            true,
+            Site {
+                map_type: MapType::City,
+                cell_metres: 100.0,
+            },
+            regional::sequence::city(&features, &region).unwrap(),
+        ),
     ];
     for (regional, site, recipe) in configurations {
         let registry = Catalogue::atlas(
@@ -377,11 +385,27 @@ fn production_recipes_keep_each_registered_caller_and_epoch_boundary() {
                 .collect::<Vec<_>>()
         };
         if regional {
-            let gathering = ids(&compiled)
-                .into_iter()
-                .filter(|id| *id == "human.land.gather")
-                .count();
-            assert_eq!(gathering, 9);
+            // People gather three times in each settlement turn; a Region map settles
+            // once a round and a City map once in each of a round's turns.
+            use crate::field::refinement::people::{CITY_TURNS, DEVELOPMENT_EXPOSURE};
+            let turns = if site.map_type == MapType::City {
+                CITY_TURNS
+            } else {
+                1
+            };
+            let count = |process: &str| ids(&compiled).iter().filter(|id| **id == process).count();
+            assert_eq!(
+                count("human.land.gather"),
+                3 * DEVELOPMENT_EXPOSURE.len() * turns
+            );
+            assert_eq!(
+                count("refinement.turn"),
+                if site.map_type == MapType::City {
+                    DEVELOPMENT_EXPOSURE.len() * turns
+                } else {
+                    0
+                }
+            );
         }
         assert_eq!(occurrences(original), occurrences(compiled));
     }

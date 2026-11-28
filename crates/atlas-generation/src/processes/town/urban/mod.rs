@@ -66,8 +66,9 @@ pub struct Urban {
     dwelling_weight: f64,
     #[serde(default)]
     fields: fields::CityFields,
+    /// The settlement turn whose roads have been laid.
     #[serde(default)]
-    layout_round: Option<usize>,
+    layout_turn: Option<usize>,
     #[serde(default)]
     sponsors: Vec<investment::Site>,
     #[serde(default)]

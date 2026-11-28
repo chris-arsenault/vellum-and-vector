@@ -98,14 +98,14 @@ its new geography into another map.
 
 ## World products and regional context
 
-| Pillar    | World products                                                               | Regional use                                                                                                   |
-| --------- | ---------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| Terrain   | Continents, significant relief, glacial landforms and material histories     | Captured elevation, rock and fractures guide finer relief and coastal deformation.                             |
-| Hydrology | Physical drainage, lakes and named major waters                              | Regional runoff develops local catchments, streams, supported lakes and incision.                              |
-| Climate   | Temperature, moisture, precipitation and wind                                | Present conditions respond to finer relief and exposure.                                                       |
-| Ecology   | Cover, soil and significant landscapes                                       | Fine cover and classes respond to local water and soil; outlines share raster class boundaries.                |
-| Magic     | Sources, stocks, effects, distinct material histories and significant places | Captured present quantities resolve through each system's medium without renewing stocks or replaying history. |
-| Society   | People's layers, settlements, ways, identity shares, territories and events  | Inherited layers are lived once per development round; smaller places and ways are read from them.             |
+| Pillar    | World products                                                               | Regional use                                                                                                                                             |
+| --------- | ---------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Terrain   | Continents, significant relief, glacial landforms and material histories     | Captured elevation, rock and fractures guide finer relief and coastal deformation.                                                                       |
+| Hydrology | Physical drainage, lakes and named major waters                              | Regional runoff develops local catchments, streams, supported lakes and incision.                                                                        |
+| Climate   | Temperature, moisture, precipitation and wind                                | Present conditions respond to finer relief and exposure.                                                                                                 |
+| Ecology   | Cover, soil and significant landscapes                                       | Fine cover and classes respond to local water and soil; outlines share raster class boundaries.                                                          |
+| Magic     | Sources, stocks, effects, distinct material histories and significant places | Captured present quantities resolve through each system's medium without renewing stocks or replaying history.                                           |
+| Society   | People's layers, settlements, ways, identity shares, territories and events  | Inherited layers are lived in each development round, on a City map in each of the round's settlement turns; smaller places and ways are read from them. |
 
 Authoring and fixture processes (`gis.*`, `terrain.*`, `survey.*`,
 `history.rewrite`, `fixture.*`, `atlas.*`) act at the profile being edited and

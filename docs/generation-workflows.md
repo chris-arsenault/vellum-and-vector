@@ -177,7 +177,8 @@ initial organization and provide inflow; summits, lakes, settlements and landmar
 provide local context. Their named identity persists while location and extent can
 be refined. Existing settlements and works participate in local realization through
 the shared Ground and current routing. The inherited people live one pass on the
-finer land in each development round, and new local places and ways are read from
+finer land in each development round, a City map's in each of the round's settlement
+turns, and new local places and ways are read from
 their layers by the world's classifiers, as described under [Society](#society);
 refinement lives no human era.
 Newly accepted disaster events apply their catalogue's initialization Command once.
@@ -1127,14 +1128,14 @@ responses retain their world dimensional frame through `MapScale`; local terrain
 detail use the child's frame. Refresh replaces environmental contributions rather than
 repeatedly adding heat, fog or vegetation cooling to captured temperature.
 
-| Regional consumer                               | Shared producer or contract                                                                                                                                                                                          |
-| ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Terrain, escarpment springs and inherited folds | Ground intervals, finite extraction, groundwater emergence, yielding-plane geometry and continuity. Regional calderas, retreat and landmark conjunctions remain their terrain/POI work.                              |
-| Coasts and changed-shore drainage               | Shared coastal sediment transport, current ocean connectivity and receiving-shore forcing. Regional routing supplies captured incoming discharge to the shared water owners.                                         |
-| Climate and storm medium                        | Shared circulation and current environmental forcing replace captured contributions as local terrain and carriers change.                                                                                            |
-| Ecology, peat and moraines                      | Shared local vegetation development, organic burial, carbon-bearing sediment, groundwater return and actual ice debris, without historical aging.                                                                    |
-| Magic and named sources                         | Captured host cargo and fluid stores, source supply/location separation, coastal rays, geographic ward rims, distance-based strain and present door eligibility. No captured intensity floor may renew inventory.    |
-| People and existing works                       | Inherited layers lived once per development round through the world's pass with people's number kept; places, hinterlands, ways, crossings and mills read by the world's classifiers and published by the catalogue. |
+| Regional consumer                               | Shared producer or contract                                                                                                                                                                                                                                             |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Terrain, escarpment springs and inherited folds | Ground intervals, finite extraction, groundwater emergence, yielding-plane geometry and continuity. Regional calderas, retreat and landmark conjunctions remain their terrain/POI work.                                                                                 |
+| Coasts and changed-shore drainage               | Shared coastal sediment transport, current ocean connectivity and receiving-shore forcing. Regional routing supplies captured incoming discharge to the shared water owners.                                                                                            |
+| Climate and storm medium                        | Shared circulation and current environmental forcing replace captured contributions as local terrain and carriers change.                                                                                                                                               |
+| Ecology, peat and moraines                      | Shared local vegetation development, organic burial, carbon-bearing sediment, groundwater return and actual ice debris, without historical aging.                                                                                                                       |
+| Magic and named sources                         | Captured host cargo and fluid stores, source supply/location separation, coastal rays, geographic ward rims, distance-based strain and present door eligibility. No captured intensity floor may renew inventory.                                                       |
+| People and existing works                       | Inherited layers lived in each development round, and in each settlement turn of a City map's round, through the world's pass with people's number kept; places, hinterlands, ways, crossings and mills read by the world's classifiers and published by the catalogue. |
 
 ### Named relief
 

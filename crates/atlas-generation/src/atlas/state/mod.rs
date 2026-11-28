@@ -258,6 +258,10 @@ pub struct Regional {
 /// major works, sited in its first round; and the districts cut after its last.
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct City {
+    /// Which settlement turn of the whole map is under way, counted from one: a round of
+    /// land development holds several. Each turn's opening event sets it.
+    #[serde(default)]
+    pub turn: usize,
     #[serde(default)]
     pub urban: crate::processes::town::urban::Urban,
     pub template: Option<crate::town::templates::Selection>,
