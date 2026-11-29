@@ -36,6 +36,7 @@ pub(crate) fn publish(output: Publication<'_>, _: &Input) -> ExecutionResult<()>
         let layer = match e.kind.as_str() {
             "district" | "cityPlace" => "settlements",
             "thoroughfare" => "roads",
+            "urbanGround" => "landUse",
             "building" | "cityWall" => "structures",
             other => {
                 return Err(io::Error::other(format!("Unknown urban geography {other}")).into())

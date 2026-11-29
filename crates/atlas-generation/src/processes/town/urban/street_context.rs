@@ -248,10 +248,6 @@ fn land(
             }
         }
     }
-    // owner-direction(2026-11-25): neighborhoods can originate trade and working ground away from principal roads.
-    if tracts.is_empty() {
-        tracts.push(whole_district(spatial, outline, &district.attributes)?);
-    }
     for kind in ["park", "square", "building", "majorWork"] {
         for record in neighbours.iter().filter(|f| f.kind == kind) {
             let shape = record
@@ -269,33 +265,6 @@ fn land(
         }
     }
     Ok((reserves, tracts))
-}
-
-/// A district the City recorded no tracts in is one tract: its whole outline at the
-/// district's built share and crowding. Its housing, trade and workshops are the shares
-/// its program asks for, over all its ground and wherever its roads run.
-fn whole_district(
-    spatial: &dyn SpatialKernel,
-    outline: &Geometry,
-    attributes: &crate::features::records::Attributes,
-) -> io::Result<DistrictTract> {
-    let number = |key: &str| attributes.get(key).and_then(|v| v.as_f64());
-    let demands: Demands = attributes
-        .get("districtProgram")
-        .and_then(|program| program.get("demands"))
-        .map(|demands| serde_json::from_value(demands.clone()))
-        .transpose()?
-        .unwrap_or_default();
-    let built_share = number("builtShare");
-    let area = spatial.area(outline).map_err(io::Error::other)?;
-    Ok(DistrictTract {
-        civic: false,
-        developed_m2: area * built_share.unwrap_or(0.),
-        area: outline.clone(),
-        mix: UseMix::of(demands),
-        built_share,
-        density_per_km2: number("densityPerKm2"),
-    })
 }
 
 /// What the land holds at a point of a district, as the map's fields say it: wet ground,
@@ -458,36 +427,4 @@ pub(crate) fn respond(
     }
     *candidates = accepted;
     Ok(())
-}
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_district_without_city_tracts_is_one_tract_with_its_programs_mix() {
-        // In: a district 2 km by 1 km, four fifths built at 9,000 people a square
-        // kilometre, whose program asks for housing 1, trade 2 and workshops 1.
-        // Out: one tract over the whole outline with those figures, 1.6 km² of it
-        // developed, and a mix that is half trade.
-        let spatial = atlas_gis::geometry::NativeGeos::new(0.001).unwrap();
-        let outline = atlas_map::regions::rectangle(atlas_map::Bounds(0., 0., 2_000., 1_000.));
-        let attributes = serde_json::json!({
-            "builtShare": 0.8,
-            "densityPerKm2": 9_000.,
-            "districtProgram": {"demands": {
-                "housing": 1., "workshops": 1., "trade": 2.,
-                "gardens": 3., "commons": 0., "access": 1., "civic": 0.,
-            }},
-        });
-        let tract = whole_district(&spatial, &outline, attributes.as_object().unwrap()).unwrap();
-        assert!(!tract.civic);
-        assert_eq!(tract.built_share, Some(0.8));
-        assert_eq!(tract.density_per_km2, Some(9_000.));
-        assert!((tract.developed_m2 - 1.6e6).abs() < 1.);
-        assert_eq!(
-            serde_json::json!(tract.mix),
-            serde_json::json!({"housing": 0.25, "trade": 0.5, "workshops": 0.25})
-        );
-    }
 }

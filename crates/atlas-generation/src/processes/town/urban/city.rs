@@ -10,7 +10,7 @@ use crate::{
     field::refinement::courses::cell_at,
     human::{catalogue::LayerId, HumanField},
     spatial::Overlay,
-    town::city::hot_spots,
+    town::{city::hot_spots, templates::district::UseMix},
 };
 use atlas_map::{regions::parts, Geometry, Position};
 use std::io;
@@ -23,6 +23,7 @@ pub(super) fn districts(
 ) -> io::Result<()> {
     let kernel = state.spatial.as_ref();
     urban.districts.clear();
+    urban.tracts.clear();
     let frame = state
         .scope
         .outline
@@ -68,6 +69,13 @@ pub(super) fn districts(
         .map_err(|e| during("joining the precincts into districts", e))?;
     for (i, group) in districts.into_iter().enumerate() {
         let members = group.precincts.iter().map(|&j| &precincts[j]);
+        if let Some(program) = group.program.and_then(|j| urban.programs.get(j)) {
+            let mix = UseMix::of(program.demands);
+            let template = policy(state)?.selected.name();
+            urban
+                .tracts
+                .extend(members.clone().map(|p| tract(p, mix, template)));
+        }
         let residents: f64 = members.clone().map(|p| p.residents).sum();
         let developed: f64 = members.clone().map(|p| p.built).sum();
         let area: f64 = members.clone().map(|p| p.area).sum();
@@ -130,6 +138,25 @@ pub(super) fn districts(
         urban.districts.push(district);
     }
     Ok(())
+}
+
+/// One road-bounded piece of a district's ground as its street map takes it: the people
+/// and built share measured on it, and the housing, trade and workshop shares its
+/// district's program asks for, wherever the principal roads run.
+// owner-direction(2026-11-25): neighborhoods can originate trade and working ground away from principal roads.
+fn tract(piece: &super::partition::Precinct, mix: UseMix, template: &str) -> Element {
+    let mut tract = Element::new(piece.shape.clone(), "urbanGround", "General settlement");
+    let area = piece.area.max(f64::EPSILON);
+    for (key, value) in [
+        ("groundUse", serde_json::json!("General settlement")),
+        ("density", serde_json::json!(piece.residents * 1e6 / area)),
+        ("builtShare", serde_json::json!(piece.built * 1e6 / area)),
+        ("useMix", serde_json::json!(mix)),
+        ("settlementTemplate", serde_json::json!(template)),
+    ] {
+        tract.attributes.insert(key.into(), value);
+    }
+    tract
 }
 
 /// An error from one part of the district step, naming that part.

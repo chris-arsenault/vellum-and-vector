@@ -75,6 +75,10 @@ pub struct Urban {
     domain: Option<Geometry>,
     routes: Vec<Element>,
     districts: Vec<Element>,
+    /// The districts' ground as the road-bounded pieces they were joined from: what a
+    /// district's street map takes as its tracts, and where the map shows the city stands.
+    #[serde(default)]
+    tracts: Vec<Element>,
     captured: Vec<Feature>,
     district_child: bool,
 }
@@ -93,6 +97,7 @@ impl Urban {
             .iter()
             .chain(&self.routes)
             .chain(self.interior.iter().map(|(_, place)| place))
+            .chain(&self.tracts)
     }
     pub fn captured(&self) -> &[Feature] {
         &self.captured
