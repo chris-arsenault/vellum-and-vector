@@ -46,8 +46,6 @@ const SETTING_OUT: f64 = 0.5;
 const GATHERING: f64 = 0.5;
 /// The share of its room a cell holds when it counts as town.
 const FULL: f64 = 0.95;
-/// How many cells that take no settlers a crowd crosses in one step.
-const CROSSING: usize = 3;
 /// How far the ground's favour rises above and falls below ordinary ground.
 const FAVOUR: f64 = 0.5;
 /// The breadth of a swell of favour, in metres.
@@ -280,40 +278,12 @@ fn suits(field: &Field, city: &Guidance, favour: &Noise, cell: usize) -> f64 {
     )
 }
 
-/// The cells beside a cell and the share of a journey the step to each passes on.
-fn beside(field: &Field, work: &Work, cell: usize) -> io::Result<SmallVec<[(usize, f64); 3]>> {
-    let mut beside = SmallVec::new();
+/// The steps out of a cell: its neighbours and the share of a journey each step passes.
+fn ways(field: &Field, work: &Work, cell: usize) -> io::Result<SmallVec<[(usize, f64); 4]>> {
+    let mut ways = SmallVec::new();
     for edge in 0..3 {
         if let Some(next) = field.mesh().neighbor(cell, edge) {
-            beside.push((next, super::step_passed(work, cell, edge)?));
-        }
-    }
-    Ok(beside)
-}
-
-/// The steps out of a cell: to each cell beside it that takes settlers, and across cells
-/// that take none to the cells beyond them that do, each with the share of a journey it
-/// passes on. A lane the template reserves, a scarp or a stream a few cells wide is
-/// crossed in a step where the going passes it; anything wider is not.
-fn ways(
-    beside: impl Fn(usize) -> io::Result<SmallVec<[(usize, f64); 3]>>,
-    roomy: &[bool],
-    from: usize,
-) -> io::Result<SmallVec<[(usize, f64); 4]>> {
-    let mut ways = SmallVec::new();
-    let mut crossing: SmallVec<[(usize, f64, usize); 8]> = SmallVec::new();
-    crossing.push((from, 1., 0));
-    while let Some((at, passed, crossed)) = crossing.pop() {
-        let onward = beside(at)?
-            .into_iter()
-            .map(|(next, step)| (next, passed * step))
-            .filter(|&(next, through)| next != from && through > 0.);
-        for (next, through) in onward {
-            if roomy[next] {
-                ways.push((next, through));
-            } else if crossed < CROSSING {
-                crossing.push((next, through, crossed + 1));
-            }
+            ways.push((next, super::step_passed(work, cell, edge)?));
         }
     }
     Ok(ways)
@@ -380,16 +350,8 @@ fn cells(
             room: dry * (held.get(cell)? * buildable(slope.get(cell)?) * area + farm),
             suits: dry * suits(field, city, &favour, cell),
             pull: 0.,
-            ways: SmallVec::new(),
+            ways: ways(field, work, cell)?,
         });
-    }
-    // Ground with no room, and ground the template reserves, takes no settlers.
-    let roomy: Vec<_> = cells
-        .iter()
-        .map(|cell| cell.room > 0. && cell.suits > 0.)
-        .collect();
-    for (at, cell) in cells.iter_mut().enumerate() {
-        cell.ways = ways(|at| beside(field, work, at), &roomy, at)?;
     }
     let living: Vec<_> = cells.iter().map(|cell| cell.people).collect();
     let quarters = quarters(&at, &living);
@@ -670,36 +632,6 @@ mod tests {
         let far = pull([4_000., 0.], &quarters);
         assert!(near > between && near > far, "{near} {between} {far}");
         assert!((between - (4_500. + 1_000. / (1. + 0.975_f64.powi(2)))).abs() < 30.);
-    }
-
-    #[test]
-    fn a_step_crosses_a_few_cells_without_room_and_no_more() {
-        // In: a row of cells, each step passing half a journey; two cells without room
-        // lie after the first cell, and five after the fourth.
-        // Out: the first cell steps across the two to the fourth, passing an eighth of a
-        // journey; the fourth steps back the same way and not across the five.
-        let mut roomy = vec![true; 10];
-        for at in [1, 2, 4, 5, 6, 7, 8] {
-            roomy[at] = false;
-        }
-        let row = |passes: f64| {
-            move |at: usize| {
-                let mut beside = SmallVec::new();
-                if at > 0 {
-                    beside.push((at - 1, passes));
-                }
-                if at + 1 < 10 {
-                    beside.push((at + 1, passes));
-                }
-                Ok(beside)
-            }
-        };
-        let from_first = ways(row(0.5), &roomy, 0).unwrap();
-        assert_eq!(from_first.as_slice(), [(3, 0.125)]);
-        let from_fourth = ways(row(0.5), &roomy, 3).unwrap();
-        assert_eq!(from_fourth.as_slice(), [(0, 0.125)]);
-        // Where the going passes nothing, nothing is crossed.
-        assert!(ways(row(0.), &roomy, 0).unwrap().is_empty());
     }
 
     #[test]
