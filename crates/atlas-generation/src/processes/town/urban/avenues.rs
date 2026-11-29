@@ -321,7 +321,6 @@ impl<'a> Avenues<'a> {
         Ok(station)
     }
 
-    // owner-direction(2026-11-25): major thoroughfares share a corridor when later journeys would build parallel avenues a few metres apart.
     pub fn share(
         &self,
         spatial: &dyn SpatialKernel,

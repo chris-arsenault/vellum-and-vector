@@ -42,7 +42,6 @@ impl<'a> Paint<'a> {
         Ok((values(&mut self.surface)?, values(&mut self.natural)?))
     }
     pub fn pixel(&self, surface: f64, natural: f64) -> [f32; 4] {
-        // owner-direction(2026-11-17): the deployed version must look like the approved surface screenshots
         self.colors.pixel(surface, natural)
     }
 }

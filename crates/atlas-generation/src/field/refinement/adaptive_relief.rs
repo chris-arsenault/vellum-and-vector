@@ -67,7 +67,6 @@ pub fn synthesize<'a>() -> Command<Field, Input<'a>> {
             let [ox, oy] = field.mesh.origin();
             let mut result = Summary::default();
             let mut square = 0.0;
-            // owner-direction(2026-10-29): child elevation and coastline may change freely, including at their edges
             for cell in 0..field.mesh.len() {
                 let [x, y] = field.mesh.position(cell);
                 let x = ox + x;

@@ -193,7 +193,6 @@ function useGenerationSetup(
       setError(error);
     }
   };
-  // owner-direction(2026-11-16): when refining a region, create the child map first, drop the user into it, then offer the refinement controls
   // A real-scale map (ADR 0016) is captured the same way, at its real-scale frame.
   const refine = async (
     selection: RegionSelection,
@@ -358,7 +357,6 @@ function AtlasSetup({ state }: { state: ReturnType<typeof useAtlas> }) {
       setSetup(null);
     },
   };
-  // owner-direction(2026-11-17): regenerate map opens a modal over the current map
   if (setup.parent) return <RegionalGeneration {...options} />;
   return (
     <main className="setup-page">

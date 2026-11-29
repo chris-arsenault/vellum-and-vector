@@ -63,10 +63,6 @@ pub enum Investment {
     /// In one pass over a finer map.
     Spatial(Building),
 }
-// owner-direction(2026-11-27): physically and socially motivated processes create built ground as a numeric field, the way ice coverage, rivers and population migration are created, with no simple formula equating people to built ground
-// owner-direction(2026-11-27): the processes are tunable so towns, cities and districts come out right
-// owner-direction(2026-11-27): tenement density of people is much higher, near-wall density higher and noble estate density lower because the processes work together
-// owner-direction(2026-11-27): city districts should have near 100 percent urban coverage
 pub const BUILT_GROUND: Contract<Investment, LayerId> = Contract {
     id: "human.land.harden",
     effect: "Allocate built land and investment where households and businesses use them",

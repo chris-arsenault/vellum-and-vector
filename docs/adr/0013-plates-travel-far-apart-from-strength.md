@@ -1,10 +1,7 @@
 # 0013 — Plates travel far, apart from tectonic strength
 
 Owner directions of 2026-11-06 and 2026-11-07, restated 2026-11-12 after they were lost twice.
-The code is the authority; the lines that carry these directions are marked `owner-direction`
-and listed in `packages/generation/src/ownerDirections.architecture.ts`
-([whose direction the code carries](../../AGENTS.md#whose-direction-the-code-carries)). The
-first three points of the decision are the owner's; the fourth, and the mechanism of a
+The first three points of the decision are the owner's; the fourth, and the mechanism of a
 per-epoch share, are agent-derived.
 
 ## Context

@@ -292,7 +292,6 @@ pub(super) fn route_connections(
         if path.len() < 2 {
             continue;
         }
-        // owner-direction(2026-11-24): local numeric geography shapes the course of principal roads between their junctions.
         let style = s.alignment(&path);
         let mut used = Vec::new();
         let length = path

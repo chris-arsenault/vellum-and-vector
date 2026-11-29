@@ -78,7 +78,6 @@ macro_rules! works {
     (@sites $more:expr) => { $more };
 }
 
-// owner-direction(2026-11-19): great works are meta types only, with significant variation per type and no set proper name.
 works! {
     Library("library","Library", |s,_| Some(s.works.ice_record.or(s.institution).unwrap_or(s.centre)), |_| None, Free, false, [Learning,GuildHall],
         [("Repository",Learning,32.,42.,Land),("Copyists' workshop",DomesticCraft,19.,27.,Land)],

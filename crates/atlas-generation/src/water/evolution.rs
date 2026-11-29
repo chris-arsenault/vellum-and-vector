@@ -252,7 +252,6 @@ pub(super) fn refresh_reach_water(
     Ok(())
 }
 impl ReachStore {
-    // owner-direction(2026-11-12): rivers are kept things that processes change; cells hold quantities and are never rivers.
     pub fn advance(&mut self, env: &impl RiverEnvironment) -> io::Result<()> {
         let mut owner = vec![0; env.count()];
         for reach in self.reaches().filter(|reach| !reach.dry) {

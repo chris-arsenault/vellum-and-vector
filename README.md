@@ -331,10 +331,8 @@ pnpm --dir frontend test src/mapRasterSamples.test.ts
 cargo test -p atlas-generation --test storage
 ```
 
-The TypeScript generator, its tests and its development harness are preserved in
-[the reference archive](archive/typescript/README.md), outside normal CI and application
-imports. The old `test:generation` and `harness` commands are retired from the active
-workspace. Reference checks are optional; no archived generator is an application fallback.
+The TypeScript generator, its tests and its development harness are deleted, along with
+the old `test:generation` and `harness` commands. Git history holds the source.
 Fine workload verification still requires separate authorization.
 
 Browser tests import `test` from `frontend/tests/uiTest.ts`. Every journey receives
@@ -386,5 +384,5 @@ presentation service requires explicit authorization.
 ## License
 
 Project code is under the [MIT license](LICENSE), except the Rust naming port in
-[`crates/atlas-names`](crates/atlas-names/LICENSE) and its archived TypeScript source,
-which carry the PolyForm Noncommercial 1.0.0 license.
+[`crates/atlas-names`](crates/atlas-names/LICENSE), which carries the PolyForm
+Noncommercial 1.0.0 license.

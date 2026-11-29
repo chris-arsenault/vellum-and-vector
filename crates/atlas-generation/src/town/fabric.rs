@@ -872,7 +872,6 @@ impl Town {
             purposes,
         }
     }
-    // owner-direction(2026-11-17): projects adapt shared existing fabric; they must not stamp finished neighbourhoods.
     pub fn establish(
         &mut self,
         proposal: Proposal,

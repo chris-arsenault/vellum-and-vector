@@ -44,7 +44,6 @@ const plotColours: Record<string, string> = {
   field: "#c9bb8d",
   square: "#d9cbaf",
 };
-// owner-direction(2026-11-18): colour house roofs by residential, civic and economic function.
 export function roofColour(buildingFunction: unknown): string | undefined {
   return typeof buildingFunction === "string" ? roofPalette.get(buildingFunction) : undefined;
 }

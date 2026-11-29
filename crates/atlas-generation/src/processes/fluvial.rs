@@ -228,7 +228,6 @@ fn execute(
         let cell = order.get(at)? as usize;
         let area = work.mesh.area(cell);
         if work.water.column.kind.get(cell)? == 1 {
-            // owner-direction(2026-11-13): add the river-mouth sediment deposition process back.
             settle_at_sea(work, cell, &mut moving)?;
             let own_floor = work.load.take(cell, work.load.amount(cell)?)?;
             work.ground.carry_out(

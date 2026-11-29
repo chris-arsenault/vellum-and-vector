@@ -1388,7 +1388,6 @@ fn elapsed(city: &City) -> f64 {
 /// round the present era's builders walk and the walls of earlier eras lose what the
 /// present era's wear covers by the round's end. The ground each wall shelters is then
 /// found again, so the next round's people and works gather behind what stands.
-// owner-direction(2026-11-28): a wall enclosing twice the built ground is acceptable only when that is not always the case; sometimes there are interior walls, no walls, half decayed walls or several walls
 pub(super) fn raise(
     city: &City,
     sponsors: &Sponsors,

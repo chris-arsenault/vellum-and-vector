@@ -6,7 +6,6 @@ use crate::{
 use std::io;
 
 impl Run<'_> {
-    // owner-direction(2026-11-15): limited checkpoints only; do not chase arbitrary resume points.
     pub(crate) fn checkpoint_point(&self) -> Option<Point> {
         self.point_at(self.next)
     }

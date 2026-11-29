@@ -114,7 +114,6 @@ impl InheritedProgram {
     pub(crate) fn livelihood(&self) -> Activity {
         self.economic.activity()
     }
-    // owner-direction(2026-11-26): the district catalog is the design authority and Street responses reflect City behavior
     pub(crate) fn street_demand(&self, land: DistrictLand, mix: UseMix) -> Demands {
         let mut demand = Demands::default();
         self.economic.respond_to_frontage(land, mix, &mut demand);
@@ -321,7 +320,6 @@ impl Trope {
         }
     }
 
-    // owner-direction(2026-11-25): traits affect the whole district, even when they have a single point of origin.
     pub fn shape_district(self, land: DistrictLand, d: &mut Demands) {
         use Trope::*;
         let frontage = land.access / (1. + land.access);

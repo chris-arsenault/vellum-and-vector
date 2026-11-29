@@ -143,7 +143,6 @@ pub(super) fn districts(
 /// One road-bounded piece of a district's ground as its street map takes it: the people
 /// and built share measured on it, and the housing, trade and workshop shares its
 /// district's program asks for, wherever the principal roads run.
-// owner-direction(2026-11-25): neighborhoods can originate trade and working ground away from principal roads.
 fn tract(piece: &super::partition::Precinct, mix: UseMix, template: &str) -> Element {
     let mut tract = Element::new(piece.shape.clone(), "urbanGround", "General settlement");
     let area = piece.area.max(f64::EPSILON);

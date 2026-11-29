@@ -59,7 +59,6 @@ pub(super) fn compete(
     let n = mesh.len();
     if u.fields.stencil.is_empty() {
         let positions: Vec<_> = (0..n).map(|c| pos(position(mesh, c))).collect();
-        // owner-direction(2026-11-24): retain the City stencil as a very strong interior development prior with supported outskirts
         let membership: Vec<_> = state
             .spatial
             .covers_points(state.scope.settled_outline(), &positions)
@@ -122,14 +121,12 @@ fn found(
     let mesh = f.mesh();
     let points: Vec<_> = (0..mesh.len()).map(|c| position(mesh, c)).collect();
     let (mut support, assets, residents) = district_support(state, u, template, &points)?;
-    // owner-direction(2026-11-24): geography and social processes determine district count and districts cover all districtable ground
     let area: f64 = support
         .iter()
         .enumerate()
         .filter(|(_, score)| **score > 0.)
         .map(|(c, _)| mesh.area(c))
         .sum();
-    // owner-direction(2026-11-24): tune how far a district centre serves, leaving the district count to the city.
     let reach = catchment(template.quarter(), area, mesh.spacing(), catchment_scale);
     let mut draws = retained_draws(state, &points, &mut support)?;
     let centres = new_centres(

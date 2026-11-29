@@ -49,7 +49,6 @@ impl GenerationControl for BrowserControl {
         self.host.report(&json).map_err(failure)
     }
     async fn yield_control(&self) -> ControlResult<()> {
-        // owner-direction(2026-11-14): generation must be Rust only
         // Bind the browser event loop directly; no TypeScript scheduling callback or timer.
         let channel = EventChannel::new().map_err(failure)?;
         let receive = channel.port1();

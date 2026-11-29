@@ -8,7 +8,6 @@ use std::{collections::BTreeMap, io};
 const PAGE_SIZE: usize = 256;
 impl PostgresMaps {
     pub fn list_saved(&self, cursor: Option<Id>) -> io::Result<Page<SavedMap>> {
-        // owner-direction(2026-11-15): if it is on the server, it is a world; no Save action is required
         let rows = self.query(
             "SELECT h.map_id,h.revision,s.data FROM map.heads h JOIN map.revisions r USING(map_id,revision) LEFT JOIN map.saved s ON s.map_id=h.map_id WHERE h.map_id>$1 AND r.complete ORDER BY h.map_id LIMIT $2",
             &[&uuid(cursor.unwrap_or(Id::NIL)), &((PAGE_SIZE + 1) as i64)],

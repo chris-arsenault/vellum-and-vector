@@ -79,7 +79,6 @@ overlapping thematic layers and located templates.
 | `frontend/tests`                         | Browser UI wiring tests on fixture worlds                               |
 | `packages/transport`                     | Local/remote GIS and generation facades                                 |
 | `packages/engine`                        | Generated WASM artifact and browser initialization binding              |
-| `archive/typescript`                     | Unused TypeScript reference generator, tests and development harness    |
 | `crates/atlas-names`                     | Name generation (PolyForm Noncommercial license)                        |
 | `infrastructure/terraform`               | Frontend-only Ahara website hosting                                     |
 | `packages/map`, `packages/atlas-context` | Finished-map values and separate map/generation service contracts       |
@@ -95,8 +94,8 @@ The migration follows [ADR 0015](docs/adr/0015-finished-maps-and-execution-hosts
 pure browser or pure LAN backend, separate map and generation schemas, one shared
 Rust native/WASM engine. Active TypeScript is limited to UI, view code and local/remote
 facade/platform bindings. Rust owns application, naming, publication and storage behavior.
-Presentation reads only published GIS storage. The old generator
-and its tests are archived outside normal CI. The browser workspace keeps records in SQLite/RTree with GEOS and
+Presentation reads only published GIS storage. The old TypeScript generator
+and its tests are deleted. The browser workspace keeps records in SQLite/RTree with GEOS and
 numerical resources in OPFS; **Save map** keeps a map across reloads, and unsaved
 changes disappear on reload. The
 [generation workflow design](docs/generation-workflows.md) defines the common

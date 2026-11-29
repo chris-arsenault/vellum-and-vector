@@ -116,7 +116,6 @@ fn round_turns(path: &[Point]) -> Vec<Point> {
     result
 }
 
-// owner-direction(2026-11-25): a switchback follows the elevation on both legs of the hillside.
 pub(super) fn traverse(s: &Survey<'_>, run: &[Point], heights: &[f64]) -> Option<Vec<Point>> {
     let (a, b) = (run[0], *run.last()?);
     let rise = heights.last()? - heights[0];

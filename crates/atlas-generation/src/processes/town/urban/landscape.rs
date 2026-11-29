@@ -338,7 +338,6 @@ fn occupation(x: super::fields::Claims, access: f64, inside: bool) -> f64 {
     (x.home * (0.70 + 0.42 * access) + x.work * 0.65 + x.built * 3.) / reserve
 }
 
-// owner-direction(2026-11-27): city districts should have near 100 percent urban coverage
 /// Ground belongs to a district where claims occupy it and more of it is built than not.
 /// The interior prior strengthens local claims; it cannot claim unoccupied land on its own.
 fn district_margin(occupied: f64, demand: f64, built: f64) -> f64 {

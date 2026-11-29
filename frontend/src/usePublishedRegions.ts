@@ -277,7 +277,6 @@ export function usePublishedRegionPresentation(
   regions: PublishedRegionsState
 ) {
   return useMemo(
-    // owner-direction(2026-11-17): a selection is temporary geography to act on, not a permanent map scope
     () => ({ ...value, ancestry: regions.ancestry }),
     [value, regions.ancestry]
   );

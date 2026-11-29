@@ -123,7 +123,6 @@ impl Input {
     }
     fn workspace(&self, folder: &Path, full_recipe: bool) -> io::Result<Workspace> {
         let path = folder.join("records.sqlite");
-        // owner-direction(2026-11-25): the harness itself retains the feature records needed to inspect full-map trials.
         let workspace = if full_recipe {
             Workspace::open(Rc::new(atlas_gis::sql::Database::open(path)?))?
         } else {

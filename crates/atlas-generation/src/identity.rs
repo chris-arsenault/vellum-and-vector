@@ -21,7 +21,6 @@ pub fn semantic_id(world: Id, kind: &str, key: &str) -> Id {
 /// Neither is the identity the map is stored under. A world's lineage comes from its seed
 /// and a refined map's from its parent's lineage and its selection, so the same map
 /// generated twice names every record alike, draws alike and orders alike.
-// owner-direction(2026-11-28): all randoms are deterministic random using known seeds and hashes, so nothing needs pinning; this is corrected at the fundamental level
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Lineage {

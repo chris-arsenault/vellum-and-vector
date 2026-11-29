@@ -15,7 +15,6 @@ fn main() -> io::Result<()> {
         .unwrap_or_else(|_| "127.0.0.1:4123".into())
         .parse()
         .map_err(io::Error::other)?;
-    // owner-direction(2026-11-13): backend has LAN-only access and no public route
     if !lan(address.ip()) {
         return Err(io::Error::other(
             "Bind the atlas backend to a loopback or private LAN address",

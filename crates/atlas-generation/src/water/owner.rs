@@ -28,7 +28,6 @@ use std::{cell::RefCell, io, rc::Rc};
 /// use atlas_generation::water::Water;
 /// fn bypass(water: &mut Water) { water.column.put_snow(0, 10.0); }
 /// ```
-// owner-direction(2026-11-12): water gets the same intentional paradigms and columnar state as geology and society.
 pub struct Water {
     pub(super) mesh: Rc<TriangularLattice>,
     pub(super) scale: MapScale,

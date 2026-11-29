@@ -40,7 +40,6 @@ pub struct Bindings {
     inherited: BTreeSet<String>,
 }
 impl Bindings {
-    // owner-direction(2026-11-14): map production belongs in Rust; TypeScript is UI, view code and facade.
     pub fn new(mut input: Input, prepared: &PreparedRequest) -> io::Result<(Self, Plan)> {
         input.scope = prepared.geography.scope.clone();
         input.precision = prepared.geography.frame.scope.precision;

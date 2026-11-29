@@ -57,7 +57,6 @@ struct PremisesBid<'a> {
 }
 pub fn advance(town: &mut Town, context: &mut Frontage<'_>) -> io::Result<()> {
     let trace = std::env::var("ATLAS_TRACE_TOWN").is_ok_and(|name| name == town.seat.name);
-    // owner-direction(2026-11-17): human-layer density is an approximate census, not a placement obligation; artistic composition takes priority over numerical accuracy.
     // A share of residents contributes labour to premises during each development pass.
     town.effort += (town.seat.story.people.max(0.) * context.exposure * 0.018)
         * (1.

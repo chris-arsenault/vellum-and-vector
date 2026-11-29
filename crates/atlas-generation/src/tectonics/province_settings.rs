@@ -2,7 +2,6 @@ use crate::scale_settings::{ResolvedSettings, ScaleDefinition};
 use serde::Deserialize;
 
 pub fn settings() -> ScaleDefinition {
-    // owner-direction(2026-11-07): plate travel is a share of the world's size, not a fixed distance.
     ScaleDefinition::from_value(serde_json::json!({ "kind":"relative-settings", "values": {
         "PlateDriftPerMyr":{"kind":"relative-measure","fraction":0.025,"dimension":1,"exponent":1},
         "ContinentalTransitionWidth":{"kind":"relative-measure","fraction":0.065,"dimension":1,"exponent":1},

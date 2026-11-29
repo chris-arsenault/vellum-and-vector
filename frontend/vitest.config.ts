@@ -10,7 +10,6 @@ export default defineConfig({
       "src/**/*.generation.test.ts",
       "src/**/*.scale.test.ts",
       "../packages/**/*.integration.test.ts",
-      "../archive/**",
     ],
     setupFiles: ["./src/testSetup.ts"],
     testTimeout: 30000,

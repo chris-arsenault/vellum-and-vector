@@ -14,7 +14,6 @@ const BATCH: usize = 256;
 
 pub(super) use atlas_generation::processes::town::urban::fixed_geography;
 pub(super) fn capture_id(region: &Region<'_>, feature: &Feature, urban: bool) -> Id {
-    // owner-direction(2026-11-23): City district boundaries and identities are final at City scale
     if urban && fixed_geography(&feature.kind) {
         feature.id
     } else {

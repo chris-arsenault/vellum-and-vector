@@ -62,7 +62,6 @@ pub(super) fn validate_choices(choices: &crate::parameters::Values) -> std::io::
 }
 /// The layout setting's choices; `story` lets each settlement's own story decide.
 pub const LAYOUTS: [&str; 6] = ["story", "organic", "grid", "radial", "linear", "walled"];
-// owner-direction(2026-11-18): town development runs independently of regional development rounds.
 pub fn sequence(
     catalogue: &super::features::Catalogue,
     context: &super::features::Context<'_>,
@@ -73,7 +72,6 @@ pub fn sequence(
         ..context.clone()
     };
     let mut sequence = catalogue.compose("town.initialize", "town", &context, &Values::new())?;
-    // owner-direction(2026-11-18): grow towns from an inhabited kernel across roughly 18 recurring iterations of comparable magnitude.
     for round in 0..settings::DEVELOPMENT_ROUNDS {
         sequence.extend(catalogue.compose(
             "town.develop",

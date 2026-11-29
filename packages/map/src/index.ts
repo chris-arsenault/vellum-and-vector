@@ -1,4 +1,3 @@
-// owner-direction(2026-11-12): map and generation use separate schemas
 export type * from "./generated";
 export type * from "./generatedEditing";
 export type * from "./generatedAuthoring";

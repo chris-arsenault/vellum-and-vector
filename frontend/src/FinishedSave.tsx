@@ -42,7 +42,6 @@ export function FinishedSave({ context, map, saved, value, navigation, edits }: 
   // Save waits while the building floors are read, so it records them as they stand.
   const ready = navigation !== null && map.state === "complete" && !reading;
   const automatic = context.mode === "backend" && !clean && ready;
-  // owner-direction(2026-11-15): server maps and their view preferences do not require a Save action
   useEffect(() => {
     if (!automatic || save.isPending || save.isError) return;
     const timer = setTimeout(() => persist(), 500);

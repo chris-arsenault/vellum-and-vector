@@ -158,7 +158,6 @@ pub fn physical(
                     .is_some_and(|bound| epochs.last().is_some_and(|last| last.id != bound.id))
             })
             .collect::<Vec<_>>();
-        // owner-direction(2026-11-19): the final geologic era happens in the middle of human history.
         epoch_body.extend(people::era_loop(&context, &early, |era| {
             era.bound_epoch(epochs).map(|e| e.id.clone())
         })?);

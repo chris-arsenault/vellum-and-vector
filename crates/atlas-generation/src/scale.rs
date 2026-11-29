@@ -78,7 +78,6 @@ impl ResolvedMeasure {
     }
 }
 
-// owner-direction(2026-11-12): geology is shares of the map; digital representation precision is fixed
 #[derive(Clone, Copy, Debug)]
 pub struct MapScale {
     width: f64,

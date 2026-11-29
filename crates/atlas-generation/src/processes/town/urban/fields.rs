@@ -3,7 +3,6 @@
 use crate::{atlas::state::State, lattice::TriangularLattice};
 use serde::{Deserialize, Serialize};
 
-// owner-direction(2026-11-24): City processes interact across rounds by reading and writing shared numeric fields.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub(super) struct CityFields {
     #[serde(default)]

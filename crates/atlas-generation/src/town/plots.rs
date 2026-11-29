@@ -17,7 +17,6 @@ pub struct Slot {
     pub habitat: super::templates::Habitat,
     pub tenure: super::templates::Tenure,
     pub participant: Option<super::fabric::HoldingId>,
-    // owner-direction(2026-11-18): individual buildings can grow on land without a street
     pub street: Option<usize>,
     pub side: Side,
     pub along: f64,

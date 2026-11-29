@@ -38,7 +38,6 @@ impl Ground {
         })
     }
     pub fn realize_contacts(&mut self, plan: &Plan) -> io::Result<()> {
-        // owner-direction(2026-11-12): what is inside a parent cell comes from the rock column, shaped by all the relevant processes.
         self.resolve_contacts(plan, Facet::Land, &plan.beds.land)?;
         self.resolve_contacts(plan, Facet::Cut, &plan.beds.cut)?;
         for &cell in &plan.cells {

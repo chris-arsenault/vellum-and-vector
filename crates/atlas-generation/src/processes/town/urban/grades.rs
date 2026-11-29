@@ -196,7 +196,6 @@ impl Survey<'_> {
         steepest(&walk, &self.profile(&walk))
     }
 
-    // owner-direction(2026-11-25): keep the ravines and address road grade with switchbacks and bridges.
     pub fn road(&self, geometry: Geometry, class: &str, width: f64) -> Element {
         let Geometry::LineString { coordinates } = &geometry else {
             return Element::way(geometry, "thoroughfare", class, width);

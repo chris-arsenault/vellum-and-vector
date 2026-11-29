@@ -165,7 +165,6 @@ impl Recovery for JobFiles {
             written_at: now(),
             elapsed_seconds: self.elapsed_before + self.started.elapsed().as_secs_f64(),
         };
-        // owner-direction(2026-11-15): only one checkpoint per job - overwrite data, not new.
         self.atomic("checkpoint", |writer| {
             ciborium::into_writer(&checkpoint, &mut *writer).map_err(io::Error::other)?;
             write(writer)

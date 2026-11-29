@@ -115,8 +115,6 @@ pub(super) fn routes(
             1.
         }
     };
-    // owner-direction(2026-11-24): principal roads grow from whole-city journeys, then refine their alignment and district connections.
-    // owner-direction(2026-11-25): select road endpoints separately from routing between them.
     let plan = super::endpoints::select_endpoints(
         state,
         u,

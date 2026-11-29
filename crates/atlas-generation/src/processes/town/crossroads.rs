@@ -75,7 +75,6 @@ fn crossing(course: Course, ground: &Ground) -> Option<Street> {
     Some(street)
 }
 
-// owner-direction(2026-11-18): major crossings of the main road lead out into the countryside.
 pub(super) fn establish(
     town: &mut Town,
     context: &mut Frontage<'_>,

@@ -236,8 +236,6 @@ pub struct EditRecord {
 }
 
 /// The real-scale block of a map that accepts edits.
-// owner-direction(2026-11-16): its time to introduce manual authoring for real scale only
-// owner-direction(2026-11-21): authoring of every level, world, region and city, starting from a blank all-ocean map; the same operations for agents over MCP
 pub fn editable(map: &MapDescriptor) -> Result<&RealScale, String> {
     map.real_scale.as_ref().ok_or_else(|| {
         "Only real-scale and authored maps can be edited; generated world and regional maps are read-only".into()

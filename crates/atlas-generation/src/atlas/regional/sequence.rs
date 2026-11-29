@@ -122,7 +122,6 @@ fn rounds(catalogue: &Catalogue, context: &Context<'_>, city: bool) -> io::Resul
         develop_settlement(city, society, group, span, &mut body, round)?;
     }
     if city {
-        // owner-direction(2026-11-24): City districts partition the developed main settlement after competing processes; ordinary streets and blocks belong to district maps
         body.extend(group("city.partition", "final", 0.)?);
     }
     body.extend(refresh(catalogue, &context, "final")?);
@@ -215,8 +214,6 @@ fn develop_settlement(
         &occurrence,
         Values::from_iter([("people".into(), society.into())]),
     ));
-    // owner-direction(2026-11-28): city development repeats as turns inside each City refinement round; two turns per round is a starting value to judge by its results
-    // owner-direction(2026-11-28): extra turns follow the same methodology as all other interactions, where mostly the same processes are run and feed forward and back, with a one-time initialization for processes that cannot repeat; nothing is custom for turns
     let turns = if city { CITY_TURNS } else { 1 };
     for turn in 1..=turns {
         settle(city, society, &group, body, [round, turn])?;
@@ -281,7 +278,6 @@ fn settle_city(
     body: &mut Sequence,
     occurrence: &str,
 ) -> io::Result<()> {
-    // owner-direction(2026-11-24): district programs shape City geography before permanent district boundaries are drawn
     for slot in [
         "city.programs",
         "city.claims",

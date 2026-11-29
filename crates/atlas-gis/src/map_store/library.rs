@@ -9,7 +9,6 @@ use std::{collections::BTreeMap, io};
 pub struct SaveRequest {
     pub reference: MapRef,
     pub expected_version: Option<u64>,
-    // owner-direction(2026-11-13): preserve explicit saves; working regions and views stay local until saved
     pub navigation: MapNavigationState,
     pub settings: BTreeMap<String, serde_json::Value>,
 }

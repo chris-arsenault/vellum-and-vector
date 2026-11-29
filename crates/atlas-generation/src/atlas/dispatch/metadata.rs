@@ -1,7 +1,6 @@
 use crate::processes::strategies::{Contract, EffectTime, Product, Site, Source, Timing};
 use std::{io, num::NonZeroUsize, panic::Location, rc::Rc};
 
-// owner-direction(2026-11-23): exactly Semantic, ClassificationPublication and LegacyUnmigrated are registered process categories
 #[derive(Clone)]
 pub enum Category {
     Semantic(Semantic),

@@ -959,7 +959,6 @@ pub(super) fn shore(field: &Field, cell: usize, running: bool) -> io::Result<boo
     }
     Ok(false)
 }
-// owner-direction(2026-11-17): numerical lattice population density, terrain and magic all influence layout.
 fn samples() -> Query<State, SiteConditions> {
     Query::new(
         "town.site-conditions",

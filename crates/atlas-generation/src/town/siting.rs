@@ -34,7 +34,6 @@ impl PlacementInfluence {
     }
 
     pub(crate) fn requirement(&self, target: Placement, name: Requirement, regular: f64) -> f64 {
-        // owner-direction(2026-11-19): Eases reduces a placement requirement for a class of later placements
         let offered = self
             .concessions
             .iter()

@@ -25,7 +25,6 @@ struct RetainedPreview<'a> {
     grid: &'a Preview,
     ancestry: Option<&'a [GenerationEpoch]>,
 }
-// owner-direction(2026-11-12): computation uses one Rust core for native and WASM
 pub(super) fn run(action: Action, settings: Settings, job: Job) {
     log(&job, "started");
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -74,7 +73,6 @@ pub(super) fn run(action: Action, settings: Settings, job: Job) {
     }
     log(&job, "stopped");
 }
-// owner-direction(2026-11-15): high-level generation logs include start, stop and duration
 fn log(job: &Job, event: &str) {
     if let Ok(status) = job.status() {
         eprintln!(

@@ -31,7 +31,6 @@ const SUPPORT: Dispatch<HarvestBasis> = Dispatch {
 
 /// Residents fed per cultivated square kilometre. Intensive farming needs
 /// the soil, water, season and workable terrain to coincide on the same land.
-// owner-direction(2026-11-19): use exaggerated realism for population bands, with 300-500k capitals and exceptional cities around 2 million.
 pub(super) fn cultivated_yield(suitability: f64) -> f64 {
     const EXTENSIVE: f64 = 35.0;
     const INTENSIVE: f64 = 420.0;

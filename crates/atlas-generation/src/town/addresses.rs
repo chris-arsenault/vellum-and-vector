@@ -64,7 +64,6 @@ fn connection(town: &Town, holding: &Holding) -> Option<Connection> {
         return None;
     }
 }
-// owner-direction(2026-11-18): we do want nearly everything to have a street address.
 pub fn assign(town: &Town, spatial: &dyn SpatialKernel) -> io::Result<Vec<Option<Address>>> {
     let mut assigned = vec![None; town.holdings().len()];
     let mut by_street: Vec<Vec<Connection>> = (0..town.streets().len()).map(|_| vec![]).collect();

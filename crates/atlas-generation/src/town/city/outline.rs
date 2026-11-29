@@ -7,7 +7,6 @@ use std::io;
 const OUTSKIRTS_SHARE: f64 = 0.05;
 const INLET_REACH_SHARE: f64 = 0.28;
 
-// owner-direction(2026-11-24): the city map has a margin around the settled outline for outskirts and natural areas.
 pub fn surroundings(kernel: &dyn SpatialKernel, settled: &Geometry) -> io::Result<Geometry> {
     let span = kernel.area(settled).map_err(io::Error::other)?.sqrt();
     let reach = span * INLET_REACH_SHARE;
@@ -45,7 +44,6 @@ pub(crate) fn settlement_threshold(local_support: f64) -> f64 {
     (local_support * 0.5).clamp(0.1, 1.)
 }
 
-// owner-direction(2026-11-24): the city edge is defined by its settled extent, population density and geography.
 pub fn trace(
     kernel: &dyn SpatialKernel,
     anchor: Position,

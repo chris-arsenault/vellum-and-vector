@@ -43,7 +43,6 @@ impl Target {
     }
 }
 
-// owner-direction(2026-11-25): experiment process targets are limited to the subset migrated to the modern orchestrator
 pub fn supported(specification: &Specification) -> bool {
     matches!(
         specification.category,

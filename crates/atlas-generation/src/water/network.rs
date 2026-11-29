@@ -38,7 +38,6 @@ impl RiverSizes {
                 .value(),
         })
     }
-    // owner-direction(2026-11-12): a cell's own yield, however large, never makes it a river
     pub fn gathered(&self, catchment: f64, own_area: f64) -> bool {
         catchment > own_area && catchment >= self.catchment
     }

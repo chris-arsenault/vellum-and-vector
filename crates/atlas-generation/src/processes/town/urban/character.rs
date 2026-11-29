@@ -21,8 +21,6 @@ const fn control(name: &'static str, default: f64, maximum: Option<f64>) -> Nume
 }
 const REPEAT: NumericParameter = control("districtRepeatFactor", 0.8, Some(1.));
 const ORDINARY: NumericParameter = control("ordinaryTraitWeight", 2., None);
-// owner-direction(2026-11-27): aim for 6–10 coherent districts near 90% developed in a city of about 200,000 by tuning the procedure
-// owner-direction(2026-11-27): a city should generally have about 5 to 12 districts, since that is how many is useful for a player
 const CATCHMENT: NumericParameter = NumericParameter {
     unit: "relative reach",
     minimum: Some(0.1),
@@ -89,7 +87,6 @@ impl Draws {
                 .filter_map(|value| serde_json::from_value::<Trope>(value.clone()).ok()),
         );
     }
-    // owner-direction(2026-11-25): repeats become progressively less likely as more districts use a type.
     fn repeat_log_weight(&self, id: Trope, factor: f64) -> f64 {
         let n = self.uses[id as usize] as f64;
         factor.ln() * n * (n + 1.) * 0.5
@@ -131,7 +128,6 @@ impl Draws {
         }
         best
     }
-    // owner-direction(2026-11-25): each district has at least one trait; Ordinary has no effect and stands alone.
     pub fn traits(
         &mut self,
         seed: i32,

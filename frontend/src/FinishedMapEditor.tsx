@@ -60,7 +60,6 @@ interface Props {
   ): void;
   regenerate(): void;
 }
-// owner-direction(2026-11-14): presentation reads only GIS map storage, never numerical generation storage.
 function useFinishedMap(props: Props) {
   const { map, context } = props;
   const chrome = useViewedChrome(map, props.saved, props.viewed);

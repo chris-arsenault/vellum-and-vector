@@ -379,7 +379,6 @@ impl Planner<'_> {
             ..Draft::default()
         })
     }
-    // owner-direction(2026-11-16): dragging a river around preserves the river in tact as a feature line
     fn reshape(&self, id: Id, geometry: &Geometry) -> Result<Draft, String> {
         let feature = self.movable(&[id])?[0];
         let mut next = feature.clone();

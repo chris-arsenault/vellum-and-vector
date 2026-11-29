@@ -152,7 +152,6 @@ pub fn adopt_captured(
     parent_span: f64,
     places: &mut Places,
 ) -> io::Result<()> {
-    // owner-direction(2026-11-16): the agreement clause is that major landmarks in a parent map must appear and roughly agree with a child map; that is it
     for feature in features.values(FeatureSelection {
         area_id: Some(area),
         kind: Some("settlement"),

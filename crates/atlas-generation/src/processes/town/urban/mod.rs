@@ -179,7 +179,6 @@ pub fn capture_street(state: &mut State) -> io::Result<bool> {
     let Some(extent) = state.scope.outline.as_ref() else {
         return Ok(false);
     };
-    // owner-direction(2026-11-23): City district boundaries and identities are final at City scale
     let kernel = state.spatial.as_ref();
     let mut selected = None;
     for district in values(state, "district")? {

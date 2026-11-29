@@ -57,7 +57,6 @@ pub(super) fn settlement() -> Command<State, Input> {
 pub(super) fn command(id: &str, publish: Publish) -> Command<State, Input> {
     Command::with_inputs(id, CommandKind::Publish, vec![], move |scope, input| {
         let state: &mut State = scope.state_mut();
-        // owner-direction(2026-11-23): the orchestrator controls mutability during publication
         publish(
             Publication {
                 field: state.physical.executor.state(),

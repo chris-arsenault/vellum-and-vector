@@ -5,7 +5,6 @@ import { DeleteButton, DeleteContextPrompt, NodeView, type TreeState } from "./F
 import { buildLibrary, mapKey } from "./libraryTree";
 import { useContextLibrary, type LibraryProps, type LibraryState } from "./useContextLibrary";
 
-// owner-direction(2026-11-15): list worlds, regions, generations, including orphans; weave it into the UI
 export function FinishedMapLibrary(props: LibraryProps) {
   const library = useContextLibrary(props);
   const dialog = useRef<HTMLDialogElement>(null);

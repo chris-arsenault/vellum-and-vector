@@ -229,7 +229,6 @@ fn expected_commissions(people: f64) -> f64 {
     }
     points.last().unwrap().1
 }
-// owner-direction(2026-11-19): major works are independent of the settlement template, can be preselected for larger cities and can arise organically.
 pub fn commission(town: &mut Town, seed: i32, inherited: &[InheritedWork]) {
     if town.works.seed.is_some() {
         return;

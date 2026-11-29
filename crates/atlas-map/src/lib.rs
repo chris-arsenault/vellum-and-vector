@@ -1,5 +1,4 @@
 //! Published map values. This crate has no generation, storage or execution dependency.
-// owner-direction(2026-11-12): map and generation use separate schemas
 // Arconis: docs/architecture/subsystems.arconis#item=gis — published GIS layer, raster and record contracts.
 pub mod authoring;
 mod geometry;
@@ -88,7 +87,6 @@ pub struct RealScale {
     pub creator_layers: Vec<CreatorLayer>,
     /// Manual edits applied to the published layers. The first edit makes those layers the
     /// map's authority: generation no longer replaces an authored map (ADR 0016).
-    // owner-direction(2026-11-16): when the user is authoring a map goes from the numerically in depth representation to a 2d representation of it
     #[serde(default)]
     pub edits: u32,
     /// On a structure map: the building on the parent map whose floors it holds.

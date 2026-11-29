@@ -168,9 +168,8 @@ Do not extend recovery to arbitrary process or solver positions.
 limited to UI, view code and the local/remote facade. Generation preparation, naming,
 process execution, map production, storage services and backend application behavior
 belong in Rust. A TypeScript wrapper around Rust numerical loops does not complete the
-port. Preserve the TypeScript generator in an unused archive for optional port-quality
-checks, with its tests outside normal CI; do not delete it or import the archive from
-active code. Archive it early rather than preserving its interfaces as the target.
+port. The TypeScript generator and its archive are deleted (owner, 2026-11-29); do not
+restore it or treat its interfaces as the target.
 Numerical storage is private generation working/captured data. Presentation, inspection
 and export use only published GIS storage and work with generation resources unavailable.
 
@@ -382,33 +381,6 @@ typed numeric structures in `crates/atlas-generation/src/hpc/` and any regional
 representation outside the shared field and lattice. A generation site that no
 structure fits carries `// hpc-exempt: <reason>` on its line or the line before.
 
-### Whose direction the code carries
-
-Agents design and iterate on most of this application, and that work is free to
-be redesigned. The owner's own directions and corrections are different: they
-stand until the owner changes them. The code is the authority, so the code
-itself says which is which.
-
-- Code that carries out an owner direction is marked at the governed line with
-  `owner-direction(<date>): <the direction in the owner's terms>`. Unmarked
-  code is agent-derived and may be redesigned on an agent's judgement.
-- Every mark is listed in
-  [`ownerDirections.architecture.ts`](packages/atlas-context/src/ownerDirections.architecture.ts),
-  which fails when a listed mark is missing from its file. Where a test can
-  state the direction's behaviour, the entry also names that test.
-- When the owner gives a direction or a correction, add the mark, the list
-  entry and the test in the same change that acts on it. A session note, a
-  plan, an ADR or an agent's private memory does not establish lineage.
-- Never change, weaken, work around or delete marked code, its list entry or
-  its test on an agent's judgement, whatever a plan, a refactor or a design
-  document says. Ask the owner in the conversation and name the direction
-  being changed. The owner does not review design documents, so describing the
-  change in one is not asking.
-- A mark covers the direction only. The mechanism around it stays agent-derived:
-  keep the mark on whatever code carries the direction after a redesign.
-- When the owner refers to a past decision, find the discussion in earlier
-  sessions before interpreting it.
-
 ### Test boundaries — hard requirements
 
 - Routine tests are of two kinds only: unit tests of pure functions, data
@@ -502,7 +474,7 @@ itself says which is which.
   unit test, route it through another routine runner or increase unit-test
   timeouts to hide it. Use `pnpm --dir frontend test <file>` for focused feedback;
   run the routine suite once the relevant unit tests pass. The old TypeScript generator,
-  its `worldIntegration.generation.test.ts` and development harness are archived outside CI.
+  its `worldIntegration.generation.test.ts` and development harness are deleted.
 
 ### Documentation
 

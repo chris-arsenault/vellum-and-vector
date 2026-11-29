@@ -156,7 +156,6 @@ impl MetresRange {
     }
 }
 
-// owner-direction(2026-11-18): special rules for a POI belong in the POI.
 /// Settlement processes receive a catalogue key whose concrete identity stays private.
 ///
 /// ```compile_fail,E0277

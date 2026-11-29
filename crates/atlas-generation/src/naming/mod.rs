@@ -20,7 +20,6 @@ pub struct Configuration {
     pub domain: Bounds,
 }
 pub struct Naming {
-    // owner-direction(2026-11-14): naming belongs in Rust; TypeScript is UI, view code and facade
     config: Configuration,
     origins: Vec<Geometry>,
     // hpc-exempt: language entity attributes used to select a naming vocabulary.

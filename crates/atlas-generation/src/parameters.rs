@@ -8,7 +8,6 @@ pub type Values = Map<String, Value>;
 pub type Definitions = BTreeMap<String, Definition>;
 
 /// A process-owned numeric control, shared by discovery, validation and binding.
-// owner-direction(2026-11-25): generation controls use a uniform runtime parameter structure with defaults
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NumericParameter {

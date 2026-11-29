@@ -38,7 +38,6 @@ impl Format {
         Ok(value)
     }
 
-    // owner-direction(2026-11-15): old data either works in the current format or does not load; no migrations
     pub fn read<T: DeserializeOwned>(&self, mut value: Value) -> io::Result<T> {
         let object = value
             .as_object_mut()

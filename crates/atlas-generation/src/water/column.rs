@@ -36,7 +36,6 @@ pub struct WaterMedium {
     pub groundwater_capacity: Capacity,
 }
 
-// owner-direction(2026-11-12): water gets an actual column of water, carried and inherited as one package.
 pub struct WaterColumn {
     stores: [StoreColumn; 4],
     surface: Band<f64>,

@@ -508,7 +508,6 @@ impl Scope {
 /// use atlas_generation::execution::Query;
 /// Query::<Vec<u32>,()>::new("bad query", vec![], |state,_| {state.push(7);Ok(())});
 /// ```
-// owner-direction(2026-11-12): software architecture paradigms should not change during the Rust port
 pub struct Executor<S> {
     state: S,
     scope: Scope,

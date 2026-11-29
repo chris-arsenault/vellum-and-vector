@@ -56,7 +56,6 @@ pub(super) fn market() -> Definition {
             },
             gathering_space: true,
             indoor_sharing: true,
-            // owner-direction(2026-11-18): the town square is an open area surrounded by businesses.
             frontage_activities: &[Activity::Trade, Activity::Hospitality, Activity::Service],
             ground_cover: Some("paving"),
             furnishing: Some(|seat| {

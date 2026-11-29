@@ -38,7 +38,6 @@ enum Slot {
 
 /// Map cells only, numbered in frame-site order. Site arithmetic stays private: a site
 /// that is not a map cell is either a ghost of the boundary support or nothing.
-// owner-direction(2026-11-16): a map has no outside; cells beyond the bounds are not normally addressable and exist only as boundary support for numerical calculation
 pub struct TriangularLattice {
     origin: [f64; 2],
     bounds: Bounds,

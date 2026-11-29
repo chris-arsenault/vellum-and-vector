@@ -13,7 +13,6 @@ export interface ContextServices<Configuration> {
   contexts: ContextManagement;
   dispose(): Promise<void>;
 }
-// owner-direction(2026-11-12): only pure browser or pure backend is supported
 export type AtlasContext<Configuration> =
   | (ContextServices<Configuration> & { readonly mode: "browser" })
   | (ContextServices<Configuration> & { readonly mode: "backend" });

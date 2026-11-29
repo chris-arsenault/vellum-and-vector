@@ -222,7 +222,6 @@ fn run() -> io::Result<()> {
             .map(drop),
         (Some("places"), _) => places(&harness, options.get("parent")),
         (Some("census"), _) => census(&harness, &options),
-        // owner-direction(2026-11-25): dynamic process experiments belong in the existing harness with no Web UI
         (Some("experiment"), _) => experiment::command(&harness, &options),
         (Some("town-previews"), Some(job)) => town_previews(&harness, job, options.get("name")),
         (Some("history"), Some(name)) => history(&harness, name),

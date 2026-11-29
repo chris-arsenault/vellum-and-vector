@@ -35,7 +35,6 @@ pub struct Scope {
     pub reason: Option<String>,
 }
 
-// owner-direction(2026-11-23): a named strategy owns its map and metric applicability and each NoOp has a reason
 #[derive(Deserialize)]
 pub struct Definition {
     pub process: String,

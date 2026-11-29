@@ -98,7 +98,6 @@ impl<'a> RegionContext<'a> {
         })
     }
     fn available(&self, shape: &Geometry) -> SpatialResult<Option<Geometry>> {
-        // owner-direction(2026-11-17): temporary selections are independent of saved regions
         Ok(self
             .kernel
             .overlay(shape, &self.parent, Overlay::Intersection)?

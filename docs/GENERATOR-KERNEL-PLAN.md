@@ -222,7 +222,7 @@ Deferred:
 ### M0 — Kernel crate and guard
 
 - Inventory the generator's existing software architecture paradigms and their guard tests
-  (ADRs, `*.architecture.ts`, owner-direction marks). Record which pattern each one is and
+  (ADRs, `*.architecture.ts`). Record which pattern each one is and
   how a converted step keeps it.
 
 - Create `crates/atlas-kernel` (`#![no_std]`, no `alloc`, `libm` only).

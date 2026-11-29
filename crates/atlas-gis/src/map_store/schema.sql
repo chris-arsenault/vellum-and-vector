@@ -1,4 +1,3 @@
--- owner-direction(2026-11-12): map and generation use separate schemas
 -- Arconis: docs/architecture/subsystems.arconis#item=r_schema — SQLite tables of the published map schema.
 -- The same rows as the PostGIS map schema: identities are 16-byte blobs, short lists are packed
 -- CBOR blobs, open values are JSON text, and geometry is WKB with rtree bounds.

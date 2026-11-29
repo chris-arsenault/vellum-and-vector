@@ -128,7 +128,6 @@ impl Field {
             self.seat_course(seat.cell, river, receiver, &water.river_reader())?
         };
         let ground = self.ground();
-        // owner-direction(2026-11-12): the stream a parent's river-side town stands on continues on a finer map whatever its water there.
         self.water
             .borrow_mut()
             .retain_course(&course, identity, None, |cell| {

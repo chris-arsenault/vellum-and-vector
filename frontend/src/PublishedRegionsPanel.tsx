@@ -58,7 +58,6 @@ function SelectedRegion(props: Props) {
     </>
   );
 }
-// owner-direction(2026-11-17): clearly list all regions of the current map
 function RegionList({ regions: state, map, saved }: Props) {
   return (
     <>

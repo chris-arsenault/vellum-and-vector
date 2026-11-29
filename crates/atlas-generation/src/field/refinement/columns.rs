@@ -77,7 +77,6 @@ impl Field {
         retained: &BitSet,
         root_hold: ReadBand<f64>,
     ) -> io::Result<()> {
-        // owner-direction(2026-11-12): a region starts at the parent's level and gets more defined; the parent's elevation is not thrown away.
         let groups = self.inherited_donors(grid, grid.measures.len(), true)?;
         let mix = catalogue::compile(
             ModeMix::default()

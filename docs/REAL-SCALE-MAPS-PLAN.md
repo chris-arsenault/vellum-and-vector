@@ -50,15 +50,13 @@ data, especially magic prevalence.
 - World and regional authoring and undo stay deferred (AGENTS.md, 2026-10-28). The
   lift in requirement 5 covers real-scale maps only.
 - Generation, naming, storage and application behaviour are Rust. TypeScript is UI,
-  view code and the local/remote facade (2026-11-14). The archived TypeScript authoring
-  code is a behaviour reference only and is not restored.
+  view code and the local/remote facade (2026-11-14). The old TypeScript authoring
+  code is deleted and is not restored.
 - Presentation and authoring read published GIS storage only and must work without
   private generation resources (ADR 0015).
 - One shared Rust engine runs in browser and LAN backend; no hybrid mode.
 - Tests are pure-function/data-structure units and UI interaction tests only. No fixture
   simulation outcome tests, no fresh worlds to check a change, no numerical replay.
-- Owner directions are marked in code with `owner-direction(...)` plus an
-  `ownerDirections.architecture.ts` entry, in the same change that acts on them.
 
 ## Design (agent proposals unless marked)
 
@@ -205,7 +203,7 @@ Every sub-plan ends with the same two steps:
    from the saved world and its regions, looked at as maps. It never generates a new world and
    never accepts green tests alone. It also checks the standing boundaries: behaviour in Rust,
    presentation and tools reading published GIS only, world and region maps unchanged and
-   read-only, owner-direction marks present, only unit and UI tests added. Blocking findings are
+   read-only, only unit and UI tests added. Blocking findings are
    fixed in the same sub-plan and the reviewer re-checks them. Accepted deviations are recorded
    under the milestone in this document.
 2. **Commit.** Touched tests, lint and typecheck, then the whole frontend suite once. Local
@@ -223,8 +221,8 @@ the shared triangular lattice, the landmark-only agreement, authoring on real sc
 the 2D GIS switch, the ladder). Update AGENTS.md and the product contract where they state
 the authoring deferral without the real-scale exception, and extend the lattice rule's
 wording from "world or region" to every map. Replace the Local, Site and Interior
-resolutions with the hex ladder and the triangles-per-hex-edge detail rule, and add
-owner-direction marks and list entries. No architecture-check exception is needed. Remove the placeholder site and interior layouts in
+resolutions with the hex ladder and the triangles-per-hex-edge detail rule.
+No architecture-check exception is needed. Remove the placeholder site and interior layouts in
 `atlas/people/built.rs` ("The Wayfarer's Rest" grid and two-room interior) or leave them
 explicitly retired for M1.
 Acceptance: documents and code state one consistent rule; the ladder is the only real-scale

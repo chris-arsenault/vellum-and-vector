@@ -28,7 +28,6 @@ impl Profile {
     }
 }
 /// The hex sizes a real-scale map can be drawn at, measured across flats.
-// owner-direction(2026-11-16): replace the previous real scale resolutions with the updated list
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize, ts_rs::TS)]
 pub enum HexSize {
     #[serde(rename = "1.5m")]
@@ -95,7 +94,6 @@ impl HexSize {
     }
 }
 impl Quality {
-    // owner-direction(2026-11-12): the resolutions are fixed; a detail level is not a cell count.
     pub fn cell_area_km2(self, profile: Profile) -> Result<f64, &'static str> {
         let world = match self {
             Self::Draft => 800.0,
@@ -125,7 +123,6 @@ impl Quality {
         }
     }
     /// The shared triangular lattice's cell span for a real-scale map at this hex size.
-    // owner-direction(2026-11-16): no hex lattice; the hex is a representation for resolution built from a triangle sub-lattice
     pub fn real_scale_span(self, hex: HexSize) -> f64 {
         real_scale_span(hex, self.triangles_per_hex_edge())
     }
@@ -137,7 +134,6 @@ impl Quality {
             .round()
             .max(1.) as u32
     }
-    // owner-direction(2026-11-12): a standard region has roughly the cells of the default standard world, at 7-ish land regions in a world.
     pub fn regional_span(self, level: u32) -> Result<f64, &'static str> {
         if level == 0 {
             return Err("Choose a positive regional scale level");

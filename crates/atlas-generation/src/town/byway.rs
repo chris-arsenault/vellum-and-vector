@@ -15,7 +15,6 @@ pub struct Journey {
 /// A byway can spend this round's investment reaching a terrace on the way to
 /// its destination. Start at the accessible edge of the existing street and
 /// follow ground wide enough for the required traffic.
-// owner-direction(2026-11-18): a cramped mountain town with small byways is a realistic goal
 pub fn course(
     street: &Street,
     journey: Journey,

@@ -137,7 +137,6 @@ fn settlement_anchor(parcels: &[Parcel], survey: &SettlementCensus) -> Option<us
     }
 }
 
-// owner-direction(2026-11-25): a full city's population must account for the named city's townspeople.
 fn placement(
     parcels: &[Parcel],
     towns: &[SettlementCensus],

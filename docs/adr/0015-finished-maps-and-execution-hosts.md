@@ -107,9 +107,8 @@ bands, owner-controlled material state, shared questions, opaque operations, sco
 and one lattice remain the basis. Per the owner's 2026-11-14 correction, active TypeScript
 is limited to UI, view code and local/remote facade bindings. Rust owns preparation,
 naming, execution, map production, storage services and the backend application.
-Preserve the TypeScript generator and its tests in an unused archive for optional quality
-checks; neither production imports nor normal CI use it. Archive source is a reference,
-not a fallback or an interface the Rust implementation must reproduce.
+The TypeScript generator and its tests are deleted (owner, 2026-11-29). It is not a
+fallback or an interface the Rust implementation must reproduce.
 
 Queries receive typed invocation context through the same dispatcher as commands.
 Derived values are scoped to both current owner state and current context. Nested
@@ -134,10 +133,9 @@ flow ordering, captured samples and shared spatial mappings. The numerical `hpc`
 module includes packed queues and lists, heaps, membership stamps, grouping,
 union-find and integer-pair lookup; these remain the basis for indexed numerical work.
 
-The active `rustFoundations.architecture.ts`, `separation.architecture.ts` and
-`ownerDirections.architecture.ts` guards cover source adoption, dependency direction
-and owner marks. `make test-architecture` runs these with Rust documentation checks.
-Archived TypeScript tests remain optional reference material rather than a normal CI path.
+The active `rustFoundations.architecture.ts` and `separation.architecture.ts` guards
+cover source adoption and dependency direction. `make test-architecture` runs these with
+Rust documentation checks.
 
 Backend development uses TrueNAS compute, its PostgreSQL/PostGIS database and local files.
 Per the owner's 2026-11-15 correction, a custom database image in this application's

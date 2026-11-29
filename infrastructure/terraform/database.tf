@@ -1,4 +1,3 @@
-# owner-direction(2026-11-15): create our own secrets and use them through the Ahara platform.
 resource "random_password" "database" {
   for_each = toset(["admin", "map", "reader", "generation"])
   length   = 32

@@ -192,7 +192,6 @@ impl FabricOwner for Town {
                 contributors,
                 placement,
             } => self.sponsor(contributors, *placement, spatial),
-            // owner-direction(2026-11-20): a project's steps stand as they are built; one that cannot be built stops the project, leaving what was finished
             FabricEdit::Project(edits) => {
                 let mut results = Vec::new();
                 for edit in edits {
@@ -631,7 +630,6 @@ impl Town {
         if let Some(after) = kind.definition().roles.on_established {
             after(self, id, conditions);
         }
-        // owner-direction(2026-11-19): raise an existing building on placement
         for raise in kind.definition().roles.effects.raises {
             self.raise_neighbour(id, *raise, spatial)?;
         }

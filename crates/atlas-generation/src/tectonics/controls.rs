@@ -27,7 +27,6 @@ pub const RIFT_COOLING_MYR: f64 = 30.0;
 pub const OCEAN_MATURITY_MYR: f64 = 80.0;
 pub const ARC_MELT_SHARE: f64 = 0.18;
 
-// owner-direction(2026-11-07, restated 2026-11-12): plate movement and tectonic strength cannot be coupled.
 pub fn plate_travel(drift_per_myr: f64, duration_myr: f64, travel_share: f64) -> f64 {
     drift_per_myr * duration_myr.max(0.0) * travel_share.max(0.0)
 }

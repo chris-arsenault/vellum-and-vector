@@ -199,7 +199,6 @@ describe("published building function", () => {
   });
 });
 describe("published map dependency boundary", () => {
-  // owner-direction(2026-11-12): delete both old C# and TypeScript backends
   it("does not revive retired backend implementations or deployment paths", () => {
     for (const path of [
       "backend",

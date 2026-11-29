@@ -257,7 +257,6 @@ fn pair_destinations(
     let priority = |a: usize, b: usize| span(a, b) / (attraction[a] * attraction[b]).sqrt();
     // hpc-exempt: rank the sparse Delaunay links between actual destinations.
     edges.sort_by(|[a, b], [c, d]| priority(*a, *b).total_cmp(&priority(*c, *d)));
-    // owner-direction(2026-11-24): the major roads alone should reveal where journeys gather, cross the city and continue.
     let hubs: Vec<_> = centres
         .iter()
         .filter_map(|(c, _, draw)| stops.iter().position(|s| s.0 == *c).map(|i| (i, *draw)))

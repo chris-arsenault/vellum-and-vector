@@ -164,7 +164,6 @@ pub(super) fn place(
     residents: &crate::storage::ReadBand<f64>,
     living: super::Living,
 ) -> ExecutionResult<Band<f64>> {
-    // owner-direction(2026-11-21): people on finer maps roughly match the parent's because people's refinement processes produce roughly equal counts, as other refinement processes do
     let support = context.query(&q.support)?.values();
     let held = super::held_now(context, work, q, living)?;
     if place_in_city(context, work, owner, (residents, &held), &support)? {
@@ -239,7 +238,6 @@ fn place_across_face(
     opportunity: &Band<f64>,
     face: usize,
 ) -> ExecutionResult<()> {
-    // owner-direction(2026-11-25): household refinement smooths parent cell edges through local placement.
     // Exchange across each face orientation. Otherwise a household's single best
     // distant offer can mask every smaller imbalance across its immediate boundary.
     let field = context.state();

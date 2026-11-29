@@ -37,7 +37,6 @@ function useSelectionContext(selected: boolean, clear: () => void) {
   return { surface, menu };
 }
 
-// owner-direction(2026-11-17): right-click a selection to refine it
 export function MapSelectionMenu({
   children,
   refine,

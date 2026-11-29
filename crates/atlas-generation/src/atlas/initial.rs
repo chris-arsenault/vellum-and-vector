@@ -42,7 +42,6 @@ pub fn construct(
             "Initial surface requires a positive cell span",
         ));
     }
-    // owner-direction(2026-11-14): world and region use common representation rules, selected by geography rather than map type
     let rectangular = spatial
         .relation(frame.chart, &rectangle(frame.bounds), Predicate::Covers)
         .map_err(io::Error::other)?;

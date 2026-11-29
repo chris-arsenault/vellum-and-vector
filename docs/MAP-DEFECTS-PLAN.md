@@ -163,7 +163,7 @@ refined. This was the earlier behaviour.
 
 **Old flow (read, `6c45f11` and `e372683`, 2026-10-26/28)**
 
-`refineSelectedRegion` (`archive/typescript/frontend/src/useRegions.ts:113-131`)
+`refineSelectedRegion` (`frontend/src/useRegions.ts:113-131` at those commits)
 created the child area from the same rectangle plus 10%, switched the view to it and
 opened `RegionalGeneration` beside the child map; Generate ran on that existing child.
 Refining an already refined region opened its child.
@@ -241,7 +241,7 @@ land as anywhere else; some rivers show it too.
   centres lie on two offset rows. Any route zigzags with one cell's period and a fixed
   amplitude. Corner cutting turns the zigzag into a smooth sine wave; it does not
   remove it. The frontend only styles the published line.
-- `course()` was ported from the archived TypeScript (`landWays.ts`, bdade3f), which
+- `course()` was ported from the old TypeScript (`landWays.ts`, bdade3f), which
   already ran on the triangle mesh; the Rust migration carried the defect over.
 - Rivers (`field/river_drawing/paths.rs`) get three relaxation passes (`paths.rs:82`)
   that average neighbours along the course, which cancels the zigzag. Relaxation skips

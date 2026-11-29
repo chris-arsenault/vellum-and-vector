@@ -48,7 +48,6 @@ pub fn components_at(
             d,
         ))
     };
-    // owner-direction(2026-11-18): town housing includes multi-storey, connected houses.
     if kind.definition().roles.attached_range {
         let bays = (slot.frontage / plot(BAY)).floor().max(1.) as usize;
         let bay = slot.frontage / bays as f64;

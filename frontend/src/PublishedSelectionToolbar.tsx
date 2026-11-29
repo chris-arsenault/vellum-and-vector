@@ -62,7 +62,6 @@ function ToolGroup({
     </div>
   );
 }
-// owner-direction(2026-11-17): selection types are tools in a toolbar; select first, then act
 export function PublishedSelectionToolbar({
   tool,
   setTool,

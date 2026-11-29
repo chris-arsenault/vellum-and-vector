@@ -249,7 +249,6 @@ case "${1:-}" in
     exec node "$root/scripts/local-atlas-view.mjs" "$reports" "http://$host:$port" "$@"
     ;;
   sql)
-    # owner-direction(2026-11-26): use the local atlas harness to query the map database without credentials or hand-written Docker commands
     shift
     terminal=(-i)
     if [[ -t 0 && -t 1 ]]; then terminal+=(-t); fi

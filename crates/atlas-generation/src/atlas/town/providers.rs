@@ -425,7 +425,6 @@ pub(super) fn material_uses(state: &State) -> Vec<crate::field::magic::TownUse> 
         })
         .collect()
 }
-// owner-direction(2026-11-17): support these kinds of effects in a generic extensible manner.
 pub fn compose<S: 'static>(providers: Vec<Query<S, Sources>>) -> Query<S, Sources> {
     let dependencies = providers.iter().map(Query::dependency).collect();
     Query::new("town.sources", dependencies, move |_, reader| {

@@ -37,7 +37,6 @@ export function RegionalGeneration(options: GenerationWorkflowOptions) {
     </dialog>
   );
 }
-// owner-direction(2026-11-15): regional refinement is a modal with only changeable selections
 function RegionalForm({ options }: { options: GenerationWorkflowOptions }) {
   const flow = useGenerationWorkflow(options);
   const fields = useWorkflowFields();

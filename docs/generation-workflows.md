@@ -1530,8 +1530,7 @@ polar faces. Transport uses the planar metre chart.
 The active browser worker invokes Rust WASM. The native adapter invokes the same Rust
 generation core. Rust owns preparation, naming, publication and storage behavior;
 TypeScript supplies UI, view code and facade/platform bindings.
-The old TypeScript runner and its tests are preserved in `archive/typescript`
-outside application execution and routine CI. Publication separates private numerical
+The old TypeScript runner and its tests are deleted. Publication separates private numerical
 working/captured inputs from the GIS map read by presentation, inspection and export.
 
 ## Geographic significance at every scale

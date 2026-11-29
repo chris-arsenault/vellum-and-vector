@@ -210,7 +210,6 @@ pub fn era_loss(built: f64, ruin: f64) -> f64 {
     (WEATHER + ROBBING * built.clamp(0., 1.) + (1. - WEATHER) * neglect).clamp(0., 1.)
 }
 
-// owner-direction(2026-11-24): defenses are planned against the whole city so a wall enclosing less than one percent is exceptional.
 pub(crate) fn enclosure_value(share: f64, new_population: f64, effort: f64) -> f64 {
     let significance = share / (share + 0.10);
     new_population * significance * significance / effort.max(1.)

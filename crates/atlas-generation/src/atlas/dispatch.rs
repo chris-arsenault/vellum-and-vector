@@ -71,7 +71,6 @@ impl Specification {
             numeric: &[],
             workspace_only,
             duration: None,
-            // owner-direction(2026-11-23): the spreadsheet determines migration and existing registrations stay legacy until migrated
             category: Category::LegacyUnmigrated(Legacy { declared_at }),
             module: declared_at.file(),
             schedule: Schedule::default(),

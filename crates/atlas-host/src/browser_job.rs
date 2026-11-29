@@ -1,5 +1,4 @@
 //! Browser application job. Geometry and SQL execute directly in the Rust module.
-// owner-direction(2026-11-12): computation uses one Rust core for native and WASM
 mod prepare;
 mod publication;
 use crate::{

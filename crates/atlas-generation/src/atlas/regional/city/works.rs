@@ -43,7 +43,6 @@ pub(super) fn site(state: &mut State, selection: &Selection, seed: i32) -> io::R
         .spatial
         .covers_points(extent, &points)
         .map_err(io::Error::other)?;
-    // owner-direction(2026-11-24): major works choose sites early across the known City extent and each work defines its own influence.
     let mut available = inside;
     let field = state.field();
     let capital = field.people().view(crate::human::HumanField::Layer(

@@ -226,7 +226,6 @@ impl Selection<'_> {
         ] {
             area[key] = Value::Null;
         }
-        // owner-direction(2026-10-29): later parent changes leave children's captured inputs unchanged.
         area["map"] = json!({"sourceAreaId":parent,"sourceRevision":geography.version,"lineage":lineage.area,
             "sourceMap":self.parent.reference,"refinementLevel":self.refinement_level(&outline, spatial)?,"extent":region.footprint});
         if let Some(real) = &self.real_scale {

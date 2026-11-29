@@ -131,7 +131,6 @@ export function terrainStyle(view: RasterPresentation, settlement = false): Styl
     surfaced(sea),
     streetSurface ? ["interpolate", ["linear"], 0.72, 0, "#f2eedf", 1, land] : land,
   ];
-  // owner-direction(2026-11-16): on a topo map, ice fields must not block everything else out
   // Ice tints the terrain beneath, so elevation colour, hillshade and contours stay readable.
   const ice: Expr = [
     "*",

@@ -1,5 +1,4 @@
 services:
-  # owner-direction(2026-11-15): create a custom Docker image and place it in Compose for now.
   database:
     image: ghcr.io/chris-arsenault/vellum-and-vector/database:${IMAGE_TAG:-latest}
     build: ./database

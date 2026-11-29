@@ -121,7 +121,6 @@ impl SiteEvidence {
 }
 
 /// Each entry owns one complete policy. Generation stores the stable template identity.
-// owner-direction(2026-11-19): settlement types own their policies and recurring processes do not switch on settlement type.
 macro_rules! templates {
     ($($variant:ident => $owner:ident),+ $(,)?) => {
         $(mod $owner;)+
@@ -235,7 +234,6 @@ impl Selection {
             fortune: None,
         }
     }
-    // owner-direction(2026-11-19): rank settlement templates from initial conditions and choose randomly with greater weight toward the top.
     pub fn choose(site: SiteEvidence, draw: f64) -> Self {
         let mut ranked: Vec<_> = Template::ALL
             .into_iter()

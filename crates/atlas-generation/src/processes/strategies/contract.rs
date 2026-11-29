@@ -115,7 +115,6 @@ impl<S: Source> Condition<S> {
     }
 }
 
-// owner-direction(2026-11-22): each process implements the process contract in an extensible manner
 #[derive(Clone, Copy)]
 pub struct Contract<A: 'static, I: Source + 'static = NoSource, B: Source + 'static = NoSource> {
     pub id: &'static str,

@@ -256,7 +256,6 @@ pub(super) fn settle(cells: &mut [Cell], rolls: Rolls, steps: usize) -> Vec<Hous
 /// How well ground suits settlers: the template's weight, more on a principal road and
 /// beside a prominent place, and in or out of favour as the turn finds it (`favour` runs
 /// from minus one to one). Ground the template reserves suits no one.
-// owner-direction(2026-11-25): household placement responds to the major roads laid in earlier city rounds.
 fn suit(weight: f64, road: f64, place: f64, favour: f64) -> f64 {
     weight.max(0.)
         * (1. + ROAD * road.clamp(0., 1.))
@@ -365,7 +364,6 @@ fn cells(
     Ok(cells)
 }
 
-// owner-direction(2026-11-25): distribute census households across overlapping catchments according to usable ground and access to livelihoods.
 /// One pass of a City's households: every crowd steps as far as a short walk.
 pub(super) fn households(
     field: &Field,

@@ -12,7 +12,6 @@ export interface BuildingArtManifest {
 const folder = `${import.meta.env.BASE_URL}building-art/`;
 
 /** The image address for a use, or null when the manifest names none. */
-// owner-direction(2026-11-17): there are no tools for art generation. we will ship assets that we genrate in development with open ai
 export function artFor(manifest: BuildingArtManifest | undefined, use: string): string | null {
   const file = manifest?.art[use];
   return file && !file.includes("/") ? `${folder}${file}` : null;

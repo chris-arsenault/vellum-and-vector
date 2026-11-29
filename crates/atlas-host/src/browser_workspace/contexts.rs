@@ -113,7 +113,6 @@ impl BrowserWorkspace {
             problems: retention.problems,
         })
     }
-    // owner-direction(2026-11-15): GIS and numerical data must stay in sync including deletion
     fn delete_context(&self, target: Target) -> io::Result<()> {
         let (files, cleanup) = if let Target::Cleanup { id } = target {
             let files = JobFiles::new(Path::new(CLEANUP), &id)?;
