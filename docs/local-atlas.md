@@ -341,7 +341,7 @@ turn's steps by the round and the turn (`round-1/turn-1/human.land.gather`,
 
 ```json
 {
-  "name": "City household catchments",
+  "name": "City households inside walls",
   "source": { "kind": "captured", "map": "Nishi-resident-capture" },
   "only": [
     { "process": "human.land.trade", "invocation": "round-1/turn-1/human.land.trade" },
@@ -359,8 +359,8 @@ turn's steps by the round and the turn (`round-1/turn-1/human.land.gather`,
       "process": "human.land.gather",
       "invocation": "round-1/turn-1/human.land.gather"
     },
-    "parameter": "catchmentSpans",
-    "values": [1, 2, 4]
+    "parameter": "wallPremium",
+    "values": [0, 0.2, 0.4]
   }
 }
 ```

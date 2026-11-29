@@ -62,13 +62,6 @@ pub(crate) struct Demands {
     #[serde(default)]
     pub dwelling: f64,
 }
-impl Demands {
-    /// The people built ground holds at ease here, as a multiple of ordinary ground, where
-    /// the district's character acts at `strength`.
-    pub(crate) fn household_density(&self, strength: f64) -> f64 {
-        (self.dwelling * strength).exp2()
-    }
-}
 #[derive(Clone, Copy, Default)]
 pub(crate) struct DistrictLand {
     pub wet: f64,

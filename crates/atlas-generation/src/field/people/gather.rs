@@ -22,115 +22,37 @@ use std::{io, rc::Rc};
 #[derive(Clone, Copy)]
 pub enum Movement {
     /// People journey toward room and draw over the years of a pass.
-    Journeys {
-        /// How strongly dear ground thins, and a full purse widens, the ground a household
-        /// takes.
-        ground_thrift: f64,
-    },
-    Placement(PlacementSettings),
+    Journeys(Living),
+    /// Households are placed on a finer map: across a Region, and step by step on a City.
+    Placement(Living),
 }
 
-#[derive(Clone, Copy)]
-pub struct PlacementSettings {
-    pub(super) catchment_spans: f64,
-    pub(super) catchment_falloff: f64,
-    /// How strongly a better location draws households onto the room it has.
-    pub(super) location_draw: f64,
-    /// How heavily the households a cell's own land feeds weigh beside the room of its
-    /// built ground.
-    pub(super) land_hold: f64,
-    /// The share of open ground beside built ground that counts as room builders can add.
-    pub(super) edge_growth: f64,
-    /// How much more a place is worth to households for each wall standing round it.
-    pub(super) wall_premium: f64,
-    /// How strongly dear ground thins, and a full purse widens, the ground a household takes.
-    pub(super) ground_thrift: f64,
-}
-
+use super::dwelling::Living;
 use crate::parameters::NumericParameter;
 const PLACEMENT: &str = "household-placement";
-pub(crate) const CONTROLS: &[NumericParameter] = &[
-    CATCHMENT_SPANS,
-    CATCHMENT_FALLOFF,
-    LOCATION_DRAW,
-    LAND_HOLD,
-    EDGE_GROWTH,
-    WALL_PREMIUM,
-    GROUND_THRIFT,
-];
-const REFINED: &[crate::processes::strategies::MapType] = &[
-    crate::processes::strategies::MapType::City,
-    crate::processes::strategies::MapType::Region,
-];
-// A location's worth grows with the order of magnitude of its opportunity, so a single
-// market cell cannot draw a whole city onto itself.
-const LOCATION_DRAW: NumericParameter = NumericParameter {
-    name: "locationDraw",
-    unit: "exponent on the magnitude of opportunity",
-    default: 3.,
-    minimum: Some(0.),
-    map_types: REFINED,
-    ..CATCHMENT_FALLOFF
-};
-const LAND_HOLD: NumericParameter = NumericParameter {
-    name: "landHold",
-    unit: "weight of the people the land feeds",
-    default: 0.5,
-    minimum: Some(0.),
-    maximum: Some(1.),
-    ..CATCHMENT_FALLOFF
-};
+pub(crate) const CONTROLS: &[NumericParameter] = &[WALL_PREMIUM, GROUND_THRIFT];
 // Read on every map: World history works out how tightly households live as finer maps do.
 const GROUND_THRIFT: NumericParameter = NumericParameter {
     name: "groundThrift",
     unit: "exponent on neighbours over purse",
     default: 0.1,
     minimum: Some(0.),
+    maximum: None,
     strategy: None,
     map_types: &[],
-    ..CATCHMENT_FALLOFF
-};
-const EDGE_GROWTH: NumericParameter = NumericParameter {
-    name: "edgeGrowth",
-    unit: "share of open ground beside built ground",
-    default: 0.05,
-    minimum: Some(0.),
-    maximum: Some(1.),
-    ..CATCHMENT_FALLOFF
 };
 const WALL_PREMIUM: NumericParameter = NumericParameter {
     name: "wallPremium",
-    unit: "added worth for each complete enclosing wall",
+    unit: "people built ground holds more for each complete enclosing wall",
     default: 0.2,
     minimum: Some(0.),
-    ..CATCHMENT_FALLOFF
-};
-const CATCHMENT_SPANS: NumericParameter = NumericParameter {
-    name: "catchmentSpans",
-    unit: "parent cell spans",
-    default: 2.,
-    minimum: Some(f64::MIN_POSITIVE),
     maximum: None,
     strategy: Some(PLACEMENT),
     map_types: &[crate::processes::strategies::MapType::City],
 };
-const CATCHMENT_FALLOFF: NumericParameter = NumericParameter {
-    name: "catchmentFalloff",
-    unit: "exponent",
-    default: 3.,
-    minimum: Some(f64::MIN_POSITIVE),
-    maximum: None,
-    strategy: Some(PLACEMENT),
-    map_types: &[crate::processes::strategies::MapType::City],
-};
-const DEFAULT_PLACEMENT: PlacementSettings = PlacementSettings {
-    catchment_spans: CATCHMENT_SPANS.default,
-    catchment_falloff: CATCHMENT_FALLOFF.default,
-    location_draw: LOCATION_DRAW.default,
-    land_hold: LAND_HOLD.default,
-    edge_growth: EDGE_GROWTH.default,
-    wall_premium: WALL_PREMIUM.default,
+const LIVING: Living = Living {
     ground_thrift: GROUND_THRIFT.default,
+    wall_premium: WALL_PREMIUM.default,
 };
 
 pub(crate) fn tune(
@@ -139,15 +61,13 @@ pub(crate) fn tune(
 ) -> io::Result<Placement> {
     let ground_thrift = input.number(GROUND_THRIFT.name)?;
     strategy.algorithm = match strategy.algorithm {
-        Movement::Journeys { .. } => Movement::Journeys { ground_thrift },
-        Movement::Placement(_) => Movement::Placement(PlacementSettings {
-            catchment_spans: input.number(CATCHMENT_SPANS.name)?,
-            catchment_falloff: input.number(CATCHMENT_FALLOFF.name)?,
-            location_draw: input.number(LOCATION_DRAW.name)?,
-            land_hold: input.number(LAND_HOLD.name)?,
-            edge_growth: input.number(EDGE_GROWTH.name)?,
-            wall_premium: input.number(WALL_PREMIUM.name)?,
+        Movement::Journeys(living) => Movement::Journeys(Living {
             ground_thrift,
+            ..living
+        }),
+        Movement::Placement(_) => Movement::Placement(Living {
+            ground_thrift,
+            wall_premium: input.number(WALL_PREMIUM.name)?,
         }),
     };
     Ok(strategy)
@@ -176,16 +96,14 @@ pub const MOVEMENT: Contract<Movement, LayerId> = Contract {
     strategies: &[
         layer_strategy(
             "migration",
-            Movement::Journeys {
-                ground_thrift: GROUND_THRIFT.default,
-            },
+            Movement::Journeys(LIVING),
             EffectTime::Elapsed,
             LayerId::Population,
             Condition::None,
         ),
         layer_strategy(
             PLACEMENT,
-            Movement::Placement(DEFAULT_PLACEMENT),
+            Movement::Placement(LIVING),
             EffectTime::SpatialIteration,
             LayerId::Population,
             Condition::None,
@@ -193,7 +111,7 @@ pub const MOVEMENT: Contract<Movement, LayerId> = Contract {
     ],
 };
 
-mod catchments;
+mod city;
 mod placement;
 mod settlements;
 use placement::place;
@@ -659,6 +577,25 @@ fn journey(
     }
     Ok(())
 }
+/// How tightly households live where the people now stand.
+fn held_now(
+    context: &mut CommandContext<'_, Field>,
+    work: &Work,
+    q: &Questions,
+    living: Living,
+) -> ExecutionResult<Band<f64>> {
+    let room = context.query(&q.room)?.values();
+    let wealth = context.query(&q.wealth)?.values();
+    let field = context.state();
+    let settled = field.people.view(HumanField::Layer(LayerId::Population));
+    Ok(super::dwelling::settled(
+        field,
+        work,
+        &settled,
+        (&room, &wealth),
+        living,
+    )?)
+}
 pub(crate) fn operation(
     q: Rc<Questions>,
     owner: Rc<operations::Operations<Field>>,
@@ -674,28 +611,19 @@ pub(crate) fn operation(
             let mut held = {
                 let work = input.work.borrow();
                 match strategy.algorithm {
-                    Movement::Placement(settings) => {
-                        place(context, &work, &q, &owner, &residents, settings)?
+                    Movement::Placement(living) => {
+                        place(context, &work, &q, &owner, &residents, living)?
                     }
-                    Movement::Journeys { ground_thrift } => {
+                    Movement::Journeys(living) => {
                         journey(context, &work, &q, &owner)?;
-                        let room = context.query(&q.room)?.values();
-                        let wealth = context.query(&q.wealth)?.values();
-                        let field = context.state();
-                        let settled = field.people.view(HumanField::Layer(LayerId::Population));
-                        super::dwelling::settled(
-                            field,
-                            &work,
-                            &settled,
-                            &room,
-                            &wealth,
-                            ground_thrift,
-                        )?
+                        held_now(context, &work, &q, living)?
                     }
                 }
             };
             held.retain();
-            input.work.borrow_mut().held = held;
+            let mut work = input.work.borrow_mut();
+            work.held = held;
+            work.gathered += 1;
             Ok(())
         },
     )

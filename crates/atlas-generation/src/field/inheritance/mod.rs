@@ -2,7 +2,6 @@
 pub mod cargo;
 mod material;
 mod people;
-pub(crate) use people::census_support;
 pub mod resources;
 use super::{
     owner::FieldSeed,

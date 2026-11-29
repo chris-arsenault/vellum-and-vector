@@ -705,20 +705,17 @@ const directions: readonly OwnerDirection[] = [
     given: "2026-11-25",
     direction:
       "distribute census households across overlapping catchments according to usable ground and access to livelihoods",
-    marks: ["crates/atlas-generation/src/field/people/gather/catchments.rs"],
-    test: "crates/atlas-generation/src/field/people/gather/catchments.rs",
+    marks: ["crates/atlas-generation/src/field/people/gather/city.rs"],
+    test: "crates/atlas-generation/src/field/people/gather/city.rs",
   },
   {
     given: "2026-11-27",
     direction:
       "physically and socially motivated processes create built ground as a numeric field, the way ice coverage, rivers and population migration are created, with no simple formula equating people to built ground",
-    marks: [
-      "crates/atlas-generation/src/field/people/land.rs",
-      "crates/atlas-generation/src/field/people/gather/catchments.rs",
-    ],
+    marks: ["crates/atlas-generation/src/field/people/land.rs"],
     test: [
       "crates/atlas-generation/src/field/people/building.rs",
-      "crates/atlas-generation/src/field/people/gather/catchments.rs",
+      "crates/atlas-generation/src/field/people/gather/city.rs",
     ],
   },
   {
@@ -732,7 +729,7 @@ const directions: readonly OwnerDirection[] = [
     direction:
       "tenement density of people is much higher, near-wall density higher and noble estate density lower because the processes work together",
     marks: ["crates/atlas-generation/src/field/people/land.rs"],
-    test: "crates/atlas-generation/src/field/people/gather/catchments.rs",
+    test: "crates/atlas-generation/src/field/people/dwelling.rs",
   },
   {
     given: "2026-11-27",
@@ -752,8 +749,8 @@ const directions: readonly OwnerDirection[] = [
   {
     given: "2026-11-25",
     direction: "household placement responds to the major roads laid in earlier city rounds",
-    marks: ["crates/atlas-generation/src/field/people/growth.rs"],
-    test: "crates/atlas-generation/src/field/people/growth.rs",
+    marks: ["crates/atlas-generation/src/field/people/gather/city.rs"],
+    test: "crates/atlas-generation/src/field/people/gather/city.rs",
   },
   {
     given: "2026-11-25",

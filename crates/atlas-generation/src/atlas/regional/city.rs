@@ -53,18 +53,11 @@ pub(crate) fn start_people_pass(
                     .city;
                 let urban = &city.urban;
                 input.city = Some(Rc::new(growth::Guidance {
-                    dwelling: (0..mesh.len())
-                        .map(|cell| urban.household_density(cell))
-                        .collect(),
                     enclosed: (0..mesh.len())
                         .map(|cell| crate::town::walls::protection(&city.walls, cell))
                         .collect(),
-                    census: input.parent.census.clone(),
                     weight: (0..mesh.len())
                         .map(|cell| {
-                            if urban.housing_reserved(cell) {
-                                return 0.;
-                            }
                             let [x, y] = mesh.position(cell);
                             selection.city_affinity([x + ox, y + oy])
                         })
@@ -72,6 +65,8 @@ pub(crate) fn start_people_pass(
                     places: places_at(state, mesh.len()),
                     road_access: urban.road_access().to_vec(),
                     crossings: urban.bridge_links(mesh),
+                    seed,
+                    turn: city.turn,
                 }));
             }
             scope.run(&operation, &input)

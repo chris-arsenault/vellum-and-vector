@@ -4,7 +4,7 @@ use crate::{
     execution::{CommandContext, ExecutionResult},
     field::{
         people::{
-            facts, growth, hazards,
+            facts, hazards,
             questions::Questions,
             work::{habitable, km2, working, Work},
         },
@@ -132,17 +132,28 @@ fn exchange(density: [f64; 2], suitability: [f64; 2], area: [f64; 2]) -> f64 {
     ((density[0] * to - density[1] * from) * a * b / capacity).max(0.0)
 }
 
-/// `housed` is the people the built ground at and beside a cell holds at ease.
-fn livelihoods(
-    food: f64,
-    market: f64,
-    attraction: f64,
-    housed: f64,
-    guidance: f64,
-    risk: f64,
-) -> f64 {
-    let jobs = guidance * (facts::WORKABLE * market.powi(2) * attraction + housed);
+/// `housed` is the people the built ground at a cell holds at ease.
+fn livelihoods(food: f64, market: f64, attraction: f64, housed: f64, risk: f64) -> f64 {
+    let jobs = facts::WORKABLE * market.powi(2) * attraction + housed;
     (food.sqrt() + jobs * (1.0 + food).ln_1p()) / (1.0 + risk)
+}
+
+/// A City's households move from where they stand, as far as a short walk in a pass.
+fn place_in_city(
+    context: &mut CommandContext<'_, Field>,
+    work: &Work,
+    owner: &operations::Operations<Field>,
+    (residents, held): (&crate::storage::ReadBand<f64>, &Band<f64>),
+    fed: &crate::storage::ReadBand<f64>,
+) -> ExecutionResult<bool> {
+    let Some(city) = work.city.as_deref() else {
+        return Ok(false);
+    };
+    trace_distribution(context.state(), "before gathering")?;
+    let transfers = super::city::households(context.state(), work, city, residents, (held, fed))?;
+    context.run(&owner.place_households, &transfers)?;
+    trace_distribution(context.state(), "after gathering")?;
+    Ok(true)
 }
 
 pub(super) fn place(
@@ -151,24 +162,21 @@ pub(super) fn place(
     q: &Questions,
     owner: &operations::Operations<Field>,
     residents: &crate::storage::ReadBand<f64>,
-    settings: super::PlacementSettings,
+    living: super::Living,
 ) -> ExecutionResult<Band<f64>> {
     // owner-direction(2026-11-21): people on finer maps roughly match the parent's because people's refinement processes produce roughly equal counts, as other refinement processes do
-    let livable = context.query(&q.livable)?.values();
     let support = context.query(&q.support)?.values();
+    let held = super::held_now(context, work, q, living)?;
+    if place_in_city(context, work, owner, (residents, &held), &support)? {
+        return Ok(held);
+    }
+    let livable = context.query(&q.livable)?.values();
     let draw = context.query(&q.draw)?.values();
     let room = context.query(&q.room)?.values();
-    let wealth = context.query(&q.wealth)?.values();
     let field = context.state();
     let built = field
         .people
         .view(crate::human::HumanField::Layer(LayerId::BuiltUp));
-    let ways = field.people.view(crate::human::HumanField::KeptLine);
-    let city_affinity = work
-        .city
-        .as_deref()
-        .map(|g| growth::affinities(field, g))
-        .transpose()?;
     let mut opportunity = working(field);
     for cell in 0..field.mesh.len() {
         if !habitable(field, cell)? {
@@ -182,58 +190,14 @@ pub(super) fn place(
         } else {
             1.0
         };
-        let mut edge = built.get(cell)?;
-        if city_affinity.is_some() {
-            for side in 0..3 {
-                if let Some(to) = field.mesh.neighbor(cell, side) {
-                    edge = edge.max(built.get(to)?);
-                }
-            }
-            edge *= 1.0 + ways.get(cell)?.ln_1p();
-        }
-        let guidance = city_affinity.as_ref().map_or(1.0, |values| values[cell]);
         let risk = hazards::exposure(field, cell)?;
-        let housed = edge * room.get(cell)?;
+        let housed = built.get(cell)? * room.get(cell)?;
         opportunity.set(
             cell,
-            livable.get(cell)? * livelihoods(food, market, attraction, housed, guidance, risk),
+            livable.get(cell)? * livelihoods(food, market, attraction, housed, risk),
         )?;
     }
-    let ground = crate::field::people::dwelling::ground(
-        field,
-        work,
-        &crate::field::people::dwelling::Reads {
-            residents,
-            opportunity: &opportunity,
-            room: &room,
-            wealth: &wealth,
-        },
-        &settings,
-    )?;
     trace_distribution(field, "before gathering")?;
-    if let Some(city) = work
-        .city
-        .as_ref()
-        .filter(|c| c.census.len() == field.mesh.len())
-    {
-        let sites = super::catchments::sites(
-            field,
-            work,
-            city,
-            residents,
-            &super::catchments::Settling {
-                ground: &ground,
-                fed: &support,
-                settings,
-            },
-        )?;
-        context.run(
-            &owner.place_households,
-            &super::catchments::placement(&sites, settings),
-        )?;
-        trace_distribution(context.state(), "after gathering")?;
-        return Ok(ground.held);
-    }
     for face in 0..3 {
         place_across_face(context, work, owner, &opportunity, face)?;
     }
@@ -256,7 +220,7 @@ pub(super) fn place(
         context.run(&owner.place_households, &transfers)?;
     }
     trace_distribution(context.state(), "after gathering")?;
-    Ok(ground.held)
+    Ok(held)
 }
 
 fn neighbour_exchange(heads: [f64; 2], weights: [f64; 2], areas: [f64; 2]) -> f64 {
@@ -380,12 +344,12 @@ mod tests {
     }
     #[test]
     fn even_household_stock_responds_to_market_access_development_and_exposure() {
-        let country = livelihoods(50.0, 0.5, 1.0, 0.01, 1.0, 0.0);
+        let country = livelihoods(50.0, 0.5, 1.0, 0.01, 0.0);
         let residents = [99.0, 100.0];
         let flow = |market, built, hazard| {
             exchange(
                 residents,
-                [country, livelihoods(50.0, market, 1.0, built, 1.0, hazard)],
+                [country, livelihoods(50.0, market, 1.0, built, hazard)],
                 [1.0, 1.0],
             )
         };

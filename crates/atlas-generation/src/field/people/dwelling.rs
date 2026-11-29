@@ -7,10 +7,7 @@
 //! less of it and built ground holds more people; where it is cheap for the purse they
 //! spread. A district's character adds how its own households live. Settling reads the
 //! result as the room built ground offers, and building as the ground people lack.
-use super::{
-    gather::PlacementSettings,
-    work::{habitable, km2, working, Work},
-};
+use super::work::{habitable, km2, working, Work};
 use crate::{
     field::Field,
     storage::{Band, ReadBand},
@@ -20,22 +17,10 @@ use std::io;
 
 /// The farthest neighbours whose number makes ground dear: half the daily walk, about ten
 /// minutes on foot.
-const WALK: f64 = DAILY_REACH / 2.;
+pub(super) const WALK: f64 = DAILY_REACH / 2.;
 /// The neighbours within that walk for whom the `room` question is answered: a large
 /// village.
 const NEIGHBOURS: f64 = 300.;
-
-/// How good a location is to a household. Worth follows the order of magnitude of the
-/// opportunity there, raised to the location draw, so the one busiest market does not
-/// outweigh a whole quarter; each wall standing round the ground adds to it. Ground that
-/// offers nothing is worth nothing.
-pub(super) fn worth(opportunity: f64, enclosed: f64, settings: &PlacementSettings) -> f64 {
-    if opportunity <= 0. {
-        return 0.;
-    }
-    opportunity.ln_1p().powf(settings.location_draw)
-        * (1. + settings.wall_premium * enclosed.max(0.))
-}
 
 /// The people a built square kilometre holds. `room` is what it holds for households of
 /// ordinary means with a village's neighbours. `neighbours` are the people living within a
@@ -55,23 +40,12 @@ pub(super) fn neighbours(density: f64) -> f64 {
     density.max(0.) * std::f64::consts::PI * (WALK / 1000.).powi(2)
 }
 
-/// What settling and building read of the ground: each cell's worth to households, and the
-/// people a built square kilometre holds there.
-pub(super) struct Ground {
-    pub worth: Band<f64>,
-    pub held: Band<f64>,
-}
-
-/// What the ground is asked for each cell.
-pub(super) struct Reads<'a> {
-    /// People per square kilometre living on each cell.
-    pub residents: &'a ReadBand<f64>,
-    /// Access to livelihoods, food and jobs along the road network.
-    pub opportunity: &'a Band<f64>,
-    /// The people a built square kilometre houses for ordinary households in a village.
-    pub room: &'a ReadBand<f64>,
-    /// How many times the works its built ground alone would gather a cell gathers toward.
-    pub wealth: &'a ReadBand<f64>,
+/// How households live: how strongly neighbours thin, and a full purse widens, the ground a
+/// household takes, and how much closer households live for each wall standing round them.
+#[derive(Clone, Copy)]
+pub struct Living {
+    pub ground_thrift: f64,
+    pub wall_premium: f64,
 }
 
 /// The people per square kilometre living within a short walk of each cell: its own, and
@@ -100,15 +74,15 @@ fn crowd(field: &Field, residents: &ReadBand<f64>) -> io::Result<Vec<f64>> {
 
 /// The people a built square kilometre holds at each cell: by the people living within a
 /// walk of it, what its households can pay beside the ordinary means of everyone on the
-/// map, and its district's character. On a map whose cells are wider than a walk a cell's
-/// neighbours are its own people, so open country spreads and a crowded cell lives closer.
+/// map, its district's character and the walls standing round it. On a map whose cells are
+/// wider than a walk a cell's neighbours are its own people, so open country spreads and a
+/// crowded cell lives closer.
 pub(super) fn settled(
     field: &Field,
     work: &Work,
     residents: &ReadBand<f64>,
-    room: &ReadBand<f64>,
-    wealth: &ReadBand<f64>,
-    thrift: f64,
+    (room, wealth): (&ReadBand<f64>, &ReadBand<f64>),
+    living: Living,
 ) -> io::Result<Band<f64>> {
     let mut held_at = working(field);
     let crowd = crowd(field, residents)?;
@@ -134,40 +108,18 @@ pub(super) fn settled(
                 room.get(cell)?,
                 neighbours(density),
                 wealth.get(cell)? / ordinary,
-                work.dwelling(cell),
-                thrift,
+                walled(work.enclosed(cell), living.wall_premium),
+                living.ground_thrift,
             ),
         )?;
     }
     Ok(held_at)
 }
 
-pub(super) fn ground(
-    field: &Field,
-    work: &Work,
-    reads: &Reads<'_>,
-    settings: &PlacementSettings,
-) -> io::Result<Ground> {
-    let mut worth_at = working(field);
-    for cell in 0..field.mesh.len() {
-        if habitable(field, cell)? {
-            worth_at.set(
-                cell,
-                worth(reads.opportunity.get(cell)?, work.enclosed(cell), settings),
-            )?;
-        }
-    }
-    Ok(Ground {
-        worth: worth_at,
-        held: settled(
-            field,
-            work,
-            reads.residents,
-            reads.room,
-            reads.wealth,
-            settings.ground_thrift,
-        )?,
-    })
+/// How many times the people of open ground built ground holds inside walls: each circuit
+/// standing round it adds the premium, by the share of the circuit that stands.
+pub(super) fn walled(enclosed: f64, premium: f64) -> f64 {
+    1. + premium.max(0.) * enclosed.max(0.)
 }
 
 #[cfg(test)]
@@ -188,6 +140,16 @@ mod tests {
         assert_eq!(held(8_000., NEIGHBOURS, 1., 2.5, 0.5), 20_000.);
         assert_eq!(held(8_000., 4. * NEIGHBOURS, 4., 1., 0.), village);
         assert!(held(8_000., 0., 1., 1., 0.5) > 0.);
+    }
+
+    #[test]
+    fn ground_inside_a_wall_holds_more_by_the_share_of_the_wall_that_stands() {
+        // One whole wall adds the premium; a wall a third built, a third of it; no wall or
+        // no premium, nothing.
+        assert_eq!(walled(1., 0.2), 1.2);
+        assert!((walled(1. / 3., 0.3) - 1.1).abs() < 1e-12);
+        assert_eq!(walled(0., 0.2), 1.);
+        assert_eq!(walled(1., 0.), 1.);
     }
 
     #[test]

@@ -64,7 +64,6 @@ mod turn_tests {
 
 #[derive(Clone, Default)]
 pub struct Parent {
-    pub census: Rc<Vec<CensusCell>>,
     pub market: Option<Market>,
     pub connections: Rc<Vec<crate::field::people::feed::Connection>>,
     pub(crate) markets: Rc<Vec<SettlementCensus>>,
@@ -77,14 +76,6 @@ pub(crate) struct SettlementCensus {
     pub townspeople: f64,
     pub surveyed_km2: f64,
     pub rural_people: f64,
-}
-
-#[derive(Clone, Copy)]
-pub struct CensusCell {
-    pub id: usize,
-    pub centre: [f64; 2],
-    pub span: f64,
-    pub density: f64,
 }
 
 /// The same captured settlement supplies market demand and a residential census.

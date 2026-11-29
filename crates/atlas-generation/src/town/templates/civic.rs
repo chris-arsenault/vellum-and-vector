@@ -219,18 +219,6 @@ impl Civic {
             _ => 1.,
         }
     }
-    /// How far apart the order sets the tightest and the loosest districts' dwelling, as a
-    /// multiple of what the city's setting gives.
-    pub fn district_contrast(self) -> f64 {
-        match self {
-            Self::SlaveHolding => 2.5,
-            Self::PrincelySeat | Self::Autocracy => 1.5,
-            Self::MerchantCouncil => 1.3,
-            Self::CouncilOfElders => 0.8,
-            Self::Democracy => 0.6,
-            Self::Freehold => 0.5,
-        }
-    }
     /// The odds the order itself gives that the town walls itself in an era, beside a
     /// site that is guarded, contested or a realm's seat: those who hold a town by
     /// force wall it, traders wall their goods, and households that answer to none
@@ -384,8 +372,5 @@ mod tests {
                 assert_eq!(civic.resident_draw(role), 1., "{civic:?} {role:?}");
             }
         }
-        // Districts live furthest apart where people are held and nearest where all hold.
-        assert!(Civic::SlaveHolding.district_contrast() > Civic::PrincelySeat.district_contrast());
-        assert!(Civic::Freehold.district_contrast() < 1.);
     }
 }

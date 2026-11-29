@@ -307,7 +307,7 @@ mod tests {
                 )
                 .unwrap()
         };
-        assert_eq!(resolved(&configuration)["catchmentSpans"], 2.);
+        assert_eq!(resolved(&configuration)["wallPremium"], 0.2);
         let experiment = Experiment {
             only: None,
             changes: vec![Change {
@@ -315,7 +315,7 @@ mod tests {
                     process: "human.land.gather".into(),
                     invocation: Some("round-1/human.land.gather".into()),
                 },
-                parameter: "catchmentSpans".into(),
+                parameter: "wallPremium".into(),
                 value: 4.,
             }],
         };
@@ -326,8 +326,8 @@ mod tests {
             .apply(&mut configuration, &catalogue, site(MapType::City))
             .unwrap();
         let values = resolved(&configuration);
-        assert_eq!(values["catchmentSpans"], 4.);
-        assert_eq!(values["catchmentFalloff"], 3.);
+        assert_eq!(values["wallPremium"], 4.);
+        assert_eq!(values["groundThrift"], 0.1);
     }
 
     #[test]

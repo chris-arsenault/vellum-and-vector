@@ -36,25 +36,31 @@ than its land is developed. A turn follows the methodology of every repeated int
 the same steps run again on what the last turn left, and what cannot be done twice, the
 siting of the city's major works, is done once in the map's first turn. No step shares a
 round's amounts among its turns; what another turn adds is tuned in the processes.
-Household placement reads the previous turn's road access alongside food, work and
-city template guidance. Each captured census describes a population spread across a
-catchment. Neighbouring catchments overlap on reachable ground, where roads, workplaces
-and housing determine the fine distribution. Households carry their identities with them.
-Walls and commissioned works develop
-during those rounds.
+Walls and commissioned works develop during those rounds.
 
-Households settle where built ground has room, and a better location is worth living
-more closely for. Builders then add a share of the ground people still lack, and ground
-beyond what its people need returns to the fields. Over the rounds the city's ground
-fills and its edge sharpens: inside it open ground is taken up, outside it built ground
-thins to farmsteads. Built ground holds more people where many live within a short walk
-and fewer where trade fills its households' purse. Each district program adds how tightly
-its own households live, so tenement ground holds several times the people of estate
-ground. Ground inside a wall is worth more to households and to investment, and crowds
-further, by the share of the circuit that stands: a wall begun protects little and a
-ruined one less each time more of it falls out of use. A landmark that needs a wall
-counts any circuit that has been begun. The City passes both to the society rounds with its road access
-and reservations. District centres are founded on built ground and stand as far apart
+A City's households move from where they stand. The parent map hands the City its people
+spread evenly over each coarse cell, and households carry their identities with them. In
+a pass, the people a cell cannot hold even fully built set out together, one step at a
+time: a crowd steps to a less crowded neighbouring cell drawn by ticket, weighted by the
+people that ground would take, how easily the way is passed, and how well the ground
+suits a city this turn. Ground suits better on a principal road, beside a prominent
+place, where the template favours building, and where the turn's favour lies; ground the
+template reserves suits no one. People only step from more crowded ground to less, so a
+crowded quarter presses outward along its ways and nothing piles up. In the map's first
+turn its people are settling in: those with room step the same way, once, which wears
+away the square edges of the parent's cells. After that, people with room stay where
+they are from pass to pass.
+
+Builders then add a share of the ground people still lack, and ground beyond what its
+people need returns to the fields. Built ground holds more people where many live within
+a short walk, fewer where trade fills its households' purse, and more inside a wall by
+the share of the circuit that stands: a wall begun protects little and a ruined one less
+each time more of it falls out of use. A landmark that needs a wall counts any circuit
+that has been begun. A district does not change how many people its ground holds: its
+character is drawn from how crowded, wealthy and built its ground already is, so crowded
+quarters become tenement districts and spacious ones estates. The City passes its walls,
+road access and template weight to the society rounds.
+District centres are founded on built ground and stand as far apart
 as that ground warrants in each turn, so a city that gathers onto less ground founds
 more of them where it has come to stand. Land-use areas and districts cover ground that
 is built on; the rest of the map is its countryside and neighbouring villages. No step

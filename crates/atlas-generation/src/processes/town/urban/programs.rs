@@ -85,10 +85,6 @@ pub(super) fn compete(
         program.reach = reach;
     }
     u.programs.extend(new_programs);
-    // How far apart districts live in how tightly they dwell is the setting's, widened or
-    // narrowed by the city's civic order.
-    u.dwelling_weight =
-        settings.dwelling * template.civic.map_or(1., |order| order.district_contrast());
     for program in &mut u.programs {
         if let Some(claim) = u.fields.claims.get(program.cell) {
             program.strength =

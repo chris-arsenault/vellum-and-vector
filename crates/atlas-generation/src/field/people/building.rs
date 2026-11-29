@@ -12,7 +12,7 @@ use super::{
     contract::MapType,
     land::Capital,
     questions::Questions,
-    work::{habitable, km2, working, Work},
+    work::{habitable, working, Work},
 };
 use crate::{
     execution::{CommandContext, ExecutionResult},
@@ -164,14 +164,10 @@ pub(super) fn change(ground: &Ground, settings: &Building) -> Change {
 }
 
 /// The people a built square kilometre holds at a cell: what settling found this pass, or
-/// ordinary room as the district's households live where nobody has been placed yet.
+/// ordinary room where nobody has been placed yet.
 pub(super) fn held(work: &Work, room: &ReadBand<f64>, cell: usize) -> io::Result<f64> {
     let found = work.held.get(cell)?;
-    Ok(if found > 0. {
-        found
-    } else {
-        room.get(cell)? * work.dwelling(cell)
-    })
+    Ok(if found > 0. { found } else { room.get(cell)? })
 }
 
 pub(super) fn develop(
@@ -185,7 +181,6 @@ pub(super) fn develop(
     let room = context.query(&q.room)?.values();
     let builders = context.query(&q.building)?.values();
     let fed = context.query(&q.support)?.values();
-    trace(context.state(), work, &room, "before building")?;
     let field = context.state();
     let slope = field.shared().scalar(Scalar::Slope);
     let farms = field.people.view(HumanField::Layer(LayerId::Farmland));
@@ -242,146 +237,7 @@ pub(super) fn develop(
             amount: to_open.read_only(),
         },
     )?;
-    Ok(trace(context.state(), work, &room, "after building")?)
-}
-
-/// Where built ground stands against the people who need it, written to the server log when
-/// `ATLAS_TRACE_PEOPLE` or `ATLAS_TRACE_CITY` is set: the built area, the area people need,
-/// how much of the built area lies in nearly full and in thin cells, how many people live
-/// on nearly full ground and how many beyond what the ground under them holds, the range
-/// of people a built square kilometre holds where people live, the residents by how many
-/// people stand on each built square kilometre under them, and the residents and built
-/// ground inside standing walls and in looser, ordinary and tighter districts.
-fn trace(field: &Field, work: &Work, room: &ReadBand<f64>, stage: &str) -> io::Result<()> {
-    if std::env::var_os("ATLAS_TRACE_PEOPLE").is_none()
-        && std::env::var_os("ATLAS_TRACE_CITY").is_none()
-    {
-        return Ok(());
-    }
-    let built = field.people.view(HumanField::Layer(LayerId::BuiltUp));
-    let mut census = Census::default();
-    for cell in 0..field.mesh.len() {
-        let km2 = km2(field, cell);
-        let stand = Stand {
-            living: field.people.people(cell)? * km2,
-            built: built.get(cell)? * km2,
-            share: built.get(cell)?,
-            holds: held(work, room, cell)?,
-        };
-        census.ground(&stand);
-        census.crowding(&stand);
-        census.setting(&stand, work.enclosed(cell), work.dwelling(cell));
-    }
-    eprintln!("{}", census.record(stage));
     Ok(())
-}
-
-/// One cell as the census reads it: its residents, its built square kilometres, the share
-/// of it built and the people a built square kilometre of it holds.
-struct Stand {
-    living: f64,
-    built: f64,
-    share: f64,
-    holds: f64,
-}
-
-/// Residents and the built square kilometres under them.
-#[derive(Clone, Copy, Default)]
-struct Settled {
-    residents: f64,
-    built: f64,
-}
-impl Settled {
-    fn add(&mut self, stand: &Stand) {
-        self.residents += stand.living;
-        self.built += stand.built;
-    }
-    fn record(&self) -> serde_json::Value {
-        serde_json::json!({"residents": self.residents.round(), "builtKm2": hundredths(self.built)})
-    }
-}
-
-fn hundredths(value: f64) -> f64 {
-    (value * 100.).round() / 100.
-}
-
-/// The upper limits of the bands of people standing on a built square kilometre.
-const CROWDING_BANDS: [f64; 5] = [10_000., 20_000., 40_000., 80_000., f64::INFINITY];
-
-#[derive(Default)]
-struct Census {
-    whole: Settled,
-    full: Settled,
-    thin_km2: f64,
-    needed_km2: f64,
-    beyond: f64,
-    held: Option<(f64, f64)>,
-    standing: [f64; 5],
-    walled: Settled,
-    /// Districts whose households live looser than ordinary, ordinary ground, and districts
-    /// whose households live tighter.
-    character: [Settled; 3],
-}
-impl Census {
-    fn ground(&mut self, stand: &Stand) {
-        self.whole.add(stand);
-        if stand.share >= 0.9 {
-            self.full.add(stand);
-        } else if stand.share < 0.25 {
-            self.thin_km2 += stand.built;
-        }
-    }
-    fn crowding(&mut self, stand: &Stand) {
-        if stand.living > 0. && stand.built > 0. {
-            let density = stand.living / stand.built;
-            let band = CROWDING_BANDS.iter().position(|&limit| density < limit);
-            self.standing[band.unwrap_or(4)] += stand.living;
-        }
-        if stand.holds > 0. {
-            self.needed_km2 += stand.living / stand.holds;
-            self.beyond += (stand.living - stand.built * stand.holds).max(0.);
-        }
-        if stand.holds > 0. && stand.living > 0. {
-            let (least, most) = self.held.unwrap_or((stand.holds, stand.holds));
-            self.held = Some((least.min(stand.holds), most.max(stand.holds)));
-        }
-    }
-    fn setting(&mut self, stand: &Stand, enclosed: f64, dwelling: f64) {
-        if enclosed >= 0.5 {
-            self.walled.add(stand);
-        }
-        let kind = if dwelling < 0.8 {
-            0
-        } else if dwelling > 1.25 {
-            2
-        } else {
-            1
-        };
-        self.character[kind].add(stand);
-    }
-    fn record(&self, stage: &str) -> serde_json::Value {
-        let (least, most) = self.held.unwrap_or((0., 0.));
-        let [under10k, to20k, to40k, to80k, over80k] = self.standing.map(f64::round);
-        let [looser, ordinary, tighter] = self.character.map(|settled| settled.record());
-        serde_json::json!({"event": "people.built-ground", "stage": stage, "details": {
-            "builtKm2": hundredths(self.whole.built),
-            "neededKm2": hundredths(self.needed_km2),
-            "builtInNearlyFullCellsKm2": hundredths(self.full.built),
-            "builtInThinCellsKm2": hundredths(self.thin_km2),
-            "residents": self.whole.residents.round(),
-            "residentsOnNearlyFullGround": self.full.residents.round(),
-            "residentsBeyondWhatTheirGroundHolds": self.beyond.round(),
-            "peoplePerBuiltKm2Held": [least.round(), most.round()],
-            "residentsByPeoplePerBuiltKm2": {
-                "under10k": under10k, "10kTo20k": to20k, "20kTo40k": to40k,
-                "40kTo80k": to80k, "over80k": over80k,
-            },
-            "insideWalls": self.walled.record(),
-            "looserDistricts": looser,
-            "ordinaryGround": ordinary,
-            "tighterDistricts": tighter,
-        }})
-    }
 }
 
 #[cfg(test)]

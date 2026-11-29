@@ -25,6 +25,8 @@ pub struct Work {
     /// The people a built square kilometre holds at each cell, as settling last found it:
     /// zero until households have been placed in this pass.
     pub held: Band<f64>,
+    /// How many times households have been placed in this pass.
+    pub gathered: i32,
 }
 pub fn habitable(field: &Field, cell: usize) -> io::Result<bool> {
     Ok(field.water.borrow().kind_at(cell)? == 0)
@@ -100,16 +102,8 @@ impl Work {
             markets: Default::default(),
             city: None,
             held: working(field),
+            gathered: 0,
         })
-    }
-    /// The people built ground holds at ease at `cell`, as a multiple of ordinary ground:
-    /// what the city's districts say of their households, and one anywhere else.
-    pub fn dwelling(&self, cell: usize) -> f64 {
-        self.city
-            .as_ref()
-            .and_then(|city| city.dwelling.get(cell))
-            .copied()
-            .unwrap_or(1.)
     }
     /// The protection walls give `cell`: every circuit round it, by the share that stands.
     pub fn enclosed(&self, cell: usize) -> f64 {
