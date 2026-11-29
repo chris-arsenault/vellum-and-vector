@@ -21,11 +21,12 @@
 //! `crate::chance::examples`.
 use super::{
     fields::{neighborhood, policy, position, CityFields},
-    Urban,
+    within_frame, Urban,
 };
 use crate::{
     atlas::{regional::city::captured_settlement, state::State},
     chance::{best, Chance, Front, Noise, Patches, Stride, Walker, Whims},
+    features::Feature,
     field::{people::work::habitable, refinement::courses::cell_at, shared::Scalar},
     lattice::TriangularLattice,
     town::{
@@ -33,6 +34,7 @@ use crate::{
         walls::{self, enclosure_value, LooseEnd, Section, Wall},
     },
 };
+use atlas_map::Geometry;
 use std::io;
 
 pub(super) use crate::town::walls::READINESS;
@@ -228,11 +230,7 @@ fn means(city: &City) -> Means {
         occupied.push(
             share
                 * (x.people.max(0.) / 500.).ln_1p()
-                * (0.45
-                    + x.built.sqrt()
-                    + 0.35 * city.fields.developed[c]
-                    + 0.25 * city.fields.civic[c]
-                    + 0.25 * city.fields.access[c]),
+                * (0.45 + x.built.sqrt() + 0.35 * x.built + 0.25 * city.fields.access[c]),
         );
     }
     Means {
@@ -1540,7 +1538,30 @@ fn sponsors(state: &State, readiness: f64) -> io::Result<Sponsors> {
     })
 }
 
-pub(super) fn invest(state: &State, u: &Urban, readiness: f64) -> io::Result<Vec<Wall>> {
+/// Takes the walls and gates already recorded inside `frame` and sits the city's wall
+/// builders for this turn.
+pub(super) fn defense(
+    state: &State,
+    urban: &mut Urban,
+    frame: &Geometry,
+    walls: Vec<Feature>,
+    readiness: f64,
+) -> io::Result<()> {
+    urban.inherited_defenses.clear();
+    for f in walls {
+        let Some(f) = within_frame(state.spatial.as_ref(), f, frame)? else {
+            continue;
+        };
+        urban.inherited_defenses.push(f.geometry.clone());
+        if !urban.captured.iter().any(|old| old.id == f.id) {
+            urban.captured.push(f);
+        }
+    }
+    urban.defense = invest(state, urban, readiness)?;
+    Ok(())
+}
+
+fn invest(state: &State, u: &Urban, readiness: f64) -> io::Result<Vec<Wall>> {
     let r = state.regional.as_ref().unwrap();
     let field = state.field();
     let mesh = field.mesh();
@@ -1580,8 +1601,8 @@ pub(super) struct Captured {
     pub fortune: f64,
     /// Where each cell stands.
     pub at: Vec<[f64; 2]>,
-    /// Each cell's people, built share, ruin, trade, access, stencil, developed share,
-    /// civic reach, standing works and whether it can carry a wall.
+    /// Each cell's people, built share, ruin, trade, access, stencil, two places nothing
+    /// reads, standing works and whether it can carry a wall.
     pub ground: Vec<[f32; 10]>,
 }
 /// Writes this round's ground to the directory `ATLAS_CAPTURE_WALL_GROUND` names, in a
@@ -1613,8 +1634,8 @@ fn capture(state: &State, city: &City, sponsors: &Sponsors) -> io::Result<()> {
                     x.trade,
                     fields.access[cell],
                     fields.stencil[cell],
-                    fields.developed[cell],
-                    fields.civic[cell],
+                    0.,
+                    0.,
                     city.capital[cell],
                     f64::from(city.firm[cell]),
                 ]

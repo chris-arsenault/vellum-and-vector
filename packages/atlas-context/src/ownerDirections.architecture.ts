@@ -889,8 +889,8 @@ const directions: readonly OwnerDirection[] = [
   {
     direction: "neighborhoods can originate trade and working ground away from principal roads",
     given: "2026-11-25",
-    marks: ["crates/atlas-generation/src/processes/town/urban/activity.rs"],
-    test: "crates/atlas-generation/src/processes/town/urban/activity.rs",
+    marks: ["crates/atlas-generation/src/processes/town/urban/street_context.rs"],
+    test: "crates/atlas-generation/src/processes/town/urban/street_context.rs",
   },
   {
     direction:

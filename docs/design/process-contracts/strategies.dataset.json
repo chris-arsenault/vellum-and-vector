@@ -3366,8 +3366,8 @@
       "Contract status": "Specified",
       "Process ID": "town.construction",
       "Shared contract": {
-        "Active / no-op": "Active — City broad development, precincts and defended works",
-        "Behavior / strategy": "Resolve City land claims into broad areas of occupation, working ground, housing, trade and open space. The selected roles and district-wide traits change the balance locally. Neighborhood trade and workshops spread through available ground within reach of households and workplaces. Actual arterial junctions and approaches add concentration. Preserve competing civic ground, water and supported outskirts.",
+        "Active / no-op": "Active — the ground the City's districts cover",
+        "Behavior / strategy": "Hand the turn's walls to the society rounds, then find the ground districts cover: where claims hold it and more of it is built than not, closed over small gaps and limited to the principal settlement's body. Land use inside a district belongs to that district's street map; the City resolves none.",
         "Boundary condition handling": "Continue legitimate development and services to supported places outside the main districted body and across the City computational edge via real external context. Never infer that the map's selected outline or a fortification forbids all outside building.",
         "Boundary condition source": "Captured City hinterland's food/trade/roads, neighboring settlements and employment, incoming supply/capacity and established named connections; physical coastline/barriers and prior walls.",
         "Execution mode": "Present spatial fabric realization",
@@ -4337,8 +4337,8 @@
         "boundary"
       ],
       "Shared contract": {
-        "Active / no-op": "Active — civic commitments and precinct claims",
-        "Behavior / strategy": "Reserve civic ground around existing institutions and locally sited major works. A sponsor holds its precinct where its claim, falling with the walk from its door, is stronger than the households' claim on the same ground; the land-use step's precinct claim weight sets how the two compare. Park and common projects acquire adjoining eligible ground under a stewardship budget. Compare existing use, vegetation, cultivated or open ground, terrain, access and competing bids at each step. Retain the resulting parcels through later rounds and make their usable edges available to movement.",
+        "Active / no-op": "Active — the city's sponsors as destinations",
+        "Behavior / strategy": "List the existing institutions and locally sited major works as located sites, so the principal roads have them as destinations. No ground is reserved round them at City scale.",
         "Boundary condition handling": "Retain external support/catchment when present and signal unknown support rather than assuming it away.",
         "Boundary condition source": "Sponsors, customers and constituency outside the City frame, public travel/services, political claims crossing the city border.",
         "External context provider": "Existing institution/patron and POI/major-work catalogue, selected template, early town.districts type programs, public rights, society investment/Standing and external constituency.",
@@ -4410,7 +4410,7 @@
       ],
       "Shared contract": {
         "Active / no-op": "Active — overlapping City-scale land claims",
-        "Behavior / strategy": "Resolve claims across the whole mapped settlement using occupation, work, tenure, district character, civic reservations, the settled outline and access. The outline favors the urban core and permits supported outskirts. Households, workshops and customers sustain mixed activity across accessible ground, including pockets away from major roads. Principal roads and connected junctions add opportunities.",
+        "Behavior / strategy": "Summarise each cell of the mapped settlement for the City's other steps: its people and built share with those of the ground round it, how strongly homes and work claim it, its farms and ruins, and whether the template reserves it. The outline favors the urban core and permits supported outskirts.",
         "Boundary condition handling": "Respect external land/service claims and leave ambiguous rights unresolved when not supported; no artificial cutoff at urban core or City map boundary.",
         "Boundary condition source": "Outside landholders, trade/workplace demands, adjoining jurisdiction and cultivated supply, major approach routes.",
         "External context provider": "Society owner, City stencil, district-programs, template tenure policy, investment, regional economic support, terrain and main circulation.",

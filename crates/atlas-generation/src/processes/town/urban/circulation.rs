@@ -34,7 +34,7 @@ pub(super) fn routes(
         mut network,
         gateways,
     } = collect_approaches(state, u, frame, approaches, policy)?;
-    let (sites, green) = super::endpoints::candidate_sites(state, u, frame, &points, gateways)?;
+    let sites = super::endpoints::candidate_sites(state, u, frame, &points, gateways)?;
     let spacing = sites.spacing;
     let claims = &u.fields.claims;
     let slope = f.shared().scalar(Scalar::Slope);
@@ -65,10 +65,7 @@ pub(super) fn routes(
     let mut effort = Vec::with_capacity(n);
     for c in 0..n {
         let x = claims[c];
-        let demand = x.demands.access;
-        let access_cost = (-0.45
-            * (demand * u.fields.stencil[c] + u.fields.civic[c] * u.work_at(c).access))
-            .exp();
+        let access_cost = (-0.45 * x.demands.access * u.fields.stencil[c]).exp();
         let residents = x.people.max(0.);
         let populated = residents / (residents + usual_density);
         // The catalogue already expresses how hot ground, tears, wards and ordinary
@@ -78,18 +75,16 @@ pub(super) fn routes(
         let texture = crate::chance::Chance::of(seed, 0x4129)
             .noise(terrain_reach, 2)
             .signed([px, py]);
-        effort.push(
-            if !u.fields.inside[c] || !habitable(f, c)? || green[c] && !network[c] {
-                f64::INFINITY
-            } else {
-                access_cost * ground_cost * (0.75 * texture).exp() / (0.58 + 1.25 * populated)
-                    * (1.
-                        + 4. * slope.get(c)?.max(0.)
-                        + x.farm * 0.6
-                        + f64::from(x.reserved as u8) * 4.)
-                    / (1. + 0.45 * x.work + 0.25 * u.fields.developed[c] + 0.3 * u.fields.civic[c])
-            },
-        );
+        effort.push(if !u.fields.inside[c] || !habitable(f, c)? {
+            f64::INFINITY
+        } else {
+            access_cost * ground_cost * (0.75 * texture).exp() / (0.58 + 1.25 * populated)
+                * (1.
+                    + 4. * slope.get(c)?.max(0.)
+                    + x.farm * 0.6
+                    + f64::from(x.reserved as u8) * 4.)
+                / (1. + 0.45 * x.work)
+        });
     }
     let heights = (0..n).map(height_metres).collect::<io::Result<Vec<_>>>()?;
     let terrain = super::grades::terrain(mesh, &heights);

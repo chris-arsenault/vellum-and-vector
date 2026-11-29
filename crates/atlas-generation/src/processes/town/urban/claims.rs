@@ -42,18 +42,7 @@ pub(super) fn resolve(
             *flag |= other;
         }
     }
-    for park in &urban.parks {
-        let cover = state
-            .spatial
-            .covers_points(&park.geometry, &positions)
-            .map_err(io::Error::other)?;
-        for (flag, on) in held.iter_mut().zip(cover) {
-            *flag |= on;
-        }
-    }
     fields.access.resize(mesh.len(), 0.);
-    fields.developed.resize(mesh.len(), 0.);
-    fields.civic.resize(mesh.len(), 0.);
     let read = |band| -> io::Result<Vec<f64>> {
         let values = f.people().view(band);
         (0..mesh.len()).map(|c| values.get(c)).collect()
@@ -99,29 +88,19 @@ pub(super) fn resolve(
             continue;
         }
         let p = position(mesh, c);
-        let [people, b, standing, farm, frontage, trade] = neighborhood(
+        let [people, b, standing, farm, trade] = neighborhood(
             mesh,
-            [
-                &residents,
-                &built,
-                &capital,
-                &crop,
-                &fields.developed,
-                &turnover,
-            ],
+            [&residents, &built, &capital, &crop, &turnover],
             c,
             reach,
         );
         let standing = standing / FULL_STANDING_PER_BUILT_KM2;
         let access = fields.access[c];
-        let public = fields.civic[c];
         let dwelling = template.city_affinity(p);
         let rights = template.tenure(Activity::Household, p, template.quarter());
         let grade = slope.get(c)?.max(0.);
         let homes = (people / 1400.).ln_1p() * (0.65 + 0.35 * dwelling.sqrt()) / (1. + grade);
         let work = (b * 7.).ln_1p() * (0.42 + 0.78 * access + 0.35 * ways[c].max(0.).sqrt())
-            + 0.25 * frontage
-            + 0.25 * public
             + 0.5 * trade.ln_1p();
         // Works are worth more behind a wall, by the share of its circuit that stands.
         let protected =

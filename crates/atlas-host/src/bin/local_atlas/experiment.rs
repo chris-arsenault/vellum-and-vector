@@ -1,5 +1,4 @@
 //! Runtime inputs and saved results for native local-atlas experiments.
-mod land_use;
 mod measure;
 mod native;
 mod render;
@@ -80,10 +79,6 @@ pub(super) fn command(harness: &Harness, options: &Options) -> io::Result<()> {
         (Some("processes"), None) => processes(),
         (Some("history"), query) => history(&harness.reports.join("experiments"), query),
         (Some("run"), Some(path)) => run(harness, Path::new(path)),
-        (Some("land-use"), Some(path)) => {
-            let distance = options.get("near").unwrap_or("300").parse().map_err(io::Error::other)?;
-            land_use::inspect(Path::new(path), distance)
-        }
         (Some("render"), Some(path)) => {
             let path = Path::new(path);
             let results: Results = read_json(path)?;
@@ -95,7 +90,7 @@ pub(super) fn command(harness: &Harness, options: &Options) -> io::Result<()> {
             };
             render::write(&results, path.parent().unwrap_or(Path::new(".")), metric, logarithmic)
         }
-        _ => Err(io::Error::other("Usage: local_atlas experiment processes | history [search] | run <experiment.json> | render <results.json> | land-use <trial-directory> [--near metres]")),
+        _ => Err(io::Error::other("Usage: local_atlas experiment processes | history [search] | run <experiment.json> | render <results.json>")),
     }
 }
 

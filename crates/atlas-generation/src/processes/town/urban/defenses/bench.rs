@@ -52,8 +52,6 @@ impl Plain {
                 .stencil
                 .push(if from_middle < OUTLINE { 1. } else { 0. });
             fields.access.push(0.5);
-            fields.developed.push(built);
-            fields.civic.push(0.);
             capital.push(0.6 * built * crate::human::catalogue::FULL_STANDING_PER_BUILT_KM2);
         }
         let firm = vec![true; mesh.len()];
@@ -252,8 +250,6 @@ impl Recorded {
             });
             fields.access.push(value[4]);
             fields.stencil.push(value[5]);
-            fields.developed.push(value[6]);
-            fields.civic.push(value[7]);
             capital.push(value[8]);
             firm.push(value[9] > 0.5);
         }

@@ -47,14 +47,6 @@ impl Program {
         demand
     }
 }
-pub(super) fn at(urban: &Urban, cell: usize) -> Option<&Program> {
-    urban
-        .fields
-        .program
-        .get(cell)
-        .and_then(|&index| urban.programs.get(index))
-}
-
 pub(super) fn compete(
     state: &State,
     u: &mut Urban,

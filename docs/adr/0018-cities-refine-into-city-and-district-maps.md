@@ -40,16 +40,18 @@ Walls and commissioned works develop during those rounds.
 
 A City's households move from where they stand. The parent map hands the City its people
 spread evenly over each coarse cell, and households carry their identities with them. In
-a pass, the people a cell cannot hold even fully built set out together, one step at a
-time: a crowd steps to a less crowded neighbouring cell drawn by ticket, weighted by the
-people that ground would take, how easily the way is passed, and how well the ground
-suits a city this turn. Ground suits better on a principal road, beside a prominent
-place, where the template favours building, and where the turn's favour lies; ground the
-template reserves suits no one. People only step from more crowded ground to less, so a
-crowded quarter presses outward along its ways and nothing piles up. In the map's first
-turn its people are settling in: those with room step the same way, once, which wears
-away the square edges of the parent's cells. After that, people with room stay where
-they are from pass to pass.
+a pass they move one step at a time, a crowd from each cell together, on one of two
+errands. The people a cell cannot hold even fully built spill to a less crowded
+neighbouring cell; people only spill from more crowded ground to less, so a crowded
+quarter presses outward along its ways and nothing piles up. Townspeople on ground with
+room to spare gather toward the town: to a neighbouring cell with more of the map's
+people within reach and room to take them. A cell takes arrivals only up to its room, so
+the town grows at its edge and the thin settlement round it drains into it, while the
+households a cell's own land feeds stay on it. Which neighbour a crowd steps to is drawn
+by ticket, weighted by what that ground would take, how easily the way is passed, and
+how well the ground suits a city this turn. Ground suits better on a principal road,
+beside a prominent place, where the template favours building, and where the turn's
+favour lies; ground the template reserves suits no one.
 
 Builders then add a share of the ground people still lack, and ground beyond what its
 people need returns to the fields. Built ground holds more people where many live within
@@ -62,39 +64,37 @@ quarters become tenement districts and spacious ones estates. The City passes it
 road access and template weight to the society rounds.
 District centres are founded on built ground and stand as far apart
 as that ground warrants in each turn, so a city that gathers onto less ground founds
-more of them where it has come to stand. Land-use areas and districts cover ground that
-is built on; the rest of the map is its countryside and neighbouring villages. No step
-fills an outline or sets a coverage.
+more of them where it has come to stand. Districts cover ground that is built on; the
+rest of the map is its countryside and neighbouring villages. No step fills an outline
+or sets a coverage.
+
+A City map decides what a district's street map cannot decide alone: where the city
+stands, its districts and their character, the principal roads, the walls and the major
+works. Land use inside a district belongs to that district's street map. The City hands
+it the district's outline, people, built share and the housing, trade and workshop
+shares its program asks for, as one tract that the street map divides into quarters.
 
 The captured settled outline gives the interior a strong preference for urban development.
 The surrounding countryside can support farms, road stops and satellites. The founding
 policy and the settlement's existing people, capital, institutions and approaches give
-rise to district programs before roads and land use settle. Each program competes for a
+rise to district programs before roads settle. Each program competes for a
 site. Local settlement patterns and geography weight the economic, social and trait
 draws. Repeated city-wide choices become progressively less likely. Every new district
 receives at least one trait. Ordinary stands alone and adds no effect. Other traits
-shape land use and movement across the district, with local variation from terrain,
+shape the district's street map, with local variation from terrain,
 occupation and earlier rounds of development. A home or water source can explain a
 district-wide effect. The district retains that origin as detail. POI siting and major
-works remain independent. Magical effects depend on the corresponding medium. These choices change
-land claims, investment, access and construction. Each turn
-reads the previous turn's occupied ground and access on the shared lattice.
-
-An institution or major work holds the ground round it as its precinct where its claim is
-stronger than the households'. Its claim falls with the walk from its door. Theirs rises
-where housing is crowded or sought after and on ground outside the city's interior, so a
-precinct is small in a crowded quarter, and a work that asks little of its surroundings
-keeps its own grounds alone. A named control sets how a sponsor's claim weighs against
-the households'.
+works remain independent. Magical effects depend on the corresponding medium. Each turn
+reads the previous turn's occupied ground and access on the shared lattice. Institutions
+and major works are destinations of the principal roads.
 
 After these rounds, the City partitions the principal settlement into permanent districts
-around the programs that shaped it, preserving public courts, parks and geographic obstacles.
+around the programs that shaped it, preserving geographic obstacles.
 The built body nearest the seat is the settlement's own. Each other body near it belongs to
 the settlement whose population draws it most strongly for its distance: a city keeps the
 quarters that have grown to reach a village, that village becoming one of them, and a
 neighbouring town of the city's own size keeps its ground.
-The City publishes district types and polygons, broad developed tracts, major roads,
-open grounds and significant sites.
+The City publishes district types and polygons, major roads, walls and major works.
 
 ## Walls
 

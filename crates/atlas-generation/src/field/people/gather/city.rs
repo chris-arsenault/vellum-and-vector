@@ -1,20 +1,27 @@
 //! A City map's households move from where they stand.
 //!
-//! The parent map hands a City its people spread evenly over each coarse cell. In a pass,
-//! the households a cell cannot hold even fully built set out together, one step at a
-//! time: a crowd steps to a less crowded neighbouring cell that a ticket draws, weighted
-//! by the people that ground would take, how well it suits a city this turn and how
-//! easily the way is passed. People only ever step from more crowded ground to less, so a
-//! crowded quarter presses outward along its ways onto the ground round it and nothing
-//! piles up. In the map's first turn its people are settling in: those with room step the
-//! same way, once, which wears away the square edges of the parent's cells. After that,
-//! people with room stay where they are, and builders build where the people now stand
-//! (`building`).
+//! The parent map hands a City its people spread evenly over each coarse cell. In a pass
+//! they move one step at a time, a crowd from each cell together, on one of two errands.
 //!
-//! Chance enters twice. The ticket sends a whole crowd one way, so a spill runs in
-//! tongues, and a tongue that reaches open ground is followed by the crowds behind it.
-//! The ground's favour swells and falls from place to place and drifts from turn to turn,
-//! so one side of a city fills before another.
+//! - **Spilling.** The people a cell cannot hold even fully built step to a less crowded
+//!   neighbouring cell. People only ever spill from more crowded ground to less, so a
+//!   crowded quarter presses outward along its ways and nothing piles up.
+//! - **Gathering.** Townspeople on thin ground step toward the town: to a neighbouring
+//!   cell with more of the map's people within reach and room to take them. They stop
+//!   where they touch ground that is already full, and a cell takes arrivals only up to
+//!   its room, so the town grows at its edge where its people arrive and the thin
+//!   settlement round it drains into it. The households a cell's own land feeds stay
+//!   on it.
+//!
+//! Which neighbour a crowd steps to is drawn by ticket, weighted by what the ground there
+//! would take, how well it suits a city this turn and how easily the way is passed.
+//! Builders build where the people now stand (`building`).
+//!
+//! Gathering is the loop that amplifies: people make a place pull, and its pull brings
+//! people. Chance enters twice. The ticket sends a whole crowd one way, so a town spills
+//! and gathers in tongues, and the tongue that reaches good ground first is followed. The
+//! ground's favour swells and falls from place to place and drifts from turn to turn, so
+//! one side of a city fills before another.
 use crate::{
     chance::{best, order, Chance, Noise},
     field::{
@@ -35,10 +42,12 @@ use std::io;
 
 /// The share of the people a cell cannot hold who set out at each step.
 const SETTING_OUT: f64 = 0.5;
-/// The share of people with room who step toward emptier ground beside them while a map's
-/// people are settling in: enough over the first turn to carry them about half a coarse
-/// cell, so the squares of the parent's cells do not stand in the city.
-const SETTLING_IN: f64 = 0.5;
+/// The share of a cell's townspeople who step toward the town at each step.
+const GATHERING: f64 = 0.5;
+/// The share of its room a cell holds when it counts as town.
+const FULL: f64 = 0.95;
+/// How many cells that take no settlers a crowd crosses in one step.
+const CROSSING: usize = 3;
 /// How far the ground's favour rises above and falls below ordinary ground.
 const FAVOUR: f64 = 0.5;
 /// The breadth of a swell of favour, in metres.
@@ -47,6 +56,10 @@ const FAVOUR_SWELL: f64 = 1_500.;
 const PLACE: f64 = 0.6;
 /// How much standing on a principal road adds to how well ground suits settlers.
 const ROAD: f64 = 1.;
+/// The distance at which a quarter's people pull half as hard as at its door, in metres.
+const PULL_REACH: f64 = 2_000.;
+/// The breadth of the quarters whose people are counted together for the town's pull.
+const QUARTER: f64 = 500.;
 /// The fewest people worth a step.
 const FEW: f64 = 1e-6;
 
@@ -54,10 +67,15 @@ const FEW: f64 = 1e-6;
 pub(super) struct Cell {
     /// The people living on the cell.
     pub people: f64,
+    /// Of those, the households its own land feeds, who stay on it.
+    pub farm: f64,
     /// The people its ground holds once built on, with the households its fields feed.
     pub room: f64,
     /// How well the ground suits settlers this turn; nought turns them away.
     pub suits: f64,
+    /// The pull of the town here: the map's people, counted less the farther off they
+    /// stand.
+    pub pull: f64,
     /// Each neighbouring cell and the share of a journey the step to it passes on.
     pub ways: SmallVec<[(usize, f64); 4]>,
 }
@@ -68,9 +86,6 @@ pub(super) struct Cell {
 pub(super) struct Rolls {
     pub chance: Chance,
     pub wildness: f64,
-    /// The map's people are settling in: in its first turn the parent's even spread is
-    /// placed once, so people with room step too.
-    pub settling_in: bool,
 }
 impl Rolls {
     fn draw(&self, from: usize, to: usize) -> f64 {
@@ -89,6 +104,22 @@ fn crowding(cell: &Cell) -> f64 {
     cell.people / cell.room.max(FEW)
 }
 
+/// The people a cell could still take.
+fn spare(cell: &Cell) -> f64 {
+    (cell.room - cell.people).max(0.)
+}
+
+/// Whether a cell is town: it holds nearly all the people it has room for.
+fn full(cell: &Cell) -> bool {
+    cell.room > 0. && cell.people >= FULL * cell.room
+}
+
+/// Whether a cell's people have joined the town: the cell is town, or touches ground
+/// that is. They go no further, so the town grows where its people arrive.
+fn joined(cells: &[Cell], at: usize) -> bool {
+    full(&cells[at]) || cells[at].ways.iter().any(|&(to, _)| full(&cells[to]))
+}
+
 /// The people who would leave two cells equally crowded if they went from `from` to `to`:
 /// none where `to` is the more crowded or has no room.
 fn levelling(from: &Cell, to: &Cell) -> f64 {
@@ -100,14 +131,25 @@ fn levelling(from: &Cell, to: &Cell) -> f64 {
     gap * room * to.room / (room + to.room)
 }
 
-/// What a step from `from` weighs for a crowd: the people the ground at its end would
-/// take, how well that ground suits, and how easily the way is passed.
-fn weighs(cells: &[Cell], from: usize, (to, passed): (usize, f64)) -> f64 {
+/// What a step weighs for a crowd spilling from `from`: the people the ground at its end
+/// would take, how well that ground suits, and how easily the way is passed.
+fn spills(cells: &[Cell], from: usize, (to, passed): (usize, f64)) -> f64 {
     passed.max(0.) * cells[to].suits.max(0.) * levelling(&cells[from], &cells[to])
 }
 
-/// The neighbour a crowd leaving `from` steps to, if any is less crowded and suits.
-fn heading(cells: &[Cell], from: usize, rolls: &Rolls) -> Option<usize> {
+/// What a step weighs for townspeople gathering from `from`: how much more of the town
+/// stands within reach at its end, the room there, how well that ground suits, and how
+/// easily the way is passed. A step away from the town weighs nothing.
+fn gathers(cells: &[Cell], from: usize, (to, passed): (usize, f64)) -> f64 {
+    let nearer = (cells[to].pull - cells[from].pull).max(0.);
+    passed.max(0.) * cells[to].suits.max(0.) * spare(&cells[to]) * nearer
+}
+
+/// What a step from a cell along one of its ways weighs for a crowd on an errand.
+type Weighs = fn(&[Cell], usize, (usize, f64)) -> f64;
+
+/// The neighbour a crowd leaving `from` steps to, if any way weighs anything for it.
+fn heading(cells: &[Cell], from: usize, rolls: &Rolls, weighs: Weighs) -> Option<usize> {
     best(
         cells[from]
             .ways
@@ -119,41 +161,76 @@ fn heading(cells: &[Cell], from: usize, rolls: &Rolls) -> Option<usize> {
     .map(|(to, _)| to)
 }
 
-/// The people of a cell who would go at a step, and the share of them who do: the people
-/// it cannot hold; or, while the map's people are settling in, everyone on it.
-fn willing(cell: &Cell, settling_in: bool) -> (f64, f64) {
-    let beyond = cell.people - cell.room;
-    if beyond > FEW {
-        (beyond, SETTING_OUT)
-    } else if settling_in {
-        (cell.people, SETTLING_IN)
-    } else {
-        (0., 0.)
-    }
+/// The people stepping from one cell to another at a step.
+struct Crowd {
+    from: usize,
+    to: usize,
+    people: f64,
+    gathering: bool,
 }
 
-/// One step of every crowd, as the moves made: from, to and the people who went. A crowd
-/// is the share going of the people willing, and no more than that share of what would
-/// leave its cell as crowded as the ground it steps onto. Every crowd steps from where
-/// things stood when the step began.
-pub(super) fn step(cells: &mut [Cell], rolls: &Rolls) -> Vec<(usize, usize, f64)> {
-    let mut crowds = Vec::new();
-    for from in 0..cells.len() {
-        let (willing, share) = willing(&cells[from], rolls.settling_in);
-        if willing <= FEW {
-            continue;
-        }
-        if let Some(to) = heading(cells, from, rolls) {
-            let crowd = share * willing.min(levelling(&cells[from], &cells[to]));
-            crowds.push((from, to, crowd));
-        }
+/// The crowd that sets out from a cell at a step, if any: the share setting out of the
+/// people it cannot hold, and no more than would leave it as crowded as the ground it
+/// steps onto; or, where it holds its people, the share gathering of its townspeople.
+fn crowd(cells: &[Cell], from: usize, rolls: &Rolls) -> Option<Crowd> {
+    let cell = &cells[from];
+    let beyond = cell.people - cell.room;
+    if beyond > FEW {
+        let to = heading(cells, from, rolls, spills)?;
+        let people = SETTING_OUT * beyond.min(levelling(cell, &cells[to]));
+        return Some(Crowd {
+            from,
+            to,
+            people,
+            gathering: false,
+        });
     }
-    crowds.retain(|&(_, _, crowd)| crowd > FEW);
-    for &(from, to, crowd) in &crowds {
-        cells[from].people -= crowd;
-        cells[to].people += crowd;
+    let townspeople = cell.people - cell.farm;
+    if townspeople <= FEW || joined(cells, from) {
+        return None;
+    }
+    let to = heading(cells, from, rolls, gathers)?;
+    Some(Crowd {
+        from,
+        to,
+        people: GATHERING * townspeople,
+        gathering: true,
+    })
+}
+
+/// The share of the townspeople gathering onto each cell that it takes: all of them where
+/// it has the room, and its spare room shared among them where it has not.
+fn admitted(cells: &[Cell], crowds: &[Crowd]) -> Vec<f64> {
+    let mut arriving = vec![0.; cells.len()];
+    for crowd in crowds.iter().filter(|crowd| crowd.gathering) {
+        arriving[crowd.to] += crowd.people;
+    }
+    arriving
+        .iter()
+        .zip(cells)
+        .map(|(&arriving, cell)| (spare(cell) / arriving.max(FEW)).min(1.))
+        .collect()
+}
+
+/// One step of every crowd, as the moves made: from, to and the people who went. Every
+/// crowd steps from where things stood when the step began.
+pub(super) fn step(cells: &mut [Cell], rolls: &Rolls) -> Vec<(usize, usize, f64)> {
+    let mut crowds: Vec<Crowd> = (0..cells.len())
+        .filter_map(|from| crowd(cells, from, rolls))
+        .collect();
+    let admitted = admitted(cells, &crowds);
+    for crowd in crowds.iter_mut().filter(|crowd| crowd.gathering) {
+        crowd.people *= admitted[crowd.to];
+    }
+    crowds.retain(|crowd| crowd.people > FEW);
+    for crowd in &crowds {
+        cells[crowd.from].people -= crowd.people;
+        cells[crowd.to].people += crowd.people;
     }
     crowds
+        .iter()
+        .map(|crowd| (crowd.from, crowd.to, crowd.people))
+        .collect()
 }
 
 /// The steps of one pass, as the transfers that carry them out in order. Each transfer
@@ -203,15 +280,78 @@ fn suits(field: &Field, city: &Guidance, favour: &Noise, cell: usize) -> f64 {
     )
 }
 
-/// The steps out of a cell: its neighbours and the share of a journey each step passes.
-fn ways(field: &Field, work: &Work, cell: usize) -> io::Result<SmallVec<[(usize, f64); 4]>> {
-    let mut ways = SmallVec::new();
+/// The cells beside a cell and the share of a journey the step to each passes on.
+fn beside(field: &Field, work: &Work, cell: usize) -> io::Result<SmallVec<[(usize, f64); 3]>> {
+    let mut beside = SmallVec::new();
     for edge in 0..3 {
         if let Some(next) = field.mesh().neighbor(cell, edge) {
-            ways.push((next, super::step_passed(work, cell, edge)?));
+            beside.push((next, super::step_passed(work, cell, edge)?));
+        }
+    }
+    Ok(beside)
+}
+
+/// The steps out of a cell: to each cell beside it that takes settlers, and across cells
+/// that take none to the cells beyond them that do, each with the share of a journey it
+/// passes on. A lane the template reserves, a scarp or a stream a few cells wide is
+/// crossed in a step where the going passes it; anything wider is not.
+fn ways(
+    beside: impl Fn(usize) -> io::Result<SmallVec<[(usize, f64); 3]>>,
+    roomy: &[bool],
+    from: usize,
+) -> io::Result<SmallVec<[(usize, f64); 4]>> {
+    let mut ways = SmallVec::new();
+    let mut crossing: SmallVec<[(usize, f64, usize); 8]> = SmallVec::new();
+    crossing.push((from, 1., 0));
+    while let Some((at, passed, crossed)) = crossing.pop() {
+        let onward = beside(at)?
+            .into_iter()
+            .map(|(next, step)| (next, passed * step))
+            .filter(|&(next, through)| next != from && through > 0.);
+        for (next, through) in onward {
+            if roomy[next] {
+                ways.push((next, through));
+            } else if crossed < CROSSING {
+                crossing.push((next, through, crossed + 1));
+            }
         }
     }
     Ok(ways)
+}
+
+/// The people of the map gathered by quarter: each quarter's people and where, on
+/// average, they stand.
+pub(super) fn quarters(at: &[[f64; 2]], people: &[f64]) -> Vec<([f64; 2], f64)> {
+    let low = |axis: usize| at.iter().map(|p| p[axis]).fold(f64::INFINITY, f64::min);
+    let (west, south) = (low(0), low(1));
+    let across = |p: &[f64; 2]| ((p[0] - west) / QUARTER) as usize;
+    let down = |p: &[f64; 2]| ((p[1] - south) / QUARTER) as usize;
+    let wide = at.iter().map(across).max().map_or(0, |most| most + 1);
+    let deep = at.iter().map(down).max().map_or(0, |most| most + 1);
+    let mut gathered = vec![([0.; 2], 0.); wide * deep];
+    for (p, &living) in at.iter().zip(people) {
+        let (sum, mass) = &mut gathered[down(p) * wide + across(p)];
+        sum[0] += living * p[0];
+        sum[1] += living * p[1];
+        *mass += living;
+    }
+    gathered
+        .into_iter()
+        .filter(|(_, mass)| *mass > 0.)
+        .map(|(sum, mass)| ([sum[0] / mass, sum[1] / mass], mass))
+        .collect()
+}
+
+/// The pull of the town at a point: every quarter's people, counted less the farther
+/// off they stand.
+pub(super) fn pull(point: [f64; 2], quarters: &[([f64; 2], f64)]) -> f64 {
+    quarters
+        .iter()
+        .map(|&([x, y], people)| {
+            let away = (x - point[0]).hypot(y - point[1]) / PULL_REACH;
+            people / (1. + away * away)
+        })
+        .sum()
 }
 
 /// The map's cells as a crowd finds them. A cell's room is what its buildable ground holds
@@ -224,19 +364,37 @@ fn cells(
     ground: (&Band<f64>, &ReadBand<f64>),
 ) -> io::Result<Vec<Cell>> {
     let (held, fed) = ground;
+    let mesh = field.mesh();
     let slope = field.shared().scalar(Scalar::Slope);
     let favour = Chance::named(city.seed, "city.households.favour").noise(FAVOUR_SWELL, 3);
-    let mut cells = Vec::with_capacity(field.mesh().len());
-    for cell in 0..field.mesh().len() {
+    let at: Vec<_> = (0..mesh.len()).map(|cell| mesh.position(cell)).collect();
+    let mut cells = Vec::with_capacity(mesh.len());
+    for cell in 0..mesh.len() {
         let dry = f64::from(u8::from(habitable(field, cell)?));
         let area = km2(field, cell);
-        let holds = held.get(cell)? * buildable(slope.get(cell)?) + fed.get(cell)?.max(0.);
+        let people = residents.get(cell)?.max(0.) * area;
+        let farm = fed.get(cell)?.max(0.) * area;
         cells.push(Cell {
-            people: residents.get(cell)?.max(0.) * area,
-            room: dry * holds * area,
+            people,
+            farm: farm.min(people),
+            room: dry * (held.get(cell)? * buildable(slope.get(cell)?) * area + farm),
             suits: dry * suits(field, city, &favour, cell),
-            ways: ways(field, work, cell)?,
+            pull: 0.,
+            ways: SmallVec::new(),
         });
+    }
+    // Ground with no room, and ground the template reserves, takes no settlers.
+    let roomy: Vec<_> = cells
+        .iter()
+        .map(|cell| cell.room > 0. && cell.suits > 0.)
+        .collect();
+    for (at, cell) in cells.iter_mut().enumerate() {
+        cell.ways = ways(|at| beside(field, work, at), &roomy, at)?;
+    }
+    let living: Vec<_> = cells.iter().map(|cell| cell.people).collect();
+    let quarters = quarters(&at, &living);
+    for (cell, point) in cells.iter_mut().zip(&at) {
+        cell.pull = pull(*point, &quarters);
     }
     for link in &work.going.linked {
         cells[link.a].ways.push((link.b, link.into_b));
@@ -262,7 +420,6 @@ pub(super) fn households(
             .nth(city.turn as i32)
             .nth(work.gathered),
         wildness: 1.,
-        settling_in: city.turn <= 1,
     };
     Ok(settle(&mut cells, rolls, steps))
 }
@@ -274,7 +431,7 @@ mod tests {
     const ROOM: f64 = 100.;
 
     /// Level open ground `wide` cells across and `deep` down, each cell joined to the four
-    /// beside it, with room for a hundred people.
+    /// beside it, with room for a hundred people and no pull anywhere.
     fn ground(wide: usize, deep: usize) -> Vec<Cell> {
         (0..wide * deep)
             .map(|cell| {
@@ -292,8 +449,10 @@ mod tests {
                 }
                 Cell {
                     people: 0.,
+                    farm: 0.,
                     room: ROOM,
                     suits: 1.,
+                    pull: 0.,
                     ways,
                 }
             })
@@ -304,15 +463,11 @@ mod tests {
         Rolls {
             chance: Chance::named(seed, "test.households"),
             wildness,
-            settling_in: false,
         }
     }
 
-    /// A town of `people` crowded onto the middle cell of ground 21 by 21, after `passes`
-    /// passes of twelve steps under one roll.
-    fn spilt(seed: i32, wildness: f64, people: f64, passes: usize) -> Vec<Cell> {
-        let mut cells = ground(21, 21);
-        cells[10 * 21 + 10].people = people;
+    /// `passes` passes of twelve steps under one roll.
+    fn passed(mut cells: Vec<Cell>, (seed, wildness): (i32, f64), passes: usize) -> Vec<Cell> {
         for pass in 0..passes {
             let rolls = rolls(seed, wildness);
             settle(
@@ -325,6 +480,26 @@ mod tests {
             );
         }
         cells
+    }
+
+    /// A town of `people` crowded onto the middle cell of ground 21 by 21, after `passes`
+    /// passes under one roll.
+    fn spilt(seed: i32, wildness: f64, people: f64, passes: usize) -> Vec<Cell> {
+        let mut cells = ground(21, 21);
+        cells[10 * 21 + 10].people = people;
+        passed(cells, (seed, wildness), passes)
+    }
+
+    /// Thirty townspeople on every cell of ground 21 by 21, each cell pulled toward the
+    /// middle, after `passes` passes under one roll.
+    fn gathered(seed: i32, wildness: f64, passes: usize) -> Vec<Cell> {
+        let mut cells = ground(21, 21);
+        for (at, cell) in cells.iter_mut().enumerate() {
+            let (x, y) = ((at % 21) as f64 - 10., (at / 21) as f64 - 10.);
+            cell.people = 30.;
+            cell.pull = 100. - x.hypot(y);
+        }
+        passed(cells, (seed, wildness), passes)
     }
 
     fn living(cells: &[Cell]) -> f64 {
@@ -357,48 +532,63 @@ mod tests {
     }
 
     #[test]
-    fn people_with_room_stay_where_they_are_once_the_map_has_settled_in() {
-        // In: eighty people, well within their room, beside empty ground.
-        // Out: after the first turn no one goes, however many steps are offered.
+    fn people_with_room_and_no_town_to_go_to_stay_where_they_are() {
+        // In: eighty people, well within their room, beside empty ground, and no pull.
+        // Out: no one goes, however many steps are offered.
         let mut cells = ground(2, 1);
         cells[0].people = 80.;
         assert!(settle(&mut cells, rolls(3, 1.), 50).is_empty());
-        // While the map is settling in, forty going would leave the two alike, and half
-        // of those go at the first step.
-        let settling = Rolls {
-            settling_in: true,
-            ..rolls(3, 1.)
-        };
-        let moves = step(&mut cells, &settling);
-        assert_eq!(moves.len(), 1);
-        assert!((moves[0].2 - 20.).abs() < 1e-9, "{}", moves[0].2);
     }
 
     #[test]
-    fn settling_in_wears_the_parents_square_edges_away() {
-        // In: a row of twenty cells, the left ten holding eighty people and the right ten
-        // twenty, as two of the parent's cells hand them down; three passes of settling in.
-        // Out: nobody is lost, and the step of sixty between the two halves has become a
-        // slope: no two neighbours differ by more than fifteen.
-        let mut cells = ground(20, 1);
+    fn thin_settlement_gathers_into_one_full_town_and_farm_households_stay() {
+        // In: thirty people on every cell of ground 21 by 21, five of them fed by the
+        // cell's own land, every cell pulled toward the middle.
+        // Out: nobody is lost; no cell holds more than its room; the middle is full; the
+        // far corners keep only their farm households; and every townsman left stands
+        // in or beside full ground.
+        let mut cells = ground(21, 21);
         for (at, cell) in cells.iter_mut().enumerate() {
-            cell.people = if at < 10 { 80. } else { 20. };
+            let (x, y) = ((at % 21) as f64 - 10., (at / 21) as f64 - 10.);
+            (cell.people, cell.farm) = (30., 5.);
+            cell.pull = 100. - x.hypot(y);
         }
-        for pass in 0..3 {
-            let rolls = rolls(4, 1.);
-            let settling = Rolls {
-                chance: rolls.chance.nth(pass),
-                settling_in: true,
-                ..rolls
-            };
-            settle(&mut cells, settling, 12);
+        let cells = passed(cells, (11, 1.), 40);
+        assert!((living(&cells) - 441. * 30.).abs() < 1e-6);
+        assert!(cells.iter().all(|cell| cell.people <= ROOM + 1e-6));
+        assert!(full(&cells[10 * 21 + 10]));
+        for corner in [0, 20, 420, 440] {
+            assert!((cells[corner].people - 5.).abs() < 1e-3);
         }
-        assert!((living(&cells) - 1_000.).abs() < 1e-6);
-        let steepest = cells
-            .windows(2)
-            .map(|pair| (pair[0].people - pair[1].people).abs())
-            .fold(0., f64::max);
-        assert!(steepest < 15., "{steepest}");
+        let astray = (0..cells.len())
+            .filter(|&at| cells[at].people - cells[at].farm > 1. && !joined(&cells, at))
+            .count();
+        assert_eq!(astray, 0);
+        // 11,025 townspeople would fill 116 cells beside the five each keeps; the last to
+        // arrive stand on part-filled ground at the town's edge.
+        let town = cells.iter().filter(|cell| full(cell)).count();
+        assert!((75..=116).contains(&town), "{town}");
+    }
+
+    #[test]
+    fn townspeople_step_toward_the_town_and_stop_where_they_touch_it() {
+        // In: a row whose pull falls from left to right; its first two cells are full.
+        // Out: the third cell's townspeople touch the town and stay; the fourth's step
+        // toward it, half of them at a step, and never away.
+        let mut cells = ground(4, 1);
+        for (at, cell) in cells.iter_mut().enumerate() {
+            cell.pull = 10. - at as f64;
+        }
+        cells[0].people = ROOM;
+        cells[1].people = ROOM;
+        cells[2].people = 40.;
+        assert!(step(&mut cells, &rolls(2, 1.)).is_empty());
+        cells[2].people = 0.;
+        cells[3].people = 40.;
+        let moves = step(&mut cells, &rolls(2, 1.));
+        assert_eq!(moves.len(), 1);
+        assert_eq!((moves[0].0, moves[0].1), (3, 2));
+        assert!((moves[0].2 - 20.).abs() < 1e-9);
     }
 
     #[test]
@@ -449,16 +639,67 @@ mod tests {
     }
 
     #[test]
-    fn different_rolls_spill_a_town_differently_and_without_chance_every_roll_spills_alike() {
-        // In: one crowd spilt under two rolls, with chance playing its part and without.
-        // Out: with chance the two towns share under nine tenths of their ground; with
-        // chance taken away they are the same town.
+    fn different_rolls_make_different_towns_and_without_chance_every_roll_makes_the_same() {
+        // In: one crowd spilt, and one thin settlement gathered, each under two rolls,
+        // with chance playing its part and without.
+        // Out: with chance the two spilt towns share under nine tenths of their ground,
+        // and the two gathered on level ground with an even pull differ along their
+        // edges; with chance taken away each pair is the same town.
         let unlike = alike(&spilt(1, 1., 6_000., 6), &spilt(2, 1., 6_000., 6));
         assert!(unlike < 0.9, "{unlike}");
         assert_eq!(
             alike(&spilt(1, 0., 6_000., 6), &spilt(2, 0., 6_000., 6)),
             1.
         );
+        let unlike = alike(&gathered(1, 1., 40), &gathered(2, 1., 40));
+        assert!(unlike < 0.98, "{unlike}");
+        assert_eq!(alike(&gathered(1, 0., 40), &gathered(2, 0., 40)), 1.);
+    }
+
+    #[test]
+    fn the_town_pulls_hardest_where_most_of_its_people_stand_near() {
+        // In: 9,000 people in one quarter and 1,000 in another four kilometres east.
+        // Out: the pull is strongest at the large quarter, counts its people at half two
+        // kilometres off, and is weaker still at the small quarter, whose own people add
+        // little.
+        let at = [[0., 0.], [100., 0.], [4_000., 0.]];
+        let quarters = quarters(&at, &[4_000., 5_000., 1_000.]);
+        assert_eq!(quarters.len(), 2);
+        let near = pull([50., 0.], &quarters);
+        let between = pull([2_050., 0.], &quarters);
+        let far = pull([4_000., 0.], &quarters);
+        assert!(near > between && near > far, "{near} {between} {far}");
+        assert!((between - (4_500. + 1_000. / (1. + 0.975_f64.powi(2)))).abs() < 30.);
+    }
+
+    #[test]
+    fn a_step_crosses_a_few_cells_without_room_and_no_more() {
+        // In: a row of cells, each step passing half a journey; two cells without room
+        // lie after the first cell, and five after the fourth.
+        // Out: the first cell steps across the two to the fourth, passing an eighth of a
+        // journey; the fourth steps back the same way and not across the five.
+        let mut roomy = vec![true; 10];
+        for at in [1, 2, 4, 5, 6, 7, 8] {
+            roomy[at] = false;
+        }
+        let row = |passes: f64| {
+            move |at: usize| {
+                let mut beside = SmallVec::new();
+                if at > 0 {
+                    beside.push((at - 1, passes));
+                }
+                if at + 1 < 10 {
+                    beside.push((at + 1, passes));
+                }
+                Ok(beside)
+            }
+        };
+        let from_first = ways(row(0.5), &roomy, 0).unwrap();
+        assert_eq!(from_first.as_slice(), [(3, 0.125)]);
+        let from_fourth = ways(row(0.5), &roomy, 3).unwrap();
+        assert_eq!(from_fourth.as_slice(), [(0, 0.125)]);
+        // Where the going passes nothing, nothing is crossed.
+        assert!(ways(row(0.), &roomy, 0).unwrap().is_empty());
     }
 
     #[test]

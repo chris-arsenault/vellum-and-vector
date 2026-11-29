@@ -1,5 +1,4 @@
 //! Permanent urban geometry at City scale and its local realization on Street maps.
-mod activity;
 mod avenues;
 mod character;
 mod circulation;
@@ -11,7 +10,6 @@ mod fields;
 pub mod geometry;
 mod grades;
 mod hillside;
-mod investment;
 mod journeys;
 mod landscape;
 pub(crate) mod neighbourhood;
@@ -67,23 +65,16 @@ pub struct Urban {
     #[serde(default)]
     layout_turn: Option<usize>,
     #[serde(default)]
-    sponsors: Vec<investment::Site>,
+    sponsors: Vec<places::Site>,
     #[serde(default)]
     defense: Vec<crate::town::walls::Wall>,
     #[serde(default)]
     inherited_defenses: Vec<Geometry>,
     #[serde(default)]
-    destinations: Vec<usize>,
-    #[serde(default)]
-    parks: Vec<Element>,
-    #[serde(default)]
     interior: Vec<(usize, Element)>,
     domain: Option<Geometry>,
     routes: Vec<Element>,
     districts: Vec<Element>,
-    blocks: Vec<Element>,
-    open: Vec<Element>,
-    landmarks: Vec<Element>,
     captured: Vec<Feature>,
     district_child: bool,
 }
@@ -97,21 +88,10 @@ impl Urban {
     ) -> Vec<crate::links::Link> {
         grades::bridge_links(&self.routes, mesh)
     }
-    fn work_at(&self, cell: usize) -> crate::town::templates::district::Demands {
-        self.fields
-            .sponsor
-            .get(cell)
-            .and_then(|s| *s)
-            .and_then(|i| self.sponsors.get(i)?.work)
-            .map_or_else(Default::default, |(family, _)| family.demands())
-    }
     pub fn elements(&self) -> impl Iterator<Item = &Element> {
         self.districts
             .iter()
             .chain(&self.routes)
-            .chain(&self.blocks)
-            .chain(&self.open)
-            .chain(&self.landmarks)
             .chain(self.interior.iter().map(|(_, place)| place))
     }
     pub fn captured(&self) -> &[Feature] {
@@ -134,23 +114,6 @@ pub fn fixed_geography(kind: &str) -> bool {
             | "majorWork"
             | "building"
     )
-}
-fn buildable(
-    kernel: &dyn crate::spatial::SpatialKernel,
-    mut shape: Geometry,
-    reserved: &[Feature],
-) -> io::Result<Option<Geometry>> {
-    for f in reserved {
-        let Some(remains) = kernel
-            .overlay(&shape, &f.geometry, crate::spatial::Overlay::Difference)
-            .map_err(io::Error::other)?
-            .and_then(atlas_map::regions::polygon)
-        else {
-            return Ok(None);
-        };
-        shape = remains;
-    }
-    Ok(Some(shape))
 }
 fn values(state: &State, kind: &str) -> io::Result<Vec<Feature>> {
     selected(state, Some(kind))

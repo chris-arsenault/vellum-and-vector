@@ -11,12 +11,7 @@ pub(super) struct CityFields {
     #[serde(default)]
     pub program: Vec<usize>,
     pub access: Vec<f64>,
-    #[serde(default)]
-    pub activity: Vec<[f64; 2]>,
     pub claims: Vec<Claims>,
-    pub developed: Vec<f64>,
-    pub civic: Vec<f64>,
-    pub sponsor: Vec<Option<usize>>,
     pub inside: Vec<bool>,
 }
 

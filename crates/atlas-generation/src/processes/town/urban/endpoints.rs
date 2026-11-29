@@ -48,17 +48,15 @@ pub(super) struct Sites<'a> {
     pub spacing: f64,
 }
 
-/// Candidate stops come from the city as a whole. Park entrances are on their usable edge,
-/// and the same surveyed park coverage constrains the later route search.
+/// Candidate stops come from the city as a whole.
 pub(super) fn candidate_sites<'a>(
     state: &crate::atlas::state::State,
-    u: &mut super::Urban,
+    u: &super::Urban,
     frame: &atlas_map::Geometry,
     points: &'a [Point],
     gateways: Vec<(usize, String)>,
-) -> io::Result<(Sites<'a>, Vec<bool>)> {
+) -> io::Result<Sites<'a>> {
     let mesh = state.field().mesh();
-    let n = mesh.len();
     let policy = super::fields::policy(state)?;
     let claims = &u.fields.claims;
     let score: Vec<_> = claims
@@ -68,7 +66,7 @@ pub(super) fn candidate_sites<'a>(
             if !u.fields.inside[i] || x.reserved || x.people < 180. {
                 0.
             } else {
-                (x.home + x.work + 0.6 * u.fields.developed[i] - 0.3 * x.farm).max(0.)
+                (x.home + x.work - 0.3 * x.farm).max(0.)
                     * (u.fields.stencil[i]
                         + if x.built > 0.12 || x.trade > 0.45 {
                             0.35
@@ -85,7 +83,6 @@ pub(super) fn candidate_sites<'a>(
         / (1. + (census / 3200.).sqrt() * 3.))
         .sqrt()
         .max(3. * mesh.spacing());
-    u.destinations = hot_spots(&score, points, spacing, usize::MAX);
     let mut stops: Vec<(usize, String)> = u
         .sponsors
         .iter()
@@ -93,30 +90,6 @@ pub(super) fn candidate_sites<'a>(
         .collect();
     stops.extend(u.programs.iter().map(|p| (p.cell, p.name.clone())));
     stops.extend(u.interior.iter().map(|(c, p)| (*c, p.name.clone())));
-    let positions: Vec<_> = points.iter().copied().map(pos).collect();
-    let mut green = vec![false; n];
-    for park in &u.parks {
-        let covered = state
-            .spatial
-            .covers_points(&park.geometry, &positions)
-            .map_err(io::Error::other)?;
-        let entrance = (0..n)
-            .filter(|&c| {
-                !covered[c]
-                    && !claims[c].reserved
-                    && (0..3).any(|edge| mesh.neighbor(c, edge).is_some_and(|b| covered[b]))
-            })
-            .max_by(|&a, &b| {
-                let access = |c: usize| u.fields.access[c] + claims[c].home + claims[c].work;
-                access(a).total_cmp(&access(b))
-            });
-        if let Some(c) = entrance {
-            stops.push((c, park.name.clone()));
-        }
-        for (held, on) in green.iter_mut().zip(covered) {
-            *held |= on;
-        }
-    }
     if let Some((a, b, name)) = policy.connector() {
         for role in [a, b] {
             if let Some(c) = policy.site.point(role).and_then(|p| cell_at(mesh, p)) {
@@ -134,19 +107,16 @@ pub(super) fn candidate_sites<'a>(
         }
     }
     stops.extend(
-        u.destinations
-            .iter()
-            .map(|&c| (c, "District approach".into())),
+        hot_spots(&score, points, spacing, usize::MAX)
+            .into_iter()
+            .map(|c| (c, "District approach".into())),
     );
-    Ok((
-        Sites {
-            points,
-            gateways,
-            destinations: stops,
-            spacing,
-        },
-        green,
-    ))
+    Ok(Sites {
+        points,
+        gateways,
+        destinations: stops,
+        spacing,
+    })
 }
 
 pub(super) fn select_endpoints(
@@ -170,7 +140,7 @@ pub(super) fn select_endpoints(
     hubs.extend(
         u.sponsors
             .iter()
-            .filter(|p| p.work.is_some())
+            .filter(|p| p.major)
             .map(|p| (p.cell, p.name.clone())),
     );
     if hubs.len() < 2 || !founding {
@@ -231,7 +201,7 @@ pub(super) fn select_endpoints(
         .iter()
         .map(|(c, _)| {
             let x = claims[*c];
-            (1. + x.home + x.work + x.trade.max(0.).ln_1p() + u.fields.civic[*c]).max(1.)
+            (1. + x.home + x.work + x.trade.max(0.).ln_1p()).max(1.)
         })
         .collect();
     pair_destinations(

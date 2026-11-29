@@ -1,4 +1,4 @@
-use super::{circulation, city, claims, investment, landscape, programs, values};
+use super::{circulation, city, claims, defenses, landscape, places, programs, values};
 use crate::town::{ground::Ground, influence::SiteConditions};
 use crate::{
     atlas::{
@@ -18,12 +18,12 @@ use std::rc::Rc;
 enum Task {
     Primary,
     Claims,
-    Civic(f64),
+    Sponsors,
     Defense(f64),
     Pending,
     Programs(super::character::Settings),
     Districts(f64),
-    Landscape(super::activity::Settings),
+    Landscape,
     Circulation,
     Livelihood,
     Premises,
@@ -162,7 +162,7 @@ const DISTRICTS: &[UrbanStrategy] = &[
 const BUILD: &[UrbanStrategy] = &[
     strategy(
         "urban-blocks",
-        Task::Landscape(super::activity::Settings::DEFAULT),
+        Task::Landscape,
         Origin::Frame,
         Boundary::Land,
     ),
@@ -183,15 +183,16 @@ const CLAIMS: &[UrbanStrategy] = &[
 ];
 const INVEST: &[UrbanStrategy] = &[
     CARRIED,
+    // The design catalogue names this strategy; it lists the sponsors roads lead to.
     strategy(
         "civic-precincts",
-        Task::Civic(investment::PARCEL_WEIGHT.default),
+        Task::Sponsors,
         Origin::Frame,
         Boundary::Sponsors,
     ),
     strategy(
         "defensive-enclosures",
-        Task::Defense(super::defenses::READINESS.default),
+        Task::Defense(defenses::READINESS.default),
         Origin::Frame,
         Boundary::Defenses,
     ),
@@ -326,8 +327,7 @@ pub fn specifications() -> Vec<Specification> {
 fn controls(id: &str) -> &'static [crate::parameters::NumericParameter] {
     match id {
         "town.districts" => super::character::CONTROLS,
-        "town.construction" => super::activity::CONTROLS,
-        "town.collective-investment" => &[investment::PARCEL_WEIGHT, super::defenses::READINESS],
+        "town.collective-investment" => &[defenses::READINESS],
         _ => &[],
     }
 }
@@ -335,12 +335,10 @@ fn controls(id: &str) -> &'static [crate::parameters::NumericParameter] {
 fn set(task: Task, input: &crate::atlas::dispatch::Input) -> io::Result<Task> {
     Ok(match task {
         Task::Programs(_) => Task::Programs(super::character::Settings::from_input(input)?),
-        Task::Landscape(_) => Task::Landscape(super::activity::Settings::from_input(input)?),
         Task::Districts(_) => {
             Task::Districts(input.number(super::partition::CATCHMENT_BOUNDARY.name)?)
         }
-        Task::Civic(_) => Task::Civic(input.number(investment::PARCEL_WEIGHT.name)?),
-        Task::Defense(_) => Task::Defense(input.number(super::defenses::READINESS.name)?),
+        Task::Defense(_) => Task::Defense(input.number(defenses::READINESS.name)?),
         other => other,
     })
 }
@@ -453,11 +451,9 @@ pub fn register(registry: &mut Registry, operations: Option<&Operations>) -> io:
                         | Task::Parcels
                         | Task::Commons => unreachable!(),
                         Task::Claims => claims::resolve(state, &mut urban, &domain, &boundary),
-                        Task::Civic(weight) => {
-                            investment::civic(state, &mut urban, &domain, boundary, weight)
-                        }
+                        Task::Sponsors => places::sponsors(state, &mut urban, &domain, boundary),
                         Task::Defense(readiness) => {
-                            investment::defense(state, &mut urban, &domain, boundary, readiness)
+                            defenses::defense(state, &mut urban, &domain, boundary, readiness)
                         }
                         // A turn's first routes step lays the roads; its second opens
                         // gates where they cross the walls the turn has raised.
@@ -479,8 +475,8 @@ pub fn register(registry: &mut Registry, operations: Option<&Operations>) -> io:
                         Task::Districts(weight) => {
                             city::districts(state, &mut urban, boundary, weight)
                         }
-                        Task::Landscape(settings) => {
-                            landscape::develop(state, &mut urban, &domain, &boundary, settings)
+                        Task::Landscape => {
+                            landscape::develop(state, &mut urban, &domain, &boundary)
                         }
                     }
                 })();

@@ -296,7 +296,6 @@ scripts/local-atlas.sh experiment processes
 scripts/local-atlas.sh experiment history Vila
 scripts/local-atlas.sh experiment run experiment.json
 scripts/local-atlas.sh experiment render path/to/results.json --metric areaIntegral --colors log
-scripts/local-atlas.sh experiment land-use path/to/trial-1 --near 300
 ```
 
 Use `experiment history [search]` to find prior trials by city, process, control or pinned revision.
@@ -328,8 +327,6 @@ document, numerical resources and `records.sqlite` to the trial directory. The d
 retains vector features and networks after the harness exits, including district
 polygons, trait landmarks and roads. Read `working_features` for the completed feature
 records. Its `data` column holds CBOR and its `kind` column supports filtering.
-The `land-use` command measures primary and secondary uses within each district and
-the portion of each use within the specified straight-line distance of mapped roads.
 Experiments keep all outputs under
 `.artifacts/local-atlas/experiments/`.
 

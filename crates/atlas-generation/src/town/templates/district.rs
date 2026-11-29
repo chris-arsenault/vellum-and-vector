@@ -89,6 +89,20 @@ pub(crate) struct UseMix {
     workshops: f64,
 }
 impl UseMix {
+    /// The shares of housing, trade and workshops in what a district's program asks for.
+    pub(crate) fn of(demands: Demands) -> Self {
+        let asked = [demands.housing, demands.trade, demands.workshops].map(|v| v.max(0.));
+        let total: f64 = asked.iter().sum();
+        if total <= 0. {
+            return Self::default();
+        }
+        let [housing, trade, workshops] = asked.map(|v| v / total);
+        Self {
+            housing,
+            trade,
+            workshops,
+        }
+    }
     pub(crate) fn at_residential_demand(mut self, relative_density: f64) -> Self {
         self.housing *= relative_density;
         self

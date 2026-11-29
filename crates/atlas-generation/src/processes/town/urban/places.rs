@@ -8,13 +8,72 @@ use crate::human::identity::{Tradition, IDENTITY_SLOTS};
 use crate::{
     atlas::state::State,
     chance::Chance,
+    features::Feature,
+    field::refinement::courses::cell_at,
     town::{
         catalogue::{PlaceRules, PLACES},
         city::{hot_spots, CityReading},
+        major_works::WorkFamily,
     },
 };
-use atlas_map::regions::point;
+use atlas_map::{regions::point, Geometry};
+use serde::{Deserialize, Serialize};
 use std::io;
+
+/// An institution or major work that journeys treat as a destination, where it stands.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(super) struct Site {
+    pub name: String,
+    pub cell: usize,
+    /// The ground it holds, in square metres.
+    pub ground: f64,
+    /// A major work, which journeys treat as one of the city's centres.
+    pub major: bool,
+}
+
+/// Lists the institutions and major works recorded inside `frame` and the works the city
+/// has commissioned.
+pub(super) fn sponsors(
+    state: &State,
+    u: &mut Urban,
+    frame: &Geometry,
+    records: Vec<Feature>,
+) -> io::Result<()> {
+    let mesh = state.field().mesh();
+    let kernel = state.spatial.as_ref();
+    u.sponsors.clear();
+    for record in records {
+        let Some(record) = super::within_frame(kernel, record, frame)? else {
+            continue;
+        };
+        let at = kernel
+            .interior_position(&record.geometry)
+            .map_err(io::Error::other)?;
+        if let Some(cell) = cell_at(mesh, super::geometry::xy(at)) {
+            let attribute = |key: &str| record.attributes.get(key);
+            u.sponsors.push(Site {
+                cell,
+                ground: attribute("groundM2")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(12_000.),
+                major: attribute("majorWorkFamily")
+                    .and_then(|v| v.as_str())
+                    .and_then(WorkFamily::from_key)
+                    .is_some(),
+                name: record.name.clone(),
+            });
+        }
+    }
+    for work in &state.regional.as_ref().unwrap().city.works {
+        u.sponsors.push(Site {
+            name: work.family.label().into(),
+            cell: work.cell as usize,
+            ground: work.family.city().ground,
+            major: true,
+        });
+    }
+    Ok(())
+}
 
 pub(super) fn destinations(state: &State, u: &mut Urban) -> io::Result<()> {
     if !u.interior.is_empty() {
@@ -30,7 +89,7 @@ pub(super) fn destinations(state: &State, u: &mut Urban) -> io::Result<()> {
         / std::f64::consts::PI)
         .sqrt();
     let points: Vec<_> = (0..mesh.len()).map(|c| position(mesh, c)).collect();
-    let quality = site_quality(state, u, mesh, &points)?;
+    let quality = site_quality(u);
     let reach = u.programs.first().map_or(template.quarter(), |p| p.reach);
     let mut kinds = vec![vec![0u32; PLACES.len()]; u.programs.len()];
     let seed = state
@@ -149,13 +208,8 @@ pub(super) fn destinations(state: &State, u: &mut Urban) -> io::Result<()> {
     Ok(())
 }
 
-fn site_quality(
-    state: &State,
-    u: &mut Urban,
-    mesh: &crate::lattice::TriangularLattice,
-    points: &[[f64; 2]],
-) -> Result<Vec<f64>, io::Error> {
-    let mut quality = vec![0.; mesh.len()];
+fn site_quality(u: &Urban) -> Vec<f64> {
+    let mut quality = vec![0.; u.fields.claims.len()];
     for (c, v) in quality.iter_mut().enumerate() {
         let x = u.fields.claims[c];
         if u.fields.inside[c]
@@ -163,25 +217,11 @@ fn site_quality(
             && !x.reserved
             && x.people > 0.
             && x.built > 0.
-            && u.fields.civic[c] < 0.7
         {
             *v = (x.home + x.work).sqrt() * (0.6 + u.fields.access[c]) + x.investment;
         }
     }
-    let positions: Vec<_> = points.iter().copied().map(pos).collect();
-    for park in &u.parks {
-        for (v, in_park) in quality.iter_mut().zip(
-            state
-                .spatial
-                .covers_points(&park.geometry, &positions)
-                .map_err(io::Error::other)?,
-        ) {
-            if in_park {
-                *v = 0.;
-            }
-        }
-    }
-    Ok(quality)
+    quality
 }
 
 fn local_traditions(

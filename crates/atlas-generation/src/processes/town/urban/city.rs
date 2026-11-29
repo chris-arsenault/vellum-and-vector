@@ -228,10 +228,8 @@ fn measure_precincts(
             let local_people = f.people().people(cell)?;
             residents += local_people * m2 / 1e6;
             developed += built.get(cell)? * m2 / 1e6;
-            service_load += (urban.fields.access[cell] * local_people
-                + 1600. * (claims[cell].work + urban.fields.civic[cell]))
-                * m2
-                / 1e6;
+            service_load +=
+                (urban.fields.access[cell] * local_people + 1600. * claims[cell].work) * m2 / 1e6;
         }
         let area = kernel.area(&g).map_err(io::Error::other)?;
         if area <= 0. {
@@ -257,9 +255,7 @@ fn measure_precincts(
             service_load,
             character: {
                 let loc = kernel.interior_position(&g).map_err(io::Error::other)?;
-                cell_at(mesh, xy(loc)).map_or(0., |c| {
-                    claims[c].work - claims[c].crowd + 2. * urban.fields.civic[c]
-                })
+                cell_at(mesh, xy(loc)).map_or(0., |c| claims[c].work - claims[c].crowd)
             },
             works,
         });
@@ -290,7 +286,7 @@ fn divide_precincts(
         .enumerate()
         .map(|(c, on)| {
             if *on {
-                0.1 + claims[c].home + claims[c].work + urban.fields.civic[c]
+                0.1 + claims[c].home + claims[c].work
             } else {
                 0.
             }
