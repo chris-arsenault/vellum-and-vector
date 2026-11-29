@@ -71,8 +71,10 @@ or sets a coverage.
 A City map decides what a district's street map cannot decide alone: where the city
 stands, its districts and their character, the principal roads, the walls and the major
 works. Land use inside a district belongs to that district's street map. The City hands
-it the district's outline, people, built share and the housing, trade and workshop
-shares its program asks for, as one tract that the street map divides into quarters.
+it the district's outline and the road-bounded pieces the district was joined from as
+its tracts, each with the people and built share measured on it and the housing, trade
+and workshop shares the district's program asks for. The street map divides the tracts
+into quarters.
 
 The captured settled outline gives the interior a strong preference for urban development.
 The surrounding countryside can support farms, road stops and satellites. The founding
@@ -94,7 +96,8 @@ The built body nearest the seat is the settlement's own. Each other body near it
 the settlement whose population draws it most strongly for its distance: a city keeps the
 quarters that have grown to reach a village, that village becoming one of them, and a
 neighbouring town of the city's own size keeps its ground.
-The City publishes district types and polygons, major roads, walls and major works.
+The City publishes district types and polygons, their tracts, major roads, walls and
+major works.
 
 ## Walls
 
