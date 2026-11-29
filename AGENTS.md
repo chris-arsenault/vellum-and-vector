@@ -361,8 +361,10 @@ extends its parents and does not restate them: when a child takes over a parent'
 phase, the parent's note names the child phase, and each piece of work has one
 home.
 
-Numerical accuracy and reproducibility are not goals of this repository, and guarding them is
-forbidden: no fingerprints, exact-replay gates, byte-identical comparisons or checks that totals close.
+Numerical accuracy is not a goal of this repository, and nothing guards numerical results:
+no fingerprints, exact-replay gates, byte-identical comparisons or checks that totals close.
+A map repeats because every draw is deterministic
+([the fundamental rule](#the-fundamental-rule)), never because a check holds it.
 Judge changes by what the map and the processes do. See
 [ADR 0011](docs/adr/0011-processes-couple-through-keys-and-a-ledger.md) for how processes couple.
 

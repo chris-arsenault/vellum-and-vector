@@ -288,7 +288,9 @@ Choose a district from that published map’s `views/districts.csv`. Pass its `x
 ## Process experiments
 
 Build the harness once. The experiment commands use that binary directly and read trial
-settings from JSON.
+settings from JSON. Process experiments run only in this harness; the web interface has
+no experiment controls. An experiment can target a process that runs on the current
+orchestrator; a process still on its legacy registration cannot be named.
 
 ```sh
 cargo build --release -p atlas-host --bin local_atlas

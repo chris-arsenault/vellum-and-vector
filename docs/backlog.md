@@ -1,11 +1,12 @@
 # Product backlog
 
 The product supports a self-contained browser with explicit saves and a private LAN
-backend that retains completed maps automatically. Public hosting and MCP remain
-future scope. The retired backend prototypes are removed. Manual editing, its authoring tools and
-undo are deferred under the [current product scope](product-spec.md); an entry
-that involves them does not authorize implementation, repair or deletion of their
-existing code.
+backend that retains completed maps automatically. Public hosting remains
+future scope. The retired backend prototypes are removed. Real-scale maps and authored
+maps are edited, by hand and by agents over the local MCP server; generated World and
+Region maps stay read-only under the [current product scope](product-spec.md), and an
+entry that involves editing them does not authorize implementation, repair or deletion
+of existing code.
 
 ## World generation
 

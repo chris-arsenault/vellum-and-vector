@@ -3,8 +3,7 @@
 Owner direction of 2026-11-12: water gets the same intentional paradigms and columnar state as
 ground ([ADR 0010](0010-processes-and-materials-meet-through-modes.md),
 [ADR 0011](0011-processes-couple-through-keys-and-a-ledger.md)) and people
-([ADR 0012](0012-people-live-on-the-lands-layers.md)). The code is the authority; the line that
-carries the direction is marked in `packages/generation/src/water/water.architecture.ts`. The
+([ADR 0012](0012-people-live-on-the-lands-layers.md)). The
 structure below is agent-derived and follows the method in
 [Materials and processes](../../MATERIALS-AND-PROCESSES-ARCHITECTURE.md).
 

@@ -319,11 +319,12 @@ land's cumulative records are read after the epoch's geology and again at the
 epoch's end; what was laid down, stripped off or struck in between buries, bares or
 wrecks the layers, water over a cell buries it and ice scours it. People then
 live one loose pass without farming or building. Ways and kept lines are
-forgotten when an epoch begins; nothing else is deleted between epochs. After
-the last epoch each human era is lived on the finished land as several settled
-passes with farming, food carried over distance and building, scaled by the
-era's mobility. An era bound to an epoch before the last is not lived as a
-settled era.
+forgotten when an epoch begins; nothing else is deleted between epochs. A human
+era is lived as several settled passes with farming, food carried over distance
+and building, scaled by the era's mobility. An era bound to an epoch before the
+last is lived inside that epoch, so the last geological epoch falls in the
+middle of human history and works on land people have already settled. The
+other eras are lived after it on the finished land.
 
 Processes and people meet through shared questions, registered through Rust's
 `answers` module and composed in `field/people/questions.rs`. The land answers what a cell
@@ -437,7 +438,8 @@ A refined map starts with sampled parent layers and named places. On Region and 
 maps the scheduler repeats trade, food provisioning, household placement, development
 and upkeep at the captured moment. Markets draw on reachable customers and farms
 inside and outside the crop. Households and built stock can move across parent-cell
-boundaries. Where development occupies cultivated ground, farming can take up land
+boundaries. Households settle by exchanging between neighbouring cells across each
+face, which wears away the step a parent cell's edge would otherwise leave. Where development occupies cultivated ground, farming can take up land
 vacated elsewhere. Flooding, encroaching vegetation, local institutions and the
 protection offered by crafts affect where functional and ruined stock concentrate.
 City placement also reads the local street network and settlement template.
@@ -623,6 +625,8 @@ triangular lattice at a span set by their hex size and detail
 process participates through the common contract, including at several profiles
 or several causal positions in one sequence.
 
+### Towns and street maps
+
 A real-scale settlement can begin with freestanding buildings on workable land.
 Founding weighs proximity to the captured place against the extent of buildable
 ground connected on foot. Independent premises can turn to fit a shelf and use
@@ -630,7 +634,11 @@ the smaller parcel dimensions that their use allows.
 Each round offers sites around inhabited holdings as well as street frontage and
 sites beside a participating place. Entrances and building orientations belong to
 the physical site. A new holding on the outskirts can extend the area considered
-on the next pass while intervening land remains open.
+on the next pass while intervening land remains open. Each round samples the
+lattice under the town: how many people live there, the lie of the ground and the
+magic practiced on it all bear on where and how the town builds. The people the
+lattice counts are an approximate census for the town to house; the town's
+composition takes priority over matching that count.
 
 Founding surveys the surrounding ground, incoming ways, institutions and practiced magic.
 The site supplies a weighted choice of physical and cultural settlement templates. A
@@ -652,7 +660,13 @@ holdings and their sponsors. The settlement retains the ranked founding choices 
 records progress on commissions still awaiting construction.
 
 The town sequence repeats the same development processes over eighteen rounds.
-An incoming way gives a street a course to follow.
+On a Street map these rounds are their own sequence and follow the map's regional
+refinement; a City map instead repeats its settlement steps as turns inside each
+refinement round ([ADR 0018](adr/0018-cities-refine-into-city-and-district-maps.md)).
+An incoming way gives a street a course to follow. A town large enough lays
+crossings on its main street. Each crossing's course runs from its junction to the
+edge of the map: a street inside the built core that gives way to a country road,
+so the main crossings lead out into the countryside.
 Occupation near its built end can pay for an extension. New frontage can also open
 near an outlying workplace, and trips between occupied places can justify a
 connecting lane or a wider stretch of an existing street. Residents contribute
@@ -679,7 +693,8 @@ When ordinary street proposals cannot extend the network, movement looks for a
 byway toward an unmet destination. It can depart from another point along the
 street and bend around occupied ground. A hillside can carry a way along its
 contour when the grade along that course admits travel. The resulting connection
-uses the same land claims, investment and frontage as other streets.
+uses the same land claims, investment and frontage as other streets. A cramped
+hill town threaded by small byways is an intended result.
 
 A town purpose names a site and the relationships it needs there. For example, a hall
 can accommodate exchange while its freight approach still needs improvement. Projects
@@ -687,9 +702,11 @@ can establish premises, adapt existing holdings or improve access. The fabric ow
 fits parcels and routes against retained geography and keeps the identities of older
 holdings. The place catalogue describes who uses each place, what sites support it,
 and which uses can share premises. A connected project binds existing participants
-and fits missing premises together. The fabric owner declines the group if a
-required member cannot fit and can omit an optional member. Institutions can retain
-claims over other holdings.
+and fits missing premises together. A project's steps stand as they are built: a
+required member that cannot fit ends the project and leaves the finished steps in
+place, and an optional member that cannot fit is skipped. A project adapts the
+fabric already there and never lays down a finished neighbourhood. Institutions can
+retain claims over other holdings.
 
 An occupied holding can work at one place, draw supplies from another and
 serve customers elsewhere. Each relationship identifies its destination and
@@ -703,8 +720,10 @@ Each POI owns its siting preferences, offered activities and establishment rules
 Town processes ask those definitions which opportunities a household can reach,
 which premises can serve a purpose and what access the activity requires. Field
 POIs declare their contributions to nearby sites and their role in the walking
-network. Each building publishes its function so the viewer can colour a roof
-even when the premises accommodate several activities.
+network. Each building publishes its function, residential, civic or economic, so
+the viewer can colour a roof even when the premises accommodate several activities.
+Building art is made in development and shipped with the application; the viewer
+looks art up by a building's use, and the atlas has no art-generation tool.
 
 Public spaces can offer plots along their perimeter. Businesses on those plots
 face the square and retain access to its street. Public greens and paved spaces
@@ -819,7 +838,8 @@ downstream; these fields do not by themselves implement social use or its costs.
 
 Regional maps run no epochs: refinement develops the captured present, as described
 under [Geographic regional refinement](#geographic-regional-refinement). Human eras
-follow the last physical epoch and supply their own durations and variables.
+supply their own durations and variables; an era bound to an earlier epoch runs
+inside it and the rest follow the last physical epoch.
 Ordinary present-day edits preserve completed history.
 
 ### Magic in the epoch sequence
@@ -1060,8 +1080,8 @@ sources, applies wards, updates the other fields and their meetings, then evalua
 doors. It does not repeat births, melting, material reactions or history. Retention distinguishes
 fresh activity from the existing Ground inventory, including inventory moved or extracted since
 the field was evaluated. Disabling supply leaves ordinary material transport and decay available.
-Human eras are lived on the land the last physical epoch left; an era's index does not select a
-different physical history.
+Human eras are lived on the land as the physical epochs have left it by then; an era's index does
+not select a different physical history.
 
 Groundwater retains water volume per area, receives recharge, routes by hydraulic head and returns
 to soil and streams. Declared dissolved stocks follow those actual exchanges; discharge to the sea
@@ -1373,6 +1393,9 @@ calculation shared by setup and generation. Setup shows live estimates for every
 above the default world's Standard workload. This warning does not limit map
 size or detail. Cell counts cover only the map: a map has no outside, and the
 numerical boundary support beyond its edge holds ghost positions, never cells.
+The map's geography chooses how its cells are laid out, whatever its map type: a
+frame its outline fills takes the regular layout, and an organic outline takes
+the layout that follows its shape.
 
 All qualities execute the physical processes and configured epochs. Generation
 cost increases with numerical detail and process workload. Scratch bands and the

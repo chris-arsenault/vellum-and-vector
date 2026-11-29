@@ -2,8 +2,10 @@
 
 A web atlas for creating fictional worlds progressively, from continents and
 regions to settlements, caves and interiors. Creators generate independent maps
-that share coordinates and completed world history. Manual editing and templates
-remain deferred. Generation and storage run together in the browser or on a LAN backend.
+that share coordinates and completed world history. Real-scale maps and authored
+maps, which start blank, are edited by hand; generated World and Region maps are
+read-only, and templates remain deferred. Generation and storage run together in the
+browser or on a LAN backend.
 
 The [product contract](docs/product-spec.md) defines the behavior. Project
 implementation guidance lives in [AGENTS.md](AGENTS.md), with decisions in the
@@ -41,8 +43,9 @@ operations such as glacial sculpting appear as one choice. Rivers and incision
 remain independent. Dependency messages link to their providers and offer explicit
 repairs. One shared epoch selector connects physical, ecological and magical
 controls. Geology always runs; magic and people are selectable. People live a
-loose pass inside every physical epoch and the settled human eras after the
-last one. Review shows resolved choices and output layers.
+loose pass inside every physical epoch and settled human eras around the last
+one: early eras before it, the rest after. Review shows resolved choices and
+output layers.
 
 Advanced JSON configuration edits the same feature-owned recipe. Applying JSON
 regenerates compatibility fields without starting generation. Invalid field text
@@ -71,8 +74,8 @@ The editor's right sidebar follows this workflow:
 | Refine a region   | Inherited context, detail setting, optional variation settings and generation feedback | Generate detail or return to the region         |
 
 World setup, manual authoring and library workspaces are outside this sidebar.
-Boundary tools appear during outline selection. Refinement opens a modal over the
-map with only editable settings. **Saved maps** (browser) or **Server maps** (backend)
+Boundary tools appear during outline selection. Refining creates the child map, opens
+it and shows a modal over it with only editable settings. **Saved maps** (browser) or **Server maps** (backend)
 lists worlds and the regions refined from them as a one-line-per-map tree. A map's
 generation shows on its row; running, stopped or failed generations sit under the map
 they refine, including server jobs started on another device. Deleting asks for
@@ -95,9 +98,9 @@ boundary to split it, then click the part on the side you want. Real-scale maps 
 
 Choose **Regions** to explore a smaller geographic subject. Use an existing
 boundary, trace a custom outline, or combine a dividing line with rivers, shores
-and the current boundary. Each tool explains its map interaction. Keep the
-outline as a named region, then select **Refine this region** to add finer
-geography. A feature's **Use boundary as region** action enters the same flow.
+and the current boundary. Each tool explains its map interaction. Right-click a
+selection to refine it into finer geography; keeping the outline as a named region
+first is optional. A feature's **Use boundary as region** action enters the same flow.
 Point features instead offer selection of a surrounding geographic region.
 
 Regional detail controls terrain spacing. Optional settings hold the detail seed
@@ -109,9 +112,10 @@ and region hierarchy to move between them.
 
 Double-click or press Enter to finish a polygon outline. Escape cancels
 the unfinished selection. Hold Space to pan, or choose **Pan** for drag navigation.
-Manual feature editing, drawing, field painting, templates and undo are deferred for
-World and Region maps; their implementations remain in the repository for a later design.
-Real-scale maps add their own GIS authoring ([ADR 0016](docs/adr/0016-real-scale-maps.md)).
+Generated World and Region maps are read-only. Real-scale maps add their own GIS
+authoring ([ADR 0016](docs/adr/0016-real-scale-maps.md)), and an authored map of any
+level starts blank and is drawn by hand with the same commands
+([ADR 0019](docs/adr/0019-authored-maps.md)). Templates remain deferred.
 
 Open **Appearance** to switch between the **Surface**, **Topographic** and
 **Relief** base maps. Surface, the default, paints natural and magical surface classes under the
@@ -227,8 +231,9 @@ and server jobs continue when a browser disconnects or closes progress. Find ong
 jobs and completed maps in the **Server maps** tree. **Cancel generation** stops a
 running job.
 Server logs include start, stop, elapsed duration and completed epoch durations.
-Stopping the backend ends running jobs; there is no generation recovery. GIS and
-map-image exports download local files.
+Stopping the backend ends running jobs. A stopped or failed job keeps its latest
+checkpoint, and **Resume generation** continues from it. GIS and map-image exports
+download local files.
 
 Physical generation includes continental assemblies and sutures, plate advection,
 mountain construction, volcanism, impacts, flexure, continental margins, ocean

@@ -92,11 +92,18 @@ processes it changes.
   refinement processes, which produce roughly equal counts the way the other domains'
   refinement processes do; nothing copies, conserves or fits the parent's number. The child
   starts from sampled households, land use and capital. Regional and city development
-  couples market reach, food access, settlement, building and upkeep. Built ground holds
-  more people where many live within a short walk, fewer where trade fills its households'
-  purse, and as a district's character has them live. On a city map households settle
-  where built ground has room, in proportion to how good the location is, and the land's
-  own households weigh in with the ground that feeds them. Builders add a share of the
+  couples market reach, food access, settlement, building and upkeep. On a regional map a
+  named settlement whose ground falls short of its census of townspeople draws households
+  in from its hinterland, so a settlement the parent named holds its people. Built ground
+  is a field these processes make, as ice cover and rivers are made by theirs: settling,
+  building, upkeep and the return of idle ground to the fields each move it a share at a
+  time, pass after pass. No formula sets built ground from a head count, and each process
+  declares the controls it is tuned by, so towns, cities and districts are brought right
+  in the processes. Built ground holds more people where many live within a short walk and
+  fewer where trade fills its households' purse. On a city map households move from where
+  they stand, a step at a time
+  ([ADR 0018](0018-cities-refine-into-city-and-district-maps.md)), and the land's own
+  households stay with the ground that feeds them. Builders add a share of the
   ground people still lack, on open ground first and on working land where the people
   lacking room outweigh the people the field feeds; ground beyond what its people need
   goes back to the working land round it, or lies open where there is none. Room attracts

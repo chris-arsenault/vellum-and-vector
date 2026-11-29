@@ -62,9 +62,8 @@ Initialization runs only on an empty volume.
 Back up both atlas databases together with the `atlas-data` volume. `maps/` contains
 published GIS assets; `generation/` contains the private immutable resources needed for
 later refinement. Scratch is disposable and is not a checkpoint. Stopping the service
-ends running jobs; completed maps and explicit saves remain available. Explicit saves
-include presentation and navigation state, while unsaved view changes remain in the
-open browser tab.
+ends running jobs; completed maps remain available, and a stopped job can be resumed
+from its latest checkpoint. Presentation and navigation preferences save automatically.
 
 The saved-map dialog also lists the server's generation jobs. Another device can open
 the same job to see progress, cancel it, or open its completed map. This list lasts for

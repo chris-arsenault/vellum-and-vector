@@ -61,8 +61,10 @@ Browser jobs stop with the tab; backend jobs belong to the service. Both retain 
 latest supported checkpoint for explicit resumption. The library groups worlds,
 regions and jobs, and exposes unattached or incompatible records for deletion.
 [ADR 0015](adr/0015-finished-maps-and-execution-hosts.md)
-supersedes older browser-only and hosted-service assumptions. MCP and geographic
-authoring of World and Region maps remain deferred.
+supersedes older browser-only and hosted-service assumptions. Real-scale maps and
+authored maps, which start blank at any level, are edited through one command set that
+MCP shares ([ADR 0016](adr/0016-real-scale-maps.md),
+[ADR 0019](adr/0019-authored-maps.md)); generated World and Region maps stay read-only.
 
 **Regional refinement and map authority — 2026-10-26:** Geographic regions can
 nest arbitrarily within the existing map type. Refinement elaborates retained
@@ -470,7 +472,9 @@ chosen minimum, independently of visual vertical exaggeration. Bounded display
 interpolation smooths regular elevation grids for contours and relief while
 physical heights, water boundaries and authored patch ownership retain their
 domain authority. Elevation colouring keeps dry summits rocky; snow and ice use
-their own surface and physical fields.
+their own surface and physical fields. On the topographic view ice tints the
+terrain beneath it, so elevation colour, hillshade and contours stay readable
+under an ice field.
 
 The drawn presentation uses the same region subjects, source-area reads and
 selectable features as raster investigation. Ink-and-wash and monochrome
@@ -885,7 +889,7 @@ The initial generator can use a constrained historical model rather than a compl
 
 Geography and human domains inform settlement and infrastructure placement. Include roads, ports, routes, settlements, structures, and their network/topological constraints as a generation domain or subdomain with explicit dependencies. At Site and Interior profiles, use specialized algorithms for layout, cave passages, parcels, building footprints, walls, rooms, and furnishings, together with direct authoring.
 
-Generated settlements are read from where people live. People are spread over the land as population, farmland, pasture and built-up ground; they grow where the land feeds them, gather along cheap travel and build where they stay. A town is where more people live than their own land feeds, and it keeps its name while its crowd grows, shrinks or moves; a town that empties is shown as its own ruin. Each settlement states the land it stands on, the hinterland that reaches it most cheaply and why it is there. Ways run between neighbouring settlements through the cheapest crossing between their hinterlands and show as roads, tracks or sea lanes by their travellers. People try dams on the rivers of their own ground, and a dam stands where it makes a lake the map can show. Famines, disasters and sieges are recorded at the settlements they befell.
+Generated settlements are read from where people live. People are spread over the land as population, farmland, pasture and built-up ground; they grow where the land feeds them, gather along cheap travel and build where they stay. A town is where more people live than their own land feeds, and it keeps its name while its crowd grows, shrinks or moves; a town that empties is shown as its own ruin. Populations use exaggerated realism: a capital commonly holds a few hundred thousand people and an exceptional city can approach two million. A city too large for one street map is drawn first as a City map of about five to twelve districts, a number a player can use, and each district then opens as its own street map ([ADR 0018](adr/0018-cities-refine-into-city-and-district-maps.md)). Each settlement states the land it stands on, the hinterland that reaches it most cheaply and why it is there. Ways run between neighbouring settlements through the cheapest crossing between their hinterlands and show as roads, tracks or sea lanes by their travellers. People try dams on the rivers of their own ground, and a dam stands where it makes a lake the map can show. Famines, disasters and sieges are recorded at the settlements they befell.
 
 Do not require all content categories to be generated at every level; generators advertise where they are applicable.
 
@@ -974,7 +978,7 @@ Whether later edits to a template propagate to existing instances is **not accep
 - Main map canvas with pan, zoom, selection, geographic area refinement, and layer-aware inspection.
 - A fixed map command bar groups parent navigation, regeneration, saving and export. Regeneration opens a modal over the current map.
 - Docked workspace panels sit beside the canvas. The Regions panel lists the current map's complete region hierarchy and named regional maps; selecting a region keeps the hierarchy available for navigation.
-- The map toolbar groups View tools (Pan, Inspect: a click lists the features and numerical substrate at that point in a menu, and the choice alone fills the right-hand pane) apart from persistent region selection tools: geographic boundaries (Shift+drag a dividing line across one to select a single side), polygons and freehand outlines. A selection exposes properties and actions without changing the viewed map's scope. Right-click offers refinement directly; keeping a named region is optional. New selections replace the previous selection, and Escape or Clear selection dismisses it.
+- The map toolbar groups View tools (Pan, Inspect: a click lists the features and numerical substrate at that point in a menu, and the choice alone fills the right-hand pane) apart from persistent region selection tools: geographic boundaries (Shift+drag a dividing line across one to select a single side), polygons and freehand outlines. A selection is temporary geography to act on: it exposes properties and actions without changing the viewed map's scope and is independent of the map's saved regions. Right-click offers refinement directly; keeping a named region is optional. New selections replace the previous selection, and Escape or Clear selection dismisses it.
 - Layer panel supporting overlays, ordering, visibility, opacity, style, and scale-filtering.
 - Feature/entity inspector exposing attributes, relationships, source, history, provenance, and current generation state.
 - Creation tools appropriate to the current profile and selected layer; manual tools remain fast.
@@ -1005,10 +1009,10 @@ shared bytes needed by surviving maps or jobs. Incompatible data stays listed an
 deletable. The current reader attempts older data without format migrations or
 automatic erasure; an incompatible capability reports why it cannot load.
 
-Regional refinement opens a modal over the current map with editable name, detail,
-seed and applicable generation controls. Inherited world dimensions, boundary and
-completed history do not appear as disabled form controls. Canceling setup leaves
-the selected parent region intact.
+Regional refinement creates the child map and opens it (section 4.6), then shows a
+modal over the child with editable name, detail, seed and applicable generation
+controls. Inherited world dimensions, boundary and completed history do not appear
+as disabled form controls. Canceling setup leaves the selected parent region intact.
 
 Quality presets should primarily control **spatial sampling/detail, algorithm depth, optional generation stages, and quality/accuracy tradeoffs**, not randomly remove causally required checks. A low-detail preview may be approximate; a committed full-quality result must satisfy structural contracts.
 
@@ -1035,8 +1039,10 @@ Suggested performance target—not a previously approved SLA—is perceptibly im
 ## 14. Persistent domain service and agent/MCP access
 
 The current backend is a LAN-only execution host with automatically retained maps
-([ADR 0015](adr/0015-finished-maps-and-execution-hosts.md)). Public hosting and MCP
-in this section remain future scope.
+([ADR 0015](adr/0015-finished-maps-and-execution-hosts.md)). A local MCP server offers
+agents the same authoring commands as the interface
+([ADR 0019](adr/0019-authored-maps.md)). Public hosting and the hosted agent access in
+this section remain future scope.
 
 ### 14.1 Architecture boundary — accepted
 

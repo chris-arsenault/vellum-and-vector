@@ -41,7 +41,8 @@ Each loss produced the same map: static continents and low plains.
 - Longer travel depends on plates behaving when they meet: ocean sinks and is renewed,
   continents lock and weld, welded plates tear along old seams and gain new edges. Shortening
   travel to hide a fault in those is not a fix.
-- The default terrain, continent and shoreline choices are the varied ones (ranges among
-  plains, several continents, indented coasts). Tamer choices remain available.
+- The default terrain, continent and shoreline choices are the varied ones: a world of
+  very mountainous parts beside large stretches of fairly flat land, with several
+  continents and indented coasts. Tamer choices remain available.
 - Tests state the separation: plate travel is the same at any tectonic strength, and the motion
   control changes no epoch's strength.

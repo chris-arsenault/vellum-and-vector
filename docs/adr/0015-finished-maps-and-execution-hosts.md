@@ -168,6 +168,7 @@ organizes worlds, regions and jobs, including incomplete and incompatible record
 Browser job results stay in the retained catalog independently of their job metadata;
 explicit Save still records browser views and selections. Deleting a job does not delete
 its completed map. Deleting a parent alone leaves independent children accessible.
+A map's GIS records and its numerical resources stay in step, deletion included.
 Rust coordinates GIS and numerical reference removal, following resource aliases before
 reclaiming shared bytes. A retained deletion intent makes unfinished cross-store cleanup
 visible and retryable. Active jobs prevent removal of their inputs. Browser Web Locks

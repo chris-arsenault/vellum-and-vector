@@ -102,8 +102,9 @@ changes disappear on reload. The
 GIS/domain-backed process contract, profile-selected sequences, parameters and
 epoch cycles. Steps declare the bands they need and write, and processes shape land
 through declared contracts ([ADR 0011](docs/adr/0011-processes-couple-through-keys-and-a-ledger.md)).
-Workers report progress and can be terminated; there are no restart or recovery
-mechanisms. A new map, world or refined region, shows its output as it is published;
+Workers report progress and can be terminated. A job keeps one checkpoint at completed
+schedule boundaries and can be resumed from it explicitly; nothing recovers a position
+inside a process. A new map, world or refined region, shows its output as it is published;
 regeneration's revision becomes current only after validation and a check that the
 map's current revision has not changed.
 

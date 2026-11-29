@@ -25,7 +25,8 @@ A city map is a regional refinement opened at a settlement (`RefinementRequest.c
 reads that settlement by its captured record's identity: its centre, built radius and
 census. It uses the settlement's published footprint when one exists. Otherwise its edge
 follows the connected concentration of residents and built ground around the settlement,
-accounting for slope and standing water on the parent map. It opens at the
+accounting for slope and standing water on the parent map. The map covers that settled
+extent and a margin round it for the outskirts and natural ground. It opens at the
 regional level whose cells give that extent a region's triangle count. It runs the
 regional sequence. The society rounds refine population and built stock on the shared field.
 A City map settles in turns inside each round of land development. In a turn the
@@ -66,7 +67,10 @@ District centres are founded on built ground and stand as far apart
 as that ground warrants in each turn, so a city that gathers onto less ground founds
 more of them where it has come to stand. Districts cover ground that is built on; the
 rest of the map is its countryside and neighbouring villages. No step fills an outline
-or sets a coverage.
+or sets a coverage. A city usually comes out with about five to twelve districts, a
+number a player can use, on ground that is almost entirely built. Both are results the
+processes are judged by: the city's ground and its social processes set the count, and
+how far a district centre serves is the declared control that is tuned, never the count.
 
 A City map decides what a district's street map cannot decide alone: where the city
 stands, its districts and their character, the principal roads, the walls and the major
@@ -104,7 +108,9 @@ major works.
 Walls are walked into being, a step at a time, and nothing names a kind of wall. A
 circuit, an arc open to one side, an old wall deep inside a later one, a stump, a ruin
 and no wall at all are what the walks and the wear leave behind for different towns,
-histories and rolls.
+histories and rolls. A wall that rings far more than the built ground is one of those
+outcomes and never the usual one. The present era plans its wall against the whole city,
+so a present wall that shelters only a sliver of it is exceptional.
 
 Each era the town's record tells of builds against the town as it then was, and each
 settlement turn of the present era builds against the city as it stands. The town is the city's built
@@ -183,6 +189,9 @@ connect incoming ways, works and economic destinations. Later journeys reuse tho
 and connect emerging districts where the existing journey is too indirect. Regional approaches
 and district journeys converge on centres supported by trade, work and civic activity.
 Routes that carry several journeys gain width and improve access in the next turn.
+A later journey that would run a few metres beside an existing principal road shares its
+corridor. Read by themselves, the principal roads show where journeys gather, where they
+cross the city and where they continue.
 The reach of a district centre scales with the settled area and the local quarter size.
 The road process selects pairs of endpoints and their trip demand before routing. The router
 can serve a pair over existing streets or survey a new connection between the same destinations.
@@ -195,7 +204,7 @@ ground favours straighter runs, while rough ground favours curved approaches.
 
 ## District maps
 
-A district opens as a real-scale map over its outline. The Street map inherits the district identity, boundary, major roads, landmarks, open spaces and developed ground. The district's selected programs respond to local ground, access and the mix of uses the City resolved. The same development rounds serve district maps and standalone settlements. Local routes create opportunities for frontage and premises, and the places that take hold generate demand for more access. A district's principal roads keep their City identities, including where they continue into neighboring districts.
+A district opens as a real-scale map over its outline. The Street map inherits the district identity, boundary, major roads, landmarks, open spaces and developed ground. The district's selected programs respond to local ground, access and the mix of uses the City resolved. The district catalogue is the one definition of each district type: the City shapes a district from its entry and the Street map responds from the same entry, so a district's streets reflect what the City resolved. A district's trade and working ground follow its program's mix of uses wherever they take hold, away from the principal roads as well as along them. The same development rounds serve district maps and standalone settlements. Local routes create opportunities for frontage and premises, and the places that take hold generate demand for more access. A district's principal roads keep their City identities, including where they continue into neighboring districts.
 
 Each tract the City records as inhabited is founded as a town is: with a kernel of
 premises at the place its street survey chose, on an avenue where one serves it. A
@@ -260,8 +269,8 @@ custom supports them and gather into quarters as the rounds go on. Tending still
 living roots. A city on a stable tear can become a city of doors and one on quickened
 ground a city of hearths, and the rounds decide how far.
 
-At City scale the civic order weighs which resident characters the districts take and
-how far apart districts live in how tightly they dwell. An order adds its own weight to
+At City scale the civic order weighs which resident characters the districts take. An
+order adds its own weight to
 what moves the town to wall itself, and one that holds a citadel draws its walls' edge
 round more crowded ground. It never weighs a district's economic role or its traits.
 
