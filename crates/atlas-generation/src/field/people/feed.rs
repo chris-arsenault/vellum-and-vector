@@ -1,6 +1,9 @@
 // Arconis: docs/architecture/subsystems.arconis#item=pp_feed — puts land to crops and herds to feed people.
 use super::{
-    contract::{Absent, Condition, Contract, EffectTime, Product, Source, Strategy},
+    contract::{
+        Absent, Condition, Contract, Definition, EffectTime, Product, Scope, Source, Strategy,
+        Timing,
+    },
     facts::*,
     land::{mix, WorkInput},
     questions::Questions,
@@ -88,6 +91,11 @@ pub const PROVISION: Contract<Feeding, FoodStart, OutsideSupply> = Contract {
     ],
     catalog_id: "human.land.feed",
     strategies: &[HISTORICAL, PRESENT],
+    definitions: &[
+        Definition::algorithm("era-provision", Timing::Elapsed, &[Scope::WORLD]),
+        Definition::algorithm("current-provision", Timing::Present, Scope::REGIONAL),
+        Definition::provider("food-readout", &[Scope::STREET]),
+    ],
 };
 
 struct Felt {

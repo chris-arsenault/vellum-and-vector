@@ -13,8 +13,8 @@
 pub use super::facts::{TRADING, WEALTH};
 use super::{
     contract::{
-        initial_layer, layer_strategy, Absent, Condition, Contract, EffectTime, Product, Source,
-        Strategy,
+        initial_layer, layer_strategy, Absent, Condition, Contract, Definition, EffectTime,
+        Product, Scope, Source, Strategy, Timing,
     },
     crafts::{self, CRAFTS},
     facts::{CARRIED, MADE, MAKERS, WANTED_CRAFTED, WANTED_MATERIALS, WANTED_WARES, WORKABLE},
@@ -75,6 +75,11 @@ pub const TRADE: Contract<Traffic, LayerId, OutsideCustomers> = Contract {
                 absent: Absent::Empty,
             },
         ),
+    ],
+    definitions: &[
+        Definition::algorithm("carriage", Timing::Elapsed, &[Scope::WORLD]),
+        Definition::algorithm("market-access", Timing::Present, Scope::REGIONAL),
+        Definition::provider("market-readout", &[Scope::STREET]),
     ],
 };
 

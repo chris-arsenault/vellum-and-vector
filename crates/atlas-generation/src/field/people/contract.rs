@@ -7,8 +7,8 @@ use crate::human::catalogue::LayerId;
 use std::io;
 
 pub use crate::processes::strategies::{
-    Absent, Condition, Contract, EffectTime, MapType, NoSource, Product, Resolution, ScaleBand,
-    Site, Source, Strategy, Timing,
+    Absent, Condition, Contract, Definition, EffectTime, MapType, NoSource, Product, Resolution,
+    ScaleBand, Scope, Site, Source, Strategy, Timing,
 };
 
 pub struct Rule<A> {

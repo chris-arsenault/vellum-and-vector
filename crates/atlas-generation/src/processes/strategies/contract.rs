@@ -1,4 +1,4 @@
-use super::{at, definitions, validate_coverage, EffectTime, InputSlot, Kind, Site, Timing};
+use super::{at, check, Definition, EffectTime, Kind, Site, Timing};
 use crate::human::catalogue::LayerId;
 use std::io;
 
@@ -121,9 +121,12 @@ pub struct Contract<A: 'static, I: Source + 'static = NoSource, B: Source + 'sta
     pub effect: &'static str,
     pub reads: &'static [Product],
     pub writes: &'static [Product],
-    /// Permanent workbook identity, including for processes registered under a renamed command.
+    /// The process's permanent name, which stays when its command is registered under another.
     pub catalog_id: &'static str,
     pub strategies: &'static [Strategy<A, I, B>],
+    /// What the process does at each type of map: where each strategy runs, and what holds
+    /// where none does.
+    pub definitions: &'static [Definition],
 }
 
 impl<A: Copy, I: Source + Copy, B: Source + Copy> Contract<A, I, B> {
@@ -137,33 +140,32 @@ impl<A: Copy, I: Source + Copy, B: Source + Copy> Contract<A, I, B> {
             })
     }
 
+    /// Every declared algorithm has its strategy on the right clock, every strategy is
+    /// declared, and the declarations answer for every map type.
     pub(crate) fn validate(&self) -> io::Result<()> {
-        let catalog = definitions(self.catalog_id)?;
-        for definition in catalog {
+        for definition in self.definitions {
             match definition.kind {
                 Kind::Algorithm => {
-                    let algorithm = self.binding(&definition.id)?;
-                    algorithm.validate(definition)?;
+                    let algorithm = self.binding(definition.id)?;
+                    if definition.clock != Some(algorithm.time.clock()) {
+                        return Err(io::Error::other(format!(
+                            "Invalid clock for {} / {}",
+                            self.id, definition.id
+                        )));
+                    }
                 }
-                Kind::Unspecified if self.binding(&definition.id).is_ok() => {}
-                Kind::Unspecified | Kind::Deferred => {
+                Kind::Unspecified if self.binding(definition.id).is_err() => {
                     return Err(io::Error::other(format!(
                         "{} / {} is {:?}",
                         self.id, definition.id, definition.kind
                     )))
-                }
-                Kind::Transferred | Kind::Coordinator => {
-                    return Err(io::Error::other(format!(
-                        "{} / {} belongs to {:?}, outside semantic execution",
-                        self.id, definition.id, definition.kind
-                    )));
                 }
                 _ => {}
             }
         }
         for (i, strategy) in self.strategies.iter().enumerate() {
             if self.strategies[..i].iter().any(|s| s.name == strategy.name)
-                || !catalog.iter().any(|d| {
+                || !self.definitions.iter().any(|d| {
                     matches!(d.kind, Kind::Algorithm | Kind::Unspecified) && d.id == strategy.name
                 })
             {
@@ -173,50 +175,19 @@ impl<A: Copy, I: Source + Copy, B: Source + Copy> Contract<A, I, B> {
                 )));
             }
         }
-        validate_coverage(catalog)
+        check(self.id, self.definitions)
     }
 
     pub fn select(&self, site: Site, timing: Timing) -> io::Result<Vec<Strategy<A, I, B>>> {
         let mut algorithms = Vec::new();
-        for definition in at(definitions(self.catalog_id)?, site, timing)? {
+        for definition in at(self.id, self.definitions, site, timing)? {
             match definition.kind {
-                Kind::Unspecified if self.binding(&definition.id).is_ok() => {
-                    algorithms.push(self.binding(&definition.id)?)
-                }
-                Kind::Algorithm => algorithms.push(self.binding(&definition.id)?),
-                Kind::Unspecified | Kind::Deferred => {
-                    return Err(io::Error::other(format!(
-                        "{} / {} is {:?}",
-                        self.id, definition.id, definition.kind
-                    )))
+                Kind::Algorithm | Kind::Unspecified => {
+                    algorithms.push(self.binding(definition.id)?)
                 }
                 _ => {}
             }
         }
         Ok(algorithms)
-    }
-}
-
-impl<A, I: Source + Copy, B: Source + Copy> Strategy<A, I, B> {
-    pub(super) fn validate(&self, definition: &super::Definition) -> io::Result<()> {
-        for slot in &definition.required {
-            let bound = match slot {
-                InputSlot::Initial => self.initial.source().is_some(),
-                InputSlot::Boundary => self.boundary.source().is_some(),
-            };
-            if !bound {
-                return Err(io::Error::other(format!(
-                    "Missing {slot:?} binding for {} / {}",
-                    definition.process, definition.id
-                )));
-            }
-        }
-        if definition.clock != Some(self.time.clock()) {
-            return Err(io::Error::other(format!(
-                "Invalid clock for {} / {}",
-                definition.process, definition.id
-            )));
-        }
-        Ok(())
     }
 }

@@ -277,7 +277,7 @@ fn found(
                 evidence,
                 origin_candidates: sites,
                 cell: c,
-                name: econ.name.clone(),
+                name: econ.name.into(),
                 reach,
                 strength: 1.,
             },

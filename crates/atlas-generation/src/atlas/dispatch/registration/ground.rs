@@ -6,7 +6,10 @@ use crate::{
     execution::{Command, CommandKind},
     features::{line_profile::Piece, Feature},
     field::poi::contract::TrailRole,
-    processes::strategies::{Absent, Condition, Contract, EffectTime, Product, Source, Strategy},
+    processes::strategies::{
+        Absent, Condition, Contract, Definition, EffectTime, Product, Scope, Source, Strategy,
+        Timing,
+    },
 };
 use std::io;
 
@@ -61,12 +64,22 @@ const CROSSINGS: &[RouteStrategy<Channels>] = &[
     routes("crossing-realization", Channels),
     routes("pending-unassigned", Channels),
 ];
+/// A ground step that lays routes runs on Street maps and is not designed for coarser ones.
+const fn street_only(name: &'static str) -> [Definition; 2] {
+    [
+        Definition::algorithm(name, Timing::Present, &[Scope::STREET]),
+        Definition::unspecified("pending-unassigned", Scope::COARSER_THAN_STREET),
+    ]
+}
+const TRAIL_SCOPES: &[Definition] = &street_only("local-footpaths");
+const CROSSING_SCOPES: &[Definition] = &street_only("crossing-realization");
 fn owner<S: Source>(
     id: &'static str,
     effect: &'static str,
     reads: &'static [Product],
     writes: &'static [Product],
     strategies: &'static [RouteStrategy<S>],
+    definitions: &'static [Definition],
 ) -> SemanticRegistration<(), S, ExistingWays> {
     SemanticRegistration {
         owner: Contract {
@@ -76,6 +89,7 @@ fn owner<S: Source>(
             reads,
             writes,
             strategies,
+            definitions,
         },
         module: "ground",
         schedule: Schedule::default(),
@@ -94,6 +108,7 @@ fn trails() -> SemanticRegistration<(), WalkingPlaces, ExistingWays> {
         ],
         &[Product::Roads],
         TRAILS,
+        TRAIL_SCOPES,
     )
 }
 fn crossings() -> SemanticRegistration<(), Channels, ExistingWays> {
@@ -103,6 +118,7 @@ fn crossings() -> SemanticRegistration<(), Channels, ExistingWays> {
         &[Product::Roads, Product::GroundHazards],
         &[Product::TravelLinks],
         CROSSINGS,
+        CROSSING_SCOPES,
     )
 }
 pub fn specifications() -> Vec<Specification> {

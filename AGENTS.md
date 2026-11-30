@@ -492,6 +492,10 @@ structure fits carries `// hpc-exempt: <reason>` on its line or the line before.
   control, as in `crates/atlas-generation/src/atlas/configuration/cartography.rs`).
 - When code and durable documentation disagree, delete the documentation's
   claim rather than equalizing it; the code is the record.
+- The process catalogue in `docs/design/process-contracts` is design
+  documentation. No code, build step or test reads it. A process owner declares
+  in Rust, beside its algorithms, what the process does at each type of map
+  (`crates/atlas-generation/src/processes/strategies.rs`).
 - Architecture diagrams live in one canvas, `docs/architecture/subsystems.arconis`,
   edited with the [Arconis CLI](https://arconis.ahara.io/#cli)
   (`node arconis.mjs --file <diagram> read`); ask the owner before downloading it.

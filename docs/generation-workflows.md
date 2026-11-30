@@ -454,8 +454,9 @@ where a way steps over a river, and mills stand at living places. The child's
 records name the same traditions as the parent's. Its cultural and political
 regions, its ruins and its events are the ones the parent recorded.
 
-Semantic process owners bind named algorithms to the strategy catalog. Each strategy owns
-its map types and metric intervals. The orchestrator selects the applicable algorithms for
+A semantic process owner declares, beside its algorithms, what the process does at each
+type of map: the map types and metric intervals each named algorithm runs at, and what
+holds where none runs. The orchestrator selects the applicable algorithms for
 the current clock, orders explicit compositions, and passes their typed inputs to the
 process command. A strategy declares
 what its algorithm reads and changes through its process contract. Its inputs

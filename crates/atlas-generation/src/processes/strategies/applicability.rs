@@ -16,14 +16,14 @@ impl MapType {
     pub const ALL: &[Self] = &[Self::World, Self::Region, Self::City, Self::Street];
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Timing {
     Elapsed,
     Present,
 }
 
 /// How the selected algorithm affects the map's time, independent of its caller's clock.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EffectTime {
     Elapsed,
     SpatialIteration,
@@ -47,8 +47,7 @@ pub struct Site {
 }
 
 /// Both bounds are in metres. The lower bound is exclusive and the upper is inclusive.
-#[derive(Clone, Copy, Debug, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Copy, Debug)]
 pub struct Resolution {
     pub above_metres: f64,
     pub through_metres: f64,
@@ -64,12 +63,11 @@ impl Resolution {
 
 /// These bands use the configured area-equivalent cell span in metres. They are
 /// independent of the type of map that a rule allows.
-#[derive(Clone, Copy, Debug, serde::Deserialize)]
+#[derive(Clone, Copy, Debug)]
 pub enum ScaleBand {
     World,
     Regional,
     Street,
-    #[serde(untagged)]
     Metric(Resolution),
 }
 

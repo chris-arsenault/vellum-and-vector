@@ -1,6 +1,9 @@
 // Arconis: docs/architecture/subsystems.arconis#item=pp_move — moves people toward room along the going.
 use super::{
-    contract::{initial_layer, layer_strategy, Condition, Contract, EffectTime, Product, Strategy},
+    contract::{
+        initial_layer, layer_strategy, Condition, Contract, Definition, EffectTime, Product, Scope,
+        Strategy, Timing,
+    },
     facts::{CONCENTRATION, PRESSURE, ROUTE_PASSED},
     land::WorkInput,
     questions::Questions,
@@ -107,6 +110,16 @@ pub const MOVEMENT: Contract<Movement, LayerId> = Contract {
             EffectTime::SpatialIteration,
             LayerId::Population,
             Condition::None,
+        ),
+    ],
+    definitions: &[
+        Definition::algorithm("migration", Timing::Elapsed, &[Scope::WORLD]),
+        Definition::algorithm(PLACEMENT, Timing::Present, Scope::REGIONAL),
+        Definition::noop(
+            "noop",
+            &[Scope::STREET.because(
+                "A Street map reads where households live from its parent and does not move them again.",
+            )],
         ),
     ],
 };

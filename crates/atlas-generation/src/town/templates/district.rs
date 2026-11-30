@@ -1,8 +1,7 @@
-//! Executable district tropes keyed by the design catalogue's durable identifiers.
+//! The district types a City draws from, and what each asks of its ground.
 use super::Tenure;
 use crate::town::catalogue::Activity;
 use serde::{Deserialize, Serialize};
-use std::sync::LazyLock;
 
 macro_rules! tropes {
     ($($name:ident => $id:literal),+ $(,)?) => {
@@ -23,30 +22,65 @@ tropes! {
     Resident => "trait.notable-resident", Rookery => "trait.creature-rookery",
     Ordinary => "trait.ordinary"
 }
-#[derive(Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Category {
     Economic,
     Social,
     Trait,
 }
-#[derive(Deserialize)]
 pub(crate) struct Entry {
-    #[serde(rename = "Type ID")]
     pub id: Trope,
-    #[serde(rename = "Name")]
-    pub name: String,
-    #[serde(rename = "Category")]
+    pub name: &'static str,
     pub category: Category,
-    #[serde(default, rename = "Localized origin")]
+    /// The trait springs from one spot, which the district's record names.
     pub localized_origin: bool,
 }
-pub(crate) static CATALOG: LazyLock<Vec<Entry>> = LazyLock::new(|| {
-    serde_json::from_str(include_str!(concat!(
-        env!("OUT_DIR"),
-        "/district-types.json"
-    )))
-    .expect("district catalogue IDs")
-});
+const fn entry(id: Trope, category: Category, name: &'static str) -> Entry {
+    Entry {
+        id,
+        name,
+        category,
+        localized_origin: false,
+    }
+}
+const fn sited(id: Trope, name: &'static str) -> Entry {
+    Entry {
+        localized_origin: true,
+        ..entry(id, Category::Trait, name)
+    }
+}
+/// The district types a City draws from. Each draw walks them in this order.
+pub(crate) const CATALOG: &[Entry] = &[
+    entry(Trope::Ordinary, Category::Trait, "ordinary"),
+    entry(Trope::Bazaar, Category::Economic, "grand bazaar"),
+    entry(Trope::Artificer, Category::Economic, "artificer quarter"),
+    entry(Trope::Freight, Category::Economic, "caravanserai and quays"),
+    entry(Trope::Granary, Category::Economic, "granary quarter"),
+    entry(Trope::Inn, Category::Economic, "inn quarter"),
+    entry(
+        Trope::Scribe,
+        Category::Economic,
+        "scribe and apothecary quarter",
+    ),
+    entry(Trope::Warrens, Category::Social, "tenement warrens"),
+    entry(Trope::Estates, Category::Social, "noble estates"),
+    entry(Trope::Guild, Category::Social, "guild commons"),
+    entry(Trope::Outlanders, Category::Social, "outlander enclave"),
+    entry(Trope::Commons, Category::Social, "freehold commons"),
+    entry(Trope::Veil, Category::Trait, "Veil-frayed streets"),
+    entry(Trope::Greenwood, Category::Trait, "Greenwood encroachment"),
+    entry(
+        Trope::Ossuary,
+        Category::Trait,
+        "ancestral burial traditions",
+    ),
+    entry(Trope::Flood, Category::Trait, "flood-prone lanes"),
+    sited(Trope::Spring, "spring-fed district"),
+    entry(Trope::Ruins, Category::Trait, "built over ruins"),
+    entry(Trope::Wall, Category::Trait, "former walled quarter"),
+    sited(Trope::Resident, "patronage of a notable resident"),
+    entry(Trope::Rookery, Category::Trait, "nesting colonies"),
+];
 
 #[derive(Default, Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Demands {

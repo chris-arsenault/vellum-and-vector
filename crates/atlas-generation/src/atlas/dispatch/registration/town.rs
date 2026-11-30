@@ -5,12 +5,29 @@ use crate::{
         town::{self, story::Layout, Settings},
     },
     execution::{Command, CommandKind, ExecutionResult},
+    processes::strategies::{at, check, Definition, Kind, MapType, Scope, Timing},
     town::{
         major_works::WorkFamily,
         templates::{civic::Civic, Template},
     },
 };
 use std::io;
+
+/// What the town steps registered here do at each type of map. They have no semantic
+/// registration, so the steps ask these declarations which strategy holds.
+const INITIALIZE: &[Definition] = &[
+    Definition::unspecified("pending-unassigned", Scope::COARSER_THAN_CITY),
+    Definition::inherited("city-template-policy", &[Scope::CITY]),
+    Definition::inherited("street-founding-policy", &[Scope::STREET]),
+];
+const SIGNALS: &[Definition] = &[
+    Definition::unspecified("pending-unassigned", Scope::COARSER_THAN_STREET),
+    Definition::provider("local-pressure-readout", &[Scope::STREET]),
+];
+pub(in crate::atlas::dispatch) const SETTLEMENT: &[Definition] = &[
+    Definition::unspecified("pending-unassigned", Scope::COARSER_THAN_STREET),
+    Definition::algorithm("street-publication", Timing::Present, &[Scope::STREET]),
+];
 
 /// The creator's one choice is the layout; the process's layout controls are declared once in
 /// `atlas/town/settings.rs`.
@@ -111,25 +128,37 @@ pub fn register(
             Ok(())
         },
     );
+    for (id, definitions) in [
+        ("town.initialize", INITIALIZE),
+        ("town.signals", SIGNALS),
+        ("real-scale.settlement", SETTLEMENT),
+    ] {
+        check(id, definitions)?;
+    }
     registry.register(Process::command(initialization()?, initialize, |input| {
-        use crate::processes::strategies::{at, definitions, Kind, MapType, Timing};
         let street = input.site.map_type == MapType::Street;
         let policy = if street {
             let strategy = town::development::STREET_FOUNDING;
-            super::street_strategy(input, "town.initialize", strategy.name)?
+            super::street_strategy(input, "town.initialize", INITIALIZE, strategy.name)?
                 .then_some(strategy.name)
         } else {
-            at(definitions("town.initialize")?, input.site, Timing::Present)?
+            at("town.initialize", INITIALIZE, input.site, Timing::Present)?
                 .into_iter()
                 .find(|row| row.kind == Kind::Inherited)
-                .map(|row| row.id.as_str())
+                .map(|row| row.id)
         };
-        let districts = super::street_strategy(input, "town.districts", "inherit-districts")?;
+        let districts = super::street_strategy(
+            input,
+            "town.districts",
+            crate::processes::town::urban::registration::DISTRICT_SCOPES,
+            "inherit-districts",
+        )?;
         Ok((settings(input)?, policy, districts))
     }))?;
     register_street_work(
         registry,
         "town.signals",
+        SIGNALS,
         "local-pressure-readout",
         operations.pressure.clone(),
     )?;
@@ -153,6 +182,7 @@ pub fn register(
 fn register_street_work(
     registry: &mut Registry,
     id: &'static str,
+    definitions: &'static [Definition],
     strategy: &'static str,
     operation: Command<State>,
 ) -> io::Result<()> {
@@ -170,6 +200,6 @@ fn register_street_work(
     registry.register(Process::command(
         Specification::new(id, "atlas:workspace", "", true),
         run,
-        move |input| Ok(super::street_strategy(input, id, strategy)?),
+        move |input| Ok(super::street_strategy(input, id, definitions, strategy)?),
     ))
 }

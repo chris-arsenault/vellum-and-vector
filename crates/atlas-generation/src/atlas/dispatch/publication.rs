@@ -41,6 +41,7 @@ pub(super) fn settlement() -> Command<State, Input> {
             if super::registration::street_strategy(
                 input,
                 "real-scale.settlement",
+                super::registration::town::SETTLEMENT,
                 "street-publication",
             )? {
                 let state: &mut State = scope.state_mut();

@@ -11,12 +11,19 @@ use super::{Process, Registry};
 use crate::atlas::physical::Physical;
 use std::io;
 
-pub(super) fn street_strategy(input: &super::Input, owner: &str, name: &str) -> io::Result<bool> {
-    use crate::processes::strategies::{at, definitions, MapType, Timing};
+/// Whether `owner`, a process with no semantic registration of its own, declares the
+/// strategy `name` for this Street map.
+pub(super) fn street_strategy(
+    input: &super::Input,
+    owner: &str,
+    definitions: &[crate::processes::strategies::Definition],
+    name: &str,
+) -> io::Result<bool> {
+    use crate::processes::strategies::{at, MapType, Timing};
     if input.site.map_type != MapType::Street {
         return Ok(false);
     }
-    let selected = at(definitions(owner)?, input.site, Timing::Present)?
+    let selected = at(owner, definitions, input.site, Timing::Present)?
         .into_iter()
         .any(|row| row.id == name);
     if selected && std::env::var_os("ATLAS_TRACE_PROCESS_REGISTRY").is_some() {

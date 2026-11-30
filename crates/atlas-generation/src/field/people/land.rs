@@ -2,8 +2,8 @@
 use super::{
     building::Building,
     contract::{
-        initial_layer, layer_strategy, Condition, Contract, Dispatch, EffectTime, MapType, Product,
-        Rule, Strategy, Timing,
+        initial_layer, layer_strategy, Condition, Contract, Definition, Dispatch, EffectTime,
+        MapType, Product, Rule, Scope, Strategy, Timing,
     },
     facts::*,
     questions::Questions,
@@ -54,6 +54,16 @@ pub const DEMOGRAPHY: Contract<(), LayerId> = Contract {
         LayerId::Population,
         Condition::None,
     )],
+    definitions: &[
+        Definition::algorithm("demography", Timing::Elapsed, &[Scope::WORLD]),
+        Definition::provider("viability", Scope::REGIONAL),
+        Definition::noop(
+            "noop",
+            &[Scope::STREET.because(
+                "Births and deaths belong to World history; a Street map takes its people as inherited.",
+            )],
+        ),
+    ],
 };
 
 #[derive(Clone, Copy)]
@@ -100,6 +110,11 @@ pub const BUILT_GROUND: Contract<Investment, LayerId> = Contract {
             Condition::None,
         ),
     ],
+    definitions: &[
+        Definition::algorithm("investment", Timing::Elapsed, &[Scope::WORLD]),
+        Definition::algorithm("built-ground", Timing::Present, Scope::REGIONAL),
+        Definition::provider("built-stock", &[Scope::STREET]),
+    ],
 };
 pub const MAINTENANCE: Contract<Investment, LayerId> = Contract {
     id: "settlement.built-maintenance",
@@ -129,6 +144,11 @@ pub const MAINTENANCE: Contract<Investment, LayerId> = Contract {
             LayerId::Standing,
             Condition::None,
         ),
+    ],
+    definitions: &[
+        Definition::algorithm("historical-upkeep", Timing::Elapsed, &[Scope::WORLD]),
+        Definition::algorithm("current-condition", Timing::Present, Scope::REGIONAL),
+        Definition::provider("condition-readout", &[Scope::STREET]),
     ],
 };
 pub struct Operations {

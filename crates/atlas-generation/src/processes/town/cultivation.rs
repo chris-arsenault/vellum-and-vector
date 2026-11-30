@@ -6,7 +6,10 @@ use crate::{
     },
     execution::{Command, CommandKind},
     human::catalogue::LayerId,
-    processes::strategies::{Absent, Condition, Contract, EffectTime, Product, Source, Strategy},
+    processes::strategies::{
+        Absent, Condition, Contract, Definition, EffectTime, Product, Scope, Source, Strategy,
+        Timing,
+    },
     town::{geometry::Point, ground::Ground, land},
 };
 use std::io;
@@ -39,6 +42,12 @@ const HOLDINGS: Cultivation = Strategy {
     },
 };
 
+/// Cultivation works a Street map's holdings and is not designed for coarser maps.
+const SCOPES: &[Definition] = &[
+    Definition::unspecified("pending-unassigned", Scope::COARSER_THAN_STREET),
+    Definition::algorithm("local-holdings", Timing::Present, &[Scope::STREET]),
+];
+
 pub(crate) fn owner() -> SemanticRegistration<(), WorkedGround, AccessWays> {
     SemanticRegistration {
         owner: Contract {
@@ -60,6 +69,7 @@ pub(crate) fn owner() -> SemanticRegistration<(), WorkedGround, AccessWays> {
                     ..HOLDINGS
                 },
             ],
+            definitions: SCOPES,
         },
         module: "town",
         schedule: Schedule::default(),

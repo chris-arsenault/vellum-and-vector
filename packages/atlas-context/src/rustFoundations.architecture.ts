@@ -121,6 +121,18 @@ describe("Rust generation names nothing by a stored identity", () => {
 });
 
 describe("Rust foundation architecture", () => {
+  it("no crate reads the design documents", () => {
+    // The process catalogue under docs/design is design documentation. A build script,
+    // source file or test that opens it lets an edit to a document break the build.
+    const files = rustFiles(join(root, "crates"));
+    expect(files.length).toBeGreaterThan(500);
+    expect(
+      files.filter((file) => /docs\/design|process-contracts/.test(readFileSync(file, "utf8"))),
+      "These files name the design documents. Declare what a process does at each type of " +
+        "map in Rust beside its owner (crates/atlas-generation/src/processes/strategies.rs); " +
+        "a design document is never a build or test input."
+    ).toEqual([]);
+  });
   it("recurring town processes ask for policies without reading the settlement identity", () => {
     const files = rustFiles(join(root, "crates/atlas-generation/src/processes/town"));
     for (const file of files) {

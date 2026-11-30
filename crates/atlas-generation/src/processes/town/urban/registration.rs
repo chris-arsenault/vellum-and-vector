@@ -8,7 +8,10 @@ use crate::{
     },
     execution::{Command, CommandKind},
     features::Feature,
-    processes::strategies::{Absent, Condition, Contract, EffectTime, Product, Source, Strategy},
+    processes::strategies::{
+        Absent, Condition, Contract, Definition, EffectTime, Product, Scope, Source, Strategy,
+        Timing,
+    },
 };
 use atlas_map::Geometry;
 use std::io;
@@ -161,7 +164,7 @@ const DISTRICTS: &[UrbanStrategy] = &[
 ];
 const BUILD: &[UrbanStrategy] = &[
     strategy(
-        "urban-blocks",
+        "district-ground",
         Task::Landscape,
         Origin::Frame,
         Boundary::Land,
@@ -183,9 +186,8 @@ const CLAIMS: &[UrbanStrategy] = &[
 ];
 const INVEST: &[UrbanStrategy] = &[
     CARRIED,
-    // The design catalogue names this strategy; it lists the sponsors roads lead to.
     strategy(
-        "civic-precincts",
+        "sponsor-destinations",
         Task::Sponsors,
         Origin::Frame,
         Boundary::Sponsors,
@@ -198,6 +200,72 @@ const INVEST: &[UrbanStrategy] = &[
     ),
     local("local-commons-and-works", Task::Commons),
 ];
+/// What each town process does at each type of map. A process the City and Street maps
+/// both run has one strategy for each; `pending-unassigned` marks the map types no design
+/// covers yet.
+const fn city(name: &'static str) -> Definition {
+    Definition::algorithm(name, Timing::Present, &[Scope::CITY])
+}
+const fn street(name: &'static str) -> Definition {
+    Definition::algorithm(name, Timing::Present, &[Scope::STREET])
+}
+const LIVELIHOOD_SCOPES: &[Definition] = &[
+    Definition::unspecified("pending-unassigned", Scope::COARSER_THAN_STREET),
+    street("premise-viability"),
+];
+const CLAIM_SCOPES: &[Definition] = &[
+    Definition::unspecified("pending-unassigned", Scope::COARSER_THAN_CITY),
+    city("city-area-claims"),
+    street("parcel-claims"),
+];
+const INVEST_SCOPES: &[Definition] = &[
+    Definition::unspecified("pending-unassigned", Scope::COARSER_THAN_CITY),
+    city("sponsor-destinations").ordered(1),
+    city("defensive-enclosures").ordered(2),
+    street("local-commons-and-works"),
+];
+const MOVEMENT_SCOPES: &[Definition] = &[
+    Definition::noop(
+        "noop",
+        &[
+            Scope::WORLD
+                .because("Travel between settlements belongs to the people's trade and ways."),
+            Scope::REGION.because(
+                "A Region's access is the people's travel, trade and ways; it has no city roads.",
+            ),
+        ],
+    ),
+    city("principal-routes"),
+    street("local-circulation"),
+];
+pub(crate) const DISTRICT_SCOPES: &[Definition] = &[
+    Definition::noop(
+        "noop",
+        &[
+            Scope::WORLD
+                .because("A World map holds settlements as shares of ground, without districts."),
+            Scope::REGION.because(
+                "A Region resolves where a city stands; its districts belong to the City map.",
+            ),
+        ],
+    ),
+    city("district-programs").ordered(1),
+    city("district-partition").ordered(2),
+    Definition::inherited("inherit-districts", &[Scope::STREET]),
+];
+const BUILD_SCOPES: &[Definition] = &[
+    Definition::noop(
+        "noop",
+        &[
+            Scope::WORLD.because("World built ground is the people's building and upkeep."),
+            Scope::REGION.because(
+                "A Region's built ground is shaped by the people's processes, not laid out.",
+            ),
+        ],
+    ),
+    city("district-ground"),
+    street("premises"),
+];
 pub(crate) fn owns(id: &str) -> bool {
     matches!(
         id,
@@ -209,7 +277,7 @@ pub(crate) fn owns(id: &str) -> bool {
     )
 }
 fn owners() -> [Registration; 6] {
-    let make = |id, effect, reads, writes, strategies| Registration {
+    let make = |id, effect, reads, writes, strategies, definitions| Registration {
         owner: Contract {
             id,
             catalog_id: id,
@@ -217,6 +285,7 @@ fn owners() -> [Registration; 6] {
             reads,
             writes,
             strategies,
+            definitions,
         },
         module: "town",
         schedule: Schedule::default(),
@@ -234,6 +303,7 @@ fn owners() -> [Registration; 6] {
             ],
             &[Product::Question("town operating ties")],
             LIVELIHOOD,
+            LIVELIHOOD_SCOPES,
         ),
         make(
             "town.land-competition",
@@ -247,6 +317,7 @@ fn owners() -> [Registration; 6] {
             ],
             &[Product::LandClaims],
             CLAIMS,
+            CLAIM_SCOPES,
         ),
         make(
             "town.collective-investment",
@@ -259,6 +330,7 @@ fn owners() -> [Registration; 6] {
             ],
             &[Product::CivicPrecincts, Product::DefenseWorks],
             INVEST,
+            INVEST_SCOPES,
         ),
         make(
             "town.movement",
@@ -275,6 +347,7 @@ fn owners() -> [Registration; 6] {
             ],
             &[Product::Roads, Product::CityAccess],
             MOVEMENT,
+            MOVEMENT_SCOPES,
         ),
         make(
             "town.districts",
@@ -289,6 +362,7 @@ fn owners() -> [Registration; 6] {
             ],
             &[Product::Districts, Product::DistrictPrograms],
             DISTRICTS,
+            DISTRICT_SCOPES,
         ),
         make(
             "town.construction",
@@ -311,6 +385,7 @@ fn owners() -> [Registration; 6] {
                 Product::OccupiedFrontage,
             ],
             BUILD,
+            BUILD_SCOPES,
         ),
     ]
 }

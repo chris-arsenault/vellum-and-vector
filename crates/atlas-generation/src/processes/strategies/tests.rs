@@ -1,23 +1,34 @@
 use super::*;
 use crate::field::people::feed::PROVISION;
-use serde_json::json;
 
-fn example(id: &str, order: Option<u16>, range: serde_json::Value) -> Definition {
-    serde_json::from_value(json!({
-        "process": "example", "id": id, "kind": "Algorithm",
-        "clock": "Present", "order": order, "required": [],
-        "scopes": [{"map": "City", "resolution": range}]
-    }))
-    .unwrap()
+fn leaked<T>(items: Vec<T>) -> &'static [T] {
+    Box::leak(items.into_boxed_slice())
+}
+
+fn metres(map: MapType, above_metres: f64, through_metres: f64) -> Scope {
+    Scope::within(
+        map,
+        ScaleBand::Metric(Resolution {
+            above_metres,
+            through_metres,
+        }),
+    )
+}
+
+fn example(id: &'static str, order: Option<u16>, scope: Scope) -> Definition {
+    Definition {
+        order,
+        ..Definition::algorithm(id, Timing::Present, leaked(vec![scope]))
+    }
 }
 
 #[test]
 fn ordered_composition_and_adjacent_intervals() {
-    let range = |lo, hi| json!({"above_metres": lo, "through_metres": hi});
+    let range = |lo, hi| metres(MapType::City, lo, hi);
     let policies = [
-        example("detail", Some(2), range(0, 50)),
-        example("prepare", Some(1), range(0, 50)),
-        example("coarser", None, range(50, 100)),
+        example("detail", Some(2), range(0., 50.)),
+        example("prepare", Some(1), range(0., 50.)),
+        example("coarser", None, range(50., 100.)),
     ];
     let site = Site {
         map_type: MapType::City,
@@ -25,6 +36,7 @@ fn ordered_composition_and_adjacent_intervals() {
     };
     let names = |cell_metres| {
         at(
+            "example",
             &policies,
             Site {
                 cell_metres,
@@ -34,12 +46,13 @@ fn ordered_composition_and_adjacent_intervals() {
         )
         .unwrap()
         .into_iter()
-        .map(|p| p.id.as_str())
+        .map(|p| p.id)
         .collect::<Vec<_>>()
     };
     assert_eq!(names(50.0), ["prepare", "detail"]);
     assert_eq!(names(50.0_f64.next_up()), ["coarser"]);
     assert!(at(
+        "example",
         &policies,
         Site {
             cell_metres: 101.0,
@@ -49,92 +62,89 @@ fn ordered_composition_and_adjacent_intervals() {
     )
     .is_err());
     let overlap = [
-        example("a", None, range(0, 50)),
-        example("b", Some(1), range(0, 100)),
+        example("a", None, range(0., 50.)),
+        example("b", Some(1), range(0., 100.)),
     ];
-    assert!(at(&overlap, site, Timing::Present).is_err());
+    assert!(at("example", &overlap, site, Timing::Present).is_err());
     let tied = [
-        example("a", Some(1), range(0, 50)),
-        example("b", Some(1), range(0, 100)),
+        example("a", Some(1), range(0., 50.)),
+        example("b", Some(1), range(0., 100.)),
     ];
-    assert!(at(&tied, site, Timing::Present).is_err());
+    assert!(at("example", &tied, site, Timing::Present).is_err());
 }
 
 #[test]
 fn historical_and_present_algorithms_can_share_world_ground() {
-    let mut policies = [
-        example("history", None, json!("World")),
-        example("present", None, json!("World")),
+    let policies = [
+        Definition::algorithm("history", Timing::Elapsed, &[Scope::WORLD]),
+        Definition::algorithm("present", Timing::Present, &[Scope::WORLD]),
     ];
-    policies[0].clock = Some(Timing::Elapsed);
-    for definition in &mut policies {
-        definition.scopes[0].map = MapType::World;
-        definition.validate().unwrap();
+    for definition in &policies {
+        definition.validate("example").unwrap();
     }
     let site = Site {
         map_type: MapType::World,
         cell_metres: 10_000.0,
     };
     assert_eq!(
-        at(&policies, site, Timing::Elapsed).unwrap()[0].id,
+        at("example", &policies, site, Timing::Elapsed).unwrap()[0].id,
         "history"
     );
     assert_eq!(
-        at(&policies, site, Timing::Present).unwrap()[0].id,
+        at("example", &policies, site, Timing::Present).unwrap()[0].id,
         "present"
     );
 }
 
 #[test]
 fn preflight_finds_an_interior_gap_and_invalid_child_clock() {
-    let mut all = example("current", None, json!("Regional"));
-    all.scopes = MapType::ALL
-        .iter()
-        .map(|&map| Scope {
-            map,
-            resolution: Some(ScaleBand::Metric(Resolution::POSITIVE)),
-            reason: None,
-        })
-        .collect();
-    validate_coverage(std::slice::from_ref(&all)).unwrap();
-    all.scopes.retain(|s| s.map != MapType::City);
-    let fine = example("fine", None, json!({"above_metres":0, "through_metres":49}));
-    let coarse = example(
-        "coarse",
-        None,
-        json!({"above_metres":50, "through_metres":10000}),
-    );
-    assert!(validate_coverage(&[all, fine, coarse]).is_err());
-    let mut child = example("event", None, json!("Regional"));
-    child.clock = Some(Timing::Elapsed);
-    assert!(child.validate().is_err());
+    let everywhere = |maps: &[MapType]| {
+        Definition::algorithm(
+            "current",
+            Timing::Present,
+            leaked(
+                maps.iter()
+                    .map(|&map| Scope::within(map, ScaleBand::Metric(Resolution::POSITIVE)))
+                    .collect(),
+            ),
+        )
+    };
+    check("example", &[everywhere(MapType::ALL)]).unwrap();
+    let fine = example("fine", None, metres(MapType::City, 0., 49.));
+    let coarse = example("coarse", None, metres(MapType::City, 50., 10_000.));
+    let elsewhere = everywhere(&[MapType::World, MapType::Region, MapType::Street]);
+    assert!(check("example", &[elsewhere, fine, coarse]).is_err());
+    let child = Definition::algorithm("event", Timing::Elapsed, &[Scope::CITY]);
+    assert!(child.validate("example").is_err());
 }
 
 #[test]
 fn noop_requires_a_reason_for_each_map() {
-    let mut noop = json!({
-        "process":"town.districts", "id":"noop", "kind":"NoOp", "required":[],
-        "scopes":[
-            {"map":"World", "resolution":"World", "reason":"Settlements at this scale have numerical extent."},
-            {"map":"Region", "resolution":"Regional"}
-        ]
-    });
-    for missing in [serde_json::Value::Null, json!(" "), json!("N/A")] {
-        noop["scopes"][1]["reason"] = missing;
-        assert!(serde_json::from_value::<Definition>(noop.clone())
-            .unwrap()
-            .validate()
-            .is_err());
+    for missing in [None, Some(" "), Some("N/A")] {
+        let region = Scope {
+            reason: missing,
+            ..Scope::REGION
+        };
+        let noop = Definition::noop(
+            "noop",
+            leaked(vec![
+                Scope::WORLD.because("Settlements at this scale have numerical extent."),
+                region,
+            ]),
+        );
+        assert!(noop.validate("town.districts").is_err());
     }
-    let districts = definitions("town.districts").unwrap();
-    let coarse = districts.iter().find(|s| s.kind == Kind::NoOp).unwrap();
+    let coarse = crate::processes::town::urban::registration::DISTRICT_SCOPES
+        .iter()
+        .find(|s| s.kind == Kind::NoOp)
+        .unwrap();
     assert_eq!(coarse.scopes.len(), 2);
     assert_ne!(coarse.scopes[0].reason, coarse.scopes[1].reason);
-    coarse.validate().unwrap();
+    coarse.validate("town.districts").unwrap();
 }
 
 #[test]
-fn the_registry_requires_the_bound_algorithm_and_its_inputs() {
+fn the_registry_requires_each_declared_algorithm_on_its_clock() {
     PROVISION.validate().unwrap();
     let algorithms = PROVISION.strategies;
     let mut owner = PROVISION;
@@ -144,19 +154,17 @@ fn the_registry_requires_the_bound_algorithm_and_its_inputs() {
         .unwrap_err()
         .to_string()
         .contains("no algorithm binding"));
-    // Explicitly omit the outside-market provider from the current provisioning strategy.
-    let current = Strategy {
-        boundary: Condition::None,
-        ..algorithms[1]
-    };
-    let definition = definitions(owner.catalog_id)
-        .unwrap()
-        .iter()
-        .find(|d| d.id == current.name)
-        .unwrap();
-    assert!(current
-        .validate(definition)
+    // The present strategy is declared on the present clock; bind it to elapsed history.
+    owner.strategies = leaked(vec![
+        algorithms[0],
+        Strategy {
+            time: EffectTime::Elapsed,
+            ..algorithms[1]
+        },
+    ]);
+    assert!(owner
+        .validate()
         .unwrap_err()
         .to_string()
-        .contains("Boundary"));
+        .contains("Invalid clock"));
 }

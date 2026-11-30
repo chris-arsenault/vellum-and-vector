@@ -1,5 +1,8 @@
 use super::{
-    contract::{Absent, Condition, Contract, EffectTime, Product, Source, Strategy},
+    contract::{
+        Absent, Condition, Contract, Definition, EffectTime, Product, Scope, Source, Strategy,
+        Timing,
+    },
     land::mix,
     travel::length,
     work::working,
@@ -47,6 +50,11 @@ pub const MEET_GROUND: Contract<(), HazardStart> = Contract {
         boundary: Condition::None,
         algorithm: (),
     }],
+    definitions: &[
+        Definition::algorithm("hazard-event", Timing::Elapsed, &[Scope::WORLD]),
+        Definition::provider("terrain-exposure", Scope::REGIONAL),
+        Definition::provider("local-exposure", &[Scope::STREET]),
+    ],
 };
 
 // Arconis: docs/architecture/subsystems.arconis#item=pp_meet — records land that drowned, buried, scoured or struck people.
