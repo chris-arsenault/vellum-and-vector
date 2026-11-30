@@ -50,11 +50,11 @@ pub(super) fn run(field: &mut Field, p: &Settings) -> io::Result<()> {
         )?;
     }
     targets(field, &ice, &surface)?;
-    for cell in field
-        .coverage
-        .get_mut()
-        .order(&surface.read_only(), Direction::Descending)?
-    {
+    for cell in crate::storage::OrderedCells::new(
+        field.coverage.get_mut(),
+        &surface.read_only(),
+        Direction::Descending,
+    )? {
         let cell = cell?;
         if let Ok(target) = usize::try_from(field.shared.code(C::IceFlowTargets).get(cell)?) {
             let flux = field.shared.scalar_mut(S::IceFlux);

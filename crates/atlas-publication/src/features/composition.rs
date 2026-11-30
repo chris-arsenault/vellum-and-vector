@@ -4,11 +4,11 @@ mod presentation;
 pub use presentation::present;
 
 use super::{context::Context, Feature, FeatureReader, Representation, State};
-use crate::{
-    atlas::resolution::Profile,
+use crate::Profile;
+use atlas_map::{
     spatial::{Overlay, SpatialKernel, SpatialResult},
+    Geometry, Id,
 };
-use atlas_map::{Geometry, Id};
 use geometry::{combine, dimension};
 
 pub struct Composition<'a> {

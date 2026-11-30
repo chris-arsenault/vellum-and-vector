@@ -166,7 +166,7 @@ fn run(home: &Path, reference_width: bool) -> ExecutionResult<()> {
     // The reconstructed triangle area varies with the whole number of rows and columns.
     seed.process_site.cell_metres = span;
     let spatial = NativeGeos::new(1e-6).map_err(io::Error::other)?;
-    let mut imported = Coverage::new(source_mesh.clone(), cache);
+    let mut imported = Coverage::new(source_mesh.len(), cache);
     let samples = inputs.sample_all(&source_mesh, &mut imported, &spatial)?;
     samples.import_seed(&mut seed, &mesh)?;
     let datum = |name: &str| {

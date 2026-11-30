@@ -1,6 +1,6 @@
 //! Located per-vertex line values; nearest segments and linear referencing use the spatial adapter.
 use super::{network_parts::line_parts, records::Attributes};
-use crate::spatial::{SpatialIndex, SpatialKernel};
+use atlas_map::spatial::{SpatialIndex, SpatialKernel};
 use atlas_map::{Bounds, Geometry, Position};
 use std::io;
 

@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/atlas-map", "crates/atlas-gis", "crates/atlas-generation", "crates/atlas-host", "crates/atlas-names"]
+members = ["crates/atlas-map", "crates/atlas-gis", "crates/atlas-publication", "crates/atlas-generation", "crates/atlas-host", "crates/atlas-names"]
 resolver = "2"
 
 [workspace.package]
@@ -10,6 +10,7 @@ publish = false
 [workspace.dependencies]
 atlas-map = { path = "crates/atlas-map" }
 atlas-gis = { path = "crates/atlas-gis" }
+atlas-publication = { path = "crates/atlas-publication" }
 atlas-generation = { path = "crates/atlas-generation" }
 atlas-names = { path = "crates/atlas-names" }
 serde = { version = "1", features = ["derive", "rc"] }

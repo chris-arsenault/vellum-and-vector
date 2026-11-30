@@ -9,7 +9,7 @@ mod sealed {
 }
 /// Packed scalar types only; generation cannot hide per-cell objects in a band.
 /// ```compile_fail
-/// use atlas_generation::storage::Sample;
+/// use atlas_publication::storage::Sample;
 /// #[repr(C)]
 /// #[derive(Clone,Copy,Default,bytemuck::Pod,bytemuck::Zeroable)] struct CellObject { value: f64 }
 /// impl Sample for CellObject {

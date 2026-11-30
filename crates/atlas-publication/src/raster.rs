@@ -128,16 +128,13 @@ impl MapRaster {
         Ok(result)
     }
     fn terrain_overview(&mut self, storage: &mut Coverage) -> io::Result<()> {
-        // Finished-map assets namespace each group's bands; standalone terrain
-        // publications retain the same band IDs without the channel prefix.
+        // Finished-map assets namespace each group's bands as `group:band`; standalone
+        // terrain publications carry the same band IDs without a group. The terrain bands
+        // are found under whatever group a generator publishes them in.
         let find = |id| {
-            self.planes.iter().position(|p| {
-                p.definition
-                    .id
-                    .strip_prefix("Elevation:")
-                    .unwrap_or(&p.definition.id)
-                    == id
-            })
+            self.planes
+                .iter()
+                .position(|p| p.definition.id.rsplit(':').next() == Some(id))
         };
         let (Some(height), Some(east), Some(north), Some(span)) = (
             find("display-height"),

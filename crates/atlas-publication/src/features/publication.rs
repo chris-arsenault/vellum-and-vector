@@ -4,7 +4,7 @@ use super::{
     records::Attributes,
     Feature, State,
 };
-use crate::spatial::SpatialKernel;
+use atlas_map::spatial::SpatialKernel;
 use atlas_map::{Geometry, Id};
 use std::io;
 

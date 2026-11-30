@@ -1,12 +1,6 @@
 //! Resolve feature labels and discovery groups while private configuration is available.
 mod styles;
-use crate::{
-    features::records::Attributes,
-    magic::{
-        configuration::{Cartography, System},
-        confluences::configuration::Confluence,
-    },
-};
+use crate::features::records::Attributes;
 use atlas_map::{MagicDepiction, MapFeatureType};
 use serde::Deserialize;
 // hpc-exempt: named feature classifications and layer presentation metadata, not numerical field storage.
@@ -34,11 +28,26 @@ fn vocabulary() -> &'static Vocabulary {
         serde_json::from_str(include_str!("catalogue.json")).expect("Static feature vocabulary")
     })
 }
+/// A system of magic a generator publishes, with the kinds of feature it makes. The fixed
+/// vocabulary names every other kind; these are the ones a map's own configuration adds.
+#[derive(Clone, Debug)]
+pub struct MagicSystem {
+    pub id: String,
+    pub name: String,
+    pub kinds: Vec<MagicKind>,
+}
+#[derive(Clone, Debug)]
+pub struct MagicKind {
+    pub id: String,
+    pub name: String,
+    /// Made where systems meet: listed under Interactions, not under its system.
+    pub interaction: bool,
+    pub depiction: Option<MagicDepiction>,
+}
 pub struct Catalogue<'a> {
     // hpc-exempt: named feature classifications and layer presentation metadata, not numerical field storage.
     pub layers: &'a BTreeMap<String, Layer>,
-    pub systems: &'a [System],
-    pub confluences: &'a [Confluence],
+    pub magic: &'a [MagicSystem],
 }
 fn text(attributes: &Attributes, key: &str) -> Option<String> {
     attributes
@@ -101,44 +110,22 @@ impl Catalogue<'_> {
             text(attributes, "system").unwrap_or_else(|| parts.next().unwrap_or(kind).into());
         let rule_id = text(attributes, "rule")
             .unwrap_or_else(|| kind.split(':').nth(1).unwrap_or("source").into());
-        let system = self.systems.iter().find(|s| s.id == system_id);
-        let rule = system.and_then(|s| s.features.iter().find(|r| r.id == rule_id));
-        let confluence = (system_id == "confluence")
-            .then(|| self.confluences.iter().find(|c| c.id == rule_id))
-            .flatten();
-        let rule_name = confluence
-            .map(|r| r.name.as_str())
-            .or_else(|| rule.map(|r| r.name.as_str()));
-        let interaction = confluence
-            .map(|r| &r.seeds)
-            .or_else(|| rule.map(|r| &r.seeds))
-            .is_some_and(|seeds| {
-                seeds
-                    .iter()
-                    .flatten()
-                    .any(|c| c.field.starts_with("system:"))
-            });
+        let system = self.magic.iter().find(|s| s.id == system_id);
+        let rule = system.and_then(|s| s.kinds.iter().find(|r| r.id == rule_id));
         let label = if kind == "magicSource" {
             "Authored sources"
         } else {
-            rule_name.unwrap_or(&rule_id)
+            rule.map_or(rule_id.as_str(), |r| r.name.as_str())
         };
-        let family = if interaction || system_id == "confluence" {
+        let family = if rule.is_some_and(|r| r.interaction) {
             "Interactions"
         } else {
             system.map_or(system_id.as_str(), |s| s.name.as_str())
         };
-        let depiction = rule
-            .and_then(|rule| rule.cartography)
-            .map(|value| match value {
-                Cartography::Site => MagicDepiction::Site,
-                Cartography::Course => MagicDepiction::Course,
-                Cartography::Area => MagicDepiction::Area,
-            });
         (
             serde_json::json!(["magic", system_id, rule_id]).to_string(),
             vec!["Magic".into(), family.into(), label.into()],
-            depiction,
+            rule.and_then(|r| r.depiction),
         )
     }
     // hpc-exempt: named feature classifications and layer presentation metadata, not numerical field storage.
@@ -155,13 +142,10 @@ impl Catalogue<'_> {
             }
         }
         if layer == "magic" {
-            for system in self.systems {
-                for rule in &system.features {
+            for system in self.magic {
+                for rule in &system.kinds {
                     add(&format!("{}:{}", system.id, rule.id), Attributes::new());
                 }
-            }
-            for confluence in self.confluences {
-                add(&format!("confluence:{}", confluence.id), Attributes::new());
             }
         }
         types

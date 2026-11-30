@@ -280,12 +280,12 @@ fn sorted_runs_merge_over_spilled_blocks_and_keep_cell_ties() {
     let mut band = coverage.allocate(2.0f64);
     band.set(4, -7.0).unwrap();
     band.set(BLOCK_CELLS + 1, -7.0).unwrap();
-    let mut order = coverage
-        .order(
-            &band.read_only(),
-            atlas_generation::hpc::Direction::Ascending,
-        )
-        .unwrap();
+    let mut order = OrderedCells::new(
+        &mut coverage,
+        &band.read_only(),
+        atlas_generation::hpc::Direction::Ascending,
+    )
+    .unwrap();
     assert_eq!(order.next().unwrap().unwrap(), 4);
     assert_eq!(order.next().unwrap().unwrap(), BLOCK_CELLS + 1);
     assert_eq!(order.next().unwrap().unwrap(), 0);

@@ -72,7 +72,7 @@ const storedNameGuidance =
   "Each listed line names something by the identity its map is stored under, which is made " +
   "at random, so the result changes each time the map is generated. Name it in the map's " +
   "lineage instead: `scope.lineage()` or `state.lineage()` from " +
-  "crates/atlas-generation/src/identity.rs.";
+  "crates/atlas-publication/src/identity.rs.";
 // This net catches the plain spellings. A stored identity passed along under another name
 // (a publisher's `area`, a function's `owner`) gets through it, so the proof that a change
 // kept draws repeating is to generate the same map twice on the local atlas and compare.
@@ -240,27 +240,24 @@ describe("Rust crate dependency boundary", () => {
     ) as {
       packages: { name: string; dependencies: { name: string; kind: string | null }[] }[];
     };
-    for (const name of ["atlas-map", "atlas-names", "atlas-generation"]) {
+    // What a generator publishes through depends on the map values and on no generator.
+    const publication = ["atlas-map", "serde", "serde_json", "ts-rs", "bytemuck", "tiff", "rayon"];
+    const allowedBy: Record<string, string[]> = {
+      "atlas-map": ["serde", "serde_json", "ts-rs", "rstar"], // rstar: in-memory bounds index; no host capability.
+      "atlas-names": ["serde", "serde_json"],
+      "atlas-publication": publication,
+      "atlas-generation": [
+        ...publication,
+        "atlas-publication",
+        "atlas-names",
+        "ciborium", // Value encoding for owner mementos; no host or storage service.
+        "smallvec", // Inline numeric parcel storage; no host capability.
+        "uuid",
+      ],
+    };
+    for (const [name, allowed] of Object.entries(allowedBy)) {
       const pkg = metadata.packages.find((candidate) => candidate.name === name);
       expect(pkg, name).toBeDefined();
-      const allowed =
-        name === "atlas-map"
-          ? ["serde", "serde_json", "ts-rs", "rstar"] // rstar: in-memory bounds index; no host capability.
-          : name === "atlas-names"
-            ? ["serde", "serde_json"]
-            : [
-                "atlas-map",
-                "atlas-names",
-                "serde",
-                "serde_json",
-                "ciborium", // Value encoding for owner mementos; no host or storage service.
-                "smallvec", // Inline numeric parcel storage; no host capability.
-                "ts-rs",
-                "bytemuck",
-                "tiff",
-                "uuid",
-                "rayon",
-              ];
       expect(
         pkg!.dependencies.filter((dep) => dep.kind === null && !allowed.includes(dep.name))
       ).toEqual([]);

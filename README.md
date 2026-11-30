@@ -287,8 +287,9 @@ and field overlays. See the [City reference recipes](docs/local-atlas.md#city-re
 to develop a published City and select a district from it.
 
 `crates/atlas-map` owns independent published-map values, `atlas-generation` owns the
-generator and publisher, `atlas-names` owns naming, `atlas-gis` owns GIS storage and
-queries, and `atlas-host` supplies application composition for both hosts.
+generator and publisher, `atlas-publication` owns the feature records, kind catalogue and
+raster writer a generator publishes through, `atlas-names` owns naming, `atlas-gis` owns
+GIS storage and queries, and `atlas-host` supplies application composition for both hosts.
 `packages/map` and `packages/atlas-context` expose the map and job interfaces. Computational
 TypeScript values are generated from Rust with `make contracts`.
 

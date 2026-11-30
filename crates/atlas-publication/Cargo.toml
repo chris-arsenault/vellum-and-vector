@@ -1,0 +1,22 @@
+[package]
+name = "atlas-publication"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+atlas-map.workspace = true
+bytemuck = "1"
+serde.workspace = true
+serde_json.workspace = true
+tiff = { version = "0.11", default-features = false, features = ["deflate"] }
+ts-rs.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rayon = "1"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+bytemuck = { version = "1", features = ["derive"] }

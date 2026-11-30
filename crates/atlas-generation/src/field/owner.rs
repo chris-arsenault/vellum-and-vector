@@ -44,7 +44,7 @@ pub struct FieldSeed {
 }
 impl FieldSeed {
     pub fn new(mesh: Rc<TriangularLattice>, scale: MapScale, cache: SharedCache) -> Self {
-        let mut coverage = Coverage::new(mesh.clone(), cache);
+        let mut coverage = Coverage::new(mesh.len(), cache);
         Self {
             shared: SharedFields::new(&mut coverage),
             ground: GroundSeed {

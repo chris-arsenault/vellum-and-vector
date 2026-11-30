@@ -1,6 +1,6 @@
 //! Domain layer vocabulary shared by new maps and generation publication.
 use super::catalogue::Layer;
-use crate::atlas::resolution::Profile;
+use crate::Profile;
 // hpc-exempt: GIS layer declarations keyed by identity, never numerical cell storage.
 use std::collections::BTreeMap;
 

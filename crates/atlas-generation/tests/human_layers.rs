@@ -52,7 +52,7 @@ impl Fixture {
                 .unwrap(),
         );
         let mut coverage = Coverage::new(
-            mesh.clone(),
+            mesh.len(),
             BlockCache::new(1_000_000, BlockScratch::new(File::default())),
         );
         let seed = HumanSeed::new(&mut coverage);

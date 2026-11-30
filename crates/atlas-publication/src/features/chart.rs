@@ -1,4 +1,4 @@
-use crate::spatial::{Overlay, Predicate, SpatialKernel, SpatialResult};
+use atlas_map::spatial::{Overlay, Predicate, SpatialKernel, SpatialResult};
 use atlas_map::{regions::translate, Bounds, Geometry, Position};
 
 /// The captured world reference supplies the authoritative domain, including its seam.

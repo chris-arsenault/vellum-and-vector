@@ -76,7 +76,7 @@ fn fixture_with(configure: impl FnOnce(&mut GroundStorage, &mut RockColumns, &[u
             .unwrap(),
     );
     let mut coverage = Coverage::new(
-        mesh.clone(),
+        mesh.len(),
         BlockCache::new(16_000_000, BlockScratch::new(File::default())),
     );
     let mut storage = GroundStorage::new(&mut coverage);

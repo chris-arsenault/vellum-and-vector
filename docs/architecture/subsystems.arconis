@@ -80,7 +80,7 @@ frame r_platform "Platform: map data boundary" region z 13 jump in-layer platfor
   card view "View and UI" / "React and OpenLayers" view icon lucide:Monitor z 14 source "frontend/src/" at 640,90 size 320,80 edited "CLI (agent)" at 1794725354416
   card facade "Data-storage facade" / "MapReader and MapLibrary" contract icon lucide:Braces z 15 source "packages/map/src/services.ts" anchor "MapLibrary" source "packages/map/src/services.ts" anchor "MapReader" at 640,250 size 320,80 edited "CLI (agent)" at 1794725354416
   frame stores "Storage: PostGIS or GEOS/SQLite" lane z 16 at 520,400 size 560,230 edited "CLI (agent)" at 1794725354416 {
-    node numerical "Generation numerical representation" / "private schema and files" database store z 17 source "crates/atlas-generation/src/storage/" source "crates/atlas-host/src/private_inputs.rs" anchor "PrivateInputs" at 550,460 size 230,140 edited "CLI (agent)" at 1794725354416
+    node numerical "Generation numerical representation" / "private schema and files" database store z 17 source "crates/atlas-publication/src/storage/" source "crates/atlas-host/src/private_inputs.rs" anchor "PrivateInputs" at 550,460 size 230,140 edited "CLI (agent)" at 1794725354416
     node gis "GIS layers and rasters" / "map schema and map files" database store z 18 source "crates/atlas-gis/src/map_files.rs" anchor "MapFiles" source "crates/atlas-map/src/" at 820,460 size 230,140 edited "CLI (agent)" at 1794725354416
   }
   card generation "Generation" / "processes over one lattice" phys icon lucide:Cpu z 19 source "crates/atlas-generation/src/" at 520,730 size 250,80 edited "CLI (agent)" at 1794725354416

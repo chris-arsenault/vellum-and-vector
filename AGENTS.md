@@ -77,7 +77,7 @@ the library.
 **Every draw repeats.** Owner direction, 2026-11-28: all randoms are deterministic random
 using known seeds and hashes, so nothing needs pinning. Chance is hashed from the map's
 seed and from names, and every name generation gives is hashed in the map's lineage
-(`crates/atlas-generation/src/identity.rs`): a world's lineage is its seed's, and a
+(`crates/atlas-publication/src/identity.rs`): a world's lineage is its seed's, and a
 refined map's is its parent's lineage and what was selected on it. The identity a map is
 stored under is made at random. It says which stored map holds a record and never names
 one, keys a draw or sets an order. Generate the same map twice and it is the same map;
@@ -184,6 +184,10 @@ which runs during map production, never on a view request. Viewer and generator 
 of storage, not callers of each other's implementations. Keep GIS data and query
 contracts in `atlas-map`, storage/query implementations in `atlas-gis`, numerical
 generation in `atlas-generation`, and application wiring in `atlas-host`.
+`atlas-publication` holds what any generator hands over to make a finished map: the
+feature records, the catalogue of feature kinds and layer styles, the raster writer with
+the paged arrays it writes through, lineage and the map type. It depends on `atlas-map`
+only and must not depend on `atlas-generation`; a raster's bands come from its caller.
 `atlas-gis` must not depend on generation or private numerical storage. GIS spatial
 queries may use Rust/GEOS/PostGIS; language is not the ownership criterion. View
 composition stays in the frontend; do not put a rendering-preparation service behind

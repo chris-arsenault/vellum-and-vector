@@ -1,8 +1,6 @@
 use super::Composition;
-use crate::{
-    features::{Feature, State},
-    spatial::{Overlay, Predicate, SpatialResult},
-};
+use crate::features::{Feature, State};
+use atlas_map::spatial::{Overlay, Predicate, SpatialResult};
 
 pub fn present(composition: &Composition<'_>, feature: &Feature) -> SpatialResult<Option<Feature>> {
     let context = composition.context;

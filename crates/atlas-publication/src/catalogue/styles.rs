@@ -1,4 +1,4 @@
-use crate::atlas::resolution::Profile;
+use crate::Profile;
 use atlas_map::MapVectorStyle;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

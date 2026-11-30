@@ -56,7 +56,7 @@ impl Protection {
         cache: SharedCache,
     ) -> io::Result<Self> {
         let mesh = &field.mesh;
-        let mut coverage = Coverage::new(mesh.clone(), cache);
+        let mut coverage = Coverage::new(mesh.len(), cache);
         if inputs.is_empty() {
             return Ok(Self {
                 fixed: Vec::new(),

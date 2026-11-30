@@ -119,8 +119,7 @@ mod tests {
         let layers = crate::publication::layers::builtin();
         let catalogue = crate::publication::catalogue::Catalogue {
             layers: &layers,
-            systems: &[],
-            confluences: &[],
+            magic: &[],
         };
         let none = Default::default();
         // The catalogue also gives a wall its true thickness; the built layer's kind has none.

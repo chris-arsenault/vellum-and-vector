@@ -1,5 +1,5 @@
+use super::BLOCK_CELLS;
 use super::{Band, Coverage, Sample};
-use crate::lattice::BLOCK_CELLS;
 use std::io;
 
 /// Append samples into paged blocks, then transfer into an exact-length band.

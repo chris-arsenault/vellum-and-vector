@@ -67,7 +67,7 @@ pub fn gradients(
     }
     Ok(())
 }
-pub(crate) fn difference(center: f32, before: Option<f32>, after: Option<f32>, step: f64) -> f32 {
+pub fn difference(center: f32, before: Option<f32>, after: Option<f32>, step: f64) -> f32 {
     let (delta, distance) = match (before, after) {
         (Some(a), Some(b)) => (b - a, 2.0 * step),
         (Some(a), None) => (center - a, step),

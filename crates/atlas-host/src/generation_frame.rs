@@ -146,7 +146,12 @@ impl Geography {
             .map_err(io::Error::other)?;
         let span = match (&area.parent_id, &area.map) {
             (Some(_), Some(map)) if map.real_scale.is_some() => {
-                map.real_scale.map_or(0.0, |real| real.cell_span())
+                map.real_scale.map_or(0.0, |real| {
+                    atlas_generation::atlas::resolution::real_scale_span(
+                        real.hex_size,
+                        real.triangles_per_edge,
+                    )
+                })
             }
             (Some(_), Some(map)) => input
                 .quality

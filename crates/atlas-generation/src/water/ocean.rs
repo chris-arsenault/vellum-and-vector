@@ -94,7 +94,9 @@ impl OceanInputs<'_> {
         let mut components = OceanComponents::new(self.mesh, self.elevation, coverage)?;
         let mut level = Vec::new();
         let mut elevation = f64::NEG_INFINITY;
-        for cell in coverage.order(self.elevation, Direction::Ascending)? {
+        for cell in
+            crate::storage::OrderedCells::new(coverage, self.elevation, Direction::Ascending)?
+        {
             let cell = cell?;
             let height = self.elevation.get(cell)?;
             if height != elevation {

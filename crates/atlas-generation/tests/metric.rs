@@ -30,7 +30,7 @@ fn input() -> (Rc<TriangularLattice>, Coverage) {
             .unwrap(),
     );
     let coverage = Coverage::new(
-        mesh.clone(),
+        mesh.len(),
         BlockCache::new(20_000_000, BlockScratch::new(File)),
     );
     (mesh, coverage)
@@ -69,7 +69,7 @@ fn spread(samples: f64, resident: bool) {
             .unwrap(),
     );
     let mut coverage = Coverage::new(
-        mesh.clone(),
+        mesh.len(),
         if resident {
             BlockCache::resident(20_000_000, BlockScratch::new(File))
         } else {

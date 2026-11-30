@@ -106,6 +106,7 @@ dependencies = [
  "atlas-gis",
  "atlas-map",
  "atlas-names",
+ "atlas-publication",
  "bytemuck",
  "ciborium",
  "rayon",
@@ -186,6 +187,19 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "atlas-publication"
+version = "0.1.0"
+dependencies = [
+ "atlas-map",
+ "bytemuck",
+ "rayon",
+ "serde",
+ "serde_json",
+ "tiff",
+ "ts-rs",
 ]
 
 [[package]]

@@ -174,8 +174,7 @@ fn suggested(layer: &str, kind: &str) -> Vec<GeometryType> {
 fn catalogue_of(layer: &Layer, all: &BTreeMap<String, Layer>) -> LayerCatalog {
     let catalogue = Catalogue {
         layers: all,
-        systems: &[],
-        confluences: &[],
+        magic: &[],
     };
     let mut feature_types: Vec<_> = catalogue.available(&layer.id).into_values().collect();
     for kind in &mut feature_types {

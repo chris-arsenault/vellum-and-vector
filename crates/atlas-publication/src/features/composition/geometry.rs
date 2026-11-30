@@ -1,4 +1,4 @@
-use crate::spatial::{SpatialKernel, SpatialResult};
+use atlas_map::spatial::{SpatialKernel, SpatialResult};
 use atlas_map::Geometry;
 
 pub fn dimension(shape: &Geometry) -> u8 {

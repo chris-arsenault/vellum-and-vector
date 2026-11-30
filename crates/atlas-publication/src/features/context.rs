@@ -1,5 +1,5 @@
 //! Captured geographic ownership and coordinate frames used when publishing a map.
-use crate::atlas::resolution::Profile;
+use crate::{HexSize, Profile};
 use atlas_map::{Geometry, Id};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -50,15 +50,9 @@ pub struct CityRefinement {
 #[serde(rename_all = "camelCase")]
 pub struct RealScaleMap {
     pub kind: atlas_map::RealScaleKind,
-    pub hex_size: crate::atlas::resolution::HexSize,
+    pub hex_size: HexSize,
     pub hexes_across: u32,
     pub triangles_per_edge: u32,
-}
-impl RealScaleMap {
-    /// The shared lattice's cell span for this map.
-    pub fn cell_span(&self) -> f64 {
-        crate::atlas::resolution::real_scale_span(self.hex_size, self.triangles_per_edge)
-    }
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

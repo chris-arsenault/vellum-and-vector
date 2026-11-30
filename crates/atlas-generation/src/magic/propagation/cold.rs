@@ -31,7 +31,11 @@ pub fn propagate(
             fallout.source.get(cell)? * fallout.context.activity * env.mesh.area(cell),
         )?;
     }
-    for cell in coverage.order(&env.fields.scalar(F::Temperature), Direction::Descending)? {
+    for cell in crate::storage::OrderedCells::new(
+        coverage,
+        &env.fields.scalar(F::Temperature),
+        Direction::Descending,
+    )? {
         let cell = cell?;
         let target = cold_target(env, cell, fallout.seed)?;
         let capacity = env.scalar(F::IceThickness, cell)?.max(0.0);

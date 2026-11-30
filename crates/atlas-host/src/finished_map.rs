@@ -287,6 +287,8 @@ impl PreparedMap {
         let scratch = RefCell::new(assets.scratch()?);
         let world = &self.request.world;
         let reference = &world.geography.reference;
+        let magic =
+            atlas_generation::magic::published_kinds(&world.magic_systems, &world.confluences);
         let product = Product {
             descriptor: Descriptor {
                 context: &self.context,
@@ -309,8 +311,7 @@ impl PreparedMap {
                     context: &self.context,
                     catalogue: Catalogue {
                         layers: &world.geography.layers,
-                        systems: &world.magic_systems,
-                        confluences: &world.confluences,
+                        magic: &magic,
                     },
                     entities: &world.entities,
                     reader: records,

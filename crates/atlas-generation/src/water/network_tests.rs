@@ -35,7 +35,7 @@ pub(super) fn fixture() -> (Rc<TriangularLattice>, Coverage, [usize; 3]) {
     let a = mesh.neighbor(b, 0).unwrap();
     let c = mesh.neighbor(b, 1).unwrap();
     let coverage = Coverage::new(
-        mesh.clone(),
+        mesh.len(),
         BlockCache::new(1_000_000, BlockScratch::new(File)),
     );
     (mesh, coverage, [a, b, c])

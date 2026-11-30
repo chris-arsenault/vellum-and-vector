@@ -6,11 +6,11 @@ use super::{
     records::{Attributes, MapBaseline},
     Feature, FeatureReader, FeatureSelection, FeatureWorkspace, Representation, State,
 };
-use crate::{
-    atlas::resolution::Profile,
+use crate::Profile;
+use atlas_map::{
     spatial::{Overlay, Predicate, SpatialKernel},
+    Geometry, Id,
 };
-use atlas_map::{Geometry, Id};
 use std::io;
 
 const NAMING: &[&str] = &["nameStatus", "naming", "nameSource", "nameMeaning"];

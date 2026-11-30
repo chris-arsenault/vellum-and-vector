@@ -30,7 +30,7 @@ of its own.
 
 **Every draw repeats.** Owner direction, 2026-11-28. All chance is deterministic, hashed
 from known seeds and names, and every name is hashed in the map's lineage
-(`crates/atlas-generation/src/identity.rs`): a world's from its seed, a refined map's from
+(`crates/atlas-publication/src/identity.rs`): a world's from its seed, a refined map's from
 its parent's lineage and its selection. The identity a map is stored under is random and
 never names a record, keys a draw or sets an order. The same map generated twice is the
 same map, so nothing is pinned to compare two runs.
@@ -84,6 +84,7 @@ overlapping thematic layers and located templates.
 | `packages/map`, `packages/atlas-context` | Finished-map values and separate map/generation service contracts       |
 | `crates/atlas-host`                      | Job lifecycle, private input retention and native/browser composition   |
 | `crates/atlas-generation`                | Numerical generation and finished-map extraction/publication            |
+| `crates/atlas-publication`               | Feature records, kind catalogue and raster writer any generator uses    |
 | `crates/atlas-gis`                       | Independent SQLite/PostGIS storage, GIS queries and map files           |
 | `crates/atlas-map`                       | Published-map and spatial contracts                                     |
 | `docs/adr`                               | Current spatial, generation, storage and platform decisions             |

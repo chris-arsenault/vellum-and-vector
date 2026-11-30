@@ -12,8 +12,7 @@ pub use triangular::{
 };
 pub use world::{world_shape, WorldLatticeOptions};
 
-pub const BLOCK_SHIFT: usize = 14;
-pub const BLOCK_CELLS: usize = 1 << BLOCK_SHIFT;
+pub use atlas_publication::storage::{BLOCK_CELLS, BLOCK_SHIFT};
 
 #[cfg(test)]
 mod tests {

@@ -65,7 +65,7 @@ impl BlockCache {
         if self.resident && length <= self.budget.limit() / T::BYTES {
             length.max(1)
         } else {
-            crate::lattice::BLOCK_CELLS
+            super::BLOCK_CELLS
         }
     }
     pub fn bytes(&self) -> usize {

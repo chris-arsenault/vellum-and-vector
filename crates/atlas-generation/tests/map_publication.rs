@@ -365,6 +365,11 @@ fn grouped_terrain_overview_rebuilds_slopes_and_pixel_span() {
     check_terrain_overview("Elevation:");
 }
 
+#[test]
+fn terrain_overview_finds_its_bands_under_any_group_name() {
+    check_terrain_overview("Relief:");
+}
+
 fn check_terrain_overview(prefix: &str) {
     let mut storage = storage();
     let grid = RasterGrid {

@@ -3,7 +3,7 @@ use super::{
     network::{NetworkReader, NetworkWorkspace, Selection},
     Feature, FeatureReader, FeatureSelection, FeatureWorkspace, State,
 };
-use crate::spatial::SpatialKernel;
+use atlas_map::spatial::SpatialKernel;
 use atlas_map::{Bounds, Geometry, Id, Position};
 use serde_json::Value;
 use std::{

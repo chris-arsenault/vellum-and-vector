@@ -1,25 +1,18 @@
-use super::{band::Allocation, Band, ReadBand, Sample, SharedCache};
-use crate::lattice::{TriangularLattice, BLOCK_CELLS};
-use std::{
-    io,
-    rc::{Rc, Weak},
-};
+use super::{band::Allocation, Band, ReadBand, Sample, SharedCache, BLOCK_CELLS};
+use std::{io, rc::Weak};
 
-enum Layout {
-    Lattice(Rc<TriangularLattice>),
-    Samples(usize),
-}
 /// One ownership/lifetime boundary for typed numerical state and process scratch.
 pub struct Coverage {
-    layout: Layout,
+    length: usize,
     cache: SharedCache,
     allocated: Vec<(u64, Weak<dyn Allocation>)>,
     sequence: u64,
 }
 impl Coverage {
-    pub fn new(lattice: Rc<TriangularLattice>, cache: SharedCache) -> Self {
+    /// The arrays of a map with `cells` cells.
+    pub fn new(cells: usize, cache: SharedCache) -> Self {
         Self {
-            layout: Layout::Lattice(lattice),
+            length: cells,
             cache,
             allocated: Vec::new(),
             sequence: 0,
@@ -27,18 +20,10 @@ impl Coverage {
     }
     /// Non-geographic arrays (CSR offsets, published samples); not a second map lattice.
     pub fn samples(length: usize, cache: SharedCache) -> Self {
-        Self {
-            layout: Layout::Samples(length),
-            cache,
-            allocated: Vec::new(),
-            sequence: 0,
-        }
+        Self::new(length, cache)
     }
     pub fn len(&self) -> usize {
-        match &self.layout {
-            Layout::Lattice(lattice) => lattice.len(),
-            Layout::Samples(length) => *length,
-        }
+        self.length
     }
     pub fn is_empty(&self) -> bool {
         self.len() == 0

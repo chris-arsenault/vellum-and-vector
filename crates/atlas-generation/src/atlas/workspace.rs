@@ -184,7 +184,7 @@ pub fn construct(input: Construction<'_>) -> ExecutionResult<Prepared> {
         .at_real_size(input.frame.scope.real_scale.is_some());
     let mut seed = FieldSeed::new(mesh.clone(), scale, input.cache.clone());
     seed.process_site = input.frame.process_site()?;
-    let mut imported = Coverage::new(mesh.clone(), input.cache.clone());
+    let mut imported = Coverage::new(mesh.len(), input.cache.clone());
     let samples = if inherited {
         Some(
             input

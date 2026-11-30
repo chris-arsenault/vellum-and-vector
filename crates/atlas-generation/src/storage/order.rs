@@ -14,11 +14,16 @@ pub struct OrderedCells {
     heap: KeyedHeap,
     failed: bool,
 }
-impl Coverage {
-    pub fn order(&mut self, key: &ReadBand<f64>, direction: Direction) -> io::Result<OrderedCells> {
+impl OrderedCells {
+    /// The cells of `key` in `direction`, sorted in scratch arrays taken from `coverage`.
+    pub fn new(
+        coverage: &mut Coverage,
+        key: &ReadBand<f64>,
+        direction: Direction,
+    ) -> io::Result<Self> {
         let blocks = key.len().div_ceil(BLOCK_CELLS);
-        let mut cells = self.scratch(key.len(), 0u32);
-        let mut keys = self.scratch(key.len(), 0.0f64);
+        let mut cells = coverage.scratch(key.len(), 0u32);
+        let mut keys = coverage.scratch(key.len(), 0.0f64);
         let mut lengths = vec![0; blocks];
         let mut heap = KeyedHeap::new([direction], Direction::Ascending);
         for (block, length) in lengths.iter_mut().enumerate() {
@@ -50,8 +55,6 @@ impl Coverage {
             failed: false,
         })
     }
-}
-impl OrderedCells {
     fn advance(&mut self, block: usize) -> io::Result<usize> {
         let start = block * BLOCK_CELLS;
         let cell = start + self.cells.get(start + self.at[block])? as usize;

@@ -1,9 +1,9 @@
+use super::BLOCK_CELLS;
 use super::{
     cache::{Evict, Pin},
     scratch::{SharedScratch, SpillSlot},
     Sample, SharedCache,
 };
-use crate::lattice::BLOCK_CELLS;
 use std::{
     cell::{Cell, Ref, RefCell, RefMut},
     io,
@@ -15,7 +15,7 @@ pub type BlockSource<T> = dyn Fn(usize, &mut [T]) -> io::Result<()>;
 
 /// A pinned read slice has no writable alias, including through a bulk view.
 /// ```compile_fail
-/// use atlas_generation::storage::ReadBlock;
+/// use atlas_publication::storage::ReadBlock;
 /// fn bypass(mut block:ReadBlock<'_,f64>) {block[0]=3.0;}
 /// ```
 pub struct ReadBlock<'a, T: Sample> {
@@ -229,7 +229,7 @@ pub struct Band<T: Sample> {
 }
 /// Live reads without a writer or mutable backing-buffer alias.
 /// ```compile_fail
-/// use atlas_generation::storage::ReadBand;
+/// use atlas_publication::storage::ReadBand;
 /// fn bypass(mut view: ReadBand<f64>) { view.set(0, 10.0); }
 /// ```
 pub struct ReadBand<T: Sample> {

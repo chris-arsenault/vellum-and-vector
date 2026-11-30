@@ -201,10 +201,11 @@ pub fn regions(field: &Field, shelf_break: f64) -> io::Result<Regions> {
                                 .min(1.0))),
         )?;
     }
-    let order = field
-        .coverage
-        .borrow_mut()
-        .order(&breadth.read_only(), Direction::Descending)?;
+    let order = crate::storage::OrderedCells::new(
+        &mut field.coverage.borrow_mut(),
+        &breadth.read_only(),
+        Direction::Descending,
+    )?;
     let mut watershed = Watershed {
         parent: field.coverage.borrow_mut().allocate(-1),
         breadth,

@@ -32,7 +32,7 @@ pub fn topographic_prominence(
     let mut summit = coverage.scratch(count, 0u32);
     let mut rise = coverage.scratch(count, 0.0);
     let mut saddle = coverage.scratch(count, -1i32);
-    for cell in coverage.order(elevation, Direction::Descending)? {
+    for cell in crate::storage::OrderedCells::new(coverage, elevation, Direction::Descending)? {
         let cell = cell?;
         if elevation.get(cell)? <= datum {
             break;

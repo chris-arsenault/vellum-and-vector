@@ -3,26 +3,21 @@
 //! invoke extraction or open its numerical inputs.
 // Arconis: docs/architecture/subsystems.arconis#item=extraction — feature extraction reads numerical outputs and writes GIS.
 pub mod authored;
-pub mod catalogue;
 pub mod channels;
 pub mod crop;
 pub mod descriptor;
 pub mod fields;
 pub mod geographies;
-pub mod geotiff;
 pub mod history;
 pub mod illustration;
 pub mod inspection;
 pub mod key;
-pub mod layers;
 pub mod placed;
 pub mod product;
-pub mod raster;
 pub mod registry;
 pub mod samples;
 pub mod sampling;
-pub mod terrain;
 pub mod town;
-pub mod upload;
 pub(crate) mod urban;
 pub mod vectors;
+pub use atlas_publication::{catalogue, geotiff, layers, raster, terrain, upload};
