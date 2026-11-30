@@ -2,7 +2,9 @@
 
 ## Continental geology
 
-**New world** opens the geology stage implemented by `atlas-generation-v2`.
+**New world** opens the setup wizard for `atlas-generation-v2`. **Generate**
+publishes the configured geology and opens the map in the full-screen viewer.
+The viewer's **Generation** sidebar controls the geology stage for that map.
 Continents owns land and water boundaries. Geological structure places material
 provinces and fault networks on that geography. Landforms defines the shapes of
 ranges, basins and other relief. Elevation combines those shapes with the coast,

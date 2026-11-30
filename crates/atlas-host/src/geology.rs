@@ -28,6 +28,8 @@ fn new_id() -> Id {
 }
 #[derive(Clone, Serialize, Deserialize)]
 struct Draft {
+    #[serde(skip)]
+    viewer: bool,
     frame: Bounds,
     space: Id,
     world: Id,
@@ -74,10 +76,17 @@ impl Draft {
     rename_all_fields = "camelCase"
 )]
 pub enum Action {
+    Defaults {
+        local: Option<LocalScale>,
+    },
     Available {
         map: MapRef,
     },
     Start {
+        publish_as: Option<String>,
+        controls: Option<Box<Controls>>,
+        #[serde(default)]
+        viewer: bool,
         local: Option<LocalScale>,
         centered_width: Option<f64>,
         seed: Option<i32>,
@@ -102,6 +111,34 @@ pub enum Action {
         candidates: Vec<Id>,
     },
 }
+#[derive(Serialize, Deserialize)]
+pub struct Controls {
+    coasts: CoastControls,
+    structure: StructureControls,
+    landforms: FormControls,
+    roughness: f64,
+}
+impl Controls {
+    fn for_scale(local: Option<LocalScale>) -> Self {
+        let s = Settings::default();
+        let mut landforms = s.landforms;
+        if local.is_some() {
+            landforms.prominence = 4.;
+        }
+        Self {
+            coasts: s.coasts,
+            structure: s.structure,
+            landforms,
+            roughness: s.roughness,
+        }
+    }
+    fn install(self, settings: &mut Settings) {
+        settings.coasts = self.coasts;
+        settings.structure = self.structure;
+        settings.landforms = self.landforms;
+        settings.roughness = self.roughness;
+    }
+}
 #[derive(Deserialize)]
 #[serde(
     tag = "kind",
@@ -115,12 +152,7 @@ pub enum Edit {
     Reroll {
         owner: String,
     },
-    Controls {
-        coasts: CoastControls,
-        structure: StructureControls,
-        landforms: FormControls,
-        roughness: f64,
-    },
+    Controls(Controls),
     Pin {
         feature: Id,
     },
@@ -159,8 +191,12 @@ impl Workspace {
         root: &Path,
     ) -> io::Result<Value> {
         match action {
+            Action::Defaults { local } => Ok(json!(Controls::for_scale(local))),
             Action::Available { map } => Ok(json!(storage::available(root, &map))),
             Action::Start {
+                publish_as,
+                controls,
+                viewer,
                 local,
                 centered_width,
                 seed,
@@ -233,6 +269,7 @@ impl Workspace {
                             atlas_map::regions::as_region(clipped).map_err(error)?;
                     }
                     Draft {
+                        viewer,
                         frame: kernel
                             .bounds(&atlas_map::regions::as_geometry(&selection.geometry))
                             .map_err(error)?,
@@ -243,14 +280,7 @@ impl Workspace {
                         footprint: Some(selection.geometry),
                         settings: Settings {
                             local,
-                            landforms: if local.is_some() {
-                                FormControls {
-                                    prominence: 4.,
-                                    ..Default::default()
-                                }
-                            } else {
-                                FormControls::default()
-                            },
+                            landforms: Controls::for_scale(local).landforms,
                             seed: seed.unwrap_or(ancestor.settings.seed),
                             ..Default::default()
                         },
@@ -266,6 +296,7 @@ impl Workspace {
                         return Err(error("Invalid world bounds"));
                     }
                     Draft {
+                        viewer,
                         frame,
                         space: new_id(),
                         world: new_id(),
@@ -283,11 +314,21 @@ impl Workspace {
                         published: None,
                     }
                 };
+                draft.viewer = viewer;
+                if let Some(controls) = controls {
+                    if !draft.geology.products.is_empty() {
+                        return Err(error("Use a stage change to edit an existing map"));
+                    }
+                    controls.install(&mut draft.settings);
+                }
                 if let Some(source) = adopt {
                     adopt_coasts(&mut draft, store, source)?;
                 }
                 if draft.geology.products.is_empty() {
                     draft.regenerate(None)?;
+                }
+                if let Some(name) = publish_as {
+                    return self.publish(draft, &name, store, files, root);
                 }
                 self.preview(draft)
             }
@@ -317,48 +358,10 @@ impl Workspace {
                 self.preview(draft)
             }
             Action::Accept { candidate, name } => {
-                if name.trim().is_empty() {
-                    return Err(error("Name this map"));
-                }
-                let mut draft = self.get(candidate)?.clone();
-                let kernel = draft.kernel()?;
-                let grid = publication::grid(draft.frame, 512);
-                let fidelity = grid.pixel_span().into_iter().fold(f64::INFINITY, f64::min);
-                let high = draft.published.get_or_insert(
-                    Surface::new(
-                        draft.frame,
-                        fidelity,
-                        publication::tolerance(&draft.settings, fidelity, 12.),
-                    )
-                    .map_err(error)?,
-                );
-                draft
-                    .geology
-                    .terrain()
-                    .map_err(error)?
-                    .evaluator(&kernel)
-                    .map_err(error)?
-                    .fill(high, draft.frame, fidelity)
-                    .map_err(error)?;
-                let reference = MapRef {
-                    map_id: draft.base.as_ref().map_or_else(new_id, |m| m.map_id),
-                    revision: new_id(),
-                };
-                storage::write(root, &reference, &draft)?;
-                let result = publication::publish(
-                    store,
-                    files,
-                    &draft,
-                    &mut self.scratch,
-                    &reference,
-                    &name,
-                );
-                if let Err(e) = result {
-                    storage::remove_revision(root, &reference)?;
-                    return Err(e);
-                }
+                let result =
+                    self.publish(self.get(candidate)?.clone(), &name, store, files, root)?;
                 self.drafts.remove(&candidate);
-                Ok(json!(reference))
+                Ok(result)
             }
             Action::Discard { candidates } => {
                 for id in candidates {
@@ -368,20 +371,69 @@ impl Workspace {
             }
         }
     }
+    fn publish(
+        &mut self,
+        mut draft: Draft,
+        name: &str,
+        store: &mut dyn MapAccess,
+        files: &MapFiles,
+        root: &Path,
+    ) -> io::Result<Value> {
+        if name.trim().is_empty() {
+            return Err(error("Name this map"));
+        }
+        let kernel = draft.kernel()?;
+        let grid = publication::grid(draft.frame, 512);
+        let fidelity = grid.pixel_span().into_iter().fold(f64::INFINITY, f64::min);
+        let high = draft.published.get_or_insert(
+            Surface::new(
+                draft.frame,
+                fidelity,
+                publication::tolerance(&draft.settings, fidelity, 12.),
+            )
+            .map_err(error)?,
+        );
+        draft
+            .geology
+            .terrain()
+            .map_err(error)?
+            .evaluator(&kernel)
+            .map_err(error)?
+            .fill(high, draft.frame, fidelity)
+            .map_err(error)?;
+        let reference = MapRef {
+            map_id: draft.base.as_ref().map_or_else(new_id, |m| m.map_id),
+            revision: new_id(),
+        };
+        storage::write(root, &reference, &draft)?;
+        let result =
+            publication::publish(store, files, &draft, &mut self.scratch, &reference, name);
+        if let Err(e) = result {
+            storage::remove_revision(root, &reference)?;
+            return Err(e);
+        }
+        Ok(json!(reference))
+    }
     fn get(&self, id: Id) -> io::Result<&Draft> {
         self.drafts
             .get(&id)
             .ok_or_else(|| error("This geology candidate has closed"))
     }
     fn preview(&mut self, mut d: Draft) -> io::Result<Value> {
-        let grid = publication::grid(d.frame, 144);
+        let (size, tolerance) = if d.viewer { (512, 12.) } else { (144, 20.) };
+        let grid = publication::grid(d.frame, size);
         let fidelity = grid.pixel_span().into_iter().fold(f64::INFINITY, f64::min);
         let kernel = d.kernel()?;
-        let surface = d.surface.get_or_insert(
+        let target = if d.viewer {
+            &mut d.published
+        } else {
+            &mut d.surface
+        };
+        let surface = target.get_or_insert(
             Surface::new(
                 d.frame,
                 fidelity,
-                publication::tolerance(&d.settings, fidelity, 20.),
+                publication::tolerance(&d.settings, fidelity, tolerance),
             )
             .map_err(error)?,
         );

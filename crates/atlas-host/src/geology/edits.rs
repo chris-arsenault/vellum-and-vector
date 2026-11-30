@@ -11,9 +11,9 @@ pub(super) fn apply(d: &mut Draft, edit: Edit, previous_settings: &Settings) -> 
                 .forms
                 .iter()
                 .any(|f| f.id == *feature),
-            Edit::Controls {
-                coasts, structure, ..
-            } => coasts != &d.settings.coasts || structure != &d.settings.structure,
+            Edit::Controls(c) => {
+                c.coasts != d.settings.coasts || c.structure != d.settings.structure
+            }
             _ => false,
         };
         if inherited {
@@ -38,17 +38,7 @@ pub(super) fn apply(d: &mut Draft, edit: Edit, previous_settings: &Settings) -> 
                 .checked_add(1)
                 .ok_or_else(|| error("Reroll index exhausted"))?;
         }
-        Edit::Controls {
-            coasts,
-            structure,
-            landforms,
-            roughness,
-        } => {
-            s.coasts = coasts;
-            s.structure = structure;
-            s.landforms = landforms;
-            s.roughness = roughness;
-        }
+        Edit::Controls(controls) => controls.install(s),
         Edit::Pin { feature } => pin(d, feature, None)?,
         Edit::Structure { feature, points } => {
             let mut province = d

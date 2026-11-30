@@ -82,7 +82,13 @@ fn the_geology_stage_adopts_the_actual_gis_coast_and_reopens_its_private_checkpo
             )
             .unwrap()
     };
-    let initial = execute(json!({"action":"start","adopt":source}));
+    let mut controls = execute(json!({"action":"defaults"}));
+    controls["roughness"] = json!(0.36);
+    let first_map = execute(
+        json!({"action":"start","adopt":source,"controls":controls,"publishAs":"Island from setup"}),
+    );
+    let initial = execute(json!({"action":"start","map":first_map}));
+    assert_eq!(initial["controls"]["roughness"], controls["roughness"]);
     let land = |v: &serde_json::Value| {
         v["features"]
             .as_array()
@@ -102,6 +108,8 @@ fn the_geology_stage_adopts_the_actual_gis_coast_and_reopens_its_private_checkpo
     let published =
         execute(json!({"action":"accept","candidate":rolled["candidate"],"name":"Adopted island"}));
     assert_ne!(published["mapId"], json!(source.map_id));
+    assert_eq!(published["mapId"], first_map["mapId"]);
+    assert_ne!(published["revision"], first_map["revision"]);
     let saved = temporary("saved-geology");
     let r = serde_json::from_value(published.clone()).unwrap();
     assert_eq!(store.access().open(&r).unwrap().profile, "region");
@@ -109,13 +117,19 @@ fn the_geology_stage_adopts_the_actual_gis_coast_and_reopens_its_private_checkpo
     let mut reopened = atlas_host::geology::Workspace::default();
     let restored = reopened
         .execute(
-            serde_json::from_value(json!({"action":"start","map":published})).unwrap(),
+            serde_json::from_value(json!({"action":"start","map":published,"viewer":true}))
+                .unwrap(),
             &mut store,
             &files,
             &saved,
         )
         .unwrap();
     assert_eq!(land(&restored), original);
+    assert_eq!(restored["controls"]["roughness"], controls["roughness"]);
+    assert!(
+        restored["width"].as_u64().max(restored["height"].as_u64())
+            > initial["width"].as_u64().max(initial["height"].as_u64())
+    );
     assert_eq!(restored["prior"], rolled["prior"]);
     let old=reopened.execute(serde_json::from_value(json!({"action":"earlier","candidate":restored["candidate"],"checkpoint":restored["prior"][0]})).unwrap(),&mut store,&files,&saved).unwrap();
     assert_eq!(old["lineage"], initial["lineage"]);

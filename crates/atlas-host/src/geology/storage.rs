@@ -186,6 +186,7 @@ pub(super) fn read(root: &Path, r: &MapRef) -> io::Result<Draft> {
         Some(surface)
     };
     Ok(Draft {
+        viewer: false,
         published,
         frame: m.frame,
         space: m.space,

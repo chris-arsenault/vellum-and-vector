@@ -24,11 +24,12 @@ describes mechanisms and leaves parameter values to the code, per the
 
 ## Map workflow
 
-**New world** opens continental geology. Select a product to inspect its geometry,
-change its controls, or reroll it. An elevation reroll keeps the selected continents,
-provinces and landforms. Compare candidates side by side and accept the one to open
-as a finished map. **Regenerate map** reopens its geology checkpoint. Refining a
-selection starts a regional candidate from the selected parent revision.
+**New world** opens map setup. Choose a name, dimensions, seed and geology settings,
+then click **Generate** to open the result in the map viewer. The **Generation**
+sidebar lets you select a geology product, edit its controls, place anchors on
+the map, or reroll it. Compare candidates by switching between them at the same
+map position and zoom. **Accept candidate** publishes the selected revision.
+Refining a selection opens setup for a child of the selected parent revision.
 
 On an authored world or region, **Generate from authored coasts** copies the drawn
 land polygons into a new candidate as pinned inputs. In browser mode use **Save**

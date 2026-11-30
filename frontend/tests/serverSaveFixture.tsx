@@ -29,7 +29,7 @@ export async function openServerSaveFixture(reference: MapRef) {
         lore={unexpected}
         library={unexpected}
         refine={unexpected}
-        regenerate={unexpected}
+        generation={{ regenerate: unexpected, openRevision: unexpected }}
       />
     </QueryClientProvider>
   );

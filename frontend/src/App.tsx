@@ -8,12 +8,12 @@ import { executionMode, openFinishedAtlas } from "./finishedAtlasContext";
 import { installGenerationPresentation } from "./generationPresentation";
 import type { GenerationDraft } from "./generationDraft";
 import { GenerationWizard } from "./GenerationWizard";
+import { HistoricalGenerationWizard } from "./HistoricalGenerationWizard";
 import { RegionalGeneration } from "./RegionalGeneration";
 import type { GenerationWorkflowOptions } from "./useGenerationWorkflow";
 import { FinishedMapEditor } from "./FinishedMapEditor";
 import { FinishedMapLibrary } from "./FinishedMapLibrary";
 import { NewMapDialog } from "./NewMapDialog";
-import { GeologyStage } from "./GeologyStage";
 import { useGeologyWorkflow } from "./useGeologyWorkflow";
 import { FinishedGeneration } from "./FinishedGeneration";
 import { LoreEncyclopedia } from "./LoreEncyclopedia";
@@ -43,6 +43,7 @@ interface Jobs {
   current(): MapRef | null;
 }
 interface Opened {
+  generation?: boolean;
   instance: number;
   reference: MapRef;
   saved?: SavedMapDocument;
@@ -103,14 +104,14 @@ function useAtlas(context: FinishedContext) {
     enabled: !!opened,
     queryFn: ({ signal }) => context.maps.open(opened!.reference, { signal }),
   });
-  const open = async (reference: MapRef, saved?: SavedMapDocument) => {
+  const open = async (reference: MapRef, saved?: SavedMapDocument, generation = false) => {
     const request = ++opening.current;
     try {
       const stored = saved ?? (await context.library.find(reference.mapId)) ?? undefined;
       if (request !== opening.current) return;
       if (saved) cache.setQueryData(["map-navigation", reference], saved.navigation);
       current.current = reference;
-      setOpened({ reference, saved: stored, instance: request });
+      setOpened({ reference, saved: stored, instance: request, generation });
       // Refinement controls stay open over the child map they belong to.
       setSetup((setup) =>
         setup?.selection && sameMap(setup.parent?.reference, reference) ? setup : null
@@ -136,11 +137,12 @@ function useAtlas(context: FinishedContext) {
     ...{ offer: generation.offer, close: () => setJob(null) },
   });
   const { start } = jobs;
+  const openGeneration = (r: MapRef) => open(r, undefined, true);
   return {
     context,
     opened,
     ...generation,
-    ...useGeologyWorkflow(context, map.data, open, generation, setError),
+    ...useGeologyWorkflow(context, map.data, open, openGeneration, generation, setError),
     job,
     lore,
     library,
@@ -257,14 +259,6 @@ function Atlas({ context }: { context: FinishedContext }) {
   return (
     <>
       <AtlasContent state={state} />
-      {state.geology && (
-        <GeologyStage
-          {...state.geology}
-          editing={context.editing}
-          close={() => state.setGeology(null)}
-          open={state.acceptGeology}
-        />
-      )}
       <ErrorMessage error={error ?? map.error} />
       {setup?.parent && <AtlasSetup state={state} />}
       {library && (
@@ -310,6 +304,15 @@ function AtlasContent({ state }: { state: ReturnType<typeof useAtlas> }) {
   const { setup, map, opened, context } = state;
   // What the viewer chose to show, handed to whichever map opens next.
   const [viewed] = useState(viewedChrome);
+  if (state.geology)
+    return (
+      <GenerationWizard
+        {...state.geology}
+        editing={context.editing}
+        generate={state.generateGeology}
+        cancel={() => state.setGeology(null)}
+      />
+    );
   if (setup && !setup.parent) return <AtlasSetup state={state} />;
   if (!map.data || !opened) return <AtlasWelcome state={state} />;
   return (
@@ -319,6 +322,11 @@ function AtlasContent({ state }: { state: ReturnType<typeof useAtlas> }) {
       map={map.data}
       saved={opened.saved}
       viewed={viewed}
+      generation={{
+        initial: opened.generation,
+        regenerate: state.regenerate,
+        openRevision: state.openRevision,
+      }}
       open={state.open}
       create={state.createGeology}
       newMap={() => state.setNewMap(true)}
@@ -327,7 +335,6 @@ function AtlasContent({ state }: { state: ReturnType<typeof useAtlas> }) {
       refine={(selection, name, child, realScale, city) =>
         void state.refine(selection, name, child, realScale, city)
       }
-      regenerate={() => void state.regenerate()}
     />
   );
 }
@@ -381,7 +388,7 @@ function AtlasSetup({ state }: { state: ReturnType<typeof useAtlas> }) {
         <Brand />
         <h1>{setup.parent ? "Regenerate map" : "New world"}</h1>
       </header>
-      <GenerationWizard key={setup.draft.worldId + setup.draft.name} {...options} />
+      <HistoricalGenerationWizard key={setup.draft.worldId + setup.draft.name} {...options} />
     </main>
   );
 }

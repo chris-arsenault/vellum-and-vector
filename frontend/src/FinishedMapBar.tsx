@@ -41,10 +41,10 @@ export function FinishedMapBar({ model }: { model: FinishedMapModel }) {
 function GenerationAction({ model }: { model: FinishedMapModel }) {
   const { map, props } = model;
   if (map.realScale?.kind === "authored" && ["world", "region"].includes(map.profile))
-    return <button onClick={props.regenerate}>Generate from authored coasts</button>;
+    return <button onClick={props.generation.regenerate}>Generate from authored coasts</button>;
   return (
     <button
-      onClick={props.regenerate}
+      onClick={model.canGenerate ? () => model.setPanel("generation") : props.generation.regenerate}
       disabled={map.state !== "complete" || !!map.realScale?.edits}
       title={map.realScale?.edits ? "Edited by hand; regenerating would replace it" : undefined}
     >

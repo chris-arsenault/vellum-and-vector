@@ -19,13 +19,18 @@ function usableTool(tool: PublishedTool | undefined, map: MapDescriptor): Publis
 export function useViewedChrome(
   map: MapDescriptor,
   saved: SavedMapDocument | undefined,
-  viewed: ViewedChrome | undefined
+  viewed: ViewedChrome | undefined,
+  generation = false
 ) {
   const [appearance, change] = useState(() =>
     startingPresentation(map, saved, viewed?.read() ?? null)
   );
   const [tool, setRegionTool] = useState(() => usableTool(viewed?.read()?.tool, map));
-  const [panel, showPanel] = useState(() => viewed?.read()?.panel ?? "regions");
+  const [panel, showPanel] = useState(() => {
+    if (generation) return "generation";
+    const previous = viewed?.read()?.panel;
+    return previous === "generation" ? "" : (previous ?? "regions");
+  });
   useEffect(
     () => viewed?.write(map, { presentation: appearance, panel, tool }),
     [map, viewed, appearance, panel, tool]

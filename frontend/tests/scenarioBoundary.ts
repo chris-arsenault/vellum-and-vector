@@ -1,4 +1,5 @@
 import type { GenerationStatus } from "@atlas/context";
+import type { GeologyControls, GeologyStart, GeologyChange } from "@atlas/map";
 
 interface SuppliedCall {
   method: string;
@@ -33,17 +34,23 @@ declare global {
         id: number;
         operation?: {
           service: string;
-          call?: { method: string; args: { action: string; candidate?: string }[] };
+          call?: {
+            method: string;
+            args: { action: string; candidate?: string; change?: GeologyChange }[];
+          };
         };
       }
     ) => boolean;
     geologyFixture?: {
-      first: unknown;
+      first: { controls: GeologyControls; [key: string]: unknown };
       second: unknown;
       result: unknown;
       accepted?: string;
       local?: unknown;
       requestedLevel?: string;
+      lastChange?: GeologyChange;
+      submitted?: GeologyStart;
+      acceptedName?: string;
     };
   }
 }
@@ -136,28 +143,48 @@ export function installSuppliedReplies() {
       : null;
   };
 
+  function startCandidate(
+    fixture: NonNullable<Window["geologyFixture"]>,
+    action: GeologyStart & { publishAs?: string }
+  ) {
+    if (!action.map) {
+      fixture.requestedLevel = action.local?.kind;
+      fixture.submitted = action;
+    }
+    if (action.publishAs) {
+      fixture.acceptedName = action.publishAs;
+      return fixture.result;
+    }
+    return fixture.requestedLevel ? fixture.local : fixture.first;
+  }
   function candidate(
     fixture: Window["geologyFixture"],
-    action: { action: string; candidate?: string; local?: { kind: string } }
+    action: {
+      action: string;
+      candidate?: string;
+      local?: { kind: string };
+      map?: unknown;
+      name?: string;
+    }
   ) {
     if (action.action === "available") return Boolean(fixture?.local);
     if (action.action === "discard") return null;
     if (!window.atlasScenario.generation || !fixture)
       throw new Error("UI scenarios must supply geology candidates.");
+    if (action.action === "defaults") return fixture.first.controls;
     if (action.action === "accept") {
       fixture.accepted = action.candidate;
+      fixture.acceptedName = action.name;
       return fixture.result;
     }
-    if (action.action === "start" && action.local) {
-      fixture.requestedLevel = action.local.kind;
-      return fixture.local;
-    }
-    return action.action === "start" ? fixture.first : fixture.second;
+    if (action.action === "start") return startCandidate(fixture, action as GeologyStart);
+    return fixture.second;
   }
   window.supplyGeology = (worker, message) => {
     const call = message.operation?.call;
     if (message.operation?.service !== "editing" || call?.method !== "geology") return false;
     const [action] = call.args;
+    if (window.geologyFixture && action.change) window.geologyFixture.lastChange = action.change;
     const response = candidate(window.geologyFixture, action);
     queueMicrotask(() =>
       worker.dispatchEvent(

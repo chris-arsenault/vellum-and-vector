@@ -1,195 +1,242 @@
-import { useEffect, useRef } from "react";
-import { useSetupGeneration, invalidSetup } from "./useSetupGeneration";
-import { ErrorMessage } from "./ErrorMessage";
-import { GenerationWorldStep } from "./GenerationWorldStep";
-import { GenerationSetupSummary } from "./GenerationSetupSummary";
-import { GenerationReview } from "./GenerationReview";
-import { CartographicDecisions } from "./CartographicDecisions";
-import { GenerationTuning } from "./GenerationTuning";
-import { GenerationMagicStep } from "./GenerationMagicStep";
-import { GenerationPeopleStep } from "./GenerationPeopleStep";
-import { WorkflowFieldProvider } from "./WorkflowFields";
-import { useWorkflowFields } from "./workflowFieldState";
-import { workflowStages } from "./generationWorkflowPresentation";
+import { useState } from "react";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import {
-  useGenerationWorkflow,
-  type GenerationWorkflow,
-  type GenerationWorkflowOptions,
-} from "./useGenerationWorkflow";
-import "./generationWizard.css";
+  geologyProductNames,
+  type GeologyControls,
+  type GeologyProduct,
+  type GeologyStart,
+  type MapEditing,
+} from "@atlas/map";
+import { Brand } from "./Brand";
+import { ErrorMessage } from "./ErrorMessage";
+import { GeologyFields } from "./GeologyControls";
+import { MapDimensions, WizardForm } from "./WizardForm";
+import { hexSizes } from "./realScale";
+import type { HexSize } from "@atlas/context";
+import { NumberField } from "./WorkflowFields";
 
-export function GenerationWizard(options: GenerationWorkflowOptions) {
+interface Props {
+  start: GeologyStart;
+  name: string;
+  editing: MapEditing;
+  generate(start: GeologyStart, name: string): Promise<void>;
+  cancel(): void;
+}
+function levelSettings(level: string, hexSize: HexSize): GeologyStart["local"] {
+  if (level === "city") return { kind: "city" };
+  if (level === "street") return { kind: "street", hexSize };
+}
+export function GenerationWizard(props: Props) {
+  const [level, setLevel] = useState(props.start.local?.kind ?? "region");
+  const [hexSize, setHexSize] = useState<HexSize>("3m");
+  const local = props.start.local ?? levelSettings(level, hexSize);
+  const defaults = useQuery({
+    queryKey: ["geology-controls", local?.kind ?? "continental"],
+    queryFn: () => props.editing.geology({ action: "defaults", local }),
+    staleTime: Infinity,
+  });
+  const chooser = props.start.selection && !props.start.local && (
+    <>
+      <label>
+        Map level
+        <select value={level} onChange={(e) => setLevel(e.target.value)}>
+          <option value="region">Region</option>
+          <option value="city">City</option>
+          <option value="street">Street</option>
+        </select>
+      </label>
+      {level === "street" && (
+        <label>
+          Hex size
+          <select value={hexSize} onChange={(e) => setHexSize(e.target.value as HexSize)}>
+            {hexSizes.map((h) => (
+              <option key={h.value} value={h.value}>
+                {h.metres} m
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+    </>
+  );
   return (
-    <WorkflowFieldProvider>
-      <SetupWorkspace options={options} />
-    </WorkflowFieldProvider>
+    <main className="setup-page">
+      <header className="setup-page-header">
+        <Brand />
+        <h1>{props.start.selection ? "Refine map" : "New world"}</h1>
+      </header>
+      <MapForm
+        {...props}
+        local={local}
+        chooser={chooser}
+        defaults={defaults.data}
+        defaultsError={defaults.error}
+      />
+    </main>
   );
 }
-function setupStages(flow: GenerationWorkflow) {
-  return flow.options.source
-    ? workflowStages.filter((stage) => stage.id !== "land")
-    : workflowStages;
+type FormProps = Props & {
+  local: GeologyStart["local"];
+  chooser: React.ReactNode;
+  defaults?: GeologyControls;
+  defaultsError: unknown;
+};
+function useBrief(props: FormProps) {
+  const [name, setName] = useState(props.name);
+  const [width, setWidth] = useState(6000),
+    [height, setHeight] = useState(3000);
+  const [seed, setSeed] = useState(props.start.seed);
+  const [step, setStep] = useState("Map parameters");
+  const [overrides, setOverrides] = useState<Record<string, GeologyControls>>({});
+  const key = props.local?.kind ?? "continental";
+  const controls = overrides[key] ?? props.defaults;
+  const world = !props.start.selection && !props.start.adopt;
+  const generate = useMutation({
+    mutationFn: () =>
+      props.generate(
+        {
+          ...props.start,
+          seed,
+          local: props.local,
+          controls,
+          ...(world && { frame: [0, 0, width * 1000, height * 1000] }),
+        },
+        name.trim()
+      ),
+  });
+  return {
+    name,
+    setName,
+    width,
+    setWidth,
+    height,
+    setHeight,
+    seed,
+    setSeed,
+    step,
+    setStep,
+    controls,
+    world,
+    generate,
+    update: (v: GeologyControls) => setOverrides({ ...overrides, [key]: v }),
+  };
 }
-function SetupWorkspace({ options }: { options: GenerationWorkflowOptions }) {
-  const flow = useGenerationWorkflow(options);
-  const fields = useWorkflowFields();
-  const generate = useSetupGeneration(flow, fields.errors);
-  const stages = setupStages(flow);
-  const index = stages.findIndex((stage) => stage.id === flow.stage);
-  const final = flow.stage === "review" || flow.approach === "blank";
+type Brief = ReturnType<typeof useBrief>;
+function MapParameters({ brief, chooser }: { brief: Brief; chooser: React.ReactNode }) {
+  const { name, setName, width, setWidth, height, setHeight, seed, setSeed, world } = brief;
   return (
-    <section className="generation-wizard setup-workspace" aria-label="Generation wizard">
-      <form
-        className="setup-form"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (final) generate.mutate();
-          else {
-            flow.setTuning(null);
-            flow.setStage(stages[index + 1].id);
-          }
-        }}
-      >
-        <div className="setup-body">
-          <StageRail flow={flow} />
-          <SetupContent flow={flow} error={generate.error} />
-          <GenerationSetupSummary flow={flow} />
-        </div>
-        <SetupActions
-          flow={flow}
-          pending={generate.isPending}
-          blocked={final && invalidSetup(flow, fields.errors)}
+    <div className="setup-world-grid">
+      <label>
+        Map name
+        <input required value={name} onChange={(e) => setName(e.target.value)} />
+      </label>
+      {chooser}
+      {world && (
+        <MapDimensions
+          width={width}
+          height={height}
+          change={(key, km) => (key === "width" ? setWidth : setHeight)(km)}
         />
-      </form>
-    </section>
+      )}
+      <NumberField
+        label="Generation seed"
+        fieldKey="world.seed"
+        optional
+        step={1}
+        min={-2147483648}
+        max={2147483647}
+        value={seed}
+        change={setSeed}
+      />
+    </div>
   );
 }
-function StageRail({ flow }: { flow: GenerationWorkflow }) {
+function StepRail({ step, setStep }: { step: string; setStep(value: string): void }) {
   return (
     <nav className="setup-rail" aria-label="Generation steps">
       <ol>
-        {setupStages(flow).map((item, position) => (
-          <li key={item.id}>
+        {steps.map((s, i) => (
+          <li key={s}>
             <button
               type="button"
-              aria-current={flow.stage === item.id ? "step" : undefined}
-              disabled={flow.approach === "blank" && item.id !== "world"}
-              onClick={() => {
-                flow.setTuning(null);
-                flow.setStage(item.id);
-              }}
+              aria-current={step === s ? "step" : undefined}
+              onClick={() => setStep(s)}
             >
-              <span className="setup-stage-number">{position + 1}</span>
-              {item.title}
+              <span className="setup-stage-number">{i + 1}</span>
+              {s}
             </button>
           </li>
         ))}
       </ol>
-      <button
-        type="button"
-        className="setup-link"
-        onClick={() => flow.locate("physical.lifecycle")}
-      >
-        History & advanced settings
-      </button>
     </nav>
   );
 }
-function SetupContent({ flow, error }: { flow: GenerationWorkflow; error: unknown }) {
-  const heading = useSetupFocus(flow);
-  const stage = workflowStages.find((item) => item.id === flow.stage)!;
+const steps = ["Map parameters", "Geology"];
+function MapForm(props: FormProps) {
+  const brief = useBrief(props);
+  const { name, width, height, step, setStep, controls, world, generate, update } = brief;
   return (
-    <section className="setup-content" aria-labelledby="setup-stage-title">
-      <header className="stage-heading">
-        <h2 id="setup-stage-title" ref={heading} tabIndex={-1}>
-          {stage.title}
-        </h2>
-        <p>{stage.question}</p>
-      </header>
-      {flow.options.source && (
-        <p className="setup-region-context">
-          Captured context from {flow.options.source.name}. This map owns its geography; generating
-          it leaves its parent and siblings unchanged.
-        </p>
-      )}
-      <StageContent flow={flow} />
-      <GenerationTuning key={flow.targetRevision} flow={flow} />
-      <ErrorMessage error={error} />
-    </section>
-  );
-}
-function StageContent({ flow }: { flow: GenerationWorkflow }) {
-  if (flow.stage === "magic") return <GenerationMagicStep flow={flow} />;
-  if (flow.stage === "people") return <GenerationPeopleStep flow={flow} />;
-  if (flow.stage === "world") return <GenerationWorldStep flow={flow} />;
-  if (flow.stage === "review") return <GenerationReview flow={flow} />;
-  return <CartographicDecisions flow={flow} />;
-}
-function useSetupFocus(flow: GenerationWorkflow) {
-  const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => {
-    heading.current?.focus();
-  }, [flow.stage]);
-  useEffect(() => {
-    if (!flow.target) return;
-    const target = document.getElementById("setup-" + flow.target);
-    const input = flow.targetField
-      ? document.getElementsByName(flow.targetField)[0]
-      : target?.querySelector("input");
-    for (let parent = input?.parentElement; parent; parent = parent.parentElement)
-      if (parent instanceof HTMLDetailsElement) parent.open = true;
-    (input ?? target)?.scrollIntoView({ block: "nearest" });
-    (input as HTMLElement | null)?.focus();
-  }, [flow.target, flow.targetField, flow.targetRevision, flow.stage]);
-  return heading;
-}
-function SetupActions({
-  flow,
-  pending,
-  blocked,
-}: {
-  flow: GenerationWorkflow;
-  pending: boolean;
-  blocked: boolean;
-}) {
-  const stages = setupStages(flow);
-  const index = stages.findIndex((stage) => stage.id === flow.stage);
-  const final = flow.stage === "review" || flow.approach === "blank";
-  return (
-    <footer className="setup-actions">
-      <div>
-        {flow.options.onCancel && (
-          <button type="button" onClick={flow.options.onCancel}>
+    <WizardForm
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!generate.isPending && controls && name.trim()) generate.mutate();
+      }}
+      rail={<StepRail step={step} setStep={setStep} />}
+      content={
+        <section className="setup-content">
+          <header className="stage-heading">
+            <h2>{step}</h2>
+          </header>
+          <div hidden={step !== steps[0]} onInvalidCapture={() => setStep(steps[0])}>
+            <MapParameters brief={brief} chooser={props.chooser} />
+          </div>
+          <div hidden={step !== steps[1]} onInvalidCapture={() => setStep(steps[1])}>
+            {controls && (
+              <SetupControls
+                controls={controls}
+                local={!!props.local}
+                regional={!!props.start.selection}
+                update={update}
+              />
+            )}
+          </div>
+          <ErrorMessage error={props.defaultsError ?? generate.error} />
+        </section>
+      }
+      summary={
+        <aside className="setup-summary" aria-label="Setup summary">
+          <h3>{name}</h3>
+          <p>{world ? `${width} × ${height} km` : "Captured map extent"}</p>
+          <p>{props.local ? "Local geology" : "Continental geology"}</p>
+        </aside>
+      }
+      actions={
+        <footer className="setup-actions">
+          <button type="button" disabled={generate.isPending} onClick={props.cancel}>
             Cancel setup
           </button>
-        )}
-      </div>
-      <div>
-        {index > 0 && (
-          <button
-            type="button"
-            onClick={() => {
-              flow.setTuning(null);
-              flow.setStage(stages[index - 1].id);
-            }}
-          >
-            Back
+          <button className="primary" disabled={!name.trim() || !controls || generate.isPending}>
+            {generate.isPending ? "Generating…" : "Generate"}
           </button>
-        )}
-        {flow.stage === "world" && flow.approach === "procedural" && (
-          <button type="button" onClick={() => flow.setStage("review")}>
-            Review defaults
-          </button>
-        )}
-        <button className="primary" disabled={pending || blocked}>
-          {pending ? "Starting…" : final ? finalAction(flow) : "Next"}
-        </button>
-      </div>
-    </footer>
+        </footer>
+      }
+    />
   );
 }
-// Arconis: docs/architecture/subsystems.arconis#item=w_launch — launch button label: create, generate world, regenerate.
-function finalAction(flow: GenerationWorkflow) {
-  if (flow.approach === "blank") return "Create world";
-  return flow.options.source ? "Regenerate map" : "Generate world";
+function SetupControls(props: {
+  controls: GeologyControls;
+  local: boolean;
+  regional: boolean;
+  update(value: GeologyControls): void;
+}) {
+  return (Object.keys(geologyProductNames) as GeologyProduct[])
+    .filter((key) => !props.local || key === "landform-definitions" || key === "elevation")
+    .map((owner) => (
+      <fieldset key={owner}>
+        <legend>{geologyProductNames[owner]}</legend>
+        <div className="setup-world-grid">
+          <GeologyFields {...props} owner={owner} />
+        </div>
+      </fieldset>
+    ));
 }

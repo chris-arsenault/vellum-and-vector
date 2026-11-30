@@ -11,6 +11,8 @@ import { FinishedMapBar } from "./FinishedMapBar";
 import { PublishedSelectionToolbar } from "./PublishedSelectionToolbar";
 import { MapSelectionMenu } from "./MapSelectionMenu";
 import { FinishedControls } from "./FinishedControls";
+import { GeologyStage } from "./GeologyStage";
+import type { PublishedMapEngine } from "./publishedMapEngine";
 import type { ViewedChrome } from "./carriedPresentation";
 import { useViewedChrome } from "./useViewedChrome";
 import { PointPickMenu } from "./PointPickMenu";
@@ -37,6 +39,11 @@ import "./mapSettings.css";
 import "./finishedWorkspace.css";
 
 interface Props {
+  generation: {
+    initial?: boolean;
+    regenerate(): void;
+    openRevision(reference: MapRef): Promise<void>;
+  };
   context: Pick<
     AtlasContext<unknown>,
     "maps" | "library" | "navigation" | "editing" | "mode" | "contexts"
@@ -45,7 +52,7 @@ interface Props {
   saved?: SavedMapDocument;
   /** The presentation of the map viewed before this one; layer choices carry over. */
   viewed?: ViewedChrome;
-  open(reference: MapRef): void;
+  open(reference: MapRef): Promise<void> | void;
   create(): void;
   /** Start a blank map to draw by hand. */
   newMap?(): void;
@@ -58,11 +65,18 @@ interface Props {
     realScale?: RealScaleChoice,
     city?: CityChoice
   ): void;
-  regenerate(): void;
 }
 function useFinishedMap(props: Props) {
   const { map, context } = props;
-  const chrome = useViewedChrome(map, props.saved, props.viewed);
+  const chrome = useViewedChrome(map, props.saved, props.viewed, props.generation.initial);
+  const [engine, setEngine] = useState<PublishedMapEngine | null>(null);
+  const [started, setStarted] = useState(!!props.generation.initial);
+  const canGenerate =
+    !map.realScale?.edits &&
+    (props.generation.initial ||
+      map.layers.some((layer) =>
+        layer.attribution.some((a) => a === "Continental geology V2" || a === "Local geology V2")
+      ));
   const { appearance, change, tool, setRegionTool, panel, showPanel } = chrome;
   const [inspection, setInspection] = useState<Inspection | null>(null);
   const [selected, select] = useState<PublishedFeature | null>(null);
@@ -81,10 +95,17 @@ function useFinishedMap(props: Props) {
     select(null);
   };
   const setTool = (next: PublishedTool) => {
+    if (panel === "generation" && next !== "pan") showPanel("");
     if (next !== "pan") clear();
     setRegionTool(next);
   };
-  const setPanel = showPanel;
+  const setPanel = (next: string) => {
+    if (next === "generation") {
+      setStarted(true);
+      clear();
+    }
+    showPanel(next);
+  };
   const value = usePublishedRegionPresentation(appearance, regions);
   const selection = finishedSelection(map, regions, selected);
   const [error, setError] = useState<unknown>(null);
@@ -97,7 +118,7 @@ function useFinishedMap(props: Props) {
     props.refine(regionSelection(map, region, regions), region.name, region.child ?? undefined);
   return {
     ...{ props, map, context, value, change, inspection, setInspection, selected, select },
-    ...{ tool, setTool },
+    ...{ tool, setTool, engine, setEngine, canGenerate, started, setStarted, showPanel },
     ...{
       panel,
       setPanel,
@@ -171,18 +192,18 @@ export function FinishedMapEditor(props: Props) {
   const structure = useStructureServices(props, authoring);
   const {
     regions: { draft },
-    setPanel,
+    showPanel,
   } = model;
   useEffect(() => {
-    if (draft) setPanel("regions");
-  }, [draft, setPanel]);
+    if (draft) showPanel("regions");
+  }, [draft, showPanel]);
   return (
     <StructureProvider value={structure}>
       <div className="app-shell finished-atlas">
         <FinishedHeader model={model} />
         <FinishedMapBar model={model} />
         <PublishedSelectionToolbar
-          tool={model.tool}
+          tool={model.panel === "generation" ? "pan" : model.tool}
           setTool={model.setTool}
           clear={model.clear}
           selected={!!(model.selection || model.selected || model.inspection)}
@@ -190,7 +211,22 @@ export function FinishedMapEditor(props: Props) {
           enabled={props.map.regionScale.enabled && !!model.navigation.state}
         />
         <FinishedCanvas model={model} authoring={authoring} />
-        {model.panel && <FinishedControls model={model} />}
+        {model.panel && model.panel !== "generation" && <FinishedControls model={model} />}
+        {model.started && (
+          <GeologyStage
+            engine={model.engine}
+            visible={model.panel === "generation"}
+            editing={props.context.editing}
+            reference={props.map.reference}
+            name={props.map.name}
+            close={() => model.setPanel("")}
+            finish={() => {
+              model.setPanel("");
+              model.setStarted(false);
+            }}
+            open={props.generation.openRevision}
+          />
+        )}
         <FinishedSidebar model={model} authoring={authoring} />
       </div>
     </StructureProvider>
@@ -225,7 +261,16 @@ function FinishedHeader({ model }: { model: Model }) {
         <button onClick={props.lore}>Lore</button>
       </header>
       <nav className="map-navigation" aria-label="Workspace panels">
-        {["maps", "regions", "appearance", "layers", "views", "registry", "history"].map((id) => (
+        {[
+          "maps",
+          ...(model.canGenerate ? ["generation"] : []),
+          "regions",
+          "appearance",
+          "layers",
+          "views",
+          "registry",
+          "history",
+        ].map((id) => (
           <button
             key={id}
             aria-expanded={panel === id}
@@ -259,12 +304,12 @@ function FinishedCanvas({ model, authoring }: { model: Model; authoring: Authori
           reader={context.maps}
           spaceId={shownSpace(map, value.realScale)}
           presentation={value}
-          tool={tool}
+          tool={model.panel === "generation" ? "pan" : tool}
           selection={selection}
           highlight={model.selected?.footprint ?? model.selected?.geometry}
           onInspection={model.point.inspect}
           regionEvents={regions}
-          onEngine={() => {}}
+          onEngine={model.setEngine}
           authoring={map.realScale ? authoring : undefined}
         />
       </MapSelectionMenu>

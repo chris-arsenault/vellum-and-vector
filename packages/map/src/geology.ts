@@ -71,6 +71,8 @@ export type GeologyChange =
     };
 export type GeologyStart = {
   action: "start";
+  controls?: GeologyControls;
+  viewer?: boolean;
   local?:
     | { kind: "city" }
     | { kind: "street" | "ground"; hexSize: "1.5m" | "3m" | "10m" | "30m" | "100m" | "300m" };
@@ -83,18 +85,23 @@ export type GeologyStart = {
 };
 export type GeologyAction =
   | GeologyStart
+  | (GeologyStart & { publishAs: string })
+  | { action: "defaults"; local?: GeologyStart["local"] }
   | { action: "earlier"; candidate: string; checkpoint: string }
   | { action: "available"; map: MapRef }
   | { action: "vary"; candidate: string; change: GeologyChange }
   | { action: "accept"; candidate: string; name: string }
   | { action: "discard"; candidates: string[] };
-export type GeologyReply<A extends GeologyAction> = A extends { action: "accept" }
+export type GeologyReply<A extends GeologyAction> = A extends
+  { action: "accept" } | { action: "start"; publishAs: string }
   ? MapRef
-  : A extends { action: "discard" }
-    ? null
-    : A extends { action: "available" }
-      ? boolean
-      : GeologyPreview;
+  : A extends { action: "defaults" }
+    ? GeologyControls
+    : A extends { action: "discard" }
+      ? null
+      : A extends { action: "available" }
+        ? boolean
+        : GeologyPreview;
 
 export const geologyProductNames: Record<GeologyProduct, string> = {
   "landmass-topology": "Continents",

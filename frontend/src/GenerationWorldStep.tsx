@@ -1,6 +1,7 @@
 import type { GenerationRecipe } from "./generationTypes";
 import type { GenerationWorkflow } from "./useGenerationWorkflow";
 import { NumberField } from "./WorkflowFields";
+import { MapDimensions } from "./WizardForm";
 import { GenerationResolution } from "./GenerationResolution";
 import { setFeatureSetting } from "./generationDraft";
 
@@ -22,19 +23,12 @@ export function GenerationWorldStep({ flow }: { flow: GenerationWorkflow }) {
             onChange={(event) => change({ ...draft, name: event.target.value })}
           />
         </label>
-        {(["width", "height"] as const).map((key) => (
-          <NumberField
-            key={key}
-            label={key === "width" ? "Width" : "Height"}
-            unit="km"
-            fieldKey={"world." + key}
-            value={draft[key] / 1000}
-            min={Number.MIN_VALUE}
-            step="any"
-            readOnly={inherited}
-            change={(value) => change({ ...draft, [key]: value * 1000 })}
-          />
-        ))}
+        <MapDimensions
+          width={draft.width / 1000}
+          height={draft.height / 1000}
+          readOnly={inherited}
+          change={(key, km) => change({ ...draft, [key]: km * 1000 })}
+        />
         <GenerationResolution
           resolutions={flow.prepared?.resolutions}
           disabled={flow.approach === "blank"}

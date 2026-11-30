@@ -1,50 +1,22 @@
-.geology-stage {
-  width: min(68rem, 94vw);
-  max-height: 90vh;
-  overflow: auto;
-  padding: 1.2rem;
-  color: inherit;
-  background: var(--paper, #f5f1e7);
-}
-.geology-stage header,
-.geology-stage label {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.8rem;
-}
-.geology-stage h2 {
-  margin: 0;
-}
-.geology-workspace {
+.geology-workspace,
+.geology-workspace > fieldset {
   border: 0;
-  padding: 1rem 0 0;
-  display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(14rem, 1fr);
-  gap: 1.2rem;
+  margin: 0;
+  min-width: 0;
+  padding: 0;
+}
+.geology-workspace > legend {
+  font-size: 1.1rem;
+  font-weight: 600;
 }
 .geology-map-column,
-.geology-edit-column,
-.geology-edit-column fieldset {
-  display: flex;
-  flex-direction: column;
-  gap: 0.6rem;
-  min-width: 0;
+.geology-edit-column {
+  display: grid;
+  gap: 0.5rem;
 }
-.geology-map-column canvas {
-  width: 100%;
-  height: auto;
-  background: #c7d8d9;
-  border: 1px solid #908877;
+.geology-stage label {
+  margin: 0.4rem 0;
 }
-.geology-edit-column input[type="number"] {
-  width: 5.5rem;
-}
-.geology-edit-column fieldset p {
-  margin: 0;
-}
-@media (max-width: 700px) {
-  .geology-workspace {
-    grid-template-columns: 1fr;
-  }
+.geology-stage fieldset p {
+  margin: 0.5rem 0;
 }

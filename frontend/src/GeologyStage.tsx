@@ -1,62 +1,61 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type {
-  GeologyChange,
-  GeologyPreview,
-  GeologyProduct,
-  GeologyStart,
-  MapEditing,
-  MapRef,
-} from "@atlas/map";
+import type { GeologyChange, GeologyPreview, GeologyProduct, MapEditing, MapRef } from "@atlas/map";
 import { ErrorMessage } from "./ErrorMessage";
 import { GeologyMap } from "./GeologyMap";
 import { heightRange } from "./localRelief";
 import { geologyProductNames as owners } from "@atlas/map";
 import { ProductControls, FeatureEdits } from "./GeologyControls";
+import type { PublishedMapEngine } from "./publishedMapEngine";
 import "./geologyStage.css";
 
 interface Props {
   editing: MapEditing;
-  start: GeologyStart;
+  reference: MapRef;
+  visible: boolean;
+  engine: PublishedMapEngine | null;
   name: string;
   close(): void;
-  open(reference: MapRef): Promise<void>;
+  finish(): void;
+  open(reference: MapRef): void | Promise<void>;
 }
-function useCandidates({ editing, start, open }: Props) {
+function useCandidates({ editing, reference, open }: Props) {
   const [choices, setChoices] = useState<GeologyPreview[]>([]);
   const [index, select] = useState(0),
     [busy, setBusy] = useState(true),
     [error, setError] = useState<unknown>(null);
-  const held = useRef<string[]>([]);
+  const held = useRef<Set<string> | null>(null);
   useEffect(() => {
-    let active = true;
-    const candidatesToRelease = held.current;
+    const ids = new Set<string>();
+    held.current = ids;
     void editing
-      .geology(start)
+      .geology({ action: "start", map: reference, viewer: true })
       .then((p) => {
-        if (!active) {
+        if (held.current !== ids) {
           void editing.geology({ action: "discard", candidates: [p.candidate] }).catch(() => {});
           return;
         }
-        held.current.push(p.candidate);
+        ids.add(p.candidate);
         setChoices([p]);
         select(0);
         setBusy(false);
       })
       .catch((e: unknown) => {
-        if (active) {
+        if (held.current === ids) {
           setError(e);
           setBusy(false);
         }
       });
     return () => {
-      active = false;
-      const candidates = candidatesToRelease.splice(0);
+      held.current = null;
+      const candidates = [...ids];
       if (candidates.length)
         void editing.geology({ action: "discard", candidates }).catch(() => {});
     };
-  }, [editing, start]);
+  }, [editing, reference]);
   const current = choices[index];
   const vary = async (change: GeologyChange | string) => {
+    const ids = held.current;
+    if (!ids) return;
     setBusy(true);
     setError(null);
     try {
@@ -65,7 +64,11 @@ function useCandidates({ editing, start, open }: Props) {
           ? { action: "earlier", candidate: current.candidate, checkpoint: change }
           : { action: "vary", candidate: current.candidate, change }
       );
-      held.current.push(p.candidate);
+      if (held.current !== ids) {
+        await editing.geology({ action: "discard", candidates: [p.candidate] });
+        return;
+      }
+      ids.add(p.candidate);
       setChoices([...choices, p]);
       select(choices.length);
     } catch (e) {
@@ -75,11 +78,12 @@ function useCandidates({ editing, start, open }: Props) {
     }
   };
   const accept = async (name: string) => {
+    const ids = held.current;
     setBusy(true);
     setError(null);
     try {
       const ref = await editing.geology({ action: "accept", candidate: current.candidate, name });
-      await open(ref);
+      if (ids === held.current) await open(ref);
     } catch (e) {
       setError(e);
       setBusy(false);
@@ -89,30 +93,28 @@ function useCandidates({ editing, start, open }: Props) {
 }
 function useStage(props: Props) {
   const { choices, current, index, select, busy, error, vary, accept } = useCandidates(props);
-  const dialog = useRef<HTMLDialogElement>(null);
   const [owner, setOwner] = useState<GeologyProduct>("elevation"),
     [feature, setFeature] = useState("");
   const [points, setPoints] = useState<[number, number][]>([]),
     [compare, setCompare] = useState<number | "">("");
   const [name, setName] = useState(props.name);
-  useEffect(() => {
-    const d = dialog.current!;
-    d.showModal();
-    return () => d.close();
-  }, []);
+  const published = index === 0 && name.trim() === props.name;
+  const [comparing, setComparing] = useState(false);
   const change = (action: GeologyChange | string) => {
+    setComparing(false);
     setPoints([]);
     void vary(action);
   };
   const features = current?.features.filter((f) => f.owner === owner) ?? [];
   const selected = features.find((f) => f.id === feature) ?? features[0];
   const choose = (i: number) => {
+    setComparing(false);
     select(i);
     setPoints([]);
   };
   const options = choices.map((p, i) => (
     <option key={p.candidate} value={i}>
-      Candidate {i + 1}
+      {i === 0 ? "Published map" : `Candidate ${i}`}
     </option>
   ));
   return {
@@ -121,8 +123,10 @@ function useStage(props: Props) {
     index,
     busy,
     error,
-    accept,
-    dialog,
+    accept: () => (published ? props.finish() : accept(name.trim())),
+    published,
+    comparing,
+    setComparing,
     owner,
     setOwner,
     feature,
@@ -150,25 +154,26 @@ function productOptions(preview: GeologyPreview) {
     ([k]) => !local || k === "landform-definitions" || k === "elevation"
   );
 }
-function CandidateMaps({ model }: { model: StageModel }) {
-  const {
-    choices,
-    current,
-    index,
-    owner,
-    points,
-    setPoints,
-    compare,
-    setCompare,
-    selected,
-    choose,
-    options,
-  } = model;
-  const other = compare === "" ? undefined : choices[compare];
-  const range = useMemo(
-    () => (isLocalTerrain(current) ? heightRange(other ? [current, other] : [current]) : undefined),
-    [current, other]
+function comparisonRange(current: GeologyPreview, other?: GeologyPreview) {
+  if (!isLocalTerrain(current)) return undefined;
+  return heightRange(other ? [current, other] : [current]);
+}
+function RangeCaption({ range }: { range: ReturnType<typeof comparisonRange> }) {
+  return (
+    range && (
+      <small>
+        Elevation {range[0].toFixed(1)}–{range[1].toFixed(1)} m · dark low, light high
+      </small>
+    )
   );
+}
+function CandidateMaps({ model, engine }: { model: StageModel; engine: Props["engine"] }) {
+  const { choices, current, index, owner, points, setPoints, compare, selected, choose, options } =
+    model;
+  const other = compare === "" ? undefined : choices[compare];
+  const alternative = model.comparing ? other : undefined;
+  const shown = alternative ?? current;
+  const range = useMemo(() => comparisonRange(current, other), [current, other]);
   return (
     <div className="geology-map-column">
       <label>
@@ -179,18 +184,24 @@ function CandidateMaps({ model }: { model: StageModel }) {
       </label>
       <GeologyMap
         range={range}
-        preview={current}
+        engine={engine}
+        terrain={compare !== "" || index !== 0}
+        preview={shown}
         owner={owner}
         feature={selected?.id ?? ""}
-        points={points}
-        pick={(p) => setPoints([...points, p])}
-        label="Candidate geology map"
+        points={alternative ? undefined : points}
+        pick={alternative || model.busy ? undefined : (p) => setPoints([...points, p])}
       />
-      {range && (
-        <small>
-          Elevation {range[0].toFixed(1)}–{range[1].toFixed(1)} m · dark low, light high
-        </small>
-      )}
+      <RangeCaption range={range} />
+      <Comparison model={model} />
+    </div>
+  );
+}
+function Comparison({ model }: { model: StageModel }) {
+  const { compare, setCompare, options, comparing } = model;
+  return (
+    <>
+      {" "}
       <label>
         Compare with
         <select
@@ -201,17 +212,16 @@ function CandidateMaps({ model }: { model: StageModel }) {
           {options}
         </select>
       </label>
-      {compare !== "" && choices[compare] && (
-        <GeologyMap
-          range={range}
-          preview={choices[compare]}
-          owner={owner}
-          feature={selected?.id ?? ""}
-          label="Comparison geology map"
-        />
+      {compare !== "" && (
+        <button
+          type="button"
+          aria-pressed={comparing}
+          onClick={() => model.setComparing(!comparing)}
+        >
+          {comparing ? "Show working candidate" : "Show comparison on map"}
+        </button>
       )}
-      <Revisions model={model} />
-    </div>
+    </>
   );
 }
 function Revisions({ model }: { model: StageModel }) {
@@ -334,65 +344,38 @@ function AcceptMap({ model }: { model: StageModel }) {
         Map name
         <input value={name} onChange={(e) => setName(e.target.value)} />
       </label>
-      <button className="primary" disabled={!name.trim()} onClick={() => void accept(name)}>
-        Accept candidate
+      <button className="primary" disabled={!name.trim()} onClick={() => void accept()}>
+        {model.published ? "Finish geology" : "Accept candidate"}
       </button>
     </>
   );
 }
 export function GeologyStage(props: Props) {
-  const [level, setLevel] = useState("region");
-  const start = useMemo<GeologyStart>(() => {
-    if (!props.start.selection || props.start.local || level === "region") return props.start;
-    return {
-      ...props.start,
-      local: level === "city" ? { kind: "city" } : { kind: "street", hexSize: "3m" },
-    };
-  }, [props.start, level]);
-  const scaleChoice = props.start.selection && !props.start.local && (
-    <label>
-      Geology level{" "}
-      <select value={level} onChange={(e) => setLevel(e.target.value)}>
-        <option value="region">Region</option>
-        <option value="city">City</option>
-        <option value="street">Street</option>
-      </select>
-    </label>
-  );
-  return <StageDialog key={level} {...props} start={start} scaleChoice={scaleChoice} />;
-}
-function StageDialog(props: Props & { scaleChoice: React.ReactNode }) {
   const model = useStage(props);
-  const { dialog, busy, error, current } = model;
-  const title =
-    props.start.local || (current && isLocalTerrain(current))
-      ? "Local geology"
-      : "Continental geology";
+  const { busy, error, current } = model;
+  if (!props.visible) return null;
   return (
-    <dialog
-      ref={dialog}
-      className="geology-stage"
-      aria-label={title}
-      onCancel={(e) => {
-        e.preventDefault();
-        if (!busy) props.close();
-      }}
-    >
-      <header>
-        <h2>{title}</h2>
-        {props.scaleChoice}
-        <button disabled={busy} onClick={props.close}>
-          Close
+    <aside className="map-drawer geology-stage" id="map-drawer" aria-label="Generation">
+      <header className="drawer-heading">
+        <h2>Generation</h2>
+        <button aria-label="Close generation" onClick={props.close}>
+          ×
         </button>
       </header>
-      <ErrorMessage error={error} />
-      {busy && <p role="status">Preparing geology…</p>}
-      {current && (
-        <fieldset disabled={busy} className="geology-workspace">
-          <CandidateMaps model={model} />
-          <EditingPanel model={model} />
-        </fieldset>
-      )}
-    </dialog>
+      <div className="finished-panel-content">
+        <ErrorMessage error={error} />
+        {busy && <p role="status">Preparing geology…</p>}
+        {current && (
+          <fieldset disabled={busy} className="geology-workspace">
+            <legend>{isLocalTerrain(current) ? "Local geology" : "Continental geology"}</legend>
+            <CandidateMaps model={model} engine={props.engine} />
+            <fieldset disabled={model.comparing && model.compare !== ""}>
+              <EditingPanel model={model} />
+            </fieldset>
+            <Revisions model={model} />
+          </fieldset>
+        )}
+      </div>
+    </aside>
   );
 }

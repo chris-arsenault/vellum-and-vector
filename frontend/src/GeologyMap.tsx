@@ -1,4 +1,8 @@
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
+import ImageLayer from "ol/layer/Image.js";
+import ImageSource from "ol/source/Image.js";
+import { unByKey } from "ol/Observable.js";
+import type { PublishedMapEngine } from "./publishedMapEngine";
 import type {
   Geometry,
   GeologyFeature,
@@ -68,13 +72,14 @@ function trace(ctx: CanvasRenderingContext2D, p: GeologyPreview, line: Position[
   ctx.stroke();
 }
 interface Props {
+  engine: PublishedMapEngine | null;
+  terrain: boolean;
   range?: HeightRange;
   preview: GeologyPreview;
   owner: GeologyProduct;
   feature: string;
   points?: Point[];
   pick?(p: Point): void;
-  label: string;
 }
 function drawExposures(ctx: CanvasRenderingContext2D, preview: GeologyPreview) {
   for (const f of preview.features) {
@@ -94,45 +99,86 @@ function drawFeature(
   ctx.lineWidth = selected ? 1.4 : 0.45;
   paths(f.geometry).forEach((line) => trace(ctx, preview, line));
 }
-export function GeologyMap({ preview, owner, feature, points, pick, label, range }: Props) {
-  const ref = useRef<HTMLCanvasElement>(null);
+function drawPoints(ctx: CanvasRenderingContext2D, preview: GeologyPreview, points: Point[]) {
+  const canvas = ctx.canvas;
+
+  ctx.strokeStyle = "#ffce43";
+  ctx.lineWidth = 1;
+  trace(ctx, preview, points);
+  const [w, s, e, n] = preview.bounds;
+  ctx.fillStyle = "#ffce43";
+  for (const [x, y] of points) {
+    ctx.beginPath();
+    ctx.arc(
+      ((x - w) * canvas.width) / (e - w),
+      ((n - y) * canvas.height) / (n - s),
+      2,
+      0,
+      Math.PI * 2
+    );
+    ctx.fill();
+  }
+}
+function drawProduct(
+  ctx: CanvasRenderingContext2D,
+  preview: GeologyPreview,
+  owner: GeologyProduct,
+  feature: string
+) {
+  for (const f of preview.features.filter((f) => f.owner === owner))
+    drawFeature(ctx, preview, f, f.id === feature);
+  if (owner === "geological-provinces") {
+    ctx.strokeStyle = "#8a3426";
+    ctx.lineWidth = 0.7;
+    for (const corridor of preview.corridors)
+      paths(corridor).forEach((line) => trace(ctx, preview, line));
+  }
+}
+export function GeologyMap({
+  engine,
+  terrain,
+  preview,
+  owner,
+  feature,
+  points,
+  pick,
+  range,
+}: Props) {
   useEffect(() => {
-    const ctx = ref.current?.getContext("2d");
+    if (!engine) return;
+    const canvas = document.createElement("canvas");
+    canvas.width = preview.width;
+    canvas.height = preview.height;
+    const ctx = canvas.getContext("2d");
     if (!ctx) return;
-    paint(ctx, preview, range);
-    if (range && owner === "elevation") drawExposures(ctx, preview);
-    for (const f of preview.features.filter((f) => f.owner === owner))
-      drawFeature(ctx, preview, f, f.id === feature);
-    if (owner === "geological-provinces") {
-      ctx.strokeStyle = "#8a3426";
-      ctx.lineWidth = 0.7;
-      for (const corridor of preview.corridors)
-        paths(corridor).forEach((line) => trace(ctx, preview, line));
-    }
-    if (points?.length) {
-      ctx.strokeStyle = "#ffce43";
-      ctx.lineWidth = 1;
-      trace(ctx, preview, points);
-    }
-  }, [preview, owner, feature, points, range]);
-  return (
-    <canvas
-      ref={ref}
-      width={preview.width}
-      height={preview.height}
-      aria-label={label}
-      onPointerDown={
-        pick
-          ? (event) => {
-              const box = event.currentTarget.getBoundingClientRect(),
-                [w, s, e, n] = preview.bounds;
-              pick([
-                w + ((e - w) * (event.clientX - box.left)) / box.width,
-                n - ((n - s) * (event.clientY - box.top)) / box.height,
-              ]);
-            }
-          : undefined
-      }
-    />
-  );
+    if (terrain) paint(ctx, preview, range);
+    if (terrain && range && owner === "elevation") drawExposures(ctx, preview);
+    drawProduct(ctx, preview, owner, feature);
+    if (points?.length) drawPoints(ctx, preview, points);
+    const [w, s, e, n] = preview.bounds;
+    const layer = new ImageLayer({
+      className: "geology-candidate-layer",
+      extent: [w, s, e, n],
+      source: new ImageSource({
+        projection: engine.map.getView().getProjection(),
+        loader: () => ({
+          image: canvas,
+          extent: [w, s, e, n],
+          resolution: [(e - w) / canvas.width, (n - s) / canvas.height],
+          pixelRatio: 1,
+        }),
+      }),
+    });
+    layer.setMap(engine.map);
+    return () => {
+      layer.setMap(null);
+      layer.dispose();
+    };
+  }, [engine, terrain, preview, owner, feature, points, range]);
+  useEffect(() => {
+    if (!engine || !pick) return;
+    const event = engine.map.on("singleclick", ({ coordinate: [x, y] }) => pick([x, y]));
+    return () => unByKey(event);
+  }, [engine, pick]);
+  return null;
 }

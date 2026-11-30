@@ -34,6 +34,22 @@ const fields = {
 } as const;
 export function ProductControls({ controls, owner, change, regional }: Props) {
   const [draft, setDraft] = useState(controls);
+  return (
+    <fieldset>
+      <legend>{owners[owner]} controls</legend>
+      <GeologyFields controls={draft} owner={owner} regional={regional} update={setDraft} />
+      <button type="button" onClick={() => change({ kind: "controls", ...draft })}>
+        Apply controls
+      </button>
+    </fieldset>
+  );
+}
+export function GeologyFields({
+  controls: draft,
+  owner,
+  regional,
+  update,
+}: Omit<Props, "change"> & { update(value: GeologyControls): void }) {
   const group = (
     {
       "landmass-topology": "coasts",
@@ -44,8 +60,7 @@ export function ProductControls({ controls, owner, change, regional }: Props) {
   )[owner];
   const values: Record<string, number> = group ? draft[group] : { roughness: draft.roughness };
   return (
-    <fieldset>
-      <legend>{owners[owner]} controls</legend>
+    <>
       {fields[owner]
         .filter(([key]) => !regional || owner !== "landmass-topology" || key === "roughness")
         .map(([key, label, step]) => (
@@ -53,10 +68,11 @@ export function ProductControls({ controls, owner, change, regional }: Props) {
             {label}
             <input
               type="number"
-              step={step}
-              value={values[key]}
+              step={step === 1 ? 1 : "any"}
+              required
+              value={Number.isFinite(values[key]) ? values[key] : ""}
               onChange={(e) =>
-                setDraft(
+                update(
                   group
                     ? { ...draft, [group]: { ...draft[group], [key]: e.target.valueAsNumber } }
                     : { ...draft, roughness: e.target.valueAsNumber }
@@ -65,8 +81,7 @@ export function ProductControls({ controls, owner, change, regional }: Props) {
             />
           </label>
         ))}
-      <button onClick={() => change({ kind: "controls", ...draft })}>Apply controls</button>
-    </fieldset>
+    </>
   );
 }
 interface EditProps {
