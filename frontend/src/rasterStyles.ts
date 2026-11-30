@@ -3,6 +3,7 @@ import type { Style } from "ol/layer/WebGLTile.js";
 import type { FieldStyle, RasterPresentation } from "./types";
 import { palettes, scaledValue } from "./rasterColors";
 import { contourScale, terrainContours } from "./terrainContours";
+import { localLand, localSea, tintDomain, type HeightRange } from "./localRelief";
 
 const band = (index: number, x = 0, y = 0): Expr => ["band", index, x, y];
 const variable = (name: string): Expr => ["var", name];
@@ -88,11 +89,13 @@ function gradients(): { slope: Expr; light: Expr } {
   ];
   return { slope, light };
 }
-function landColor(): Expr {
+function landColor(range?: HeightRange): Expr {
   return [
     "case",
     [">", variable("topo"), 0],
-    ramp(band(terrainBand.relative), palettes.terrain, 0, 4000),
+    range
+      ? ramp(band(1), localLand, ...tintDomain(range, false))
+      : ramp(band(terrainBand.relative), palettes.terrain, 0, 4000),
     "#e1ddcd",
   ];
 }
@@ -117,12 +120,18 @@ function surfaced(base: Expr): Expr {
   ];
 }
 /** At Street scale the occupied settlement is the foreground on a Surface basemap. */
-export function terrainStyle(view: RasterPresentation, settlement = false): Style {
+export function terrainStyle(
+  view: RasterPresentation,
+  settlement = false,
+  range?: HeightRange
+): Style {
   const { slope, light } = gradients();
   const water = band(terrainBand.water);
   const streetSurface = settlement && view.base === "surface";
-  const land = surfaced(landColor());
-  const sea = ramp(band(terrainBand.relative), ["#6f9dab", "#b6d4d7"], -6000, 0);
+  const land = surfaced(landColor(range));
+  const sea = range
+    ? ramp(band(1), localSea, ...tintDomain(range, true))
+    : ramp(band(terrainBand.relative), ["#6f9dab", "#b6d4d7"], -6000, 0);
   const color: Expr = [
     "case",
     [">", water, 1.5],

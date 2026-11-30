@@ -6,6 +6,7 @@ pub mod catalogue;
 pub mod control;
 pub mod features;
 pub mod geotiff;
+pub mod heightmap;
 pub mod identity;
 pub mod layers;
 pub mod profile;

@@ -1,5 +1,7 @@
 import type {
   EditCommand,
+  GeologyAction,
+  GeologyReply,
   MapEditing,
   MapRef,
   NewMapRequest,
@@ -8,6 +10,7 @@ import type {
 } from "@atlas/map";
 
 interface Arguments {
+  geology: [GeologyAction];
   newMap: [NewMapRequest];
   terrain: [MapRef, TerrainEdit];
   undoTerrain: [MapRef];
@@ -25,6 +28,10 @@ export type EditingTransport = (call: EditingCall, options?: ReadOptions) => Pro
 /** Authoring calls cross the facade unchanged; the owning host's Rust store runs them. */
 export class RpcMapEditing implements MapEditing {
   constructor(private send: EditingTransport) {}
+  geology<A extends GeologyAction>(action: A, options?: ReadOptions) {
+    options?.signal?.throwIfAborted();
+    return this.send({ method: "geology", args: [action] }, options) as Promise<GeologyReply<A>>;
+  }
   private call<M extends Method>(method: M, args: Arguments[M], options?: ReadOptions) {
     options?.signal?.throwIfAborted();
     return this.send({ method, args } as EditingCall, options) as ReturnType<MapEditing[M]>;

@@ -14,12 +14,14 @@ const SAVED_MAPS: &str = "/atlas/maps.sqlite";
 const SAVED_INPUTS: &str = "/atlas/inputs.sqlite";
 const RESOURCES: &str = "/atlas/generation-resources";
 const ASSETS: &str = "/atlas/map-assets";
+const GEOLOGY: &str = "/atlas/geology";
 pub(crate) const JOBS: &str = "/atlas/generation-jobs";
 mod contexts;
 mod jobs;
 
 #[wasm_bindgen]
 pub struct BrowserWorkspace {
+    geology: RefCell<crate::geology::Workspace>,
     maps: MapStore,
     directory: PathBuf,
     map_path: String,
@@ -41,6 +43,7 @@ impl BrowserWorkspace {
             .map_err(error)?;
         MapFiles::new(ASSETS).ensure_directory().map_err(error)?;
         Ok(Self {
+            geology: RefCell::default(),
             maps,
             directory,
             map_path,
@@ -79,6 +82,44 @@ impl BrowserWorkspace {
     }
     /// Real-scale authoring writes the working catalog; **Save map** keeps it across reloads.
     pub fn edit(&self, request: &str) -> Result<Vec<u8>, JsValue> {
+        let value: serde_json::Value = serde_json::from_str(request).map_err(error)?;
+        if value["method"] == "geology" {
+            let action: crate::geology::Action =
+                serde_json::from_value(value["args"][0].clone()).map_err(error)?;
+            let working = self.directory.join("geology");
+            if let crate::geology::Action::Available { map } = &action {
+                crate::geology::copy_saved(std::path::Path::new(GEOLOGY), &working, map)
+                    .map_err(error)?;
+            }
+            if let crate::geology::Action::Start {
+                map,
+                selection,
+                adopt,
+                ..
+            } = &action
+            {
+                if let Some(r) = map
+                    .as_ref()
+                    .or(adopt.as_ref())
+                    .or_else(|| selection.as_ref().map(|s| &s.parent))
+                {
+                    self.ensure(r).map_err(error)?;
+                    crate::geology::copy_saved(std::path::Path::new(GEOLOGY), &working, r)
+                        .map_err(error)?;
+                }
+            }
+            let reply = self
+                .geology
+                .borrow_mut()
+                .execute(
+                    action,
+                    &mut self.maps.clone(),
+                    &MapFiles::new(ASSETS),
+                    &working,
+                )
+                .map_err(error)?;
+            return codec::encode(&reply).map_err(error);
+        }
         if let Some(call) = crate::structure_maps::StructureCall::parse(request) {
             self.ensure(call.reference()).map_err(error)?;
             let mut maps = self.maps.clone();
@@ -156,6 +197,11 @@ impl BrowserWorkspace {
                 for reference in &references {
                     // A GIS-only imported map can be saved without private inputs.
                     self.copy_available_inputs(reference)?;
+                    crate::geology::copy_saved(
+                        &self.directory.join("geology"),
+                        std::path::Path::new(GEOLOGY),
+                        reference,
+                    )?;
                 }
                 if std::path::Path::new(&self.input_path).exists() {
                     let inputs = LocalInputs::open(Rc::new(Database::open(SAVED_INPUTS)?))?;

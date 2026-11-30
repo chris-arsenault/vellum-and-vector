@@ -1,0 +1,18 @@
+[package]
+name = "atlas-hpc"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test.workspace = true
+
+[lints]
+workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+allocation-counter.workspace = true
+
+[[bench]]
+name = "collections"
+harness = false

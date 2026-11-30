@@ -24,12 +24,21 @@ describes mechanisms and leaves parameter values to the code, per the
 
 ## Map workflow
 
-Start with the generation workflow: define the world, then choose land and
+**New world** opens continental geology. Select a product to inspect its geometry,
+change its controls, or reroll it. An elevation reroll keeps the selected continents,
+provinces and landforms. Compare candidates side by side and accept the one to open
+as a finished map. **Regenerate map** reopens its geology checkpoint. Refining a
+selection starts a regional candidate from the selected parent revision.
+
+On an authored world or region, **Generate from authored coasts** copies the drawn
+land polygons into a new candidate as pinned inputs. In browser mode use **Save**
+to retain the accepted map and its geology checkpoints after closing the tab.
+
+**Historical generation** opens the previous workflow. Define the world, then choose land and
 materials, water/climate/life, magical influences, and people/places. Each feature
 has its switch and operative settings together. Direct navigation preserves the
 draft; **Review defaults** skips ahead when the defaults suit the map.
 Select **Blank world** to create an empty atlas for geographic selection and presentation.
-Initial generation belongs to **New world** and never appears in the editor sidebar.
 
 World size and latitude are independent. **Latitude frame** places any map as a
 northern band, two hemispheres or a full globe; latitudes use an
@@ -280,14 +289,13 @@ The browser tests start and stop their own temporary Vite server. The production
 build is `frontend/dist/` and includes its generation worker.
 
 Checks that need a generated map use the [local atlas](docs/local-atlas.md): the native
-server and its database on loopback, with one kept verification world (`make local-up`,
-`make local-world`, `make local-real`). It needs Docker, Rust and CMake.
-For Street work, `make city-views CITY=mitsu` redraws the district, road, landmark
-and field overlays. See the [City reference recipes](docs/local-atlas.md#city-references-for-street-work)
-to develop a published City and select a district from it.
+server and its database, with a kept V2 world and regional selections. Run `make local-up`,
+`make local-world`, then `make local-region AT=3000000,1500000 WIDTH=600000 NAME=Interior`.
+Fast generation tests use `cargo +stable test -p atlas-chance -p atlas-generation-v2`.
+See the [process sampling guide](docs/process-noise.md) for noise, chance, input conditioning and the local comparison gallery.
 
-`crates/atlas-map` owns independent published-map values, `atlas-generation` owns the
-generator and publisher, `atlas-publication` owns the feature records, kind catalogue and
+`crates/atlas-map` owns independent published-map values, `atlas-generation-v2` owns continental geology, `atlas-chance` owns chance and noise,
+`atlas-generation` contains historical generation, `atlas-publication` owns the feature records, kind catalogue and
 raster writer a generator publishes through, `atlas-names` owns naming, `atlas-gis` owns
 GIS storage and queries, and `atlas-host` supplies application composition for both hosts.
 `packages/map` and `packages/atlas-context` expose the map and job interfaces. Computational

@@ -104,6 +104,7 @@ impl Jobs {
         for &id in &cleanup.maps {
             maps.delete_map(id)?;
             inputs.delete_map(id)?;
+            crate::geology::delete_map(&self.settings.resources.join(".geology"), id)?;
         }
         match &cleanup.target {
             Target::Job { id } => {

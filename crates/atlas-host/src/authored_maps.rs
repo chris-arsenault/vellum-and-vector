@@ -127,7 +127,7 @@ fn other(error: impl std::fmt::Display) -> io::Error {
     io::Error::other(error.to_string())
 }
 /// The layers an authored map offers: the profile's vector layers, plus landmasses.
-fn vocabulary(profile: AuthoredProfile) -> BTreeMap<String, Layer> {
+pub(crate) fn vocabulary(profile: AuthoredProfile) -> BTreeMap<String, Layer> {
     let mut all = layers::builtin();
     all.insert(
         "landmasses".into(),
@@ -171,7 +171,7 @@ fn suggested(layer: &str, kind: &str) -> Vec<GeometryType> {
         _ => vec![GeometryType::Point],
     }
 }
-fn catalogue_of(layer: &Layer, all: &BTreeMap<String, Layer>) -> LayerCatalog {
+pub(crate) fn catalogue_of(layer: &Layer, all: &BTreeMap<String, Layer>) -> LayerCatalog {
     let catalogue = Catalogue {
         layers: all,
         magic: &[],
@@ -203,7 +203,7 @@ fn catalogue_of(layer: &Layer, all: &BTreeMap<String, Layer>) -> LayerCatalog {
         geometries: Vec::new(),
     }
 }
-fn descriptor(
+pub(crate) fn descriptor(
     request: &NewMapRequest,
     reference: &MapRef,
     bounds: Bounds,
@@ -337,8 +337,17 @@ fn publish<S: MapAccess + ?Sized>(
             ..Default::default()
         },
     )?;
+    publish_terrain(store, files, map, terrain.encode()?)?;
+    store.finish(reference)
+}
+pub(crate) fn publish_terrain<S: MapAccess + ?Sized>(
+    store: &mut S,
+    files: &MapFiles,
+    map: &MapDescriptor,
+    mut encoded: atlas_publication::heightmap::Encoded,
+) -> io::Result<()> {
+    let reference = &map.reference;
     let id = format!("{}:terrain", reference.map_id);
-    let mut encoded = terrain.encode()?;
     encoded.source.asset_id = id.clone();
     let location = format!("{}.tiff", uuid::Uuid::new_v4());
     files.ensure_directory()?;
@@ -354,7 +363,7 @@ fn publish<S: MapAccess + ?Sized>(
         id: crate::authored_terrain::TERRAIN_LAYER.into(),
         name: "Elevation".into(),
         space_id: map.primary_space_id,
-        bounds: terrain.grid.bounds,
+        bounds: map.bounds,
         attribution: Vec::new(),
         catalog: LayerCatalog {
             path: vec!["Terrain".into()],
@@ -368,8 +377,7 @@ fn publish<S: MapAccess + ?Sized>(
         },
         source: LayerSource::Raster(encoded.source),
     };
-    store.add_layers(reference, std::slice::from_ref(&layer), asset)?;
-    store.finish(reference)
+    store.add_layers(reference, std::slice::from_ref(&layer), asset)
 }
 /// An empty feature collection that every vector layer of the new map names.
 fn shared_asset(files: &MapFiles, reference: &MapRef) -> io::Result<PublishedAsset> {

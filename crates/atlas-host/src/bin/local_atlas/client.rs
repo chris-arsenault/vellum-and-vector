@@ -1,10 +1,6 @@
 //! The local server's CBOR services over loopback HTTP/1.1, one connection per call.
-use serde::{
-    de::{DeserializeOwned, SeqAccess, Visitor},
-    Deserialize, Deserializer, Serialize,
-};
+use serde::{de::DeserializeOwned, Serialize};
 use std::{
-    fmt,
     io::{self, BufRead, BufReader, Read, Write},
     net::TcpStream,
 };
@@ -108,33 +104,5 @@ impl Server {
             ));
         }
         Ok(reply)
-    }
-}
-
-/// Bytes the server sends either as a CBOR byte string or as a list of numbers.
-pub struct Bytes(pub Vec<u8>);
-impl<'de> Deserialize<'de> for Bytes {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct Read;
-        impl<'de> Visitor<'de> for Read {
-            type Value = Bytes;
-            fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-                formatter.write_str("bytes")
-            }
-            fn visit_bytes<E>(self, bytes: &[u8]) -> Result<Bytes, E> {
-                Ok(Bytes(bytes.to_vec()))
-            }
-            fn visit_byte_buf<E>(self, bytes: Vec<u8>) -> Result<Bytes, E> {
-                Ok(Bytes(bytes))
-            }
-            fn visit_seq<A: SeqAccess<'de>>(self, mut items: A) -> Result<Bytes, A::Error> {
-                let mut bytes = Vec::with_capacity(items.size_hint().unwrap_or(0));
-                while let Some(byte) = items.next_element::<u8>()? {
-                    bytes.push(byte);
-                }
-                Ok(Bytes(bytes))
-            }
-        }
-        deserializer.deserialize_byte_buf(Read)
     }
 }

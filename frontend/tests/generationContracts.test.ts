@@ -4,7 +4,7 @@ import { tuneGeneration } from "./generationSetup";
 
 async function magic(page: Page) {
   await page.goto("/");
-  await page.getByRole("button", { name: "New world", exact: true }).click();
+  await page.getByRole("button", { name: "Historical generation", exact: true }).click();
   await page.getByLabel("World name").fill("Contract atlas");
   await tuneGeneration(page, "Configured magical systems");
   const fire = page

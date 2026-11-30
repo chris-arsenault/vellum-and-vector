@@ -15,6 +15,7 @@ import { configureTerrainContours } from "./terrainContours";
 
 /** Settlement context comes from the open map; saved appearance controls remain portable. */
 export interface RasterView extends RasterPresentation {
+  localGeology?: boolean;
   settlement?: boolean;
 }
 
@@ -68,11 +69,14 @@ export function publishedStyle(
   overlay?: FieldStyle
 ) {
   const value = raster.bands[0];
-  const categories =
-    (terrain ? raster.bands.find((band) => band.id === "surface") : value)?.categories ?? [];
-  const classes = surfaceClasses(categories);
-  if (terrain) return terrainStyle(presentation, presentation.settlement);
+  if (terrain)
+    return terrainStyle(
+      presentation,
+      presentation.settlement,
+      presentation.localGeology ? (value.range ?? undefined) : undefined
+    );
   if (!overlay) throw new Error("Choose appearance settings for the map overlay.");
+  const classes = surfaceClasses(value.categories);
   return overlayStyle(
     overlay,
     overlay.range ?? value.range ?? [0, 1],

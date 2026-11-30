@@ -27,7 +27,10 @@ export class PublishedMapLayers {
 
   async update(settings: RasterPresentation) {
     const sequence = ++this.sequence;
-    const presentation = { ...settings, settlement: this.settlementSurface() };
+    const localGeology =
+      this.descriptor.profile === "local" &&
+      this.descriptor.layers.some((l) => l.attribution.includes("Local geology V2"));
+    const presentation = { ...settings, settlement: this.settlementSurface(), localGeology };
     const enabled = new Map(
       presentation.fields.filter((field) => field.visible).map((field) => [field.channel, field])
     );

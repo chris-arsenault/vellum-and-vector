@@ -2,10 +2,12 @@ import type { MapRef } from "./generated";
 import type { EditCommand, EditHistory, EditOutcome } from "./generatedEditing";
 import type { NewMapRequest, TerrainEdit, TerrainOutcome } from "./generatedAuthoring";
 import type { ReadOptions } from "./services";
+import type { GeologyAction, GeologyReply } from "./geology";
 
 /** Real-scale and authored-map authoring runs on the host that owns the map catalogue
  * (ADR 0016, ADR 0019). */
 export interface MapEditing {
+  geology<A extends GeologyAction>(action: A, options?: ReadOptions): Promise<GeologyReply<A>>;
   /** A blank all-ocean map to author (ADR 0019). */
   newMap(request: NewMapRequest, options?: ReadOptions): Promise<MapRef>;
   /** Shape an authored map's terrain; the raster is rewritten in place. */

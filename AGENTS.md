@@ -42,8 +42,10 @@ tables or settings, and do not rebuild working code to satisfy a narrower readin
 **Where chance comes from.** A rule that is decided by weighing options and taking the
 best is constructed, however many fields it weighs. Write a rule as many small steps
 that chance takes part in, and take that chance from
-`crates/atlas-generation/src/chance.rs`. Its "What to reach for" table names the piece
-for each need:
+`crates/atlas-chance/src/chance.rs`. Its "What to reach for" table names the piece
+for each need. The [process sampling guide](docs/process-noise.md) covers spatial
+spectra, footprints, sparse and raster conditioning, and distributions for events,
+paths and time. Its gallery runs on small inputs without growing a map.
 
 - one of several weighed options: a ticket, or each option's own weighted draw;
 - the next piece of something growing: the cheapest or best with chance in the score;
@@ -61,7 +63,7 @@ The geology and river rules the first pieces were taken from are patterns to cop
 fracture grows as a walk (`field/fractures/growth.rs`), a river takes one of two lower
 neighbours by a weighted ticket (`water/guidance.rs`), water crosses flat ground
 through noise corridors (`water/drainage.rs`), a continent takes the cheapest province
-on its front with chance in the cost (`tectonics/allocation.rs`). `chance/examples.rs`
+on its front with chance in the cost (`tectonics/allocation.rs`). `crates/atlas-generation/src/chance/examples.rs`
 is the pattern for a new rule: a town wall grown by builders who walk the town's edge,
 worn in shifting patches and rebuilt along what stands, with the two checks every rule
 needs: under many rolls the results are unlike one another, and with chance taken away
@@ -412,9 +414,15 @@ workflows and the product's physical-plausibility requirements.
 Lint is a CI gate (complexity, lines per function and lines per file on every
 `.ts`); lint the touched directory before testing. `make test-architecture`,
 part of `make ci`, flags object, `Map`, Proxy or comparator substitutes for the
-typed numeric structures in `crates/atlas-generation/src/hpc/` and any regional
+typed numeric structures in `crates/atlas-hpc/` and any regional
 representation outside the shared field and lattice. A generation site that no
 structure fits carries `// hpc-exempt: <reason>` on its line or the line before.
+
+For V2 numerical loops, consult the collection guide in `crates/atlas-hpc/src/lib.rs`.
+Use `make test-perf` to compare representative collection sizes and densities. Reuse
+caller-owned scratch across repeated operations when its lifetime fits the workload.
+For collections alone, run `cargo +stable bench -p atlas-hpc --bench collections`. The
+V2 workload comparison is `cargo +stable bench -p atlas-generation-v2 --bench geology`.
 
 ### Test boundaries — hard requirements
 
@@ -456,17 +464,18 @@ structure fits carries `// hpc-exempt: <reason>` on its line or the line before.
   A large dimension entered to test a form is configuration, not permission to
   generate that world. Test physical algorithms and people's operations and
   classifiers in Vitest, on small explicit fields.
-- When resuming a generation investigation, read the active plan's decisions and use
-  `scripts/local-atlas.sh experiment history <city-or-process>` to find the saved trials.
-  Reuse the measurements for an unchanged question. Record a settled result once in
-  the active plan with its capture, what was measured, the conclusion and the trial
-  path. Replace any phase note that still directs a future session to investigate it.
-  Before another generation, identify what changed and which open decision the result
-  can settle. A contradictory observation is a reason to reopen a finding.
-- A check that needs a generated map runs natively on the
-  [local atlas](docs/local-atlas.md): its one kept world, and real-scale maps opened from
-  it with `make local-real`. A failed job resumes with `make local-resume` after the fix.
-  Do not generate in a browser to verify generation, and do not write another driver.
+- The local atlas harness is V2-exclusive. For fast generation feedback, use
+  `cargo +stable test -p atlas-chance -p atlas-generation-v2` on explicit inputs.
+  Check the active plan and existing V2 map folders before generating another map.
+  Reuse measurements for an unchanged question. Before generating, identify what
+  changed and which open decision the result can settle. Record a settled result
+  once in the active plan with the inputs, measurement, conclusion and trial path.
+  Replace any phase note that still directs a future session to investigate it.
+  A contradictory observation is a reason to reopen a finding.
+- When a finished map is needed, use the native [local atlas](docs/local-atlas.md).
+  `make local-world` opens or creates the kept V2 world. `make local-region` or the
+  harness `region` command refines a selection. `geology` inspects or varies individual
+  candidates. Check a rule on a small input first. Browser tests use supplied maps.
 - Query the local map database through `scripts/local-atlas.sh sql -c '…'` or
   `make local-sql`. The harness opens the local database socket directly. Run it
   without `with-cred` or a hand-written Docker invocation.

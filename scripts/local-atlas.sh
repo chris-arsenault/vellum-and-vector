@@ -157,10 +157,11 @@ server_up() {
     command -v cmake >/dev/null || { echo "Put CMake on PATH to build the native server" >&2; exit 1; }
     (cd "$root" && cargo build --release -p atlas-host --bin atlas_server --bin local_atlas)
   fi
+  require_v2_harness
   local pid running
   if [[ -s "$runtime/server.pid" ]] && read -r pid < "$runtime/server.pid" &&
       [[ "$(cat "/proc/$pid/comm" 2>/dev/null)" == atlas_server ]]; then
-    running="$("$root/target/release/local_atlas" running)" || {
+    running="$("$root/target/release/local_atlas" server-active-jobs)" || {
       echo "Cannot read running jobs on port $port. The server is still running." >&2
       return 1
     }
@@ -241,9 +242,20 @@ profile() {
   head -25 "$out/report.txt"
 }
 
+require_v2_harness() {
+  local binary="$root/target/release/local_atlas"
+  if [[ ! -x "$binary" ]] || [[ "$("$binary" --version 2>/dev/null)" != "local_atlas V2" ]]; then
+    echo "Build the V2 server and harness with make local-up." >&2
+    return 1
+  fi
+}
+
+if [[ "${1:-}" == --built ]]; then shift; fi
 case "${1:-}" in
   view)
     shift
+    require_v2_harness
+    "$root/target/release/local_atlas" check-map "${1:-}"
     reports="$root/.artifacts/local-atlas/maps"
     if [[ ! -f "$reports/${1:-}/map.json" ]]; then reports="$home/maps"; fi
     exec node "$root/scripts/local-atlas-view.mjs" "$reports" "http://$host:$port" "$@"
@@ -253,14 +265,6 @@ case "${1:-}" in
     terminal=(-i)
     if [[ -t 0 && -t 1 ]]; then terminal+=(-t); fi
     exec docker exec "${terminal[@]}" "$database" psql -X -w -v ON_ERROR_STOP=1 -U atlas_map_reader -d vellum_maps "$@"
-    ;;
-  running | --built)
-    if [[ "$1" == --built ]]; then shift; fi
-    if [[ ! -x "$root/target/release/local_atlas" ]]; then
-      echo "Run make local-up to build the server and its matching local atlas harness." >&2
-      exit 1
-    fi
-    exec "$root/target/release/local_atlas" "$@"
     ;;
   profile)
     profile "${2:-30}"
@@ -283,24 +287,18 @@ case "${1:-}" in
     docker volume rm "$volume" >/dev/null 2>&1 || true
     rm -rf "$home"
     ;;
-  "" | -h | --help)
-    echo "Usage: $0 up|down|reset|profile [seconds]|sql [psql options], or a harness command:" >&2
-    cd "$root" && cargo run --quiet --release -p atlas-host --bin local_atlas
-    ;;
-  experiment)
-    if [[ ! -x "$root/target/release/local_atlas" ]]; then
-      echo "Build the harness with cargo build --release -p atlas-host --bin local_atlas" >&2
-      exit 1
-    fi
-    if [[ "${2:-}" == run && -f "$home/credentials.env" ]]; then
-      credentials
-      export ATLAS_EXPERIMENT_MAP_URL="postgresql://atlas_map_reader:$ATLAS_LOCAL_MAP_READER_PASSWORD@127.0.0.1:$database_port/vellum_maps"
-      export ATLAS_EXPERIMENT_GENERATION_URL="postgresql://atlas_generation:$ATLAS_LOCAL_GENERATION_PASSWORD@127.0.0.1:$database_port/vellum_generation"
-    fi
+  world|region|geology|summary|compare|history|raster)
+    require_v2_harness
     exec "$root/target/release/local_atlas" "$@"
     ;;
-  # Every other command is the Rust harness: world, real, region, resume, summary, ...
+  ""|-h|--help|help)
+    echo "Local atlas V2: up, down, world, region, geology, summary, compare, history, raster, view, profile, sql, reset."
+    if [[ -x "$root/target/release/local_atlas" ]] && require_v2_harness; then
+      exec "$root/target/release/local_atlas" --help
+    fi
+    ;;
   *)
-    cd "$root" && exec cargo run --quiet --release -p atlas-host --bin local_atlas -- "$@"
+    echo "Unsupported V2 harness command '$1'. Run scripts/local-atlas.sh --help." >&2
+    exit 2
     ;;
 esac

@@ -18,12 +18,15 @@ fn temporary(name: &str) -> PathBuf {
     std::env::temp_dir().join(format!("atlas-authored-{name}-{}", uuid::Uuid::new_v4()))
 }
 fn blank() -> (MapStore, MapRef, MapFiles) {
+    blank_profile(AuthoredProfile::World)
+}
+fn blank_profile(profile: AuthoredProfile) -> (MapStore, MapRef, MapFiles) {
     let mut store =
         MapStore::open_database(Rc::new(Database::open(temporary("maps")).unwrap())).unwrap();
     let files = MapFiles::new(temporary("assets"));
     let request = NewMapRequest {
         name: "Test world".into(),
-        profile: AuthoredProfile::World,
+        profile,
         width: Some(1000.0),
         height: Some(500.0),
     };
@@ -61,6 +64,63 @@ fn island(reference: &MapRef) -> serde_json::Value {
         "kind":"landmass","name":"Isle",
         "geometry":{"type":"Polygon","coordinates":[[[300,150],[700,150],[700,350],[300,350],[300,150]]]},
         "attributes":{},"creatorLayer":null}]})
+}
+
+#[test]
+fn the_geology_stage_adopts_the_actual_gis_coast_and_reopens_its_private_checkpoint() {
+    let (mut store, source, files) = blank_profile(AuthoredProfile::Region);
+    call(&store, &files, &TerrainHistory::default(), island(&source));
+    let root = temporary("private-geology");
+    let mut stage = atlas_host::geology::Workspace::default();
+    let mut execute = |action| {
+        stage
+            .execute(
+                serde_json::from_value(action).unwrap(),
+                &mut store,
+                &files,
+                &root,
+            )
+            .unwrap()
+    };
+    let initial = execute(json!({"action":"start","adopt":source}));
+    let land = |v: &serde_json::Value| {
+        v["features"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| f["owner"] == "landmass-topology")
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let original = land(&initial);
+    assert_eq!(original.len(), 1);
+    assert_eq!(original[0]["pinned"], true);
+    let rolled = execute(
+        json!({"action":"vary","candidate":initial["candidate"],"change":{"kind":"reroll","owner":"landmass-topology"}}),
+    );
+    assert_eq!(original, land(&rolled));
+    let published =
+        execute(json!({"action":"accept","candidate":rolled["candidate"],"name":"Adopted island"}));
+    assert_ne!(published["mapId"], json!(source.map_id));
+    let saved = temporary("saved-geology");
+    let r = serde_json::from_value(published.clone()).unwrap();
+    assert_eq!(store.access().open(&r).unwrap().profile, "region");
+    atlas_host::geology::copy_saved(&root, &saved, &r).unwrap();
+    let mut reopened = atlas_host::geology::Workspace::default();
+    let restored = reopened
+        .execute(
+            serde_json::from_value(json!({"action":"start","map":published})).unwrap(),
+            &mut store,
+            &files,
+            &saved,
+        )
+        .unwrap();
+    assert_eq!(land(&restored), original);
+    assert_eq!(restored["prior"], rolled["prior"]);
+    let old=reopened.execute(serde_json::from_value(json!({"action":"earlier","candidate":restored["candidate"],"checkpoint":restored["prior"][0]})).unwrap(),&mut store,&files,&saved).unwrap();
+    assert_eq!(old["lineage"], initial["lineage"]);
+    std::fs::remove_dir_all(root).unwrap();
+    std::fs::remove_dir_all(saved).unwrap();
 }
 
 #[test]

@@ -1,6 +1,6 @@
 import { test as base, expect } from "@playwright/test";
 import { attachPreparedMaps, PreparedMaps } from "./preparedMaps";
-import { installScenarioBoundary } from "./scenarioBoundary";
+import { installSuppliedReplies, installScenarioBoundary } from "./scenarioBoundary";
 
 export { expect } from "@playwright/test";
 export type { Page } from "@playwright/test";
@@ -66,6 +66,7 @@ export const test = storageTest.extend<
         testInfo.tags.includes("@generation") ||
         testInfo.tags.includes("@deferred-authoring"),
     });
+    await page.context().addInitScript(installSuppliedReplies);
     attachPreparedMaps(page, preparedMaps);
     await run(page);
     expect(violations, "Browser scenario boundaries").toEqual([]);

@@ -11,7 +11,7 @@ test("reviews creator choices through the selected host without running generati
     Object.defineProperty(crypto, "randomUUID", { value: undefined, configurable: true });
   });
   await page.goto("/");
-  await page.getByRole("button", { name: "New world", exact: true }).click();
+  await page.getByRole("button", { name: "Historical generation", exact: true }).click();
   await page.getByLabel("World name").fill("Wizard world");
   await page.getByLabel("Generation seed", { exact: true }).fill("73");
   await page.getByLabel("Detail level").selectOption("draft");

@@ -138,6 +138,8 @@ impl BrowserWorkspace {
         };
         self.require_unused(&cleanup.target, &cleanup.maps)?;
         for &id in &cleanup.maps {
+            crate::geology::delete_map(&self.directory.join("geology"), id)?;
+            crate::geology::delete_map(Path::new(super::GEOLOGY), id)?;
             self.saved()?.delete_map(id)?;
             self.maps.delete_map(id)?;
             for inputs in self.input_stores()? {

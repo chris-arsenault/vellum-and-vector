@@ -1,5 +1,29 @@
 # GIS/domain-backed generation workflows
 
+## Continental geology
+
+**New world** opens the geology stage implemented by `atlas-generation-v2`.
+Continents owns land and water boundaries. Geological structure places material
+provinces and fault networks on that geography. Landforms defines the shapes of
+ranges, basins and other relief. Elevation combines those shapes with the coast,
+substrate and author constraints into a signed surface in metres. The surface
+can be queried at a point or sampled into tiles at the requested fidelity.
+
+Each candidate records its seed, instructions and input product revisions. A
+reroll starts from the selected candidate and reruns the affected owners. Drawing
+a height anchor changes terrain within its radius. Redrawing a ridge revises
+both the landform and the terrain it supports. The editor can compare candidates
+and accept any of them. Acceptance writes the effective features and terrain
+raster to GIS through the same finished-map contract in the browser and backend.
+The host retains the generator checkpoint separately for later authoring.
+
+A regional candidate captures the selected parent revision and polygon. It
+inherits identifiable features, adds detail inside the selection and meets the
+parent relief at the edge. An authored world or region can also supply the
+initial land polygons. Those coasts become pinned inputs in a new map.
+
+## Historical generation
+
 Current execution follows [ADR 0015](adr/0015-finished-maps-and-execution-hosts.md).
 The shared Rust engine resolves scoped private inputs on its execution host: browser
 WASM with local storage, or native compute with the LAN database and files. Initial
@@ -1328,7 +1352,7 @@ Connected numerical passes keep frontiers resident and sized by the frontier;
 per-cell labels, ranks, marks and scratch channels are bands. Whole-world orderings
 stream over block runs held in bands.
 
-Frontiers and scratch structures (`crates/atlas-generation/src/hpc/`) hold their entries in
+Frontiers and scratch structures (`crates/atlas-hpc/`) hold their entries in
 typed arrays only, with no per-entry objects, string keys, proxies or comparator
 closures. Their owners release them when their scope ends; they are never paged. A pop returns
 the item; its key or fields are read through an accessor. Float keys are ordered

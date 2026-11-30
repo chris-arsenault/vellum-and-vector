@@ -16,7 +16,7 @@ async function history(page: Page) {
 }
 async function begin(page: Page, name: string) {
   await page.goto("/");
-  await page.getByRole("button", { name: "New world", exact: true }).click();
+  await page.getByRole("button", { name: "Historical generation", exact: true }).click();
   await page.getByLabel("World name").fill(name);
 }
 

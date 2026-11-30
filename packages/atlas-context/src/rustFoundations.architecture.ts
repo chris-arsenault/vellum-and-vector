@@ -5,7 +5,6 @@ import { describe, expect, it } from "vitest";
 
 const root = join(__dirname, "../../..");
 const numericOwners = [
-  "hpc",
   "rock",
   "water",
   "human",
@@ -52,6 +51,7 @@ const numericGuidance =
   "Do not swap a correct sparse structure for a map-sized array or a linear scan.";
 function numericSubstitutes(path: string, text: string) {
   if (
+    !path.includes("/atlas-hpc/src/") &&
     !numericOwners.some((owner) => path.includes(`/${owner}/`)) &&
     !numericFiles.some((file) => path.endsWith(`/${file}`))
   )
@@ -182,25 +182,27 @@ describe("Rust chance and numeric structures", () => {
     // every rule in every domain now draws through it. A file that reaches past it for
     // the hash or the noise octaves writes its own way of drawing again.
     const generation = join(root, "crates/atlas-generation/src");
-    const lowLevel = /\b(hash_unit|hash_signed|fractal_noise|unit_noise|mesh_noise|world_noise)\b/;
-    const files = rustFiles(generation);
+    const v2 = join(root, "crates/atlas-generation-v2/src");
+    const lowLevel =
+      /\b(hash_unit|hash_signed|fractal_noise|unit_noise|mesh_noise|world_noise|indexed_hash)\b|\b(?:atlas_chance|crate)::noise\b/;
+    const files = [...rustFiles(generation), ...rustFiles(v2)];
     expect(files.length).toBeGreaterThan(500);
     expect(
       files.filter((file) => {
-        const path = file.slice(generation.length + 1);
-        if (path === "noise.rs" || path === "chance.rs" || path.startsWith("chance/")) return false;
+        if (file === join(generation, "noise.rs")) return false;
         return lowLevel.test(
           readFileSync(file, "utf8").replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g, "")
         );
       }),
       "These files draw or read noise directly. Take chance from " +
-        "crates/atlas-generation/src/chance.rs instead: its 'What to reach for' table names " +
+        "crates/atlas-chance/src/chance.rs instead: its 'What to reach for' table names " +
         "the piece for a choice, a spread, a line, a patchy share, a size or a level that " +
-        "wanders, and chance/examples.rs shows a rule built from them."
+        "wanders. crates/atlas-generation/src/chance/examples.rs grows a town wall with these primitives."
     ).toEqual([]);
   });
   it("the numeric structure scope actually covers Rust sources", () => {
     const files = [
+      ...rustFiles(join(root, "crates/atlas-hpc/src")),
       ...numericOwners.flatMap((owner) =>
         rustFiles(join(root, "crates/atlas-generation/src", owner))
       ),
@@ -213,8 +215,12 @@ describe("Rust chance and numeric structures", () => {
     ).toEqual([]);
   });
   it("rejects numerical substitutes while allowing query and cache metadata", () => {
-    expect(numericSubstitutes("/hpc/index.rs", "use std::collections::HashMap;")).toHaveLength(1);
-    expect(numericSubstitutes("/hpc/order.rs", "values.sort_by(|a,b| a.cmp(b));")).toHaveLength(1);
+    expect(
+      numericSubstitutes("/atlas-hpc/src/index.rs", "use std::collections::HashMap;")
+    ).toHaveLength(1);
+    expect(
+      numericSubstitutes("/atlas-hpc/src/order.rs", "values.sort_by(|a,b| a.cmp(b));")
+    ).toHaveLength(1);
     expect(numericSubstitutes("/execution.rs", "use std::collections::HashMap;")).toEqual([]);
     expect(numericSubstitutes("/rock/cargo.rs", "use std::collections::BTreeMap;")).toHaveLength(1);
     expect(numericSubstitutes("/water/column.rs", "use std::collections::HashMap;")).toHaveLength(
@@ -243,11 +249,24 @@ describe("Rust crate dependency boundary", () => {
     // What a generator publishes through depends on the map values and on no generator.
     const publication = ["atlas-map", "serde", "serde_json", "ts-rs", "bytemuck", "tiff", "rayon"];
     const allowedBy: Record<string, string[]> = {
+      "atlas-hpc": [],
       "atlas-map": ["serde", "serde_json", "ts-rs", "rstar"], // rstar: in-memory bounds index; no host capability.
       "atlas-names": ["serde", "serde_json"],
       "atlas-publication": publication,
+      "atlas-chance": ["atlas-map", "rustfft"], // Spatial power spectra on the execution host.
+      "atlas-generation-v2": [
+        "atlas-hpc",
+        "atlas-chance",
+        "atlas-map",
+        "atlas-publication",
+        "rstar",
+        "serde",
+        "serde_json",
+      ],
       "atlas-generation": [
+        "atlas-hpc",
         ...publication,
+        "atlas-chance",
         "atlas-publication",
         "atlas-names",
         "ciborium", // Value encoding for owner mementos; no host or storage service.

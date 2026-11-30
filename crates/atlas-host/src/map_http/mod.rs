@@ -91,6 +91,18 @@ fn handle(request: &mut Request, services: &Services) -> io::Result<ResponseBox>
             // A server map is retained as it is edited; no Save is needed.
             "/api/maps/editing" => {
                 let value: serde_json::Value = decode_request(request)?;
+                if value["method"] == "geology" {
+                    let action = serde_json::from_value(value["args"][0].clone())?;
+                    let jobs = services.jobs.as_ref().ok_or_else(|| {
+                        io::Error::other("Generation is not configured on this server")
+                    })?;
+                    let reply = jobs.geology(action, &mut *lock(&services.writer)?)?;
+                    let bytes = atlas_gis::map_store::codec::encode(&reply)?;
+                    return Ok(Response::from_data(bytes)
+                        .with_header(header("Content-Type", "application/cbor")?)
+                        .with_header(header("Cache-Control", "no-store")?)
+                        .boxed());
+                }
                 if let Some(call) = crate::structure_maps::StructureCall::parse_value(value.clone())
                 {
                     let opened = call.execute(&mut *lock(&services.writer)?, &services.files)?;

@@ -21,11 +21,30 @@ declare global {
     atlasScenario: { rendering: boolean; generation: boolean };
     generationFixtureInput?: unknown;
     generationCalls: string[];
+    generationJobReply: (call: SuppliedCall) => unknown;
     generationFixtureJobs?: GenerationStatus[];
     /** The whole request of the last supplied create, refine or regenerate call. */
     generationFixtureRequest?: SuppliedCall["request"];
     /** The prepared map a supplied Refine reply publishes as the created child. */
     generationFixtureChild?: unknown;
+    supplyGeology: (
+      worker: Worker,
+      message: {
+        id: number;
+        operation?: {
+          service: string;
+          call?: { method: string; args: { action: string; candidate?: string }[] };
+        };
+      }
+    ) => boolean;
+    geologyFixture?: {
+      first: unknown;
+      second: unknown;
+      result: unknown;
+      accepted?: string;
+      local?: unknown;
+      requestedLevel?: string;
+    };
   }
 }
 
@@ -64,18 +83,6 @@ export function installScenarioBoundary({ rendering, generation = false }: Scena
           result: null as unknown,
           message: null,
         };
-        const jobReply = (call: SuppliedCall) => {
-          if (call.method === "jobs" && window.generationFixtureJobs)
-            return window.generationFixtureJobs;
-          const job = window.generationFixtureJobs?.find(
-            (job) => job.jobId === call.request?.job_id
-          );
-          if (call.method === "resume" && job)
-            return Object.assign(job, { state: "running", step: "Resuming latest checkpoint" });
-          return call.method === "observe" && job
-            ? { events: [{ kind: "status", status: job }], status: job, next: 1 }
-            : null;
-        };
         // Refine's job publishes its child into the working store; reading the prepared child
         // copies it there before the app attaches it to the parent's region.
         const published = () => {
@@ -86,22 +93,24 @@ export function installScenarioBoundary({ rendering, generation = false }: Scena
         };
         const supplied = (call: SuppliedCall | null) => {
           if (!generation || !call) return null;
-          const reply = jobReply(call);
+          const reply = window.generationJobReply(call);
           if (reply) return reply;
           if (["create", "refine", "regenerate"].includes(call.method)) {
             window.generationFixtureInput = structuredClone(
               call.method === "create" ? call.request!.recipe : call.request!.configuration
             );
             window.generationFixtureRequest = structuredClone(call.request);
-            const result = call.method === "refine" ? published() : null;
-            return Object.assign(completed, { result });
+            return Object.assign(completed, {
+              result: call.method === "refine" ? published() : null,
+            });
           }
           if (call.method === "observe" && call.request?.job_id === completed.jobId)
             return { events: [{ kind: "status", status: completed }], status: completed, next: 1 };
           return null;
         };
         worker.postMessage = (value, options?: Transferable[] | StructuredSerializeOptions) => {
-          const call = value?.operation?.service === "generation" ? value.operation.call : null;
+          if (window.supplyGeology(worker, value)) return;
+          const call = value.operation.service === "generation" ? value.operation.call : null;
           if (call) window.generationCalls.push(call.method);
           const reply = supplied(call);
           const event = new MessageEvent("message", { data: { id: value.id, value: reply } });
@@ -114,4 +123,47 @@ export function installScenarioBoundary({ rendering, generation = false }: Scena
       return worker;
     },
   });
+}
+
+export function installSuppliedReplies() {
+  window.generationJobReply = (call: SuppliedCall) => {
+    if (call.method === "jobs" && window.generationFixtureJobs) return window.generationFixtureJobs;
+    const job = window.generationFixtureJobs?.find((job) => job.jobId === call.request?.job_id);
+    if (call.method === "resume" && job)
+      return Object.assign(job, { state: "running", step: "Resuming latest checkpoint" });
+    return call.method === "observe" && job
+      ? { events: [{ kind: "status", status: job }], status: job, next: 1 }
+      : null;
+  };
+
+  function candidate(
+    fixture: Window["geologyFixture"],
+    action: { action: string; candidate?: string; local?: { kind: string } }
+  ) {
+    if (action.action === "available") return Boolean(fixture?.local);
+    if (action.action === "discard") return null;
+    if (!window.atlasScenario.generation || !fixture)
+      throw new Error("UI scenarios must supply geology candidates.");
+    if (action.action === "accept") {
+      fixture.accepted = action.candidate;
+      return fixture.result;
+    }
+    if (action.action === "start" && action.local) {
+      fixture.requestedLevel = action.local.kind;
+      return fixture.local;
+    }
+    return action.action === "start" ? fixture.first : fixture.second;
+  }
+  window.supplyGeology = (worker, message) => {
+    const call = message.operation?.call;
+    if (message.operation?.service !== "editing" || call?.method !== "geology") return false;
+    const [action] = call.args;
+    const response = candidate(window.geologyFixture, action);
+    queueMicrotask(() =>
+      worker.dispatchEvent(
+        new MessageEvent("message", { data: { id: message.id, value: response } })
+      )
+    );
+    return true;
+  };
 }

@@ -19,9 +19,9 @@ gives a visibly different result.
 
 **Chance comes from one place.** A rule that weighs its options and takes the best, or
 cuts a field at a level, is constructed. Write a rule as many small steps that chance
-takes part in, and take that chance from `crates/atlas-generation/src/chance.rs`: its
+takes part in, and take that chance from `crates/atlas-chance/src/chance.rs`: its
 "What to reach for" table names the piece for a choice, a spread, a line, a patchy share,
-a size, or a level that wanders over eras. `chance/examples.rs` there is the pattern for a
+a size, or a level that wanders over eras. `crates/atlas-generation/src/chance/examples.rs` is the pattern for a
 rule and for the many-rolls check that proves it, and
 `cargo +stable test -p atlas-generation --lib gallery_of_chance -- --ignored --nocapture`
 draws every piece in a second. Before reporting a rule done, list where chance enters it
@@ -113,6 +113,8 @@ map's current revision has not changed.
 
 Use `pnpm dev`, `make ci`, `make build` and `make test-browser`, as documented in
 [README.md](README.md#local-development). No credentials, API or database are needed.
-Checks that need a generated map run natively on the [local atlas](docs/local-atlas.md)
-(`make local-up`, `make local-world`, `make local-real`) against its one kept world, never
-by generating in a browser.
+Check chance, noise and continental geology on small inputs with
+`cargo +stable test -p atlas-chance -p atlas-generation-v2`. For an actual map, the
+[local atlas](docs/local-atlas.md) runs V2 exclusively. `make local-up` builds its
+native host and harness, `make local-world` opens or creates the kept V2 world,
+and `make local-region` refines a selection. Browser tests use supplied maps.

@@ -181,13 +181,27 @@ impl Job {
     }
 }
 pub struct Jobs {
+    geology: Mutex<crate::geology::Workspace>,
     settings: Settings,
     jobs: Mutex<BTreeMap<String, Job>>,
 }
 impl Jobs {
+    pub fn geology(
+        &self,
+        action: crate::geology::Action,
+        store: &mut dyn atlas_gis::map_store::MapAccess,
+    ) -> io::Result<Value> {
+        self.geology.lock().map_err(poisoned)?.execute(
+            action,
+            store,
+            &self.settings.assets,
+            &self.settings.resources.join(".geology"),
+        )
+    }
     pub fn new(settings: Settings) -> io::Result<Self> {
         let jobs = retention::load(&settings.resources.join(".jobs"))?;
         Ok(Self {
+            geology: Mutex::default(),
             settings,
             jobs: Mutex::new(jobs),
         })

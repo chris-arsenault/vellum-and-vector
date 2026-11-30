@@ -9,3 +9,5 @@ export { structureVocabulary } from "./generatedStructure";
 export type * from "./registry";
 export type { MapNavigation, NavigationOperations } from "./navigation";
 export type { MapEditing } from "./editing";
+export type * from "./geology";
+export { geologyProductNames } from "./geology";

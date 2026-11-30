@@ -2,8 +2,7 @@
 use atlas_map::{Geometry, Position};
 use std::{io, path::Path};
 use tiny_skia::{
-    Color, FillRule, LineCap, LineJoin, Paint, PathBuilder, Pixmap, PixmapPaint, Stroke,
-    StrokeDash, Transform,
+    Color, FillRule, LineCap, LineJoin, Paint, PathBuilder, Pixmap, Stroke, Transform,
 };
 
 pub type Point = [f64; 2];
@@ -117,9 +116,6 @@ impl Canvas {
             scale,
         })
     }
-    pub fn height(&self) -> u32 {
-        self.pixmap.height()
-    }
     pub fn pixels(&self, metres: f64) -> f64 {
         metres * self.scale
     }
@@ -221,10 +217,6 @@ impl Canvas {
             );
         }
     }
-    /// Draws a line `width` metres wide, at least `least` pixels.
-    pub fn line(&mut self, points: &[Point], width: f64, least: f64, hex: &str) {
-        self.lines(&[points.to_vec()], width, least, &Self::paint(hex), false);
-    }
     /// Draws every line and ring of a geometry.
     pub fn outline(&mut self, geometry: &Geometry, width: f64, least: f64, hex: &str) {
         self.lines(
@@ -248,20 +240,6 @@ impl Canvas {
             (255. * opacity).round() as u8,
         ));
         self.lines(lines, width, 0., &paint, false);
-    }
-    pub fn dashed(&mut self, points: &[Point], width: f64, hex: &str) {
-        let Some(path) = self.path(&[points.to_vec()], false) else {
-            return;
-        };
-        let mut stroke = self.stroke(width, 1.);
-        stroke.dash = StrokeDash::new(vec![3. * stroke.width, 2. * stroke.width], 0.);
-        self.pixmap.stroke_path(
-            &path,
-            &Self::paint(hex),
-            &stroke,
-            Transform::identity(),
-            None,
-        );
     }
     fn lines(&mut self, lines: &[Vec<Point>], width: f64, least: f64, paint: &Paint, closed: bool) {
         let Some(path) = self.path(lines, closed) else {
@@ -298,38 +276,8 @@ impl Canvas {
             );
         }
     }
-    /// Places another picture with its top left corner at `(x, y)` pixels.
-    pub fn place(&mut self, other: &Canvas, x: i32, y: i32) {
-        self.pixmap.draw_pixmap(
-            x,
-            y,
-            other.pixmap.as_ref(),
-            &PixmapPaint::default(),
-            Transform::identity(),
-            None,
-        );
-    }
-    /// A canvas of exactly this many pixels, for laying pictures side by side.
-    pub fn sheet(width: u32, height: u32, background: &str) -> io::Result<Self> {
-        Self::new(
-            width,
-            Frame {
-                west: 0.,
-                south: 0.,
-                width: f64::from(width),
-                height: f64::from(height),
-            },
-            background,
-        )
-    }
     pub fn save(&self, path: &Path) -> io::Result<()> {
         self.pixmap.save_png(path).map_err(io::Error::other)
-    }
-    /// Sets one pixel, counting rows from the top.
-    pub fn set(&mut self, x: u32, y: u32, [r, g, b]: [u8; 3]) {
-        let width = self.pixmap.width();
-        let pixel = &mut self.pixmap.pixels_mut()[(y * width + x) as usize];
-        *pixel = tiny_skia::PremultipliedColorU8::from_rgba(r, g, b, 255).unwrap_or(*pixel);
     }
 }
 

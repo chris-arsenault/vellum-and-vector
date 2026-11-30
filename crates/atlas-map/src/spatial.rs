@@ -41,15 +41,20 @@ impl BoundsIndex {
         self.tree.insert(entry(bounds));
         self.envelopes[id] = bounds;
     }
-    pub fn query(&self, Bounds(w, s, e, n): Bounds) -> Vec<usize> {
-        let envelope = rstar::AABB::from_corners([w, s], [e, n]);
-        let mut ids: Vec<_> = self
-            .tree
-            .locate_in_envelope_intersecting(envelope)
-            .map(|item| item.data)
-            .collect();
-        ids.sort_unstable();
+    pub fn query(&self, bounds: Bounds) -> Vec<usize> {
+        let mut ids = Vec::new();
+        self.query_into(bounds, &mut ids);
         ids
+    }
+    pub fn query_into(&self, Bounds(w, s, e, n): Bounds, ids: &mut Vec<usize>) {
+        let envelope = rstar::AABB::from_corners([w, s], [e, n]);
+        ids.clear();
+        ids.extend(
+            self.tree
+                .locate_in_envelope_intersecting(envelope)
+                .map(|item| item.data),
+        );
+        ids.sort_unstable();
     }
 
     /// Squared envelope distance is a lower bound on distance to the feature.

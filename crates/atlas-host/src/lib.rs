@@ -29,6 +29,7 @@ pub mod generation_review;
 pub mod generation_rules;
 pub mod generation_submission;
 pub mod generation_world;
+pub mod geology;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod host_memory;
 pub mod job_files;

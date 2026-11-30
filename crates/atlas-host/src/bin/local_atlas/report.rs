@@ -4,13 +4,27 @@
 use crate::{
     client::Server,
     picture::{Canvas, Extent, Frame, Point},
-    town::{roof, BACKGROUND, BUILDING_EDGE, FIELD, FOOTPATH, PLOT, STREET},
     write_json,
 };
 use atlas_map::{Geometry, MapFeature, MapRef};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, fs, io, path::Path};
+
+pub const BACKGROUND: &str = "#d9ddc7";
+pub const FIELD: (&str, &str) = ("#d4c9a5", "#b3a682");
+pub const PLOT: (&str, &str) = ("#e7ddbf", "#ae9f81");
+pub const STREET: &str = "#82796b";
+pub const FOOTPATH: &str = "#866e53";
+pub const BUILDING_EDGE: &str = "#65584f";
+/// Roof colour by a building's function: residential, civic or economic.
+pub fn roof(function: &str) -> &'static str {
+    match function {
+        "civic" => "#587689",
+        "economic" => "#bc883a",
+        _ => "#ab6e58",
+    }
+}
 
 #[derive(Deserialize)]
 struct Page {
@@ -348,6 +362,7 @@ pub fn report(server: &Server, reference: &MapRef, directory: &Path) -> io::Resu
     // hpc-exempt: towns by name, in first-seen order of their buildings.
     let mut towns = Vec::<(String, Town)>::new();
     let mut things = Vec::new();
+    let mut exposures = Vec::new();
     let mut annals = Vec::new();
     // A city map's blocks and districts, for a picture framed on the city.
     let mut city: Option<Extent> = None;
@@ -400,6 +415,9 @@ pub fn report(server: &Server, reference: &MapRef, directory: &Path) -> io::Resu
                 town.sum[1] += (s + n) / 2.;
             }
             things.extend(drawn(&feature, real_scale));
+            if matches!(feature.kind.as_str(), "outcrop" | "ledge") {
+                exposures.push((feature.kind, feature.geometry));
+            }
         })?;
     }
     for (name, town) in &towns {
@@ -417,12 +435,34 @@ pub fn report(server: &Server, reference: &MapRef, directory: &Path) -> io::Resu
     fs::write(directory.join("summary.txt"), summary.clone() + "\n")?;
     println!("{summary}");
     things.sort_by_key(|thing| thing.layer);
-    let mut written = vec![picture(
-        &things,
-        Frame::around(bounds, 4. / 3., if real_scale { 0.04 } else { 0. }, 0.),
-        directory,
-        "map.png",
-    )?];
+    let frame = Frame::around(bounds, 4. / 3., if real_scale { 0.04 } else { 0. }, 0.);
+    let layers = map["layers"].as_array().cloned().unwrap_or_default();
+    let geology = layers.iter().any(|l| {
+        l["attribution"].as_array().is_some_and(|a| {
+            a.iter()
+                .any(|v| v == "Continental geology V2" || v == "Local geology V2")
+        })
+    });
+    let overview = if let Some(layer) = layers.iter().find(|l| geology && l["id"] == "terrain") {
+        let layer = serde_json::from_value::<atlas_map::MapLayer>(layer.clone())?;
+        let mut canvas = Canvas::new(
+            PICTURE,
+            Frame::around(bounds, (e - w) / (n - s), 0., 0.),
+            BACKGROUND,
+        )?;
+        canvas.surface(
+            &surface_image(server, reference, &layer, map["profile"] == "local")?,
+            layer.bounds,
+            &serde_json::from_value(map["footprint"].clone())?,
+        );
+        draw_exposures(&mut canvas, &exposures);
+        let path = directory.join("map.png");
+        canvas.save(&path)?;
+        path.display().to_string()
+    } else {
+        picture(&things, frame, directory, "map.png")?
+    };
+    let mut written = vec![overview];
     if let Some(city) = city {
         written.extend(city_pictures(
             server, reference, &map, city, &things, directory,
@@ -502,7 +542,7 @@ fn city_pictures(
         )?;
         let layer: atlas_map::MapLayer = serde_json::from_value(layer.clone())?;
         let footprint = serde_json::from_value(map["footprint"].clone())?;
-        let image = surface_image(server, reference, &layer)?;
+        let image = surface_image(server, reference, &layer, false)?;
         canvas.surface(&image, layer.bounds, &footprint);
         for thing in things.iter().filter(|t| t.initial_city) {
             draw_feature(&mut canvas, thing);
@@ -554,10 +594,23 @@ fn text(value: &Value) -> String {
     value.as_str().unwrap_or_default().to_owned()
 }
 
+fn draw_exposures(canvas: &mut Canvas, exposures: &[(String, Geometry)]) {
+    for (kind, geometry) in exposures {
+        let (ink, width) = if kind == "outcrop" {
+            ("#743e24", 2.)
+        } else {
+            ("#433849", 2.5)
+        };
+        canvas.outline(geometry, 0., width + 2.5, "#fff2db");
+        canvas.outline(geometry, 0., width, ink);
+    }
+}
+
 fn surface_image(
     server: &Server,
     reference: &MapRef,
     layer: &atlas_map::MapLayer,
+    local: bool,
 ) -> io::Result<tiny_skia::Pixmap> {
     use atlas_gis::raster_values::Raster;
     let atlas_map::LayerSource::Raster(source) = &layer.source else {
@@ -573,6 +626,23 @@ fn surface_image(
     let (classes, value) =
         band("value").ok_or_else(|| io::Error::other("Land cover needs a value band"))?;
     let coverage = band("coverage").map(|(_, index)| *index);
+    let relief = if local && layer.id == "terrain" {
+        let (low, high) = classes
+            .range
+            .ok_or_else(|| io::Error::other("Local terrain needs its elevation range"))?;
+        let index = |id| {
+            band(id)
+                .map(|(_, i)| *i)
+                .ok_or_else(|| io::Error::other(format!("Missing {id} band")))
+        };
+        Some((
+            (low as f32, high as f32),
+            index("east-gradient")?,
+            index("north-gradient")?,
+        ))
+    } else {
+        None
+    };
     let colors: BTreeMap<_, _> = classes
         .categories
         .iter()
@@ -602,9 +672,68 @@ fn surface_image(
                 continue;
             }
         }
-        if let Some(color) = colors.get(&(raster.sample(*value, at)? as i32)) {
+        let height = raster.sample(*value, at)?;
+        if let Some((range, east, north)) = relief {
+            *pixel = local_relief(
+                height,
+                range,
+                raster.sample(east, at)?,
+                raster.sample(north, at)?,
+            );
+            continue;
+        }
+        if layer.id == "terrain" {
+            let (lo, hi, scale) = if height < 0. {
+                ([132., 184., 192.], [42., 82., 110.], 3500.)
+            } else {
+                ([170., 183., 143.], [231., 219., 194.], 2800.)
+            };
+            let west = raster.sample(*value, (at.0.saturating_sub(1), at.1))?;
+            let shade = ((height - west) * 0.17).clamp(-42., 42.);
+            let shade_band =
+                |i: usize| (lo[i] + (hi[i] - lo[i]) * (height.abs() / scale).min(1.) + shade) as u8;
+            *pixel =
+                tiny_skia::ColorU8::from_rgba(shade_band(0), shade_band(1), shade_band(2), 255)
+                    .premultiply();
+        } else if let Some(color) = colors.get(&(height as i32)) {
             *pixel = *color;
         }
     }
     Ok(image)
+}
+
+/// Local elevation tint in metres. Sea level separates the two ramps even on a coastal sheet.
+fn local_relief(
+    height: f32,
+    (low, high): (f32, f32),
+    east: f32,
+    north: f32,
+) -> tiny_skia::PremultipliedColorU8 {
+    let land = [
+        [59., 88., 76.],
+        [117., 150., 119.],
+        [190., 192., 141.],
+        [222., 197., 158.],
+        [248., 240., 217.],
+    ];
+    let water = [
+        [39., 74., 105.],
+        [62., 107., 138.],
+        [90., 144., 166.],
+        [132., 177., 189.],
+        [192., 216., 215.],
+    ];
+    let (colors, min, max) = if height < 0. {
+        (&water, low, high.min(0.))
+    } else {
+        (&land, low.max(0.), high)
+    };
+    let t = (0.5 + (height - (min + max) * 0.5) / (max - min).max(1.)).clamp(0., 1.) * 4.;
+    let i = (t as usize).min(3);
+    let shade = (95. * (0.8 * east - 0.6 * north)).clamp(-48., 48.);
+    let channel = |band: usize| {
+        (colors[i][band] + (t - i as f32) * (colors[i + 1][band] - colors[i][band]) + shade).round()
+            as u8
+    };
+    tiny_skia::ColorU8::from_rgba(channel(0), channel(1), channel(2), 255).premultiply()
 }

@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/atlas-map", "crates/atlas-gis", "crates/atlas-publication", "crates/atlas-generation", "crates/atlas-host", "crates/atlas-names"]
+members = ["crates/atlas-hpc", "crates/atlas-chance", "crates/atlas-map", "crates/atlas-gis", "crates/atlas-publication", "crates/atlas-generation", "crates/atlas-generation-v2", "crates/atlas-host", "crates/atlas-names"]
 resolver = "2"
 
 [workspace.package]
@@ -8,10 +8,14 @@ edition = "2021"
 publish = false
 
 [workspace.dependencies]
+allocation-counter = "0.8.1"
+atlas-hpc = { path = "crates/atlas-hpc" }
+atlas-chance = { path = "crates/atlas-chance" }
 atlas-map = { path = "crates/atlas-map" }
 atlas-gis = { path = "crates/atlas-gis" }
 atlas-publication = { path = "crates/atlas-publication" }
 atlas-generation = { path = "crates/atlas-generation" }
+atlas-generation-v2 = { path = "crates/atlas-generation-v2" }
 atlas-names = { path = "crates/atlas-names" }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"

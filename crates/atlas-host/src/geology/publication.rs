@@ -1,0 +1,407 @@
+use super::{error, Draft};
+use crate::authored_maps::{
+    catalogue_of, descriptor, publish_terrain, vocabulary, AuthoredProfile, NewMapRequest,
+};
+use atlas_generation_v2::{
+    geology::{Geology, LocalScale, Settings, FORMS, HEIGHT, LAND, ROCK},
+    spatial::{at, Sample},
+    summits::SummitWorkspace,
+};
+use atlas_gis::{map_files::MapFiles, map_store::MapAccess};
+use atlas_map::{
+    spatial::{Overlay, SpatialKernel},
+    Bounds, Geometry, Id, LayerSource, MapDescriptor, MapFeature, MapFeatureCatalog, MapLayer,
+    MapRef, Position, PublicationBatch, PublishedAsset, VectorSource,
+};
+use atlas_publication::{catalogue::Catalogue, raster::RasterGrid};
+use serde_json::{json, Value};
+use std::{collections::BTreeMap, io};
+
+#[derive(Default)]
+pub(super) struct Scratch {
+    pub heights: Vec<f32>,
+    pub points: Vec<Position>,
+    summits: SummitWorkspace,
+}
+pub(super) fn tolerance(settings: &Settings, fidelity: f64, continental: f64) -> f64 {
+    if settings.local.is_some() {
+        (fidelity * 0.05).min(0.15)
+    } else {
+        continental
+    }
+}
+pub fn grid(bounds: Bounds, long_side: u32) -> RasterGrid {
+    let w = bounds.2 - bounds.0;
+    let h = bounds.3 - bounds.1;
+    let pixels = |v: f64| (f64::from(long_side) * v / w.max(h)).round().max(1.) as u32;
+    RasterGrid {
+        bounds,
+        width: pixels(w),
+        height: pixels(h),
+    }
+}
+pub(super) fn coverage(
+    footprint: Option<&atlas_map::RegionGeometry>,
+    grid: RasterGrid,
+    k: &dyn SpatialKernel,
+    points: &mut Vec<Position>,
+) -> io::Result<Option<Vec<bool>>> {
+    footprint
+        .map(|f| -> io::Result<Vec<bool>> {
+            points.clear();
+            points.extend((0..grid.count()?).map(|i| {
+                Position::XY(at(
+                    grid.bounds,
+                    (i % grid.width as usize) as f64 / f64::from(grid.width)
+                        + 0.5 / f64::from(grid.width),
+                    1. - ((i / grid.width as usize) as f64 + 0.5) / f64::from(grid.height),
+                ))
+            }));
+            k.covers_points(&atlas_map::regions::as_geometry(f), points)
+                .map_err(error)
+        })
+        .transpose()
+}
+fn form_facts(
+    f: &atlas_generation_v2::landforms::Form,
+    surface: &atlas_generation_v2::surface::Surface,
+    fidelity: f64,
+) -> Result<Value, String> {
+    use atlas_generation_v2::landforms::Shape;
+    let mut facts = json!({"intendedReliefMetres":f.height});
+    if matches!(f.kind, Shape::Outcrop | Shape::Ledge) {
+        if let Some(height) = surface.sample(f.center, fidelity)? {
+            facts["surfaceHeightMetres"] = json!(height);
+        }
+    }
+    Ok(facts)
+}
+fn records(
+    g: &Geology,
+    k: &dyn SpatialKernel,
+    map: &MapDescriptor,
+    summits: &atlas_generation_v2::summits::Summits,
+    surface: &atlas_generation_v2::surface::Surface,
+    fidelity: f64,
+) -> Result<Vec<MapFeature>, String> {
+    let vocab = vocabulary(match map.profile.as_str() {
+        "region" => AuthoredProfile::Region,
+        "local" => AuthoredProfile::City,
+        _ => AuthoredProfile::World,
+    });
+    let catalogue = Catalogue {
+        layers: &vocab,
+        magic: &[],
+    };
+    let mask = atlas_map::regions::as_geometry(&map.footprint);
+    let mut rows = vec![];
+    let mut add = |id: Id,
+                   layer: &str,
+                   kind: &str,
+                   shape: &Geometry,
+                   owner: &str,
+                   attributes: Value|
+     -> Result<(), String> {
+        let Some(geometry) = k.overlay(shape, &mask, Overlay::Intersection)? else {
+            return Ok(());
+        };
+        let geometry = match shape {
+            Geometry::Polygon { .. } | Geometry::MultiPolygon { .. } => {
+                let Some(g) = atlas_map::regions::polygon(geometry) else {
+                    return Ok(());
+                };
+                g
+            }
+            _ => geometry,
+        };
+        let attributes = attributes.as_object().cloned().unwrap_or_default();
+        let ty = catalogue.describe(layer, kind, &attributes);
+        let values = BTreeMap::from([
+            ("product".into(), json!(owner)),
+            ("revision".into(), json!(g.products[owner].id)),
+        ]);
+        rows.push(MapFeature {
+            id,
+            space_id: map.primary_space_id,
+            entity_id: None,
+            layer_id: format!("vector:{layer}"),
+            name: Some(format!("{} {}", ty.label, rows.len() + 1)),
+            kind: kind.into(),
+            type_id: ty.id,
+            catalog: MapFeatureCatalog {
+                values,
+                origin: "generated".into(),
+                map_only: false,
+            },
+            geometry,
+            footprint: None,
+            attributes: attributes.into_iter().collect(),
+            relations: vec![],
+            causes: vec![g.products[owner].id.to_string()],
+        });
+        Ok(())
+    };
+    for m in &g.land()?.land {
+        add(
+            m.id,
+            "landmasses",
+            "landmass",
+            &m.geometry,
+            LAND,
+            json!({"shelfGroup":m.id}),
+        )?;
+        if let Some(coast) = k.boundary(&m.geometry)? {
+            add(
+                Id::v5(m.id, b"coastline"),
+                "coastlines",
+                "coastline",
+                &coast,
+                LAND,
+                json!({}),
+            )?;
+        }
+    }
+    for water in g.land()?.waters(k, g.terrain()?.world_frame())? {
+        add(
+            water.id,
+            "oceans",
+            "ocean",
+            &water.geometry,
+            LAND,
+            json!({"openOcean":water.open}),
+        )?;
+    }
+    for p in &g.rock()?.provinces {
+        add(
+            p.id,
+            "geology",
+            "province",
+            &p.geometry,
+            ROCK,
+            json!({"material":p.material,"bearing":p.bearing}),
+        )?;
+        for e in &p.corridors.edges {
+            let line = Geometry::LineString {
+                coordinates: vec![
+                    Position::XY(p.corridors.nodes[&e.from]),
+                    Position::XY(p.corridors.nodes[&e.to]),
+                ],
+            };
+            add(
+                e.id,
+                "faults",
+                &format!("{:?}", e.attribute).to_lowercase(),
+                &line,
+                ROCK,
+                json!({"province":p.id}),
+            )?;
+        }
+    }
+    for f in &g.forms()?.forms {
+        let facts = form_facts(f, surface, fidelity)?;
+        add(f.id, "geology", f.kind.name(), &f.geometry(), FORMS, facts)?;
+        if !matches!(
+            f.kind,
+            atlas_generation_v2::landforms::Shape::Range
+                | atlas_generation_v2::landforms::Shape::Volcano
+                | atlas_generation_v2::landforms::Shape::Outcrop
+                | atlas_generation_v2::landforms::Shape::Ledge
+        ) {
+            continue;
+        }
+        let Some((point, height, prominence)) = summits.of(f) else {
+            continue;
+        };
+        add(
+            Id::v5(f.id, b"summit"),
+            "geology",
+            "summit",
+            &Geometry::Point {
+                coordinates: Position::XY(point),
+            },
+            HEIGHT,
+            json!({"landform":f.id,"heightMetres":height,"prominenceMetres":prominence}),
+        )?;
+    }
+    Ok(rows)
+}
+fn map_descriptor(
+    draft: &Draft,
+    reference: &MapRef,
+    name: &str,
+) -> (MapDescriptor, AuthoredProfile) {
+    let profile = if draft.settings.local.is_some() {
+        AuthoredProfile::City
+    } else if draft.parent.is_some() || draft.settings.instructions.adopted_region {
+        AuthoredProfile::Region
+    } else {
+        AuthoredProfile::World
+    };
+    let request = NewMapRequest {
+        name: name.into(),
+        profile,
+        width: None,
+        height: None,
+    };
+    let mut map = descriptor(&request, reference, draft.frame, draft.precision());
+    match draft.settings.local {
+        Some(LocalScale::Street { hex_size } | LocalScale::Ground { hex_size }) => {
+            let grid = map
+                .real_scale
+                .as_mut()
+                .expect("descriptor supplies an editing grid");
+            grid.kind = atlas_map::RealScaleKind::Ground;
+            grid.hex_size = hex_size.label().into();
+            grid.across_flats = hex_size.across_flats();
+            grid.feet = hex_size.feet();
+        }
+        _ => map.real_scale = None,
+    }
+    map.region_scale.enabled = map.real_scale.is_none();
+    map.parent = draft.parent.clone();
+    map.world_id = draft.world;
+    map.primary_space_id = draft.space;
+    map.spaces[0].id = draft.space;
+    if let Some(footprint) = &draft.footprint {
+        map.footprint = footprint.clone();
+    }
+    (map, profile)
+}
+pub fn publish(
+    store: &mut dyn MapAccess,
+    files: &MapFiles,
+    draft: &Draft,
+    scratch: &mut Scratch,
+    reference: &MapRef,
+    name: &str,
+) -> io::Result<()> {
+    let g = &draft.geology;
+    let k = &draft.kernel()?;
+    let (mut map, profile) = map_descriptor(draft, reference, name);
+    let grid = grid(draft.frame, 512);
+    let fidelity = grid.pixel_span().into_iter().fold(f64::INFINITY, f64::min);
+    let surface = draft
+        .published
+        .as_ref()
+        .ok_or_else(|| error("Missing accepted terrain surface"))?;
+    surface.raster_into(grid, fidelity, &mut scratch.heights)?;
+    let summits = scratch.summits.measure(grid, &scratch.heights)?;
+    let rows = records(g, k, &map, summits, surface, fidelity).map_err(error)?;
+    let vocab = vocabulary(profile);
+    let catalogue = Catalogue {
+        layers: &vocab,
+        magic: &[],
+    };
+    let asset_id = format!("{}:geology", reference.revision);
+    let mut grouped: BTreeMap<String, Vec<&MapFeature>> = BTreeMap::new();
+    for f in &rows {
+        grouped.entry(f.layer_id.clone()).or_default().push(f);
+    }
+    for (id, features) in grouped {
+        let key = id.trim_start_matches("vector:");
+        let fallback = atlas_publication::catalogue::Layer {
+            id: key.into(),
+            name: key.into(),
+            family: "physical".into(),
+            color: "#8c8573".into(),
+            representation: "vector".into(),
+            representations: None,
+            profiles: vec![],
+            generator: None,
+            facts: None,
+            schema: BTreeMap::new(),
+        };
+        let layer = vocab.get(key).unwrap_or(&fallback);
+        let mut catalog = catalogue_of(layer, &vocab);
+        for f in features {
+            if !catalog.feature_types.iter().any(|t| t.id == f.type_id) {
+                catalog.feature_types.push(catalogue.describe(
+                    key,
+                    &f.kind,
+                    &f.attributes.clone().into_iter().collect(),
+                ));
+            }
+        }
+        if let Some(style) = &mut catalog.default_style {
+            style.visible = key == "coastlines";
+        }
+        map.layers.push(MapLayer {
+            id,
+            name: layer.name.clone(),
+            space_id: draft.space,
+            bounds: draft.frame,
+            attribution: vec![if draft.settings.local.is_some() {
+                "Local geology V2"
+            } else {
+                "Continental geology V2"
+            }
+            .into()],
+            catalog,
+            source: LayerSource::Vector(VectorSource {
+                asset_id: asset_id.clone(),
+                media_type: "application/geo+json".into(),
+            }),
+        });
+    }
+    let bytes = serde_json::to_vec(
+        &json!({"type":"FeatureCollection","features":rows.iter().map(|f|json!({"type":"Feature","id":f.id,"geometry":f.geometry,"properties":{"featureId":(f.kind!="ocean").then_some(f.id),"layerId":f.layer_id,"kind":f.kind,"name":f.name,"typeId":f.type_id}})).collect::<Vec<_>>()}),
+    )?;
+    let history = g
+        .products
+        .values()
+        .map(|r| atlas_map::HistoryEntry {
+            id: r.id,
+            title: r.origin.owner.clone(),
+            description: format!("{} produced by {}", r.origin.strategy, r.origin.producer),
+            epoch: None,
+            feature_ids: rows
+                .iter()
+                .filter(|f| f.causes.contains(&r.id.to_string()))
+                .map(|f| f.id)
+                .collect(),
+            attributes: BTreeMap::from([("lineage".into(), json!(r.origin))]),
+        })
+        .collect();
+    let columns = ["product", "revision"]
+        .map(|key| atlas_map::MapColumn {
+            key: key.into(),
+            label: key.into(),
+            numeric: false,
+        })
+        .to_vec();
+    let location = format!("{}.geojson", reference.revision);
+    store.begin(&map, draft.base.as_ref(), false)?;
+    let result = (|| {
+        files.ensure_directory()?;
+        std::fs::write(files.path(&location)?, &bytes)?;
+        let assets = vec![PublishedAsset {
+            id: asset_id,
+            media_type: "application/geo+json".into(),
+            location,
+            byte_length: bytes.len() as u64,
+            illustration: true,
+        }];
+        store.append(
+            reference,
+            PublicationBatch {
+                features: rows,
+                history,
+                columns,
+                assets,
+                ..Default::default()
+            },
+        )?;
+        let coverage = coverage(draft.footprint.as_ref(), grid, k, &mut scratch.points)?;
+        publish_terrain(
+            store,
+            files,
+            &map,
+            atlas_publication::heightmap::encode(grid, &scratch.heights, coverage.as_deref())?,
+        )?;
+        store.finish(reference)
+    })();
+    if result.is_err() {
+        store.discard(reference)?;
+    }
+    result
+}

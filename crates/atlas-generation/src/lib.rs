@@ -13,7 +13,7 @@ pub mod execution;
 pub mod features;
 pub mod field;
 pub mod flow_graph;
-pub mod hpc;
+pub use atlas_hpc as hpc;
 pub mod human;
 pub use atlas_publication::identity;
 pub mod lattice;

@@ -119,7 +119,7 @@ The retained architecture has these implementation homes:
 
 | Boundary                                                | Rust implementation                                                                                                                                                      |
 | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Packed queues, heaps, membership, grouping and ordering | `atlas-generation/src/hpc` provides typed work structures; `storage` provides paged bands and read-only views over host scratch.                                         |
+| Packed queues, heaps, membership, grouping and ordering | `atlas-hpc` provides shared numerical work structures. `storage` provides paged bands and read-only views over host scratch. |
 | Reading, deciding and writing                           | `execution` owns opaque queries and commands; `answers` composes base, additive, scaling and breaking responders. `atlas/physical` assembles selected operations.        |
 | Material ownership                                      | `rock`, `water` and `human` keep their mutation inside their owners. Processes use the registered operations and shared questions.                                       |
 | One physical representation                             | `field`, `lattice`, `reconstruction` and `scale_settings` serve both world and regional generation; refinement does not introduce a second field model.                  |

@@ -13,6 +13,8 @@ import type { GenerationWorkflowOptions } from "./useGenerationWorkflow";
 import { FinishedMapEditor } from "./FinishedMapEditor";
 import { FinishedMapLibrary } from "./FinishedMapLibrary";
 import { NewMapDialog } from "./NewMapDialog";
+import { GeologyStage } from "./GeologyStage";
+import { useGeologyWorkflow } from "./useGeologyWorkflow";
 import { FinishedGeneration } from "./FinishedGeneration";
 import { LoreEncyclopedia } from "./LoreEncyclopedia";
 import { ErrorMessage } from "./ErrorMessage";
@@ -134,19 +136,18 @@ function useAtlas(context: FinishedContext) {
     ...{ offer: generation.offer, close: () => setJob(null) },
   });
   const { start } = jobs;
-  const { complete, published } = results;
   return {
     context,
     opened,
     ...generation,
+    ...useGeologyWorkflow(context, map.data, open, generation, setError),
     job,
     lore,
     library,
     error,
     map,
     open,
-    complete,
-    published,
+    ...results,
     setJob,
     start,
     setLore,
@@ -231,7 +232,14 @@ function useGenerationSetup(
       setError(error);
     }
   };
-  return { setup, setSetup, create, refine, offer, regenerate };
+  return {
+    setup,
+    setSetup,
+    create,
+    refine,
+    offer,
+    regenerate,
+  };
 }
 async function generationDefaults(context: FinishedContext) {
   const [features, choices] = await Promise.all([
@@ -249,6 +257,14 @@ function Atlas({ context }: { context: FinishedContext }) {
   return (
     <>
       <AtlasContent state={state} />
+      {state.geology && (
+        <GeologyStage
+          {...state.geology}
+          editing={context.editing}
+          close={() => state.setGeology(null)}
+          open={state.acceptGeology}
+        />
+      )}
       <ErrorMessage error={error ?? map.error} />
       {setup?.parent && <AtlasSetup state={state} />}
       {library && (
@@ -304,7 +320,7 @@ function AtlasContent({ state }: { state: ReturnType<typeof useAtlas> }) {
       saved={opened.saved}
       viewed={viewed}
       open={state.open}
-      create={() => void state.create()}
+      create={state.createGeology}
       newMap={() => state.setNewMap(true)}
       lore={() => state.setLore(true)}
       library={() => state.setLibrary(true)}
@@ -326,9 +342,10 @@ function AtlasWelcome({ state }: { state: ReturnType<typeof useAtlas> }) {
             ? "Maps run in this browser. Save a map to keep it after closing the tab."
             : "Worlds and regions are kept on your LAN server and available to your home devices."}
         </p>
-        <button className="primary" onClick={() => void state.create()}>
+        <button className="primary" onClick={state.createGeology}>
           New world
         </button>
+        <button onClick={() => void state.create()}>Historical generation</button>
         <button onClick={() => state.setNewMap(true)}>New map</button>
         <button onClick={() => state.setLibrary(true)}>
           {state.context.mode === "backend" ? "Server maps" : "Saved maps"}

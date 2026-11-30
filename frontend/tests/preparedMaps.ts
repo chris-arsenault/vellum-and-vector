@@ -1,7 +1,7 @@
 import { expect, type BrowserContext, type Page } from "@playwright/test";
 import type { MapRef } from "@atlas/map";
 import { captureMap, restoreMap, type MapArchive } from "./mapArchive";
-import { installScenarioBoundary } from "./scenarioBoundary";
+import { installSuppliedReplies, installScenarioBoundary } from "./scenarioBoundary";
 
 const prepared = new WeakMap<Page, PreparedMaps>();
 export const attachPreparedMaps = (page: Page, maps: PreparedMaps) => prepared.set(page, maps);
@@ -20,6 +20,7 @@ export class PreparedMaps {
     const context = await this.context();
     try {
       await context.addInitScript(installScenarioBoundary, { rendering: false, generation: false });
+      await context.addInitScript(installSuppliedReplies);
       const page = await context.newPage();
       await storagePage(page);
       const { reference, child } = await page.evaluate(() => window.prepareFixtureMap());

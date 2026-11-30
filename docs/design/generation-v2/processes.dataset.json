@@ -1,0 +1,944 @@
+{
+  "schema": {
+    "fields": {
+      "Algorithm direction": {
+        "description": "Outcome-oriented mechanisms, not implementation specification",
+        "type": "string"
+      },
+      "Authoring controls": {
+        "description": "Meaningful controls and anchors; reroll preserves author edits",
+        "type": "string"
+      },
+      "Deformation contract": {
+        "description": "Declared downstream modifications of prior owned products, typed revision operations, affected extents/constraints and causal lineage; distinguish none from proposed or allowed; no hidden mutation or simulation loop.",
+        "type": "string"
+      },
+      "Input product IDs": {
+        "description": "Single design authority for possible upstream product reads; strategies choose relevant same-map or pinned parent revisions. Not all entries mandatory on every scale.",
+        "type": "array"
+      },
+      "Inputs": {
+        "description": "Qualitative context, authored controls and scale-specific input obligations; product IDs are the dependency authority.",
+        "type": "string"
+      },
+      "Name": {
+        "description": "Feature owner",
+        "type": "string"
+      },
+      "Open design": {
+        "description": "Unsettled contracts; no speculative field registrations",
+        "type": "string"
+      },
+      "Order": {
+        "type": "integer"
+      },
+      "Outcome acceptance": {
+        "description": "Observable visual and structural quality",
+        "type": "string"
+      },
+      "Outputs": {
+        "description": "Owned features and latent/realized products",
+        "type": "string"
+      },
+      "Owned representation IDs": {
+        "description": "References to feature-owned spatial products/quantities in numerical-representation.dataset.json; not a shared field registry",
+        "type": "array"
+      },
+      "Process ID": {
+        "description": "Stable V2 semantic identifier",
+        "type": "string"
+      },
+      "Responsibility": {
+        "description": "Exclusive outcome responsibility",
+        "type": "string"
+      },
+      "Stage": {
+        "description": "User-facing generation checkpoint, not a process",
+        "type": "string"
+      },
+      "Status": {
+        "allowed": [
+          "In development",
+          "Ready to work",
+          "Implemented",
+          "Accepted",
+          "Retired"
+        ],
+        "type": "string"
+      },
+      "Superseded by": {
+        "description": "Design-only successor when a row is retired; not a runtime alias.",
+        "type": "string"
+      },
+      "V1 outcome provenance": {
+        "description": "Legacy process IDs or groups retained for their outcomes, not code",
+        "type": "string"
+      }
+    },
+    "keys": [
+      "Process ID"
+    ]
+  },
+  "items": [
+    {
+      "Algorithm direction": "Grow anisotropic multiscale landmass envelopes around seeded cores; use branching lobes, separation and local warped boundaries; resolve connected ocean and isolated depressions as topology, not threshold noise alone.",
+      "Authoring controls": "Land fraction, continent size/count distribution, fragmentation, coast character; pin/redraw land and islands",
+      "Inputs": "Map extent, globe geometry, seed, authored land/coast/island masks",
+      "Name": "Continents",
+      "Open design": "Own landmass/coast identity and land/sea topology; local downstream amendments are allowed under the shared revision contract. Submerged shelf/depth realized by elevation; inland water by hydrology.",
+      "Order": 10,
+      "Outcome acceptance": "Distinct continental silhouettes, coherent peninsulas, straits, islands and archipelagos; no random cell confetti; authored outlines survive rerolls.",
+      "Outputs": "Landmass identities, coastlines, land/sea topology, shelf-group intent",
+      "Process ID": "continents",
+      "Responsibility": "Compose recognizable connected landmasses and marine topology.",
+      "Stage": "Continental geology",
+      "Status": "Ready to work",
+      "V1 outcome provenance": "atlas.tectonic-provinces; atlas.landmasses-and-shelf-groups; atlas.ocean-connectivity; atlas.coastal-detail",
+      "Owned representation IDs": [
+        "landmass-topology"
+      ],
+      "Input product IDs": []
+    },
+    {
+      "Algorithm direction": "Construct coherent stable interiors, fault, suture, rift and margin corridors; vary substrate, directional grain and background terrain character. Do not generate mountain-range or basin shape definitions here; they belong to Landforms.",
+      "Authoring controls": "Belt orientation, tectonic character, rock diversity, province scale, hotspot/fault anchors",
+      "Inputs": "Continental topology; authored belts, fault lines, rock provinces",
+      "Name": "Geological structure",
+      "Open design": "Choose only background parameters that demonstrably help the landform/elevation algorithms; no mandatory baseline/amplitude/scale arrays.",
+      "Order": 20,
+      "Outcome acceptance": "Legible contrasting interiors and margins; connected structural patterns rather than arbitrary Voronoi patches; material/relief associations coherent.",
+      "Outputs": "Province/terrane polygons, material categories, structural corridors and optional background relief character within one product.",
+      "Process ID": "geological-structure",
+      "Responsibility": "Compose material provinces and geological structural grain that constrain landforms, not the actual landform morphology.",
+      "Stage": "Continental geology",
+      "Status": "Ready to work",
+      "V1 outcome provenance": "atlas.crustal-support; crustal-relaxation; lithospheric-flexure; continental-margin-evolution; fracture-network; geothermal; continental-sutures; tectonic-margins; continental-domains; tectonic-uplift; tectonic-provinces; landscape-initialization; mantle-plume-roots; tectonic-epoch-activity; lithification; rock-metamorphism",
+      "Owned representation IDs": [
+        "geological-provinces"
+      ],
+      "Input product IDs": [
+        "landmass-topology"
+      ]
+    },
+    {
+      "Algorithm direction": "Compose accepted landform shape contributions over macro terrain trend, with directional fractal detail, blending/overlap rules, coastal datum and authored anchors. Realize shape intent into a coherent continuous surface; derive actual summit/prominence and compatible feature geometry rather than deciding major landforms after terrain.",
+      "Authoring controls": "Terrain realization variation, relief detail and roughness, pinned heights and terrain constraints; reroll without changing accepted landform definitions.",
+      "Inputs": "Continental topology, material/structural setting and accepted Landforms shape definitions; authored terrain anchors.",
+      "Name": "Elevation",
+      "Open design": "Datum, composition, reconstruction and terrain amendment operation. Derived summit measurements are not separately authoritative; preserve intended landform IDs.",
+      "Order": 40,
+      "Outcome acceptance": "Distinct landforms remain recognizable and anchored across elevation rerolls, coherent slopes/coasts, no donor-cell terraces; later deformations preserve inspectable base and effective terrain versions.",
+      "Outputs": "Continuous signed elevation surface and bathymetry; realized terrain geometry and derived landform measurements/compatible GIS features",
+      "Process ID": "elevation",
+      "Responsibility": "Realize terrain and bathymetry from structural character.",
+      "Stage": "Continental geology",
+      "Status": "Ready to work",
+      "V1 outcome provenance": "atlas.orogenic-construction; tectonic-uplift; crustal-relaxation; lithospheric-flexure; mass-wasting; marine-sedimentation; bathymetry; coastal-detail; volcanic-construction; impact-cratering; ancestral-fluvial-erosion",
+      "Owned representation IDs": [
+        "elevation"
+      ],
+      "Input product IDs": [
+        "landmass-topology",
+        "geological-provinces",
+        "landform-definitions"
+      ]
+    },
+    {
+      "Algorithm direction": "Compose feature-specific shape models from structural grain and geological eligibility; grow branching ridges and mountain fronts, shape basin and plateau envelopes, locate volcanic/crater forms by suitable context, vary size, asymmetry and morphology; define overlap/transition constraints rather than scatter records on existing relief.",
+      "Authoring controls": "Landform distribution, prominence, width, branching, shape character, rarity and pinned/drawn feature geometry; reroll preserving accepted geology and protected landforms.",
+      "Inputs": "Continental topology, geological provinces, structural skeletons, latent relief character, authored landform anchors",
+      "Name": "Landforms",
+      "Open design": "Stable process key geological-features retained; semantic name Landforms. Resolve feature-specific parameter types, shape overlap and terrain composition; derive measured summits/outcrop metrics in elevation realization; later processes can deform realized geography through explicit lineage.",
+      "Order": 30,
+      "Outcome acceptance": "Distinct landform shapes and stable identities produce visibly coherent terrain when elevation realizes them. Reroll elevation without losing selected range, crater or plateau identity and authored geometry.",
+      "Outputs": "Typed landform definitions: branching mountain/ridge networks, plateaus, valleys, basins, volcanoes/calderas, craters and escarpments, with envelopes and feature-specific shape parameters",
+      "Process ID": "geological-features",
+      "Responsibility": "Generate distinctive terrain-defining landform identities and shape definitions before elevation.",
+      "Stage": "Continental geology",
+      "Status": "Retired",
+      "V1 outcome provenance": "atlas.landform-classification; volcanic-construction; impact-cratering; geothermal; landmark.emplace; landmark.maintain; real-scale.rock",
+      "Owned representation IDs": [],
+      "Input product IDs": [],
+      "Superseded by": "landforms"
+    },
+    {
+      "Algorithm direction": "Use domain-owned eligibility, clustered sources and directional reach with sparse vector anchors; distinguish source character, influence scale and medium; permit sources without invented history.",
+      "Authoring controls": "Enabled domains, abundance, influence scale, source anchors",
+      "Inputs": "Geology, land/water geometry, lore configuration, authored source locations",
+      "Name": "Magical sources",
+      "Open design": "Early source-derived forcing is queryable before climate; later magic-manifestations realizes visible influence and confluences from effective geography. No duplicate current influence authority or climate dependency on later manifestations.",
+      "Order": 50,
+      "Outcome acceptance": "Seven distinct lore-consistent distributions and source types; no generic magic-density wash.",
+      "Outputs": "Domain-specific source records and early medium/forcing descriptors needed by climate, ice and other pre-manifestation consumers.",
+      "Process ID": "magic-sources",
+      "Responsibility": "Establish source identities and medium-bound magical potential.",
+      "Stage": "Magic foundations",
+      "Status": "In development",
+      "V1 outcome provenance": "atlas.magic-initialize; magic-history; mantle-plume-roots",
+      "Owned representation IDs": [
+        "magic-source-records"
+      ],
+      "Input product IDs": [
+        "landmass-topology",
+        "geological-provinces",
+        "landform-definitions",
+        "elevation"
+      ]
+    },
+    {
+      "Algorithm direction": "Latitude bands warped by relief, maritime moderation, localized source anomalies and correlated continental interiors; use multiscale gradients rather than temporal weather.",
+      "Authoring controls": "Climate warmth, gradient, continentality, local warm/cold anchors",
+      "Inputs": "Latitude, elevation, continentality, magic sources, authored thermal zones",
+      "Name": "Temperature",
+      "Open design": "Seasonal representation and exact units by scale.",
+      "Order": 60,
+      "Outcome acceptance": "Recognizable climate zones, lapse effects and localized Fire/Aurora contrasts without noisy checkerboards.",
+      "Outputs": "Temperature character/raster, thermal gradients and seasonal tendency if needed",
+      "Process ID": "temperature",
+      "Responsibility": "Compose present thermal geography.",
+      "Stage": "Climate",
+      "Status": "In development",
+      "V1 outcome provenance": "atlas.atmospheric-climate; warmth-sources; ocean-distance; magic-climate",
+      "Owned representation IDs": [
+        "thermal-character"
+      ],
+      "Input product IDs": [
+        "landmass-topology",
+        "elevation",
+        "magic-source-records"
+      ]
+    },
+    {
+      "Algorithm direction": "Build basin-constrained directional gyres and coastal currents, constrict at straits and vary by latitude/source; no fluid simulation.",
+      "Authoring controls": "Current strength/character, preferred paths, offshore exposure",
+      "Inputs": "Ocean topology, bathymetry, thermal bands, Pressure sources",
+      "Name": "Ocean circulation",
+      "Open design": "Direction of dependency on temperature deliberately one-way; temperature does not rerun.",
+      "Order": 70,
+      "Outcome acceptance": "Connected basin-scale current patterns with sheltered/exposed coasts and plausible warm/cold transport.",
+      "Outputs": "Current corridors and marine exposure/upwelling character in one marine product.",
+      "Process ID": "ocean-circulation",
+      "Responsibility": "Compose coherent marine current and exposure patterns.",
+      "Stage": "Climate",
+      "Status": "In development",
+      "V1 outcome provenance": "atlas.ocean-currents; external-coastal-forcing; magic-coast",
+      "Owned representation IDs": [
+        "ocean-current-pattern"
+      ],
+      "Input product IDs": [
+        "landmass-topology",
+        "elevation",
+        "thermal-character",
+        "magic-source-records"
+      ]
+    },
+    {
+      "Algorithm direction": "Compose latitude-dependent directional bands, terrain deflection and channels, land/sea contrasts and source wakes via spatially coherent vector noise.",
+      "Authoring controls": "Prevailing direction, variability, strength, storm corridors",
+      "Inputs": "Temperature, terrain, land/sea, current patterns, Pressure origins",
+      "Name": "Wind",
+      "Open design": "Avoid permanent component fields where vector descriptors suffice.",
+      "Order": 80,
+      "Outcome acceptance": "Legible wind regimes, mountain barriers and directional coastal exposure.",
+      "Outputs": "Directional wind field or compact vector descriptors, exposure corridors",
+      "Process ID": "wind",
+      "Responsibility": "Generate prevailing atmospheric circulation patterns.",
+      "Stage": "Climate",
+      "Status": "In development",
+      "V1 outcome provenance": "atlas.atmospheric-climate; magic-climate",
+      "Owned representation IDs": [
+        "wind-pattern"
+      ],
+      "Input product IDs": [
+        "thermal-character",
+        "landmass-topology",
+        "elevation",
+        "ocean-current-pattern",
+        "magic-source-records"
+      ]
+    },
+    {
+      "Algorithm direction": "Trace prevailing moisture corridors from ocean and water sources; attenuate across rain shadows, augment windward uplift, coherent patchiness and local source effects.",
+      "Authoring controls": "Wetness, rain-shadow intensity, seasonal contrast, wet/dry anchors",
+      "Inputs": "Temperature, wind, elevation, coast/current exposure, magical forcing",
+      "Name": "Moisture and precipitation",
+      "Open design": "Hydrology consumes climatic availability; no feedback to climate in the same run.",
+      "Order": 90,
+      "Outcome acceptance": "Distinct windward/leeward regions, deserts and wet corridors; no uniform latitude stripes.",
+      "Outputs": "Moisture/precipitation potential and aridity character",
+      "Process ID": "moisture",
+      "Responsibility": "Generate climatic water availability.",
+      "Stage": "Climate",
+      "Status": "In development",
+      "V1 outcome provenance": "atlas.atmospheric-climate; runoff; magic-climate",
+      "Owned representation IDs": [
+        "moisture-character"
+      ],
+      "Input product IDs": [
+        "thermal-character",
+        "wind-pattern",
+        "elevation",
+        "landmass-topology",
+        "ocean-current-pattern",
+        "magic-source-records"
+      ]
+    },
+    {
+      "Algorithm direction": "Compose present ice extent and valley-guided glacier networks; generate compatible troughs, cirques, moraines and deposited material using bounded terrain/substrate modifications where appropriate. No time-stepped ice simulation.",
+      "Authoring controls": "Ice extent, glacier density, relict character, pinned glacier outlines",
+      "Inputs": "Temperature, moisture, relief, coastal exposure, Aurora sources",
+      "Name": "Ice and glacial landscapes",
+      "Open design": "Generate glacier/ice geometry and declared terrain/geology modifications for glacial troughs, cirques, moraines and deposited material; use one coherent operation set against input terrain. Output revised terrain/provinces as applicable and ice together. Downstream drainage reads revised relief. Define exact modification operations, conflict behavior and cross-product consistency before implementation; no implicit back-write.",
+      "Order": 100,
+      "Outcome acceptance": "Coherent glacier tongues, polar cover, ice margins and identifiable glacial landforms; declared terrain modifications agree with effective ice geometry and preserve protected constraints.",
+      "Outputs": "Ice caps, glaciers, sea ice, cirque/till/moraine and relict glacial signatures compatible with terrain; declared lineage-linked revisions to affected earlier products where appropriate.",
+      "Process ID": "ice",
+      "Responsibility": "Compose present and relict glacial geography without ice-history simulation.",
+      "Stage": "Hydrology",
+      "Status": "In development",
+      "V1 outcome provenance": "atlas.land-ice-mass-balance; ice-flow; glacial-erosion; glacial-deposition; glacial-meltwater; glacial-landforms; sea-ice",
+      "Owned representation IDs": [
+        "ice-geography"
+      ],
+      "Deformation contract": "Generate glacier/ice geometry and declared terrain/geology modifications for glacial troughs, cirques, moraines and deposited material; use one coherent operation set against input terrain. Output revised terrain/provinces as applicable and ice together. Downstream drainage reads revised relief.",
+      "Input product IDs": [
+        "thermal-character",
+        "moisture-character",
+        "elevation",
+        "ocean-current-pattern",
+        "landmass-topology",
+        "geological-provinces",
+        "magic-source-records"
+      ]
+    },
+    {
+      "Algorithm direction": "Resolve catchment/outlet topology and grow hierarchical channels and lakes; compose valleys, floodplains, deltas and shore morphology coherently with network and terrain, via modular internal algorithms and bounded local search. Preserve parent connections and distinguish estuaries, depositional deltas and closed basins; realize true channel geometry at finer scale. No interprocess water-landform feedback.",
+      "Authoring controls": "River density and hierarchy, lakes and outlets, channel shape and valley width, floodplain extent, delta/estuary tendency, shoreline character, pinned reaches/springs/waterfalls; independent controls within one coherent process; rerolls honor protected topology.",
+      "Inputs": "Effective terrain/substrate, ocean/coastal context, climate moisture, ice, authored water and shore requirements.",
+      "Name": "Hydrology",
+      "Open design": "Keep independently controllable river and shore/landform algorithms, but one hydrology owner and atomic result. If later evidence proves independently rerollable coast composition deserves a process, revisit boundary deliberately.",
+      "Order": 110,
+      "Outcome acceptance": "Connected believable drainage with appropriate outlets, recognizable varied river/lake and coastal landforms, deltas connected to graph, coherent terrain changes, no cropped river dead ends; retain pinned features.",
+      "Outputs": "Directed drainage and catchments, rivers/lakes, outlets, flow character, floodplains, deltas/estuaries, springs, waterfalls and shore/reach detail; explicit terrain/substrate/coast amendments when required.",
+      "Process ID": "rivers-lakes",
+      "Responsibility": "Generate coherent river/lake systems and their associated water-shaped geography; own topology and water-landform geometry together.",
+      "Stage": "Hydrology",
+      "Status": "In development",
+      "V1 outcome provenance": "atlas.groundwater; runoff; current-water; drainage-conditioning; lake-basins; drainage-guidance; flow-routing; river-network; river-channel-geometry; glacial-meltwater; ocean-connectivity; atlas.river-floodplains; river-delta-formation; sediment-transport; coastal-erosion-and-deposition; external-coastal-forcing; groundwater; real-scale.pools; landmark.emplace",
+      "Owned representation IDs": [
+        "water-network"
+      ],
+      "Deformation contract": "May amend elevation, geological substrate and landmass/coast geometry through bounded typed incision, deposition, excavation and shoreline operations; validate network, outlets and effective terrain together.",
+      "Input product IDs": [
+        "elevation",
+        "landmass-topology",
+        "geological-provinces",
+        "moisture-character",
+        "ice-geography",
+        "ocean-current-pattern"
+      ]
+    },
+    {
+      "Algorithm direction": "Analyze valley floors and channel morphology; build branching delta/distributary geometry within allowed mouth envelope, distinguish swept estuaries; find gradient breaks, spring corridors, pool/riffle sequences and protected coasts. Generate deltas, floodplains, coastal forms, waterfalls and reach detail with declared local elevation, landmass/coastline, substrate and water-network amendments where required. Preserve upstream graph identity unless explicit split/reconnect; commit consistent affected products together.",
+      "Authoring controls": "Floodplain breadth, delta/estuary tendency, shore character, waterfall/spring anchors",
+      "Inputs": "Rivers/lakes, relief, marine exposure, substrate, ice",
+      "Name": "Water-shaped landscapes",
+      "Open design": "Generate deltas, floodplains, coastal forms, waterfalls and reach detail with declared local elevation, landmass/coastline, substrate and water-network amendments where required. Preserve upstream graph identity unless explicit split/reconnect; commit consistent affected products together. Define exact modification operations, conflict behavior and cross-product consistency before implementation; no implicit back-write.",
+      "Order": 120,
+      "Outcome acceptance": "Readable meander belts, deltas, flood exposure and shore contrasts; connected channels and preserved coast topology.",
+      "Outputs": "Floodplain, wetland potential, delta/estuary, beach/spit, springs, waterfall and channel-detail features; declared lineage-linked revisions to affected earlier products where appropriate.",
+      "Process ID": "water-landforms",
+      "Responsibility": "Compose river, lake and coastal landforms on compatible accepted geography.",
+      "Stage": "Hydrology",
+      "Status": "Retired",
+      "V1 outcome provenance": "atlas.river-floodplains; river-delta-formation; sediment-transport; coastal-erosion-and-deposition; external-coastal-forcing; groundwater; real-scale.pools; landmark.emplace",
+      "Owned representation IDs": [],
+      "Input product IDs": [],
+      "Superseded by": "rivers-lakes"
+    },
+    {
+      "Algorithm direction": "Grow each domain through its actual eligible medium with anisotropic corridors, boundary termination and authored anchors; derive interaction fronts once, using domain pair rules not coupled propagation. Domain-specific effects may deform terrain, materials, water, ice or coastal geometry only via declared typed modifications supported by lore. Record source/meeting IDs and affected media; validate combined revisions; flag any earlier climate/other output inconsistent with new geography rather than silently replaying.",
+      "Authoring controls": "Per-domain intensity/reach, interaction rarity, authored wards/doors",
+      "Inputs": "Sources, terrain, climate, waters and ice, lore rules",
+      "Name": "Magical landscapes",
+      "Open design": "Seven domains retain distinct typed products and controls. Consume early source descriptors and effective geography; later physical modifications are explicit. Earlier climate is not automatically recomputed; flag material inconsistency or support explicit reconciliation.",
+      "Order": 130,
+      "Outcome acceptance": "Fire, Aurora, Pressure, Greenwood, Salt, Veil, Hallowed have recognizable distinct forms and meaningful meetings; avoid generic anomaly patches.",
+      "Outputs": "Domain influence extents, confluence sites, hazards and characteristic landscape features; declared lineage-linked revisions to affected earlier products where appropriate.",
+      "Process ID": "magic-manifestations",
+      "Responsibility": "Compose visible medium-specific magical manifestations and meetings.",
+      "Stage": "Magical landscapes",
+      "Status": "In development",
+      "V1 outcome provenance": "atlas.magic-rocks; magic-post-glacial; magic-classify; magic-coast; magic-history; magic-project",
+      "Owned representation IDs": [
+        "fire-influence",
+        "aurora-influence",
+        "pressure-influence",
+        "greenwood-influence",
+        "salt-influence",
+        "veil-influence",
+        "hallowed-influence",
+        "magic-confluences"
+      ],
+      "Deformation contract": "Domain-specific effects may deform terrain, materials, water, ice or coastal geometry only via declared typed modifications supported by lore. Record source/meeting IDs and affected media; validate combined revisions; flag any earlier climate/other output inconsistent with new geography rather than silently replaying.",
+      "Input product IDs": [
+        "magic-source-records",
+        "geological-provinces",
+        "elevation",
+        "thermal-character",
+        "moisture-character",
+        "wind-pattern",
+        "ocean-current-pattern",
+        "water-network",
+        "ice-geography"
+      ]
+    },
+    {
+      "Algorithm direction": "Partition by substrate, slope and water setting; spatially correlated alluvial, thin rocky, peat, sandy and saline patches; include meaningful material resource associations without rock-column history.",
+      "Authoring controls": "Soil diversity, fertility tendency, rocky/peat/saline anchors",
+      "Inputs": "Lithology, relief, temperature and moisture, effective water geography, ice and magical manifestations.",
+      "Name": "Soils and productive substrate",
+      "Open design": "Keep categorical substrate where possible; justify any persistent scalar.",
+      "Order": 140,
+      "Outcome acceptance": "Distinct floodplain vs upland and wet vs dry substrate patterns; material and climate relationships visible.",
+      "Outputs": "Soil/material classes with optional local fertility/drainage attributes.",
+      "Process ID": "soils",
+      "Responsibility": "Compose soil, exposed material and ecological substrate character.",
+      "Stage": "Ecology",
+      "Status": "In development",
+      "V1 outcome provenance": "atlas.lithification; marine-sedimentation; ecology-burial; groundwater; real-scale.rock",
+      "Owned representation IDs": [
+        "soil-material"
+      ],
+      "Input product IDs": [
+        "geological-provinces",
+        "elevation",
+        "thermal-character",
+        "moisture-character",
+        "water-network",
+        "ice-geography",
+        "fire-influence",
+        "salt-influence",
+        "greenwood-influence"
+      ]
+    },
+    {
+      "Algorithm direction": "Use climate envelopes as suitability, weighted region growth and ecotone mixing; vary interiors by coherent noise, elevation and magical media.",
+      "Authoring controls": "Biome balance, transition width, patch scale, biome anchors",
+      "Inputs": "Temperature, moisture, soil, terrain, water, magic manifestations",
+      "Name": "Biomes",
+      "Open design": "Separate natural biome from human land cover.",
+      "Order": 150,
+      "Outcome acceptance": "Distinct forests, tundra, grassland, deserts, wetlands and magical biomes; organic ecotones and patch mosaics.",
+      "Outputs": "Biome polygons/classes, ecological character and transition zones",
+      "Process ID": "biomes",
+      "Responsibility": "Compose recognizable ecological regions and transitions.",
+      "Stage": "Ecology",
+      "Status": "In development",
+      "V1 outcome provenance": "atlas.ecology-initialize; ecology-evolve; ecology-respond; ecology-present; magic-classify",
+      "Owned representation IDs": [
+        "biome-regions"
+      ],
+      "Input product IDs": [
+        "thermal-character",
+        "moisture-character",
+        "soil-material",
+        "elevation",
+        "water-network",
+        "ice-geography",
+        "fire-influence",
+        "aurora-influence",
+        "pressure-influence",
+        "greenwood-influence",
+        "salt-influence"
+      ]
+    },
+    {
+      "Algorithm direction": "Grow patch mosaics using habitat suitability and correlated stand age/size character; generate tree clusters, clearings and wet edges at real scale using exclusion/blue-noise packing.",
+      "Authoring controls": "Canopy openness, patch size, disturbance character, forest/clearing anchors",
+      "Inputs": "Biomes, soils, water, terrain, magical landscapes",
+      "Name": "Natural surface cover",
+      "Open design": "Natural baseline remains inspectable; productive land owns use/tenure, not a competing current cover map.",
+      "Order": 160,
+      "Outcome acceptance": "Nonuniform stands, clearings and wet/rocky transitions; individual cover consistent with parent habitat, not uniform scatter.",
+      "Outputs": "Natural cover patches and local objects with abundance and characteristic patch scale as needed; later amendments produce effective cover.",
+      "Process ID": "surface-cover",
+      "Responsibility": "Realize natural cover and vegetation structure.",
+      "Stage": "Ecology",
+      "Status": "In development",
+      "V1 outcome provenance": "atlas.ecology-evolve; ecology-respond; ecology-present; real-scale.cover; real-scale.rock",
+      "Owned representation IDs": [
+        "cover-geometry"
+      ],
+      "Input product IDs": [
+        "biome-regions",
+        "soil-material",
+        "water-network",
+        "elevation",
+        "greenwood-influence",
+        "fire-influence",
+        "salt-influence"
+      ]
+    },
+    {
+      "Algorithm direction": "Cluster resource sites by geological/habitat eligibility; vary abundance and access; distinguish hazard intensity, rarity, and source-linked identity.",
+      "Authoring controls": "Resource scarcity, diversity, danger, pin deposits/hazards",
+      "Inputs": "Geology, soil, water, ecology, magic, relief",
+      "Name": "Natural resources and hazards",
+      "Open design": "No extraction/production economics yet; later settlement may choose access.",
+      "Order": 170,
+      "Outcome acceptance": "Useful and dangerous places reflect physical and magical context; no ubiquitous resource scatter.",
+      "Outputs": "Resource provinces/sites, game/fishing habitat, hazard zones, mineral/forest/water opportunities",
+      "Process ID": "resources",
+      "Responsibility": "Locate useful resources and environmental hazards as meaningful geography.",
+      "Stage": "Ecology",
+      "Status": "In development",
+      "V1 outcome provenance": "atlas.ecology-burial; ecology-evolve; atlas.geothermal; human.land.meet; human.place-offers",
+      "Owned representation IDs": [
+        "resource-hazard-sites"
+      ],
+      "Input product IDs": [
+        "geological-provinces",
+        "landform-definitions",
+        "elevation",
+        "soil-material",
+        "water-network",
+        "biome-regions",
+        "cover-geometry",
+        "fire-influence",
+        "aurora-influence",
+        "pressure-influence",
+        "greenwood-influence",
+        "salt-influence",
+        "veil-influence",
+        "hallowed-influence",
+        "magic-confluences"
+      ]
+    },
+    {
+      "Algorithm direction": "Grow correlated attraction basins and corridors across cells using accessibility, water, resource opportunity and negative hazards; distinguish rural background and urban concentration, no food-population lockstep or per-parent stock fitting.",
+      "Authoring controls": "Population character, urbanization, clustering scale, sparsity, authored concentration",
+      "Inputs": "Habitable land, resources, water, magic hazards, author population controls",
+      "Name": "Population potential",
+      "Open design": "Recover prior latent-field experiment before defining field semantics; census ownership coordinate with settlements.",
+      "Order": 180,
+      "Outcome acceptance": "Coarse fields distinguish sparse regions, rural corridors and urban potential; finer generation can concentrate across donor cells without preserving arbitrary coarse counts.",
+      "Outputs": "Latent intensity, tendency and characteristic scale; population realization only where appropriate",
+      "Process ID": "population",
+      "Responsibility": "Generate spatial population character without exact coarse census.",
+      "Stage": "Civilization",
+      "Status": "Retired",
+      "V1 outcome provenance": "human.land.found; land.grow; land.gather; land.meet; human.city.growth",
+      "Owned representation IDs": [],
+      "Input product IDs": [],
+      "Superseded by": "settlements"
+    },
+    {
+      "Algorithm direction": "Compose rural background, attraction basins and settlement corridors; seed centres by geography, competing catchments and spacing; grow connected irregular footprints and realize counts at appropriate scale from latent evidence. Cross donor-cell boundaries; no historical growth loop or exact food balance. Allow pinned population character while exploring settlement locations/footprints, and vice versa subject to consistency.",
+      "Authoring controls": "Separate controls for sparse/dense population, rural/urban balance, concentration/reach, settlement frequency, hierarchy, location, footprint and morphology; pin authored population zones or city sites while rerolling unspecified properties.",
+      "Inputs": "Habitable geography, water, terrain, resources, hazards, substrate/cover and magic; authored population distribution, settlement identities and site/shape requirements.",
+      "Name": "Population and settlements",
+      "Open design": "Set population component semantics and census realization law; keep population character separately addressable within this owner without requiring a second process. If independently scheduled generation is needed later, demonstrate user benefit first.",
+      "Order": 190,
+      "Outcome acceptance": "Distinct inhabited regions, rural corridors, villages/towns/cities and coherent compact built bodies; population character and settlement geometry agree at target fidelity, no arbitrary exact World census or diffuse cell-bound cities.",
+      "Outputs": "Population-specific latent character (intensity, tendency, interaction scale), settlement nodes, size hierarchy and connected built envelopes, development character and census only at specified realization scale.",
+      "Process ID": "settlements",
+      "Responsibility": "Compose regional population character and coherent settlement identities, hierarchy and footprints; own the transition from latent occupation to realized census.",
+      "Stage": "Civilization",
+      "Status": "In development",
+      "V1 outcome provenance": "human.land.found; land.grow; land.gather; land.meet; human.city.growth; human.places.record; land.gather; land.harden; town.initialize; town.maintenance; human.city.growth",
+      "Owned representation IDs": [
+        "population-character",
+        "settlement-records"
+      ],
+      "Input product IDs": [
+        "landmass-topology",
+        "elevation",
+        "water-network",
+        "resource-hazard-sites",
+        "soil-material",
+        "cover-geometry",
+        "veil-influence",
+        "hallowed-influence",
+        "greenwood-influence"
+      ]
+    },
+    {
+      "Algorithm direction": "Allocate productive tracts by terrain, accessibility and market reach using competing catchments; generate field strips/orchards/pasture and fallow mosaics at detail; overlay land use without mutating natural biome.",
+      "Authoring controls": "Agricultural extent, crop/pasture balance, estate character, authored holdings",
+      "Inputs": "Settlement catchments, soils, water, natural cover, resources",
+      "Name": "Productive land and provisioning",
+      "Open design": "Local holdings refine land-use intent and use rights. Current cover has one effective authority (cover-geometry); productive-land-geometry describes use, not duplicate cover.",
+      "Order": 200,
+      "Outcome acceptance": "Field mosaics and rural working land follow terrain and access, not an exact food balance; no conversion of protected ground.",
+      "Outputs": "Agricultural/working land envelopes and local holdings, provisioning character",
+      "Process ID": "productive-land",
+      "Responsibility": "Compose farmland, pastoral land and production geography.",
+      "Stage": "Civilization",
+      "Status": "In development",
+      "V1 outcome provenance": "human.land.feed; town.cultivation; ecology.human-time",
+      "Owned representation IDs": [
+        "productive-land-geometry"
+      ],
+      "Deformation contract": "Own agricultural use and working-land geometry, not current natural cover. May explicitly revise effective cover for clearing/cultivation and water for drainage; preserve baseline and author protections.",
+      "Input product IDs": [
+        "settlement-records",
+        "population-character",
+        "soil-material",
+        "water-network",
+        "cover-geometry",
+        "elevation",
+        "resource-hazard-sites"
+      ]
+    },
+    {
+      "Algorithm direction": "Weighted specialization using complementary local opportunities, scarcity, size hierarchy and diversity penalties; assign plausible regional trade partners without simulating accounts.",
+      "Authoring controls": "Prosperity, specialization, craft prevalence, authored institutions/trades",
+      "Inputs": "Settlements, productive land, resources, accessibility proxies, magic",
+      "Name": "Economy and craft geography",
+      "Open design": "Regional economic intent is available before routing and city program; local premises realize actual activity. Do not depend on downstream district program in this process; no mandatory wealth field.",
+      "Order": 210,
+      "Outcome acceptance": "Distinct market towns, ports, mining centres, rural producers and lore-consistent crafts, not every town doing everything.",
+      "Outputs": "Economic roles, crafts, trade offers/demand and prosperity attributes.",
+      "Process ID": "economy",
+      "Responsibility": "Assign distinctive livelihoods, trades, wealth and magical crafts.",
+      "Stage": "Civilization",
+      "Status": "In development",
+      "V1 outcome provenance": "human.land.trade; human.crafts.learn; town.livelihood; human.place-offers",
+      "Owned representation IDs": [
+        "economic-records"
+      ],
+      "Input product IDs": [
+        "settlement-records",
+        "population-character",
+        "productive-land-geometry",
+        "resource-hazard-sites",
+        "magic-source-records",
+        "veil-influence",
+        "hallowed-influence"
+      ]
+    },
+    {
+      "Algorithm direction": "Grow weighted cultural catchments along accessible corridors, vary overlap at trade junctions and barriers, derive related identities from shared families without simulating divergence.",
+      "Authoring controls": "Diversity, cohesion, mixing, pinned cultural centres",
+      "Inputs": "Settlements, terrain, accessibility, magic, economy, authored cultural anchors",
+      "Name": "Cultures, faiths and languages",
+      "Open design": "Lore and naming rules to be recovered; no inferred user real-world sensitive traits.",
+      "Order": 220,
+      "Outcome acceptance": "Coherent language/faith families, enclaves, gradients and mixed ports/frontiers.",
+      "Outputs": "Culture/faith/language identities, regions and mixed frontier character",
+      "Process ID": "cultures",
+      "Responsibility": "Compose cultural identities and geographic distributions.",
+      "Stage": "Civilization",
+      "Status": "In development",
+      "V1 outcome provenance": "human.identity.found; identity.contact; identity.sunder; human.cultures",
+      "Owned representation IDs": [
+        "cultural-regions"
+      ],
+      "Input product IDs": [
+        "settlement-records",
+        "elevation",
+        "economic-records",
+        "magic-source-records",
+        "veil-influence",
+        "hallowed-influence"
+      ]
+    },
+    {
+      "Algorithm direction": "Choose centres by significance and role; expand weighted travel-cost territories with geographic barriers and enclaves, represent claims distinctly from control.",
+      "Authoring controls": "Realm scale, fragmentation, contested borders, capital and border anchors",
+      "Inputs": "Settlements, cultures, economy, terrain, author borders",
+      "Name": "Political geography",
+      "Open design": "Historical dates/story may be authored flavor, not simulated stock.",
+      "Order": 230,
+      "Outcome acceptance": "Readable political hierarchy and plausible boundaries, borderlands and independent settlements.",
+      "Outputs": "Realms, capitals, jurisdictions, contested or diffuse frontiers",
+      "Process ID": "realms",
+      "Responsibility": "Compose political entities, borders and administrative relationships.",
+      "Stage": "Civilization",
+      "Status": "In development",
+      "V1 outcome provenance": "human.realms.found; realms.spread; human.politics",
+      "Owned representation IDs": [
+        "political-territory"
+      ],
+      "Input product IDs": [
+        "settlement-records",
+        "cultural-regions",
+        "economic-records",
+        "elevation",
+        "water-network"
+      ]
+    },
+    {
+      "Algorithm direction": "Select journeys from centres and complementary trades; route cost-aware corridors, share useful segments, survey crossing alternatives, prune redundant links while preserving connectivity and hierarchy.",
+      "Authoring controls": "Connectivity, road density, route preference, pinned alignments/bridges",
+      "Inputs": "Settlement/economic/cultural route demand, realms, effective terrain/water, authored and anticipated destination anchors; actual final regional place records are not required before routing.",
+      "Name": "Regional travel and trade routes",
+      "Open design": "Use known or anticipated destination requests from authored intent and upstream owners; do not depend on later regional place realization. Later works can explicitly amend affected links.",
+      "Order": 240,
+      "Outcome acceptance": "Routes connect meaningful destinations; follow passes and viable crossings, not straight lines; no artificial border dead ends.",
+      "Outputs": "Roads, trails, trade routes, crossings and accessibility graph",
+      "Process ID": "regional-ways",
+      "Responsibility": "Generate coherent intersettlement travel network and crossings.",
+      "Stage": "Civilization",
+      "Status": "In development",
+      "V1 outcome provenance": "human.land.trade; built.layout; town.movement; real-scale.crossings; real-scale.trails",
+      "Owned representation IDs": [
+        "regional-route-network"
+      ],
+      "Input product IDs": [
+        "settlement-records",
+        "economic-records",
+        "political-territory",
+        "elevation",
+        "water-network",
+        "resource-hazard-sites"
+      ]
+    },
+    {
+      "Algorithm direction": "Use existing catalogue eligibility and weighted local context, spacing, scarcity and authored locations; connect to accepted travel where feasible; group related sites with persistent identity. Engineered works such as dams, canals, mines and excavations may modify terrain, substrate, water network, shore/landform geometry and related cover via declared operations. Dam creation jointly produces structure, embankment, reservoir, outlet, affected reaches and inundation changes; validate coherent candidate; flag affected earlier settlements/routes/cover or explicitly reconcile supported local effects.",
+      "Authoring controls": "Place density, age/ruin character, rarity, authored sites",
+      "Inputs": "Geography, magic, settlement roles, routes, culture, realms, hazards",
+      "Name": "Regional places and major works",
+      "Open design": "Site requests needed before routing are author/settlement/economic intent or existing records, not a second places generator; routes connect those anchors. Later place realization may attach to existing routes or explicitly amend them where justified.",
+      "Order": 250,
+      "Outcome acceptance": "Places have contextual meaning, distinct types, plausible access, recognizable current consequences.",
+      "Outputs": "Mines, temples, ruins, fortifications, waterworks, institutions, story-bearing POIs; declared lineage-linked revisions to affected earlier products where appropriate.",
+      "Process ID": "regional-places",
+      "Responsibility": "Realize major regional sites and works from prior geographic, settlement, economic, cultural and route context; use known authored/anticipated destinations without re-founding them.",
+      "Stage": "Civilization",
+      "Status": "In development",
+      "V1 outcome provenance": "human.places; human.events; human.waterworks; human.dam-constraints; town.collective-investment; landmark.maintain",
+      "Owned representation IDs": [
+        "regional-place-records"
+      ],
+      "Deformation contract": "Engineered works such as dams, canals, mines and excavations may modify terrain, substrate, water network, shore/landform geometry and related cover via declared operations. Dam creation jointly produces structure, embankment, reservoir, outlet, affected reaches and inundation changes; validate coherent candidate; flag affected earlier settlements/routes/cover or explicitly reconcile supported local effects.",
+      "Input product IDs": [
+        "settlement-records",
+        "economic-records",
+        "cultural-regions",
+        "political-territory",
+        "regional-route-network",
+        "resource-hazard-sites",
+        "landform-definitions",
+        "elevation",
+        "water-network",
+        "geological-provinces",
+        "cover-geometry",
+        "fire-influence",
+        "aurora-influence",
+        "pressure-influence",
+        "greenwood-influence",
+        "salt-influence",
+        "veil-influence",
+        "hallowed-influence",
+        "magic-confluences"
+      ]
+    },
+    {
+      "Algorithm direction": "Sample district centres across occupied body by catchment scale; weighted role/social/trait draws with local eligibility and repeat penalties; expose conditional responses from type owners, no type-ID switches in consumers.",
+      "Authoring controls": "Civic order, district catchment, density, role/trait anchors",
+      "Inputs": "Settlement identity, footprint, census/latent character, culture, economy, terrain, approaches",
+      "Name": "City program and district character",
+      "Open design": "Own semantic district centres, roles and intended character/reservation requests, not final polygons, roads or actual parks. City layout owns authoritative district geometry; user can pin district program or geometry independently.",
+      "Order": 260,
+      "Outcome acceptance": "Strong contrasting district character and suitable magic/heritage traits; no quota-driven identical districts.",
+      "Outputs": "District centres, economic/social/trait combinations, intended density/use, civic order and reservations",
+      "Process ID": "city-program",
+      "Responsibility": "Compose city identity, district programs and spatial intent.",
+      "Stage": "Urban composition",
+      "Status": "In development",
+      "V1 outcome provenance": "town.districts/district-programs; town.initialize; town.signals; town.land-competition",
+      "Owned representation IDs": [
+        "district-programs"
+      ],
+      "Input product IDs": [
+        "settlement-records",
+        "population-character",
+        "cultural-regions",
+        "economic-records",
+        "elevation",
+        "water-network",
+        "regional-route-network",
+        "regional-place-records",
+        "veil-influence",
+        "hallowed-influence",
+        "greenwood-influence"
+      ]
+    },
+    {
+      "Algorithm direction": "Connect approaches, centres and planned institutions with cost-aware routes and viable crossings; compose enclosure and gates jointly within owner; partition occupied body along actual roads/rivers/claims; assign disconnected compatible tracts without counting quotas.",
+      "Authoring controls": "Street grain, wall/enclosure character, park/reserve area, pinned roads/district boundaries",
+      "Inputs": "City program, settlement envelope, terrain, parent approaches, authored roads/walls",
+      "Name": "City layout and principal ways",
+      "Open design": "Own final district polygons/tracts and major reservations/parks/walls at City fidelity; Street inherits them and may refine only owned detail. Local holdings must not compete for reserved land.",
+      "Order": 270,
+      "Outcome acceptance": "Legible primary circulation, real barriers, distinct districts and tracts; no district partition beyond occupied city or automatic closed boundaries.",
+      "Outputs": "Principal roads, gates/walls, parks/reservations, authoritative district polygons and road-bounded tracts",
+      "Process ID": "city-layout",
+      "Responsibility": "Compose primary city network, district boundaries, built tracts and major reservations.",
+      "Stage": "Urban composition",
+      "Status": "In development",
+      "V1 outcome provenance": "town.movement/principal-routes; town.districts/district-partition; town.construction/district-ground; town.collective-investment/defensive-enclosures; town.land-competition",
+      "Owned representation IDs": [
+        "city-layout-geometry"
+      ],
+      "Deformation contract": "Where walls, grading, bridges or other works require earthworks or hydrological adjustments, declare and validate bounded amendments to terrain/water and associated feature geometry. Never overwrite fixed approaches without explicit conflict handling.",
+      "Input product IDs": [
+        "district-programs",
+        "settlement-records",
+        "elevation",
+        "water-network",
+        "regional-route-network",
+        "regional-place-records"
+      ]
+    },
+    {
+      "Algorithm direction": "Generate candidate connections for frontage, destinations, field access and shortcuts; route around constraints, rank by demand and cost, consolidate common segments, survey fords/bridges within process; bounded internal search allowed.",
+      "Authoring controls": "Street grain, organic/ordered character, width hierarchy, route anchors",
+      "Inputs": "City district/tracts OR Region settlement and diffuse fringe; parent roads; terrain; program/household demand proxies",
+      "Name": "Street and local access layout",
+      "Open design": "Local grades and crossings may require bounded terrain/water modifications with declared operations and preservation of parent geometry and protected rights; reconcile affected geometry or flag conflicts. Define exact modification operations, conflict behavior and cross-product consistency before implementation; no implicit back-write.",
+      "Order": 280,
+      "Outcome acceptance": "Connected true-width fabric with meaningful dead ends and hillside routes; fixed City roads and shared edges preserved; no district-type-specific logic.",
+      "Outputs": "Local streets, lanes, alleys, footpaths, crossings, frontage and access graph",
+      "Process ID": "street-layout",
+      "Responsibility": "Realize local street hierarchy, access, paths and crossing geometry.",
+      "Stage": "Street composition",
+      "Status": "In development",
+      "V1 outcome provenance": "town.movement/local-circulation; real-scale.trails; real-scale.crossings; town.signals",
+      "Owned representation IDs": [
+        "local-access-network"
+      ],
+      "Deformation contract": "Local grades and crossings may require bounded terrain/water modifications with declared operations and preservation of parent geometry and protected rights; reconcile affected geometry or flag conflicts.",
+      "Input product IDs": [
+        "district-programs",
+        "city-layout-geometry",
+        "settlement-records",
+        "population-character",
+        "regional-route-network",
+        "regional-place-records",
+        "elevation",
+        "water-network",
+        "productive-land-geometry"
+      ]
+    },
+    {
+      "Algorithm direction": "Weighted frontage subdivision and irregular polygon partition; orient field strips to ways, preserve protected spaces, compare access and size suitability; vary blocks and plots without preset district layouts.",
+      "Authoring controls": "Plot size/grain, tenure, common area, authored lot/field boundaries",
+      "Inputs": "Street frontage, district/settlement program, productive land, terrain, reservations",
+      "Name": "Local land holdings and open space",
+      "Open design": "Own local parcels and commons not already reserved/owned by City; inherited park/reservation boundaries authoritative. Refine their local detail only; no district-type-ID branches.",
+      "Order": 290,
+      "Outcome acceptance": "Irregular viable lots, field strips, shared yards and open ground; no overlapping roads or unsupported cultivation.",
+      "Outputs": "Parcels, land-use rights/intent, fields, pasture, parks and common-space geometry",
+      "Process ID": "local-holdings",
+      "Responsibility": "Partition accessible land into meaningful holdings, cultivated strips, commons and yards.",
+      "Stage": "Street composition",
+      "Status": "In development",
+      "V1 outcome provenance": "town.land-competition/parcel-claims; town.cultivation/local-holdings; town.collective-investment/local-commons-and-works",
+      "Owned representation IDs": [
+        "holding-geometry"
+      ],
+      "Input product IDs": [
+        "local-access-network",
+        "district-programs",
+        "city-layout-geometry",
+        "settlement-records",
+        "productive-land-geometry",
+        "elevation",
+        "water-network",
+        "economic-records"
+      ]
+    },
+    {
+      "Algorithm direction": "Use weighted competing use bids by frontage, local demand, suitability, diversity and clustering; compose attached/detached forms, courtyard houses, workshops and compounds within parcels; allocate households and condition from realized capacity and prosperity.",
+      "Authoring controls": "Building density, architectural character, use mix, condition, authored building geometry",
+      "Inputs": "Parcels, access, city/settlement character, economic role, hazards, authored structures",
+      "Name": "Premises and buildings",
+      "Open design": "Localized foundations, grading or clearance may amend terrain/cover through declared operations if required; preserve parcel/route constraints and report conflicts. Define exact modification operations, conflict behavior and cross-product consistency before implementation; no implicit back-write.",
+      "Order": 300,
+      "Outcome acceptance": "Distinct streets and forms, valid entrances/footprints, plausible use and occupancy; no roofs over roads, no duplicate census.",
+      "Outputs": "Buildings, entrances, premises uses, household realization, condition and address relations",
+      "Process ID": "premises",
+      "Responsibility": "Realize true-size structures, uses, households and condition within holdings.",
+      "Stage": "Street composition",
+      "Status": "In development",
+      "V1 outcome provenance": "town.construction/premises; town.livelihood; town.premises-upkeep; town.maintenance; real-scale.settlement",
+      "Owned representation IDs": [
+        "premises-records"
+      ],
+      "Deformation contract": "Localized foundations, grading or clearance may amend terrain/cover through declared operations if required; preserve parcel/route constraints and report conflicts.",
+      "Input product IDs": [
+        "holding-geometry",
+        "local-access-network",
+        "district-programs",
+        "city-layout-geometry",
+        "settlement-records",
+        "population-character",
+        "economic-records",
+        "cultural-regions",
+        "resource-hazard-sites",
+        "elevation",
+        "cover-geometry"
+      ]
+    },
+    {
+      "Algorithm direction": "Choose suitable reserved or vacant sites by accessibility, demand, service coverage and lore; retain accepted works and their geometry; use constrained placement rather than random scatter. Local dams, canals, wells and excavations may explicitly modify applicable terrain/water/substrate or local fabric using typed operations; respect author protections, fixed parent boundaries and connected infrastructure; affected earlier products must be reconciled or flagged.",
+      "Authoring controls": "Institution mix, service quality, notable site anchors",
+      "Inputs": "Street graph, holdings, premises, district/settlement program, hazards, accepted regional works",
+      "Name": "Local sites and services",
+      "Open design": "Own small local facilities and service sites not previously realized as regional or city major works; retain inherited site IDs and reservations. No duplicate regional place generation.",
+      "Order": 310,
+      "Outcome acceptance": "Facilities accessible and contextually appropriate, distinguish rich/poor or protected/exposed areas; no conflicting geometry.",
+      "Outputs": "Wells, sanitation/service points, civic sites, minor defenses and local catalogue POIs; declared lineage-linked revisions to affected earlier products where appropriate.",
+      "Process ID": "local-works",
+      "Responsibility": "Realize local civic facilities, public spaces, services and notable sites.",
+      "Stage": "Street composition",
+      "Status": "In development",
+      "V1 outcome provenance": "town.collective-investment; town.sanitation; town.livelihood; town.premises-upkeep; human.place-offers",
+      "Owned representation IDs": [
+        "local-work-records"
+      ],
+      "Deformation contract": "Local dams, canals, wells and excavations may explicitly modify applicable terrain/water/substrate or local fabric using typed operations; respect author protections, fixed parent boundaries and connected infrastructure; affected earlier products must be reconciled or flagged.",
+      "Input product IDs": [
+        "local-access-network",
+        "holding-geometry",
+        "premises-records",
+        "district-programs",
+        "settlement-records",
+        "city-layout-geometry",
+        "regional-place-records",
+        "resource-hazard-sites",
+        "elevation",
+        "water-network",
+        "cover-geometry",
+        "greenwood-influence",
+        "hallowed-influence",
+        "veil-influence"
+      ]
+    },
+    {
+      "Algorithm direction": "Compose feature-specific shape models from structural grain and geological eligibility; grow branching ridges and mountain fronts, shape basin and plateau envelopes, locate volcanic/crater forms by suitable context, vary size, asymmetry and morphology; define overlap/transition constraints rather than scatter records on existing relief.",
+      "Authoring controls": "Landform distribution, prominence, width, branching, shape character, rarity and pinned/drawn feature geometry; reroll preserving accepted geology and protected landforms.",
+      "Input product IDs": [
+        "landmass-topology",
+        "geological-provinces"
+      ],
+      "Inputs": "Continental topology, geological provinces, structural skeletons, latent relief character, authored landform anchors",
+      "Name": "Landforms",
+      "Open design": "Define feature-specific shape and overlap rules. Geological structure provides setting; Landforms owns actual terrain-defining morphology, elevation derives measured geometry. No classification process or legacy runtime alias.",
+      "Order": 30,
+      "Outcome acceptance": "Distinct landform shapes and stable identities produce visibly coherent terrain when elevation realizes them. Reroll elevation without losing selected range, crater or plateau identity and authored geometry.",
+      "Outputs": "Typed landform definitions: branching mountain/ridge networks, plateaus, valleys, basins, volcanoes/calderas, craters and escarpments, with envelopes and feature-specific shape parameters",
+      "Owned representation IDs": [
+        "landform-definitions"
+      ],
+      "Process ID": "landforms",
+      "Responsibility": "Generate distinctive terrain-defining landform identities and shape definitions before elevation.",
+      "Stage": "Continental geology",
+      "Status": "Ready to work",
+      "V1 outcome provenance": "atlas.landform-classification; volcanic-construction; impact-cratering; geothermal; landmark.emplace; landmark.maintain; real-scale.rock"
+    }
+  ]
+}

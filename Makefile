@@ -1,4 +1,4 @@
-.PHONY: ci lint format format-check typecheck test test-architecture test-perf test-browser terraform-fmt-check build dev rust-check test-rust contracts wasm-engine build-lan test-postgis local-up local-down local-world local-real local-resume local-profile
+.PHONY: ci lint format format-check typecheck test test-architecture test-perf test-browser terraform-fmt-check build dev rust-check test-rust contracts wasm-engine build-lan test-postgis local-up local-down local-world local-region local-profile
 
 WASM_RUST_TOOLCHAIN := nightly-2026-11-14
 WASM_BINDGEN_VERSION = $(shell awk '/^name = "wasm-bindgen"$$/ { getline; gsub(/"/, "", $$3); print $$3; exit }' Cargo.lock)
@@ -52,9 +52,10 @@ rust-check:
 	cargo +$(WASM_RUST_TOOLCHAIN) check -Zbuild-std=std,panic_abort --workspace --lib --target wasm32-unknown-emscripten
 	cargo +stable test --workspace
 
-# One run of each data structure against its substitute; numbers land in test-results/.
+# Native collection and V2 workload measurements, printed by the release benchmark.
 test-perf:
-	ATLAS_PERF=1 pnpm exec vitest run -c vitest.architecture.config.ts
+	cargo +stable bench --locked -p atlas-hpc --bench collections
+	cargo +stable bench --locked -p atlas-generation-v2 --bench geology
 
 browser-fixture:
 	cargo run -p atlas-host --example browser_fixture
@@ -82,8 +83,8 @@ dev:
 	pnpm dev
 
 # Local atlas for verification (docs/local-atlas.md): database and native server on loopback,
-# one kept world, real-scale maps opened from it. AT is in world metres, e.g. AT=500000,375000.
-# Run these targets and scripts/local-atlas.sh experiment directly. The launcher handles
+# one kept V2 world and regions selected in physical metres.
+# Run these targets directly. The launcher handles
 # the local database login. No with-cred, broker unlock, or external credentials are needed.
 local-up:
 	scripts/local-atlas.sh up
@@ -98,18 +99,12 @@ local-sql:
 local-world:
 	scripts/local-atlas.sh world
 
-.PHONY: local-city city-views
-local-city:
-	bash scripts/city-reference.sh develop "$(or $(CITY),nishi)" "$(NAME)"
-
+.PHONY: city-views
 city-views:
 	bash scripts/city-reference.sh views "$(or $(CITY),nishi)" "$(INPUT)" "$(COMPARE)" "$(OUT)"
 
-local-real:
-	scripts/local-atlas.sh real --at $(AT) --hex $(or $(HEX),100m) --across $(or $(ACROSS),50) --kind $(or $(KIND),ground)
-
-local-resume:
-	scripts/local-atlas.sh resume $(JOB)
+local-region:
+	@scripts/local-atlas.sh region --at "$(AT)" --width "$(WIDTH)" --name "$(NAME)" $(if $(PARENT),--parent "$(PARENT)")
 
 local-profile:
 	scripts/local-atlas.sh profile $(or $(SECONDS),30)
