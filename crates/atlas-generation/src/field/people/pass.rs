@@ -1,33 +1,44 @@
-use super::{
-    contract::Timing, crafts, facts::Facts, feed, gather, goods, land, questions::Questions,
-    work::Work,
-};
+//! One pass of the people's steps. The pass opens a working set the steps share: the going
+//! between cells, the land each cell reaches and what the steps before left. Trade,
+//! provisioning, births and deaths, movement, building and upkeep each run on it, and the
+//! pass closes.
+use super::{facts::Facts, feed, gather, goods, land, questions::Questions, work::Work};
 use crate::{
     execution::{Command, CommandKind, Query},
     field::Field,
-    human::operations::{self, Dwelling},
+    human::operations,
     storage::ReadBand,
 };
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, io, rc::Rc};
 
+pub type Shared = Rc<RefCell<Work>>;
+
+/// What opens a pass: how the people of the era live, what the parent map's market and
+/// captured settlements give a refined map, and what a City's own steps last left.
 #[derive(Clone)]
-pub struct Inputs<S> {
+pub struct Opening {
     pub facts: Facts,
-    pub strategy: S,
     pub parent: crate::field::refinement::people::Parent,
     pub city: Option<Rc<super::growth::Guidance>>,
 }
 
-// Arconis: docs/architecture/subsystems.arconis#item=pp_keep — standing places age during historical dwelling.
+/// The working set of the pass that is open.
+pub(super) fn shared(field: &Field) -> io::Result<Shared> {
+    field
+        .people_pass
+        .clone()
+        .ok_or_else(|| io::Error::other("A step of the people's pass ran before the pass opened"))
+}
+
 pub struct Operations {
-    pub settle: Command<Field, Facts>,
-    pub dwell: Command<Field, Facts>,
-    pub trade: Command<Field, Inputs<goods::TradeStrategy>>,
-    pub feed: Command<Field, Inputs<feed::Provision>>,
-    pub grow: Command<Field, Inputs<land::Demography>>,
-    pub gather: Command<Field, Inputs<gather::Placement>>,
-    pub harden: Command<Field, Inputs<land::Capital>>,
-    pub maintenance: Command<Field, Inputs<land::Capital>>,
+    pub open: Command<Field, Opening>,
+    pub close: Command<Field>,
+    pub trade: Command<Field, goods::TradeStrategy>,
+    pub feed: Command<Field, feed::Provision>,
+    pub grow: Command<Field, land::Demography>,
+    pub gather: Command<Field, gather::Placement>,
+    pub harden: Command<Field, land::Capital>,
+    pub maintenance: Command<Field, land::Capital>,
 }
 
 impl Operations {
@@ -37,99 +48,15 @@ impl Operations {
         rivers: Query<Field, ReadBand<u32>>,
     ) -> Self {
         let land = land::Operations::new(questions.clone(), owner.clone());
-        let learn = crafts::learning(owner.clone());
-        let pass = Pass {
-            work: Rc::default(),
-            questions: questions.clone(),
-            rivers,
-        };
-        let trade = pass.bind(goods::operation(owner.clone()), true, false);
-        let feed = pass.bind(
-            feed::operation(questions.clone(), owner.clone()),
-            false,
-            false,
-        );
-        let gather = pass.bind(
-            gather::operation(questions.clone(), owner.clone()),
-            false,
-            false,
-        );
+        let opening = questions.clone();
         Self {
-            trade,
-            feed,
-            gather,
-            grow: pass.bind(land.grow, false, false),
-            harden: pass.bind(land.harden, false, false),
-            maintenance: pass.bind(land.maintenance, false, true),
-            settle: Command::with_inputs(
-                "human.land-settle",
+            open: Command::with_inputs(
+                "human.land.open",
                 CommandKind::Event,
                 vec![],
-                move |scope, facts: &Facts| {
-                    if land::FOUNDING
-                        .select(scope.state().process_site(), Timing::Elapsed)?
-                        .is_some()
-                    {
-                        scope.run(&land.found, facts)?;
-                    }
-                    if facts.learns
-                        && crafts::LEARNING
-                            .select(scope.state().process_site(), Timing::Elapsed)?
-                            .is_some()
-                    {
-                        scope.run(&learn, &facts.years)?;
-                    }
-                    Ok(())
-                },
-            ),
-            dwell: Command::with_inputs(
-                "human.layers.dwell",
-                CommandKind::Elapsed,
-                vec![],
-                move |scope, facts: &Facts| {
-                    let fading = scope.query(&questions.forgetting)?.values();
-                    scope.run(
-                        &owner.dwell,
-                        &Dwelling {
-                            years: facts.years,
-                            fading: Some(fading),
-                        },
-                    )
-                },
-            ),
-        }
-    }
-}
-
-struct Pass {
-    work: Rc<RefCell<Option<land::SharedWork>>>,
-    questions: Rc<Questions>,
-    rivers: Query<Field, ReadBand<u32>>,
-}
-
-impl Pass {
-    fn bind<S: Copy + 'static>(
-        &self,
-        command: Command<Field, land::WorkInput<S>>,
-        first: bool,
-        last: bool,
-    ) -> Command<Field, Inputs<S>> {
-        let work = self.work.clone();
-        let questions = self.questions.clone();
-        let rivers = self.rivers.clone();
-        Command::with_inputs(
-            command.name().to_owned(),
-            CommandKind::Work,
-            vec![],
-            move |scope, input: &Inputs<S>| {
-                if first || work.borrow().is_none() {
-                    let mut opened = Work::open(
-                        scope,
-                        input.facts,
-                        &questions,
-                        &rivers,
-                        input.city.as_deref(),
-                    )?;
+                move |scope, input: &Opening| {
+                    let mut opened =
+                        Work::open(scope, input.facts, &opening, &rivers, input.city.as_deref())?;
                     opened.city = input.city.clone();
                     opened.outside_market = input.parent.market;
                     opened.connections = input.parent.connections.clone();
@@ -138,21 +65,25 @@ impl Pass {
                     opened.imports.retain();
                     opened.held.retain();
                     opened.going.passed.retain();
-                    *work.borrow_mut() = Some(Rc::new(RefCell::new(opened)));
-                }
-                let current = work.borrow().as_ref().unwrap().clone();
-                let result = scope.run(
-                    &command,
-                    &land::WorkInput {
-                        work: current,
-                        strategy: input.strategy,
-                    },
-                );
-                if last {
-                    work.borrow_mut().take();
-                }
-                result
-            },
-        )
+                    scope.state_mut().people_pass = Some(Rc::new(RefCell::new(opened)));
+                    Ok(())
+                },
+            ),
+            close: Command::with_inputs(
+                "human.land.close",
+                CommandKind::Event,
+                vec![],
+                |scope, _| {
+                    scope.state_mut().people_pass = None;
+                    Ok(())
+                },
+            ),
+            trade: goods::operation(owner.clone()),
+            feed: feed::operation(questions.clone(), owner.clone()),
+            gather: gather::operation(questions, owner),
+            grow: land.grow,
+            harden: land.harden,
+            maintenance: land.maintenance,
+        }
     }
 }

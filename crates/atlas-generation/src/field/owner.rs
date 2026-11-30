@@ -164,6 +164,7 @@ impl FieldSeed {
             transport_plan: None,
             melt_receiver: None,
             human_land_seen: None,
+            people_pass: None,
             harvest: self.harvest,
             process_site: self.process_site,
             place_offers: None,
@@ -220,6 +221,8 @@ pub struct Field {
     pub(super) transport_plan: Option<crate::transport::plan::TransportPlan>,
     pub(super) melt_receiver: Option<super::surface_media::MeltReceiver>,
     pub(super) human_land_seen: Option<super::people::history::Seen>,
+    /// The working set of the people's pass that is open, which its steps share.
+    pub(super) people_pass: Option<super::people::pass::Shared>,
     pub(super) harvest: Option<super::people::yields::Harvest>,
     process_site: crate::processes::strategies::Site,
     pub(super) place_offers: Option<Rc<super::poi::offered::PlaceOffers>>,

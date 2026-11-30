@@ -62,26 +62,23 @@ pub(super) fn validate_choices(choices: &crate::parameters::Values) -> std::io::
 }
 /// The layout setting's choices; `story` lets each settlement's own story decide.
 pub const LAYOUTS: [&str; 6] = ["story", "organic", "grid", "radial", "linear", "walled"];
+/// A Street map's town: it is founded, develops round by round, and its fabric is fixed.
 pub fn sequence(
-    catalogue: &super::features::Catalogue,
+    steps: &super::dispatch::Registry,
     context: &super::features::Context<'_>,
-) -> std::io::Result<crate::recipe::Sequence> {
-    use crate::parameters::Values;
-    let context = super::features::Context {
-        policy: super::features::Policy::Regional,
-        ..context.clone()
-    };
-    let mut sequence = catalogue.compose("town.initialize", "town", &context, &Values::new())?;
+) -> crate::recipe::Sequence {
+    use crate::{parameters::Values, processes::strategies::stage};
+    let none = Values::new();
+    let mut sequence = steps.stage(
+        stage::STREET_OPEN,
+        "town",
+        &super::regional::sequence::settlement_choices(context),
+    );
     for round in 0..settings::DEVELOPMENT_ROUNDS {
-        sequence.extend(catalogue.compose(
-            "town.develop",
-            &format!("town/round-{round}"),
-            &context,
-            &Values::new(),
-        )?);
+        sequence.extend(steps.stage(stage::STREET_ROUND, &format!("town/round-{round}"), &none));
     }
-    sequence.extend(catalogue.compose("town.publish", "town/final", &context, &Values::new())?);
-    Ok(sequence)
+    sequence.extend(steps.stage(stage::STREET_FINAL, "town/final", &none));
+    sequence
 }
 
 #[cfg(test)]
@@ -89,9 +86,9 @@ mod tests {
     use super::*;
     #[test]
     fn urban_rounds_compose_between_land_and_trails() {
-        use crate::atlas::features::{Catalogue, Context, Policy, Selected, Selection};
+        use crate::atlas::features::{Context, Selected, Selection};
         use crate::sequence::SequenceNode;
-        let catalogue = Catalogue::default();
+        let steps = crate::atlas::dispatch::registration::sittings(true).unwrap();
         let selection = Selection::from([(
             "built.layout".into(),
             Selected {
@@ -101,17 +98,9 @@ mod tests {
         )]);
         let context = Context {
             selection: &selection,
-            policy: Policy::Regional,
-            refinement: true,
-            landmarks_apply: false,
-            standalone_magic: false,
-            initial: false,
-            material: false,
-            process: None,
         };
-        let urban = sequence(&catalogue, &context).unwrap();
-        let complete =
-            crate::atlas::regional::sequence::real_scale(&catalogue, &context, urban).unwrap();
+        let urban = sequence(&steps, &context);
+        let complete = crate::atlas::regional::sequence::real_scale(&steps, &context, urban);
         let calls: Vec<_> = complete
             .iter()
             .filter_map(|node| match node {

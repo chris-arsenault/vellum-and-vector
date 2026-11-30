@@ -1,24 +1,24 @@
-//! Configured occurrences use the same command/query dispatcher as their owner algorithms.
+//! The registry of a map's steps. A step is a process, a publication or a step of the
+//! orchestrator's own; its specification says what it is and where it sits in a sequence,
+//! and a sequence names stages and loops.
 pub mod experiment;
 mod metadata;
 pub mod preflight;
 mod publication;
 pub mod registration;
 pub mod run;
-mod schedule;
-pub mod specifications;
 use super::{
-    context::BoundPhysicalContext, history::GenerationEpoch, native::NativeStep, runtime::Runtime,
-    state::State,
+    context::BoundPhysicalContext, history::GenerationEpoch, runtime::Runtime, state::State,
 };
 use crate::{
-    execution::{Command, CommandKind, ExecutionError, ExecutionResult, Executor, Query},
+    execution::{Command, CommandKind, ExecutionError, ExecutionResult},
     parameters::{Definitions, Values},
-    processes::strategies::{EffectTime, Site, Source, Strategy, Timing},
-    products::{ProductContract, ProductDefinition},
-    recipe::{self, random::Streams},
+    processes::strategies::{Contract, EffectTime, Site, Source, Strategy, Timing},
+    products::ProductContract,
+    recipe::{self, random::Streams, Sequence},
+    sequence::SequenceNode,
 };
-pub use metadata::{Category, Feedback, Legacy, Schedule, SemanticRegistration};
+pub use metadata::{Applicability, Category, Selected, Sitting};
 pub use publication::{Publication, Publish};
 use std::{cell::RefCell, collections::BTreeMap, io, rc::Rc};
 
@@ -43,22 +43,36 @@ impl Input {
             .and_then(serde_json::Value::as_bool)
             .ok_or_else(|| io::Error::other(format!("Process requires boolean parameter {key}")))
     }
+    /// The clock the enclosing loop runs on.
+    fn timing(&self) -> Timing {
+        Timing::of(self.epochs.last().map(|epoch| epoch.duration))
+    }
+    /// The algorithm the call names, when it names one.
+    fn named(&self) -> Option<&str> {
+        self.parameters.get("strategy").and_then(|v| v.as_str())
+    }
 }
+
+/// What a registered step is: its ledger keys, its settings, its kind and where it sits.
 #[derive(Clone)]
 pub struct Specification {
     pub contract: ProductContract,
     pub parameters: Definitions,
     pub numeric: &'static [crate::parameters::NumericParameter],
     pub workspace_only: bool,
-    pub duration: Option<crate::bindings::DurationBinding>,
     pub category: Category,
-    pub module: &'static str,
-    pub schedule: Schedule,
+    pub sittings: Vec<Sitting>,
+    /// The feature whose settings a map may set for this step.
+    pub feature: Option<&'static str>,
 }
 impl Specification {
-    #[track_caller]
-    pub fn new(id: &str, requires: &str, produces: &str, workspace_only: bool) -> Self {
-        let declared_at = std::panic::Location::caller();
+    fn new(
+        id: &str,
+        requires: &str,
+        produces: &str,
+        workspace_only: bool,
+        category: Category,
+    ) -> Self {
         Self {
             contract: ProductContract {
                 id: id.into(),
@@ -70,11 +84,65 @@ impl Specification {
             parameters: Definitions::new(),
             numeric: &[],
             workspace_only,
-            duration: None,
-            category: Category::LegacyUnmigrated(Legacy { declared_at }),
-            module: declared_at.file(),
-            schedule: Schedule::default(),
+            category,
+            sittings: Vec::new(),
+            feature: None,
         }
+    }
+    /// A phenomenon of the world, as its owner's contract declares it.
+    fn process<A: Copy + 'static, I: Source + Copy + 'static, B: Source + Copy + 'static>(
+        owner: Contract<A, I, B>,
+        requires: &str,
+        produces: &str,
+    ) -> io::Result<Self> {
+        owner.validate()?;
+        let mut spec = Self::new(
+            owner.id,
+            requires,
+            produces,
+            true,
+            Category::Process(Applicability::of(owner)),
+        );
+        spec.sittings = metadata::sittings(&owner)?;
+        if owner.strategies.len() > 1 {
+            let choices: Vec<_> = owner.strategies.iter().map(|s| s.name).collect();
+            spec.parameters.insert(
+                "strategy".into(),
+                serde_json::from_value(
+                    serde_json::json!({"type":"enum","required":false,"choices":choices}),
+                )?,
+            );
+        }
+        Ok(spec)
+    }
+    /// A step that writes the map from finished state.
+    pub fn publication(id: &str, requires: &str, produces: &str, workspace_only: bool) -> Self {
+        Self::new(
+            id,
+            requires,
+            produces,
+            workspace_only,
+            Category::Publication,
+        )
+    }
+    /// A step the orchestrator takes on the map itself. It computes no phenomenon.
+    pub fn orchestration(id: &str, requires: &str, produces: &str, workspace_only: bool) -> Self {
+        Self::new(
+            id,
+            requires,
+            produces,
+            workspace_only,
+            Category::Orchestration,
+        )
+    }
+    /// Sit in a stage of a map's sequence, at an order among the steps that sit there.
+    pub fn at(mut self, stage: &'static str, order: i32) -> Self {
+        self.sittings.push(Sitting {
+            stage,
+            order,
+            strategy: None,
+        });
+        self
     }
     pub fn numeric(mut self, controls: &'static [crate::parameters::NumericParameter]) -> Self {
         self.numeric = controls;
@@ -85,39 +153,23 @@ impl Specification {
         );
         self
     }
-    pub fn publication(mut self) -> Self {
-        self.category = Category::ClassificationPublication;
+    pub fn feature(mut self, feature: &'static str) -> Self {
+        self.feature = Some(feature);
         self
     }
-    pub fn scheduled(mut self, module: &'static str, schedule: Schedule) -> Self {
-        self.module = module;
-        self.schedule = schedule;
-        self
-    }
-    fn strategy(
-        &self,
-        site: Site,
-        stage: &recipe::Stage<'_>,
-    ) -> io::Result<Vec<metadata::Selected>> {
-        let Category::Semantic(semantic) = &self.category else {
+    /// The algorithms a process runs for one call of a sequence: those that apply at the
+    /// site on the call's clock, or the one the call names.
+    fn strategy(&self, site: Site, stage: &recipe::Stage<'_>) -> io::Result<Vec<Selected>> {
+        let Category::Process(process) = &self.category else {
             return Ok(Vec::new());
         };
-        let elapsed = stage
-            .context
-            .duration()
-            .is_some_and(|duration| duration > 0.0);
-        let mut selected = semantic.select(site, elapsed)?;
-        if let crate::sequence::StageKind::Process(call) = &stage.kind {
-            if let Some(wanted) = call.parameters.get("strategy").and_then(|v| v.as_str()) {
-                selected.retain(|s| s.name == wanted);
-                if selected.is_empty() {
-                    return Err(io::Error::other(format!(
-                        "{} has no applicable strategy {wanted}",
-                        self.contract.id
-                    )));
-                }
+        let named = match &stage.kind {
+            crate::sequence::StageKind::Process(call) => {
+                call.parameters.get("strategy").and_then(|v| v.as_str())
             }
-        }
+            _ => None,
+        };
+        let selected = process.chosen(site, Timing::of(stage.context.duration()), named);
         if selected
             .iter()
             .any(|strategy| strategy.time == EffectTime::SpatialIteration)
@@ -134,237 +186,247 @@ impl Specification {
         }
         Ok(selected)
     }
+    /// Whether a call does anything on this map: a process with no algorithm here does not.
     pub(super) fn active(&self, site: Site, stage: &recipe::Stage<'_>) -> io::Result<bool> {
-        Ok(!matches!(self.category, Category::Semantic(_))
+        Ok(!matches!(self.category, Category::Process(_))
             || !self.strategy(site, stage)?.is_empty())
     }
-    fn validate_strategies(&self) -> io::Result<()> {
-        if let Category::Semantic(owner) = &self.category {
-            (owner.validate)()?;
-        }
-        Ok(())
-    }
-    pub fn elapsed(mut self, binding: crate::bindings::DurationBinding) -> Self {
-        self.duration = Some(binding);
-        self
-    }
-    pub fn validate_binding(&self, duration: Option<f64>) -> io::Result<()> {
-        if let Some(binding) = self.duration {
-            binding.years(duration).map_err(io::Error::other)?;
-        }
-        Ok(())
-    }
-    #[track_caller]
-    pub fn native(contract: ProductContract) -> io::Result<Self> {
-        let mut specification = Self::new(&contract.id, "", "", true);
-        specification.contract = contract;
-        specification.module = "atlas/native";
-        specification.parameters = serde_json::from_value(serde_json::json!({
-            "initial": {"type":"boolean", "unit":null, "required":false, "default":false},
-            "workSpan": {"type":"number", "unit":null, "required":false, "default":1}
-        }))?;
-        Ok(specification)
-    }
 }
-type Execute = dyn Fn(&mut Runtime, &Input) -> ExecutionResult<()>;
-type Select = dyn Fn(&mut Executor<State>);
-enum Operation {
-    Legacy(Box<Execute>),
-    Semantic(Box<Execute>),
-    Publication(Command<State, Input>),
+
+type Run = dyn Fn(&mut Runtime, &Input) -> ExecutionResult<()>;
+/// What runs when a sequence calls a step.
+pub struct Executable {
+    run: Box<Run>,
+    command: String,
 }
-pub struct Process {
-    specification: Specification,
-    pub salt: i32,
-    operation: Operation,
-    select: Option<Box<Select>>,
-    source_command: String,
-    registered_at: Option<&'static std::panic::Location<'static>>,
-}
-impl Process {
-    pub fn numeric(mut self, controls: &'static [crate::parameters::NumericParameter]) -> Self {
-        self.specification = self.specification.numeric(controls);
-        self
-    }
-    /// Context setup may install query strategies on the enclosing map execution scope.
-    pub fn setup(
-        specification: Specification,
-        execute: impl Fn(&mut Runtime, &Input) -> ExecutionResult<()> + 'static,
-    ) -> Self {
-        let source_command = specification.contract.id.clone();
-        Self {
-            specification,
-            salt: 0,
-            operation: Operation::Legacy(Box::new(execute)),
-            select: None,
-            source_command,
-            registered_at: None,
-        }
-    }
-    pub fn command<P: 'static>(
-        specification: Specification,
-        command: Command<State, P>,
-        bind: impl Fn(&Input) -> ExecutionResult<P> + 'static,
-    ) -> Self {
-        let source_command = command.name().into();
-        let execute = Self::bound_command(command, bind);
-        Self {
-            specification,
-            salt: 0,
-            select: None,
-            source_command,
-            registered_at: None,
-            operation: Operation::Legacy(execute),
-        }
-    }
-    fn bound_command<P: 'static>(
-        command: Command<State, P>,
-        bind: impl Fn(&Input) -> ExecutionResult<P> + 'static,
-    ) -> Box<Execute> {
-        Box::new(move |runtime, input| {
-            let value = bind(input)?;
-            runtime
-                .executor
-                .run_with_context(&command, &value, Rc::new(input.physical.context))
-        })
-    }
-    pub fn publication(specification: Specification, publish: Publish) -> Self {
-        let id = specification.contract.id.clone();
-        Self::publication_command(specification, publication::command(&id, publish))
-    }
-    fn publication_command(specification: Specification, command: Command<State, Input>) -> Self {
-        let id = specification.contract.id.clone();
-        Self {
-            specification: specification.publication(),
-            salt: 0,
-            select: None,
-            operation: Operation::Publication(command),
-            source_command: id,
-            registered_at: None,
-        }
-    }
-    pub fn semantic_command<
+impl Executable {
+    /// A process: for each of the owner's algorithms that the call chooses, read its input
+    /// from the map and the call and run the owner's command.
+    fn process<
         P: 'static,
         A: Copy + 'static,
         I: Source + Copy + 'static,
         B: Source + Copy + 'static,
     >(
-        registration: &SemanticRegistration<A, I, B>,
+        owner: Contract<A, I, B>,
         command: Command<State, P>,
-        bind: impl Fn(&Input, Strategy<A, I, B>) -> ExecutionResult<P> + 'static,
+        bind: impl Fn(&State, &Input, Strategy<A, I, B>) -> ExecutionResult<P> + 'static,
     ) -> Self {
-        let owner = registration.owner;
-        let source_command = command.name().into();
-        let execute = Box::new(move |runtime: &mut Runtime, input: &Input| {
-            let elapsed = input
-                .epochs
-                .last()
-                .is_some_and(|epoch| epoch.duration > 0.0);
-            let timing = if elapsed {
-                Timing::Elapsed
-            } else {
-                Timing::Present
-            };
-            for strategy in owner.select(input.site, timing)? {
-                if input
-                    .parameters
-                    .get("strategy")
-                    .and_then(|v| v.as_str())
-                    .is_some_and(|selected| selected != strategy.name)
-                {
-                    continue;
-                }
-                let value = bind(input, strategy)?;
-                runtime.executor.run_with_context(
-                    &command,
-                    &value,
-                    Rc::new(input.physical.context),
-                )?;
-            }
-            Ok(())
-        });
         Self {
-            specification: registration.specification(),
-            salt: 0,
-            select: None,
-            operation: Operation::Semantic(execute),
-            source_command,
-            registered_at: None,
+            command: command.name().into(),
+            run: Box::new(move |runtime, input| {
+                for strategy in owner.chosen(input.site, input.timing(), input.named()) {
+                    let value = bind(runtime.executor.state(), input, strategy)?;
+                    runtime.executor.run_with_context(
+                        &command,
+                        &value,
+                        Rc::new(input.physical.context),
+                    )?;
+                }
+                Ok(())
+            }),
         }
     }
-    pub fn unit(specification: Specification, command: Command<State>) -> Self {
-        Self::command(specification, command, |_| Ok(()))
-    }
-    pub fn query(specification: Specification, query: Query<State, ()>) -> Self {
-        let selected = query.clone();
+    /// A publication or a step of the orchestrator's own: one command, with its input read
+    /// from the map and the call.
+    pub fn command<P: 'static>(
+        command: Command<State, P>,
+        bind: impl Fn(&State, &Input) -> ExecutionResult<P> + 'static,
+    ) -> Self {
         Self {
-            specification,
-            salt: 0,
-            select: Some(Box::new(move |executor| executor.select(&selected))),
-            source_command: query.name().into(),
-            registered_at: None,
-            operation: Operation::Legacy(Box::new(move |runtime, input| {
+            command: command.name().into(),
+            run: Box::new(move |runtime, input| {
+                let value = bind(runtime.executor.state(), input)?;
                 runtime
                     .executor
-                    .query_with_context(&query, Rc::new(input.physical.context))
-                    .map(|_| ())
-            })),
+                    .run_with_context(&command, &value, Rc::new(input.physical.context))
+            }),
         }
     }
-    #[track_caller]
-    pub fn native(step: NativeStep) -> io::Result<Self> {
-        let specification = Specification::native(step.contract.clone())?;
-        Ok(Self {
+    /// A publication that reads the numerical field and writes geographic records only.
+    pub fn publication(id: &str, publish: Publish) -> Self {
+        let command = publication::command(id, publish);
+        Self {
+            command: id.into(),
+            run: Box::new(move |runtime, input| runtime.executor.run_with(&command, input)),
+        }
+    }
+    /// Making the map's workspace, which binds the owners' questions to the executor.
+    pub fn setup(run: impl Fn(&mut Runtime, &Input) -> ExecutionResult<()> + 'static) -> Self {
+        Self {
+            command: "setup".into(),
+            run: Box::new(run),
+        }
+    }
+}
+type Bind<C> = dyn Fn(&C) -> io::Result<Executable>;
+
+/// One step of the one list: what it is, and how its executable is bound once the map's
+/// owners exist. Preflight reads the first; execution binds the second.
+pub struct Entry<C> {
+    pub specification: Specification,
+    bind: Box<Bind<C>>,
+}
+impl<C> Entry<C> {
+    /// A publication or an orchestration step.
+    pub fn new(
+        specification: Specification,
+        bind: impl Fn(&C) -> io::Result<Executable> + 'static,
+    ) -> Self {
+        Self {
             specification,
-            salt: step.salt,
-            select: None,
-            source_command: step.name.into(),
-            registered_at: None,
-            operation: Operation::Legacy(Box::new(move |runtime, input| {
-                let regional = runtime.executor.state().regional.is_some();
-                let mut context = input.physical.context;
-                context.span = if step.kind() == Some(CommandKind::Work) {
-                    if regional {
-                        crate::bindings::work_exposure(input.number("workSpan")?)
-                            .map_err(io::Error::other)?
-                    } else {
-                        context.span
-                    }
-                } else {
-                    0.0
-                };
-                context.local_development = Some(regional && context.span > 0.0);
-                if input.flag("initial")? {
-                    context.epoch_index = 0;
-                    context.seed =
-                        runtime.executor.invocation().world_seed ^ step.salt ^ 0x045d_9f3b;
-                }
-                runtime.apply_native(
-                    &step,
-                    &BoundPhysicalContext {
-                        context,
-                        profile: input.physical.profile.clone(),
-                        epoch: input.physical.epoch,
-                    },
-                )
-            })),
+            bind: Box::new(bind),
+        }
+    }
+    /// A process, named once by its owner's contract. `bind` gives the owner's command
+    /// and how one call's input is read from the map and the call.
+    pub fn process<P, A, I, B, F>(
+        owner: Contract<A, I, B>,
+        requires: &str,
+        produces: &str,
+        bind: impl Fn(&C) -> io::Result<(Command<State, P>, F)> + 'static,
+    ) -> io::Result<Self>
+    where
+        P: 'static,
+        A: Copy + 'static,
+        I: Source + Copy + 'static,
+        B: Source + Copy + 'static,
+        F: Fn(&State, &Input, Strategy<A, I, B>) -> ExecutionResult<P> + 'static,
+    {
+        Ok(Self {
+            specification: Specification::process(owner, requires, produces)?,
+            bind: Box::new(move |owners| {
+                let (command, input) = bind(owners)?;
+                Ok(Executable::process(owner, command, input))
+            }),
         })
     }
-    pub fn elapsed(mut self, binding: crate::bindings::DurationBinding) -> Self {
-        self.specification.duration = Some(binding);
+    /// The same step with its specification changed: its settings, feature or sittings.
+    pub fn with(mut self, change: impl FnOnce(Specification) -> Specification) -> Self {
+        self.specification = change(self.specification);
         self
     }
-    pub fn validate_binding(&self, duration: Option<f64>) -> io::Result<()> {
-        self.specification.validate_binding(duration)
+}
+
+struct Step {
+    specification: Specification,
+    executable: Option<Executable>,
+}
+#[derive(Default)]
+pub struct Registry {
+    steps: BTreeMap<(String, String), Step>,
+}
+impl Registry {
+    /// The steps as declared, before any map exists: what preflight and composition read.
+    pub fn declared<C>(entries: Vec<Entry<C>>) -> io::Result<Self> {
+        let mut registry = Self::default();
+        for entry in entries {
+            registry.insert(entry.specification, None)?;
+        }
+        Ok(registry)
     }
-    fn execute(&self, runtime: &mut Runtime, input: &Input) -> ExecutionResult<()> {
+    /// The steps with their executables bound to a map's owners.
+    pub fn bound<C>(entries: Vec<Entry<C>>, owners: &C) -> io::Result<Self> {
+        let mut registry = Self::default();
+        for entry in entries {
+            let executable = (entry.bind)(owners)?;
+            registry.insert(entry.specification, Some(executable))?;
+        }
+        Ok(registry)
+    }
+    fn insert(
+        &mut self,
+        specification: Specification,
+        executable: Option<Executable>,
+    ) -> io::Result<()> {
+        let contract = &specification.contract;
+        let key = (contract.id.clone(), contract.version.clone());
+        if self.steps.contains_key(&key) {
+            return Err(io::Error::other(format!(
+                "Step {}@{} is already registered",
+                key.0, key.1
+            )));
+        }
+        self.steps.insert(
+            key,
+            Step {
+                specification,
+                executable,
+            },
+        );
+        Ok(())
+    }
+    fn step(&self, call: &recipe::Invocation) -> ExecutionResult<&Step> {
+        self.steps
+            .get(&(call.process.clone(), call.version.clone()))
+            .ok_or_else(|| {
+                ExecutionError::Failed(format!("Unknown step {}@{}", call.process, call.version))
+            })
+    }
+    pub fn specification(&self, call: &recipe::Invocation) -> ExecutionResult<&Specification> {
+        Ok(&self.step(call)?.specification)
+    }
+    pub fn specifications(&self) -> impl Iterator<Item = &Specification> {
+        self.steps.values().map(|step| &step.specification)
+    }
+    /// Every step that sits in `stage`, in order, as calls named under `occurrence`. A
+    /// sequence is made of these and of loops.
+    pub fn stage(&self, stage: &str, occurrence: &str, parameters: &Values) -> Sequence {
+        let mut sitting: Vec<_> = self
+            .specifications()
+            .flat_map(|spec| {
+                spec.sittings
+                    .iter()
+                    .filter(|sitting| sitting.stage == stage)
+                    .map(move |sitting| (sitting.order, spec, sitting.strategy))
+            })
+            .collect();
+        // hpc-exempt: a stage's handful of steps, ordered once when a recipe is composed.
+        sitting.sort_by(|a, b| (a.0, &a.1.contract.id).cmp(&(b.0, &b.1.contract.id)));
+        sitting
+            .into_iter()
+            .map(|(_, spec, strategy)| {
+                let process = &spec.contract.id;
+                let mut parameters: Values = parameters
+                    .iter()
+                    .filter(|(key, _)| spec.parameters.contains_key(*key))
+                    .map(|(key, value)| (key.clone(), value.clone()))
+                    .collect();
+                let mut id = format!("{occurrence}/{process}");
+                if let Some(strategy) = strategy {
+                    parameters.insert("strategy".into(), strategy.into());
+                    id = format!("{id}/{strategy}");
+                }
+                SequenceNode::Process {
+                    id: id.trim_start_matches('/').into(),
+                    operation: recipe::Invocation {
+                        process: process.clone(),
+                        version: spec.contract.version.clone(),
+                        feature: spec.feature.map(str::to_owned),
+                        parameters,
+                        when: None,
+                    },
+                }
+            })
+            .collect()
+    }
+    fn execute(
+        &self,
+        call: &recipe::Invocation,
+        runtime: &mut Runtime,
+        input: &Input,
+    ) -> ExecutionResult<()> {
+        let step = self.step(call)?;
+        let Some(executable) = &step.executable else {
+            return Err(ExecutionError::Failed(format!(
+                "{} is declared and has no executable bound",
+                call.process
+            )));
+        };
         runtime.executor.state().clear_queries();
         let field_start = runtime.executor.state().field().begin_process();
         let surface_start = runtime.executor.state().physical.surface.begin_process();
-        let result = match &self.operation {
-            Operation::Legacy(run) | Operation::Semantic(run) => run(runtime, input),
-            Operation::Publication(command) => runtime.executor.run_with(command, input),
-        };
+        let result = (executable.run)(runtime, input);
         runtime.executor.state().clear_queries();
         runtime
             .executor
@@ -382,94 +444,21 @@ impl Process {
         ))?;
         result
     }
-}
-#[derive(Default)]
-pub struct Registry {
-    processes: BTreeMap<(String, String), Process>,
-    pub products: Vec<ProductDefinition>,
-}
-impl Registry {
-    #[track_caller]
-    pub fn register(&mut self, mut process: Process) -> io::Result<()> {
-        process.specification.validate_strategies()?;
-        let contract = &process.specification.contract;
-        if !matches!(
-            (&process.specification.category, &process.operation),
-            (Category::LegacyUnmigrated(_), Operation::Legacy(_))
-                | (Category::Semantic(_), Operation::Semantic(_))
-                | (
-                    Category::ClassificationPublication,
-                    Operation::Publication(_)
-                )
-        ) {
-            return Err(io::Error::other(format!(
-                "{} requires an executable {} operation",
-                contract.id,
-                process.specification.category.name()
-            )));
-        }
-        let key = (contract.id.clone(), contract.version.clone());
-        if self.processes.contains_key(&key) {
-            return Err(io::Error::other(format!(
-                "Process {}@{} is already registered",
-                key.0, key.1
-            )));
-        }
-        process.registered_at = Some(std::panic::Location::caller());
-        self.processes.insert(key, process);
-        Ok(())
-    }
-    pub fn get(&self, call: &recipe::Invocation) -> ExecutionResult<&Process> {
-        self.processes
-            .get(&(call.process.clone(), call.version.clone()))
-            .ok_or_else(|| {
-                ExecutionError::Failed(format!("Unknown process {}@{}", call.process, call.version))
-            })
-    }
-    pub fn inventory(&self) -> impl Iterator<Item = (&Specification, &str)> {
-        self.processes
-            .values()
-            .map(|process| (&process.specification, process.source_command.as_str()))
-    }
     fn trace_inventory(&self) {
-        for process in self.processes.values() {
-            let specification = &process.specification;
-            let legacy = match specification.category {
-                Category::LegacyUnmigrated(legacy) => Some(serde_json::json!({
-                    "declaration": legacy.declared_at.to_string(),
-                })),
-                _ => None,
-            };
+        for step in self.steps.values() {
+            let specification = &step.specification;
             eprintln!(
                 "{}",
                 serde_json::json!({
                     "event": "generation.registry.entry", "id": specification.contract.id,
-                    "version": specification.contract.version, "category": specification.category.name(),
-                "module": specification.module, "command": process.source_command, "legacy": legacy,
-                "registeredAt": process.registered_at.map(ToString::to_string),
-                    "stage": specification.schedule.stage, "order": specification.schedule.order,
-                    "after": specification.schedule.after,
-                    "feedback": specification.schedule.feedback.map(|group| group.name),
+                    "version": specification.contract.version,
+                    "category": specification.category.name(),
+                    "command": step.executable.as_ref().map(|e| e.command.as_str()),
+                    "sittings": specification.sittings.iter()
+                        .map(|s| serde_json::json!({"stage": s.stage, "order": s.order, "strategy": s.strategy}))
+                        .collect::<Vec<_>>(),
                 })
             );
         }
-    }
-    pub fn select(
-        &self,
-        stages: &[recipe::Stage<'_>],
-        runtime: &mut Runtime,
-    ) -> ExecutionResult<()> {
-        let site = runtime.executor.state().field().process_site();
-        for stage in stages {
-            if let crate::sequence::StageKind::Process(call) = stage.kind {
-                let process = self.get(call)?;
-                if call.enabled(&stage.context) && process.specification.active(site, stage)? {
-                    if let Some(select) = &process.select {
-                        select(&mut runtime.executor);
-                    }
-                }
-            }
-        }
-        Ok(())
     }
 }

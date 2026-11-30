@@ -43,16 +43,16 @@ impl Run<'_> {
     fn regional_round_at(&self, next: usize) -> Option<Point> {
         let previous = self.stages.get(next.checked_sub(1)?)?;
         let stage = self.stages.get(next)?;
+        // A round ends where the next call belongs to another round, or to none.
         let path = previous.context.path.first()?;
-        let (round, rest) = path.strip_prefix("round-")?.split_once('/')?;
-        if !rest.starts_with("final-courses/") && !rest.starts_with("town-development/") {
-            return None;
-        }
+        let (round, _) = path.strip_prefix("round-")?.split_once('/')?;
         let round = round.parse().ok()?;
-        if stage.context.path.first().is_some_and(|path| {
-            path.starts_with(&format!("round-{round}/final-courses/"))
-                || path.starts_with(&format!("round-{round}/town-development/"))
-        }) {
+        if stage
+            .context
+            .path
+            .first()
+            .is_some_and(|path| path.starts_with(&format!("round-{round}/")))
+        {
             return None;
         }
         Some(Point::RegionalRound { round })
@@ -85,15 +85,25 @@ impl Run<'_> {
 mod tests {
     use super::*;
     use crate::{
-        atlas::{
-            dispatch::{run::Settings, Registry},
-            features::invoke,
-        },
+        atlas::dispatch::{run::Settings, Registry},
         parameters::Values,
         products::ProductLedger,
-        recipe::Configuration,
+        recipe::{Configuration, Invocation},
         sequence::{Epoch, SequenceNode},
     };
+
+    fn invoke(process: &str, parameters: Values) -> SequenceNode<Invocation, Values> {
+        SequenceNode::Process {
+            id: process.into(),
+            operation: Invocation {
+                process: process.into(),
+                version: "1".into(),
+                feature: None,
+                parameters,
+                when: None,
+            },
+        }
+    }
 
     #[test]
     fn checkpoints_exclude_processes_and_nested_epochs() {

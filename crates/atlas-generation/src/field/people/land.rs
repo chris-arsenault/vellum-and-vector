@@ -1,10 +1,7 @@
 // Arconis: docs/architecture/subsystems.arconis#item=pp_found — founds the first people, only on an empty map.
 use super::{
     building::Building,
-    contract::{
-        initial_layer, layer_strategy, Condition, Contract, Definition, Dispatch, EffectTime,
-        MapType, Product, Rule, Scope, Strategy, Timing,
-    },
+    contract::{initial_layer, layer_strategy, pass, Contract, EffectTime, Scope, Strategy},
     facts::*,
     questions::Questions,
     work::{habitable, working, Work},
@@ -18,52 +15,22 @@ use crate::{
         HumanField,
     },
 };
-use std::{cell::RefCell, rc::Rc};
+use std::rc::Rc;
 
-pub type SharedWork = Rc<RefCell<Work>>;
-pub struct WorkInput<S> {
-    pub work: SharedWork,
-    pub strategy: S,
-}
 pub type Demography = Strategy<(), LayerId>;
 pub type Capital = Strategy<Investment, LayerId>;
 
-pub(super) const FOUNDING: Dispatch<()> = Dispatch {
-    id: "human.land.found",
-    rules: &[
-        Rule::new(MapType::WORLD, Some(())).during(Timing::Elapsed),
-        Rule::new(MapType::WORLD, None).during(Timing::Present),
-        Rule::new(MapType::REFINED, None),
-    ],
-};
-
+/// Births and deaths during a historical interval.
 pub const DEMOGRAPHY: Contract<(), LayerId> = Contract {
     id: "human.land.grow",
-    effect: "Births and deaths during a historical interval",
-    reads: &[
-        Product::Layer(LayerId::Population),
-        Product::NetFoodImports,
-        Product::Question("livable"),
-    ],
-    writes: &[Product::Layer(LayerId::Population)],
-    catalog_id: "human.land.grow",
     strategies: &[layer_strategy(
         "demography",
         (),
         EffectTime::Elapsed,
+        &[Scope::WORLD],
+        &[pass(3)],
         LayerId::Population,
-        Condition::None,
     )],
-    definitions: &[
-        Definition::algorithm("demography", Timing::Elapsed, &[Scope::WORLD]),
-        Definition::provider("viability", Scope::REGIONAL),
-        Definition::noop(
-            "noop",
-            &[Scope::STREET.because(
-                "Births and deaths belong to World history; a Street map takes its people as inherited.",
-            )],
-        ),
-    ],
 };
 
 #[derive(Clone, Copy)]
@@ -73,89 +40,55 @@ pub enum Investment {
     /// In one pass over a finer map.
     Spatial(Building),
 }
+/// Allocate built land and investment where households and businesses use them.
 pub const BUILT_GROUND: Contract<Investment, LayerId> = Contract {
     id: "human.land.harden",
-    effect: "Allocate built land and investment where households and businesses use them",
-    reads: &[
-        Product::Layer(LayerId::Population),
-        Product::Layer(LayerId::BuiltUp),
-        Product::Layer(LayerId::Farmland),
-        Product::Layer(LayerId::Pasture),
-        Product::Question("building"),
-        Product::Question("wealth"),
-        Product::Question("room"),
-        Product::Question("support"),
-        Product::DistrictPrograms,
-    ],
-    writes: &[
-        Product::Layer(LayerId::BuiltUp),
-        Product::Layer(LayerId::Standing),
-        Product::Layer(LayerId::Farmland),
-        Product::Layer(LayerId::Pasture),
-    ],
-    catalog_id: "human.land.harden",
     strategies: &[
         layer_strategy(
             "investment",
             Investment::Historical(Building::DEFAULT),
             EffectTime::Elapsed,
+            &[Scope::WORLD],
+            &[pass(5)],
             LayerId::BuiltUp,
-            Condition::None,
         ),
         layer_strategy(
             "built-ground",
             Investment::Spatial(Building::DEFAULT),
             EffectTime::SpatialIteration,
+            Scope::REGIONAL,
+            &[pass(5)],
             LayerId::BuiltUp,
-            Condition::None,
         ),
     ],
-    definitions: &[
-        Definition::algorithm("investment", Timing::Elapsed, &[Scope::WORLD]),
-        Definition::algorithm("built-ground", Timing::Present, Scope::REGIONAL),
-        Definition::provider("built-stock", &[Scope::STREET]),
-    ],
 };
+/// Keep occupied structures in repair and expose neglected stock.
 pub const MAINTENANCE: Contract<Investment, LayerId> = Contract {
     id: "settlement.built-maintenance",
-    effect: "Keep occupied structures in repair and expose neglected stock",
-    reads: &[
-        Product::Layer(LayerId::Standing),
-        Product::Layer(LayerId::BuiltUp),
-        Product::Question("wealth"),
-    ],
-    writes: &[
-        Product::Layer(LayerId::Standing),
-        Product::Layer(LayerId::BuiltUp),
-    ],
-    catalog_id: "town.maintenance",
     strategies: &[
         layer_strategy(
             "historical-upkeep",
             Investment::Historical(Building::DEFAULT),
             EffectTime::Elapsed,
+            &[Scope::WORLD],
+            &[pass(6)],
             LayerId::Standing,
-            Condition::None,
         ),
         layer_strategy(
             "current-condition",
             Investment::Spatial(Building::DEFAULT),
             EffectTime::SpatialIteration,
+            Scope::REGIONAL,
+            &[pass(6)],
             LayerId::Standing,
-            Condition::None,
         ),
-    ],
-    definitions: &[
-        Definition::algorithm("historical-upkeep", Timing::Elapsed, &[Scope::WORLD]),
-        Definition::algorithm("current-condition", Timing::Present, Scope::REGIONAL),
-        Definition::provider("condition-readout", &[Scope::STREET]),
     ],
 };
 pub struct Operations {
     pub found: Command<Field, Facts>,
-    pub(crate) grow: Command<Field, WorkInput<Demography>>,
-    pub(crate) harden: Command<Field, WorkInput<Capital>>,
-    pub(crate) maintenance: Command<Field, WorkInput<Capital>>,
+    pub(crate) grow: Command<Field, Demography>,
+    pub(crate) harden: Command<Field, Capital>,
+    pub(crate) maintenance: Command<Field, Capital>,
 }
 pub fn mix(mode: LayerMode) -> catalogue::CompiledLayerMix {
     let mut values = [0.0; 7];
@@ -172,7 +105,7 @@ impl Operations {
         let maintain_o = owner.clone();
         Self {
             found: Command::with_inputs(
-                FOUNDING.id,
+                "human.land.found",
                 CommandKind::Initialize,
                 vec![],
                 move |context, _| found(context, &found_q, &found_o),
@@ -181,28 +114,25 @@ impl Operations {
                 DEMOGRAPHY.id,
                 CommandKind::Elapsed,
                 vec![],
-                move |context, input: &WorkInput<Demography>| {
-                    grow(
-                        context,
-                        &input.work.borrow(),
-                        input.strategy,
-                        &grow_q,
-                        &grow_o,
-                    )
+                move |context, strategy: &Demography| {
+                    let work = super::pass::shared(context.state())?;
+                    let work = work.borrow();
+                    grow(context, &work, *strategy, &grow_q, &grow_o)
                 },
             ),
             harden: Command::with_inputs(
                 BUILT_GROUND.id,
                 CommandKind::Work,
                 vec![],
-                move |context, input: &WorkInput<Capital>| {
-                    let work = input.work.borrow();
-                    match input.strategy.algorithm {
+                move |context, strategy: &Capital| {
+                    let work = super::pass::shared(context.state())?;
+                    let work = work.borrow();
+                    match strategy.algorithm {
                         Investment::Historical(building) => {
                             harden(context, &work, &questions, &owner, building)
                         }
                         Investment::Spatial(building) => {
-                            let built = initial_layer(context.state(), &input.strategy)?;
+                            let built = initial_layer(context.state(), strategy)?;
                             super::building::develop(
                                 context, &work, &questions, &owner, &built, building,
                             )
@@ -214,10 +144,11 @@ impl Operations {
                 MAINTENANCE.id,
                 CommandKind::Work,
                 vec![],
-                move |context, input: &WorkInput<Capital>| {
-                    let work = input.work.borrow();
+                move |context, strategy: &Capital| {
+                    let work = super::pass::shared(context.state())?;
+                    let work = work.borrow();
                     let field = context.state();
-                    let strategy = input.strategy;
+                    let strategy = *strategy;
                     let stock = initial_layer(field, &strategy)?;
                     match strategy.algorithm {
                         Investment::Spatial(_) => {

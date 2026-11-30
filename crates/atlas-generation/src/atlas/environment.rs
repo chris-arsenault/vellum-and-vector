@@ -2,8 +2,7 @@
 // Arconis: docs/architecture/subsystems.arconis#item=c_sea — wires the ocean surface: where the sea stands.
 use crate::{
     answers::{AnswerBand, QuestionBinding, QuestionBook},
-    bindings::physical_seeds,
-    execution::{Command, ExecutionResult, Executor, Query, QueryDependency, Selection},
+    execution::{Command, ExecutionResult, Query, QueryDependency, Selection},
     field::{
         self, climate, geography, glaciers, landforms, sea_ice, warmth,
         water::{
@@ -61,25 +60,6 @@ pub struct Environment {
 }
 fn optional<T: crate::execution::QueryValue>(query: &Query<Field, T>) -> QueryDependency<Field> {
     query.optional_dependency()
-}
-pub(super) fn select_query<T: crate::execution::QueryValue>(
-    executor: &mut Selection<'_, Field>,
-    query: &Query<Field, T>,
-    seed: i32,
-    chosen: &impl Fn(&str) -> Option<i32>,
-) {
-    if let Some(salt) = chosen(query.name()) {
-        executor.select_with_input(query, move |input: &PhysicalContext| {
-            let seeds = physical_seeds(seed, salt, input.epoch_index);
-            PhysicalContext {
-                seed: seeds.seed,
-                epoch_stable_seed: seeds.epoch_stable_seed,
-                span: 0.0,
-                local_development: Some(false),
-                ..*input
-            }
-        });
-    }
 }
 fn number(settings: &ResolvedSettings, key: &str) -> io::Result<f64> {
     settings
@@ -283,45 +263,9 @@ impl Environment {
         })
     }
     /// Selection comes from the executable operations chosen by the map's feature profile.
-    pub fn select(
-        &self,
-        executor: &mut Executor<Field>,
-        seed: i32,
-        chosen: impl Fn(&str) -> Option<i32>,
-    ) {
-        self.select_in(&mut executor.selection(), seed, chosen);
-    }
-    pub fn select_in(
-        &self,
-        executor: &mut Selection<'_, Field>,
-        seed: i32,
-        chosen: impl Fn(&str) -> Option<i32>,
-    ) {
-        macro_rules! selected { ($($field:ident),+ $(,)?) => { $(select_query(executor, &self.$field, seed, &chosen);)+ }; }
-        selected!(
-            ocean,
-            distance,
-            bathymetry,
-            currents,
-            geothermal,
-            warmth,
-            atmosphere,
-            runoff,
-            meltwater,
-            conditioning,
-            lakes,
-            guidance,
-            routing,
-            rivers,
-            channels,
-            river_heat,
-            floodplains,
-            deltas,
-            glacial_landforms,
-            landforms,
-            landmasses
-        );
-        // Shared questions always exist; only selected physical providers refresh their fields.
+    /// Select the shared questions. The sea, sky, ice and water models are selected by
+    /// nothing, so they refresh no field.
+    pub fn select_in(&self, executor: &mut Selection<'_, Field>) {
         macro_rules! question { ($($field:ident),+ $(,)?) => { $(executor.select(&self.$field);)+ }; }
         question!(
             root_hold,

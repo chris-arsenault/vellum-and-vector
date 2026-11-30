@@ -1,123 +1,106 @@
-use crate::processes::strategies::{Contract, EffectTime, Product, Site, Source, Timing};
-use std::{io, num::NonZeroUsize, panic::Location, rc::Rc};
+use crate::processes::strategies::{Contract, EffectTime, Site, Source, Timing};
+use std::{io, rc::Rc};
 
+/// What a registered step is. A process can only be registered through its owner's
+/// contract. Which of the other two a step is, is what its registration says; nothing
+/// in code can tell a step that changes the world from one that does not, so each
+/// publication and orchestration step is kept to that by review.
 #[derive(Clone)]
 pub enum Category {
-    Semantic(Semantic),
-    ClassificationPublication,
-    LegacyUnmigrated(Legacy),
+    /// A phenomenon of the world, with the algorithms its owner declares.
+    Process(Applicability),
+    /// Writes the map from finished state and decides nothing about the world.
+    Publication,
+    /// What the orchestrator does to a map itself: make the workspace, prepare records,
+    /// open an epoch, round or turn, carry a parent into a child. It computes no phenomenon.
+    Orchestration,
 }
 
 impl Category {
     pub fn name(&self) -> &'static str {
         match self {
-            Self::Semantic(_) => "Semantic",
-            Self::ClassificationPublication => "ClassificationPublication",
-            Self::LegacyUnmigrated(_) => "LegacyUnmigrated",
+            Self::Process(_) => "Process",
+            Self::Publication => "Publication",
+            Self::Orchestration => "Orchestration",
         }
     }
 }
 
-#[derive(Clone, Copy)]
-pub struct Legacy {
-    pub declared_at: &'static Location<'static>,
-}
-
+/// An algorithm a process runs at a site.
 #[derive(Clone, Copy, Debug)]
 pub struct Selected {
-    pub process_id: &'static str,
     pub name: &'static str,
     pub time: EffectTime,
 }
 
-type Selector = dyn Fn(Site, Timing) -> io::Result<Vec<Selected>>;
+type Selector = dyn Fn(Site, Timing, Option<&str>) -> Vec<Selected>;
 
-/// Both recipe review and executable registration use this owner and its scheduling slot.
-/// Ledger facts express readiness between scheduled calls. A process can also read optional
-/// evidence or consult a shared question without making it a prerequisite for execution.
-pub struct SemanticRegistration<A: 'static, I: Source + 'static, B: Source + 'static> {
-    pub owner: Contract<A, I, B>,
-    pub module: &'static str,
-    pub schedule: Schedule,
-    pub requires: &'static str,
-    pub produces: &'static str,
-}
-
-impl<A: Copy, I: Copy + Source, B: Copy + Source> SemanticRegistration<A, I, B> {
-    pub fn specification(&self) -> super::Specification {
-        let mut spec = super::Specification::new(self.owner.id, self.requires, self.produces, true)
-            .scheduled(self.module, self.schedule);
-        if self.owner.strategies.len() > 1 {
-            let choices: Vec<_> = self.owner.strategies.iter().map(|s| s.name).collect();
-            spec.parameters.insert(
-                "strategy".into(),
-                serde_json::from_value(
-                    serde_json::json!({"type":"enum","required":false,"choices":choices}),
-                )
-                .expect("named strategy choices"),
-            );
-        }
-        spec.category = Category::Semantic(Semantic::new(self.owner));
-        spec
-    }
-}
-
+/// Which of a process's algorithms one call runs, as its contract chooses them.
 #[derive(Clone)]
-pub struct Semantic {
-    pub effect: &'static str,
-    pub reads: &'static [Product],
-    pub writes: &'static [Product],
-    select: Rc<Selector>,
-    pub(super) validate: Rc<dyn Fn() -> io::Result<()>>,
-}
+pub struct Applicability(Rc<Selector>);
 
-impl Semantic {
-    pub(super) fn new<A: Copy + 'static, I: Source + Copy + 'static, B: Source + Copy + 'static>(
+impl Applicability {
+    pub(super) fn of<A: Copy + 'static, I: Source + Copy + 'static, B: Source + Copy + 'static>(
         owner: Contract<A, I, B>,
     ) -> Self {
-        Self {
-            effect: owner.effect,
-            reads: owner.reads,
-            writes: owner.writes,
-            validate: Rc::new(move || owner.validate()),
-            select: Rc::new(move |site, timing| {
-                Ok(owner
-                    .select(site, timing)?
-                    .into_iter()
-                    .map(|strategy| Selected {
-                        process_id: owner.catalog_id,
-                        name: strategy.name,
-                        time: strategy.time,
-                    })
-                    .collect())
-            }),
+        Self(Rc::new(move |site, timing, named| {
+            owner
+                .chosen(site, timing, named)
+                .into_iter()
+                .map(|strategy| Selected {
+                    name: strategy.name,
+                    time: strategy.time,
+                })
+                .collect()
+        }))
+    }
+
+    pub(super) fn chosen(&self, site: Site, timing: Timing, named: Option<&str>) -> Vec<Selected> {
+        (self.0)(site, timing, named)
+    }
+}
+
+/// Where a step sits in a map's sequence. A process with several algorithms names the one
+/// that sits here, unless every one of them does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sitting {
+    pub stage: &'static str,
+    pub order: i32,
+    pub strategy: Option<&'static str>,
+}
+
+/// The sittings of a process: one for each place its algorithms name. A place holds either
+/// every algorithm of the process, which then run by where the map is, or exactly one.
+pub(super) fn sittings<A: Copy, I: Source + Copy, B: Source + Copy>(
+    owner: &Contract<A, I, B>,
+) -> io::Result<Vec<Sitting>> {
+    let mut result: Vec<Sitting> = Vec::new();
+    for strategy in owner.strategies {
+        for place in strategy.places {
+            let here = owner
+                .strategies
+                .iter()
+                .filter(|other| other.places.contains(place))
+                .count();
+            let named = match here {
+                all if all == owner.strategies.len() => None,
+                1 => Some(strategy.name),
+                _ => {
+                    return Err(io::Error::other(format!(
+                        "{} / {}: a place holds one algorithm of a process or all of them",
+                        owner.id, strategy.name
+                    )))
+                }
+            };
+            let sitting = Sitting {
+                stage: place.stage,
+                order: place.order,
+                strategy: named,
+            };
+            if !result.contains(&sitting) {
+                result.push(sitting);
+            }
         }
     }
-
-    pub(super) fn select(&self, site: Site, elapsed: bool) -> io::Result<Vec<Selected>> {
-        (self.select)(
-            site,
-            if elapsed {
-                Timing::Elapsed
-            } else {
-                Timing::Present
-            },
-        )
-    }
-}
-
-/// An unnamed slot keeps the recipe's existing causal order. Neighbouring calls in a
-/// named stage share a slot and use their declared order within it.
-#[derive(Clone, Copy, Default)]
-pub struct Schedule {
-    pub stage: Option<&'static str>,
-    pub order: i32,
-    pub after: &'static [&'static str],
-    pub feedback: Option<Feedback>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Feedback {
-    pub name: &'static str,
-    pub iterations: NonZeroUsize,
+    Ok(result)
 }

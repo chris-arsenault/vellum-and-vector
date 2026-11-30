@@ -9,7 +9,7 @@ use crate::{
         inheritance::resources::Resource,
         people::{facts::Facts, feed::Market},
         poi::carry::Outcomes,
-        refinement::people::{Parent, PlaceSettings},
+        refinement::people::Parent,
     },
     scale::{MapScale, RelativeMeasure},
 };
@@ -72,24 +72,9 @@ pub(super) fn create(
             bedrock: channel("BedrockElevation")?,
             share: channel("GroundCutShare")?,
             depth: channel("GroundCutDepth")?,
-            has_small_channels: captured.parent.contains_key("SmallChannelLength"),
         },
         causes: state.regional_causes(input.publication.landmarks.clone()),
         outcomes: Outcomes::default(),
-        ecology: input
-            .epochs
-            .last()
-            .and_then(|epoch| epoch.ecology.clone())
-            .unwrap_or_default(),
-        authority: input.authority.clone(),
-        places: PlaceSettings {
-            last_era: region.last_era.clone(),
-            town: binding.parameters.town_threshold,
-            city_reach: binding.parameters.city_reach,
-            road_traffic: binding.parameters.road_traffic,
-            parent_span: region.parent_span,
-            child_span: state.field().scale().cells(1.0),
-        },
         parent_people,
     })
 }

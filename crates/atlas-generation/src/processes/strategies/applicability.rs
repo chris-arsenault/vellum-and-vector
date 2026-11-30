@@ -21,6 +21,16 @@ pub enum Timing {
     Elapsed,
     Present,
 }
+impl Timing {
+    /// The clock of a loop: history when its innermost epoch spends years.
+    pub fn of(years: Option<f64>) -> Self {
+        if years.is_some_and(|years| years > 0.0) {
+            Self::Elapsed
+        } else {
+            Self::Present
+        }
+    }
+}
 
 /// How the selected algorithm affects the map's time, independent of its caller's clock.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,6 +54,30 @@ impl EffectTime {
 pub struct Site {
     pub map_type: MapType,
     pub cell_metres: f64,
+}
+
+/// One type of map and the cell sizes an algorithm runs at there.
+#[derive(Clone, Copy, Debug)]
+pub struct Scope {
+    pub map: MapType,
+    pub resolution: ScaleBand,
+}
+
+impl Scope {
+    pub const WORLD: Self = Self::within(MapType::World, ScaleBand::World);
+    pub const REGION: Self = Self::within(MapType::Region, ScaleBand::Regional);
+    pub const CITY: Self = Self::within(MapType::City, ScaleBand::Regional);
+    pub const STREET: Self = Self::within(MapType::Street, ScaleBand::Street);
+    /// Region and City maps, which share the regional cell sizes.
+    pub const REGIONAL: &[Self] = &[Self::REGION, Self::CITY];
+
+    pub const fn within(map: MapType, resolution: ScaleBand) -> Self {
+        Self { map, resolution }
+    }
+
+    pub fn contains(&self, site: Site) -> bool {
+        self.map == site.map_type && self.resolution.contains(site.cell_metres)
+    }
 }
 
 /// Both bounds are in metres. The lower bound is exclusive and the upper is inclusive.

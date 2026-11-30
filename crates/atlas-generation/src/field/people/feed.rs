@@ -1,11 +1,8 @@
 // Arconis: docs/architecture/subsystems.arconis#item=pp_feed — puts land to crops and herds to feed people.
 use super::{
-    contract::{
-        Absent, Condition, Contract, Definition, EffectTime, Product, Scope, Source, Strategy,
-        Timing,
-    },
+    contract::{pass, Absent, Condition, Contract, EffectTime, Scope, Source, Strategy},
     facts::*,
-    land::{mix, WorkInput},
+    land::mix,
     questions::Questions,
     work::{habitable, km2, working, Work},
 };
@@ -52,16 +49,18 @@ const START: Condition<FoodStart> = Condition::From {
 
 const HISTORICAL: Provision = Strategy {
     name: "era-provision",
+    runs: &[Scope::WORLD],
     time: EffectTime::Elapsed,
-    slot: "people pass before demographic response and movement",
+    places: &[pass(2)],
     initial: START,
     boundary: Condition::None,
     algorithm: Feeding::Elapsed,
 };
 const PRESENT: Provision = Strategy {
     name: "current-provision",
+    runs: Scope::REGIONAL,
     time: EffectTime::SpatialIteration,
-    slot: "people pass before movement and built-ground response",
+    places: &[pass(2)],
     initial: START,
     boundary: Condition::From {
         source: OutsideSupply::ReachableParentBalance,
@@ -70,32 +69,10 @@ const PRESENT: Provision = Strategy {
     algorithm: Feeding::Present,
 };
 
+/// Work land for food and deliver it to households that need it.
 pub const PROVISION: Contract<Feeding, FoodStart, OutsideSupply> = Contract {
     id: "human.land.feed",
-    effect: "Work land for food and deliver it to households that need it",
-    reads: &[
-        Product::Layer(LayerId::Population),
-        Product::Question("support"),
-        Product::Question("cropYield"),
-        Product::Question("herdYield"),
-        Product::Question("wildYield"),
-        Product::Question("draw"),
-        Product::Travel,
-        Product::OutsideFood,
-    ],
-    writes: &[
-        Product::Layer(LayerId::Farmland),
-        Product::Layer(LayerId::Pasture),
-        Product::NetFoodImports,
-        Product::FoodShortfall,
-    ],
-    catalog_id: "human.land.feed",
     strategies: &[HISTORICAL, PRESENT],
-    definitions: &[
-        Definition::algorithm("era-provision", Timing::Elapsed, &[Scope::WORLD]),
-        Definition::algorithm("current-provision", Timing::Present, Scope::REGIONAL),
-        Definition::provider("food-readout", &[Scope::STREET]),
-    ],
 };
 
 struct Felt {
@@ -485,14 +462,15 @@ fn market_demand(living: f64, drawn: f64, support: f64, surrounding: f64) -> f64
 pub(crate) fn operation(
     q: Rc<Questions>,
     owner: Rc<operations::Operations<Field>>,
-) -> Command<Field, WorkInput<Provision>> {
+) -> Command<Field, Provision> {
     Command::with_inputs(
         PROVISION.id,
         CommandKind::Work,
         vec![],
-        move |context, input: &WorkInput<Provision>| {
-            let mut work = input.work.borrow_mut();
-            let feeding = input.strategy;
+        move |context, feeding: &Provision| {
+            let work = super::pass::shared(context.state())?;
+            let mut work = work.borrow_mut();
+            let feeding = *feeding;
             if !work.facts.farms {
                 return Ok(());
             }
@@ -560,7 +538,6 @@ mod tests {
             };
             let strategy = PROVISION
                 .select(site, Timing::Present)
-                .unwrap()
                 .into_iter()
                 .next()
                 .unwrap();
@@ -577,7 +554,7 @@ mod tests {
                 provisions(strategy, 250.0, None).unwrap(),
                 (0.0, Some(Market::default()))
             );
-            assert!(PROVISION.select(site, Timing::Elapsed).unwrap().is_empty());
+            assert!(PROVISION.select(site, Timing::Elapsed).is_empty());
         }
     }
 
@@ -595,7 +572,6 @@ mod tests {
         };
         let historical = PROVISION
             .select(world, Timing::Elapsed)
-            .unwrap()
             .into_iter()
             .next()
             .unwrap();

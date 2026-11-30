@@ -24,9 +24,9 @@ separate place identity relates it to the source. Numerical inputs have map-owne
 descriptors pinned to immutable resource bytes. Replacing a parent's resource
 does not change those captured inputs, and creating a child does not copy scalar
 arrays. Refinement builds the world's physical field on the child's own triangular
-lattice (`atlas.initialize`), then runs `refinement.begin`, the regional schedule,
+lattice (`atlas.initialize`), then runs `refinement.begin`, the regional rounds,
 the world's projection and feature extraction (`atlas.project`,
-`atlas.features`), the regional identity, magic-map and place steps, and
+`atlas.features`), the regional identity step and
 `atlas.names`, all through the shared runner. It runs none of the world's epoch
 schedule and replays no physical or human history.
 Preparation reads metadata; resource loading selects the target map's needed
@@ -79,13 +79,14 @@ clipping it to the starting outline. Mapped ways split at the chart edge while
 retaining one feature identity and their network junctions. Physical queries,
 class reads and display interpolation locate canonical coordinates in that chart.
 
-Regional development uses the same selected feature definitions and process runner as
-world generation. Features choose shared algorithms, a regional specialization, or
-captured formation that should not be replayed. The coordinator in
-`crates/atlas-generation/src/atlas/regional/sequence.rs` orders those contributions;
-`atlas/regional/work.rs` implements the local operations. [ADR 0008](adr/0008-regional-refinement-is-conditioned-amplification.md)
-records the ownership boundaries. Disabling a feature removes its operations from
-both policies rather than leaving a second regional implementation active.
+Regional development uses the same registered steps and runner as world generation. A
+refined map carries its parent's fields in and then runs the registered processes whose
+algorithms declare that type of map.
+`crates/atlas-generation/src/atlas/regional/sequence.rs` names the stages and loops, and
+each step's own declaration places it in them; `atlas/regional/work.rs` holds the
+orchestrator's steps on a refined map. [ADR 0008](adr/0008-regional-refinement-is-conditioned-amplification.md)
+records the ownership boundaries. Disabling a feature removes its steps from every
+map's sequence.
 
 Initialization, local material development and derived refresh have separate
 responsibilities. Initial detail realization runs once. Later work retains its
@@ -435,8 +436,9 @@ land as people left it, without supplying or ageing any stock, and magic is
 published again after the last era.
 
 A refined map starts with sampled parent layers and named places. On Region and City
-maps the scheduler repeats trade, food provisioning, household placement, development
-and upkeep at the captured moment. Markets draw on reachable customers and farms
+maps the people's pass repeats at the captured moment: it opens the working set its steps
+share, then trade, food provisioning, household placement, development and upkeep each
+run on what the step before left, and the next pass runs on what this one left. Markets draw on reachable customers and farms
 inside and outside the crop. Households and built stock can move across parent-cell
 boundaries. Households settle by exchanging between neighbouring cells across each
 face, which wears away the step a parent cell's edge would otherwise leave. Where development occupies cultivated ground, farming can take up land
@@ -445,7 +447,10 @@ protection offered by crafts affect where functional and ruined stock concentrat
 City placement also reads the local street network and settlement template.
 Premises upkeep describes individual holdings in the town model. The society owner
 handles aggregate standing capital and ruins. Historical casualties, births, road
-wear and decay run during World history. At the end the parent's settlements and ruins are known places on the
+wear and decay run during World history. The recording of places, ways and traditions
+that the rest of this paragraph describes belongs to a group that is not registered at
+present, so a refined map carries its parent's places and records none of its own
+([backlog](backlog.md) entry 37). At the end the parent's settlements and ruins are known places on the
 ground the parent's cell covered, and every other crowd is read by the world's
 classifier and published by the same catalogue entry. A finer map shows smaller
 places, down to a hamlet, while rank is still judged against the World town
@@ -454,14 +459,11 @@ where a way steps over a river, and mills stand at living places. The child's
 records name the same traditions as the parent's. Its cultural and political
 regions, its ruins and its events are the ones the parent recorded.
 
-A semantic process owner declares, beside its algorithms, what the process does at each
-type of map: the map types and metric intervals each named algorithm runs at, and what
-holds where none runs. The orchestrator selects the applicable algorithms for
-the current clock, orders explicit compositions, and passes their typed inputs to the
-process command. A strategy declares
-what its algorithm reads and changes through its process contract. Its inputs
+A process owner declares, beside its algorithms, the map types and metric intervals each
+named algorithm runs at. The orchestrator selects the applicable algorithms for the
+current clock and passes their typed inputs to the process command. An algorithm's inputs
 bind the sampled layers, reachable food supply, or settlement records
-as needed. Every strategy declares both an initial and a boundary condition.
+as needed. Every algorithm declares both an initial and a boundary condition.
 Each condition either names a typed source and a policy for missing evidence
 or explicitly says that the strategy needs no input of that kind.
 
@@ -557,6 +559,26 @@ same stable identity, boundary, trait, authored-protection and connection rules
 as ordinary authoring. Final publication establishes committed authority.
 
 ## Common process contract
+
+A registered step is a process, a publication or a step of the orchestrator's own. A
+process is a phenomenon of the world, declared by its owner's contract beside its
+algorithms. Each algorithm states the maps and cell sizes it runs at, its clock, what it
+takes as starting and boundary input, and the stage and order where it sits in a map's
+sequence. Where a process declares no algorithm it does not run. A publication writes the
+map from finished state. The orchestrator's own steps make the workspace, open epochs,
+rounds and turns, and carry a parent into a child. A command that works the world over a
+span or through history registers only as a process.
+
+One list holds every step. Preflight reads each step's specification before a map
+exists, and execution binds each step to the map's owners. A sequence names stages and
+loops; each stage runs the steps that declare a place in it, in their declared order.
+
+A process that is not written in this form is not registered and does not run. The
+people's pass on the land, a City's settlement turn and a Street map's development round
+are registered. The physical, ecological, magical, cultural, political and place
+processes this guide describes keep their algorithms and return to the registry group by
+group ([backlog](backlog.md)). Until a group returns, the sections that describe it
+describe what its algorithms do, not what a map generates.
 
 | Contract element | Meaning                                                                                        |
 | ---------------- | ---------------------------------------------------------------------------------------------- |
@@ -753,11 +775,11 @@ configuration travels to the worker and must match the resolved inputs. Complete
 settings participate in configuration identity and remain inspectable in the
 in-memory run record. JSON editing updates only the wizard draft.
 
-The orchestrator schedules registered operations. A semantic registration binds the
-owner's map-scale strategies to its command and supplies its scheduling metadata.
-Classifiers and publishers receive read-only numerical bands, the lattice and map
-scope, and writers for derived feature and network records. Existing legacy entries
-keep their original dispatch path until their owners migrate them.
+The orchestrator runs registered steps in the order a map's sequence composes. A process
+is registered by its owner's contract, which states where each algorithm runs and where
+it sits; there is no other path. The urban geography publisher receives read-only
+numerical bands, the lattice and map scope, and writers for derived feature and network
+records; the other publications take the map's state.
 
 A new world includes cultural, political and built geography by default. The
 People & places step shows each of those capabilities as its own group with
@@ -1022,8 +1044,8 @@ itself on loose cover first and then on each layer of rock by what that layer gi
 fractures and wards bear on it. World and region read the same stack, and a region's cone aprons join it as
 a modifier. Streams, solution, ice and slopes are processes in `crates/atlas-generation/src/processes`. Each
 owns relative settings resolved by the shared `MapScale`, one ledger writes what comes off and
-lands, and feature operations say when each runs. Those operations reference executable steps directly,
-so registration and selected execution use the same definitions. `MATERIALS-AND-PROCESSES-ARCHITECTURE.md` at the repository
+lands, and a process's contract says where it runs and where it sits in a sequence. One list of steps
+serves preflight and execution. `MATERIALS-AND-PROCESSES-ARCHITECTURE.md` at the repository
 root holds the reasoning.
 
 Process-specific routing and solver helpers bind beside their consumer. Shared tools provide only
@@ -1243,7 +1265,7 @@ service interrupts its jobs. They remain discoverable and wait for explicit Resu
 Unsaved browser view changes remain session-local. Native jobs continue through a
 client disconnect and log start, terminal outcome, duration and completed epoch times.
 
-The scheduler permits checkpoints after world formation, outer physical epochs and
+A job can keep a checkpoint after world formation, outer physical epochs and
 human eras, regional initialization and complete regional rounds, and before final
 publication. Each existing owner transfers its continuing state through its mutation
 boundary. Numerical blocks stream to one atomically replaced file; bindings, indexes

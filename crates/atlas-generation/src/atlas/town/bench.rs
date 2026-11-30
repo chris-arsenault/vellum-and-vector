@@ -204,9 +204,9 @@ impl Bench {
     }
 
     /// One step of the round, prepared and run as the map's driver prepares and runs it.
-    fn step(&mut self, step: &processes::Step) -> io::Result<()> {
-        let frontage = matches!(step.run, Mechanism::Movement(_) | Mechanism::Frontage(_));
-        let reads_sources = frontage || matches!(step.run, Mechanism::Livelihood(_));
+    fn step(&mut self, run: Mechanism) -> io::Result<()> {
+        let frontage = matches!(run, Mechanism::Movement(_) | Mechanism::Frontage(_));
+        let reads_sources = frontage || matches!(run, Mechanism::Livelihood(_));
         let walking = self.walking_ground()?;
         let sources = if reads_sources {
             occupation_sources(&self.town, &|_| Ok(None))?
@@ -220,12 +220,7 @@ impl Bench {
         } else {
             vec![]
         };
-        let request = TownSites::new(
-            step.run,
-            self.town.holdings(),
-            &candidates,
-            std::iter::empty(),
-        );
+        let request = TownSites::new(run, self.town.holdings(), &candidates, std::iter::empty());
         let made = town_exposure(
             &self.town,
             &request,
@@ -245,7 +240,7 @@ impl Bench {
         let read = self.read;
         town_step(
             &mut self.town,
-            step,
+            run,
             StepInputs {
                 walking_ground: &walking,
                 ground: occupied.as_mut(),
@@ -263,8 +258,8 @@ impl Bench {
     }
     /// Runs every street step once, in the order the map runs them.
     pub fn round(&mut self) -> io::Result<()> {
-        for step in processes::STEPS {
-            self.step(step)?;
+        for run in processes::urban::registration::street_round() {
+            self.step(run)?;
         }
         Ok(())
     }

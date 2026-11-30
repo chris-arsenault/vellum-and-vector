@@ -91,18 +91,20 @@ pub struct Elapsed<'a> {
     pub span: f64,
 }
 
-pub(crate) struct TownUse {
+/// One premises working a craft's material for a receiver: the craft, the cells of the
+/// provider and the receiver, and how much work passes between them.
+pub struct TownUse {
     pub craft: super::people::crafts::Craft,
     pub source: usize,
     pub receiver: usize,
     pub work: f64,
 }
-pub(crate) struct TownMaterialUses<'a> {
+pub struct TownMaterialUses<'a> {
     pub workspace: WorkspaceInput<'a>,
     pub uses: &'a [TownUse],
 }
 
-pub(crate) fn town_material_use<'a>() -> Command<Field, TownMaterialUses<'a>> {
+pub fn town_material_use<'a>() -> Command<Field, TownMaterialUses<'a>> {
     use crate::magic::state::DrawRequest;
     Command::with_inputs(
         "magic.town-material-use",

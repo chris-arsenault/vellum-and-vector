@@ -391,40 +391,6 @@ pub fn agriculture() -> Query<State, Sources> {
     })
 }
 
-pub(super) fn material_uses(state: &State) -> Vec<crate::field::magic::TownUse> {
-    let mesh = state.field().mesh();
-    state
-        .town
-        .towns
-        .iter()
-        .flat_map(|town| {
-            town.holdings()
-                .iter()
-                .filter(|h| h.occupation > 0.)
-                .flat_map(move |receiver| {
-                    receiver.ties.iter().filter_map(move |tie| {
-                        let product = tie.productive?;
-                        let Endpoint::Premises { town: key, holding } = tie.destination else {
-                            return None;
-                        };
-                        let provider = (key == town.seat.key)
-                            .then(|| town.holdings().get(holding.0 as usize))
-                            .flatten()?;
-                        let craft = provider.practice()?;
-                        if provider.occupation <= 0. || craft.town.material?.offered_as != product {
-                            return None;
-                        }
-                        Some(crate::field::magic::TownUse {
-                            craft,
-                            source: cell_at(mesh, provider.slot.front)?,
-                            receiver: cell_at(mesh, receiver.slot.front)?,
-                            work: receiver.occupation * tie.strength,
-                        })
-                    })
-                })
-        })
-        .collect()
-}
 pub fn compose<S: 'static>(providers: Vec<Query<S, Sources>>) -> Query<S, Sources> {
     let dependencies = providers.iter().map(Query::dependency).collect();
     Query::new("town.sources", dependencies, move |_, reader| {

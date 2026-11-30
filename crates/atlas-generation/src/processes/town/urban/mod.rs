@@ -61,9 +61,6 @@ pub struct Urban {
     programs: Vec<programs::Program>,
     #[serde(default)]
     fields: fields::CityFields,
-    /// The settlement turn whose roads have been laid.
-    #[serde(default)]
-    layout_turn: Option<usize>,
     #[serde(default)]
     sponsors: Vec<places::Site>,
     #[serde(default)]

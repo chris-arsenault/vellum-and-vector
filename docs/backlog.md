@@ -10,6 +10,69 @@ of existing code.
 
 ## World generation
 
+- [ ] **37. Return each process group to the registry.** Registered today: the people's
+      meeting with the ground through history and their pass on the land (trade, feeding,
+      growth, gathering, built ground and its upkeep); a City's template, major works and
+      settlement turn; a Street map's founding, cultivation, pressure reading, development
+      round, trails and crossings; and the publications of the surface, geographic
+      features, names, population, urban geography, settlements and the identities a map
+      carries from its parent. A World map is refused before it runs, because no
+      registered process forms land. A refined map starts from its parent's fields as
+      sampled and gains only what those processes add: it forms no relief, drainage,
+      climate, ecology or magic of its own and records no places of its people. Each
+      group below keeps its algorithms and returns by declaring its processes in the
+      registered form: an owner's contract beside the algorithms, each algorithm stating
+      where it runs and where it sits in a sequence. The groups return in the batches of
+      the plan "Scale-aware process architecture and coherent map refinement".
+
+      | Group | What returns |
+      | --- | --- |
+      | Population, food and land | Founding, the fading of worn ways and the years ground is held, craft learning |
+      | Cultural identity | Identity over an era, and the publication of cultures |
+      | Realms | Realms over an era, and the publication of politics |
+      | Places, infrastructure and effects | Place offers, the recording of settlements, the publication of the people's places, events, waterworks, place effects, the settlement layout publication |
+      | Ecology | Initial, evolving, responding, buried, settled and present ecology, on World and refined maps; authored woodland holding its ground |
+      | Magic | Initial magic, its climate, rock and post-glacial steps, its history, classification and publication, local magic sources, the regional magic steps, and the material a town's crafts draw in its last round |
+      | Street development | Sanitation |
+      | Tectonics | Provinces, margins, uplift, plate motion, continents and sutures, crustal support and relaxation with the support level a refined map takes at its opening, flexure, plumes, mountains, volcanoes, impacts, fractures, geothermal heat |
+      | Erosion, sediment and rock | The initial landscape, mass wasting, river erosion, sediment transport, lithification, metamorphism |
+      | Ocean and coasts | Coastal detail, margins, marine sediment, coastal forcing, coastal erosion and deposition, ocean connection, distance and depth, shelves, currents |
+      | Ice | Ice balance and flow, glacial erosion and deposition, meltwater, glacial landforms, sea ice |
+      | Runoff, drainage and rivers | Groundwater, runoff, standing water, drainage, lakes, routing, river networks, channels, floodplains, deltas, regional water, and the growth of a refined map's own drainage network |
+      | Atmosphere and classification | Warmth, climate, landform classification, the regional climate and landform readings, the climate a refined map takes from its parent and its heat |
+      | Physical history | The epoch history record |
+      | Landmarks | Emplacing and maintaining landmarks, and restoring and joining them to a refined map's ground |
+      | Real-scale local terrain | Adaptive relief under parent cells, valleys cut along a refined map's drainage, pools, exposed rock, ground cover, caves |
+
+      What the earlier composition did that a returning group decides again: native steps
+      carried a seed salt of their own and an initial flag; on a refined map a step's work
+      span was the round's exposure; a physical epoch and a regional round ordered ice,
+      incision and sediment differently; plate motion ran the mountain, hillslope and
+      support steps inside itself; a refined map ran three rounds at exposures of 250, 60
+      and 20 years. The earlier arrangement is in the repository's history at commit
+      8b127273: the native step list, the feature slot tables and the regional queries
+      that chose and ordered these steps were deleted with it.
+
+      Open in the registered form itself: seven publications take the whole map state,
+      and only the urban geography publisher is confined to reading the field and writing
+      records; the people's questions about water read the river orders the field holds,
+      which on a refined map are the parent's, sampled; a resumed job carries the parent
+      in again outside the list of steps; and the creator's presentation file still lists
+      the step names of groups that are not registered.
+
+      A Street map has not run to its end in this form. On one district of a City map
+      its development round slowed as the town grew: the movement step took longer and
+      used more working memory every round until the run was stopped in the fifteenth
+      of eighteen rounds. The town by the ninth round lined every road several plots
+      deep. The cause is not established. Sanitation, the one step that clears
+      premises, does not run, and whether the same slowing occurred before this form
+      was not measured.
+
+      The setup screens still offer the settings of groups that are not registered, and
+      show them disabled because no registered step reads them. Ten of the twelve
+      browser scenarios in the generation wizard, contracts, editing and regional
+      generation files fail on that; shared CI does not run browser scenarios.
+
 - [ ] **32. Costly advection quality improvements — deferred.** Per the owner's
       2026-11-16 direction, quality changes that would substantially slow generation
       belong here rather than in the active performance and quality work. Candidates

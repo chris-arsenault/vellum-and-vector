@@ -1,8 +1,8 @@
 //! Tectonic and material operations use the same physical providers as the water graph.
-use super::environment::{select_query, Environment, Questions};
+use super::environment::{Environment, Questions};
 use crate::{
     answers::{AnswerBand, QuestionBook},
-    execution::{Command, ExecutionResult, Executor, Query, Selection},
+    execution::{Command, ExecutionResult, Query, Selection},
     field::{self, advection, crust_settings, glaciers, sediment::PassageQuestions, Field},
     processes::{
         coast, creep, fluvial, ice, marine_sediment, rock_history,
@@ -198,24 +198,8 @@ impl Terrain {
             carriers,
         )
     }
-    pub fn select(
-        &self,
-        executor: &mut Executor<Field>,
-        seed: i32,
-        chosen: impl Fn(&str) -> Option<i32>,
-    ) {
-        self.select_in(&mut executor.selection(), seed, chosen);
-    }
-    pub fn select_in(
-        &self,
-        executor: &mut Selection<'_, Field>,
-        seed: i32,
-        chosen: impl Fn(&str) -> Option<i32>,
-    ) {
-        select_query(executor, &self.support, seed, &chosen);
-        select_query(executor, &self.domains, seed, &chosen);
-        executor.select(&self.coastal_forcing);
-        executor.select(&self.sediment.routing);
+    /// Select the shared questions. The crust and sediment models are selected by nothing.
+    pub fn select_in(&self, executor: &mut Selection<'_, Field>) {
         for question in &self.questions {
             executor.select(question);
         }

@@ -13,7 +13,7 @@ pub struct Capture {
     pub rivers: Option<Rc<DrainageNetwork>>,
 }
 // Arconis: docs/architecture/subsystems.arconis#item=rg_child — creates the child working state on the same lattice.
-pub fn operation(capture: Capture, magic: Option<Command<State>>) -> Command<State> {
+pub fn operation(capture: Capture) -> Command<State> {
     Command::with_inputs(
         "refinement.begin",
         CommandKind::Initialize,
@@ -30,10 +30,7 @@ pub fn operation(capture: Capture, magic: Option<Command<State>>) -> Command<Sta
                 },
                 &profile,
             )?;
-            if let Some(magic) = &magic {
-                scope.run(magic, &())?;
-            }
-            scope.state_mut().prepare_regional_climate()
+            Ok(())
         },
     )
 }

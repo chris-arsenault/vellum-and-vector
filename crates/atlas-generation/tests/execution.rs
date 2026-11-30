@@ -1,4 +1,3 @@
-use atlas_generation::composition::*;
 use atlas_generation::execution::*;
 use std::{cell::Cell, rc::Rc};
 use std::{
@@ -196,59 +195,6 @@ fn batches_invalidate_once_and_commands_observe_sequential_state_changes() {
     assert_eq!(runtime.revision(), 2);
 }
 
-#[test]
-fn selected_feature_steps_alone_define_registration_and_execution() {
-    let add = Rc::new(Command::new(
-        "add",
-        CommandKind::Work,
-        vec![],
-        |state: &mut i32, _| {
-            *state += 1;
-            Ok(())
-        },
-    ));
-    let multiply = Rc::new(Command::new(
-        "multiply",
-        CommandKind::Work,
-        vec![],
-        |state: &mut i32, _| {
-            *state *= 3;
-            Ok(())
-        },
-    ));
-    let sequence = CompiledSequence::from_features([
-        Feature {
-            id: "first".into(),
-            steps: vec![Step::command("add", 1, add.clone())],
-        },
-        Feature {
-            id: "second".into(),
-            steps: vec![Step::command("multiply", 2, multiply)],
-        },
-    ])
-    .unwrap();
-    let mut executor = Executor::new(1);
-    sequence.execute(&mut executor).unwrap();
-    assert_eq!(*executor.state(), 6);
-    assert_eq!(sequence.feature_at(0), Some("first"));
-    assert_eq!(sequence.feature_at(1), Some("second"));
-    assert_eq!(
-        sequence.registered().collect::<Vec<_>>(),
-        ["add", "multiply"]
-    );
-    let alias = Rc::new(Command::new(
-        "add",
-        CommandKind::Work,
-        vec![],
-        |_: &mut i32, _| Ok(()),
-    ));
-    assert!(CompiledSequence::from_features([Feature {
-        id: "ambiguous".into(),
-        steps: vec![Step::command("one", 0, add), Step::command("two", 0, alias)]
-    }])
-    .is_err());
-}
-
 fn poll<T>(future: Pin<&mut impl Future<Output = T>>) -> Poll<T> {
     future.poll(&mut Context::from_waker(Waker::noop()))
 }
@@ -289,52 +235,6 @@ fn invocation_parameters_and_nested_owner_commands_share_queries_and_bound_conte
     assert_eq!(*executor.query(&current).unwrap(), 9);
     executor.run_with(&outer, &[1, 3]).unwrap();
     assert_eq!(*executor.query(&current).unwrap(), 13);
-}
-#[test]
-fn feature_steps_bind_inputs_without_forking_operation_identity() {
-    let write = Command::with_inputs(
-        "add",
-        CommandKind::Work,
-        vec![],
-        |context: &mut CommandContext<'_, i32>, amount: &i32| {
-            *context.state_mut() += amount;
-            Ok(())
-        },
-    );
-    let sequence = CompiledSequence::from_features([Feature {
-        id: "supplied".into(),
-        steps: vec![
-            Step::command_with("first", 3, &write, 2),
-            Step::command_with("second", 4, &write, 7),
-        ],
-    }])
-    .unwrap();
-    let mut executor = Executor::new(0);
-    sequence.execute(&mut executor).unwrap();
-    assert_eq!(*executor.state(), 9);
-    assert_eq!(sequence.registered().collect::<Vec<_>>(), ["add"]);
-    let asynchronous = Command::async_with_inputs(
-        "await add",
-        CommandKind::Work,
-        vec![],
-        |context: &mut CommandContext<'_, i32>, amount: &i32| {
-            Box::pin(async move {
-                std::future::ready(()).await;
-                *context.state_mut() += amount;
-                Ok(())
-            })
-        },
-    );
-    let sequence = CompiledSequence::from_features([Feature {
-        id: "supplied".into(),
-        steps: vec![Step::command_with("third", 5, &asynchronous, 4)],
-    }])
-    .unwrap();
-    assert_eq!(
-        poll(Box::pin(sequence.execute_async(&mut executor)).as_mut()),
-        Poll::Ready(Ok(()))
-    );
-    assert_eq!(*executor.state(), 13);
 }
 
 #[test]
@@ -462,89 +362,4 @@ fn suspended_and_failed_commands_invalidate_partially_changed_state() {
         Poll::Ready(Err(_))
     ));
     assert_eq!(*executor.query(&query).unwrap(), 7);
-}
-
-#[test]
-fn feature_sequences_await_commands_before_the_next_operation() {
-    let command = Rc::new(Command::asynchronous(
-        "increment",
-        CommandKind::Work,
-        vec![],
-        |state: &mut i32, _| {
-            Box::pin(async move {
-                std::future::ready(()).await;
-                *state += 1;
-                Ok(())
-            })
-        },
-    ));
-    let sequence = CompiledSequence::from_features([Feature {
-        id: "supplied".into(),
-        steps: vec![
-            Step::command("first", 1, command.clone()),
-            Step::command("second", 2, command),
-        ],
-    }])
-    .unwrap();
-    let mut executor = Executor::new(0);
-    assert_eq!(
-        poll(Box::pin(sequence.execute_async(&mut executor)).as_mut()),
-        Poll::Ready(Ok(()))
-    );
-    assert_eq!(*executor.state(), 2);
-}
-
-#[test]
-fn selected_queries_use_their_own_seed_and_commands_receive_bound_work() {
-    use atlas_generation::bindings::{physical_seeds, DurationBinding, Invocation};
-    let query = Query::new("own pattern", vec![], |_: &Vec<i32>, context| {
-        assert_eq!(context.invocation().work().unwrap(), 0.0);
-        Ok(context.invocation().seeds().epoch_stable_seed)
-    });
-    let read = query.clone();
-    let command = Rc::new(Command::new(
-        "work",
-        CommandKind::Elapsed,
-        vec![query.dependency()],
-        move |state: &mut Vec<i32>, values| {
-            let context = values.invocation();
-            assert_eq!(
-                context
-                    .duration(DurationBinding::EpochFraction(0.5))
-                    .unwrap(),
-                12.0
-            );
-            assert_eq!(context.work().unwrap(), 3.0);
-            state.push(*values.get(&read)?);
-            state.push(context.seeds().seed);
-            Ok(())
-        },
-    ));
-    let sequence = CompiledSequence::from_features([Feature {
-        id: "supplied".into(),
-        steps: vec![
-            Step::command("first consumer", 11, command.clone()),
-            Step::query("provider", 29, query),
-            Step::command("second consumer", 17, command),
-        ],
-    }])
-    .unwrap();
-    let mut executor = Executor::new(Vec::new());
-    executor.set_invocation(Invocation {
-        world_seed: 73,
-        epoch_index: 2,
-        epoch_duration: Some(24.0),
-        exposure: 3.0,
-        ..Invocation::default()
-    });
-    sequence.execute(&mut executor).unwrap();
-    assert_eq!(
-        executor.state(),
-        &vec![
-            73 ^ 29,
-            physical_seeds(73, 11, 2).seed,
-            73 ^ 29,
-            physical_seeds(73, 17, 2).seed
-        ]
-    );
 }

@@ -7,7 +7,7 @@ mod search;
 use super::{read_json, slug, write_json, Harness, Options};
 use atlas_generation::atlas::dispatch::{
     experiment::{supported, Change, Target},
-    specifications::Catalogue,
+    registration,
 };
 use atlas_map::{MapDescriptor, MapRef};
 use measure::{Measure, Observation};
@@ -131,15 +131,9 @@ fn history(root: &Path, query: Option<&str>) -> io::Result<()> {
 }
 
 fn processes() -> io::Result<()> {
-    let catalogue = Catalogue::atlas(
-        &Default::default(),
-        &[],
-        &Default::default(),
-        &Default::default(),
-        true,
-    )?;
-    let processes: Vec<_> = catalogue
-        .inventory()
+    let steps = registration::sittings(true)?;
+    let processes: Vec<_> = steps
+        .specifications()
         .filter(|spec| supported(spec))
         .map(|spec| {
             json!({

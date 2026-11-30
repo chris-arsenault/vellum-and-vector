@@ -144,8 +144,8 @@ impl State {
     /// water, beside none already there.
     pub(crate) fn publish_crossings(
         &mut self,
-        strategy: &crate::atlas::dispatch::registration::ground::RouteStrategy<
-            crate::atlas::dispatch::registration::ground::Channels,
+        strategy: &crate::processes::ground::routes::RouteStrategy<
+            crate::processes::ground::routes::Channels,
         >,
     ) -> io::Result<()> {
         let ways = strategy

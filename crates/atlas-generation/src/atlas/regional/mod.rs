@@ -2,8 +2,5 @@
 pub mod begin;
 pub(crate) mod city;
 mod context;
-mod development;
-mod people;
-pub mod queries;
 pub mod sequence;
 pub mod work;

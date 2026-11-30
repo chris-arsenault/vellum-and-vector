@@ -208,7 +208,15 @@ mod tests {
             .request(&spatial)?
             .resolve(&spatial, &resources)?
             .review(&spatial)?;
-        assert_eq!(review["diagnostics"], json!([]));
+        // No registered process forms land, so the one thing the review reports is the
+        // ground a World map lacks.
+        let missing = review["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|diagnostic| diagnostic["resource"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(missing, ["field:Elevation"]);
         assert!(review["setup"]["features"]
             .as_array()
             .is_some_and(|features| features.len() > 20));

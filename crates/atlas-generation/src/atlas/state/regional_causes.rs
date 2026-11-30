@@ -175,16 +175,10 @@ impl State {
         )?;
         self.adopt_rivers()
     }
-    pub fn begin_regional_round(
-        &mut self,
-        causes: &Registry<Self>,
-        round: usize,
-    ) -> io::Result<()> {
+    /// Opens a refined map's round: later steps read which round is under way.
+    pub fn begin_regional_round(&mut self, round: usize) -> io::Result<()> {
         self.require_regional()?;
         self.regional.as_mut().unwrap().round = round;
-        if round == 2 {
-            causes.conjoin(self)?;
-        }
         Ok(())
     }
     /// Opens a City map's settlement turn, the `turn`th of the whole map.

@@ -1,16 +1,12 @@
 //! Bind captured map inputs to the existing owner graph on either local execution host.
-mod ecology;
 mod publication;
 mod region;
 use super::{
     assembly,
     context::Epoch,
     dispatch::run::Settings,
-    features::{Context, Policy, Selection},
-    initial, landmarks, magic,
-    parameters::AtlasParameters,
-    people, physical, regional,
-    resolution::Profile,
+    features::{Context, Selection},
+    initial, people, physical, regional,
     state::{PeopleRecords, Records, Services, State},
     validation::SurfaceRules,
     workflow::{Generation, Prepared},
@@ -64,9 +60,7 @@ pub struct Region {
     pub last_era: Option<String>,
 }
 struct Binding {
-    has_parent: bool,
     inherited: bool,
-    parameters: AtlasParameters,
     captured: initial::Captured,
     cache: SharedCache,
 }
@@ -80,15 +74,13 @@ pub fn prepare(
 ) -> ExecutionResult<Generation> {
     let scope = construction.frame.scope.clone();
     scope.validate_ancestry()?;
-    let profile = construction.frame.profile;
-    let has_parent = construction.frame.has_parent;
-    let parameters = construction.parameters.clone();
-    parameters.validate().map_err(io::Error::other)?;
+    construction
+        .parameters
+        .validate()
+        .map_err(io::Error::other)?;
     let cache = construction.cache.clone();
     let prepared = workspace::prepare(construction)?;
     let binding = Binding {
-        has_parent,
-        parameters,
         cache,
         inherited: prepared.workspace.inherited,
         captured: prepared.captured,
@@ -101,23 +93,8 @@ pub fn prepare(
         domain.services,
     )?;
     state.drainage = domain.drainage;
-    let authority = ecology::authority(&state, &domain.area_spaces, region.is_some())?;
     let context = Context {
         selection: &run.selection,
-        policy: if region.is_some() {
-            Policy::Regional
-        } else {
-            Policy::World
-        },
-        refinement: !matches!(profile, Profile::World),
-        landmarks_apply: !has_parent || !state.physical.landmarks.is_empty(),
-        standalone_magic: domain
-            .magic_sources
-            .iter()
-            .any(|source| source.system_id.is_none()),
-        initial: false,
-        material: false,
-        process: None,
     };
     let publication = Rc::new(publication::create(
         &state,
@@ -131,12 +108,9 @@ pub fn prepare(
         OwnerInputs {
             seed: run.settings.physical_seed,
             epochs: &run.settings.epochs,
-            authority,
             domain_sources: domain.original,
-            magic_sources: domain.magic_sources,
             domains: run.domains,
             naming_era: run.naming_era,
-            magic: run.magic,
             progress: run.progress,
             publication,
             context: &context,
@@ -160,12 +134,9 @@ pub fn prepare(
 struct OwnerInputs<'a, 'c> {
     seed: i32,
     epochs: &'a [Epoch],
-    authority: crate::ecology::lifecycle::Authority,
     domain_sources: world::Sources,
-    magic_sources: Vec<Source>,
     domains: Vec<String>,
     naming_era: String,
-    magic: MagicConfiguration,
     progress: regional::work::Progress,
     publication: Rc<people::Publication>,
     context: &'a Context<'c>,
@@ -192,35 +163,11 @@ fn owners(
         .transpose()?;
     Ok(assembly::Inputs {
         physical: physical::Options {
-            seed: input.seed,
             passes: 1.0,
             refined: region.is_some(),
             open_boundary: binding.inherited || state.field().mesh().open_boundary(),
             inherited_landforms: inherited_channels.contains("LandformCodes"),
         },
-        magic: Rc::new(magic::Inputs {
-            seed: input.seed,
-            epochs: input.epochs.to_vec(),
-            placed: input.magic_sources.iter().map(Source::placed).collect(),
-        }),
-        local_magic: Rc::new(input.magic_sources),
-        magic_configuration: MagicConfiguration {
-            enabled: input.context.enabled("magic.configured"),
-            ..input.magic
-        },
-        ecology: Rc::new(super::ecology::Inputs {
-            seed: input.seed,
-            epochs: input.epochs.to_vec(),
-            parameters: binding.parameters.clone(),
-            inherited: binding.inherited,
-            authority: input.authority,
-            // The map's people are asked once its field exists, at assembly.
-            land_use: None,
-        }),
-        people: Rc::new(people::Inputs {
-            parameters: binding.parameters.clone(),
-            progress: input.progress.clone(),
-        }),
         world: Rc::new(world::Inputs {
             domains: input.domains,
             naming_era: input.naming_era,
@@ -229,13 +176,6 @@ fn owners(
             publication: input.publication,
             original: input.domain_sources,
             progress: input.progress,
-        }),
-        landmarks: Rc::new(landmarks::Inputs {
-            seed: input.seed,
-            epochs: input.epochs.to_vec(),
-            parameters: binding.parameters.clone(),
-            tectonic_history: input.context.enabled("physical.tectonic-history"),
-            has_parent: binding.has_parent,
         }),
         captured: binding.captured.inputs.clone(),
         cache: binding.cache.clone(),

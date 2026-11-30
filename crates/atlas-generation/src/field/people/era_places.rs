@@ -1,9 +1,6 @@
 use super::{
     classifier::{dense_zones, ruin_sites},
-    contract::{
-        Absent, Condition, Dispatch, EffectTime, MapType, Rule, ScaleBand, Site, Source, Strategy,
-        Timing,
-    },
+    contract::{Absent, Condition, EffectTime, Scope, Site, Source, Strategy, Timing},
     facts::PEOPLE_PER_BUILT_KM2,
     identity_reads::leading_of,
     place_country::{self, KnownWay},
@@ -48,8 +45,9 @@ const LINKS: Condition<RouteSource> = Condition::From {
 
 const HISTORY: Recording = Strategy {
     name: "Record settlements and wear routes over an era",
+    runs: &[Scope::WORLD],
     time: EffectTime::Elapsed,
-    slot: "era settlement recording after the people pass",
+    places: &[],
     initial: Condition::From {
         source: PlaceSource::StandingHistory,
         absent: Absent::Error("Settlement recording requires the era's place records"),
@@ -59,8 +57,9 @@ const HISTORY: Recording = Strategy {
 };
 const PRESENT: Recording = Strategy {
     name: "Adopt captured places and read current settlements and routes",
+    runs: &[Scope::REGION, Scope::CITY, Scope::STREET],
     time: EffectTime::Present,
-    slot: "refinement settlement recording after the final terrain and people rounds",
+    places: &[],
     initial: Condition::From {
         source: PlaceSource::AdoptCapturedIdentities,
         absent: Absent::Error("Settlement recording requires the child map's place records"),
@@ -69,25 +68,19 @@ const PRESENT: Recording = Strategy {
     algorithm: (),
 };
 
-const RECORD: Dispatch<Recording> = Dispatch {
-    id: "human.places.record",
-    rules: &[
-        Rule::at(MapType::WORLD, ScaleBand::World, Some(HISTORY)).during(Timing::Elapsed),
-        Rule::at(MapType::WORLD, ScaleBand::World, None).during(Timing::Present),
-        Rule::at(MapType::REGIONAL, ScaleBand::Regional, Some(PRESENT)).during(Timing::Present),
-        Rule::at(MapType::STREET, ScaleBand::Street, Some(PRESENT)).during(Timing::Present),
-        Rule::at(MapType::REGIONAL, ScaleBand::Regional, None).during(Timing::Elapsed),
-        Rule::at(MapType::STREET, ScaleBand::Street, None).during(Timing::Elapsed),
-    ],
-};
+/// How settlements are recorded at a site on a clock, if they are.
+fn recording(site: Site, timing: Timing) -> Option<Recording> {
+    [HISTORY, PRESENT].into_iter().find(|recording| {
+        recording.time.clock() == timing && recording.runs.iter().any(|scope| scope.contains(site))
+    })
+}
 
 pub(crate) fn adopt_initial_places(
     site: Site,
     adopt: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<()> {
-    if let Some(PlaceSource::AdoptCapturedIdentities) = RECORD
-        .select(site, Timing::Present)?
-        .and_then(|recording| recording.initial.source())
+    if let Some(PlaceSource::AdoptCapturedIdentities) =
+        recording(site, Timing::Present).and_then(|recording| recording.initial.source())
     {
         adopt()?;
     }
@@ -194,12 +187,11 @@ pub fn operation(
     owner: Rc<operations::Operations<Field>>,
 ) -> Command<Field, Setting> {
     Command::with_inputs(
-        RECORD.id,
+        "human.places.record",
         CommandKind::Work,
         vec![],
         move |context, setting: &Setting| {
-            let Some(recording) = RECORD.select(context.state().process_site(), setting.timing)?
-            else {
+            let Some(recording) = recording(context.state().process_site(), setting.timing) else {
                 return Ok(());
             };
             let places = recording
@@ -275,6 +267,7 @@ pub fn operation(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::field::people::contract::{MapType, ScaleBand};
 
     #[test]
     fn present_records_adopt_captured_identity_without_route_years() {
@@ -290,7 +283,7 @@ mod tests {
             })
             .unwrap();
             assert_eq!(retained, Some(("Nishi Mabasahiro", 450_202)));
-            let strategy = RECORD.select(site, Timing::Present).unwrap().unwrap();
+            let strategy = recording(site, Timing::Present).unwrap();
             let records = Rc::new(RefCell::new(Places::default()));
             let bound = strategy
                 .initial
@@ -310,13 +303,13 @@ mod tests {
             assert!(Rc::ptr_eq(&links, &scoped_links));
             assert!(strategy.boundary.bind(|_| Ok(None)).is_err());
             assert_eq!(route_years(strategy, 250.0), 0.0);
-            assert!(RECORD.select(site, Timing::Elapsed).unwrap().is_none());
+            assert!(recording(site, Timing::Elapsed).is_none());
         }
         let world = Site {
             map_type: MapType::World,
             cell_metres: ScaleBand::World.endpoints().0,
         };
-        let era = RECORD.select(world, Timing::Elapsed).unwrap().unwrap();
+        let era = recording(world, Timing::Elapsed).unwrap();
         assert_eq!(route_years(era, 250.0), 250.0);
     }
 }

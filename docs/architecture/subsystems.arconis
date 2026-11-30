@@ -152,9 +152,9 @@ frame r_epoch "World history: one epoch, step by step" region z 120 jump in-laye
     card init "Set up world state" / "magic and ecology start" contract icon lucide:Globe z 123 source "crates/atlas-generation/src/atlas/sequence.rs" anchor "physical" at 60,1840 size 260,90 edited "CLI (agent)" at 1794725467030
     card formation "First forming of rock" / "stands in for older drift" phys icon lucide:Mountain z 124 at 60,1980 size 260,90 edited "CLI (agent)" at 1794725467030
   }
-  frame lane_epoch "Epoch body: repeats for every epoch" lane z 125 source "crates/atlas-generation/src/atlas/sequence/epoch.rs" anchor "epoch" at 400,1480 size 2400,620 edited "CLI (agent)" at 1794725467030 {
+  frame lane_epoch "Epoch body: repeats for every epoch" lane z 125 source "crates/atlas-generation/src/atlas/sequence.rs" anchor "physical" at 400,1480 size 2400,620 edited "CLI (agent)" at 1794725467030 {
     node e1 "Start the epoch" / "own temperature, sea level and activity; forcing cleared" contract z 126 source "crates/atlas-generation/src/field/epoch.rs" anchor "begin_atlas_epoch" at 430,1700 size 250,120 edited "CLI (agent)" at 1794725467030
-    node e2 "Plates move, rock builds" / "drift, mountains, volcanoes, impacts, landmarks" phys z 127 source "crates/atlas-generation/src/atlas/sequence.rs" anchor "geology" at 725,1700 size 250,120 edited "CLI (agent)" at 1794725467030
+    node e2 "Plates move, rock builds" / "drift, mountains, volcanoes, impacts, landmarks" phys z 127 at 725,1700 size 250,120 edited "CLI (agent)" at 1794725467030
     node e3 "Climate, water, plants" / "first drainage of the epoch" water z 128 at 1020,1700 size 250,120 edited "CLI (agent)" at 1794725467030
     node e4 "Rivers cut, sediment moves" / "incision, hillslopes, drainage" water z 129 at 1315,1700 size 250,120 edited "CLI (agent)" at 1794725467030
     node e5 "Ice advances and melts" / "glaciers, meltwater, groundwater" ice z 130 at 1610,1700 size 250,120 edited "CLI (agent)" at 1794725467030
@@ -189,7 +189,7 @@ frame r_people "The people pass" region z 172 jump in-layer people badge lucide:
     node pp_grow "Grow or starve" / "toward what the land feeds" people z 180 at 1610,2670 size 250,110 edited "CLI (agent)" at 1794725519246
     node pp_move "Move toward room" / "along the going" people z 181 source "crates/atlas-generation/src/field/people/gather.rs" at 1905,2670 size 250,110 edited "CLI (agent)" at 1794725519246
     node pp_build "Build where they stay" / "built ground hardens" people z 182 at 2200,2670 size 250,110 edited "CLI (agent)" at 1794725519246
-    node pp_keep "Ground keeps the years" / "standing places age" ground z 183 source "crates/atlas-generation/src/field/people/pass.rs" anchor "Operations" at 2495,2670 size 250,110 edited "CLI (agent)" at 1794725519246
+    node pp_keep "Ground keeps the years" / "standing places age" ground z 183 at 2495,2670 size 250,110 edited "CLI (agent)" at 1794725519246
   }
   card pp_loose "Loose people" / "one pass in each epoch" people icon lucide:Tent z 173 source "crates/atlas-generation/src/field/people/facts.rs" anchor "Facts" at 60,2600 size 280,90 edited "CLI (agent)" at 1794725519246
   card pp_era "Human era" / "several settled passes" people icon lucide:Castle z 174 source "crates/atlas-generation/src/field/people/facts.rs" anchor "passes_for" at 60,2760 size 280,90 edited "CLI (agent)" at 1794725519246
@@ -204,10 +204,9 @@ frame r_people "The people pass" region z 172 jump in-layer people badge lucide:
   note pp_kinds "**Place kinds** · settlement, ruin, dam, mill, irrigation, harbour, ford, bridge, forge, archive, shrine, battlefield, disaster site · craft grounds: hearth ring, read ice, held shore, bound wood, sworn ground, vowed ground · mine, clearance · road, lane, polity" z 194 fill #fff4cc line #d4b45c text-size 14 at 1510,3110 size 1290,170 edited "CLI (agent)" at 1794725519246
   card pp_catalogue "Place catalogue" / "classifies and publishes places" contract icon lucide:BookOpen z 191 source "crates/atlas-generation/src/field/poi/catalogue.rs" anchor "Catalogue" at 430,3140 size 300,90 edited "CLI (agent)" at 1794725519246
   card pp_publish "Places and ways published" / "roads, tracks, lanes" contract icon lucide:Route z 192 source "crates/atlas-generation/src/atlas/state/publication.rs" anchor "publish_places" at 790,3140 size 300,90 edited "CLI (agent)" at 1794725519246
-  card pp_regions "Cultures and territories" / "shares, realms, claims" people icon lucide:Crown z 193 source "crates/atlas-generation/src/atlas/people/territories.rs" at 1150,3140 size 300,90 edited "CLI (agent)" at 1794725519246
+  card pp_regions "Cultures and territories" / "shares, realms, claims" people icon lucide:Crown z 193 at 1150,3140 size 300,90 edited "CLI (agent)" at 1794725519246
   text pp_caption "Nothing on the map is a record of people: settlements, ruins, ways and realms are read from the layers. A town is where more people live than their own land feeds." caption z 195 at 40,3330 size 3160,70 edited "CLI (agent)" at 1794725519246
 }
-card p_watch "People look at the land" / "after geology; ways forgotten" people icon lucide:Users z 196 in-layer people_links source "crates/atlas-generation/src/field/people/land_processes.rs" anchor "Operations" at 725,1835 size 250,60 edited "CLI (agent)" at 1794725519246
 card p_loose "Loose people live one pass" / "see The people pass" people icon lucide:Tent z 197 in-layer people_links at 2200,1835 size 250,60 edited "CLI (agent)" at 1794725519246
 frame r_questions "Shared questions and responders" region z 221 jump in-layer questions badge lucide:BadgeQuestionMark at 3580,1400 size 2000,1124 edited "CLI (agent)" at 1794725593361 {
   card q_register "Responders sign up" / "each system registers beside itself" contract icon lucide:Puzzle z 222 source "crates/atlas-generation/src/atlas/questions.rs" anchor "base" at 3640,1490 size 330,80 edited "CLI (agent)" at 1794725593361
@@ -272,14 +271,14 @@ frame r_regional "Regional refinement" region z 309 jump in-layer regional badge
     node rg_ctx "Rivers, landmarks, magic" / "incoming context" store z 314 source "crates/atlas-host/src/regional_capture/context.rs" anchor "capture_drainage" at 620,3870 size 270,90 edited "CLI (agent)" at 1794725631725
     node rg_fields "Number grids" / "referenced, never copied" store z 315 source "crates/atlas-host/src/regional_capture/fields.rs" anchor "alias" at 620,3990 size 270,90 edited "CLI (agent)" at 1794725631725
   }
-  frame rg_disp "Each feature chooses" lane z 318 source "crates/atlas-generation/src/atlas/features/physical.rs" anchor "feature" at 1276,3700 size 338,420 edited "CLI (agent)" at 1794725631725 {
+  frame rg_disp "Each feature chooses" lane z 318 at 1276,3700 size 338,420 edited "CLI (agent)" at 1794725631725 {
     node rg_shared "Shared" / "world algorithm reused: slopes, incision, ice, coasts" phys z 319 at 1300,3750 size 290,90 edited "CLI (agent)" at 1794725631725
     node rg_spec "Specialized" / "regional ocean, climate, water, landforms" water z 320 at 1300,3870 size 290,90 edited "CLI (agent)" at 1794725631725
     node rg_capt "Captured formation" / "tectonics, mountains, volcanoes are not replayed" ground z 321 at 1300,3990 size 290,90 edited "CLI (agent)" at 1794725631725
   }
   frame rg_rounds "Development rounds: land and people answer each other, round after round" lane z 322 at 1660,3700 size 1080,420 edited "CLI (agent)" at 1794725631725 {
-    node rg_refresh "Refresh reads" / "climate, water, media" water z 323 source "crates/atlas-generation/src/atlas/regional/sequence.rs" anchor "refresh" at 1690,3810 size 230,100 edited "CLI (agent)" at 1794725631725
-    node rg_develop "Develop material" / "erosion, ice, sediment, coast" phys z 324 source "crates/atlas-generation/src/atlas/regional/sequence.rs" anchor "DEVELOPMENT" at 1950,3810 size 230,100 edited "CLI (agent)" at 1794725631725
+    node rg_refresh "Refresh reads" / "climate, water, media" water z 323 at 1690,3810 size 230,100 edited "CLI (agent)" at 1794725631725
+    node rg_develop "Develop material" / "erosion, ice, sediment, coast" phys z 324 at 1950,3810 size 230,100 edited "CLI (agent)" at 1794725631725
     node rg_refresh2 "Refresh reads" / "after the land changed" water z 325 at 2210,3810 size 230,100 edited "CLI (agent)" at 1794725631725
     node rg_people "Resolve present settlement" / "markets, land, households and upkeep" people z 326 source "crates/atlas-generation/src/atlas/regional/sequence.rs" anchor "rounds" at 2470,3810 size 240,100 edited "CLI (agent)" at 1794725631725
     text rg_round_note "Rounds relax the captured present. They are not world time and replay no epoch or era." caption z 327 at 1690,4010 size 1020,70 edited "CLI (agent)" at 1794725631725
@@ -407,7 +406,6 @@ pp_realms.right -> pp_events.left as pp_r4 flow z 212 in lane_era edited "CLI (a
 pp_places.bottom ..> pp_catalogue.top "known places kept" as pp_known flow z 216 in r_people edited "CLI (agent)" at 1794725519246
 pp_layers.right -> pp_catalogue.left "read by classifiers" as pp_classify flow z 214 in r_people edited "CLI (agent)" at 1794725519246
 pp_catalogue.right -> pp_publish.left as pp_pub flow z 215 in r_people edited "CLI (agent)" at 1794725519246
-p_watch.top ..> e2.bottom as pl_watch peoplelink z 217 in-layer people_links edited "CLI (agent)" at 1794725519246
 p_loose.top ..> e7.bottom as pl_loose peoplelink z 218 in-layer people_links edited "CLI (agent)" at 1794725519246
 p_loose.left ..> pp_loose.top "same pass" as pl_same peoplelink z 219 in-layer people_links via 1542,1865 1542,2148 28,2148 28,2588 200,2588 edited "CLI (agent)" at 1794725519246
 eras.bottom ..> pp_era.top "settled passes" as pl_eras peoplelink z 220 in-layer people_links via 3030,1946 2816,1946 2816,2144 24,2144 24,2744 200,2744 edited "CLI (agent)" at 1794725519246

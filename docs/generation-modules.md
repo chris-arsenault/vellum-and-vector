@@ -8,15 +8,14 @@ rebound before the reviewed recipe executes.
 ## Capability ownership
 
 The feature `Catalogue` in `crates/atlas-generation/src/atlas/features` lists every
-`Feature` with its domains, requirements, parameters, owned processes, native steps
-and slots; the registry and executor do not contain per-feature execution switches.
-A feature can contribute to an existing physical slot or the public
-`present.products`, `present.people` and `present.after-people` slots. A new causal
-phase requires a deliberate profile extension.
+`Feature` with its domains, requirements, parameters, the histories a map records as
+absent without it, and the settings it opens. A feature says nothing about which steps
+run or in what order: a registered step names the feature whose settings a map may set
+for it, and its own declaration places it in a sequence.
 
-A `Feature` describes a delivered capability. It names its parameters, dependencies
-and owned processes, and contributes actual operations. Invocation ownership binds
-that feature's settings into the process's declared parameters. The feature is
+A `Feature` describes a delivered capability the creator turns on or off. Invocation
+ownership binds that feature's settings into the declared parameters of the steps that
+name it. The feature is
 separate from a published map feature, which identifies a located geographic object,
 and from the domain traits used to constrain geography.
 

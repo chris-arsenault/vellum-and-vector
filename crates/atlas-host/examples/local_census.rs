@@ -8,7 +8,7 @@ use atlas_generation::{
         people::{
             classifier, era_places,
             facts::{passes_for, Facts},
-            feed, gather, goods, history, land, land_processes, pass, questions, travel, work,
+            feed, gather, goods, history, land, pass, questions, travel, work,
         },
         Field, FieldSeed,
     },
@@ -195,11 +195,9 @@ fn run(home: &Path, reference_width: bool) -> ExecutionResult<()> {
     let questions = Rc::new(questions::Questions::new(Rc::new(book)));
     questions.select(&mut executor);
     executor.select(&rivers);
-    let operations = land_processes::Operations::new(
-        questions.clone(),
-        Rc::new(Field::human_operations()),
-        rivers.clone(),
-    );
+    let owner = Rc::new(Field::human_operations());
+    let meet = history::meet(owner.clone());
+    let pass = pass::Operations::new(questions.clone(), owner, rivers.clone());
     let census = |executor: &Executor<Field>, label: &str| -> ExecutionResult<()> {
         let field = executor.state();
         let travel = travel::Travel::new(
@@ -252,21 +250,27 @@ fn run(home: &Path, reference_width: bool) -> ExecutionResult<()> {
             continue;
         }
         let site = executor.state().process_site();
-        for event in history::MEET_GROUND.select(site, Timing::Elapsed)? {
-            executor.run_with(&operations.meet, &event)?;
+        for event in history::MEET_GROUND.select(site, Timing::Elapsed) {
+            executor.run_with(&meet, &event)?;
         }
         let passes = passes_for(era.years);
         let facts = Facts::settled(era.years / passes as f64, era.mobility);
-        let pass = &operations.pass;
         for _ in 0..passes {
-            executor.run_with(&pass.settle, &facts)?;
-            historical(&mut executor, goods::TRADE, &pass.trade, facts)?;
-            historical(&mut executor, feed::PROVISION, &pass.feed, facts)?;
-            historical(&mut executor, land::DEMOGRAPHY, &pass.grow, facts)?;
-            historical(&mut executor, gather::MOVEMENT, &pass.gather, facts)?;
-            historical(&mut executor, land::BUILT_GROUND, &pass.harden, facts)?;
-            historical(&mut executor, land::MAINTENANCE, &pass.maintenance, facts)?;
-            executor.run_with(&pass.dwell, &facts)?;
+            executor.run_with(
+                &pass.open,
+                &pass::Opening {
+                    facts,
+                    parent: Default::default(),
+                    city: None,
+                },
+            )?;
+            historical(&mut executor, goods::TRADE, &pass.trade)?;
+            historical(&mut executor, feed::PROVISION, &pass.feed)?;
+            historical(&mut executor, land::DEMOGRAPHY, &pass.grow)?;
+            historical(&mut executor, gather::MOVEMENT, &pass.gather)?;
+            historical(&mut executor, land::BUILT_GROUND, &pass.harden)?;
+            historical(&mut executor, land::MAINTENANCE, &pass.maintenance)?;
+            executor.run_with(&pass.close, &())?;
         }
         census(&executor, &era.id)?;
     }
@@ -308,24 +312,14 @@ fn built_ground(field: &Field) -> ExecutionResult<()> {
     }
     Ok(())
 }
-type HistoricalCommand<A, I, B> = Command<Field, pass::Inputs<Strategy<A, I, B>>>;
-
+/// Run a step of the people's pass with each algorithm it declares for World history.
 fn historical<A: Copy, I: Source + Copy, B: Source + Copy>(
     executor: &mut Executor<Field>,
     owner: Contract<A, I, B>,
-    command: &HistoricalCommand<A, I, B>,
-    facts: Facts,
+    command: &Command<Field, Strategy<A, I, B>>,
 ) -> ExecutionResult<()> {
-    for strategy in owner.select(executor.state().process_site(), Timing::Elapsed)? {
-        executor.run_with(
-            command,
-            &pass::Inputs {
-                facts,
-                strategy,
-                parent: Default::default(),
-                city: None,
-            },
-        )?;
+    for strategy in owner.select(executor.state().process_site(), Timing::Elapsed) {
+        executor.run_with(command, &strategy)?;
     }
     Ok(())
 }

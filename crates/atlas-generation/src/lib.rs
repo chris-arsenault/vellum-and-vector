@@ -6,7 +6,6 @@ pub mod bindings;
 pub mod chance;
 pub mod checkpoint;
 pub mod climate;
-pub mod composition;
 pub mod contours;
 pub mod control;
 pub mod ecology;

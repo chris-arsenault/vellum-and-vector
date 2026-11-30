@@ -1,4 +1,5 @@
 //! One generation run's records and owner packages. Map readers receive only published products.
+mod authored_inputs;
 mod caves;
 mod checkpoint;
 mod checkpoint_records;
@@ -11,7 +12,6 @@ mod landmarks;
 mod lifecycle;
 mod magic_current;
 mod magic_material;
-mod native;
 mod oceans;
 mod publication;
 mod reads;

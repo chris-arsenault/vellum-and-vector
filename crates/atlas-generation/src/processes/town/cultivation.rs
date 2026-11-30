@@ -1,14 +1,12 @@
 use crate::{
     atlas::{
-        dispatch::{Process, Registry, Schedule, SemanticRegistration},
+        dispatch::{registration::Owners, Entry, Input},
         state::State,
         town::site,
     },
     execution::{Command, CommandKind},
-    human::catalogue::LayerId,
     processes::strategies::{
-        Absent, Condition, Contract, Definition, EffectTime, Product, Scope, Source, Strategy,
-        Timing,
+        stage, Absent, Condition, Contract, EffectTime, Place, Scope, Source, Strategy,
     },
     town::{geometry::Point, ground::Ground, land},
 };
@@ -27,61 +25,44 @@ impl Source for AccessWays {
 }
 
 type Cultivation = Strategy<(), WorkedGround, AccessWays>;
-const HOLDINGS: Cultivation = Strategy {
-    name: "local-holdings",
-    time: EffectTime::Present,
-    slot: "town development",
-    algorithm: (),
-    initial: Condition::From {
-        source: WorkedGround,
-        absent: Absent::Error("Cultivation needs working ground"),
-    },
-    boundary: Condition::From {
-        source: AccessWays,
-        absent: Absent::Empty,
-    },
+
+/// Fit worked fields and pastures to available land and reachable farms. Cultivation opens
+/// every development round of a Street map's town and sits once more after the last.
+const CULTIVATION: Contract<(), WorkedGround, AccessWays> = Contract {
+    id: "town.cultivation",
+    strategies: &[Strategy {
+        name: "local-holdings",
+        runs: &[Scope::STREET],
+        time: EffectTime::Present,
+        places: &[
+            super::urban::registration::round(0),
+            Place::at(stage::STREET_FINAL, 0),
+        ],
+        algorithm: (),
+        initial: Condition::From {
+            source: WorkedGround,
+            absent: Absent::Error("Cultivation needs working ground"),
+        },
+        boundary: Condition::From {
+            source: AccessWays,
+            absent: Absent::Empty,
+        },
+    }],
 };
 
-/// Cultivation works a Street map's holdings and is not designed for coarser maps.
-const SCOPES: &[Definition] = &[
-    Definition::unspecified("pending-unassigned", Scope::COARSER_THAN_STREET),
-    Definition::algorithm("local-holdings", Timing::Present, &[Scope::STREET]),
-];
-
-pub(crate) fn owner() -> SemanticRegistration<(), WorkedGround, AccessWays> {
-    SemanticRegistration {
-        owner: Contract {
-            id: "town.cultivation",
-            catalog_id: "town.cultivation",
-            effect: "Fit worked fields and pastures to available land and reachable farms",
-            reads: &[
-                Product::Layer(LayerId::Farmland),
-                Product::Layer(LayerId::Pasture),
-                Product::Premises,
-                Product::OpenSpace,
-                Product::Roads,
-            ],
-            writes: &[Product::LandClaims],
-            strategies: &[
-                HOLDINGS,
-                Strategy {
-                    name: "pending-unassigned",
-                    ..HOLDINGS
-                },
-            ],
-            definitions: SCOPES,
-        },
-        module: "town",
-        schedule: Schedule::default(),
-        requires: "atlas:workspace",
-        produces: "",
-    }
+pub(crate) fn step<'o>() -> io::Result<Entry<Owners<'o>>> {
+    Ok(Entry::process(
+        CULTIVATION,
+        super::urban::registration::ORDERED,
+        "",
+        |_: &Owners<'_>| Ok((command(), |_: &State, _: &Input, selected| Ok(selected))),
+    )?
+    .with(|step| step.feature(super::urban::registration::FEATURE)))
 }
 
-pub(crate) fn register(registry: &mut Registry) -> io::Result<()> {
-    let owner = owner();
-    let command = Command::with_inputs(
-        owner.owner.id,
+fn command() -> Command<State, Cultivation> {
+    Command::with_inputs(
+        CULTIVATION.id,
         CommandKind::Work,
         vec![],
         |scope, strategy: &Cultivation| {
@@ -126,8 +107,5 @@ pub(crate) fn register(registry: &mut Registry) -> io::Result<()> {
             land::develop(&mut state.town, &ways, &ground, state.spatial.as_ref())?;
             Ok(())
         },
-    );
-    registry.register(Process::semantic_command(&owner, command, |_, selected| {
-        Ok(selected)
-    }))
+    )
 }

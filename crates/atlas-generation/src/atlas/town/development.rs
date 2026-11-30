@@ -1,7 +1,9 @@
 //! Binds pure settlement mechanisms to current field answers, source providers and owner commands.
 use super::{site, Settings};
 use crate::features::Feature;
-use crate::processes::strategies::{Absent, Condition, EffectTime, Source, Strategy};
+use crate::processes::strategies::{
+    stage, Absent, Condition, Contract, EffectTime, Place, Scope, Source, Strategy,
+};
 use crate::town::templates::civic::Civic;
 use crate::{
     atlas::{physical::Physical, state::State},
@@ -43,20 +45,57 @@ pub(crate) struct NeighbouringPlaces;
 impl Source for NeighbouringPlaces {
     type Value = Vec<Feature>;
 }
-pub(crate) type Founding = Strategy<(), CapturedSeat, NeighbouringPlaces>;
-pub(crate) const STREET_FOUNDING: Founding = Strategy {
-    name: "street-founding-policy",
-    time: EffectTime::Present,
-    slot: "town initialization",
-    initial: Condition::From {
-        source: CapturedSeat,
-        absent: Absent::Error("Missing settlement capture"),
-    },
-    boundary: Condition::From {
-        source: NeighbouringPlaces,
-        absent: Absent::Empty,
-    },
-    algorithm: (),
+/// How a settlement comes by its order.
+#[derive(Clone, Copy)]
+pub(crate) enum Policy {
+    /// A City map takes the founding template and policy its settlement was given.
+    Inherited,
+    /// A Street map founds its town.
+    Founded,
+}
+pub(crate) type Founding = Strategy<Policy, CapturedSeat, NeighbouringPlaces>;
+/// Give a settlement its order before it develops.
+pub(crate) const INITIALIZE: Contract<Policy, CapturedSeat, NeighbouringPlaces> = Contract {
+    id: "town.initialize",
+    strategies: &[
+        Strategy {
+            name: "city-template-policy",
+            runs: &[Scope::CITY],
+            time: EffectTime::Present,
+            places: &[Place::at(stage::CITY_OPEN, 0)],
+            initial: Condition::None,
+            boundary: Condition::None,
+            algorithm: Policy::Inherited,
+        },
+        Strategy {
+            name: "street-founding-policy",
+            runs: &[Scope::STREET],
+            time: EffectTime::Present,
+            places: &[Place::at(stage::STREET_OPEN, 0)],
+            initial: Condition::From {
+                source: CapturedSeat,
+                absent: Absent::Error("Missing settlement capture"),
+            },
+            boundary: Condition::From {
+                source: NeighbouringPlaces,
+                absent: Absent::Empty,
+            },
+            algorithm: Policy::Founded,
+        },
+    ],
+};
+/// Read the pressures a Street map's town feels this round.
+pub(crate) const SIGNALS: Contract<()> = Contract {
+    id: "town.signals",
+    strategies: &[Strategy {
+        name: "local-pressure-readout",
+        runs: &[Scope::STREET],
+        time: EffectTime::Present,
+        places: &[processes::urban::registration::round(2)],
+        initial: Condition::None,
+        boundary: Condition::None,
+        algorithm: (),
+    }],
 };
 /// The passing trade along a stretch of street this long makes one unit of exchange signal.
 /// Street metres, resolved by `Measure::Layout`.
@@ -324,7 +363,7 @@ pub(super) struct StepInputs<'a> {
 /// last step of a round, the town's approaches are resolved and its round ends.
 pub(super) fn town_step(
     town: &mut Town,
-    step: &processes::Step,
+    run: Mechanism,
     inputs: StepInputs<'_>,
 ) -> io::Result<processes::Removals> {
     let StepInputs {
@@ -339,7 +378,6 @@ pub(super) fn town_step(
         observations,
         outlying,
     } = inputs;
-    let run = step.run;
     let n = town.holdings().len();
     let mut proposals = frontage_candidates(
         town,
@@ -408,10 +446,10 @@ pub(super) fn town_step(
                 exposure: 1.,
             },
         )?,
-        Mechanism::Exposure(run) => run(town, &exposure)?,
+        Mechanism::Exposure(run) | Mechanism::Upkeep(run) => run(town, &exposure)?,
         Mechanism::Clearance(run) => removals = run(town, &exposure)?,
     }
-    if step.id == "town.premises-upkeep" {
+    if matches!(run, Mechanism::Upkeep(_)) {
         town.resolve_approaches(walking_ground, spatial)?;
         town.round += 1;
     }
@@ -875,12 +913,11 @@ fn no_site(name: &str, settings: &Settings) -> io::Error {
         format!("No eligible and habitable {template} founding site for {name}")
     })
 }
+type StreetStep =
+    dyn Fn(&'static str, Mechanism) -> Command<State, processes::urban::registration::LocalInputs>;
 pub struct Operations {
     pub(crate) initialize: Command<State, (Settings, Founding)>,
-    pub(crate) steps: Vec<(
-        &'static str,
-        Command<State, processes::urban::registration::LocalInputs>,
-    )>,
+    street: Rc<StreetStep>,
     pub(crate) pressure: Command<State>,
     providers: Vec<Query<State, crate::town::influence::Sources>>,
     sources: Query<State, crate::town::influence::Sources>,
@@ -1102,10 +1139,20 @@ impl Operations {
             },
         );
         let initialize = Command::with_inputs(
-            "town.initialize",
-            CommandKind::Initialize,
+            INITIALIZE.id,
+            CommandKind::Work,
             vec![],
             |scope, (settings, founding): &(Settings, Founding)| {
+                // A City map takes the order its settlement was given; a Street map founds
+                // its town on the district it was opened at.
+                if let Policy::Inherited = founding.algorithm {
+                    return crate::atlas::regional::city::inherit_policy(
+                        scope.state_mut(),
+                        settings.seed,
+                        (settings.template, settings.civic, settings.craft),
+                    );
+                }
+                processes::urban::capture_street(scope.state_mut())?;
                 let state: &mut State = scope.state_mut();
                 if !state.town.towns.is_empty()
                     || !state
@@ -1214,15 +1261,16 @@ impl Operations {
         let held_environment = HeldEnvironment::default();
         // The ground is marked with what each step added, not built again for every step.
         let held_ground = super::held_ground::HeldGround::default();
-        let steps: Vec<_> = processes::STEPS
-            .iter()
-            .map(|step| {
+        let street: Rc<StreetStep> = {
+            let (sources, samples, environment) =
+                (sources.clone(), samples.clone(), environment.clone());
+            let (held_environment, cleanup) = (held_environment.clone(), cleanup.clone());
+            Rc::new(move |id: &'static str, run: Mechanism| {
                 let sources = sources.clone();
                 let samples = samples.clone();
                 let environment = environment.clone();
                 let held_environment = held_environment.clone();
                 let held_ground = held_ground.clone();
-                let run = step.run;
                 let reads = match run {
                     Mechanism::Movement(_) | Mechanism::Frontage(_) => processes::Reads::Frontage,
                     Mechanism::Livelihood(_) => processes::Reads::Livelihood,
@@ -1233,8 +1281,8 @@ impl Operations {
                 if reads != processes::Reads::Exposure {
                     dependencies.push(sources.dependency());
                 }
-                let command = Command::with_inputs(
-                    step.id,
+                Command::with_inputs(
+                    id,
                     CommandKind::Work,
                     dependencies,
                     move |scope, inputs: &processes::urban::registration::LocalInputs| {
@@ -1345,7 +1393,7 @@ impl Operations {
                         for (index, town) in state.town.towns.iter_mut().enumerate() {
                             removals.extend(town_step(
                                 town,
-                                step,
+                                run,
                                 StepInputs {
                                     walking_ground: &walking_ground,
                                     ground: ground.as_mut(),
@@ -1360,15 +1408,6 @@ impl Operations {
                                 },
                             )?);
                         }
-                        if step.id == "town.premises-upkeep"
-                            && state.town.towns.first().is_some_and(|town| {
-                                town.round as usize == crate::town::settings::DEVELOPMENT_ROUNDS
-                            })
-                        {
-                            // The final set of operating premises draws the present craft material once.
-                            let material_uses = super::providers::material_uses(state);
-                            state.work_town_material(&material_uses)?;
-                        }
                         let removals = removals
                             .into_iter()
                             .filter_map(|(point, amount)| {
@@ -1380,10 +1419,9 @@ impl Operations {
                         }
                         Ok(())
                     },
-                );
-                (step.id, command)
+                )
             })
-            .collect();
+        };
         let pressure = Field::town_pressure_operation().projected(signals);
         let signal_environment = environment.clone();
         let pressure: Command<State> = Command::with_inputs(
@@ -1425,7 +1463,7 @@ impl Operations {
         );
         Self {
             initialize,
-            steps,
+            street,
             pressure,
             providers,
             sources,
@@ -1434,6 +1472,15 @@ impl Operations {
             base,
             environment,
         }
+    }
+    /// One mechanism of a Street's development round, as the command of the process
+    /// named `id`.
+    pub(crate) fn street(
+        &self,
+        id: &'static str,
+        run: Mechanism,
+    ) -> Command<State, processes::urban::registration::LocalInputs> {
+        (self.street)(id, run)
     }
     pub fn select(&self, executor: &mut crate::execution::Executor<State>) {
         for provider in &self.providers {
@@ -1501,11 +1548,7 @@ mod frontage_tests {
     fn road_proposals_need_service_allocation_only_when_siting_new_households() {
         let mut slots = crate::town::land_sites::around([[0., 0.]], 35., 15., 24., 0);
         slots[0].street = Some(3);
-        let movement = processes::STEPS
-            .iter()
-            .find(|s| s.id == "town.movement")
-            .unwrap()
-            .run;
+        let movement = Mechanism::Movement(processes::movement::advance);
         let roads = TownSites::new(movement, &[], &slots, std::iter::empty());
         assert!(!roads.needs_services);
         assert_eq!(roads.memberships[0], (Some(3), None));
@@ -1513,8 +1556,10 @@ mod frontage_tests {
         let settlement = TownSites::new(movement, &[], &slots, std::iter::once(founding));
         assert!(settlement.needs_services);
         assert_eq!(&settlement.points[slots.len()..], &founding);
-        for step in processes::STEPS.iter().filter(|s| s.id != "town.movement") {
-            assert!(TownSites::new(step.run, &[], &slots, std::iter::empty()).needs_services);
+        for run in processes::urban::registration::street_round() {
+            if !matches!(run, Mechanism::Movement(_)) {
+                assert!(TownSites::new(run, &[], &slots, std::iter::empty()).needs_services);
+            }
         }
     }
 

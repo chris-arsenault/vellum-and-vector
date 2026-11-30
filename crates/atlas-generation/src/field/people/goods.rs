@@ -13,8 +13,8 @@
 pub use super::facts::{TRADING, WEALTH};
 use super::{
     contract::{
-        initial_layer, layer_strategy, Absent, Condition, Contract, Definition, EffectTime,
-        Product, Scope, Source, Strategy, Timing,
+        initial_layer, layer_strategy, pass, Absent, Condition, Contract, EffectTime, Scope,
+        Source, Strategy,
     },
     crafts::{self, CRAFTS},
     facts::{CARRIED, MADE, MAKERS, WANTED_CRAFTED, WANTED_MATERIALS, WANTED_WARES, WORKABLE},
@@ -42,44 +42,33 @@ impl Source for OutsideCustomers {
 }
 pub type TradeStrategy = Strategy<Traffic, LayerId, OutsideCustomers>;
 
+/// Connect producing ground, resident markets and accessible routes.
 pub const TRADE: Contract<Traffic, LayerId, OutsideCustomers> = Contract {
     id: "human.land.trade",
-    effect: "Connect producing ground, resident markets and accessible routes",
-    reads: &[
-        Product::Layer(LayerId::Population),
-        Product::Layer(LayerId::Standing),
-        Product::Roads,
-        Product::Travel,
-    ],
-    writes: &[
-        Product::Question("draw"),
-        Product::Question("wealth"),
-        Product::RoadWear,
-    ],
-    catalog_id: "human.land.trade",
     strategies: &[
         layer_strategy(
             "carriage",
             Traffic::AccumulateWear,
             EffectTime::Elapsed,
+            &[Scope::WORLD],
+            &[pass(1)],
             LayerId::Population,
-            Condition::None,
         ),
-        layer_strategy(
-            "market-access",
-            Traffic::ReadTurnover,
-            EffectTime::SpatialIteration,
-            LayerId::Population,
-            Condition::From {
+        // On a refined map trade also reaches the customers its parent's market holds.
+        Strategy {
+            boundary: Condition::From {
                 source: OutsideCustomers,
                 absent: Absent::Empty,
             },
-        ),
-    ],
-    definitions: &[
-        Definition::algorithm("carriage", Timing::Elapsed, &[Scope::WORLD]),
-        Definition::algorithm("market-access", Timing::Present, Scope::REGIONAL),
-        Definition::provider("market-readout", &[Scope::STREET]),
+            ..layer_strategy(
+                "market-access",
+                Traffic::ReadTurnover,
+                EffectTime::SpatialIteration,
+                Scope::REGIONAL,
+                &[pass(1)],
+                LayerId::Population,
+            )
+        },
     ],
 };
 
@@ -358,15 +347,16 @@ fn trace(field: &Field, market: &Market) -> io::Result<()> {
 /// trade nothing, so their passes hold no turnover.
 pub(crate) fn operation(
     owner: std::rc::Rc<crate::human::operations::Operations<Field>>,
-) -> crate::execution::Command<Field, super::land::WorkInput<TradeStrategy>> {
+) -> crate::execution::Command<Field, TradeStrategy> {
     crate::execution::Command::with_inputs(
         TRADE.id,
         crate::execution::CommandKind::Work,
         vec![],
-        move |context, input: &super::land::WorkInput<TradeStrategy>| {
-            let work = input.work.borrow();
+        move |context, strategy: &TradeStrategy| {
+            let work = super::pass::shared(context.state())?;
+            let work = work.borrow();
             let field = context.state();
-            let strategy = input.strategy;
+            let strategy = *strategy;
             if !work.facts.farms {
                 context.state_mut().goods_turnover = None;
                 return Ok(());

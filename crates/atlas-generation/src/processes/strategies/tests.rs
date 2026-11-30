@@ -1,170 +1,111 @@
-use super::*;
-use crate::field::people::feed::PROVISION;
+use super::{
+    stage, Condition, Contract, EffectTime, MapType, Place, Resolution, ScaleBand, Scope, Site,
+    Strategy, Timing,
+};
 
-fn leaked<T>(items: Vec<T>) -> &'static [T] {
-    Box::leak(items.into_boxed_slice())
-}
-
-fn metres(map: MapType, above_metres: f64, through_metres: f64) -> Scope {
-    Scope::within(
-        map,
-        ScaleBand::Metric(Resolution {
-            above_metres,
-            through_metres,
-        }),
-    )
-}
-
-fn example(id: &'static str, order: Option<u16>, scope: Scope) -> Definition {
-    Definition {
-        order,
-        ..Definition::algorithm(id, Timing::Present, leaked(vec![scope]))
+const PLACES: &[Place] = &[Place::at(stage::SOCIETY, 0)];
+const fn strategy(name: &'static str, runs: &'static [Scope], time: EffectTime) -> Strategy<u8> {
+    Strategy {
+        name,
+        runs,
+        time,
+        places: PLACES,
+        initial: Condition::None,
+        boundary: Condition::None,
+        algorithm: 0,
     }
 }
 
-#[test]
-fn ordered_composition_and_adjacent_intervals() {
-    let range = |lo, hi| metres(MapType::City, lo, hi);
-    let policies = [
-        example("detail", Some(2), range(0., 50.)),
-        example("prepare", Some(1), range(0., 50.)),
-        example("coarser", None, range(50., 100.)),
-    ];
-    let site = Site {
-        map_type: MapType::City,
-        cell_metres: 50.0,
-    };
-    let names = |cell_metres| {
-        at(
-            "example",
-            &policies,
-            Site {
-                cell_metres,
-                ..site
-            },
-            Timing::Present,
-        )
-        .unwrap()
-        .into_iter()
-        .map(|p| p.id)
-        .collect::<Vec<_>>()
-    };
-    assert_eq!(names(50.0), ["prepare", "detail"]);
-    assert_eq!(names(50.0_f64.next_up()), ["coarser"]);
-    assert!(at(
-        "example",
-        &policies,
-        Site {
-            cell_metres: 101.0,
-            ..site
-        },
-        Timing::Present
-    )
-    .is_err());
-    let overlap = [
-        example("a", None, range(0., 50.)),
-        example("b", Some(1), range(0., 100.)),
-    ];
-    assert!(at("example", &overlap, site, Timing::Present).is_err());
-    let tied = [
-        example("a", Some(1), range(0., 50.)),
-        example("b", Some(1), range(0., 100.)),
-    ];
-    assert!(at("example", &tied, site, Timing::Present).is_err());
+fn site(map_type: MapType, cell_metres: f64) -> Site {
+    Site {
+        map_type,
+        cell_metres,
+    }
 }
 
+const HISTORY_AND_PRESENT: Contract<u8> = Contract {
+    id: "test.process",
+    strategies: &[
+        strategy("history", &[Scope::WORLD], EffectTime::Elapsed),
+        strategy("placement", Scope::REGIONAL, EffectTime::SpatialIteration),
+    ],
+};
+
 #[test]
-fn historical_and_present_algorithms_can_share_world_ground() {
-    let policies = [
-        Definition::algorithm("history", Timing::Elapsed, &[Scope::WORLD]),
-        Definition::algorithm("present", Timing::Present, &[Scope::WORLD]),
-    ];
-    for definition in &policies {
-        definition.validate("example").unwrap();
-    }
-    let site = Site {
-        map_type: MapType::World,
-        cell_metres: 10_000.0,
+fn an_algorithm_runs_only_at_its_maps_on_its_clock() {
+    HISTORY_AND_PRESENT.validate().unwrap();
+    let (world, _, _) = ScaleBand::World.endpoints();
+    let names = |site, timing| {
+        HISTORY_AND_PRESENT
+            .select(site, timing)
+            .iter()
+            .map(|s| s.name)
+            .collect::<Vec<_>>()
     };
     assert_eq!(
-        at("example", &policies, site, Timing::Elapsed).unwrap()[0].id,
-        "history"
+        names(site(MapType::World, world), Timing::Elapsed),
+        ["history"]
     );
+    assert!(names(site(MapType::World, world), Timing::Present).is_empty());
     assert_eq!(
-        at("example", &policies, site, Timing::Present).unwrap()[0].id,
-        "present"
+        names(site(MapType::City, 50.), Timing::Present),
+        ["placement"]
     );
+    assert!(names(site(MapType::Street, 5.), Timing::Present).is_empty());
 }
 
 #[test]
-fn preflight_finds_an_interior_gap_and_invalid_child_clock() {
-    let everywhere = |maps: &[MapType]| {
-        Definition::algorithm(
-            "current",
-            Timing::Present,
-            leaked(
-                maps.iter()
-                    .map(|&map| Scope::within(map, ScaleBand::Metric(Resolution::POSITIVE)))
-                    .collect(),
-            ),
-        )
+fn a_cell_size_outside_the_band_runs_nothing() {
+    const NARROW: Contract<u8> = Contract {
+        id: "test.narrow",
+        strategies: &[strategy(
+            "fine",
+            &[Scope::within(
+                MapType::Region,
+                ScaleBand::Metric(Resolution {
+                    above_metres: 10.,
+                    through_metres: 100.,
+                }),
+            )],
+            EffectTime::Present,
+        )],
     };
-    check("example", &[everywhere(MapType::ALL)]).unwrap();
-    let fine = example("fine", None, metres(MapType::City, 0., 49.));
-    let coarse = example("coarse", None, metres(MapType::City, 50., 10_000.));
-    let elsewhere = everywhere(&[MapType::World, MapType::Region, MapType::Street]);
-    assert!(check("example", &[elsewhere, fine, coarse]).is_err());
-    let child = Definition::algorithm("event", Timing::Elapsed, &[Scope::CITY]);
-    assert!(child.validate("example").is_err());
+    assert_eq!(
+        NARROW
+            .select(site(MapType::Region, 100.), Timing::Present)
+            .len(),
+        1
+    );
+    assert!(NARROW
+        .select(site(MapType::Region, 10.), Timing::Present)
+        .is_empty());
+    assert!(NARROW
+        .select(site(MapType::Region, 101.), Timing::Present)
+        .is_empty());
 }
 
 #[test]
-fn noop_requires_a_reason_for_each_map() {
-    for missing in [None, Some(" "), Some("N/A")] {
-        let region = Scope {
-            reason: missing,
-            ..Scope::REGION
-        };
-        let noop = Definition::noop(
-            "noop",
-            leaked(vec![
-                Scope::WORLD.because("Settlements at this scale have numerical extent."),
-                region,
-            ]),
-        );
-        assert!(noop.validate("town.districts").is_err());
-    }
-    let coarse = crate::processes::town::urban::registration::DISTRICT_SCOPES
-        .iter()
-        .find(|s| s.kind == Kind::NoOp)
-        .unwrap();
-    assert_eq!(coarse.scopes.len(), 2);
-    assert_ne!(coarse.scopes[0].reason, coarse.scopes[1].reason);
-    coarse.validate("town.districts").unwrap();
+fn a_refined_map_cannot_spend_the_years_of_history() {
+    const REPLAY: Contract<u8> = Contract {
+        id: "test.replay",
+        strategies: &[strategy("era", Scope::REGIONAL, EffectTime::Elapsed)],
+    };
+    assert!(REPLAY.validate().is_err());
 }
 
 #[test]
-fn the_registry_requires_each_declared_algorithm_on_its_clock() {
-    PROVISION.validate().unwrap();
-    let algorithms = PROVISION.strategies;
-    let mut owner = PROVISION;
-    owner.strategies = &[];
-    assert!(owner
-        .validate()
-        .unwrap_err()
-        .to_string()
-        .contains("no algorithm binding"));
-    // The present strategy is declared on the present clock; bind it to elapsed history.
-    owner.strategies = leaked(vec![
-        algorithms[0],
-        Strategy {
-            time: EffectTime::Elapsed,
-            ..algorithms[1]
-        },
-    ]);
-    assert!(owner
-        .validate()
-        .unwrap_err()
-        .to_string()
-        .contains("Invalid clock"));
+fn a_repeated_name_or_an_algorithm_with_nowhere_to_run_is_refused() {
+    const REPEATED: Contract<u8> = Contract {
+        id: "test.repeated",
+        strategies: &[
+            strategy("same", &[Scope::WORLD], EffectTime::Elapsed),
+            strategy("same", &[Scope::CITY], EffectTime::Present),
+        ],
+    };
+    const NOWHERE: Contract<u8> = Contract {
+        id: "test.nowhere",
+        strategies: &[strategy("idle", &[], EffectTime::Present)],
+    };
+    assert!(REPEATED.validate().is_err());
+    assert!(NOWHERE.validate().is_err());
 }

@@ -22,56 +22,36 @@ mod works;
 /// Relief across the core that makes two usable levels of one city, in metres.
 const LEVELS: f64 = 30.;
 
-pub(crate) fn start_people_pass(
-    operation: crate::execution::Command<
-        State,
-        crate::field::people::pass::Inputs<crate::field::people::goods::TradeStrategy>,
-    >,
-    seed: i32,
-) -> crate::execution::Command<
-    State,
-    crate::field::people::pass::Inputs<crate::field::people::goods::TradeStrategy>,
-> {
-    crate::execution::Command::with_inputs(
-        "human.land.trade",
-        crate::execution::CommandKind::Work,
-        vec![],
-        move |scope,
-              input: &crate::field::people::pass::Inputs<
-            crate::field::people::goods::TradeStrategy,
-        >| {
-            let mut input = input.clone();
-            if scope.state().scope.city.is_some() {
-                let selection = template(scope.state_mut(), seed, CITY_ORIGIN)?;
-                let state = scope.state();
-                let mesh = state.field().mesh();
-                let [ox, oy] = mesh.origin();
-                let city = &state
-                    .regional
-                    .as_ref()
-                    .ok_or_else(|| io::Error::other("City roads require regional state"))?
-                    .city;
-                let urban = &city.urban;
-                input.city = Some(Rc::new(growth::Guidance {
-                    enclosed: (0..mesh.len())
-                        .map(|cell| crate::town::walls::protection(&city.walls, cell))
-                        .collect(),
-                    weight: (0..mesh.len())
-                        .map(|cell| {
-                            let [x, y] = mesh.position(cell);
-                            selection.city_affinity([x + ox, y + oy])
-                        })
-                        .collect(),
-                    places: places_at(state, mesh.len()),
-                    road_access: urban.road_access().to_vec(),
-                    crossings: urban.bridge_links(mesh),
-                    seed,
-                    turn: city.turn,
-                }));
-            }
-            scope.run(&operation, &input)
-        },
-    )
+/// What the people's pass takes from a City's own steps as they last left it: its walls,
+/// the template's weight on each cell, its prominent places and works, its road access
+/// and its bridge crossings. A map with no City, or a City not yet given its template,
+/// has none.
+pub(crate) fn guidance(state: &State, seed: i32) -> io::Result<Option<Rc<growth::Guidance>>> {
+    let Some(city) = state.regional.as_ref().map(|regional| &regional.city) else {
+        return Ok(None);
+    };
+    let Some(selection) = state.scope.city.as_ref().and(city.template.as_ref()) else {
+        return Ok(None);
+    };
+    let mesh = state.field().mesh();
+    let [ox, oy] = mesh.origin();
+    let urban = &city.urban;
+    Ok(Some(Rc::new(growth::Guidance {
+        enclosed: (0..mesh.len())
+            .map(|cell| crate::town::walls::protection(&city.walls, cell))
+            .collect(),
+        weight: (0..mesh.len())
+            .map(|cell| {
+                let [x, y] = mesh.position(cell);
+                selection.city_affinity([x + ox, y + oy])
+            })
+            .collect(),
+        places: places_at(state, mesh.len()),
+        road_access: urban.road_access().to_vec(),
+        crossings: urban.bridge_links(mesh),
+        seed,
+        turn: city.turn,
+    })))
 }
 
 pub(crate) fn inherit_policy(
@@ -488,30 +468,37 @@ fn places_at(state: &State, n: usize) -> Vec<f64> {
     draw
 }
 
-/// A city step that runs only on a city map, with the city's template.
-fn city_step(
-    id: &'static str,
-    seed: i32,
-    run: fn(&mut State, &Selection, i32) -> io::Result<()>,
-) -> Operation {
-    crate::execution::Command::with_inputs(
-        id,
-        crate::execution::CommandKind::Event,
-        vec![],
-        move |scope, _: &Occurrence| {
-            if scope.state().scope.city.is_none() {
-                return Ok(());
-            }
-            let selection = template(scope.state_mut(), seed, CITY_ORIGIN)?;
-            run(scope.state_mut(), &selection, seed)?;
-            Ok(())
-        },
-    )
-}
+/// Site a city's major works across its known settled extent, once, in its first turn.
+pub(crate) const WORKS: crate::processes::strategies::Contract<()> =
+    crate::processes::strategies::Contract {
+        id: "refinement.city-works",
+        strategies: &[crate::processes::strategies::Strategy {
+            name: "major-works",
+            runs: &[crate::processes::strategies::Scope::CITY],
+            time: crate::processes::strategies::EffectTime::Present,
+            places: &[crate::processes::strategies::Place::at(
+                crate::processes::strategies::stage::CITY_ONCE,
+                0,
+            )],
+            initial: Condition::None,
+            boundary: Condition::None,
+            algorithm: (),
+        }],
+    };
 
 /// Site the city's existing major works before the later rounds distribute residents.
 pub(super) fn works_step(input: Rc<Inputs>) -> Operation {
-    city_step("refinement.city-works", input.seed, works::site)
+    let seed = input.seed;
+    crate::execution::Command::with_inputs(
+        WORKS.id,
+        crate::execution::CommandKind::Work,
+        vec![],
+        move |scope, _: &Occurrence| {
+            let selection = template(scope.state_mut(), seed, CITY_ORIGIN)?;
+            works::site(scope.state_mut(), &selection, seed)?;
+            Ok(())
+        },
+    )
 }
 
 #[derive(Clone, Copy)]

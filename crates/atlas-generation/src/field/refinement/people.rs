@@ -24,6 +24,10 @@ pub const DEVELOPMENT_EXPOSURE: [f64; 3] = [250.0, 60.0, 20.0];
 /// settle on what the city's steps left, and the city's claims, walls, roads and built
 /// ground answer them, so a round of land development holds this many meetings of the two.
 pub const CITY_TURNS: usize = 2;
+/// How many times the people's pass runs each time a refined map settles. Each pass runs on
+/// what the pass before left, so households, their food, their trade and their built
+/// ground answer one another.
+pub const PLACEMENT_PASSES: usize = 3;
 /// The years each City turn stands for, in order: every round's exposure shared equally
 /// among that round's turns.
 pub const CITY_TURN_YEARS: [f64; DEVELOPMENT_EXPOSURE.len() * CITY_TURNS] = {

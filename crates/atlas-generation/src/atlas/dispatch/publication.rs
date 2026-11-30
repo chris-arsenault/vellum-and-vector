@@ -32,25 +32,17 @@ pub type Publish = fn(Publication<'_>, &Input) -> ExecutionResult<()>;
 
 /// Settlement extraction reads finished fabric and writes through TownWriter, which
 /// exposes only named feature and network records to the publisher.
-pub(super) fn settlement() -> Command<State, Input> {
+pub(super) fn settlement() -> Command<State> {
     Command::with_inputs(
         "real-scale.settlement",
         CommandKind::Publish,
         vec![],
-        |scope, input| {
-            if super::registration::street_strategy(
-                input,
-                "real-scale.settlement",
-                super::registration::town::SETTLEMENT,
-                "street-publication",
-            )? {
-                let state: &mut State = scope.state_mut();
-                let fabric = std::mem::take(&mut state.town);
-                let result = crate::publication::town::publish(state, &fabric);
-                state.town = fabric;
-                result?;
-            }
-            Ok(())
+        |scope, _| {
+            let state: &mut State = scope.state_mut();
+            let fabric = std::mem::take(&mut state.town);
+            let result = crate::publication::town::publish(state, &fabric);
+            state.town = fabric;
+            Ok(result?)
         },
     )
 }

@@ -277,36 +277,6 @@ impl<S, P> Command<S, P> {
         self.id
     }
 }
-impl<S: 'static, P: 'static> Command<S, P> {
-    /// A step binds its inputs without creating another operation or registration identity.
-    pub(crate) fn bind_input(&self, input: P) -> Command<S> {
-        let execute = match &self.execute {
-            CommandBody::Sync(body) => {
-                let body = body.clone();
-                CommandBody::Sync(Rc::new(move |context: &mut CommandContext<'_, S>, _: &()| {
-                    body(context, &input)
-                }) as Rc<SyncCommandBody<S, ()>>)
-            }
-            CommandBody::Async(body) => {
-                let body = body.clone();
-                let input = Rc::new(input);
-                let bound: Rc<AsyncCommandBody<S, ()>> = Rc::new(move |context, _| {
-                    let body = body.clone();
-                    let input = input.clone();
-                    Box::pin(async move { body(context, &input).await })
-                });
-                CommandBody::Async(bound)
-            }
-        };
-        Command {
-            id: self.id,
-            name: self.name.clone(),
-            kind: self.kind,
-            dependencies: self.dependencies.clone(),
-            execute,
-        }
-    }
-}
 
 /// Captured dependency values for a command, before its writes begin.
 #[derive(Clone, Default)]

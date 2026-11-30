@@ -161,7 +161,7 @@ mod tests {
     }
     #[test]
     fn the_selected_town_sequence_emits_all_four_observations() {
-        use crate::atlas::features::{Catalogue, Context, Policy, Selected, Selection};
+        use crate::atlas::features::{Context, Selected, Selection};
         use crate::sequence::SequenceNode;
         let selection = Selection::from([(
             "built.layout".into(),
@@ -172,15 +172,9 @@ mod tests {
         )]);
         let context = Context {
             selection: &selection,
-            policy: Policy::Regional,
-            refinement: true,
-            landmarks_apply: false,
-            standalone_magic: false,
-            initial: false,
-            material: false,
-            process: None,
         };
-        let sequence = crate::atlas::town::sequence(&Catalogue::default(), &context).unwrap();
+        let steps = crate::atlas::dispatch::registration::sittings(true).unwrap();
+        let sequence = crate::atlas::town::sequence(&steps, &context);
         let ids: Vec<_> = sequence
             .iter()
             .map(|node| match node {

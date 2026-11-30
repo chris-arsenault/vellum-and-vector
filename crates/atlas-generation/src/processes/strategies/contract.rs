@@ -1,15 +1,29 @@
-use super::{at, check, Definition, EffectTime, Kind, Site, Timing};
-use crate::human::catalogue::LayerId;
+use super::{EffectTime, MapType, Scope, Site, Timing};
 use std::io;
 
-/// Every active strategy must say how it starts and whether it takes boundary input.
+/// Where an algorithm sits in a map's sequence: a stage and its order within it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Place {
+    pub stage: &'static str,
+    pub order: i32,
+}
+
+impl Place {
+    pub const fn at(stage: &'static str, order: i32) -> Self {
+        Self { stage, order }
+    }
+}
+
+/// One algorithm of a process: where and when it runs, where it sits in a sequence and what
+/// it takes as starting and boundary input.
 ///
 /// ```compile_fail
 /// use atlas_generation::processes::strategies::{Condition, EffectTime, Strategy};
 /// let _: Strategy<()> = Strategy {
 ///     name: "read a place",
+///     runs: &[],
 ///     time: EffectTime::Present,
-///     slot: "after population",
+///     places: &[],
 ///     boundary: Condition::None,
 ///     algorithm: (),
 /// };
@@ -19,8 +33,9 @@ use std::io;
 /// use atlas_generation::processes::strategies::{Condition, EffectTime, Strategy};
 /// let _: Strategy<()> = Strategy {
 ///     name: "read a place",
+///     runs: &[],
 ///     time: EffectTime::Present,
-///     slot: "after population",
+///     places: &[],
 ///     initial: Condition::None,
 ///     algorithm: (),
 /// };
@@ -28,44 +43,14 @@ use std::io;
 #[derive(Clone, Copy)]
 pub struct Strategy<A, I: Source = NoSource, B: Source = NoSource> {
     pub name: &'static str,
+    /// The maps and cell sizes the algorithm runs at. It runs nowhere else.
+    pub runs: &'static [Scope],
     pub time: EffectTime,
-    pub slot: &'static str,
+    /// An algorithm that sits twice in a stage names the stage twice.
+    pub places: &'static [Place],
     pub initial: Condition<I>,
     pub boundary: Condition<B>,
     pub algorithm: A,
-}
-
-/// Address shared inputs and effects using the owning field, question, work or record.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Product {
-    Layer(LayerId),
-    Question(&'static str),
-    Travel,
-    ParentDonors,
-    OutsideFood,
-    NetFoodImports,
-    FoodShortfall,
-    TravelLinks,
-    Language,
-    CapturedSettlements,
-    SettlementRecords,
-    Roads,
-    RoadWear,
-    GroundHazards,
-    WatchedGround,
-    CityBlocks,
-    UrbanGround,
-    LandClaims,
-    CivicPrecincts,
-    DefenseWorks,
-    CityAccess,
-    DistrictActivity,
-    DistrictPrograms,
-    SettledOutline,
-    OccupiedFrontage,
-    Districts,
-    Premises,
-    OpenSpace,
 }
 
 /// The type of input a process receives is determined by the source it declares.
@@ -115,79 +100,63 @@ impl<S: Source> Condition<S> {
     }
 }
 
+/// A process: its name and its algorithms.
 #[derive(Clone, Copy)]
 pub struct Contract<A: 'static, I: Source + 'static = NoSource, B: Source + 'static = NoSource> {
     pub id: &'static str,
-    pub effect: &'static str,
-    pub reads: &'static [Product],
-    pub writes: &'static [Product],
-    /// The process's permanent name, which stays when its command is registered under another.
-    pub catalog_id: &'static str,
     pub strategies: &'static [Strategy<A, I, B>],
-    /// What the process does at each type of map: where each strategy runs, and what holds
-    /// where none does.
-    pub definitions: &'static [Definition],
 }
 
 impl<A: Copy, I: Source + Copy, B: Source + Copy> Contract<A, I, B> {
-    pub(crate) fn binding(&self, id: &str) -> io::Result<Strategy<A, I, B>> {
+    /// Every algorithm has a name of its own, somewhere to run and somewhere to sit, and
+    /// only a World map spends the years of history.
+    pub fn validate(&self) -> io::Result<()> {
+        let invalid =
+            |name: &str, detail: &str| io::Error::other(format!("{} / {name}: {detail}", self.id));
+        for (i, strategy) in self.strategies.iter().enumerate() {
+            let name = strategy.name;
+            if name.trim().is_empty() || self.strategies[..i].iter().any(|s| s.name == name) {
+                return Err(invalid(name, "missing or repeated algorithm name"));
+            }
+            if strategy.runs.is_empty() || strategy.places.is_empty() {
+                return Err(invalid(name, "runs nowhere or sits in no stage"));
+            }
+            if strategy.time.clock() == Timing::Elapsed
+                && strategy
+                    .runs
+                    .iter()
+                    .any(|scope| scope.map != MapType::World)
+            {
+                return Err(invalid(
+                    name,
+                    "a refined map cannot spend the years of world history",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// The algorithms that run at a site on a clock, in the order they are declared.
+    pub fn select(&self, site: Site, timing: Timing) -> Vec<Strategy<A, I, B>> {
         self.strategies
             .iter()
-            .find(|s| s.name == id)
+            .filter(|s| s.time.clock() == timing && s.runs.iter().any(|scope| scope.contains(site)))
             .copied()
-            .ok_or_else(|| {
-                io::Error::other(format!("{} has no algorithm binding for {id}", self.id))
-            })
+            .collect()
     }
 
-    /// Every declared algorithm has its strategy on the right clock, every strategy is
-    /// declared, and the declarations answer for every map type.
-    pub(crate) fn validate(&self) -> io::Result<()> {
-        for definition in self.definitions {
-            match definition.kind {
-                Kind::Algorithm => {
-                    let algorithm = self.binding(definition.id)?;
-                    if definition.clock != Some(algorithm.time.clock()) {
-                        return Err(io::Error::other(format!(
-                            "Invalid clock for {} / {}",
-                            self.id, definition.id
-                        )));
-                    }
-                }
-                Kind::Unspecified if self.binding(definition.id).is_err() => {
-                    return Err(io::Error::other(format!(
-                        "{} / {} is {:?}",
-                        self.id, definition.id, definition.kind
-                    )))
-                }
-                _ => {}
-            }
+    /// The algorithms one call of a sequence runs: those that apply at the site on the
+    /// call's clock, or among them the one the call names.
+    pub fn chosen(
+        &self,
+        site: Site,
+        timing: Timing,
+        named: Option<&str>,
+    ) -> Vec<Strategy<A, I, B>> {
+        let mut chosen = self.select(site, timing);
+        if let Some(named) = named {
+            chosen.retain(|strategy| strategy.name == named);
         }
-        for (i, strategy) in self.strategies.iter().enumerate() {
-            if self.strategies[..i].iter().any(|s| s.name == strategy.name)
-                || !self.definitions.iter().any(|d| {
-                    matches!(d.kind, Kind::Algorithm | Kind::Unspecified) && d.id == strategy.name
-                })
-            {
-                return Err(io::Error::other(format!(
-                    "Unmatched or duplicate algorithm {} / {}",
-                    self.id, strategy.name
-                )));
-            }
-        }
-        check(self.id, self.definitions)
-    }
-
-    pub fn select(&self, site: Site, timing: Timing) -> io::Result<Vec<Strategy<A, I, B>>> {
-        let mut algorithms = Vec::new();
-        for definition in at(self.id, self.definitions, site, timing)? {
-            match definition.kind {
-                Kind::Algorithm | Kind::Unspecified => {
-                    algorithms.push(self.binding(definition.id)?)
-                }
-                _ => {}
-            }
-        }
-        Ok(algorithms)
+        chosen
     }
 }

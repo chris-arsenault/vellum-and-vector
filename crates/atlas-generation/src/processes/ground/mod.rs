@@ -10,6 +10,7 @@ pub mod cover;
 pub mod crossings;
 pub mod exposure;
 pub mod pools;
+pub mod routes;
 pub mod settings;
 pub mod trails;
 

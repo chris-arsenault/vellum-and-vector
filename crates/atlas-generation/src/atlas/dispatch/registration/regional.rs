@@ -1,47 +1,24 @@
-use super::super::{Input, Process, Registry, Specification};
+//! The orchestrator's own steps on a refined map: carry the parent in, open rounds and
+//! turns and carry identities across. The City's major works, sited once, register here
+//! beside the round they belong to.
+use super::{unit, Owners};
 use crate::{
     atlas::{
-        native::NativeSteps,
+        dispatch::{Entry, Executable, Input, Specification},
         regional::{
-            begin,
-            queries::Reads,
-            work::{Occurrence, Work},
+            begin, city,
+            work::{Occurrence, Operation, Work},
         },
+        state::State,
     },
     execution::ExecutionResult,
-    products::ProductContract,
+    parameters::Definitions,
+    processes::strategies::stage,
 };
 use std::io;
-fn begin_specification() -> Specification {
-    Specification::new("refinement.begin", "atlas:workspace", "", true)
-}
 
-pub fn initialize(
-    registry: &mut Registry,
-    capture: begin::Capture,
-    magic: Option<crate::execution::Command<crate::atlas::state::State>>,
-) -> io::Result<()> {
-    registry.register(Process::unit(
-        begin_specification(),
-        begin::operation(capture, magic),
-    ))
-}
+const WORKSPACE: &str = "atlas:workspace";
 
-fn specification(name: &str, products: Vec<String>, workspace: bool) -> io::Result<Specification> {
-    let mut spec = Specification::new(
-        &format!("refinement.{name}"),
-        "atlas:workspace",
-        "",
-        workspace,
-    );
-    spec.contract.produces = products;
-    spec.parameters = serde_json::from_value(serde_json::json!({
-        "round":{"type":"number","unit":null,"required":false,"default":0},
-        "turn":{"type":"number","unit":null,"required":false,"default":0},
-        "people":{"type":"boolean","unit":null,"required":false,"default":false}
-    }))?;
-    Ok(spec)
-}
 /// A round or turn number as the recipe gives it: a whole count from nought.
 fn count(input: &Input, name: &str) -> ExecutionResult<usize> {
     let count = input.number(name)?;
@@ -52,132 +29,103 @@ fn count(input: &Input, name: &str) -> ExecutionResult<usize> {
     }
     Ok(count as usize)
 }
-fn occurrence(input: &Input) -> ExecutionResult<Occurrence> {
+fn occurrence(_: &State, input: &Input) -> ExecutionResult<Occurrence> {
     Ok(Occurrence {
         physical: input.physical.context,
         round: count(input, "round")?,
         turn: count(input, "turn")?,
-        people: input.flag("people")?,
     })
 }
-fn routing(native: &[ProductContract]) -> io::Result<Vec<String>> {
-    let mut products = Vec::new();
-    for name in [
-        "drainage-conditioning",
-        "lake-basins",
-        "drainage-guidance",
-        "flow-routing",
-        "river-network",
-    ] {
-        for product in &native_contract(native, name)?.produces {
-            if !products.contains(product) {
-                products.push(product.clone());
-            }
-        }
-    }
-    Ok(products)
+/// The settings of a step that reads which round and turn it belongs to.
+fn counts() -> io::Result<Definitions> {
+    Ok(serde_json::from_value(serde_json::json!({
+        "round":{"type":"number","unit":null,"required":false,"default":0},
+        "turn":{"type":"number","unit":null,"required":false,"default":0}
+    }))?)
 }
-fn native_contract<'a>(
-    native: &'a [ProductContract],
+fn counted(mut specification: Specification, counts: &Definitions) -> Specification {
+    specification.parameters.extend(counts.clone());
+    specification
+}
+/// An orchestration step of the refined map's own, which reads its round and turn.
+fn step<'o>(
     name: &str,
-) -> io::Result<&'a ProductContract> {
-    native
-        .iter()
-        .find(|contract| contract.id == format!("atlas.{name}"))
-        .ok_or_else(|| io::Error::other(format!("Unknown native process {name}")))
+    stage: &'static str,
+    order: i32,
+    counts: &Definitions,
+    select: fn(&Work) -> &Operation,
+) -> Entry<Owners<'o>> {
+    Entry::new(
+        counted(
+            Specification::orchestration(name, WORKSPACE, "", true).at(stage, order),
+            counts,
+        ),
+        move |owners: &Owners<'_>| {
+            Ok(Executable::command(
+                select(owners.refined()?.work).clone(),
+                occurrence,
+            ))
+        },
+    )
 }
-fn query_products(name: &str, native: &[ProductContract]) -> io::Result<Vec<String>> {
-    Ok(match name {
-        "ocean" => native_contract(native, "ocean-connectivity")?
-            .produces
-            .clone(),
-        "climate" => "Temperature Rainfall Snowfall Moisture WindX WindY Seasonality AirDemand"
-            .split_whitespace()
-            .map(|s| format!("field:{s}"))
-            .collect(),
-        "water" => routing(native)?,
-        "refresh" => vec!["atlas:validated".into()],
-        _ => Vec::new(),
-    })
-}
-fn command_products(name: &str, native: &[ProductContract]) -> io::Result<Vec<String>> {
-    if matches!(name, "water-initialize" | "water-evolution") {
-        routing(native)
-    } else {
-        Ok(Vec::new())
-    }
-}
-type QuerySelect = fn(&Reads) -> &crate::execution::Query<crate::atlas::state::State, ()>;
-const QUERIES: &[(&str, QuerySelect)] = &[
-    ("ocean", |r| &r.ocean),
-    ("media", |r| &r.media),
-    ("magic-refresh", |r| &r.magic),
-    ("climate", |r| &r.climate),
-    ("water", |r| &r.water),
-    ("ecology-present", |r| &r.habitats),
-    ("landforms", |r| &r.landforms),
-    ("refresh", |r| &r.refresh),
-];
-type CommandSelect = fn(&Work) -> &crate::atlas::regional::work::Operation;
-const COMMANDS: &[(&str, CommandSelect, bool)] = &[
-    ("clear-products", |w| &w.clear, false),
-    ("context", |w| &w.context, true),
-    ("round", |w| &w.round, true),
-    ("turn", |w| &w.turn, true),
-    ("relief", |w| &w.relief, true),
-    ("water-initialize", |w| &w.water_initialize, true),
-    ("water-evolution", |w| &w.water_evolution, true),
-    ("ocean-memory", |w| &w.ocean_memory, true),
-    ("magic-react", |w| &w.magic_react, true),
-    ("magic-transport", |w| &w.magic_transport, true),
-    ("magic-water", |w| &w.magic_water, true),
-    ("magic-organic", |w| &w.magic_organic, true),
-    ("ecology-initialize", |w| &w.ecology_initialize, true),
-    ("ecology-develop", |w| &w.ecology_develop, true),
-    ("place-effects", |w| &w.place_effects, true),
-    ("city-works", |w| &w.city_works, true),
-    ("magic-map", |w| &w.magic_map, false),
-    ("identity", |w| &w.identity, false),
-    ("places", |w| &w.places, false),
-    ("caves", |w| &w.caves, false),
-];
-pub fn specifications(native: &[ProductContract]) -> io::Result<Vec<Specification>> {
-    let mut result = vec![begin_specification()];
-    for (name, _) in QUERIES {
-        result.push(specification(name, query_products(name, native)?, true)?);
-    }
-    for &(name, _, workspace) in COMMANDS {
-        result.push(specification(
-            name,
-            command_products(name, native)?,
-            workspace,
-        )?);
-    }
-    Ok(result)
-}
-pub fn register(
-    registry: &mut Registry,
-    reads: &Reads,
-    work: &Work,
-    native: &NativeSteps,
-) -> ExecutionResult<()> {
-    let native = native
-        .definitions()
-        .iter()
-        .map(|step| step.contract.clone())
-        .collect::<Vec<_>>();
-    for (name, query) in QUERIES {
-        registry.register(Process::query(
-            specification(name, query_products(name, &native)?, true)?,
-            query(reads).clone(),
-        ))?;
-    }
-    for &(name, command, workspace) in COMMANDS {
-        registry.register(Process::command(
-            specification(name, command_products(name, &native)?, workspace)?,
-            command(work).clone(),
-            occurrence,
-        ))?;
-    }
-    Ok(())
+
+pub fn steps<'o>() -> io::Result<Vec<Entry<Owners<'o>>>> {
+    let counts = counts()?;
+    Ok(vec![
+        // Sample the parent's fields and records onto this map's lattice.
+        Entry::new(
+            Specification::orchestration("refinement.begin", WORKSPACE, "", true)
+                .at(stage::CHILD_OPEN, 1),
+            |owners: &Owners<'_>| Ok(unit(&begin::operation(owners.refined()?.capture.clone()))),
+        ),
+        // Drop the parent's records this map draws again at its own scale.
+        step(
+            "refinement.clear-products",
+            stage::CHILD_OPEN,
+            2,
+            &counts,
+            |work| &work.clear,
+        ),
+        // Read the parent's evidence of seats and works, and its rock columns.
+        step(
+            "refinement.context",
+            stage::CHILD_OPEN,
+            3,
+            &counts,
+            |work| &work.context,
+        ),
+        step("refinement.round", stage::ROUND_OPEN, 0, &counts, |work| {
+            &work.round
+        }),
+        step("refinement.turn", stage::TURN_OPEN, 0, &counts, |work| {
+            &work.turn
+        }),
+        // The works are sited by the template the City's settlement was given.
+        Entry::process(
+            city::WORKS,
+            crate::processes::town::urban::registration::ORDERED,
+            "",
+            |owners: &Owners<'_>| {
+                Ok((
+                    owners.refined()?.work.city_works.clone(),
+                    |state: &State, input: &Input, _| occurrence(state, input),
+                ))
+            },
+        )?
+        .with(|step| counted(step, &counts)),
+        // Give this map's records the identities the parent's records carry.
+        Entry::new(
+            counted(
+                Specification::publication("refinement.identity", WORKSPACE, "", false)
+                    .at(stage::PUBLISH, 2),
+                &counts,
+            ),
+            |owners: &Owners<'_>| {
+                Ok(Executable::command(
+                    owners.refined()?.work.identity.clone(),
+                    occurrence,
+                ))
+            },
+        ),
+    ])
 }

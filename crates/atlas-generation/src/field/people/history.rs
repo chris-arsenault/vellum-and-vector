@@ -1,8 +1,5 @@
 use super::{
-    contract::{
-        Absent, Condition, Contract, Definition, EffectTime, Product, Scope, Source, Strategy,
-        Timing,
-    },
+    contract::{stage, Absent, Condition, Contract, EffectTime, Place, Scope, Source, Strategy},
     land::mix,
     travel::length,
     work::working,
@@ -30,19 +27,14 @@ impl Source for HazardStart {
 
 pub type HazardEvent = Strategy<(), HazardStart>;
 
+/// Bury, expose and damage settled ground during world history.
 pub const MEET_GROUND: Contract<(), HazardStart> = Contract {
     id: "human.land.meet",
-    effect: "Bury, expose and damage settled ground during world history",
-    reads: &[Product::GroundHazards, Product::WatchedGround],
-    writes: &[
-        Product::Layer(catalogue::LayerId::Population),
-        Product::Layer(catalogue::LayerId::Standing),
-    ],
-    catalog_id: "human.land.meet",
     strategies: &[Strategy {
         name: "hazard-event",
+        runs: &[Scope::WORLD],
         time: EffectTime::Event,
-        slot: "before the historical people pass",
+        places: &[Place::at(stage::HISTORY_MEET, 0)],
         initial: Condition::From {
             source: HazardStart::WatchedGround,
             absent: Absent::Empty,
@@ -50,11 +42,6 @@ pub const MEET_GROUND: Contract<(), HazardStart> = Contract {
         boundary: Condition::None,
         algorithm: (),
     }],
-    definitions: &[
-        Definition::algorithm("hazard-event", Timing::Elapsed, &[Scope::WORLD]),
-        Definition::provider("terrain-exposure", Scope::REGIONAL),
-        Definition::provider("local-exposure", &[Scope::STREET]),
-    ],
 };
 
 // Arconis: docs/architecture/subsystems.arconis#item=pp_meet — records land that drowned, buried, scoured or struck people.
@@ -119,20 +106,13 @@ fn look(field: &mut Field) -> io::Result<()> {
     field.human_land_seen = Some(seen);
     Ok(())
 }
-pub struct Operations {
-    pub watch: Command<Field>,
-    pub meet: Command<Field, HazardEvent>,
-}
-impl Operations {
-    pub fn new(owner: Rc<operations::Operations<Field>>) -> Self {
-        Self {
-            watch: Command::with_inputs(
-                "human.land.watch",
-                CommandKind::Event,
-                vec![],
-                |context, _| Ok(look(context.state_mut())?),
-            ),
-            meet: Command::with_inputs(
+/// What an epoch or era did to settled ground: burial, exposure, scour and strikes since the
+/// ground was last seen. The step keeps the reference it compares against and takes it
+/// again when it is done.
+pub fn meet(owner: Rc<operations::Operations<Field>>) -> Command<Field, HazardEvent> {
+    {
+        {
+            Command::with_inputs(
                 MEET_GROUND.id,
                 CommandKind::Event,
                 vec![],
@@ -189,12 +169,11 @@ impl Operations {
                     )?;
                     context.run(&owner.bury, &covered.read_only())?;
                     context.run(&owner.reexpose, &bared.read_only())?;
-                    if context.state().human_land_seen.is_some() {
-                        look(context.state_mut())?;
-                    }
-                    Ok(())
+                    // The first time the ground is met it has no earlier look, so nothing
+                    // of its older history is read as new.
+                    Ok(look(context.state_mut())?)
                 },
-            ),
+            )
         }
     }
 }

@@ -80,7 +80,7 @@ impl Generation {
         if let Some(experiment) = experiment {
             experiment.apply(&mut input.configuration, &operations.registry, site)?;
         }
-        let products = ProductLedger::new(input.facts, operations.registry.products.clone())
+        let products = ProductLedger::new(input.facts, Vec::new())
             .map_err(|error| ExecutionError::Failed(format!("{error:?}")))?;
         let (_, diagnostics) = super::dispatch::preflight::inspect(
             &input.configuration,
@@ -126,7 +126,6 @@ impl Generation {
             &self.operations.registry,
             self.settings,
             self.products,
-            &mut self.runtime,
         )?;
         if let Some(reader) = recovery
             .as_mut()

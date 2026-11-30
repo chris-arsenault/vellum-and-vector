@@ -1,18 +1,17 @@
-use super::{Occurrence, Operation};
+use super::Occurrence;
 use crate::{
     answers::AnswerBand,
     atlas::state::State,
     execution::{Command, CommandKind, Projection, Query},
-    field::{
-        people::{identity_reads::shares, traditions::Kind},
-        Field,
-    },
+    field::Field,
 };
 use std::rc::Rc;
+
+/// Publish the people a map holds and the people its food supports.
 pub(super) fn population(
     support: Query<Field, AnswerBand>,
     projection: &Projection<State, Field>,
-) -> Operation {
+) -> Command<State, Occurrence> {
     let support = support.projected(projection);
     Command::with_inputs(
         "human.population-present",
@@ -33,47 +32,6 @@ pub(super) fn population(
                 "people/square-kilometre",
                 |cell| fed.values().get(cell),
             )?;
-            Ok(())
-        },
-    )
-}
-pub(super) fn cultures() -> Operation {
-    Command::with_inputs(
-        "human.cultures",
-        CommandKind::Publish,
-        vec![],
-        |scope, _: &Occurrence| {
-            let state: &mut State = scope.state_mut();
-            if state.regional.is_some() {
-                return Ok(());
-            }
-            let memory = state.people.memory.borrow();
-            for kind in [Kind::Tongue, Kind::Faith, Kind::Custom] {
-                let held = shares(state.field(), kind.field())?;
-                for tradition in &memory.traditions.known {
-                    if tradition.kind != kind {
-                        continue;
-                    }
-                    let Some(values) = held.get(&tradition.code) else {
-                        continue;
-                    };
-                    let Some(entity) = memory.entities.get(&tradition.entity) else {
-                        continue;
-                    };
-                    state.physical.surface.sample_channel(
-                        &format!("{}:{}", entity.kind, entity.id),
-                        "ratio",
-                        |cell| values.get(cell),
-                    )?;
-                    if kind == Kind::Tongue {
-                        state.physical.surface.sample_channel(
-                            &format!("languageUse:{}", entity.id),
-                            "ratio",
-                            |cell| values.get(cell),
-                        )?;
-                    }
-                }
-            }
             Ok(())
         },
     )

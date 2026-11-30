@@ -1,5 +1,5 @@
-//! Recipe validation from preflight.ts. This walks contracts; it never runs simulation work.
-use super::{schedule, specifications::Specifications};
+//! Recipe validation before a run. This walks the steps' declarations; it runs no step.
+use super::Registry;
 use crate::{
     atlas::history::Severity,
     processes::strategies::Site,
@@ -46,7 +46,7 @@ fn product_issue(path: &str, error: ProductError) -> Diagnostic {
 }
 pub fn inspect<'a>(
     configuration: &'a Configuration,
-    registry: &impl Specifications,
+    registry: &Registry,
     mut products: ProductLedger,
     site: Site,
 ) -> (Vec<Stage<'a>>, Vec<Diagnostic>) {
@@ -65,7 +65,7 @@ pub fn inspect<'a>(
             )],
         );
     }
-    let stages = match schedule::stages(configuration, registry, site) {
+    let stages = match configuration.stages() {
         Ok(stages) => stages,
         Err(error) => {
             return (
@@ -117,7 +117,7 @@ pub fn inspect<'a>(
 }
 fn inspect_stage(
     configuration: &Configuration,
-    registry: &impl Specifications,
+    registry: &Registry,
     stage: &Stage<'_>,
     call: &Invocation,
     products: &mut ProductLedger,
@@ -138,13 +138,8 @@ fn inspect_stage(
             return;
         }
     };
-    if let Err(error) = process
-        .validate_binding(stage.context.duration())
-        .and_then(|()| {
-            configuration
-                .invocation_parameters(&process.parameters, call, &stage.context)
-                .map(|_| ())
-        })
+    if let Err(error) =
+        configuration.invocation_parameters(&process.parameters, call, &stage.context)
     {
         diagnostics.push(issue(&path, error.to_string()));
         return;

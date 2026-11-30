@@ -1,6 +1,6 @@
 //! Sequence traversal with recovery only at explicitly supported completed boundaries.
 mod checkpoint;
-use super::{schedule, Input, Registry};
+use super::{Input, Registry};
 use crate::{
     atlas::{
         context::{ContextSource, Epoch},
@@ -82,11 +82,16 @@ impl<'a> Run<'a> {
         registry: &'a Registry,
         settings: Settings,
         products: ProductLedger,
-        runtime: &mut Runtime,
     ) -> ExecutionResult<Self> {
-        let site = runtime.executor.state().field().process_site();
-        let stages = schedule::stages(configuration, registry, site)?;
-        registry.select(&stages, runtime)?;
+        // The recipe is the schedule: its calls run in the order it holds them.
+        let stages = configuration
+            .stages()
+            .map_err(|error| ExecutionError::Failed(format!("{error:?}")))?;
+        for stage in &stages {
+            if let StageKind::Process(call) = stage.kind {
+                registry.specification(call)?;
+            }
+        }
         let trace_registry = std::env::var_os("ATLAS_TRACE_PROCESS_REGISTRY").is_some();
         if trace_registry {
             registry.trace_inventory();
@@ -188,9 +193,9 @@ impl<'a> Run<'a> {
         stage: &Stage<'_>,
         call: &crate::recipe::Invocation,
     ) -> ExecutionResult<Event> {
-        let process = self.registry.get(call)?;
+        let specification = self.registry.specification(call)?;
         let site = runtime.executor.state().field().process_site();
-        if !call.enabled(&stage.context) || !process.specification.active(site, stage)? {
+        if !call.enabled(&stage.context) || !specification.active(site, stage)? {
             observer.progress(
                 &stage.context.path,
                 (self.next + 1) as f64 / self.stages.len() as f64 * 0.98,
@@ -198,8 +203,7 @@ impl<'a> Run<'a> {
             )?;
             return Ok(Event::Skipped);
         }
-        process.validate_binding(stage.context.duration())?;
-        let contract = &process.specification.contract;
+        let contract = &specification.contract;
         let missing = self.products.missing(contract);
         if !missing.is_empty() {
             for resource in missing {
@@ -229,7 +233,7 @@ impl<'a> Run<'a> {
             return Ok(Event::Skipped);
         }
         let parameters = self.configuration.invocation_parameters(
-            &process.specification.parameters,
+            &specification.parameters,
             call,
             &stage.context,
         )?;
@@ -244,7 +248,7 @@ impl<'a> Run<'a> {
         }
         .bind(
             self.settings.physical_seed,
-            process.salt,
+            0,
             &state.physical.settings.profile,
             &stage.context,
         )
@@ -252,7 +256,7 @@ impl<'a> Run<'a> {
         runtime.executor.set_invocation(Invocation {
             world_seed: self.settings.physical_seed,
             epoch_index: physical.epoch.map_or(-1, |epoch| epoch as i32),
-            step_salt: process.salt,
+            step_salt: 0,
             epoch_duration: stage.context.duration(),
             exposure: physical.context.span,
         });
@@ -275,19 +279,16 @@ impl<'a> Run<'a> {
             &format!("Starting {}", contract.id),
         )?;
         let applied = (|| -> ExecutionResult<()> {
-            process.execute(runtime, &input)?;
-            if !process.specification.workspace_only {
-                if !matches!(
-                    process.specification.category,
-                    super::Category::ClassificationPublication
-                ) {
-                    runtime.executor.run(&Command::new(
-                        "atlas.compose-authored-surface",
-                        CommandKind::Event,
-                        vec![],
-                        |state: &mut State, _| state.compose_authored_surface(),
-                    ))?;
-                }
+            self.registry.execute(call, runtime, &input)?;
+            if !specification.workspace_only {
+                // A step that writes the finished map may have written over what the map's
+                // author supplied; the authored surface is laid back on it.
+                runtime.executor.run(&Command::new(
+                    "atlas.compose-authored-surface",
+                    CommandKind::Event,
+                    vec![],
+                    |state: &mut State, _| state.compose_authored_surface(),
+                ))?;
                 observer.validate(runtime.executor.state())?;
             }
             self.products
@@ -325,18 +326,19 @@ impl<'a> Run<'a> {
             &stage.context.path,
             &input.parameters,
         )?;
+        // Where the people stand after the step, when the environment asks for it.
+        crate::atlas::regional::city::trace_footprint(runtime.executor.state(), &contract.id)?;
+        crate::atlas::regional::city::trace_people(runtime.executor.state(), &contract.id)?;
         if self.trace_registry {
-            let specification = &process.specification;
             let selected = specification.strategy(site, stage)?;
-            let trace = |strategy: Option<super::metadata::Selected>| {
+            let trace = |strategy: Option<super::Selected>| {
                 eprintln!(
                     "{}",
                     serde_json::json!({
                         "event": "generation.registry.invoked", "id": contract.id,
-                        "category": specification.category.name(), "command": process.source_command,
+                        "category": specification.category.name(),
                         "path": stage.context.path, "mapType": format!("{:?}", site.map_type),
                         "cellMetres": site.cell_metres, "duration": stage.context.duration(),
-                        "processId": strategy.map(|s| s.process_id).unwrap_or(&contract.id),
                         "strategy": strategy.map(|s| s.name),
                         "effectTime": strategy.map(|s| format!("{:?}", s.time)),
                     })

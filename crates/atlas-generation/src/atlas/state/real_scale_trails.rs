@@ -135,8 +135,8 @@ impl State {
     /// Lays the map's trails and records them in the roads network.
     pub(crate) fn lay_trails(
         &mut self,
-        strategy: &crate::atlas::dispatch::registration::ground::RouteStrategy<
-            crate::atlas::dispatch::registration::ground::WalkingPlaces,
+        strategy: &crate::processes::ground::routes::RouteStrategy<
+            crate::processes::ground::routes::WalkingPlaces,
         >,
     ) -> io::Result<()> {
         let ways = strategy

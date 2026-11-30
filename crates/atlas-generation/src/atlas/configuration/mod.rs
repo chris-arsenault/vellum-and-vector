@@ -7,7 +7,7 @@ pub mod presentation;
 mod profile;
 pub mod settings;
 use super::{
-    features::{Catalogue, Context, Policy, Selected, Selection},
+    features::{Catalogue, Context, Selected, Selection},
     parameters::AtlasParameters,
     resolution::{Profile, Quality},
 };
@@ -154,51 +154,30 @@ pub struct Frame {
     /// A city map: a regional refinement whose rounds interleave city growth.
     pub city: bool,
     pub inherited: bool,
-    pub landmarks_apply: bool,
-    pub standalone_magic: bool,
-}
-impl Frame {
-    pub fn context<'a>(&self, selection: &'a Selection) -> Context<'a> {
-        Context {
-            selection,
-            policy: if self.regional {
-                Policy::Regional
-            } else {
-                Policy::World
-            },
-            refinement: self.profile != Profile::World,
-            landmarks_apply: self.landmarks_apply,
-            standalone_magic: self.standalone_magic,
-            initial: false,
-            material: false,
-            process: None,
-        }
-    }
 }
 impl Resolved {
     /// The process sequence a map's frame selects: real-scale, city, regional or world.
     fn sequence(
         &self,
         frame: &Frame,
-        catalogue: &Catalogue,
         context: &Context<'_>,
     ) -> io::Result<crate::recipe::Sequence> {
+        let steps = &super::dispatch::registration::sittings(frame.regional)?;
         let regional = super::regional::sequence::sequence;
         Ok(
             match (frame.regional, frame.profile.real_scale(), frame.city) {
                 (true, true, _) => super::regional::sequence::real_scale(
-                    catalogue,
+                    steps,
                     context,
-                    super::town::sequence(catalogue, context)?,
-                )?,
-                (true, false, true) => super::regional::sequence::city(catalogue, context)?,
-                (true, false, false) => regional(catalogue, context)?,
+                    super::town::sequence(steps, context),
+                ),
+                (true, false, true) => super::regional::sequence::city(steps, context),
+                (true, false, false) => regional(steps, context),
                 (false, ..) => super::sequence::configured(
-                    catalogue,
+                    steps,
                     context,
                     &self.settings.epochs,
                     &self.settings.human_eras,
-                    frame.inherited,
                 )?,
             },
         )
@@ -212,7 +191,9 @@ impl Resolved {
             ));
         }
         let catalogue = Catalogue::default();
-        let context = frame.context(&self.selection);
+        let context = Context {
+            selection: &self.selection,
+        };
         // World prerequisites are reviewable diagnostics; regional preflight reads pinned products.
         let mut diagnostics = Vec::new();
         if !frame.regional {
@@ -238,7 +219,7 @@ impl Resolved {
             .unwrap()
             .to_owned();
         let real_scale = frame.regional && frame.profile.real_scale();
-        let sequence = self.sequence(frame, &catalogue, &context)?;
+        let sequence = self.sequence(frame, &context)?;
         Ok(Configuration {
             id: if real_scale {
                 "real-scale".into()

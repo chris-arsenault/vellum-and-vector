@@ -235,12 +235,41 @@ its own processes now. Do not copy Canonry processes in, and do not keep a value
 step because Canonry had it. Choose fidelity from the product's map scale and
 plausibility requirements.
 
-Every process in a world's history is one entry in `processes/`, owning its algorithm,
-settings and any specialist helpers it binds. A native step is a name, a seed salt and
-the processes it runs. Feature operations in `crates/atlas-generation/src/atlas/features/` reference those
-executable steps; both selected execution and registration derive from those operations.
-The sequence modules compose those operations rather than defining a second runtime schedule. New
-settings join the profile through their plain settings module. Shared questions compose
+Every process owns its algorithm, settings and any specialist helpers it binds, and
+declares itself beside them.
+
+**Only the clean form registers — owner direction, 2026-11-30.** A registered step is a
+process, a publication or a step of the orchestrator's own
+(`crates/atlas-generation/src/atlas/dispatch.rs`). A process that is not written in this
+form is not registered and does not run: there is no legacy path, carrier or placeholder,
+and no wrapper, mapper or facade between a process and the runner. Existing behaviour is
+not preserved to keep an old form alive; a group that is not yet in the form produces
+nothing until it returns in it.
+
+- A process is declared by its owner's contract beside its algorithms; the form is in
+  `crates/atlas-generation/src/processes/strategies.rs`. Each algorithm states the maps
+  and cell sizes it runs at, its clock, what it takes as starting and boundary input, and
+  the stage and order where it sits in a map's sequence. Where a process declares no
+  algorithm it does not run. A process is registered by naming its contract once
+  (`Entry::process`); there is no other way to register one.
+- A publication writes the map from finished state and decides nothing about the world.
+  An orchestration step is the orchestrator's own: it makes the workspace, carries a
+  parent into a child, and opens epochs, rounds, turns and the people's pass. Code cannot
+  tell a step that changes the world from one that does not, so the kind a step is
+  registered as is kept true by review. Anything that forms relief, water, climate,
+  life, magic, places or people is a process and never sits in either.
+- A step's input is read from the map and the call where the step is bound. Do not wrap
+  one command in another to feed it, and do not find a step's command by its name.
+- A question a registered step asks reads the field as it is stored. A model of a group
+  that is not registered is selected by nothing, so asking a question never runs one.
+  A refined map therefore starts from its parent's fields and gains only what its
+  registered processes add.
+- One list of steps (`crates/atlas-generation/src/atlas/dispatch/registration.rs`) is read
+  by preflight and bound to the map's owners for execution.
+- A sequence names stages and loops and lists no steps. A step joins a sequence by
+  declaring its place; repeats are loops in the sequence.
+
+New settings join the profile through their plain settings module. Shared questions compose
 responders without editing their consumers. A step that needs a band runs only if a
 selected step wrote it earlier or the map inherited it; ordering keeps its inputs useful.
 Per the owner's 2026-11-07 correction, prioritize clean code, local extension and reasoning
@@ -251,7 +280,7 @@ Do not trace numerical accuracy or reproducibility: no fingerprints, exact repla
 byte comparison or closure checks. The generator is being changed on purpose.
 
 The [generation design](docs/generation-workflows.md) describes these adaptations.
-Registered GIS, physical, magical and human/built processes use the same contract.
+Every registered process uses the same contract.
 Map profiles select processes, their order and typed parameters. Epoch loops bind
 changing variables and carry the altered domain state into the next iteration.
 Ordinary Rust composition supports reusable process sequences and nested
@@ -493,9 +522,10 @@ structure fits carries `// hpc-exempt: <reason>` on its line or the line before.
 - When code and durable documentation disagree, delete the documentation's
   claim rather than equalizing it; the code is the record.
 - The process catalogue in `docs/design/process-contracts` is design
-  documentation. No code, build step or test reads it. A process owner declares
-  in Rust, beside its algorithms, what the process does at each type of map
-  (`crates/atlas-generation/src/processes/strategies.rs`).
+  documentation. No code, build step or test reads it, and code does not copy its
+  rows: a process owner declares in Rust only the algorithms that run
+  (`crates/atlas-generation/src/processes/strategies.rs`). What a process does
+  where nothing runs is recorded in the catalogue alone.
 - Architecture diagrams live in one canvas, `docs/architecture/subsystems.arconis`,
   edited with the [Arconis CLI](https://arconis.ahara.io/#cli)
   (`node arconis.mjs --file <diagram> read`); ask the owner before downloading it.

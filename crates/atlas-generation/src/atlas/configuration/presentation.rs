@@ -1,7 +1,7 @@
 //! Read-only wizard projection of the resolved recipe and its actual owner contracts.
 use super::{cartography, Resolved};
 use crate::{
-    atlas::{dispatch::specifications::Specifications, resolution::Profile},
+    atlas::{dispatch::Registry, resolution::Profile},
     publication::channels::Binding,
     recipe::{Configuration, Invocation, Stage},
     sequence::StageKind,
@@ -28,7 +28,7 @@ pub fn review(
 ) -> io::Result<Review> {
     use crate::{
         atlas::{
-            dispatch::{preflight, specifications::Catalogue},
+            dispatch::{preflight, registration},
             initial,
         },
         products::ProductLedger,
@@ -39,18 +39,14 @@ pub fn review(
         .filter(|binding| binding.publish)
         .map(|binding| binding.channel.clone())
         .collect();
-    let registry = Catalogue::atlas(
+    let registry = registration::reviewed(
         &resolved.selection,
-        &resolved.settings.magic_systems,
         context.channels,
         &published,
         frame.regional,
     )?;
-    let products = ProductLedger::new(
-        initial::facts(context.channels.iter().cloned()),
-        registry.products.clone(),
-    )
-    .map_err(|e| io::Error::other(format!("{e:?}")))?;
+    let products = ProductLedger::new(initial::facts(context.channels.iter().cloned()), Vec::new())
+        .map_err(|e| io::Error::other(format!("{e:?}")))?;
     let (stages, diagnostics) =
         preflight::inspect(&configuration, &registry, products, context.site);
     let setup = project(resolved, &stages, &registry, publications, context)?;
@@ -133,7 +129,7 @@ struct Scheduled<'a> {
 fn project(
     resolved: &Resolved,
     stages: &[Stage<'_>],
-    registry: &impl Specifications,
+    registry: &Registry,
     publications: &[Binding],
     context: Context<'_>,
 ) -> io::Result<Setup> {
@@ -175,15 +171,15 @@ fn project(
             .collect::<io::Result<_>>()?,
     })
 }
-struct Projection<'a, S> {
+struct Projection<'a> {
     definitions: &'a [Feature],
     resolved: &'a Resolved,
-    registry: &'a S,
+    registry: &'a Registry,
     publications: &'a [Binding],
     context: Context<'a>,
     calls: Vec<Scheduled<'a>>,
 }
-impl<S: Specifications> Projection<'_, S> {
+impl Projection<'_> {
     fn feature(&self, feature: &Feature) -> io::Result<SetupFeature> {
         let bound = self.resolved.selection.get(&feature.id).ok_or_else(|| {
             io::Error::other(format!("Unknown presentation feature {}", feature.id))

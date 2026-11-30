@@ -1,11 +1,7 @@
 // Arconis: docs/architecture/subsystems.arconis#item=pp_move — moves people toward room along the going.
 use super::{
-    contract::{
-        initial_layer, layer_strategy, Condition, Contract, Definition, EffectTime, Product, Scope,
-        Strategy, Timing,
-    },
+    contract::{initial_layer, layer_strategy, pass, Contract, EffectTime, Scope, Strategy},
     facts::{CONCENTRATION, PRESSURE, ROUTE_PASSED},
-    land::WorkInput,
     questions::Questions,
     reach::{passed_over, ranges_of, REACH_SWEEPS},
     work::{habitable, km2, working, Work},
@@ -78,48 +74,25 @@ pub(crate) fn tune(
 
 pub type Placement = Strategy<Movement, LayerId>;
 
+/// Locate residents where households can live and reach their livelihoods.
 pub const MOVEMENT: Contract<Movement, LayerId> = Contract {
     id: "human.land.gather",
-    effect: "Locate residents where households can live and reach their livelihoods",
-    reads: &[
-        Product::Layer(LayerId::Population),
-        Product::NetFoodImports,
-        Product::Travel,
-        Product::Question("draw"),
-        Product::Question("room"),
-        Product::Question("support"),
-        Product::Question("wealth"),
-        Product::Layer(LayerId::BuiltUp),
-        Product::CityAccess,
-        Product::DistrictPrograms,
-        Product::DefenseWorks,
-    ],
-    writes: &[Product::Layer(LayerId::Population), Product::RoadWear],
-    catalog_id: "human.land.gather",
     strategies: &[
         layer_strategy(
             "migration",
             Movement::Journeys(LIVING),
             EffectTime::Elapsed,
+            &[Scope::WORLD],
+            &[pass(4)],
             LayerId::Population,
-            Condition::None,
         ),
         layer_strategy(
             PLACEMENT,
             Movement::Placement(LIVING),
             EffectTime::SpatialIteration,
+            Scope::REGIONAL,
+            &[pass(4)],
             LayerId::Population,
-            Condition::None,
-        ),
-    ],
-    definitions: &[
-        Definition::algorithm("migration", Timing::Elapsed, &[Scope::WORLD]),
-        Definition::algorithm(PLACEMENT, Timing::Present, Scope::REGIONAL),
-        Definition::noop(
-            "noop",
-            &[Scope::STREET.because(
-                "A Street map reads where households live from its parent and does not move them again.",
-            )],
         ),
     ],
 };
@@ -612,17 +585,18 @@ fn held_now(
 pub(crate) fn operation(
     q: Rc<Questions>,
     owner: Rc<operations::Operations<Field>>,
-) -> Command<Field, WorkInput<Placement>> {
+) -> Command<Field, Placement> {
     Command::with_inputs(
         MOVEMENT.id,
         CommandKind::Work,
         vec![],
-        move |context, input: &WorkInput<Placement>| {
-            let strategy = input.strategy;
+        move |context, strategy: &Placement| {
+            let strategy = *strategy;
+            let shared = super::pass::shared(context.state())?;
             let residents = initial_layer(context.state(), &strategy)?;
             // The pass's later steps read how tightly households live from the work.
             let mut held = {
-                let work = input.work.borrow();
+                let work = shared.borrow();
                 match strategy.algorithm {
                     Movement::Placement(living) => {
                         place(context, &work, &q, &owner, &residents, living)?
@@ -634,7 +608,7 @@ pub(crate) fn operation(
                 }
             };
             held.retain();
-            let mut work = input.work.borrow_mut();
+            let mut work = shared.borrow_mut();
             work.held = held;
             work.gathered += 1;
             Ok(())

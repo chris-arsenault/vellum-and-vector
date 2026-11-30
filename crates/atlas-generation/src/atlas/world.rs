@@ -1,4 +1,4 @@
-//! World-level publication and current forcing around the selected field operations.
+//! The orchestrator's own steps on any map and the publication of its finished state.
 use super::{
     features::{Catalogue, Selection},
     people::Publication,
@@ -8,11 +8,7 @@ use super::{
 use crate::{
     execution::{Command, CommandKind, Projection},
     features::{geographic_identity::Original, network::NetworkReader, FeatureReader},
-    field::{
-        absence,
-        forcing::{self, Heat},
-        projection, Field,
-    },
+    field::{absence, projection, Field},
 };
 use std::{collections::BTreeSet, rc::Rc};
 
@@ -70,21 +66,12 @@ pub struct Operations {
     pub names: Command<State>,
     pub absent: Command<State>,
     pub epoch: Command<State>,
-    pub forcing: Command<State, bool>,
     pub project: Command<State>,
-    pub project_forcing: Command<State>,
     pub features: Command<State>,
-    pub magic_places: Command<State>,
-    pub place_effects: Command<State>,
 }
-fn project(input: Rc<Inputs>, forcing_only: bool) -> Command<State> {
-    let all = projection::channels::physical();
+fn project(input: Rc<Inputs>) -> Command<State> {
     Command::new(
-        if forcing_only {
-            "atlas.project-forcing"
-        } else {
-            "atlas.project"
-        },
+        "atlas.project",
         CommandKind::Publish,
         vec![],
         move |state: &mut State, _| {
@@ -92,12 +79,8 @@ fn project(input: Rc<Inputs>, forcing_only: bool) -> Command<State> {
             physical.surface.project(
                 physical.executor.state(),
                 projection::Selection {
-                    forcing_only,
-                    physical: if forcing_only {
-                        &all
-                    } else {
-                        &input.publication.physical
-                    },
+                    forcing_only: false,
+                    physical: &input.publication.physical,
                     derived: Some(&input.publication.derived),
                 },
             )?;
@@ -139,30 +122,8 @@ impl Operations {
             vec![],
             |state: &mut State, _| state.begin_epoch(),
         );
-        let forcing = Command::with_inputs(
-            "atlas.forcing",
-            CommandKind::Event,
-            vec![],
-            |scope, include: &bool| {
-                let state: &mut State = scope.state_mut();
-                let physical = &mut state.physical;
-                let magic = physical
-                    .magic
-                    .as_ref()
-                    .map(|magic| magic.borrow().forcing.heat.read_only());
-                physical.executor.run_with(
-                    &forcing::replace_heat(),
-                    &Heat {
-                        surface: &physical.surface,
-                        include_standalone: *include,
-                        magic,
-                    },
-                )
-            },
-        );
-        let project = project(input.clone(), false);
-        let project_forcing = self::project(input.clone(), true);
-        let geography = input.clone();
+        let project = project(input.clone());
+        let geography = input;
         let features = Command::new(
             "atlas.features",
             CommandKind::Publish,
@@ -193,41 +154,13 @@ impl Operations {
                 Ok(())
             },
         );
-        let magic_places = Command::new(
-            "atlas.magic-places",
-            CommandKind::Publish,
-            vec![],
-            move |state: &mut State, _| {
-                let contracted = |id: atlas_map::Id| input.original.contracted.contains(&id);
-                let original = input.original.original(&contracted);
-                state.finish_magic_places(
-                    &mut input.publication.places.borrow_mut(),
-                    &original,
-                    |part, message| (input.progress)(part, message),
-                )?;
-                Ok(())
-            },
-        );
-        let place_effects = Command::new(
-            "poi.effects",
-            CommandKind::Event,
-            vec![],
-            |state: &mut State, _| {
-                state.apply_place_effects()?;
-                Ok(())
-            },
-        );
         Self {
             prepare,
             names,
             absent,
             epoch,
-            forcing,
             project,
-            project_forcing,
             features,
-            magic_places,
-            place_effects,
         }
     }
 }

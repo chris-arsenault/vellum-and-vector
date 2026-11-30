@@ -64,6 +64,8 @@ pub enum Mechanism {
     Frontage(fn(&mut Town, &mut Frontage<'_>) -> io::Result<()>),
     Livelihood(fn(&mut Town, &Livelihood<'_>) -> io::Result<()>),
     Exposure(fn(&mut Town, &Exposure<'_>) -> io::Result<()>),
+    /// Upkeep reads as an exposure step does, and ends the town's round.
+    Upkeep(fn(&mut Town, &Exposure<'_>) -> io::Result<()>),
     Clearance(fn(&Town, &Exposure<'_>) -> io::Result<Removals>),
 }
 pub type DevelopmentStrategy = fn(
@@ -72,48 +74,9 @@ pub type DevelopmentStrategy = fn(
     crate::town::catalogue::Kind,
     &Exposure<'_>,
 ) -> Option<(f64, crate::town::fabric::FabricEdit)>;
-pub struct Step {
-    pub id: &'static str,
-    pub run: Mechanism,
-}
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Reads {
     Frontage,
     Livelihood,
     Exposure,
-}
-pub const STEPS: &[Step] = &[
-    Step {
-        id: "town.movement",
-        run: Mechanism::Movement(movement::advance),
-    },
-    Step {
-        id: "town.livelihood",
-        run: Mechanism::Livelihood(economy::advance),
-    },
-    Step {
-        id: "town.sanitation",
-        run: Mechanism::Clearance(sanitation::advance),
-    },
-    Step {
-        id: "town.land-competition",
-        run: Mechanism::Exposure(competition::advance),
-    },
-    Step {
-        id: "town.collective-investment",
-        run: Mechanism::Exposure(investment::advance),
-    },
-    Step {
-        id: "town.construction",
-        run: Mechanism::Frontage(construction::advance),
-    },
-    Step {
-        id: "town.premises-upkeep",
-        run: Mechanism::Exposure(construction::maintain),
-    },
-];
-pub fn operation_ids() -> Vec<&'static str> {
-    let mut ids = STEPS.iter().map(|step| step.id).collect::<Vec<_>>();
-    ids.insert(1, "town.signals");
-    ids
 }

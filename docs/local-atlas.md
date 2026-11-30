@@ -289,8 +289,8 @@ Choose a district from that published map’s `views/districts.csv`. Pass its `x
 
 Build the harness once. The experiment commands use that binary directly and read trial
 settings from JSON. Process experiments run only in this harness; the web interface has
-no experiment controls. An experiment can target a process that runs on the current
-orchestrator; a process still on its legacy registration cannot be named.
+no experiment controls. An experiment can target a registered process or publication;
+the orchestrator's own steps cannot be named.
 
 ```sh
 cargo build --release -p atlas-host --bin local_atlas
@@ -323,8 +323,8 @@ Use `source.kind` to choose the inputs.
   captured inputs and records. This starts the selected work from the prepared inputs.
 
 Captured and create runs read a live numerical channel such as `Population` or `Elevation`.
-With `only`, the normal scheduler runs the listed migrated processes plus the preparation
-needed to open the inputs. Without `only`, the full recipe runs and writes its completed
+With `only`, the run keeps the listed processes and publications, the orchestrator's
+own steps, and any step that produces what a kept step declares it requires. Without `only`, the full recipe runs and writes its completed
 document, numerical resources and `records.sqlite` to the trial directory. The database
 retains vector features and networks after the harness exits, including district
 polygons, trait landmarks and roads. Read `working_features` for the completed feature
