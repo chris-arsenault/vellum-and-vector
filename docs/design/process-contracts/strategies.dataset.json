@@ -63,15 +63,15 @@
         {
           "Map type": "Region",
           "Map-specific fields": {
-            "Behavior / strategy": "Redistribute households across connected habitable ground using provision, market and travel access, shelter and exposure. Locate captured town populations across developed catchments using travel divides and available residents.",
+            "Behavior / strategy": "Exchange households across each cell boundary and along reachable routes toward a balance with local opportunity: food from the land and imports, market turnover, what draws people there and the room its built ground has, less where hazard is high. A named settlement whose ground holds fewer townspeople than its census then draws households in from its hinterland along connected ground. Neighbouring settlements divide ground at the travel divide between them, a settlement cut by the map edge draws none, and the households that keep the countryside stay.",
             "Boundary condition handling": "Uses boundary opportunities already expressed through trade, provision and reachable links. Placement has no separate external population-flow binding.",
             "Boundary condition source": "Outside-frame people and travel continuations, active imported market/provision offers and nearby hazards.",
-            "External context provider": "Shared `draw`, `moving`, `travelFriction`, built capacity/crowding and trade/food offers.",
+            "External context provider": "Shared `support`, `livable`, `draw`, `room` and `wealth` questions, market turnover, net food imports, hazard exposure and the going between cells.",
             "Initial condition handling": "Treat inherited densities as stock/initial conditions; endogenous competing attraction and resistance create new heterogeneity, not a one-shot fixed ranking.",
             "Initial condition source": "Agnostic inherited Population, BuiltUp, Standing, routes, parent identity/census and terrain.",
             "Review notes": "Named settlements and captured census provide evidence about the area they occupy. A captured sample edge does not isolate households.",
             "Scale-specific phenomena": "Regional organization into urban centers, fringes, villages and farms",
-            "Scheduling / interactions": "Repeatedly couple trade ↔ feed ↔ gather ↔ harden ↔ maintenance until spatial development is coherent; no elapsed history.",
+            "Scheduling / interactions": "Each refinement round runs trade, feed, gather, harden and upkeep once, each on what the step before left; the next round reads the result. No elapsed history.",
             "Spatial footprint / scope": "Region lattice plus connected neighboring region/hinterland context, not isolated parent groups.",
             "Time / iteration semantics": "Nonhistorical refinement iterations; no years, births/deaths or route wear.",
             "Verification": "Initially nearly uniform child densities develop varied peaks/corridors/rural pockets; ablations alter shapes; same-footprint population credible and no demographic events.",
@@ -83,15 +83,15 @@
         {
           "Map type": "City",
           "Map-specific fields": {
-            "Behavior / strategy": "Group connected portions of captured donor ground. Overlap catchments at the scale of those samples and locate households with their identities on reachable, dry, unreserved ground by local livelihoods, housing and travel cost.",
+            "Behavior / strategy": "Households move from where they stand, a crowd from each cell together and a step at a time, as far as a short walk in a pass, and carry their identities with them. The people a cell cannot hold even fully built spill to a less crowded neighbouring cell. Townspeople on ground with room to spare gather toward the town: to a neighbouring cell with more of the map's people within reach and room to take them. They stop where they touch ground that is full, and a cell takes arrivals only up to its room, so the town grows at its edge. The households a cell's own land feeds stay on it. Which neighbour a crowd steps to is drawn by ticket, weighted by what the ground there would take, how easily the way is passed and how well the ground suits a city this turn: better on a principal road, beside a major work, where the template favours building and where the turn's drifting favour lies. Ground the template reserves suits no one.",
             "Boundary condition handling": "Uses boundary opportunities already expressed through trade, provision and reachable links. Placement has no separate external population-flow binding.",
-            "Boundary condition source": "Population, goods and routes crossing the City map edge; parent city census/context.",
-            "External context provider": "Travel, commerce, shelter, food and harm/shared questions; no required parcels.",
+            "Boundary condition source": "Goods and routes crossing the City map edge; the City's road access, bridge crossings, standing walls, major works and template weight as its last turn left them.",
+            "External context provider": "Shared `room`, `wealth` and `support` questions, slope, the going between cells eased by principal roads and bridge crossings, and the City's guidance for the turn; no required parcels.",
             "Initial condition handling": "Start from Region density/stock; amplify fine structural differences without re-founding the city or forcing block centers.",
             "Initial condition source": "Inherited Region concentration, BuiltUp/Standing, identities, existing ways, environmental state.",
             "Review notes": "City’s regional refinement supplies the household field before urban development. During later rounds, road access and bridge links change reachable opportunities.",
-            "Scale-specific phenomena": "Urban districts, multiple cores, access corridors and crowded fringe",
-            "Scheduling / interactions": "Trade, provisioning, household placement and built-ground investment share current travel costs. Each City development round contributes its roads and bridge crossings to the next. Captured census areas supply overlapping catchments. Households and their identities locate on reachable ground according to local housing and livelihoods.",
+            "Scale-specific phenomena": "A town that fills and grows at its edge, spilling and gathering in tongues along its ways while the thin settlement round it drains into it and farm households stay on their land",
+            "Scheduling / interactions": "A City map settles in turns inside each refinement round. In a turn trade, provisioning, household placement, built-ground investment and upkeep run on what the City's steps last left; the district programs, land claims, walls, principal roads and district ground then answer where the households stand. Each turn's roads, bridge crossings and walls reach the next turn's households. Every turn runs the same steps.",
             "Spatial footprint / scope": "City map plus parent-connected trade/route/hinterland halo.",
             "Time / iteration semantics": "Present spatial iterations only; `GROWTH_YEARS` must not advance.",
             "Verification": "Preserve urban population concentration and plausible comparable-area stock; produce district differentiation without a decade of migration.",
@@ -106,8 +106,8 @@
       "Shared contract": {
         "Active / no-op": "Active — present spatial",
         "Execution mode": "Spatial iteration",
-        "Implementation reference": "https://github.com/chris-arsenault/vellum-and-vector/blob/a616cefbeaa404cfe1aa16504f7cabaf2be1cfa6/crates/atlas-generation/src/field/people/gather.rs",
-        "Behavior / strategy": "Place the captured population across habitable ground using market access, provision, built capacity and hazard exposure. It works out how tightly households live at each cell: more closely with more neighbours within a walk, less closely with a fuller purse, and as a district program says. On a City map households take places in proportion to the room a cell's built ground has and how good its location is. The land's own households weigh in with the ground that feeds them, open ground beside built ground counts for what builders can add, and walls raise a location's worth by the share of each circuit that stands.",
+        "Implementation reference": "crates/atlas-generation/src/field/people/gather.rs, with Region placement in gather/placement.rs and gather/settlements.rs, a City's households in gather/city.rs and how tightly households live in crates/atlas-generation/src/field/people/dwelling.rs",
+        "Behavior / strategy": "Place the captured population across habitable ground at the captured moment. The step first works out how tightly households live at each cell: more closely with more neighbours within a walk and less closely with a fuller purse, and on a City map more closely inside a wall by the share of its circuit that stands. On a Region map households then exchange between cells toward better livelihoods, and a named settlement short of its census draws households in from its hinterland. On a City map households move from where they stand, a step at a time: those a cell cannot hold spill to less crowded ground, and townspeople gather to the town's edge. The finding of how tightly households live is kept for the building step that follows.",
         "Initial condition source": "Current resident and developed-land stocks on the child map.",
         "Boundary condition source": "Parent-connected routes and market access influence the opportunities available to households."
       },
@@ -1469,27 +1469,12 @@
       "Strategy kind": "Unspecified"
     },
     {
-      "Applicability": [
-        {
-          "Map type": "World",
-          "Map-specific fields": {}
-        },
-        {
-          "Map type": "Region",
-          "Map-specific fields": {}
-        },
-        {
-          "Map type": "City",
-          "Map-specific fields": {}
-        },
-        {
-          "Map type": "Street",
-          "Map-specific fields": {}
-        }
-      ],
+      "Applicability": [],
       "Contract status": "Unspecified",
       "Process ID": "human.land.found",
-      "Shared contract": {},
+      "Shared contract": {
+        "Review notes": "Legacy execution carrier only. Proposed Phase 7 strategies now own the full design applicability. The Current execution strategy field on those strategies names this carrier as what covers their scope in the code today; remove the carrier when they are implemented."
+      },
       "Strategy ID": "pending-unassigned",
       "Strategy kind": "Unspecified"
     },
@@ -1680,15 +1665,15 @@
         {
           "Map type": "City",
           "Map-specific fields": {
-            "Behavior / strategy": "Resolve urban land shares at City scale from the room people lack. Households settle where built ground has room and builders add a share of what is still short, so ground worth living on fills and crowds while poor ground returns to the fields. Neighbours within a walk, the households' purse and the district's character set how tightly people live; standing walls raise what a location is worth. No required lots or buildings, no outline to fill and no coverage to reach.",
-            "Boundary condition handling": "Read the people, the land's food and how tightly households live on the shared working state, with the district programs' dwelling character from the City. The strategy has no separate external funding or hazard binding.",
+            "Behavior / strategy": "Resolve urban land shares at City scale from the room people lack. Households move from where they stand, and builders add a share of the ground they still lack where they have come to stand, as far as the slope can be built on. Ground the town gathers onto fills and crowds while built ground its people have left returns to the fields. Neighbours within a walk and the households' purse set how tightly people live, and ground inside a wall holds more people by the share of its circuit that stands. No required lots or buildings, no outline to fill and no coverage to reach.",
+            "Boundary condition handling": "Read the people, the land's food and how tightly households live on the shared working state; on a City map that finding counts the walls standing round a cell. The strategy has no separate external funding or hazard binding.",
             "Boundary condition source": "Outside-city goods, market demand, access and environmental continuation.",
             "External context provider": "Built-stock shared question/writer; no duplicate town-construction numeric owner.",
             "Initial condition handling": "Refine present built geography, not refound historical capital; established dense quarters remain plausible.",
             "Initial condition source": "Regional population/BuiltUp/Standing/ruins, streets/roads, local hazards and market pressure.",
             "Review notes": "Harden is World/Region/City stock mechanism, distinct from street building geometry.",
             "Scale-specific phenomena": "Finer district density, land competition, reuse and partial decline",
-            "Scheduling / interactions": "Couple with City gather, trade and upkeep; optional `human.city.quarters` after numeric pattern.",
+            "Scheduling / interactions": "Runs in each settlement turn after City trade, feed and gather and before upkeep. The City's district programs, land claims and walls then read the built ground it leaves, and districts are founded and drawn on ground that is built.",
             "Spatial footprint / scope": "City built land plus inherited working network and surroundings.",
             "Time / iteration semantics": "Present spatial iterations; no past construction/decay exposure.",
             "Verification": "Districts differ in coverage/intensity/condition while same city total remains credible; no footprint prerequisite.",
@@ -2106,27 +2091,12 @@
       "Strategy kind": "Unspecified"
     },
     {
-      "Applicability": [
-        {
-          "Map type": "World",
-          "Map-specific fields": {}
-        },
-        {
-          "Map type": "Region",
-          "Map-specific fields": {}
-        },
-        {
-          "Map type": "City",
-          "Map-specific fields": {}
-        },
-        {
-          "Map type": "Street",
-          "Map-specific fields": {}
-        }
-      ],
+      "Applicability": [],
       "Contract status": "Unspecified",
       "Process ID": "human.land.watch",
-      "Shared contract": {},
+      "Shared contract": {
+        "Review notes": "Legacy execution carrier only. Proposed Phase 7 strategies now own the full design applicability. The Current execution strategy field on those strategies names this carrier as what covers their scope in the code today; remove the carrier when they are implemented."
+      },
       "Strategy ID": "pending-unassigned",
       "Strategy kind": "Unspecified"
     },
@@ -2590,14 +2560,14 @@
           "Map type": "City",
           "Map-specific fields": {
             "Active / no-op": "Inactive — fold into gather",
-            "Behavior / strategy": "Transfer built-edge, way and crowding attractions to `human.land.gather` City behavior; no standalone population-moving writer.",
+            "Behavior / strategy": "`human.land.gather` alone moves a City's households. The City hands the people's pass its guidance for the turn: road access, bridge crossings, template weight, major works and standing walls. This ID has no standalone population-moving writer.",
             "Boundary condition handling": "Only gather resolves external reach and continuity.",
             "Boundary condition source": "Wider City movement/markets provided by gather's boundary contract.",
-            "External context provider": "Gather City spatial attraction strategy.",
+            "External context provider": "Gather's City household placement.",
             "Initial condition handling": "Reuse within canonical gather's strategy; no second ledger transaction.",
-            "Initial condition source": "Inherit gather inputs including built stock, current ways, places and hazards.",
+            "Initial condition source": "Gather's inputs, with the City's guidance for the turn.",
             "Review notes": "This responsibility belongs to human.land.gather.",
-            "Scale-specific phenomena": "Street/edge/market influences are a gather City strategy",
+            "Scale-specific phenomena": "Principal roads, major works, template weight and walls weigh where gather's crowds step and how many people ground holds",
             "Scheduling / interactions": "Gather's causal iteration slot; this ID is disabled.",
             "Spatial footprint / scope": "City.",
             "Time / iteration semantics": "No independent historical years or spatial pass.",
@@ -2633,8 +2603,8 @@
       "Process ID": "human.city.growth",
       "Shared contract": {
         "Execution mode": "Inactive/deferred",
-        "Implementation reference": "https://github.com/chris-arsenault/vellum-and-vector/blob/a616cefbeaa404cfe1aa16504f7cabaf2be1cfa6/crates/atlas-generation/src/field/people/growth.rs",
-        "Behavior / strategy": "Historical and present organization of residents belongs to the gather process. The former City growth responsibility informs placement on developed ground."
+        "Implementation reference": "crates/atlas-generation/src/field/people/growth.rs",
+        "Behavior / strategy": "Historical and present organization of residents belongs to the gather process. The referenced module holds what a City hands its people's pass each turn."
       },
       "Strategy ID": "gather-growth",
       "Strategy kind": "Transferred",
@@ -2650,7 +2620,7 @@
             "External context provider": "None.",
             "Initial condition handling": "No block state.",
             "Initial condition source": "Inapplicable.",
-            "Review notes": "The catalog selects no work for this map and resolution.",
+            "Review notes": "No work is designed for this map and resolution.",
             "Scale-specific phenomena": "No City blocks in World history",
             "Scheduling / interactions": "Not scheduled.",
             "Spatial footprint / scope": "World.",
@@ -2670,7 +2640,7 @@
             "External context provider": "Numerical society question providers only.",
             "Initial condition handling": "No City-block realization required; retain meaningful numeric land.",
             "Initial condition source": "Sampled numeric Population, BuiltUp and Standing.",
-            "Review notes": "The catalog selects no work for this map and resolution.",
+            "Review notes": "No work is designed for this map and resolution.",
             "Scale-specific phenomena": "No physical town blocks required to create regional city structure",
             "Scheduling / interactions": "Not scheduled in Region.",
             "Spatial footprint / scope": "Region.",
@@ -2974,27 +2944,12 @@
       "Strategy kind": "Unspecified"
     },
     {
-      "Applicability": [
-        {
-          "Map type": "World",
-          "Map-specific fields": {}
-        },
-        {
-          "Map type": "Region",
-          "Map-specific fields": {}
-        },
-        {
-          "Map type": "City",
-          "Map-specific fields": {}
-        },
-        {
-          "Map type": "Street",
-          "Map-specific fields": {}
-        }
-      ],
+      "Applicability": [],
       "Contract status": "Unspecified",
       "Process ID": "human.population-present",
-      "Shared contract": {},
+      "Shared contract": {
+        "Review notes": "Legacy execution carrier only. Proposed Phase 7 strategies now own the full design applicability. The Current execution strategy field on those strategies names this carrier as what covers their scope in the code today; remove the carrier when they are implemented."
+      },
       "Strategy ID": "pending-unassigned",
       "Strategy kind": "Unspecified"
     },
@@ -3151,16 +3106,16 @@
       "Process ID": "town.movement",
       "Shared contract": {
         "Active / no-op": "Active — connected City circulation",
-        "Behavior / strategy": "Site ordinary catalog destinations on the City ground, then select principal journeys between incoming approaches, centres, established destinations and underserved districts. Route the selected journeys across the known extent. Local terrain, access, reservations and existing alignments shape each path. On a slope, feeders can share an ascent. Where warranted, survey a climb along successive contours or span the drop between bearing banks. Retain usable approaches and links across rounds.",
+        "Behavior / strategy": "Site prominent catalogue places once on occupied, accessible City ground, each drawn by weighted chance from what its site and district favour, then select principal journeys between incoming approaches, centres, established destinations and underserved districts. Route the selected journeys across the known extent. Local terrain, access, reservations, standing walls and existing alignments shape each path. On a slope, feeders can share an ascent. Where warranted, survey a climb along successive contours or span the drop between bearing banks. Retain usable approaches and links across turns; routes that carry several journeys gain width and raise access. A second sitting in the same turn opens a gate wherever a road crosses a wall's standing line.",
         "Boundary condition handling": "Continue genuine outside links and keep crossing rights; unresolved external supply remains an explicit missing context, never a fictional dead end or invented external route.",
         "Boundary condition source": "Routes, markets, clients, imports, water crossings, threats and settlement connections continuing outside the City-map frame; retained wall/gate crossings and authored ways.",
         "Execution mode": "Present spatial network generation",
-        "External context provider": "Regional approaches, template and district programs, catalog destinations, entrances to parks and works, defenses, land use and the local terrain and access fields.",
+        "External context provider": "Regional approaches, template and district programs, catalog destinations, sponsors and major works, the turn's walls and gates, the land-claims summary and the local terrain and access fields.",
         "Initial condition handling": "Keep actual upstream connectivity and existing roads/works; run new route proposals through real access and rights, without refounding mini-town networks or treating City outline/district perimeter as a barrier.",
         "Initial condition source": "Inherited named primary roads, bridges, external/trade routes, strong City stencil, selected founding-template geometry policy, early district type programs and actual institution/economic destinations, terrain and retained walls/gates.",
-        "Review notes": "Routing may cross districts or follow a shared edge. Only principal routes appear on the City map. A connected junction can increase trade and workshop activity on nearby ground.",
+        "Review notes": "Routing may cross districts or follow a shared edge. Only principal routes appear on the City map. Road access raises how strongly work claims nearby ground, eases the way for the next turn's households and makes the ground along it suit them better.",
         "Scale-specific phenomena": "City-wide primary road/travel network linking urban neighborhoods and the surrounding countryside, including gate and natural-barrier crossings and route-dependent peripheral activity.",
-        "Scheduling / interactions": "Select endpoint pairs and trip demand from incoming roads, district programs and significant sites. Route those journeys over existing or proposed alignments using local geography, access and rights. Connect to an existing hillside ascent where both feeders are workable. Survey successive contours for a new climb or bearing banks for a bridge. Report access and crossings for subsequent development rounds.",
+        "Scheduling / interactions": "Select endpoint pairs and trip demand from incoming roads, district programs and significant sites. Route those journeys over existing or proposed alignments using local geography, access and rights. Connect to an existing hillside ascent where both feeders are workable. Survey successive contours for a new climb or bearing banks for a bridge. Report access and bridge crossings to the next turn's households and City steps. The step sits after the walls in every settlement turn and again after the district-ground step, when it opens the gates.",
         "Spatial footprint / scope": "Whole City generated context including main city, fringe, suburban/satellite settlements and relevant external approaches; not clipped to the district partition or an urban stencil.",
         "Time / iteration semantics": "Successive City development rounds resolve the settlement at the inherited present. Its recorded history can date a work. Spatial feedback does not advance the world clock."
       },
@@ -3187,18 +3142,18 @@
       "Process ID": "town.movement",
       "Shared contract": {
         "Active / no-op": "Active — demand-driven local street and access network",
-        "Behavior / strategy": "Seed the graph with fixed parent ways, gates, crossing links, entrances and retained paths. Derive candidate journeys between households, workplaces, services, public spaces, external approaches and potential frontage from current use and access demand. Compare direct connections, extensions of existing segments, shared approaches and branching alternatives by served journeys, walking and delivery cost, gradient, turn and junction feasibility, frontage gained, occupied/reserved land consumed, construction effort and rights. Survey candidate alignments across local terrain, using contours, feasible grades, bearing banks and constrained crossings; favor sharing useful segments where the detour is acceptable. Select a supported network increment, retaining useful existing alignments; add loops where alternative access and demand warrant them, and terminate minor lanes at real destinations rather than enforcing a grid or filling every gap. Distinguish through routes, local streets, service passages and pedestrian paths by actual use, widths and feasible access. Re-evaluate unresolved demand after plot, occupancy, public-space and crossing feedback; an accessible junction creates additional opportunities for frontage and livelihood. Stable names and route identities follow actual connectivity.",
+        "Behavior / strategy": "Each round residents give street work: every housed resident a share, more with its household's means, and in a City district the people the City records but the map has not yet housed a smaller share each. Unspent work carries to the next round. Incoming ways extend along their captured course where they are inhabited to the end or lead somewhere, and a town large enough lays crossings on its main street at the spacing its order keeps. Journeys between occupied places and daily walks are routed over streets, walking ground and kept links; they load streets and wear paths, and a town-sized place with no main street promotes its busiest occupied street. The step then gathers proposals: back lanes behind occupied plots, frontage lanes at gaps in occupied rows, lanes off occupied street ends, the template's own streets, lanes to outside and field destinations, routes a town purpose asks for, shortcuts between street ends that save enough of the walk, shared worn walks worth surfacing, worn links between streets that do not yet meet, widenings of loaded streets and outlying settlements. All are ranked by what each is worth and built in that order while street work lasts; what is left over is proposed afresh next round. A new route runs straight, is cut where ground stops it, keeps the order's spacing from streets it does not join and crosses water by ford or bridge where banks and depth allow. Roofs and stronger land claims refuse it, and weaker plots are trimmed. When nothing extended the network, a byway is sought from the nearest street toward an unmet proposal, bending round occupied ground and along a hillside. Ways are laid as main streets, roads, streets, lanes and alleys by what proposed them and how they are used, at widths their class and the town's size give and their load can widen. A district's City thoroughfares stay as fixed through routes. Nothing lays out or fills blocks.",
         "Boundary condition handling": "Preserve parent geometry and authoritative identities; generate only owned detail, retain references to outside features. Use actual shared approaches and crossing locations; when finer edge connections are unresolved, derive compatible interface anchors from common parent/border evidence or mark unresolved, never edit neighbors or invent their detailed fabric. For Region captures let activities and routes continue beyond the crop. Treat physical barriers and actual tenure as constraints, not the district label or map edge.",
         "Boundary condition source": "City→Street: immutable district ownership and parent geometry; read adjacent districts' routes, accessible destinations, rights, terrain and service catchments, including across disconnected polygon pieces where reachable. Region→Street: diffuse occupied/cultivated fringe and outside approaches, farms and services; no invented City partition. In both cases actual walls, cliffs, water, steep ground and rights constrain crossing. Crop is not a wall.",
         "Execution mode": "Present spatial network generation",
-        "External context provider": "Founding policy, site terrain/cover/water, town.signals demand and access, town.land-competition rights and frontage, town.livelihood destinations, town.collective-investment commitments, real-scale.crossings and trails, typed district responses when present.",
+        "External context provider": "The town's order, layout and founding template, walking ground and channel depth, occupied holdings with their operating ties and land claims, the round's candidate plots and site conditions, outside and field sources, kept links, town purposes, and the district's answers when present.",
         "Initial condition handling": "Preserve fixed City principal ways, parent crossings and protected ground. Region approaches and founded layout constrain but do not fully predetermine local roads. Start with known network and unmet connections, not arbitrary rectilinear blocks.",
         "Initial condition source": "For City→Street, use the selected district's authoritative polygon(s), inherited population/identity and built state, local tract useMix, fixed City roads, works, reservations and founded policy. District type owners expose composed, spatially and conditionally evaluated responses; type IDs are provenance only. For Region→Street, use the founded settlement/story, households, livelihoods, tenure, occupied ground, fields and approaches without a required district. Both use present physical terrain, water, ecology and retained authored features.",
-        "Review notes": "The process consumes typed, conditional responses (e.g. demand, candidate ranking, rights, permeability, constraints, cost/support) from their owners, evaluated against the current candidate geometry and feedback. No dispatch, branching, constants or templates keyed to Economic/Social/Trait IDs. Region input supplies equivalent contextual responses without district selection. Design contract: mechanism and obligations, not a claim that all algorithmic changes already exist.",
+        "Review notes": "The step reads the town's order where it would otherwise hold numbers of its own: the street work each resident gives, the spacing a new route keeps, how far a back lane runs, the spacing of a main street's crossings, the saving that earns a shortcut, how far the town lays longer frontage lanes ahead of building and turns them toward its own bearing, and what a worn way is worth beside other street work. It has no branch keyed to Economic/Social/Trait IDs; a district's map differs in its fixed City roads and in the street work of its people not yet housed. The step makes no draw of its own: every choice ranks and takes the most worthwhile, and chance reaches it through the plots and outlying sites it is offered. The strategy is registered and runs in every development round.",
         "Scale-specific phenomena": "Irregular connected street hierarchy, blocks, common approaches, meaningful dead ends, alleys and traversable entrances at true widths; network density and shape emerge from local competing demands and constraints.",
-        "Scheduling / interactions": "Choose journey/connection proposals in successive rounds; expose route network, frontage, reachable cost and crossing requests to claims, livelihood and premises. Crossings return feasibility, investment returns actual funded rights, and new occupied premises return demand. Preserve already accepted usable routes unless authorized local change warrants re-survey.",
+        "Scheduling / interactions": "First of the town's steps in every development round, after cultivation. The streets it lays open frontage for the round's premises; the round's occupied premises, their journeys and the walks they wear are what the next round's proposals come from. Water crossings are surveyed inside the step. A street once laid is not removed or re-surveyed; it can be widened or extended.",
         "Spatial footprint / scope": "Street physical footprint plus actual adjacent and outside context; City ownership is fixed, Region settlement fringe is diffuse.",
-        "Time / iteration semantics": "Iterative present-state spatial development at inherited date; no demographic years, new macro resource ledger or repeated historical transactions. Carry accepted commitments between rounds; stop when proposed changes cease to be supported or the configured development budget is exhausted.",
+        "Time / iteration semantics": "Iterative present-state spatial development at inherited date over a fixed number of development rounds, each starting from the streets, buildings and working land the round before left; no demographic years, new macro resource ledger or repeated historical transactions. Unspent street work carries between rounds.",
         "Verification": "Alter terrain, demand, rights or shared access and obtain meaningful network variation, rather than a type-to-layout mapping. Both parent paths preserve actual approach connectivity; no severed parent roads, duplicate crossings or unsourced cross-border links."
       },
       "Strategy ID": "local-circulation",
@@ -3368,19 +3323,19 @@
       "Shared contract": {
         "Active / no-op": "Active — the ground the City's districts cover",
         "Behavior / strategy": "Hand the turn's walls to the society rounds, then find the ground districts cover: where claims hold it and more of it is built than not, closed over small gaps and limited to the principal settlement's body. Land use inside a district belongs to that district's street map; the City resolves none.",
-        "Boundary condition handling": "Continue legitimate development and services to supported places outside the main districted body and across the City computational edge via real external context. Never infer that the map's selected outline or a fortification forbids all outside building.",
-        "Boundary condition source": "Captured City hinterland's food/trade/roads, neighboring settlements and employment, incoming supply/capacity and established named connections; physical coastline/barriers and prior walls.",
+        "Boundary condition handling": "The district ground is the principal settlement's own body. The built body nearest the seat is the settlement's; each other body near it goes to the settlement whose people draw it most strongly for its distance, so a city keeps a quarter that has grown to reach a village and a neighbouring town of like size keeps its ground. Banks joined by a surveyed bridge count as one body. Ground outside the City frame is not held; the rest of the map stays countryside and neighbouring villages.",
+        "Boundary condition source": "Neighbouring settlements with their census, the captured settlement's centre, built radius and census, bridge crossings on the principal roads, reserved places and the settled outline.",
         "Execution mode": "Present spatial fabric realization",
-        "External context provider": "Society stock/census and economic offers, City stencil/selected template, town.districts/district-programs, land competition, civic/fortification investment, movement, physical landscape and GIS authority.",
-        "Initial condition handling": "Condition numeric built intensity on stencil strongly enough to make the main urban body clearly distinct from rural surroundings while allowing substantial type-specific open ground inside and supported development outside. Respect actual stock/land and don't invent an extra epoch.",
-        "Initial condition source": "Settled outline and regional society stocks, district programs and traits, local activity and access fields, land claims, civic and defensive reservations and terrain.",
-        "Review notes": "City writes dominant use, secondary use and the local mix. Street owns local circulation, parcels and buildings.",
-        "Scale-specific phenomena": "Strongly stencil-influenced developed urban body with distinctive typed district morphologies, real voids, optional walls and viable peri-urban/rural satellite development. Neighborhoods generate their own mixed-use ground. Shops and workshops can concentrate away from principal streets and spread over locally accessible ground. Arterials and connected junctions add opportunities. Show prominent pockets on the City map and carry the local housing, trade and workshop mix into Street refinement.",
-        "Scheduling / interactions": "Read the latest land claims, destinations, roads and investment. Supply occupied frontage and land-use shares for later City rounds, final district formation and finer maps.",
-        "Spatial footprint / scope": "Entire City map's generated geography. Strong interior stencil bias, sparse conditional outskirts; no city stencil clipping for legitimate outer sites.",
+        "External context provider": "The land-claims summary, road access, the City stencil and founding template, the turn's walls, reserved places and the settlement records.",
+        "Initial condition handling": "The settled outline strengthens claims only where people or buildings already hold the ground; it claims no unoccupied land. No step fills an outline or sets a coverage.",
+        "Initial condition source": "The land-claims summary, road access, the settled outline, the turn's walls and reserved places.",
+        "Review notes": "The City resolves no land use. The final partition publishes each district's road-bounded pieces as its tracts, with the people and built share measured on each and the housing, trade and workshop shares the district's program asks for. The district's street map owns land use, local circulation, parcels and buildings.",
+        "Scale-specific phenomena": "The body of ground the city's districts divide: held by claims and more built than not, closed over small gaps, with reserved places and protected ground cut out of it. A park or court may cut it into several pieces, and every inhabited piece is still districted.",
+        "Scheduling / interactions": "After the principal roads in every settlement turn. The roads then sit a second time to open gates on the walls it has handed on, the next turn's households read those walls, and the final partition divides the ground it finds.",
+        "Spatial footprint / scope": "The principal settlement's body inside the City frame.",
         "Time / iteration semantics": "Successive City development rounds resolve the settlement at the inherited present. Its recorded history can date a work. Spatial feedback does not advance the world clock."
       },
-      "Strategy ID": "urban-blocks",
+      "Strategy ID": "district-ground",
       "Strategy kind": "Algorithm",
       "Clock": "Present",
       "Required bindings": [
@@ -3403,18 +3358,18 @@
       "Process ID": "town.construction",
       "Shared contract": {
         "Active / no-op": "Active — physical premises and building fabric",
-        "Behavior / strategy": "Use accepted parcels, viable access and local occupation/work/service demand to propose premise arrangements. Compare alternative building envelopes and footprints against usable frontage, access to internal courts, terrain/grade, setbacks and shared rights, existing structures, materials/standing, sunlight or exposure where supported, circulation/loading and available ground. Vary building depth, width, attachment, orientation, height/capacity and open-yard arrangement according to viable uses and supported construction, not type-specific forms. A single parcel can support several buildings or mixed ground-floor and upper-floor uses, while some ground remains garden, working yard, shared court or unbuilt. Compete for frontage and capacity; evaluate fit and service access before committing. Retain authored structures and inherited major works with actual entrances, refine their surroundings without moving them. Expose occupancy capacity and unresolved need to livelihood and parcel competition; new entrances and working uses affect circulation. Assign addresses from stable street frontage and access order after geometry is accepted, preserving known address identity and shared-access relationships.",
-        "Boundary condition handling": "Preserve parent geometry and authoritative identities; generate only owned detail, retain references to outside features. Use actual shared approaches and crossing locations; when finer edge connections are unresolved, derive compatible interface anchors from common parent/border evidence or mark unresolved, never edit neighbors or invent their detailed fabric. For Region captures let activities and routes continue beyond the crop. Treat physical barriers and actual tenure as constraints, not the district label or map edge.",
+        "Behavior / strategy": "Each round residents give building labour, more where occupied households have means; unspent labour carries over. The round's sites are plots offered along streets, round inhabited open land and beside a participating place such as a market or farmstead, kept only where people already live near: standing premises, the seat, an inhabited City tract or a working destination. A funded collective project may take a nearby site by a draw. Otherwise every kind of business and institution bids for the site with the custom and supply it reaches there, how well the place fits it, the working floor the town still lacks and the template's favour as strongly as the town shows it, set against its cost. Busy frontage counts as far as the town's order keeps trade to it; premises of one family make their street cheaper for more of that family while what the town already has deters them; the town's own signature trades bid above the rest. One business wins a weighted draw, and a further draw sets it against the living floor the town lacks to choose business or housing. Housing is a farmstead by a rural draw, else a household form by its means: where the City found a district's households with more ground than a street household's, that share takes crofts, courtyard houses and compounds, and where less, that share takes places in lodging courts. Sites are then built in an order drawn by their worth, a few premises at a time, while labour lasts and the town still lacks that floor. A premises takes a plot from its own range of sizes, larger or smaller as the town's plots stand beside an ordinary town's and never under the least its kind works on; a commissioned work and a place inside another's court keep their own size. A household's means set the lot it was born to beside what its work brings in, and where the order defers to standing a share of households take as their lot the rank their site's regard holds among the round's open sites. Attached forms share walls. Upkeep closes the round: each holding's condition follows its standing, care and exposure, and its claim on its land follows its means, protection and occupation.",
+        "Boundary condition handling": "Preserve parent geometry and authoritative identities; generate only owned detail, retain references to outside features. Use actual shared approaches and crossing locations; when finer edge connections are unresolved, derive compatible interface anchors from common parent/border evidence or mark unresolved, never edit neighbors or invent their detailed fabric. For Region captures let activities and routes continue beyond the crop. A district's street map offers plots only inside the district's outline and on the map.",
         "Boundary condition source": "City→Street: immutable district ownership and parent geometry; read adjacent districts' routes, accessible destinations, rights, terrain and service catchments, including across disconnected polygon pieces where reachable. Region→Street: diffuse occupied/cultivated fringe and outside approaches, farms and services; no invented City partition. In both cases actual walls, cliffs, water, steep ground and rights constrain crossing. Crop is not a wall.",
         "Execution mode": "Present spatial premises realization",
-        "External context provider": "Parcel claims and rights, movement and crossing network, town.livelihood occupancy/use demand and capacity, built-stock and condition readouts, physical exposure, local collective commitments and district response owners.",
-        "Initial condition handling": "Use inherited current stock and City mix or Region settlement evidence as constraints on plausible scale/uses, not per-cell counts or exact area optimization. Preserve parent major structures, reserves and valid existing geometry.",
+        "External context provider": "The town's order, template and signature trades, the plots the round offers with their site conditions and the custom and supply reachable from each, occupied holdings and their floor space, pledged collective projects, commissioned major works, walking ground, and the district's answers when present.",
+        "Initial condition handling": "Use inherited current stock and City mix or Region settlement evidence as constraints on plausible scale/uses, not per-cell counts or exact area optimization. Preserve parent major structures, reserves and valid existing geometry. A district's tracts bring the City's finding of how tightly households live: the built ground a resident has there beside a one-storey street household's.",
         "Initial condition source": "For City→Street, use the selected district's authoritative polygon(s), inherited population/identity and built state, local tract useMix, fixed City roads, works, reservations and founded policy. District type owners expose composed, spatially and conditionally evaluated responses; type IDs are provenance only. For Region→Street, use the founded settlement/story, households, livelihoods, tenure, occupied ground, fields and approaches without a required district. Both use present physical terrain, water, ecology and retained authored features.",
-        "Review notes": "The process consumes typed, conditional responses (e.g. demand, candidate ranking, rights, permeability, constraints, cost/support) from their owners, evaluated against the current candidate geometry and feedback. No dispatch, branching, constants or templates keyed to Economic/Social/Trait IDs. Region input supplies equivalent contextual responses without district selection. Design contract: mechanism and obligations, not a claim that all algorithmic changes already exist.",
-        "Scale-specific phenomena": "True-size irregular blocks, lots, attached/detached buildings, courts, yards, workshops, mixed-use premises and addressable entrances; coherent local differences in density and morphology without preset district layouts.",
-        "Scheduling / interactions": "Propose/fit premises during present rounds against current claims and access; return capacity, entrances and changed demand to movement and claims. Finalize stable premise/site/entrance/address relationships before publication. No separate macro construction history.",
+        "Review notes": "Chance enters at each site: the sample that sets its plot size, setback and household form, the draw for a collective project, the draw among business bids, the draw between business and housing, the rural draw, the order sites are built in, and the lot and standing its household draws, which hold from round to round. The step reads the town's order for the plot offered, how far apart lots lie, how much birth counts beside work, how strongly standing draws standing, how far trade keeps to busy frontage, how strongly the template shows, how much like trades draw together and how much signature trades outbid the rest. It has no branch keyed to Economic/Social/Trait IDs: a district's roles and traits reach it as what each site asks for, and a standalone town has no district. The strategy is registered and runs in every development round.",
+        "Scale-specific phenomena": "True-size irregular blocks, lots, attached/detached buildings, courts, yards, workshops, mixed-use premises and addressable entrances; coherent local differences in density and morphology without preset district layouts. An early difference grows: a great street beside a common one, and a street of one trade.",
+        "Scheduling / interactions": "After movement, livelihood, land competition and collective investment in every development round, on the frontage the round's streets opened. Upkeep follows and closes the round, when the town's approaches are checked against the new roofs. The premises a round adds supply the next round's journeys, custom, pledges and street work. Addresses are assigned at publication. No separate macro construction history.",
         "Spatial footprint / scope": "Street physical footprint plus actual adjacent and outside context; City ownership is fixed, Region settlement fringe is diffuse.",
-        "Time / iteration semantics": "Iterative present-state spatial development at inherited date; no demographic years, new macro resource ledger or repeated historical transactions. Carry accepted commitments between rounds; stop when proposed changes cease to be supported or the configured development budget is exhausted.",
+        "Time / iteration semantics": "Iterative present-state spatial development at inherited date over a fixed number of development rounds, each starting from the streets, buildings and working land the round before left; no demographic years, new macro resource ledger or repeated historical transactions. Unspent building labour carries between rounds.",
         "Verification": "Same parent mix can produce varied layouts from access, ground and rights; changing conditional responses changes morphology and use viability without type-specific branches. No overlaps with roads, fixed works or protected ground, no duplicate people/capital, plausible addresses and connected entrances."
       },
       "Strategy ID": "premises",
@@ -4147,27 +4102,12 @@
       "Strategy kind": "Unspecified"
     },
     {
-      "Applicability": [
-        {
-          "Map type": "World",
-          "Map-specific fields": {}
-        },
-        {
-          "Map type": "Region",
-          "Map-specific fields": {}
-        },
-        {
-          "Map type": "City",
-          "Map-specific fields": {}
-        },
-        {
-          "Map type": "Street",
-          "Map-specific fields": {}
-        }
-      ],
+      "Applicability": [],
       "Contract status": "Unspecified",
       "Process ID": "human.land-era",
-      "Shared contract": {},
+      "Shared contract": {
+        "Review notes": "Legacy execution carrier only. Proposed Phase 7 strategies now own the full design applicability. The Current execution strategy field on those strategies names this carrier as what covers their scope in the code today; remove the carrier when they are implemented."
+      },
       "Strategy ID": "pending-unassigned",
       "Strategy kind": "Unspecified"
     },
@@ -4230,16 +4170,16 @@
       "Process ID": "town.districts",
       "Shared contract": {
         "Active / no-op": "Active — final geometry of strongly typed generative City districts",
-        "Behavior / strategy": "Identify the principal connected urban body before cutting reserved ground so pieces separated by reservations remain districtable. Cut precincts along principal roads, walls and rivers. Grow districts from founders over actual shared borders using distance, width of contact, through routes, provisional program, economic character and service load. Associate disconnected pieces with an existing program where applicable. Measure residents by area overlap.",
+        "Behavior / strategy": "Take the ground the construction step found for the districts: the principal settlement's built body, identified before reserved ground is cut from it so pieces separated by reservations remain districtable. Cut it into precincts along principal roads, walls and rivers and round its most strongly claimed spots. Grow districts from founders over actual shared borders using distance, width of contact, through routes, provisional program, economic character and service load. Associate disconnected pieces with an existing program where applicable. Measure residents and built ground by area overlap. Keep each district's road-bounded pieces as its tracts, each with the people and built share measured on it and the housing, trade and workshop shares the district's program asks for. Record on each district its program, the founding policy with its civic order, its residents, built share and adjoining districts.",
         "Boundary condition handling": "Retain genuine connections and memberships across the cropped City frame; do not force suburban or rural sites into an artificial district, or stop development at the district perimeter.",
         "Boundary condition source": "Outside approaches, past city walls, neighboring town/market connections and regional settlements, river/terrain continuations, authored precinct and district rights across the map edge.",
         "Execution mode": "Present spatial organization / definitive geometry",
         "External context provider": "Earlier town.districts/district-programs strategy, selected founding template, land-right and economic claims, real constructed intensity and precincts, movement, defense, terrain and GIS named places.",
         "Initial condition handling": "The stencil strongly locates the main urban body, while later development may occur outside. Preserve the earlier generated district role/type proposals and their physical consequences instead of assigning type to an already cut map; keep existing authored districts.",
         "Initial condition source": "Retained district programs, settled outline, reserved ground, roads, defenses, river courses, household and built fields, civic works and previous claims.",
-        "Review notes": "A district may have several polygon pieces. A point contact does not make two districts neighbors. The complete districtable body is assigned without a count or population quota.",
-        "Scale-specific phenomena": "Final authoritative space-filling polygons that preserve categorical Economic + Social + selected Trait combinations and intentional voids.",
-        "Scheduling / interactions": "After categorical district programs and existing City development/POI/defense/land uses have interacted, fix the polygon, identity and ALL selected catalog IDs. Street inherits; ClassificationPublication only publishes.",
+        "Review notes": "A district may have several polygon pieces. A point contact does not make two districts neighbors. The complete districtable body is assigned without a count or population quota. Districts cover ground that is built on; the rest of the map is the city's countryside and neighbouring villages. A district's street map takes its tracts as its ground and divides them into quarters.",
+        "Scale-specific phenomena": "Final authoritative district polygons over the city's built body, with their road-bounded tracts, that preserve categorical Economic + Social + selected Trait combinations and intentional voids.",
+        "Scheduling / interactions": "Once, after the last settlement turn, when the district programs, land claims, walls, places and roads have answered the households turn after turn: fix each district's polygon, identity, ALL selected catalog IDs and tracts. Street inherits; ClassificationPublication only publishes.",
         "Spatial footprint / scope": "Main strongly stencil-influenced districtable urban territory only; countryside, satellites and supported outer sites remain allowed outside it.",
         "Time / iteration semantics": "Successive City development rounds resolve the settlement at the inherited present. Its recorded history can date a work. Spatial feedback does not advance the world clock."
       },
@@ -4267,15 +4207,15 @@
       "Process ID": "town.districts",
       "Shared contract": {
         "Active / no-op": "Inherited — final district ownership and responses",
-        "Behavior / strategy": "Retain final City district identity, polygon pieces, established commitments and selected catalog identity/provenance. Expose composed conditional responses through the district-type owners to local mechanisms; evaluate responses against current candidate geometry and feedback rather than hard-coded process type branches. Region-sourced maps have no required district and use equivalent contextual inputs from settlement/site owners.",
+        "Behavior / strategy": "Where the map's outline holds exactly one City district, capture it with the City's records inside its frame: its tracts, principal roads, walls and gates, parks and squares, major works, prominent places, buildings and crossings. The district's saved policy becomes the town's, so template, civic order and craft come from the City. Each tract brings the people and built share the City measured on it and the housing, trade and workshop shares the district's program asks for; a tract with more developed ground than a template quarter holds is divided into quarters along the template's alignment. Before each of the town's steps every holding and offered plot is answered from the district catalogue's entry for the district's roles and traits, evaluated against the land, slope, built share, access and any outgrown wall at the site and against the tract's mix. The district's role multiplies the custom a site already has, by as much as the town's order shows character, and offered plots outside the district's outline are dropped. The City's finding of how tightly households live reaches each site: it sets the share of households that take spacious forms or places in lodging courts, how readily a crowded household builds upward and how large the plots the district offers are. The principal roads keep their City identities, names and widths as fixed through routes. A standalone town has no district and none of these inputs.",
         "Boundary condition handling": "Fixed City district ownership is not a traffic or service wall. Neighboring identities, approaches, actual cross-edge access, rights and environmental effects remain read-only. Do not force Region settlement into a fixed district.",
         "Boundary condition source": "Fixed City district ownership is not a traffic or service wall. Neighboring identities, approaches, actual cross-edge access, rights and environmental effects remain read-only. Do not force Region settlement into a fixed district.",
         "Execution mode": "Inheritance / read-only boundary input",
         "External context provider": "GIS district geometry, City circulation and inherited records.",
         "Initial condition handling": "Retain immutable parent geometry and catalog provenance. Conditional response evaluation remains owned by the district types; no type-specific logic or new district selection in Street mechanisms.",
-        "Initial condition source": "City district captures use finalized polygon(s), retained program/trait identities, current useMix, inherited works, reserves, routes, tenure and society. Region captures have no City district inheritance.",
-        "Review notes": "Street design: conditional type responses belong exclusively to their district-type owners; no type-ID branches or district-specific constants in Street mechanisms. Region-sourced context uses the same generic interfaces. This contract does not itself advance historical time.",
-        "Scale-specific phenomena": "District geometry and identity are already fully resolved at City scale.",
+        "Initial condition source": "City district captures use the finalized polygon, the retained program with its roles and traits, the saved founding policy with its civic order, each tract's people, built share and use mix, the district's residents and built area, inherited works and reserves, principal roads and outgrown walls. Region captures have no City district inheritance.",
+        "Review notes": "Conditional type responses belong exclusively to the district catalogue; no type-ID branches or district-specific constants in Street mechanisms. A standalone town has no district and receives no such answers. The strategy binds no algorithm of its own: selecting it lets founding capture the district. This contract does not itself advance historical time.",
+        "Scale-specific phenomena": "District geometry and identity are already fully resolved at City scale; the street map divides the district's tracts into quarters.",
         "Scheduling / interactions": "Conditionally bind for City district source only, prior to local development; response evaluations may be repeated against the current working state, but no district redraw or reselection.",
         "Spatial footprint / scope": "The Street map's portion of inherited City districts.",
         "Time / iteration semantics": "No elapsed time; no district reorganization."
@@ -4303,14 +4243,14 @@
       ],
       "Shared contract": {
         "Active / no-op": "Active — inherit/resolve founding template policy",
-        "Behavior / strategy": "Retain the selected founding template or resolve a missing selection from the site survey. The template influences economic and social draws, tenure and development. The Surveyor’s Ring reserves a central court and favors alignments around it. District traits draw on their own local evidence.",
+        "Behavior / strategy": "Retain the policy saved on the settlement's record, or resolve a missing one from the site survey on independent draws: the founding template, among the templates the site makes eligible; the civic order, drawn from the same site evidence on a roll of the settlement's own; the craft the settlement practises everywhere, likelier the stronger its medium lies and the more it is already practised at the site, and often none; and the settlement's roll for its walls. A creator may ask for a template, a civic order or a craft. The template influences economic and social draws, tenure and development. The civic order weighs the resident characters the districts take and how readily the town walls itself, and is saved with the policy so each district's street map inherits it. The Surveyor’s Ring reserves a central court and favors alignments around it. District traits draw on their own local evidence.",
         "Boundary condition handling": "Keep real named connections and physical preconditions; do not pretend an absent ferry, stable door or shore access exists.",
         "Boundary condition source": "Parent/nearby roads, shore/river connections, neighboring cultures/claims/rights and magical door destinations when supported.",
         "External context provider": "Town founding and template declarations, settlement history/GIS identity and site conditions, POI/major-work catalog eligibility, culture/political rights and real physical/magical affordances.",
         "Initial condition handling": "Keep original selected template/authoring if present; only resolve a missing selection from actual eligible site evidence, not arbitrary default ideology or a novel city center. No added people/years.",
         "Initial condition source": "Captured settlement identity/kernel, any selected template, surviving rights, founding history, named institutions/works, site elevation/water/access, external exchanges and applicable magical medium/practice.",
-        "Review notes": "The district catalog supplies the identities. Ordinary is the neutral, exclusive trait.",
-        "Scale-specific phenomena": "Settlement-wide rules for district founding, reserved ground and access.",
+        "Review notes": "The district catalog supplies the identities. Ordinary is the neutral, exclusive trait. Template, civic order and craft are independent choices, so any template can meet any order; a record that says households are free rules out an order that holds them.",
+        "Scale-specific phenomena": "Settlement-wide rules for district founding, reserved ground, access and the town's defence.",
         "Scheduling / interactions": "Bind inherited site/template rules before district trope selection, then expose selected combo's supported layout/tenure/access consequences to ordinary movement, land competition, investment, construction and Street.",
         "Spatial footprint / scope": "City settlement and relevant mapped approaches; record retained policy for Street refinements.",
         "Time / iteration semantics": "Present-state inheritance/selection only; no elapsed founding years."
@@ -4341,17 +4281,17 @@
         "Behavior / strategy": "List the existing institutions and locally sited major works as located sites, so the principal roads have them as destinations. No ground is reserved round them at City scale.",
         "Boundary condition handling": "Retain external support/catchment when present and signal unknown support rather than assuming it away.",
         "Boundary condition source": "Sponsors, customers and constituency outside the City frame, public travel/services, political claims crossing the city border.",
-        "External context provider": "Existing institution/patron and POI/major-work catalogue, selected template, early town.districts type programs, public rights, society investment/Standing and external constituency.",
+        "External context provider": "Recorded institutions and major works inside the City frame, and the works the City has commissioned.",
         "Initial condition handling": "Honor existing commitments and authored sites; use actual inherited resources and institutions, not fresh centuries of investment.",
-        "Initial condition source": "Sited works and named institutions, district programs, local land claims, occupied ground, tree cover, terrain, approaches and available civic backing.",
-        "Review notes": "A dedicated park has a land claim, a footprint and stewardship. Forest and undeveloped ground can also remain open independently.",
-        "Scale-specific phenomena": "Substantial civic, institutional and shared-service precinct rights/land reserves that shape roads, public open space and development.",
-        "Scheduling / interactions": "The regional City works operation sites new works in the first round across the known settled extent. It preserves established sites, tests each family’s site needs against local terrain and city-wide standing, and reserves grounds using catalog reach and orientation. Civic investment and movement consume those sites.",
-        "Spatial footprint / scope": "Main city plus credible outer institutions/works; a precinct may extend beyond the urban core.",
+        "Initial condition source": "Sited works and named institutions, each with where it stands and the ground it holds.",
+        "Review notes": "The strategy lists the sponsors that roads lead to and reserves no precinct. Commons, gardens and public greens are placed on a district's street map, by that town's collective investment and construction.",
+        "Scale-specific phenomena": "Institutions and major works as destinations of the principal roads.",
+        "Scheduling / interactions": "The regional City works operation sites new works once, in the map's first settlement turn, across the known settled extent. It preserves established sites and tests each family’s site needs against local terrain and the city's standing works. This step lists the sited works and recorded institutions in every turn, before the walls; the prominent places and the principal roads read the list.",
+        "Spatial footprint / scope": "Main city plus credible outer institutions/works inside the City frame.",
         "Time / iteration semantics": "Successive City development rounds resolve the settlement at the inherited present. Its recorded history can date a work. Spatial feedback does not advance the world clock."
       },
       "Composition order": 1,
-      "Strategy ID": "civic-precincts",
+      "Strategy ID": "sponsor-destinations",
       "Strategy kind": "Algorithm"
     },
     {
@@ -4373,17 +4313,17 @@
         "boundary"
       ],
       "Shared contract": {
-        "Active / no-op": "Active — funded defensive-wall/enclosure decisions",
-        "Behavior / strategy": "Compare enclosure candidates around occupied ground at several density levels across the full City extent. Value the additional inhabitants and ground protected against the effort of the proposed sections. Local standing and supporters fund construction over rounds. Existing investments consume effort and may warrant upkeep or fall into disuse as occupation changes. Movement establishes gates where usable routes cross the works.",
+        "Active / no-op": "Active — city walls walked into being, era by era and turn by turn",
+        "Behavior / strategy": "Raise walls a section at a time; nothing names a kind of wall. The map's first turn tells the town's past: each era its record tells of builds against the town as it then stood, on the most crowded share of today's built ground equal to its share of today's people and leaning its own way, and an era's wear follows. In every turn the present era builds against the city as it stands. A season's town draws a few edges of its built body, between nearly all of the town and its core, and takes one, the more worthwhile the likelier; a civic order that holds a citadel draws every edge in round more crowded ground. The town's site, its standing as a realm's seat, a contest for it and its civic order weigh how readily it defends itself, and a draw for the era scales that into how threatened it was. The work a season gives follows from that threat and the worth of the edge, out of the town's standing stock or what its supporters can do in the turn's years. Builders work one after another: each takes the wall up where its line was left loose, or sets out on a stretch of edge with none of the town's wall in sight, and walks a ribbon of ground along the edge, drawn toward wall that already lies near, until it joins its town's wall, reaches water too wide to cross or spends its work. A wall the present era has begun keeps its line through later turns. Wall of earlier eras falls in patches that shift from era to era, sooner where built ground presses on it or the quarter about it lies in ruin. The ground each wall shelters is then found: what it makes someone coming from outside go a long way round to reach.",
         "Boundary condition handling": "Respect real connections and defense geography; do not invent attackers, outside supply, or routes to force a wall.",
         "Boundary condition source": "External threats, hinterland approaches, connected towns/trade, neighboring rulers, coast/water defenses and authored boundary walls.",
-        "External context provider": "Society/defense, inherited fortifications and named rights, city stencil and template, early district-programs, civic sponsors, movement and terrain/water.",
+        "External context provider": "The settlement's record (its eras with their townsfolk and any contest for it), the founding policy's site, seat and civic order, the settlement's own roll for its walls, the land-claims summary, road access, standing works, slope and water, and the walls and gates already recorded.",
         "Initial condition handling": "Resolve historical City construction episodes within founding-to-present time; existing walls and authored remains retain identity/era. Present society stocks constrain what could have been built and maintained, but are not generated anew by local City history.",
         "Initial condition source": "Inherited settlement founding/history/age, existing GIS walls/forts/gates, earlier template policy and district historical layers; supported regional threats/politics/resources, defensible terrain, trade ways, civic authority and accumulated construction.",
-        "Review notes": "A city can have no funded wall or a partial enclosure. Small walls have to justify their cost against city-wide alternatives.",
+        "Review notes": "A circuit, an arc open to one side, an old wall deep inside a later one, a stump, a ruin and no wall at all are what the walks and the wear leave for different towns, histories and rolls. Every wall with a stretch still standing is on the finished map, whether or not it shelters any ground. Chance enters in the edges an era weighs and the one it takes, how each era's town leaned, where and which way each builder sets out, how the era's line sways about the edge, how threatened each era was, the turn today's builders begin in and the stretches wear takes.",
         "Scale-specific phenomena": "Supported defensive projects: no wall, one or multiple partial/full walls, inner compounds, old retained rings and gate/crossing needs independent of district boundary.",
-        "Scheduling / interactions": "Read district and land claims, prior investment and the developing settlement before committing sections. Return the funded lines to circulation and partition. Later rounds can leave an older enclosure inside the occupied city.",
-        "Spatial footprint / scope": "City and its defensible built sites, including inner seats and outlying guard/defensive stations where supported.",
+        "Scheduling / interactions": "In every settlement turn, after the land claims and before the principal roads. The roads cross a standing wall at a cost and open gates where they cross it; the final partition cuts precincts along the walls. The construction step hands the turn's walls to the society rounds, where sheltered ground holds more people and is worth more to investment by the share of the wall that stands, so people and works gather behind what stands before the next turn's builders read the city. An earlier era's wall that shelters too small a share of today's people is recorded as outgrown and can stand inside the occupied city.",
+        "Spatial footprint / scope": "The city's own built ground on the City map: the body joined to its most crowded place, with the gardens, yards and ponds that body surrounds, and a ribbon of ground along its edge. A quarter as crowded that lies apart across open fields is not walled with it.",
         "Time / iteration semantics": "Successive City development rounds resolve the settlement at the inherited present. Its recorded history can date a work. Spatial feedback does not advance the world clock."
       },
       "Composition order": 2,
@@ -4409,16 +4349,16 @@
         "boundary"
       ],
       "Shared contract": {
-        "Active / no-op": "Active — overlapping City-scale land claims",
-        "Behavior / strategy": "Summarise each cell of the mapped settlement for the City's other steps: its people and built share with those of the ground round it, how strongly homes and work claim it, its farms and ruins, and whether the template reserves it. The outline favors the urban core and permits supported outskirts.",
+        "Active / no-op": "Active — City-scale summary of how firmly each cell is held",
+        "Behavior / strategy": "Summarise each cell of the mapped settlement for the City's other steps: its people and built share with those of the ground round it, how strongly homes and work claim it, its trade, the standing works on its built ground, its crowding, its farms and ruins, and whether it is reserved by the template, by water or by a protected place. The district program's roles and traits weight the home and work claims by what the local land offers. Standing works count for more behind a wall, by the share of its circuit that stands. The outline favors the urban core and permits supported outskirts.",
         "Boundary condition handling": "Respect external land/service claims and leave ambiguous rights unresolved when not supported; no artificial cutoff at urban core or City map boundary.",
         "Boundary condition source": "Outside landholders, trade/workplace demands, adjoining jurisdiction and cultivated supply, major approach routes.",
         "External context provider": "Society owner, City stencil, district-programs, template tenure policy, investment, regional economic support, terrain and main circulation.",
         "Initial condition handling": "Treat numeric stocks and inherited rights as facts, not as exact building allocations; do not introduce a new population field or retroactive history.",
         "Initial condition source": "Inherited people, built stock, farmland and rights, founding template, Economic and Social roles, selected traits, reserved ground, major works and approaches.",
-        "Review notes": "Each tract can support multiple uses. The mapped dominant use communicates the local balance.",
-        "Scale-specific phenomena": "Territory-scale neighborhood character, development intensity and public/private/common land competition before City street/district geometry is fixed.",
-        "Scheduling / interactions": "Return changing claims to investment, movement and construction before final district formation.",
+        "Review notes": "The summary decides no land use. The construction step finds the ground the districts divide from it, and land use inside a district belongs to that district's street map.",
+        "Scale-specific phenomena": "How firmly each part of the settlement is held, by homes, work, farms or ruins, and how built it is, before the City's district geometry is fixed.",
+        "Scheduling / interactions": "In every settlement turn, after the district programs. The walls, the prominent places, the principal roads, the district-ground step and the final partition read the summary.",
         "Spatial footprint / scope": "Across City urban body, suburbs, outskirts and supported satellite/roadside settlement, not only inside a district.",
         "Time / iteration semantics": "Successive City development rounds resolve the settlement at the inherited present. Its recorded history can date a work. Spatial feedback does not advance the world clock."
       },
@@ -4445,15 +4385,15 @@
       ],
       "Shared contract": {
         "Active / no-op": "Active — generative district types and competing morphology",
-        "Behavior / strategy": "Found districts on the built ground of the settled extent. The reach of a charter quarter, the catchment scale parameter and local occupation govern founder spacing. Draw one Economic role and one Social character with positive starting weights modified by local society, site evidence and template affinity. Draw at least one Trait. Repeated choices anywhere in the city take a progressively larger penalty. Ordinary ends the draw. Extra distinct traits have declining odds. Eligible magical traits require their medium or existing evidence.",
+        "Behavior / strategy": "In every settlement turn, found new district centres on ground of the principal settlement that is more built than not and lies beyond the reach of the centres already founded. A centre serves as far as the settled area warrants in that turn, by the reach of a charter quarter, the city's breadth and the catchment scale control, so a city that gathers onto less ground founds more centres where it has come to stand. For each new centre draw one Economic role and one Social character by weighted chance: positive starting weights from local society and site evidence, the template's affinity, and the city's civic order, which weighs resident characters only. Draw at least one Trait from local evidence. Repeated choices anywhere in the city take a progressively larger penalty. Ordinary ends the draw. Extra distinct traits have declining odds. Eligible magical traits require their medium or existing evidence. Each program's influence then spreads over the lattice by travel cost for the City's other steps to read.",
         "Boundary condition handling": "Keep true outside access, rights and context and allow city-edge roads/outlying settlement without treating stencil or map outline as impassable. Do not invent off-map patrons, funding, religions or production.",
         "Boundary condition source": "Actual external roads/markets/clients, influential neighboring settlements, river/harbor crossings, outside rights/people, authored district continuation and surrounding physical/magical conditions.",
         "External context provider": "District-type catalog and selected founding template, actual society/economy, authored history, ecological/animal/magical physical media, POI/works, terrain/water and live land/movement/construction feedback.",
         "Initial condition handling": "Preserve authored and retained district identities and account for them in city-wide repeat weights. New districts draw economic, social and trait entries with seeded local weights.",
-        "Initial condition source": "District catalog, retained districts, template, settled extent, population, built ground, wealth, trade, provision, approaches, tenure, local terrain, magical media and known features.",
-        "Review notes": "Each effective trait shapes land use and access throughout the ward. Only the spring and notable resident also have a localized origin. Independent catalogue places and major works retain their own sites.",
-        "Scale-specific phenomena": "Economic and social roles and one or more traits shape City development. Ordinary contributes no additional effect.",
-        "Scheduling / interactions": "Found programs early enough to affect movement, claims, investment and construction. Retain their identities and contributions through the final partition.",
+        "Initial condition source": "District catalog, retained districts, template and civic order, settled extent, population, built ground, wealth, trade, provision, approaches, tenure, local terrain, magical media and known features.",
+        "Review notes": "Each effective trait shapes how strongly homes and work claim ground and how roads pass at City scale, and what each site asks for on the district's street map. Only the spring and notable resident also have a localized origin. Independent catalogue places and major works retain their own sites. How far a district centre serves is the declared control; it is tuned so that a city usually comes out with about five to twelve districts, and the count itself is never set.",
+        "Scale-specific phenomena": "Economic and social roles and one or more traits shape City development. A district's social character follows how crowded, wealthy and built its ground already is. Ordinary contributes no additional effect.",
+        "Scheduling / interactions": "First of the City's steps in every settlement turn, after the turn's households have moved and builders have built, so centres are founded where the city stands. Land claims and principal roads read the programs in the same turn. Their identities and contributions hold through the final partition.",
         "Spatial footprint / scope": "Main City stencil-influenced urban body; provisional roles may reach gates/adjacent development without prohibiting viable countryside activity.",
         "Time / iteration semantics": "Successive City development rounds resolve the settlement at the inherited present. Its recorded history can date a work. Spatial feedback does not advance the world clock."
       },
@@ -4557,7 +4497,7 @@
         "External context provider": "Town construction and works registry, collective sponsors, territory/rights, existing society maintenance owner, damage/exposure media, road/gate access, physical/geographic history.",
         "Initial condition handling": "Keep historic named works and their age where known; resolve only unmodeled City-scale local material condition within existing historical horizon. Present numeric built and ruins are boundary constraints, not re-aged globally.",
         "Initial condition source": "Inherited current standing/ruins/repair history, settlement age and known historical events, named authored walls/gates/works/parks and actual materials, exposure, maintenance patrons, civic rights and roads.",
-        "Review notes": "Deferred proposal for general aging of named structures. Current-condition handles numerical built stock. City investment handles stewardship and the condition of funded defense sections.",
+        "Review notes": "Deferred proposal for general aging of named structures. Current-condition handles numerical built stock. The City's wall step wears standing wall in patches, era by era, and records the walls the city has outgrown.",
         "Scale-specific phenomena": "Time-layered City landmark infrastructure: current and interior old/broken walls/gates, preserved or neglected parks, enduring and decayed civic/major works, readable historic strata.",
         "Scheduling / interactions": "No standalone City aging stage. Current owners carry earlier commitments across layout rounds.",
         "Spatial footprint / scope": "City materialized major works and area-scale built features across historical core, later settlement, gate suburbs and countryside.",
@@ -4585,20 +4525,20 @@
         "boundary"
       ],
       "Shared contract": {
-        "Active / no-op": "Active — founded policy and local layout seeds",
-        "Behavior / strategy": "Retain known kernel, founding history, selected layout/template and named approaches. If a Region settlement lacks a recorded local layout policy, evaluate existing eligible layout choices against founded site, route directions, topography, water, tenure and inherited history; select deterministically using supported weights. In a City district, use established policy and existing local destinations, never select a second city foundation. Identify actual entrances, retained obligations and candidate local activity anchors from site evidence; these are initial conditions, not completed blocks or mandatory town centres. Give each founded town its record of how it is ordered (street spacing, back-lane reach, crossing spacing, the saving that earns a shortcut, residents' street work, offered plot size) from the map's declared settings; the street and plot rules of later rounds read those terms from the town.",
+        "Active / no-op": "Active — founding policy, the town's order and a founding kernel",
+        "Behavior / strategy": "Run once, before the development rounds, where no town stands yet. A standalone settlement is founded on the walk-connected buildable ground that best balances nearness to the captured place against room for it. Its policy is resolved on independent choices: the founding template, by a weighted draw among the templates the site makes eligible; the civic order, on a roll of its own weighted by what the site's record says; and the craft the settlement practises everywhere, on another roll, likelier the stronger its medium lies and the more it is already practised, and often none. What the settlement's record names is kept, and a creator may ask for a template, a layout, a civic order, a craft or a major work. The town then takes its record of how it is ordered: the map's declared settings first, the civic order writing over them, and a few signature trades drawn by chance for the town, weighted toward what its district lives by. Founding lays a main-street stub along each captured way, or one surveyed public street for a town no way reaches, places the template's kernel of premises, raises the template's enclosure and commissions the town's major works. A captured City district keeps its City's policy and is founded as kernels: each tract the City records as inhabited gets a few premises at the place its street survey chose, on an avenue where one serves it, and a tract no avenue touches gets one way in. Founding lays no block streets and fills no tract; a district inherits its city's works and commissions none.",
         "Boundary condition handling": "Preserve parent geometry and authoritative identities; generate only owned detail, retain references to outside features. Use actual shared approaches and crossing locations; when finer edge connections are unresolved, derive compatible interface anchors from common parent/border evidence or mark unresolved, never edit neighbors or invent their detailed fabric. For Region captures let activities and routes continue beyond the crop. Treat physical barriers and actual tenure as constraints, not the district label or map edge.",
         "Boundary condition source": "City→Street: immutable district ownership and parent geometry; read adjacent districts' routes, accessible destinations, rights, terrain and service catchments, including across disconnected polygon pieces where reachable. Region→Street: diffuse occupied/cultivated fringe and outside approaches, farms and services; no invented City partition. In both cases actual walls, cliffs, water, steep ground and rights constrain crossing. Crop is not a wall.",
         "Execution mode": "Present-state site and policy inheritance",
-        "External context provider": "Settlement founding/template owner, district response owner when present, actual site evidence, named places and physical landscape.",
-        "Initial condition handling": "Retain authored site, prior layout and rights; no forced central square, layout class, district or fabricated founding event. District response composition remains with its owners.",
+        "External context provider": "Settlement founding/template owner, the map's declared order settings and the creator's choices, the settlement's record, district response owner when present, actual site evidence, named places and physical landscape.",
+        "Initial condition handling": "Keep what the settlement's record names: its policy, template, civic order, craft and signature trades, so a town made again is ordered as it was. No forced central square or fabricated founding event; a layout is forced only where the creator asks for one. District response composition remains with its owners.",
         "Initial condition source": "For City→Street, use the selected district's authoritative polygon(s), inherited population/identity and built state, local tract useMix, fixed City roads, works, reservations and founded policy. District type owners expose composed, spatially and conditionally evaluated responses; type IDs are provenance only. For Region→Street, use the founded settlement/story, households, livelihoods, tenure, occupied ground, fields and approaches without a required district. Both use present physical terrain, water, ecology and retained authored features.",
-        "Review notes": "The process consumes typed, conditional responses (e.g. demand, candidate ranking, rights, permeability, constraints, cost/support) from their owners, evaluated against the current candidate geometry and feedback. No dispatch, branching, constants or templates keyed to Economic/Social/Trait IDs. Region input supplies equivalent contextual responses without district selection. Design contract: mechanism and obligations, not a claim that all algorithmic changes already exist.",
-        "Scale-specific phenomena": "Local inherited founding geometry and site-dependent development preferences that persist through Street rounds; multiple or no interior focal sites are possible in a district.",
-        "Scheduling / interactions": "Bind before circulation, claims, civic and premises strategies. Later rounds may add local destinations through the responsible owner without changing founding history.",
+        "Review notes": "Chance enters in the template's draw, the civic order's roll, the craft's roll, the signature trades and the choice of major works, each made for the settlement's identity and the map's seed; the founding site is ranked, not drawn. Template, civic order and craft are independent choices, so any template can meet any order. A City district's sites answer to the district catalogue's entry for its roles and traits; a standalone town has no district and answers to its land, template and order alone. The strategy is registered and selected on Street maps.",
+        "Scale-specific phenomena": "A small founding kernel for a town, or one for each inhabited tract of a district, with the policy, order and signature trades the development rounds read; multiple or no interior focal sites are possible in a district.",
+        "Scheduling / interactions": "Once, before the development rounds; a captured district's City records are bound first. The rounds raise the rest of the town from the kernels, reading the town's order where they would otherwise hold numbers of their own.",
         "Spatial footprint / scope": "Street physical footprint plus actual adjacent and outside context; City ownership is fixed, Region settlement fringe is diffuse.",
-        "Time / iteration semantics": "Present inheritance or supported missing-policy selection only; no elapsed founding history.",
-        "Verification": "Same Region site retains coherent approach and founded layout; City district cannot refound or alter inherited center/geometry; different actual access and terrain generate distinct initial opportunities."
+        "Time / iteration semantics": "Present-state founding at the inherited date, done once; no elapsed founding history.",
+        "Verification": "A town made again keeps the template, civic order, craft and signature trades its record names; a City district keeps its City's policy, roads and reserves and is founded only as kernels; different actual access and terrain generate distinct initial opportunities."
       },
       "Strategy ID": "street-founding-policy",
       "Strategy kind": "Inherited"
@@ -4622,20 +4562,20 @@
         "boundary"
       ],
       "Shared contract": {
-        "Active / no-op": "Active — competing local parcel claims and subdivision",
-        "Behavior / strategy": "Start from actual reachable ground, inherited land rights, public reservations, road and water edges. Assemble parcel candidates from frontage intervals, paths, block boundaries, existing holdings and natural discontinuities; allow irregular rear boundaries and accessible interior courts. Competing household, work, trade, agricultural and civic claims propose acquisition, subdivision, shared access, consolidation or retention of ground. Compare candidates by access and frontage, viable dimensions and depth, topography, existing occupants/rights, use compatibility, service reach, costs and supported resources. Resolve overlapping claims locally; reject inaccessible fragments or retain them as legitimate shared/open/unused ground. Subdivide large holdings where demand and access justify it; consolidate adjacent compatible holdings when larger productive/household/common uses warrant it. Preserve durable rights and accepted public commitments; report conflicts and unmet demand, rather than force every tract into one use or allocate exact shares. Feed parcel edges and frontage opportunity back to circulation; updated access and premises capacity change future claims.",
+        "Active / no-op": "Active — crowded holdings divide, build upward or take frontage from their host",
+        "Behavior / strategy": "Act on private holdings that are crowded, well occupied and some rounds old. A premises inside another's court first tries to take a strip of its host's open ground, and takes it where the host is a public space whose tenure admits a neighbour's claim and the premises' own claim is the stronger. Otherwise a crowded dwelling adds a storey when it is ready to build upward: readier with its means and a sound building, among built ground, where gardens are wanted, and where the City found ground dearer than under a street household; less ready with each storey it has and on ground that floods. Failing that, a holding whose kind allows it cuts off its rear garden as a new household, reached by a passage that must miss the buildings; plots too shallow or narrow to divide are left. The step resolves no tenure, rent or consolidation: tenure is set when premises are built, rent by livelihood, and a holding's claim on its land by upkeep.",
         "Boundary condition handling": "Preserve parent geometry and authoritative identities; generate only owned detail, retain references to outside features. Use actual shared approaches and crossing locations; when finer edge connections are unresolved, derive compatible interface anchors from common parent/border evidence or mark unresolved, never edit neighbors or invent their detailed fabric. For Region captures let activities and routes continue beyond the crop. Treat physical barriers and actual tenure as constraints, not the district label or map edge.",
         "Boundary condition source": "City→Street: immutable district ownership and parent geometry; read adjacent districts' routes, accessible destinations, rights, terrain and service catchments, including across disconnected polygon pieces where reachable. Region→Street: diffuse occupied/cultivated fringe and outside approaches, farms and services; no invented City partition. In both cases actual walls, cliffs, water, steep ground and rights constrain crossing. Crop is not a wall.",
         "Execution mode": "Present spatial land allocation",
-        "External context provider": "Movement graph and access, built/standing and society evidence, founding tenure policy, district response owners, livelihood offers, cultivation and collective-investment claims, physical landscape.",
-        "Initial condition handling": "Inherit actual reservations, parcels and City tract mix as evidence, not predetermined parcel counts or exclusive zoning. Region site/tenure and agricultural fringe supply equivalent opportunity and constraints.",
+        "External context provider": "Each holding's crowding, occupation, age, means, condition, storeys and tenure, with the site conditions at it: built density, garden demand, flooding and, in a district, how dear the City found ground.",
+        "Initial condition handling": "Acts on the holdings earlier rounds built. A district's tracts bring the City's finding of how tightly households live, which makes crowded households there readier to build upward before they build over their gardens. A standalone town has no such finding.",
         "Initial condition source": "For City→Street, use the selected district's authoritative polygon(s), inherited population/identity and built state, local tract useMix, fixed City roads, works, reservations and founded policy. District type owners expose composed, spatially and conditionally evaluated responses; type IDs are provenance only. For Region→Street, use the founded settlement/story, households, livelihoods, tenure, occupied ground, fields and approaches without a required district. Both use present physical terrain, water, ecology and retained authored features.",
-        "Review notes": "The process consumes typed, conditional responses (e.g. demand, candidate ranking, rights, permeability, constraints, cost/support) from their owners, evaluated against the current candidate geometry and feedback. No dispatch, branching, constants or templates keyed to Economic/Social/Trait IDs. Region input supplies equivalent contextual responses without district selection. Design contract: mechanism and obligations, not a claim that all algorithmic changes already exist.",
-        "Scale-specific phenomena": "Fine-grained irregular lots, compounds, courts, shared passages, gardens, open ground, mixed frontages and variations in plot size and occupation within the same tract.",
-        "Scheduling / interactions": "Iterate candidate claims with circulation, cultivation, livelihood, public commitments and premises; finalize parcel geometry when accepted. Publication consumes final rights and geometry.",
+        "Review notes": "The step makes no draw and reads no term of the town's order: it acts where crowding, occupation and readiness pass fixed levels. It has no branch keyed to Economic/Social/Trait IDs. The strategy is registered and runs in every development round.",
+        "Scale-specific phenomena": "Rear houses reached by passages behind divided plots, upper storeys in crowded quarters, and premises grown into the edge of the public space they stand on.",
+        "Scheduling / interactions": "After livelihood has found each holding's crowding and before collective investment and construction, in every development round. The rear households, passages and storeys it adds are published with the rest of the fabric.",
         "Spatial footprint / scope": "Street physical footprint plus actual adjacent and outside context; City ownership is fixed, Region settlement fringe is diffuse.",
-        "Time / iteration semantics": "Iterative present-state spatial development at inherited date; no demographic years, new macro resource ledger or repeated historical transactions. Carry accepted commitments between rounds; stop when proposed changes cease to be supported or the configured development budget is exhausted.",
-        "Verification": "Vary access, available resources and conditional responses; observe splits, shared courts, consolidated plots and genuine open ground. No illegal overlap, inaccessible required premises, encroachment on fixed parent reserves or district-based exact quotas."
+        "Time / iteration semantics": "Iterative present-state spatial development at inherited date over a fixed number of development rounds; no demographic years, new macro resource ledger or repeated historical transactions. The step spends no labour or street work.",
+        "Verification": "Vary crowding, means and the City's finding of how tightly households live; observe rear divisions, added storeys and frontage taken from a host. No illegal overlap, inaccessible required premises, encroachment on fixed parent reserves or district-based exact quotas."
       },
       "Strategy ID": "parcel-claims",
       "Strategy kind": "Algorithm"
@@ -4659,19 +4599,19 @@
         "boundary"
       ],
       "Shared contract": {
-        "Active / no-op": "Active — fine agricultural and garden parcel realization",
-        "Behavior / strategy": "Locate candidate growing/grazing ground from inherited land use, actual cultivator access, soil, wetness, slope, water and tenure. Extend from eligible field edges or working premises through connected suitable ground; compare narrow strips, irregular field extensions, gardens and larger holdings by access, usable shape, physical limits, labor reach, existing claims and competing occupied/civic ground. Choose supported claims incrementally and retain access strips, shared water rights and field boundaries. Differentiate cultivated, garden, pasture and fallow ground according to actual use and supported conditions; no new growing season or yield stock. Street and plot changes can alter accessibility and pressure on uncommitted field edges; established rights remain constraints. Return fields and entrances to movement, claims and premises, and expose unmet holding/access needs to livelihood.",
+        "Active / no-op": "Active — fields and pastures fitted to the land and to the farmsteads that work them",
+        "Behavior / strategy": "On its first sitting, lay out the working land over the whole site: estates on a jittered pattern, kept in proportion to the farmland and pasture the lattice records under them, with pasture left whole and arable cut into strips that face the nearest way or street. At every sitting fallow rejoins the working land, and holdings, district reserves, ways, streets, water and steep ground are cut out of the fields for good. Each field then goes to the occupied farmstead that offers it most labour after the walk to it, favouring the farmstead that already works it; it is worked where that support beats the cost of opening it and lies fallow otherwise. Worked fields are published as fields and pasture, each tied to the farmstead that works it. No new growing season or yield stock.",
         "Boundary condition handling": "Preserve parent geometry and authoritative identities; generate only owned detail, retain references to outside features. Use actual shared approaches and crossing locations; when finer edge connections are unresolved, derive compatible interface anchors from common parent/border evidence or mark unresolved, never edit neighbors or invent their detailed fabric. For Region captures let activities and routes continue beyond the crop. Treat physical barriers and actual tenure as constraints, not the district label or map edge.",
         "Boundary condition source": "City→Street: immutable district ownership and parent geometry; read adjacent districts' routes, accessible destinations, rights, terrain and service catchments, including across disconnected polygon pieces where reachable. Region→Street: diffuse occupied/cultivated fringe and outside approaches, farms and services; no invented City partition. In both cases actual walls, cliffs, water, steep ground and rights constrain crossing. Crop is not a wall.",
         "Execution mode": "Present local field/holding realization",
-        "External context provider": "Food readout, terrain/soil/water/ecology, tenure and claims, livelihood, circulation, local collective commitments and conditional district responses.",
+        "External context provider": "The lattice's farmland and pasture shares, the site's ground (water, ice, steep slope, soil), recorded ways, the towns' streets, holdings and district reserves, and the occupied farmsteads.",
         "Initial condition handling": "Inherit established agricultural land and supported working/garden uses and rights; City protected park/common is not automatically a field; Region farming need not be confined to an urban outline.",
         "Initial condition source": "For City→Street, use the selected district's authoritative polygon(s), inherited population/identity and built state, local tract useMix, fixed City roads, works, reservations and founded policy. District type owners expose composed, spatially and conditionally evaluated responses; type IDs are provenance only. For Region→Street, use the founded settlement/story, households, livelihoods, tenure, occupied ground, fields and approaches without a required district. Both use present physical terrain, water, ecology and retained authored features.",
-        "Review notes": "The process consumes typed, conditional responses (e.g. demand, candidate ranking, rights, permeability, constraints, cost/support) from their owners, evaluated against the current candidate geometry and feedback. No dispatch, branching, constants or templates keyed to Economic/Social/Trait IDs. Region input supplies equivalent contextual responses without district selection. Design contract: mechanism and obligations, not a claim that all algorithmic changes already exist.",
-        "Scale-specific phenomena": "Fields, gardens, orchards, pasture, irregular holdings, farm approaches and lived-in fringe; productive ground can remain inside urban territory when actually supported.",
-        "Scheduling / interactions": "Propose/resolve productive holdings alongside parcel claims before and during local construction; update access requests from accepted holdings. No separate food or seasonal simulation.",
+        "Review notes": "Chance enters once, in the first layout: a jitter drawn from the map's lineage sets where estates stand, which survive and what each field costs to open. The step reads no term of the town's order and has no branch keyed to Economic/Social/Trait IDs. The strategy is registered.",
+        "Scale-specific phenomena": "Strip fields facing their ways, whole pastures, fallow where no farmstead's labour reaches, and working land lost for good to streets and buildings.",
+        "Scheduling / interactions": "First step of every development round, before movement, and once more at publication after the last round. Fields mark the walking ground and are sources of custom for the town's premises; the streets and holdings a round builds are cut out of the fields at the next sitting. No separate food or seasonal simulation.",
         "Spatial footprint / scope": "Street physical footprint plus actual adjacent and outside context; City ownership is fixed, Region settlement fringe is diffuse.",
-        "Time / iteration semantics": "Iterative present-state spatial development at inherited date; no demographic years, new macro resource ledger or repeated historical transactions. Carry accepted commitments between rounds; stop when proposed changes cease to be supported or the configured development budget is exhausted.",
+        "Time / iteration semantics": "Iterative present-state spatial development at inherited date over a fixed number of development rounds; no demographic years, new macro resource ledger or repeated historical transactions. The field layout is made once and then only cut and reassigned.",
         "Verification": "Terrain, tenure, access and competing occupation alter holding geometry. Region fields continue naturally into hinterland; City garden/field rights remain intact without converting unsupported parks or inventing farm supply."
       },
       "Strategy ID": "local-holdings",
@@ -4771,16 +4711,16 @@
       ],
       "Shared contract": {
         "Active / no-op": "Active — deterministic final geographic publication",
-        "Behavior / strategy": "Assemble accepted roads, crossings, trails, parcels, premises, holdings, civic sites, retained works and their relationships into true-size GIS features. Resolve stable source-linked IDs, street/entrance/address topology, feature ownership, clipping, continuation references and provenance; preserve existing names and identities, including features spanning crops or district pieces. Validate real geometry and network relations; report inconsistencies to the responsible owner rather than repair them by creating new development or modifying parent geography. Publish only the current accepted spatial state; repeated publication of unchanged input retains IDs and relationships.",
+        "Behavior / strategy": "After the last development round, write the town's fabric to the map as true-size GIS records: worked fields, each with the farmstead that works it; streets with their class, widths, bridge spans and wear; passages as lanes, and worn footpaths; yards and public squares with their use, tenure, craft, means, condition, neighbourhood character, address and ground cover; buildings with their function, storeys and occupants; furnishings; crossings, enclosure walls and major works; and wards for a standalone town. Addresses, wards, neighbourhood character and names are derived here; each holding takes its address from the street its approach meets. The settlement's record, or the district's, takes the town's order, its signature trades, civic order and crafts, and a settlement's record also takes its layout, template, works and households. Records are named from the map's lineage and the seat, a retained name is kept, and inherited works keep their parent's identity and name. Publication reads only the town's fabric and adds no development; repeated publication of unchanged input retains IDs.",
         "Boundary condition handling": "Preserve parent geometry and authoritative identities; generate only owned detail, retain references to outside features. Use actual shared approaches and crossing locations; when finer edge connections are unresolved, derive compatible interface anchors from common parent/border evidence or mark unresolved, never edit neighbors or invent their detailed fabric. For Region captures let activities and routes continue beyond the crop. Treat physical barriers and actual tenure as constraints, not the district label or map edge.",
         "Boundary condition source": "City→Street: immutable district ownership and parent geometry; read adjacent districts' routes, accessible destinations, rights, terrain and service catchments, including across disconnected polygon pieces where reachable. Region→Street: diffuse occupied/cultivated fringe and outside approaches, farms and services; no invented City partition. In both cases actual walls, cliffs, water, steep ground and rights constrain crossing. Crop is not a wall.",
         "Execution mode": "ClassificationPublication / final realization, not a semantic development round",
-        "External context provider": "Movement, crossings, trails, land claims, premises, cultivation, civic commitments, source GIS/identity and naming/authoring owners.",
+        "External context provider": "The town's fabric as the rounds left it (streets, holdings, fields, works and worn walks), the captured settlement or district record, the map's lineage and the naming owner.",
         "Initial condition handling": "Consume completed accepted local products and retained parent/authored records; never use publication as an alternative settlement-layout algorithm.",
-        "Initial condition source": "For City→Street, use the selected district's authoritative polygon(s), inherited population/identity and built state, local tract useMix, fixed City roads, works, reservations and founded policy. District type owners expose composed, spatially and conditionally evaluated responses; type IDs are provenance only. For Region→Street, use the founded settlement/story, households, livelihoods, tenure, occupied ground, fields and approaches without a required district. Both use present physical terrain, water, ecology and retained authored features.",
-        "Review notes": "The process consumes typed, conditional responses (e.g. demand, candidate ranking, rights, permeability, constraints, cost/support) from their owners, evaluated against the current candidate geometry and feedback. No dispatch, branching, constants or templates keyed to Economic/Social/Trait IDs. Region input supplies equivalent contextual responses without district selection. Use existing ClassificationPublication ownership, not a new semantic process.",
-        "Scale-specific phenomena": "Inspectable true-size settlement GIS with navigable streets, distinct premises, plots, productive and open ground, address and frontage links, and cross-boundary feature references.",
-        "Scheduling / interactions": "After relevant present development settles, publish once or deliberately republish after authorized change. The process contract's classification is publication, even though the strategy performs an algorithmic transformation; no semantic clock advancement.",
+        "Initial condition source": "The town's fabric after the last development round and its upkeep, with the captured settlement or district record. A district's captured City records are put on the map by the urban-geography publication that sits before this one.",
+        "Review notes": "Publication reads the town's fabric only and has no branch keyed to Economic/Social/Trait IDs. It uses the existing ClassificationPublication ownership, not a new semantic process. A district's tracts and founding policy are the City's records and are not written again here.",
+        "Scale-specific phenomena": "Inspectable true-size settlement GIS with navigable streets, distinct premises, plots, productive and open ground, address and frontage links, and inherited works that keep their parent's identity.",
+        "Scheduling / interactions": "Once, after the last development round: cultivation sits a last time, the urban-geography publication puts a district's captured City records on the map, then this publication writes the town. Trails, crossings and cover follow it. The process contract's classification is publication, even though the strategy performs an algorithmic transformation; no semantic clock advancement.",
         "Spatial footprint / scope": "Street physical footprint plus actual adjacent and outside context; City ownership is fixed, Region settlement fringe is diffuse.",
         "Time / iteration semantics": "Deterministic publication at inherited present; no semantic development or historical time.",
         "Verification": "Unchanged inputs publish stable IDs and topology; crop or district selection preserves shared feature references, parent works and authored identity; no new roads, people, plots or institutions generated by publication."
@@ -4802,20 +4742,20 @@
       "Contract status": "Specified",
       "Process ID": "town.signals",
       "Shared contract": {
-        "Active / no-op": "Provider — local demand, exchange and service pressure",
-        "Behavior / strategy": "Assemble spatially located actual journeys, household/work/service demand, trade/service catchments and waste/drainage pressures from current local occupancy, access network, external links and retained state. Compute reachable opportunities and unmet demand from network cost and actual capacity, including supported off-map supply or destinations. Keep exchange and waste causally separate; distinguish unknown evidence from zero. Supply updated observations as geometry and occupations change. Conditional responses are evaluated by their owners, not by this provider.",
+        "Active / no-op": "Provider — passing trade and retained waste on the lattice under the town",
+        "Behavior / strategy": "Once a round, write two bands on the lattice under the town. Exchange is passing trade: the traffic the streets and worn footpaths carried, spread to neighbouring cells against travel friction and across kept links. Waste comes from each holding's occupation and crowding; a cell keeps most of its own, receives some from the neighbours above it and loses a little at each sitting. Exchange and waste stay separate, and both are kept from round to round. The other conditions the town's steps read at a site (density, households, workshops and institutions, patronage and neighbours, nuisance, prestige and consecration, clearance, protection, care, learning and the land itself) are read afresh before every step by a separate query, not by this provider.",
         "Boundary condition handling": "Preserve parent geometry and authoritative identities; generate only owned detail, retain references to outside features. Use actual shared approaches and crossing locations; when finer edge connections are unresolved, derive compatible interface anchors from common parent/border evidence or mark unresolved, never edit neighbors or invent their detailed fabric. For Region captures let activities and routes continue beyond the crop. Treat physical barriers and actual tenure as constraints, not the district label or map edge.",
         "Boundary condition source": "City→Street: immutable district ownership and parent geometry; read adjacent districts' routes, accessible destinations, rights, terrain and service catchments, including across disconnected polygon pieces where reachable. Region→Street: diffuse occupied/cultivated fringe and outside approaches, farms and services; no invented City partition. In both cases actual walls, cliffs, water, steep ground and rights constrain crossing. Crop is not a wall.",
         "Execution mode": "Present-state contextual readout",
-        "External context provider": "Society readouts, movement/trails, livelihood occupancy, construction, actual water/drainage and environmental state.",
+        "External context provider": "Street traffic and worn footpaths from movement, each holding's occupation and crowding, travel friction and elevation on the lattice, and kept links.",
         "Initial condition handling": "Capture existing service/market and physical context; do not invent users, goods or waste to create pressure.",
         "Initial condition source": "For City→Street, use the selected district's authoritative polygon(s), inherited population/identity and built state, local tract useMix, fixed City roads, works, reservations and founded policy. District type owners expose composed, spatially and conditionally evaluated responses; type IDs are provenance only. For Region→Street, use the founded settlement/story, households, livelihoods, tenure, occupied ground, fields and approaches without a required district. Both use present physical terrain, water, ecology and retained authored features.",
-        "Review notes": "The process consumes typed, conditional responses (e.g. demand, candidate ranking, rights, permeability, constraints, cost/support) from their owners, evaluated against the current candidate geometry and feedback. No dispatch, branching, constants or templates keyed to Economic/Social/Trait IDs. Region input supplies equivalent contextual responses without district selection. This is a Street design proposal for an existing local contract; actual activation/registration is not established by this dataset review.",
-        "Scale-specific phenomena": "Local gradients of accessibility, service and delivery demand, congestion and sanitation pressure; feedback to spatial processes rather than a new social stock.",
-        "Scheduling / interactions": "Read before and between present spatial rounds; recalculate observations after accepted geometry or occupancy changes. No mutation of population, commerce or pollution.",
+        "Review notes": "The provider makes no draw, reads no term of the town's order and has no branch keyed to Economic/Social/Trait IDs. A band that is missing reads as nought. The strategy is registered and runs on Street maps.",
+        "Scale-specific phenomena": "Local gradients of passing trade along busy streets and worn paths, and of waste round crowded premises and on the ground below them.",
+        "Scheduling / interactions": "After movement and before livelihood in every development round. Livelihood, collective investment, construction and upkeep read the exchange and waste it leaves. No mutation of population or commerce.",
         "Spatial footprint / scope": "Street physical footprint plus actual adjacent and outside context; City ownership is fixed, Region settlement fringe is diffuse.",
-        "Time / iteration semantics": "Read-only present-state evaluation; no elapsed time.",
-        "Verification": "Changing access changes reachable demand; repeated evaluation of identical state creates no new goods or waste; external services are visible across either boundary."
+        "Time / iteration semantics": "Present-state bands kept from round to round, with no elapsed years. A repeated sitting moves both bands, so the provider sits once a round.",
+        "Verification": "Busier streets raise the passing trade beside them; crowded premises raise the waste round and below them; no goods or people are created."
       },
       "Strategy ID": "local-pressure-readout",
       "Strategy kind": "Provider"
@@ -4839,19 +4779,19 @@
         "boundary"
       ],
       "Shared contract": {
-        "Active / no-op": "Active when local premises and occupation are represented",
-        "Behavior / strategy": "Compare supported household, enterprise and service uses against actual available premises, capacity, tenure, access to customers/work/suppliers, physical conditions, resources and competing needs. Propose viable occupations and operating relationships across accessible ground, including shared premises, mixed uses and local services away from major roads. Evaluate alternative placements and access trade-offs without generating new people or firms simply to fill floorspace; retain known households, uses and institutions, and report unplaced or unmet demand. Occupation and capacity feedback changes journey demand, frontage claims, premises form and supported local investment. Conditional type responses influence the candidate offers and constraints only through their owners.",
+        "Active / no-op": "Active — operating ties, occupation and means of the town's holdings",
+        "Behavior / strategy": "Each round, count the town's competing claims by activity and its housing pressure from living floor, and bind access by foot, freight and water over streets, walking ground and kept links. Each group of customers shares its custom among the attracting venues within reach, with a share that stays home. Each holding draws support from the sources within a day's reach, with demand divided among its competitors. For each operation it needs (a workplace, supplies, a service, customers) it ties to the strongest reachable offer, favouring its current partner; a tie whose partner cannot be reached fades and then drops, and each production need takes one supplier. Support, income, means, occupation and crowding follow, and dependent households pay a share of their income as rent to the town's founding institutions. A business without support empties gradually, and at once where the craft it keeps is unavailable; nothing is closed, removed or put to another use. The step places nothing and creates no people or holdings, except that a shop-house without a second business is given one.",
         "Boundary condition handling": "Preserve parent geometry and authoritative identities; generate only owned detail, retain references to outside features. Use actual shared approaches and crossing locations; when finer edge connections are unresolved, derive compatible interface anchors from common parent/border evidence or mark unresolved, never edit neighbors or invent their detailed fabric. For Region captures let activities and routes continue beyond the crop. Treat physical barriers and actual tenure as constraints, not the district label or map edge.",
         "Boundary condition source": "City→Street: immutable district ownership and parent geometry; read adjacent districts' routes, accessible destinations, rights, terrain and service catchments, including across disconnected polygon pieces where reachable. Region→Street: diffuse occupied/cultivated fringe and outside approaches, farms and services; no invented City partition. In both cases actual walls, cliffs, water, steep ground and rights constrain crossing. Crop is not a wall.",
         "Execution mode": "Present occupation and viability resolution",
-        "External context provider": "Society and built/food/trade/condition readouts, signals, access graph, premises and claims, collective services and district response owners.",
+        "External context provider": "The town's holdings and their floor space, streets, walking ground and kept links, outside, field and clientele sources with their demand and offers, the site conditions at each holding, and a district's housing demand when present.",
         "Initial condition handling": "Retain inherited residents, livelihoods and identities; resolve their fine representation and actual current capacity, not a second census or regional redistribution. Inherited useMix is contextual evidence.",
         "Initial condition source": "For City→Street, use the selected district's authoritative polygon(s), inherited population/identity and built state, local tract useMix, fixed City roads, works, reservations and founded policy. District type owners expose composed, spatially and conditionally evaluated responses; type IDs are provenance only. For Region→Street, use the founded settlement/story, households, livelihoods, tenure, occupied ground, fields and approaches without a required district. Both use present physical terrain, water, ecology and retained authored features.",
-        "Review notes": "The process consumes typed, conditional responses (e.g. demand, candidate ranking, rights, permeability, constraints, cost/support) from their owners, evaluated against the current candidate geometry and feedback. No dispatch, branching, constants or templates keyed to Economic/Social/Trait IDs. Region input supplies equivalent contextual responses without district selection. This is a Street design proposal for an existing local contract; actual activation/registration is not established by this dataset review.",
-        "Scale-specific phenomena": "Differentiated household/work/service placement, occupied and unused capacity, working compounds and localized destinations at present, grounded in inherited society.",
-        "Scheduling / interactions": "When represented, compare viable occupancy in feedback with construction, claims, movement and service pressures; do not require a separate mandatory history or labor-market stage.",
+        "Review notes": "The step makes no draw and reads no term of the town's order: every choice takes the strongest offer. It has no branch keyed to Economic/Social/Trait IDs; a district reaches it only as the housing its sites ask for, which enters crowding. The strategy is registered and runs in every development round.",
+        "Scale-specific phenomena": "Differentiated occupation, means and crowding of households and businesses, the ties between premises that journeys follow, and unused capacity where custom or supply cannot be reached.",
+        "Scheduling / interactions": "After movement and the signals readout in every development round. The ties it binds are the journeys movement routes in the next round; the occupation, means and crowding it writes feed land competition, the pledges behind collective investment, construction's bids and labour, and upkeep.",
         "Spatial footprint / scope": "Street physical footprint plus actual adjacent and outside context; City ownership is fixed, Region settlement fringe is diffuse.",
-        "Time / iteration semantics": "Iterative present-state spatial development at inherited date; no demographic years, new macro resource ledger or repeated historical transactions. Carry accepted commitments between rounds; stop when proposed changes cease to be supported or the configured development budget is exhausted.",
+        "Time / iteration semantics": "Iterative present-state spatial development at inherited date over a fixed number of development rounds; no demographic years or new macro resource ledger. Ties, occupation, means and rent are settled again each round from what the round before left.",
         "Verification": "Changed access, premise capacity or supply shifts supported use/occupancy and demand without duplicating residents, goods or hidden new census; no allocation by fixed district category."
       },
       "Strategy ID": "premise-viability",
@@ -4876,19 +4816,19 @@
         "boundary"
       ],
       "Shared contract": {
-        "Active / no-op": "Deferred — retained waste exposure is read by local livelihood and construction. The previous waste removal pass is excluded from present Street rounds. Treatment sites and coverage require evidence of supported service capacity.",
-        "Behavior / strategy": "Locate retained waste/service pressures against current drainage, terrain, water, access, occupation and available treatment/receiving capacity. Compare feasible collection routes, shared facilities, drainage passages and actual service sites against demand, construction/land constraints, rights and support; reserve or request physical access and ground through their owners. Resolve supported service coverage and remaining pressure; only transfer a real retained waste stock under an authorized physical transaction, not on every refinement iteration. Inherited infrastructure remains fixed, and unserved ground retains its consequences. Return viable or unmet sanitation requirements to livelihood, claims, investment and premises.",
+        "Active / no-op": "Deferred — design proposal with no strategy of this name in code. The waste-removal step is left out of Street development rounds; retained waste is read by livelihood, collective investment, construction and upkeep. Treatment sites and coverage require evidence of supported service capacity.",
+        "Behavior / strategy": "Design proposal, not in code: locate retained waste/service pressures against current drainage, terrain, water, access, occupation and available treatment/receiving capacity. Compare feasible collection routes, shared facilities, drainage passages and actual service sites against demand, construction/land constraints, rights and support; reserve or request physical access and ground through their owners. Resolve supported service coverage and remaining pressure; only transfer a real retained waste stock under an authorized physical transaction, not on every refinement iteration. Inherited infrastructure remains fixed, and unserved ground retains its consequences. Return viable or unmet sanitation requirements to livelihood, claims, investment and premises.",
         "Boundary condition handling": "Preserve parent geometry and authoritative identities; generate only owned detail, retain references to outside features. Use actual shared approaches and crossing locations; when finer edge connections are unresolved, derive compatible interface anchors from common parent/border evidence or mark unresolved, never edit neighbors or invent their detailed fabric. For Region captures let activities and routes continue beyond the crop. Treat physical barriers and actual tenure as constraints, not the district label or map edge.",
         "Boundary condition source": "City→Street: immutable district ownership and parent geometry; read adjacent districts' routes, accessible destinations, rights, terrain and service catchments, including across disconnected polygon pieces where reachable. Region→Street: diffuse occupied/cultivated fringe and outside approaches, farms and services; no invented City partition. In both cases actual walls, cliffs, water, steep ground and rights constrain crossing. Crop is not a wall.",
         "Execution mode": "Present physical service and access resolution",
         "External context provider": "Signals, water/drainage and physical hazards, occupation, rights, movement, existing works and collective support; district response owners may supply conditional service demands.",
         "Initial condition handling": "Carry actual inherited service/waste evidence; no new waste stock or automatic service in a district. Do not conflate a map-visible drain with an active waste-removal transaction.",
         "Initial condition source": "For City→Street, use the selected district's authoritative polygon(s), inherited population/identity and built state, local tract useMix, fixed City roads, works, reservations and founded policy. District type owners expose composed, spatially and conditionally evaluated responses; type IDs are provenance only. For Region→Street, use the founded settlement/story, households, livelihoods, tenure, occupied ground, fields and approaches without a required district. Both use present physical terrain, water, ecology and retained authored features.",
-        "Review notes": "The process consumes typed, conditional responses (e.g. demand, candidate ranking, rights, permeability, constraints, cost/support) from their owners, evaluated against the current candidate geometry and feedback. No dispatch, branching, constants or templates keyed to Economic/Social/Trait IDs. Region input supplies equivalent contextual responses without district selection. This is a Street design proposal for an existing local contract; actual activation/registration is not established by this dataset review.",
+        "Review notes": "The existing waste-removal operation is registered as a town step and left out of the Street development round, because at the inherited date it would take the same town's waste away at every sitting. What the code does about waste on a street map: the signals provider keeps and fades the waste band; a service yard is asked for through collective investment where waste is high; clearance from service yards and wash houses lowers the foulness premises feel.",
         "Scale-specific phenomena": "Spatially differentiated serviced and unserved ground, meaningful access and drainage/service geometry where evidence and capacity support it.",
-        "Scheduling / interactions": "Evaluate local service feasibility where represented, interact with existing claims, movement and investment; do not require a mandatory independent sanitation stage for every map. Current-state checks are repeatable.",
+        "Scheduling / interactions": "Not scheduled in Street development rounds. Livelihood, collective investment, construction and upkeep read retained waste where they sit.",
         "Spatial footprint / scope": "Street physical footprint plus actual adjacent and outside context; City ownership is fixed, Region settlement fringe is diffuse.",
-        "Time / iteration semantics": "Iterative present-state spatial development at inherited date; no demographic years, new macro resource ledger or repeated historical transactions. Carry accepted commitments between rounds; stop when proposed changes cease to be supported or the configured development budget is exhausted.",
+        "Time / iteration semantics": "No sitting of its own; no elapsed waste removal on a Street map.",
         "Verification": "Different terrain, access or actual capacity changes service reach and viable premises; no repeated waste subtraction, fabricated sinks or blanket cleaning."
       },
       "Current execution strategy": "pending-unassigned",
@@ -4914,23 +4854,482 @@
         "boundary"
       ],
       "Shared contract": {
-        "Active / no-op": "Conditional — supported fine-scale common and service commitments",
-        "Behavior / strategy": "Retain City civic works, park grounds, defenses and their boundaries; realize fine approaches, internal usable space and locally supported shared needs without re-siting major works. Compare requests for common courts, greens, shared access, service facilities or minor protective improvements against actual constituency, available support, land rights, ground/cover, competing occupations and reachable benefit. For area claims, acquire adjoining eligible ground incrementally from an existing or supported local site according to benefit, access, terrain, stewardship effort and competing rights; use accepted edges to influence paths and parcel formation. Evaluate alternative connections and service sites, permit partial or no commitment where support is insufficient, and retain accepted common rights through development. Do not reserve unsupported land or count inherited expenditure twice.",
+        "Active / no-op": "Active — pledged common purposes, institutional precincts and expanded premises",
+        "Behavior / strategy": "An occupied institution takes weaker adjoining holdings into its precinct without changing their outlines. Each kind of place with a civic need (a common, a garden or public green, a shrine or burial ground, a market or fairground, a water point, a service yard) is given a purpose at the town's busiest qualifying holding once enough of the town would use it, on a draw for that kind and place, or, for a service yard, where waste is high; a district's sites that ask for commons count for more. A purpose with unmet relationships gains investment each round. Once invested, a purpose that still lacks premises may take over vacant premises or share occupied ones, paid from the pledges of the town's best-off occupied holdings; dependent households pledge nothing. Well-supported premises of kinds that can expand are raised a tier from the same pledges. The step lays out no ground itself: construction builds a funded common, green or water point on a plot the round offers, movement lays the access a purpose asks for, and construction advances commissioned major works. City parks, squares, major works and walls reach a district's street map at founding as reserved ground and are not moved.",
         "Boundary condition handling": "Preserve parent geometry and authoritative identities; generate only owned detail, retain references to outside features. Use actual shared approaches and crossing locations; when finer edge connections are unresolved, derive compatible interface anchors from common parent/border evidence or mark unresolved, never edit neighbors or invent their detailed fabric. For Region captures let activities and routes continue beyond the crop. Treat physical barriers and actual tenure as constraints, not the district label or map edge.",
         "Boundary condition source": "City→Street: immutable district ownership and parent geometry; read adjacent districts' routes, accessible destinations, rights, terrain and service catchments, including across disconnected polygon pieces where reachable. Region→Street: diffuse occupied/cultivated fringe and outside approaches, farms and services; no invented City partition. In both cases actual walls, cliffs, water, steep ground and rights constrain crossing. Crop is not a wall.",
         "Execution mode": "Present spatial refinement of collective commitments",
-        "External context provider": "Actual sponsors/constituency and means, founding rights, district response owners, signals, livelihood, movement, claims, physical ground, inherited major works and condition.",
+        "External context provider": "The town's holdings with their means, occupation, condition and support, the town's purposes, the catalogue's civic needs, the site conditions at each holding (waste, density, households, workshops, patronage, prestige, learning) and a district's demand for commons when present.",
         "Initial condition handling": "City inherited commitments and protected geometry are fixed; Region actual institutions, common land and support can furnish comparable local opportunities. No new mandatory park, walls, institutions or major works per map.",
         "Initial condition source": "For City→Street, use the selected district's authoritative polygon(s), inherited population/identity and built state, local tract useMix, fixed City roads, works, reservations and founded policy. District type owners expose composed, spatially and conditionally evaluated responses; type IDs are provenance only. For Region→Street, use the founded settlement/story, households, livelihoods, tenure, occupied ground, fields and approaches without a required district. Both use present physical terrain, water, ecology and retained authored features.",
-        "Review notes": "The process consumes typed, conditional responses (e.g. demand, candidate ranking, rights, permeability, constraints, cost/support) from their owners, evaluated against the current candidate geometry and feedback. No dispatch, branching, constants or templates keyed to Economic/Social/Trait IDs. Region input supplies equivalent contextual responses without district selection. This is a Street design proposal for an existing local contract; actual activation/registration is not established by this dataset review.",
+        "Review notes": "Chance enters where a kind's civic need is tested at a holding: a draw for that kind and place scales how much of the town counts as its audience. The step reads no term of the town's order and has no branch keyed to Economic/Social/Trait IDs. Commons, gardens and public greens are catalogue kinds on street maps: this step gives each a purpose and construction builds it, and the City places none. The strategy is registered and runs in every development round.",
         "Scale-specific phenomena": "Small civic/shared courts, commons, local service sites and usable approaches, with meaningful shape, stewardship and persistent claims; parent major works are authoritative.",
-        "Scheduling / interactions": "When genuine needs and support exist, propose or retain commitments during local development rounds; send rights/grounds to claims and premises and access requests to circulation. Do not repeat City-scale commissioning or invent a new phase.",
+        "Scheduling / interactions": "After land competition and before construction in every development round. Construction builds a funded purpose in the same round where a plot offers, on one ledger of pledges shared with this step, and movement proposes its access in the next round. Does not repeat City-scale commissioning.",
         "Spatial footprint / scope": "Street physical footprint plus actual adjacent and outside context; City ownership is fixed, Region settlement fringe is diffuse.",
-        "Time / iteration semantics": "Iterative present-state spatial development at inherited date; no demographic years, new macro resource ledger or repeated historical transactions. Carry accepted commitments between rounds; stop when proposed changes cease to be supported or the configured development budget is exhausted.",
+        "Time / iteration semantics": "Iterative present-state spatial development at inherited date over a fixed number of development rounds; no demographic years, new macro resource ledger or repeated historical transactions. A purpose's investment and accepted commitments carry between rounds.",
         "Verification": "Local common geometry responds to access, actual support and competing claims, rather than a fixed type-specific footprint. Existing City parks/works survive unchanged; no unsupported funding or duplicate capital."
       },
       "Strategy ID": "local-commons-and-works",
       "Strategy kind": "Algorithm"
+    },
+    {
+      "Applicability": [
+        {
+          "Map type": "World",
+          "Map-specific fields": {
+            "Behavior / strategy": "No town.premises-upkeep step at World; town.maintenance upkeeps built stock as shares of ground.",
+            "Scale-specific phenomena": "A World map upkeeps built stock as shares of ground through town.maintenance and holds no premises.",
+            "Spatial footprint / scope": "World",
+            "Min resolution (m)": 7071.0678,
+            "Max resolution (m)": 28284.2712
+          },
+          "NoOp justification": "A World map upkeeps built stock as shares of ground through town.maintenance and holds no premises.",
+          "Resolution": "World"
+        },
+        {
+          "Map type": "Region",
+          "Map-specific fields": {
+            "Behavior / strategy": "No town.premises-upkeep step at Region; town.maintenance resolves the condition of built stock as shares of ground.",
+            "Scale-specific phenomena": "A Region map resolves standing works and ruins as shares of ground through town.maintenance and holds no premises.",
+            "Spatial footprint / scope": "Region",
+            "Min resolution (m)": 0,
+            "Max resolution (m)": 6324.5553
+          },
+          "NoOp justification": "A Region map resolves standing works and ruins as shares of ground through town.maintenance and holds no premises.",
+          "Resolution": "Regional"
+        },
+        {
+          "Map type": "City",
+          "Map-specific fields": {
+            "Behavior / strategy": "No town.premises-upkeep step at City; town.maintenance resolves standing works and ruins and the wall step ages the walls.",
+            "Scale-specific phenomena": "A City map resolves standing works and ruins as shares of ground and ages its walls in the wall step; premises belong to a district's street map.",
+            "Spatial footprint / scope": "City",
+            "Min resolution (m)": 0,
+            "Max resolution (m)": 6324.5553
+          },
+          "NoOp justification": "A City map resolves standing works and ruins as shares of ground and ages its walls in the wall step; premises belong to a district's street map.",
+          "Resolution": "Regional"
+        }
+      ],
+      "Contract status": "Specified",
+      "Process ID": "town.premises-upkeep",
+      "Shared contract": {
+        "Active / no-op": "Inactive — outside semantic scope",
+        "Boundary condition handling": "No additional external provider.",
+        "Boundary condition source": "N/A",
+        "Execution mode": "Inactive",
+        "External context provider": "None",
+        "Initial condition handling": "No allocation from this process.",
+        "Initial condition source": "N/A",
+        "Review notes": "World, Region and City maps hold built stock as shares of ground; only a Street map holds premises.",
+        "Scheduling / interactions": "Not scheduled.",
+        "Time / iteration semantics": "No elapsed time or spatial iterations for this process."
+      },
+      "Strategy ID": "noop",
+      "Strategy kind": "NoOp"
+    },
+    {
+      "Applicability": [
+        {
+          "Map type": "Street",
+          "Map-specific fields": {
+            "Max resolution (m)": 113.9754,
+            "Min resolution (m)": 0.19
+          },
+          "Resolution": "Street"
+        }
+      ],
+      "Clock": "Present",
+      "Contract status": "Specified",
+      "Process ID": "town.premises-upkeep",
+      "Required bindings": [
+        "initial",
+        "boundary"
+      ],
+      "Shared contract": {
+        "Active / no-op": "Active — each holding's condition and hold on its land, closing the round",
+        "Behavior / strategy": "Last step of every development round. For each holding, read its site: the standing stock the people's layers hold where the ground is built, flood, the town's waste signal, the nuisance neighbouring premises give and the protection the site has. Care is the household's means for as far as the holding is occupied. Condition is the site's standing stock with that care, set against the flood, waste and nuisance the site is exposed to. The claim on the land follows means, protection and occupation; it weakens only where the people's custom both forgets old claims and yields land, and otherwise keeps the strongest claim the holding has had. A holding with a hallowing use keeps its consecration by how well kept and occupied it is. The round then closes: every built premises is given a passable approach across the walking ground and the town's round count advances. After the last round the premises then operating take the present craft material they work, once.",
+        "Boundary condition handling": "Read the site as it stands this round. A site whose ground holds no built stock reads a low standing of its own. Nothing outside the town is changed.",
+        "Boundary condition source": "Site conditions sampled at each holding: the land's flood and inherited standing stock, the town's waste signal, the nuisance and protection neighbouring premises give, and the people's custom of forgetting old claims and yielding land.",
+        "Execution mode": "Present spatial development round",
+        "External context provider": "The site-conditions query the round's steps share, and the town's walking ground.",
+        "Implementation reference": "crates/atlas-generation/src/processes/town/construction.rs for the upkeep, and crates/atlas-generation/src/atlas/town/development.rs for the close of the round",
+        "Initial condition handling": "Condition is read afresh each round and is not carried from the round before. A claim carries from round to round where custom does not let it lapse.",
+        "Initial condition source": "The town's holdings with their means and occupation as the round's earlier steps left them, and the walking ground.",
+        "Review notes": "The step makes no draw, reads no term of the town's order and has no branch keyed to Economic/Social/Trait IDs. It is registered as a town operation that each round's recipe schedules.",
+        "Scale-specific phenomena": "Well-kept premises where households have means and the ground is clean and dry; run-down ones where waste, flood or nuisance gather round poor or empty holdings.",
+        "Scheduling / interactions": "After construction, closing every development round. The next round's steps read what it leaves: land competition builds upward by means and condition, livelihood counts only premises in fair condition, custom is drawn by how well kept and occupied a place is, construction hosts trades in and attaches to sound premises, and collective investment takes pledges from sound occupied holdings and lets a weaker claim give way. Publication writes each holding's condition.",
+        "Spatial footprint / scope": "Every holding of the town on the Street map.",
+        "Time / iteration semantics": "Present-state step in each development round at the inherited date. No years pass and nothing wears with the number of rounds.",
+        "Verification": "The same holding on the same site reads the same condition whatever the round; fouler or wetter ground lowers condition; no people or stock are created."
+      },
+      "Strategy ID": "holding-upkeep",
+      "Strategy kind": "Algorithm"
+    },
+    {
+      "Applicability": [
+        {
+          "Map type": "World",
+          "Map-specific fields": {
+            "Behavior / strategy": "No town.urban-geography publication at World; the place catalogue publishes a World map's settlements.",
+            "Scale-specific phenomena": "A World map holds settlements as places and shares of ground, with no districts, tracts or principal roads to publish.",
+            "Spatial footprint / scope": "World",
+            "Min resolution (m)": 7071.0678,
+            "Max resolution (m)": 28284.2712
+          },
+          "NoOp justification": "A World map holds settlements as places and shares of ground, with no districts, tracts or principal roads to publish.",
+          "Resolution": "World"
+        },
+        {
+          "Map type": "Region",
+          "Map-specific fields": {
+            "Behavior / strategy": "No town.urban-geography publication at Region; the place catalogue publishes a Region map's settlements.",
+            "Scale-specific phenomena": "A Region map resolves where a city stands and leaves its districts, tracts and principal roads to the City map.",
+            "Spatial footprint / scope": "Region",
+            "Min resolution (m)": 0,
+            "Max resolution (m)": 6324.5553
+          },
+          "NoOp justification": "A Region map resolves where a city stands and leaves its districts, tracts and principal roads to the City map.",
+          "Resolution": "Regional"
+        }
+      ],
+      "Contract status": "Specified",
+      "Process ID": "town.urban-geography",
+      "Shared contract": {
+        "Active / no-op": "Inactive — outside publication scope",
+        "Boundary condition handling": "No additional external provider.",
+        "Boundary condition source": "N/A",
+        "Execution mode": "Inactive",
+        "External context provider": "None",
+        "Initial condition handling": "No records written by this process.",
+        "Initial condition source": "N/A",
+        "Review notes": "The regional sequence schedules this publication on City maps only, and the town sequence on Street maps.",
+        "Scheduling / interactions": "Not scheduled.",
+        "Time / iteration semantics": "No elapsed time or spatial iterations for this process."
+      },
+      "Strategy ID": "noop",
+      "Strategy kind": "NoOp"
+    },
+    {
+      "Applicability": [
+        {
+          "Map type": "City",
+          "Map-specific fields": {
+            "Behavior / strategy": "Write the City's resolved geography to the map: each district with its program, each district's road-bounded tracts, the principal roads and the prominent places. The captured settlement's record takes the founding template the city grew under and its policy.",
+            "Initial condition source": "The districts and tracts the final partition fixed, the principal roads and the prominent places, with the selected founding template and its policy.",
+            "Scale-specific phenomena": "Districts, their tracts, principal roads and prominent places as map records.",
+            "Scheduling / interactions": "Once, last in the map's sequence, after the final district partition. A district's street map opens from the district, tracts and principal roads this writes.",
+            "Spatial footprint / scope": "The City frame.",
+            "Max resolution (m)": 6324.5553,
+            "Min resolution (m)": 0
+          },
+          "Resolution": "Regional"
+        },
+        {
+          "Map type": "Street",
+          "Map-specific fields": {
+            "Behavior / strategy": "On a district's street map, write the City records captured inside its frame: the district, its tracts, the principal roads, walls and gates, any parks and squares the City map holds, major works, prominent places, buildings and crossings. A standalone town captures nothing and nothing is written.",
+            "Initial condition source": "The City records founding captured inside the district's frame.",
+            "Scale-specific phenomena": "The City's fixed geography shown on the district's street map under its City identities.",
+            "Scheduling / interactions": "Once, after the last development round and cultivation's last sitting, before the settlement publication writes the town round these records.",
+            "Spatial footprint / scope": "The district's frame on the Street map.",
+            "Max resolution (m)": 113.9754,
+            "Min resolution (m)": 0.19
+          },
+          "Resolution": "Street"
+        }
+      ],
+      "Clock": "Present",
+      "Contract status": "Specified",
+      "Process ID": "town.urban-geography",
+      "Shared contract": {
+        "Active / no-op": "Active — publication of City geography and of a district's captured City records",
+        "Behavior / strategy": "Write to the map what the City's steps resolved, or what a district's street map captured from its City. Publication decides nothing about the city.",
+        "Boundary condition handling": "A record an author made or protected is left as it stands. A generated record of the same name is written again.",
+        "Boundary condition source": "Authored and protected records already on the map.",
+        "Execution mode": "ClassificationPublication / final realization, not a semantic development round",
+        "External context provider": "The City's urban state as its steps left it, the selected founding template and policy, the City records captured for a district's street map, and the map's lineage.",
+        "Implementation reference": "crates/atlas-generation/src/publication/urban.rs",
+        "Initial condition handling": "Write what the City's steps resolved and what founding captured; nothing is laid out or chosen here.",
+        "Initial condition source": "The City's urban state, or the City records captured for a district's street map.",
+        "Review notes": "Records are named from the map's lineage, so a map generated again writes the same names. The place catalogue publishes a City's walls, gates and major works; this publication writes none of them on a City map. The registry runs it as a publication the map's sequence schedules.",
+        "Scale-specific phenomena": "City geography as map records.",
+        "Scheduling / interactions": "Once, at the end of the map's sequence.",
+        "Spatial footprint / scope": "The map's frame.",
+        "Time / iteration semantics": "Publication at the inherited present; no development and no elapsed time.",
+        "Verification": "Unchanged input publishes the same records under the same names; authored and protected records survive; publication creates no district, road or place."
+      },
+      "Strategy ID": "urban-records",
+      "Strategy kind": "Algorithm"
+    },
+    {
+      "Applicability": [
+        {
+          "Map type": "World",
+          "Map-specific fields": {
+            "Max resolution (m)": 28284.2712,
+            "Min resolution (m)": 7071.0678
+          },
+          "Resolution": "World"
+        }
+      ],
+      "Clock": "Elapsed",
+      "Contract status": "Proposed",
+      "Current execution strategy": "pending-unassigned",
+      "Process ID": "human.land.found",
+      "Required bindings": [
+        "initial",
+        "boundary"
+      ],
+      "Shared contract": {
+        "Active / no-op": "Active — one historically supported establishment event on an initially uninhabited World.",
+        "Behavior / strategy": "Replace the uniform FOUNDERS × wild × livable seeding across all habitable cells with a spatial origin-selection and establishment algorithm. Evaluate actual habitable connected terrain with wild food, reliable water, livability, harm and travel friction from their owners. Identify candidate catchments by traversable ground and reachable resources using physical-distance/travel-cost neighborhoods (not a fixed number of mesh cells). Rank contrasting local resource-access peaks; sample distinct sites deterministically from the world seed and historical founding event, with competition for overlapping accessible resources and separation dependent on traversability, rather than a fixed geographic stencil. Allocate initial founder groups within connected usable parts of each selected catchment; use the existing founder magnitude as the initial scale, expressed in actual people via cell area and converted through the human owner’s density/lay units. Bound establishment by available founding source and plausible subsistence access, not a permanent population=food cap. Allow multiple separated origins and genuinely vacant habitable areas. Subsequent settlement expansion, births, migration and differentiation belong to grow/gather/feed/trade/harden; do not directly stamp a town, choose its functions or generate buildings. Founding is not an automatic refill after extinction; a later new population origin requires an explicit historical source/event and is not invented by this batch.",
+        "Boundary condition handling": "Use real connected geography; disconnected islands are separate candidate catchments only when the founding source permits them. Do not wrap an unconnected edge, fabricate a migration corridor or allocate inaccessible land. Missing required terrain/resource context fails preflight; optional unestablished connections contribute no reach and are distinguishable from unreadable evidence.",
+        "Boundary condition source": "World topology, actual traversable connections, ecological food and water/terrain providers; no assumed outside population source for a root World.",
+        "Execution mode": "Elapsed World initialization/event; semantic registration with a typed founding input.",
+        "External context provider": "Existing people Questions wild/livable/harm, terrain/habitable, hydrology and travel owners; seeded history/initialization context.",
+        "Implementation reference": "https://github.com/chris-arsenault/vellum-and-vector/blob/main/crates/atlas-generation/src/field/people/land.rs (FOUNDING, found; existing empty-map guard and founder density are the baseline, not a requirement to preserve diffuse seeding).",
+        "Initial condition handling": "Require an explicitly virgin World or an authorized historical origin event; reject unreadable population or history; empty stock alone is not authorization after historical settlement. If no viable catchment, leave world uninhabited and report lack of viable origins. Retain existing identities if supplied; cultural origins remain Batch 02's responsibility. Do not invent new origin lore or a new retained society field.",
+        "Initial condition source": "Current Population, authoritative completed historical founding/checkpoint evidence (including zero population after extinction), configured existing founding source/magnitude and seeded historical event; physical ground, owner wild and livable queries, water and harm.",
+        "Review notes": "Design proposal, not implementation. Keep existing World founding-source semantics; no new creation myth, colonization engine, city-definition decision or population-representation migration. Use actual current context and existing seeded randomness; choose physical reach calibration from existing mobility/founding settings rather than inventing an arbitrary fixed count of origins.",
+        "Scale-specific phenomena": "Distinct first inhabited catchments separated by unoccupied terrain; subsequent spread and settlement patterns emerge from interacting existing processes.",
+        "Scheduling / interactions": "After relevant physical/ecological state is available and before first feeding, growth, gathering and construction; invoke the existing human owner lay exactly once per accepted founding event. Later cultural founding and place functions remain with their owners.",
+        "Spatial footprint / scope": "Whole World; catchments measured in actual physical reach, including real connected shore or travel interfaces if supplied.",
+        "Time / iteration semantics": "Eligible true historical founding window; no child or present-mode execution. Consume an authorized founding event once; a failed attempt with no viable ground creates no people; retry only at an eligible historical window, not per present iteration.",
+        "Verification": "Compare multiple seeds and resolutions: distinct supported origins, plausible founder magnitude on comparable whole-world area, no across-water leakage absent source-supported travel, empty regions remain possible. Change food/water/travel access and verify origins respond. A populated world, an extinct previously founded world, repeated event execution, Region/City/Street or zero-duration present mode must add no founders. No new places, cultural identities or built stock are independently generated."
+      },
+      "Strategy ID": "historical-origins",
+      "Strategy kind": "Algorithm"
+    },
+    {
+      "Applicability": [
+        {
+          "Map type": "Region",
+          "Map-specific fields": {
+            "Max resolution (m)": 6324.5553,
+            "Min resolution (m)": 0
+          },
+          "NoOp justification": "Child maps depict the same history; inherited residents can be organized or represented by gather, local livelihood and premises, but subdivision authorizes no population origin.",
+          "Resolution": "Regional"
+        },
+        {
+          "Map type": "City",
+          "Map-specific fields": {
+            "Max resolution (m)": 6324.5553,
+            "Min resolution (m)": 0
+          },
+          "NoOp justification": "Child maps depict the same history; inherited residents can be organized or represented by gather, local livelihood and premises, but subdivision authorizes no population origin.",
+          "Resolution": "Regional"
+        },
+        {
+          "Map type": "Street",
+          "Map-specific fields": {
+            "Max resolution (m)": 113.9754,
+            "Min resolution (m)": 0.19
+          },
+          "NoOp justification": "Child maps depict the same history; inherited residents can be organized or represented by gather, local livelihood and premises, but subdivision authorizes no population origin.",
+          "Resolution": "Street"
+        }
+      ],
+      "Contract status": "Proposed",
+      "Current execution strategy": "pending-unassigned",
+      "Process ID": "human.land.found",
+      "Shared contract": {
+        "Active / no-op": "Inactive — no-op",
+        "Behavior / strategy": "Child maps depict the same history; inherited residents can be organized or represented by gather, local livelihood and premises, but subdivision authorizes no population origin.",
+        "Boundary condition handling": "No separate binding.",
+        "Boundary condition source": "Inapplicable to this inactive operation.",
+        "Execution mode": "Inactive",
+        "External context provider": "None for this operation.",
+        "Initial condition handling": "No mutation or new allocation.",
+        "Initial condition source": "Captured parent residents, identity and present state (owned by inheritance and placement, not founding).",
+        "Scheduling / interactions": "Not scheduled; the named owner strategies remain responsible for active effects.",
+        "Spatial footprint / scope": "Region, City, Street",
+        "Time / iteration semantics": "No elapsed or spatial work.",
+        "Verification": "No founder transaction or independent founding event on either Street parent path, an empty crop, or any number of Region/City refinement rounds."
+      },
+      "Strategy ID": "no-refounding",
+      "Strategy kind": "NoOp"
+    },
+    {
+      "Applicability": [
+        {
+          "Map type": "World",
+          "Map-specific fields": {
+            "Max resolution (m)": 28284.2712,
+            "Min resolution (m)": 7071.0678
+          },
+          "Resolution": "World"
+        },
+        {
+          "Map type": "Region",
+          "Map-specific fields": {
+            "Max resolution (m)": 6324.5553,
+            "Min resolution (m)": 0
+          },
+          "Resolution": "Regional"
+        },
+        {
+          "Map type": "City",
+          "Map-specific fields": {
+            "Max resolution (m)": 6324.5553,
+            "Min resolution (m)": 0
+          },
+          "Resolution": "Regional"
+        },
+        {
+          "Map type": "Street",
+          "Map-specific fields": {
+            "Max resolution (m)": 113.9754,
+            "Min resolution (m)": 0.19
+          },
+          "Resolution": "Street"
+        }
+      ],
+      "Contract status": "Proposed",
+      "Current execution strategy": "pending-unassigned",
+      "Process ID": "human.land.watch",
+      "Shared contract": {
+        "Behavior / strategy": "Retire human.land.watch as a separately dispatched process. Capture only the authoritative physical history values at the existing checkpoint boundary: laid, stripped and struck ground reference bands (with units, footprint and occurrence provenance). Use ordinary capture/inheritance mechanisms; no distinct child strategy, no reconstruction of history, no new inferred damage and no writing people, built stock or identity. human.land.meet owns interpretation of new versus previously represented exposure and application of consequences. Historical forgetting belongs to its existing semantic owner; remove it from the watch wrapper. Missing history remains unknown, not a synthetic zero.",
+        "Execution mode": "Passive capture, not a process or coordinator",
+        "Review notes": "One retirement/transfer disposition across all map types for inventory traceability, not a new runtime strategy. The old row key is retained solely because dataset keys are stable. Remove legacy runtime registration when implementing.",
+        "Scheduling / interactions": "Use existing metadata dependencies and ordinary checkpoint infrastructure to make the prior captured state available to the actual historical response. Do not create a separate watch scheduling mechanism.",
+        "Verification": "No registered watch process or composite watch/forget wrapper; capture copies state without causal effects; inherited history cannot create an additional damage event; actual response remains attributable to its semantic owner."
+      },
+      "Strategy ID": "exposure-checkpoint",
+      "Strategy kind": "Transferred",
+      "Transferred to": "Environmental history capture / existing checkpoint infrastructure"
+    },
+    {
+      "Applicability": [],
+      "Contract status": "Proposed",
+      "Process ID": "human.land.watch",
+      "Shared contract": {
+        "Review notes": "Superseded design row retained solely for stable-key history. The all-map retirement disposition is recorded in exposure-checkpoint; do not register or implement this row."
+      },
+      "Strategy ID": "inherit-exposure-history",
+      "Strategy kind": "Transferred",
+      "Transferred to": "Environmental history capture / existing checkpoint infrastructure"
+    },
+    {
+      "Applicability": [
+        {
+          "Map type": "World",
+          "Map-specific fields": {
+            "Max resolution (m)": 28284.2712,
+            "Min resolution (m)": 7071.0678
+          },
+          "Resolution": "World"
+        },
+        {
+          "Map type": "Region",
+          "Map-specific fields": {
+            "Max resolution (m)": 6324.5553,
+            "Min resolution (m)": 0
+          },
+          "Resolution": "Regional"
+        },
+        {
+          "Map type": "City",
+          "Map-specific fields": {
+            "Max resolution (m)": 6324.5553,
+            "Min resolution (m)": 0
+          },
+          "Resolution": "Regional"
+        },
+        {
+          "Map type": "Street",
+          "Map-specific fields": {
+            "Max resolution (m)": 113.9754,
+            "Min resolution (m)": 0.19
+          },
+          "Resolution": "Street"
+        }
+      ],
+      "Contract status": "Proposed",
+      "Current execution strategy": "pending-unassigned",
+      "Process ID": "human.population-present",
+      "Shared contract": {
+        "Behavior / strategy": "Retire human.population-present as a separately dispatched process. Publication projects the already resolved authoritative population and already evaluated food-support capacity to existing channels, using geographic overlap and declared units where projection is necessary. No invocation of causal society operations, independent support calculation, household allocation, invented census, correction, or new Street population layer. If an upstream quantity is absent, report it as unavailable; do not reconstruct it during publication. All maps use ordinary publication or captured-source readouts as applicable, not map-specific publication processes.",
+        "Execution mode": "Passive publication of resolved state",
+        "Review notes": "One retirement/transfer disposition across all map types for inventory traceability, not a new runtime strategy. The old row key is retained solely because dataset keys are stable. Remove legacy runtime registration when implementing.",
+        "Scheduling / interactions": "Ordinary publication after generation has produced its final accepted state. The existing food/support owner resolves provisioning before publication; publisher receives outputs rather than evaluating provisioning.",
+        "Verification": "No registered population-present process; published channels faithfully project final inputs, including clipped footprints; repeated publication cannot change the working society state or evaluate a new capacity model."
+      },
+      "Strategy ID": "publish-present-fields",
+      "Strategy kind": "Transferred",
+      "Transferred to": "Existing atlas surface/GIS publication infrastructure"
+    },
+    {
+      "Applicability": [],
+      "Contract status": "Proposed",
+      "Process ID": "human.population-present",
+      "Shared contract": {
+        "Review notes": "Superseded design row retained solely for stable-key history. The all-map retirement disposition is recorded in publish-present-fields; do not register or implement this row."
+      },
+      "Strategy ID": "street-inherited-readout",
+      "Strategy kind": "Transferred",
+      "Transferred to": "Existing atlas surface/GIS publication infrastructure"
+    },
+    {
+      "Applicability": [
+        {
+          "Map type": "World",
+          "Map-specific fields": {
+            "Max resolution (m)": 28284.2712,
+            "Min resolution (m)": 7071.0678
+          },
+          "Resolution": "World"
+        },
+        {
+          "Map type": "Region",
+          "Map-specific fields": {
+            "Max resolution (m)": 6324.5553,
+            "Min resolution (m)": 0
+          },
+          "Resolution": "Regional"
+        },
+        {
+          "Map type": "City",
+          "Map-specific fields": {
+            "Max resolution (m)": 6324.5553,
+            "Min resolution (m)": 0
+          },
+          "Resolution": "Regional"
+        },
+        {
+          "Map type": "Street",
+          "Map-specific fields": {
+            "Max resolution (m)": 113.9754,
+            "Min resolution (m)": 0.19
+          },
+          "Resolution": "Street"
+        }
+      ],
+      "Contract status": "Proposed",
+      "Current execution strategy": "pending-unassigned",
+      "Process ID": "human.land-era",
+      "Shared contract": {
+        "Behavior / strategy": "Retire human.land-era as a separately dispatched process and eliminate its society-specific orchestration wrapper/loop. Express the causal order, stage, dependencies, elapsed applicability, duration input and any deliberate feedback groups of individual semantic operations in existing process metadata. The generic runner selects and executes them directly. No special land-era schedule, nested executor, duplicated process calls or invented elapsed duration for child refinement. Historical forgetting and other real causal work remain with their respective owners. Derive ordering from actual dependencies, not merely from the legacy wrapper sequence; preserve accepted pilot behavior and avoid a general scheduler rewrite.",
+        "Execution mode": "Declarative metadata only; no standalone execution",
+        "Review notes": "One retirement/transfer disposition across all map types for inventory traceability, not a new runtime strategy. The old row key is retained solely because dataset keys are stable. Remove legacy runtime registration when implementing.",
+        "Scheduling / interactions": "Use the existing registry, named stages and feedback groups for actual historical and present strategy selection. No additional coordinator process or per-map orchestration methods.",
+        "Verification": "Production traces show direct metadata-driven calls of individual registered owners, no land-era wrapper or duplicate time consumption. Refined maps never execute historical demographic or wear passes; accepted City/Street generation remains intact."
+      },
+      "Strategy ID": "historical-society-pass",
+      "Strategy kind": "Transferred",
+      "Transferred to": "Existing generic process registry and metadata-driven runner"
+    },
+    {
+      "Applicability": [],
+      "Contract status": "Proposed",
+      "Process ID": "human.land-era",
+      "Shared contract": {
+        "Review notes": "Superseded design row retained solely for stable-key history. The all-map retirement disposition is recorded in historical-society-pass; do not register or implement this row."
+      },
+      "Strategy ID": "no-child-era",
+      "Strategy kind": "Transferred",
+      "Transferred to": "Existing generic process registry and metadata-driven runner"
     }
   ]
 }

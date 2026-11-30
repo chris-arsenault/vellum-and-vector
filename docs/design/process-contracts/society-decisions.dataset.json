@@ -38,7 +38,7 @@
       "Disposition": "Fold / remove standalone process",
       "Canonical responsibility": "City household placement belongs to human.land.gather.",
       "World: real historical evolution": "Historical migration belongs to land.gather",
-      "Region: emergent spatial refinement": "Regional settlement catchments develop before City household placement uses finer travel, housing and work opportunities.",
+      "Region: emergent spatial refinement": "A City map opens on a refined parent's settlement. Its households move from where the parent left them, a step at a time, under the same placement process.",
       "Reason / decisions": "Refinement uses the captured population without another decade of migration."
     },
     {
@@ -54,8 +54,8 @@
       "Disposition": "Keep / strengthen",
       "Canonical responsibility": "Movement, concentration and population spatial organization",
       "World: real historical evolution": "Movement/migration with elapsed time, changed census and worn routes",
-      "Region: emergent spatial refinement": "Place captured residents and identity groups across reachable developed catchments using food, housing, trade and terrain. During City refinement, prior roads and usable crossings change the next round of placement.",
-      "Reason / decisions": "Connected households may settle across captured cell boundaries. A recorded settlement census describes residents to locate in its catchment."
+      "Region: emergent spatial refinement": "On a Region map households and their identities exchange between cells the going joins, toward food, market, draw, housed room and safety. On a City map they move from where they stand: crowds spill off ground that cannot hold them and townspeople gather toward the town, steered each turn by principal roads, crossings, major works, walls and the template.",
+      "Reason / decisions": "Households cross captured cell boundaries along the going. On a Region map a named settlement short of its census draws households in from its hinterland, and the countryside keeps the households that work it."
     },
     {
       "Existing catalog ID": "human.land.trade",
@@ -77,8 +77,8 @@
       "Existing catalog ID": "human.land.harden",
       "Disposition": "Keep / fundamentally revise",
       "Canonical responsibility": "Construction, built coverage, intensification and reuse",
-      "World: real historical evolution": "Funded development, maintenance decisions and abandonment of built land",
-      "Region: emergent spatial refinement": "BuiltUp and Standing rearranged by pressure, trade, land competition and exposure into farmsteads–dense urban form",
+      "World: real historical evolution": "Over a pass's years builders add a share of the built ground people lack, on open ground first, then on fields that give way; standing works gather with wealth; ground people leave is left to neglect",
+      "Region: emergent spatial refinement": "Builders add a share of the built ground people lack, on open ground first and on working land where those lacking room outweigh those it feeds; unneeded built ground goes back to working land or lies open. Settling finds how tightly households live and building reads it",
       "Reason / decisions": "No fixed population→BuiltUp, no required physical building footprints"
     },
     {
@@ -110,13 +110,13 @@
       "Disposition": "Keep / defer details",
       "Canonical responsibility": "City/Street society↔town coupling",
       "World: real historical evolution": "Not an independent World demographic process",
-      "Region: emergent spatial refinement": "Regional households resolve on shared society fields. City passes additionally feed road access, reservations and crossing links into placement.",
+      "Region: emergent spatial refinement": "Regional households resolve on shared society fields. Each City turn additionally feeds principal-road access, bridge crossings, major works, standing walls and the template's weight into placement.",
       "Reason / decisions": "The dedicated town-coupling adapter remains deferred. Feedback runs through the existing City and society owners."
     },
     {
       "Existing catalog ID": "town.land-competition",
       "Disposition": "Keep local / constrain scope",
-      "Canonical responsibility": "City/Street property and parcel competition",
+      "Canonical responsibility": "City area claims and Street parcel competition",
       "World: real historical evolution": "Broader numeric land scarcity already influences construction and settlement",
       "Region: emergent spatial refinement": "Region capacity/crowding competition under land.harden; no parcels",
       "Reason / decisions": "Do not multiply physical processes to invent regional land plots"
@@ -124,10 +124,10 @@
     {
       "Existing catalog ID": "town.construction",
       "Disposition": "Keep at City and Street fidelity",
-      "Canonical responsibility": "City land-use fabric and Street premises",
+      "Canonical responsibility": "City district ground and Street premises",
       "World: real historical evolution": "World/Region construction already has numerical built-land owner",
-      "Region: emergent spatial refinement": "Regional society resolves developed stock. City construction uses that stock, district programs, access and claims to form mixed-use ground.",
-      "Reason / decisions": "City leaves the local street network and individual buildings to the finer map."
+      "Region: emergent spatial refinement": "Regional society resolves built stock. City construction finds the ground the districts divide from that stock, access and the claims district programs strengthen: ground that claims hold and that is mostly built, joined across bridges.",
+      "Reason / decisions": "City leaves land use inside a district, the local street network and individual buildings to the district's street map."
     },
     {
       "Existing catalog ID": "human.land-era",

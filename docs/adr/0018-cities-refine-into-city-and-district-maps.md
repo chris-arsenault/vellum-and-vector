@@ -51,7 +51,7 @@ the town grows at its edge and the thin settlement round it drains into it, whil
 households a cell's own land feeds stay on it. Which neighbour a crowd steps to is drawn
 by ticket, weighted by what that ground would take, how easily the way is passed, and
 how well the ground suits a city this turn. Ground suits better on a principal road,
-beside a prominent place, where the template favours building, and where the turn's
+beside a major work, where the template favours building, and where the turn's
 favour lies; ground the template reserves suits no one.
 
 Builders then add a share of the ground people still lack, and ground beyond what its
