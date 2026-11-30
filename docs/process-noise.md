@@ -19,6 +19,7 @@ Import from `atlas_generation_v2::chance` in a V2 process, or `atlas_chance::cha
 | A resource or hazard intensity over ground | `Chance::poisson_points` | Both count and position vary. Intensity is events per square map unit. `Scatter::spaced` serves explicit minimum separation. |
 | Competing sites, claims, or actions with weights | `Chance::weighted_sample` | A weighted order without replacement. Supply stable IDs and nonnegative weights. Zero weight excludes an item. |
 | Two connected endpoints | `Chance::brownian_bridge` | Random transverse displacement, with midpoint standard deviation in metres. Finer subdivisions retain the coarser vertices. |
+| A growing fault, ridge or street with a preferred direction | `Walker::step`, `Walker::fork` | Score reachable turns with a caller-supplied ground function and seeded drift. Fork at the current position with an angular offset. The process decides when to branch. |
 | A level fluctuating over irregular time steps | `Draws::mean_reverting` | Exact Ornstein–Uhlenbeck transition given mean, long-run deviation, elapsed time and correlation time. |
 | Movement through connected ground | `Front::arrivals`, `seep`, `Walker` | Arrival times through resistance, local exchange, or a persistent heading. |
 

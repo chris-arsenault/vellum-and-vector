@@ -56,14 +56,14 @@
     {
       "Acceptance": "Contrasting seeds have varied silhouettes and coherent straits; no isolated noise specks; author pin retained.",
       "Behavior": "Seed cores, grow lobes and connected island families; shape coastline with directional warped detail at world fidelity; classify ocean connectivity.",
-      "Inherited and boundary inputs": "Globe geometry, authored masks/outlines and seed; wrap topology where applicable.",
+      "Inherited and boundary inputs": "Planar map frame, product seed and pinned land outlines.",
       "Map types": [
         "World"
       ],
       "Process ID": "continents",
       "Realization": "Landmass identities, coast outlines, land/sea topology and shelf grouping intent.",
       "Resolution semantics": "Macro landmass composition; no subcell geometry requirement",
-      "Status": "Ready to work",
+      "Status": "Implemented",
       "Strategy ID": "world-composition"
     },
     {
@@ -76,7 +76,7 @@
       "Process ID": "continents",
       "Realization": "Detailed coastline and inherited landmass relationships.",
       "Resolution semantics": "Refine coastline only at newly expressible wavelengths.",
-      "Status": "Ready to work",
+      "Status": "Implemented",
       "Strategy ID": "regional-coast"
     },
     {
@@ -89,7 +89,7 @@
       "Process ID": "geological-structure",
       "Realization": "Province and structural vectors, substrate classes and minimal latent terrain character.",
       "Resolution semantics": "Coarse provinces, structural direction and latent terrain scale.",
-      "Status": "Ready to work",
+      "Status": "Implemented",
       "Strategy ID": "continental-provinces"
     },
     {
@@ -102,12 +102,12 @@
       "Process ID": "geological-structure",
       "Realization": "Regional structural skeletons and substrate; no rock-column reconstruction.",
       "Resolution semantics": "Reveal subprovince and structural detail without simulating history.",
-      "Status": "Ready to work",
+      "Status": "Implemented",
       "Strategy ID": "regional-structure"
     },
     {
       "Acceptance": "Prominent summits, variable chain width, plains and basin contrast; no flat raised ribbons or land/sea contradictions. Preserve selected landform identities and intended shapes during elevation rerolls.",
-      "Behavior": "Compose variable mountain spines, broad plateaus, foothills, basins and shelf/trench profiles from geological structure; add scale-banded noise with anchored coastal constraints. Compose accepted landform definitions and their shape contributions before adding fractal detail; derive measured summit/prominence/compatible feature geometry from the surface.",
+      "Behavior": "Sample signed coast distance, substrate background, accepted landform shape contributions and scale-filtered detail. Apply height anchors. Publication measures summits and prominence on the realized terrain.",
       "Inherited and boundary inputs": "Accepted coast and structural grain; elevation controls and pinned heights. Accepted landform definitions, stable feature IDs, shape constraints and anchors.",
       "Map types": [
         "World"
@@ -115,12 +115,12 @@
       "Process ID": "elevation",
       "Realization": "World terrain raster, relief character, bathymetry where contract supports it.",
       "Resolution semantics": "Realize map-visible elevation raster from coarse relief character; not a conserved child mean.",
-      "Status": "Ready to work",
+      "Status": "Implemented",
       "Strategy ID": "macro-relief"
     },
     {
       "Acceptance": "No terraced donor cells; coherent seams, recognizable parent mountains and new detail. Preserve selected landform identities and intended shapes during elevation rerolls.",
-      "Behavior": "Extend ridge networks, branching spurs, passes and valleys at regional scale; blend inherited large-scale relief with fine-band components; constrain terrain anchors and coastline. Compose accepted landform definitions and their shape contributions before adding fractal detail; derive measured summit/prominence/compatible feature geometry from the surface.",
+      "Behavior": "Compose regional coast, substrate and accepted landforms with finer relief. Blend with the captured parent surface toward the selection boundary and honor height anchors.",
       "Inherited and boundary inputs": "Parent relief character, ridge/valley anchors, shared edge profile and geology; authored heights. Accepted landform definitions, stable feature IDs, shape constraints and anchors.",
       "Map types": [
         "Region"
@@ -128,20 +128,20 @@
       "Process ID": "elevation",
       "Realization": "Regional elevation and gradients, inherited major topography.",
       "Resolution semantics": "Finer terrain realization; parent values guide shape rather than exact numerical fitting.",
-      "Status": "Ready to work",
+      "Status": "Implemented",
       "Strategy ID": "regional-relief"
     },
     {
       "Acceptance": "No artificial slope discontinuities or destruction of accepted infrastructure. Preserve selected landform identities and intended shapes during elevation rerolls.",
-      "Behavior": "Compose fine terrain from accepted relief and substrate, preserving banks, cliffs and routes' fixed ground anchors; no local terrain regeneration of parent geography. Compose accepted landform definitions and their shape contributions before adding fractal detail; derive measured summit/prominence/compatible feature geometry from the surface.",
-      "Inherited and boundary inputs": "Shared parent terrain, fixed crossing/height anchors, external halo. Accepted landform definitions, stable feature IDs, shape constraints and anchors.",
+      "Behavior": "Sample the captured parent height, add changed landform contributions and substrate-oriented, fidelity-filtered relief, and taper the change at the boundary, shore and inherited height anchors. Apply new local height anchors.",
+      "Inherited and boundary inputs": "Captured parent terrain and anchors, selection boundary, inherited substrate, effective local landforms, roughness and authored heights.",
       "Map types": [
         "City",
         "Street",
         "Real-scale"
       ],
       "Process ID": "elevation",
-      "Realization": "Local true-height surface for geometry consumers.",
+      "Realization": "Signed terrain in metres on City, Street and outdoor Ground maps. The published raster and feature measurements use this surface.",
       "Resolution semantics": "Metric local terrain from the captured parent surface, with fine detail filtered at the sampling distance.",
       "Status": "Implemented",
       "Strategy ID": "local-terrain"
@@ -891,7 +891,7 @@
       "Process ID": "landforms",
       "Realization": "Typed landform definitions and shape contributions consumed by elevation; stable identity and parent anchors.",
       "Resolution semantics": "Major features whose significance is expressible at world scale.",
-      "Status": "Ready to work",
+      "Status": "Implemented",
       "Strategy ID": "macro-landforms"
     },
     {
@@ -904,20 +904,20 @@
       "Process ID": "landforms",
       "Realization": "Typed landform definitions and shape contributions consumed by elevation; stable identity and parent anchors.",
       "Resolution semantics": "Refine major feature geometry and reveal smaller distinctive forms.",
-      "Status": "Ready to work",
+      "Status": "Implemented",
       "Strategy ID": "regional-landforms"
     },
     {
       "Acceptance": "Distinct coherent landform definitions; inherited identities and boundary shapes preserved; elevation rerolls preserve accepted landforms while varying terrain detail.",
-      "Behavior": "Compose local shape details and terrain-defining outcrop/ledge anchors where warranted; measured outcrop properties derived from realized elevation, not separate re-generation.",
-      "Inherited and boundary inputs": "Accepted continental topology, geological provinces/structural grain and relief character, parent landform definitions/IDs and shared boundary anchors; authored geometry; no dependency on realized elevation.",
+      "Behavior": "Keep parent forms whose support intersects the local frame. Sample new sites by Poisson intensity and substrate, then grow outcrops and branching ledges aligned with the province grain where the coast and selection leave room.",
+      "Inherited and boundary inputs": "Captured parent land, material provinces and landform definitions, the local frame and selected boundary, and authored form pins.",
       "Map types": [
         "City",
         "Street",
         "Real-scale"
       ],
       "Process ID": "landforms",
-      "Realization": "Typed landform definitions and shape contributions consumed by elevation; stable identity and parent anchors.",
+      "Realization": "Inherited forms plus metric outcrop and ledge shapes on City, Street and outdoor Ground maps. Elevation samples their contributions.",
       "Resolution semantics": "True-size outcrops and ledges on the inherited substrate.",
       "Status": "Implemented",
       "Strategy ID": "local-landforms"

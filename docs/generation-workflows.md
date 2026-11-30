@@ -24,6 +24,20 @@ inherits identifiable features, adds detail inside the selection and meets the
 parent relief at the edge. An authored world or region can also supply the
 initial land polygons. Those coasts become pinned inputs in a new map.
 
+City, Street and outdoor Ground maps reuse the parent coast and province revisions.
+Their two local strategies retain overlapping landforms, grow outcrops and ledges
+according to the substrate, and add fine relief to the captured parent height.
+The Generation sidebar offers Landforms and Elevation for those maps. Closing it
+keeps the working candidate while the map stays open. **Finish geology** closes
+the stage on the published map. Geology is the only implemented V2 stage.
+
+The [process catalog](design/generation-v2/processes.dataset.json) records each
+owner's inputs, outputs and controls. The [strategy catalog](design/generation-v2/strategies.dataset.json)
+records how it works at each map scale. The [product catalog](design/generation-v2/numerical-representation.dataset.json)
+records units, representation, spatial access and revision semantics. The stage
+in Rust selects the implemented strategies. Catalog rows marked **In development**
+describe future work.
+
 ## Historical generation
 
 Current execution follows [ADR 0015](adr/0015-finished-maps-and-execution-hosts.md).

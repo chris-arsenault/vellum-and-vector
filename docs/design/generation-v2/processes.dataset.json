@@ -83,16 +83,16 @@
     {
       "Algorithm direction": "Grow anisotropic multiscale landmass envelopes around seeded cores; use branching lobes, separation and local warped boundaries; resolve connected ocean and isolated depressions as topology, not threshold noise alone.",
       "Authoring controls": "Land fraction, continent size/count distribution, fragmentation, coast character; pin/redraw land and islands",
-      "Inputs": "Map extent, globe geometry, seed, authored land/coast/island masks",
+      "Inputs": "Planar map extent, product seed and authored coast outlines. Regional refinement also reads its captured parent landmass topology.",
       "Name": "Continents",
       "Open design": "Own landmass/coast identity and land/sea topology; local downstream amendments are allowed under the shared revision contract. Submerged shelf/depth realized by elevation; inland water by hydrology.",
       "Order": 10,
       "Outcome acceptance": "Distinct continental silhouettes, coherent peninsulas, straits, islands and archipelagos; no random cell confetti; authored outlines survive rerolls.",
-      "Outputs": "Landmass identities, coastlines, land/sea topology, shelf-group intent",
+      "Outputs": "Identified land polygons, coastlines and open or enclosed water bodies. Each published landmass carries its shelf group.",
       "Process ID": "continents",
       "Responsibility": "Compose recognizable connected landmasses and marine topology.",
       "Stage": "Continental geology",
-      "Status": "Ready to work",
+      "Status": "Implemented",
       "V1 outcome provenance": "atlas.tectonic-provinces; atlas.landmasses-and-shelf-groups; atlas.ocean-connectivity; atlas.coastal-detail",
       "Owned representation IDs": [
         "landmass-topology"
@@ -101,7 +101,7 @@
     },
     {
       "Algorithm direction": "Construct coherent stable interiors, fault, suture, rift and margin corridors; vary substrate, directional grain and background terrain character. Do not generate mountain-range or basin shape definitions here; they belong to Landforms.",
-      "Authoring controls": "Belt orientation, tectonic character, rock diversity, province scale, hotspot/fault anchors",
+      "Authoring controls": "Belt orientation, activity, material diversity and province spacing. Authors can pin provinces and redraw a structural corridor.",
       "Inputs": "Continental topology; authored belts, fault lines, rock provinces",
       "Name": "Geological structure",
       "Open design": "Choose only background parameters that demonstrably help the landform/elevation algorithms; no mandatory baseline/amplitude/scale arrays.",
@@ -111,7 +111,7 @@
       "Process ID": "geological-structure",
       "Responsibility": "Compose material provinces and geological structural grain that constrain landforms, not the actual landform morphology.",
       "Stage": "Continental geology",
-      "Status": "Ready to work",
+      "Status": "Implemented",
       "V1 outcome provenance": "atlas.crustal-support; crustal-relaxation; lithospheric-flexure; continental-margin-evolution; fracture-network; geothermal; continental-sutures; tectonic-margins; continental-domains; tectonic-uplift; tectonic-provinces; landscape-initialization; mantle-plume-roots; tectonic-epoch-activity; lithification; rock-metamorphism",
       "Owned representation IDs": [
         "geological-provinces"
@@ -132,7 +132,7 @@
       "Process ID": "elevation",
       "Responsibility": "Realize terrain and bathymetry from structural character.",
       "Stage": "Continental geology",
-      "Status": "Ready to work",
+      "Status": "Implemented",
       "V1 outcome provenance": "atlas.orogenic-construction; tectonic-uplift; crustal-relaxation; lithospheric-flexure; mass-wasting; marine-sedimentation; bathymetry; coastal-detail; volcanic-construction; impact-cratering; ancestral-fluvial-erosion",
       "Owned representation IDs": [
         "elevation"
@@ -930,14 +930,14 @@
       "Open design": "Define feature-specific shape and overlap rules. Geological structure provides setting; Landforms owns actual terrain-defining morphology, elevation derives measured geometry. No classification process or legacy runtime alias.",
       "Order": 30,
       "Outcome acceptance": "Distinct landform shapes and stable identities produce visibly coherent terrain when elevation realizes them. Reroll elevation without losing selected range, crater or plateau identity and authored geometry.",
-      "Outputs": "Typed landform definitions: branching mountain/ridge networks, plateaus, valleys, basins, volcanoes/calderas, craters and escarpments, with envelopes and feature-specific shape parameters",
+      "Outputs": "Identified ridge networks, plateaus, valleys, basins, volcanoes, calderas, craters and scarps. Local maps retain overlapping parent forms and add outcrops and ledges.",
       "Owned representation IDs": [
         "landform-definitions"
       ],
       "Process ID": "landforms",
       "Responsibility": "Generate distinctive terrain-defining landform identities and shape definitions before elevation.",
       "Stage": "Continental geology",
-      "Status": "Ready to work",
+      "Status": "Implemented",
       "V1 outcome provenance": "atlas.landform-classification; volcanic-construction; impact-cratering; geothermal; landmark.emplace; landmark.maintain; real-scale.rock"
     }
   ]

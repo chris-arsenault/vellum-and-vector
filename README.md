@@ -295,7 +295,8 @@ server and its database, with a kept V2 world and regional selections. Run `make
 Fast generation tests use `cargo +stable test -p atlas-chance -p atlas-generation-v2`.
 See the [process sampling guide](docs/process-noise.md) for noise, chance, input conditioning and the local comparison gallery.
 
-`crates/atlas-map` owns independent published-map values, `atlas-generation-v2` owns continental geology, `atlas-chance` owns chance and noise,
+`crates/atlas-map` owns independent published-map values, `atlas-generation-v2` owns world, regional and local geology and adaptive terrain sampling,
+`atlas-chance` owns chance and noise, `atlas-hpc` supplies packed collections and reusable numerical work buffers,
 `atlas-generation` contains historical generation, `atlas-publication` owns the feature records, kind catalogue and
 raster writer a generator publishes through, `atlas-names` owns naming, `atlas-gis` owns
 GIS storage and queries, and `atlas-host` supplies application composition for both hosts.

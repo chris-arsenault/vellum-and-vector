@@ -142,21 +142,21 @@
       "Superseded by": "geological-provinces"
     },
     {
-      "Applicability and realization": "World/Region at their own map fidelity; City/Street at metric ground fidelity when their strategies are developed. Map type independent of resolution.",
+      "Applicability and realization": "World and Region compose terrain at map fidelity. City, Street and outdoor Ground add local detail to the captured parent height at physical sampling distances.",
       "Field ID": "elevation",
       "GIS representation": "Publish existing terrain-compatible elevation raster in metres; bathymetry may be masked/derived view of the same signed field; slope/aspect/contours are derived products.",
       "Meaning": "Signed map-scale terrain surface, including seabed where supported; a realized surface for GIS and terrain consumers, not a conserved parent-cell quantity.",
       "Name": "Realized terrain elevation",
-      "Open design": "Set datum, raster contract, landform composition and typed terrain modification operations; decide seam reconstruction and protection semantics. Do not impose a separate bathymetry channel or general deformation algebra.",
+      "Open design": "The current stage supports radius-based height anchors and terrain revisions from changed landforms. Later deformation producers remain in development.",
       "Owner process": "elevation",
-      "Persistence justification": "Shared authoritative realized surface required by map viewer and geometry consumers. Count this one persistent materialization even when also published.",
+      "Persistence justification": "The viewer reads the published GIS raster. Private checkpoints retain the inputs to continuous terrain evaluation and reusable materialized tiles for later edits and refinement.",
       "Refinement and boundaries": "Inherit macro terrain character and fixed major landmarks/shared boundary profiles; new wavelengths add detail without fitting parent averages exactly. Pin accepted boundary/author heights where required.",
       "Representation": "Realized scalar",
-      "Status": "Ready to work",
+      "Status": "Implemented",
       "Units and admissible domain": "Metres relative to agreed vertical datum; finite signed values; zero is datum, not missing. Land/sea compatibility follows accepted coast and sea stand.",
       "Spatial access": "Owner-typed height query at world position and requested physical fidelity; bulk sampling into caller-selected working lattice. Return valid/absent/out-of-support explicitly; preserve Metres relative to agreed vertical datum; finite signed values; zero is datum, not missing. Land/sea compatibility follows accepted coast and sea stand.",
-      "Storage approach": "Immutable tiled scalar surface with explicit coordinate transform, validity and physical datum; optional procedural fine-detail source; share unchanged tiles.",
-      "Revision and deformation contract": "Typed bounded height deltas, replacement surfaces or feature-conditioned transforms with datum, footprint, edge blending and protected constraints. Ice, Hydrology, magic and engineered works can produce revised terrain without rerunning base elevation."
+      "Storage approach": "Terrain retains continuous composition inputs, parent terrain where applicable and height anchors. Surface materializes requested windows as adaptive tiles and shares unaffected tiles across revisions. GIS receives a signed raster.",
+      "Revision and deformation contract": "A height anchor revises elevation within its radius. A landform amendment commits revised landforms and dependent terrain together. Future ice, hydrology, magic and engineering producers need typed changes with physical support, edge behavior and protected constraints."
     },
     {
       "Applicability and realization": "World/Region coarse thermal gradients; local strategies reveal elevation/exposure anomalies at useful scales.",
@@ -353,35 +353,35 @@
       "Superseded by": "economic-records"
     },
     {
-      "Applicability and realization": "World/Region; preserve landmass IDs and anchored coast segments; refine coastline detail only where allowed",
+      "Applicability and realization": "World and Region generate landmass geometry. City, Street and outdoor Ground reuse the captured parent product revision.",
       "Field ID": "landmass-topology",
       "GIS representation": "Existing coastline and landmass GIS features",
       "Meaning": "Continental identities, land/sea geometry, connected marine topology and shelf-group intent",
       "Name": "landmass topology",
-      "Open design": "Set exact feature types, fidelity and backing before implementation.",
+      "Open design": "Continents stores identified land polygons and pins. The host derives water bodies and coastlines from polygon topology. Further shoreline amendments belong to their future producers.",
       "Owner process": "continents",
       "Persistence justification": "Preserve identity, accepted source data and reproducibility; sample or materialize only when needed.",
       "Refinement and boundaries": "World/Region; preserve landmass IDs and anchored coast segments; refine coastline detail only where allowed; resolve at requested physical fidelity without copying arbitrary parent averages.",
       "Representation": "Geometry and attributes",
       "Spatial access": "Point membership, polygon/edge queries, bulk land mask; boundary classification explicit",
-      "Status": "Ready to work",
+      "Status": "Implemented",
       "Storage approach": "Versioned polygons, spatial index and derived masks; authoritative outlines, not sampled masks",
       "Units and admissible domain": "Stable polygon/line IDs; physical coordinates; topology adjacency; land and sea explicit",
       "Revision and deformation contract": "Permit declared shoreline/topology amendments (e.g. delta, coastal deposition or inundation where genuinely marine); preserve stable landmass IDs and authored constraints; record connectivity changes and spatial footprint."
     },
     {
-      "Applicability and realization": "World/Region; preserve province identities and structural edge crossings",
+      "Applicability and realization": "World and Region generate provinces and structural corridors. City, Street and outdoor Ground reuse the captured parent revision.",
       "Field ID": "geological-provinces",
       "GIS representation": "Province and structural feature layers where catalogue supports them",
       "Meaning": "Geological provinces, material classes and structural grain (fault/suture/rift/margin corridors); optionally continuous background relief character. Background baseline (relative broad vertical trend), amplitude (strength of background relief variation), and characteristic wavelength (physical length) are components or province attributes when needed, not separately versioned products. They describe setting, not actual mountain ranges or final elevation.",
       "Name": "Geological structure and background relief character",
-      "Open design": "Decide which background parameters materially improve terrain; omit redundant fields if province/structure attributes suffice.",
+      "Open design": "Province geometry, material, bearing, length and corridor graph supply the setting for landform growth and elevation.",
       "Owner process": "geological-structure",
       "Persistence justification": "Preserve identity, accepted source data and reproducibility; sample or materialize only when needed.",
       "Refinement and boundaries": "World/Region; preserve province identities and structural edge crossings; resolve at requested physical fidelity without copying arbitrary parent averages.",
       "Representation": "Composite product",
       "Spatial access": "Material/province membership, structural corridor queries and optional background terrain character sampled at position and fidelity; do not duplicate actual landform shape or measured elevations.",
-      "Status": "Ready to work",
+      "Status": "Implemented",
       "Storage approach": "Versioned province polygons and structural lines with typed attributes; interpolate or evaluate background character using owner functions. Materialize samples only if justified.",
       "Units and admissible domain": "Typed lithology, geometry and directional grain; relative baseline/amplitude with calibrated domain if needed; characteristic length in metres or explicitly defined encoding. No fixed universal latent formula or mandatory three channels.",
       "Revision and deformation contract": "Permit declared localized lithology/structural amendments from glacial, fluvial, magical or human excavation/deposition where justified; no automatic tectonic recomposition."
@@ -925,7 +925,7 @@
       "Units and admissible domain": "Intensity nonnegative relative; tendency signed or alternative validated owner-specific encoding; characteristic interaction length in metres or calibrated log encoding. Exact ranges/realization law unsettled; no raw census at coarse scale."
     },
     {
-      "Applicability and realization": "World/Region ready: compose landform intent at expressible scale; refine inherited skeletons and envelopes; local detail later. Elevation realizes the continuous surface and derives measured terrain properties.",
+      "Applicability and realization": "World and Region generate forms and refine inherited skeletons. City, Street and outdoor Ground retain intersecting forms and add substrate-conditioned outcrops and ledges. Elevation realizes their shape contributions.",
       "Field ID": "landform-definitions",
       "GIS representation": "Publish compatible landform records with geometry/metrics derived from the effective realized surface where needed; source intent remains authoritative for composition.",
       "Meaning": "Terrain-defining shape models and identities: branching ridge skeletons, plateau/basin envelopes, valleys, volcanoes, craters and escarpments. Own intended morphology; elevation owns realized metric surface and derived summit measurements.",
@@ -937,7 +937,7 @@
       "Representation": "Composite product",
       "Revision and deformation contract": "Landform definition can be modified by subsequent processes via explicit geometry/attribute amendments with retained identity or declared split/retirement; realized summit metrics derived from current terrain. ",
       "Spatial access": "Landform lookup, geometry intersection, local shape contribution and point/bulk sampling at physical fidelity; typed shape and explicit support, overlap rules and boundaries.",
-      "Status": "Ready to work",
+      "Status": "Implemented",
       "Storage approach": "Versioned typed feature geometry, skeleton graphs, envelopes and owner-defined shape functions/parameters; optional sampled materialization.",
       "Units and admissible domain": "Feature-specific typed geometries, physical characteristic length/width/prominence and shape parameters; coarse values are intended character, not realized summit measurements; no universal shape schema."
     }

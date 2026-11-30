@@ -1,12 +1,13 @@
 # Local atlas
 
-The native harness generates V2 world, regional and local geology. A world and a regional selection
-use the same candidate and acceptance operations as **New world** in the editor.
+The native harness generates V2 world, regional and local geology. The harness
+creates and accepts candidates. **Generate** in the editor publishes the initial
+map directly. Both paths use the same Rust geology stage and GIS publication.
 The [process sampling guide](process-noise.md) describes field and event algorithms
 and how to compare them on a saved terrain raster. Start with the focused tests.
 
 ```sh
-cargo +stable test -p atlas-chance -p atlas-generation-v2
+cargo +stable test --locked -p atlas-chance -p atlas-hpc -p atlas-generation-v2
 ```
 
 ## Generate and inspect maps

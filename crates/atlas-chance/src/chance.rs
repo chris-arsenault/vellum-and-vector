@@ -44,6 +44,10 @@
 //! | Process input | Sampler |
 //! |---|---|
 //! | potential, slope or divergence-free flow | [`Gradient`], [`GradientSample::curl`] |
+//! | several upstream rasters or procedural fields | [`FieldInputs`], [`Field`] |
+//! | field-dependent variation across scales | [`LognormalCascade`] |
+//! | parameter or orbit-plane escape fields, affine attractors, harmonic curves | [`PolynomialFractal`], [`AffineSystem`], [`Lissajous`] |
+//! | spatial power-law spectra or recurring noise frames | [`PowerSpectrum`], [`FreeNoise`] |
 //! | spacing, roughness and sample footprint | [`Fractal`] |
 //! | nearest sites and boundaries | [`Cellular`] |
 //! | spatially varying bearing, amplitude or wavelength | [`Gabor`] |
@@ -51,6 +55,7 @@
 //! | known pixels and a sample of local structure | [`PatchPrior`], [`PatchPyramid`] |
 //! | event intensity or competing feature weights | [`Chance::poisson_points`], [`Chance::weighted_sample`] |
 //! | correlated values over time or a line with fixed endpoints | [`Draws::mean_reverting`], [`Chance::brownian_bridge`] |
+//! | branching growth through a guide field | [`Walker::step`] scores reachable directions, [`Walker::fork`] starts a branch |
 
 mod choice;
 mod field;
