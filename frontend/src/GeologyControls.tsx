@@ -79,11 +79,14 @@ interface EditProps {
   change: (e: GeologyChange) => void;
 }
 export function FeatureEdits(props: EditProps) {
+  if (props.owner === "elevation") return <HeightEdit {...props} />;
+  if (!props.feature) return null;
+  return <SelectedFeatureEdits {...props} feature={props.feature} />;
+}
+function SelectedFeatureEdits(props: EditProps & { feature: GeologyFeature }) {
   const { feature, owner, points, reset, change } = props;
-  const [height, setHeight] = useState(feature?.dimensions?.[0] ?? 1600),
-    [width, setWidth] = useState(feature?.dimensions?.[1] ?? props.anchorRadius);
-  if (owner === "elevation") return <HeightEdit {...props} />;
-  if (!feature) return null;
+  const [height, setHeight] = useState(feature.dimensions?.[0] ?? 1600),
+    [width, setWidth] = useState(feature.dimensions?.[1] ?? props.anchorRadius);
   return (
     <fieldset>
       <legend>{feature.kind}</legend>

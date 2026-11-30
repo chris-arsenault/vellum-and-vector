@@ -141,6 +141,15 @@ function useStage(props: Props) {
   };
 }
 type StageModel = ReturnType<typeof useStage>;
+function isLocalTerrain(preview: GeologyPreview) {
+  return preview.lineage.some((r) => r.origin.strategy === "local-terrain");
+}
+function productOptions(preview: GeologyPreview) {
+  const local = isLocalTerrain(preview);
+  return Object.entries(owners).filter(
+    ([k]) => !local || k === "landform-definitions" || k === "elevation"
+  );
+}
 function CandidateMaps({ model }: { model: StageModel }) {
   const {
     choices,
@@ -157,10 +166,7 @@ function CandidateMaps({ model }: { model: StageModel }) {
   } = model;
   const other = compare === "" ? undefined : choices[compare];
   const range = useMemo(
-    () =>
-      current.lineage.some((r) => r.origin.strategy === "local-terrain")
-        ? heightRange(other ? [current, other] : [current])
-        : undefined,
+    () => (isLocalTerrain(current) ? heightRange(other ? [current, other] : [current]) : undefined),
     [current, other]
   );
   return (
@@ -252,18 +258,11 @@ function EditingPanel({ model }: { model: StageModel }) {
             setPoints([]);
           }}
         >
-          {Object.entries(owners)
-            .filter(
-              ([k]) =>
-                !current.lineage.some((r) => r.origin.strategy === "local-terrain") ||
-                k === "landform-definitions" ||
-                k === "elevation"
-            )
-            .map(([k, v]) => (
-              <option key={k} value={k}>
-                {v}
-              </option>
-            ))}
+          {productOptions(current).map(([k, v]) => (
+            <option key={k} value={k}>
+              {v}
+            </option>
+          ))}
         </select>
       </label>
       <button onClick={() => change({ kind: "reroll", owner })}>
@@ -366,7 +365,7 @@ function StageDialog(props: Props & { scaleChoice: React.ReactNode }) {
   const model = useStage(props);
   const { dialog, busy, error, current } = model;
   const title =
-    props.start.local || current?.lineage.some((r) => r.origin.strategy === "local-terrain")
+    props.start.local || (current && isLocalTerrain(current))
       ? "Local geology"
       : "Continental geology";
   return (
