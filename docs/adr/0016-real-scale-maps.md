@@ -27,7 +27,7 @@ the six triangles around each centre into a hex, and these hexes tile the map. A
 side is several triangle edges holds six times that number squared. The triangles stand on
 a vertical edge, so the hexes are pointy-topped. The hex is the play and display unit; the
 triangles inside it carry the generated detail. A creator chooses the hex size from a fixed
-ladder declared in `crates/atlas-generation/src/atlas/resolution.rs`; the detail setting
+ladder declared in `crates/atlas-publication/src/profile.rs`; the detail setting
 chooses how many triangle edges make one hex side and never changes the hex size. The
 ladder replaces the earlier fixed Local, Site and Interior cell areas.
 

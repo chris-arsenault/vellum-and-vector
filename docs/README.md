@@ -11,6 +11,10 @@
 | [Local atlas](local-atlas.md)                                         | Native server, database and kept verification world for development checks that need a generated map                 |
 | [Architecture canvas](architecture/subsystems.arconis)                | Source-linked Arconis diagrams on layers: platform, jobs, wizard, epochs, people, questions, ground, regions, schema |
 | [Backlog](backlog.md)                                                 | Open product and generation work                                                                                     |
+| [Generation findings](design/generation-findings.md)                  | Land, water, coasts, climate, places and real-scale ground: what a map must show, causes of defects, unbuilt designs |
+| [People and refinement](design/people-and-refinement.md)              | People and society, towns as population, roads, people on refined maps, child and parent maps, process declaration   |
+| [Settlements and cities](design/settlements-and-cities.md)            | City and Street maps, districts, walls, the town model and its catalogue of place families                           |
+| [Maps, authoring and platform](design/maps-authoring-and-platform.md) | Real-scale map kinds, authoring tools, authored maps, the agent surface, viewer, surface raster, storage and CI      |
 | [Magic lore](lore/magic.md)                                           | Character, practice, cost and lore of the seven magic systems; one page per system in `lore/magic/`                  |
 | [Lore pool](lore-pool/roll.py)                                        | Script and source pool for rolling adjacent lore for the magic systems                                               |
 

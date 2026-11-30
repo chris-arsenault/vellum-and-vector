@@ -6,9 +6,9 @@ This repository copy incorporates the owner's later timing corrections for **Eas
 
 ## What this is
 
-This specifies the resources and verbs for the neighborhood-effects model. It was tested against the 41 place families in `docs/TOWN-DEVELOPMENT-PLAN.md`, and each family is written out in the new vocabulary at the end.
+This specifies the resources and verbs for the neighborhood-effects model. It was tested against the 41 place families in [the town catalogue](design/settlements-and-cities.md#the-forty-one-place-families), and each family is written out in the new vocabulary at the end.
 
-It follows the rule that plan already sets for influences: each receiving process owns its question, and sources contribute to it. The decision owners, origins, carriers and productive traditions in the plan are unchanged.
+It follows the rule the town model sets for [influences on a town decision](design/settlements-and-cities.md#influences-on-a-town-decision): each receiving process owns its question, and sources contribute to it. The decision owners, origins and carriers described there, and the productive traditions in `docs/settlement-feedback-design.md`, are unchanged.
 
 Four changes:
 
@@ -19,11 +19,11 @@ Four changes:
 
 ## Why the original felt flat
 
-"A reading room supplies learning" restates that a reading room exists. Most Supply clauses in the plan had that form: a workshop supplies craft presence, a market supplies exchange. The system already derives presence without any clause. `Conditions` carries households, institutions, workshops, exchange and density.
+"A reading room supplies learning" restates that a reading room exists. Most Supply clauses in the earlier design had that form: a workshop supplies craft presence, a market supplies exchange. The system already derives presence without any clause. `Conditions` carries households, institutions, workshops, exchange and density.
 
 The four verbs also all ended at a number. Supply and Draw add and subtract, and Amplify and Dampen multiply and divide. No verb changed what could be built, what could improve, or what ground stayed open.
 
-The town plan already lists what a contribution can do: add a burden, change a cost, establish a connection, offer an opportunity, restrict a choice, or break an ordinary rule. The verbs below are those, made specific.
+The town model already lists what a contribution can do: add a burden, change a cost, establish a connection, offer an opportunity, restrict a choice, or break an ordinary rule. The verbs below are those, made specific.
 
 ## Media
 
@@ -55,7 +55,7 @@ A medium is something a place puts out beyond its own walls. The test is that pl
 
 Density, waste and decay are the negative side of presence. With the five nuisance kinds, decline has eight causes instead of one.
 
-**From the plan's eight keys.**
+**From the earlier design's eight keys.**
 
 | Plan key | Here |
 | --- | --- |
@@ -119,7 +119,7 @@ Fine craft gathers strongly and competes weakly, since wealthy clients travel. D
 
 ## Magic
 
-Magic enters as seven media the world already carries. The atlas treats each system as a material with its own carrier. The town plan says to reuse those media and to avoid one generic magical bonus. So the town reads each system separately and never adds them into a single number.
+Magic enters as seven media the world already carries. The atlas treats each system as a material with its own carrier. The town model reuses those media and avoids one generic magical bonus ([composition, terrain and magic](design/settlements-and-cities.md#composition-terrain-and-magic)). So the town reads each system separately and never adds them into a single number.
 
 Each system shows up in a town three ways: as a condition of the ground, as something places carry or cut, and as a practice that a keeping place sustains.
 
@@ -176,7 +176,7 @@ Each system shows up in a town three ways: as a condition of the ground, as some
 | P12 Inn | Veil | The inn beside the door lodges travelers who are still recovering. |
 | P41 Magical practice premises | Any | The keeping place itself. |
 
-None of this is a new magical power. The rows restate the seven lore files and `docs/settlement-lore-research.md` in this vocabulary. Each system's craft owns its answers, with the responder beside the system as the town plan requires.
+None of this is a new magical power. The rows restate the seven lore files and `docs/settlement-lore-research.md` in this vocabulary. Each system's craft owns its answers, with the responder beside the system as the town model requires.
 
 ## The catalogue in these verbs
 
@@ -265,4 +265,4 @@ What each source contributed to a choice above.
 - **Krugman and Marshall.** Centers form from a tension between forces that pull activity together and forces that push it apart. Trades cluster for a shared labor pool, shared inputs and shared knowledge. That is the gather-or-space rule. [Krugman](https://www.nber.org/papers/w4219) · [Marshall's three forces](https://cep.lse.ac.uk/_new/publications/abstract.asp?index=12215)
 - **Medieval town regulation.** Tanners and butchers sent waste downstream, authorities controlled where trades could operate, and fire and night noise were regulated. That is the source of the nuisance kinds and of Bars. [Tanning](https://www.medievalists.net/2026/10/dirty-business-making-leather-middle-ages/) · [Urban regulation](https://popular-archaeology.com/article/inside-a-medieval-city-public-health-housing-and-everyday-regulations/)
 
-* **The atlas's own magic model.** The seven systems are materials with their own carriers. The town plan says to reuse those media, to avoid a generic magical bonus, and to name the ordinary rule any new craft rule breaks. The Magic tables come from the seven lore files and the settlement lore research. `docs/adr/0007-magic-systems-are-materials.md` · `docs/lore/magic/` · `docs/settlement-lore-research.md`
+* **The atlas's own magic model.** The seven systems are materials with their own carriers. The town model reuses those media, avoids a generic magical bonus, and names the ordinary rule any new craft rule breaks. The Magic tables come from the seven lore files and the settlement lore research. `docs/adr/0007-magic-systems-are-materials.md` · `docs/lore/magic/` · `docs/settlement-lore-research.md`
