@@ -22,10 +22,18 @@ pub(super) fn apply(d: &mut Draft, edit: Edit, previous_settings: &Settings) -> 
             ));
         }
     }
+    // Generation pauses after each stage. A change keeps the stage it changes and returns
+    // every later stage to pending; running the next stage is a change of its own.
+    let stages = d.stage().process_stages();
+    d.settings.through = reach_after(d, &edit).min(stages.len());
+    if matches!(edit, Edit::Advance) {
+        return d.update_processes();
+    }
     let kernel = d.kernel()?;
     let editing_intent = matches!(edit, Edit::Declare { .. } | Edit::Forget { .. });
     let s = &mut d.settings;
     match edit {
+        Edit::Advance => unreachable!("handled above"),
         Edit::KeepHeight { feature, height } => {
             keep_height(d, feature, height)?;
             return redraw_instruction(d, previous_settings);
@@ -56,6 +64,14 @@ pub(super) fn apply(d: &mut Draft, edit: Edit, previous_settings: &Settings) -> 
                 .map_err(error)?;
             d.settings.processes.entry(owner).or_default().controls = Some(controls);
             return d.update_processes();
+        }
+        Edit::RerollStage { stage } if !stages.iter().any(|(name, _)| *name == stage) => {
+            // The geology stage: every geology step rolls again.
+            for roll in &mut s.rolls {
+                *roll = roll
+                    .checked_add(1)
+                    .ok_or_else(|| error("Reroll index exhausted"))?;
+            }
         }
         Edit::RerollStage { stage } => {
             let owners: Vec<_> = d
@@ -294,6 +310,35 @@ pub(super) fn apply(d: &mut Draft, edit: Edit, previous_settings: &Settings) -> 
         return redraw_instruction(d, previous_settings);
     }
     d.regenerate(Some(previous_settings))
+}
+/// How many stages after geology stay run after `edit`. Geology edits leave none; a
+/// process edit keeps its own stage; running the next stage adds one.
+fn reach_after(d: &Draft, edit: &Edit) -> usize {
+    let stage = d.stage();
+    let through = d.settings.through;
+    let owned = |owner: &str| stage.reach_after_change(owner);
+    match edit {
+        Edit::Advance => through + 1,
+        Edit::Reroll { owner } | Edit::ProcessControls { owner, .. } => owned(owner),
+        Edit::RerollStage { stage: name } => stage
+            .process_stages()
+            .iter()
+            .find(|(n, _)| n == name)
+            .map_or(0, |(_, owners)| owned(owners[0])),
+        Edit::Declare { instructions } => instructions
+            .iter()
+            .map(|i| owned(i.outcome.owner()))
+            .min()
+            .unwrap_or(through),
+        Edit::Forget { instruction } => d
+            .settings
+            .instructions
+            .declarations
+            .iter()
+            .find(|i| i.id == *instruction)
+            .map_or(through, |i| owned(i.outcome.owner())),
+        _ => 0,
+    }
 }
 fn check_process(d: &Draft, owner: &str) -> io::Result<()> {
     if d.stage()

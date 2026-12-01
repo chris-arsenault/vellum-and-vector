@@ -84,7 +84,79 @@
 .geology-steps {
   position: relative;
 }
-.generation-stage-picker,
+/* The stages in the order they run, each with its state and what can be done to it now. */
+.generation-stages {
+  display: grid;
+  gap: 2px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.generation-stage {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 7px 4px;
+  border-bottom: 1px solid #e1e6dc;
+}
+.generation-stage-name {
+  font-weight: 650;
+  color: #273d32;
+}
+.generation-stage[data-state="pending"] .generation-stage-name {
+  color: #7d8a80;
+  font-weight: 500;
+}
+.generation-stage-state {
+  font-size: 0.8em;
+  color: #5c6e60;
+}
+.generation-stage[data-state="next"] .generation-stage-state {
+  color: #4c713f;
+  font-weight: 650;
+}
+.generation-stage[data-state="run"] .geology-step-number,
+.generation-stage[data-state="next"] .geology-step-number {
+  background: #4c713f;
+  color: #fff;
+}
+.generation-stage-actions {
+  grid-column: 2 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+/* One stage's settings. Modal while settings are chosen; docked beside the map while a
+   tool takes points from it. */
+.generation-stage-dialog {
+  width: min(520px, calc(100vw - 32px));
+  max-height: calc(100vh - 64px);
+  overflow: auto;
+  padding: 0 16px 16px;
+  border: 1px solid #b4c2a8;
+  border-radius: 8px;
+  background: #fbfcf9;
+  color: #1f2d25;
+}
+.generation-stage-dialog::backdrop {
+  background: #0006;
+}
+.generation-stage-dialog[data-docked="true"] {
+  position: fixed;
+  inset: 72px 16px auto auto;
+  margin: 0;
+  width: min(380px, calc(100vw - 32px));
+  max-height: calc(100vh - 96px);
+  box-shadow: 0 6px 24px #0004;
+}
+.generation-stage-dialog .drawer-heading {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding-top: 12px;
+  background: inherit;
+}
 .generation-process label {
   display: grid;
   gap: 4px;

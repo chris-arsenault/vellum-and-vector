@@ -41,6 +41,12 @@ const geology = {
       controls: { courses: [] },
     },
   ],
+  stages: [
+    { name: "Continental geology", owners: [], run: true },
+    { name: "Climate", owners: ["temperature"], run: true },
+    { name: "Hydrology", owners: ["rivers-lakes"], run: true },
+    { name: "Ecology", owners: ["soils"], run: false },
+  ],
   published: null,
   bounds: [0, 0, 100, 100],
   width: 2,
@@ -86,6 +92,10 @@ async function supplyGeology(page: Page, result: MapRef) {
         },
         local: {
           ...geology,
+          stages: [
+            { name: "Local geology", owners: [], run: true },
+            { name: "Urban composition", owners: ["city-program"], run: false },
+          ],
           features: [],
           candidate: "rock exposures",
           heights: [120, 121, 126, 125],
@@ -108,6 +118,15 @@ const sidebar = (page: Page) =>
 const step = (panel: Locator, name: string) =>
   panel.getByRole("button", { name: new RegExp(`^${name}`) });
 const action = (panel: Locator, name: string) => panel.getByRole("button", { name, exact: true });
+/** Opens a stage's settings from the sidebar's stage list. */
+async function stageSettings(page: Page, name: string) {
+  await sidebar(page)
+    .getByRole("button", { name: `${name} settings`, exact: true })
+    .click();
+  return page.getByRole("dialog", { name: `${name} settings`, exact: true });
+}
+/** The status a world in the supplied geology shows once nothing is running. */
+const worldStatus = "Hydrology done · Ecology pending";
 
 /** Sets up a world in the wizard; Generate opens its map with the Generation sidebar. */
 async function generateWorld(page: Page) {
@@ -126,13 +145,35 @@ async function generateWorld(page: Page) {
   expect((await fixture(page))?.submitted).toBeUndefined();
   await page.getByRole("button", { name: "Generate", exact: true }).click();
   await expect(mapCanvas(page)).toBeVisible();
-  await expect(stageStatus(page)).toHaveText("Continental geology");
+  await expect(stageStatus(page)).toHaveText(worldStatus);
 }
+
+test("@generation the sidebar lists the stages and runs the next one on request", async ({
+  page,
+}) => {
+  await generateWorld(page);
+  const list = sidebar(page);
+  await expect(list.locator(".generation-stage-name")).toHaveText([
+    "Continental geology",
+    "Climate",
+    "Hydrology",
+    "Ecology",
+  ]);
+  await expect(list.locator('[data-state="next"] .generation-stage-name')).toHaveText("Ecology");
+  // The sidebar names the stages; their settings open in a dialog.
+  await expect(list.locator(".geology-step-title, .generation-process")).toHaveCount(0);
+  await action(list, "Run ecology").click();
+  await expect.poll(() => lastChange(page)).toEqual({ kind: "advance" });
+  await expect(stageStatus(page)).toHaveText(worldStatus);
+  await list.getByRole("button", { name: "Reroll", exact: true }).first().click();
+  await expect
+    .poll(() => lastChange(page))
+    .toEqual({ kind: "rerollStage", stage: "Continental geology" });
+});
 
 test("@generation apply climate controls from the generation sidebar", async ({ page }) => {
   await generateWorld(page);
-  const panel = sidebar(page);
-  await panel.getByLabel("Generation stage").selectOption("Climate");
+  const panel = await stageSettings(page, "Climate");
   await panel.getByText("Temperature", { exact: true }).click();
   await panel.getByLabel("Warmth c", { exact: true }).fill("5");
   await panel.getByRole("button", { name: "Apply settings" }).click();
@@ -143,13 +184,12 @@ test("@generation apply climate controls from the generation sidebar", async ({ 
       owner: "temperature",
       controls: { warmthC: 5, anchors: [] },
     });
-  await expect(panel.getByRole("button", { name: "Undo last change" })).toBeEnabled();
+  await expect(sidebar(page).getByRole("button", { name: "Undo last change" })).toBeEnabled();
 });
 
 test("@generation sketch a named river in the hydrology step", async ({ page }) => {
   await generateWorld(page);
-  const panel = sidebar(page);
-  await panel.getByLabel("Generation stage").selectOption("Hydrology");
+  const panel = await stageSettings(page, "Hydrology");
   await panel.getByText("Rivers and lakes", { exact: true }).click();
   await panel.getByRole("button", { name: "Add geographic instruction" }).click();
   await panel.getByLabel("Name", { exact: true }).fill("Ashwater");
@@ -177,7 +217,7 @@ test("@generation @rendering set up a world and work through its geology steps",
 }) => {
   await generateWorld(page);
   const canvas = mapCanvas(page);
-  const panel = sidebar(page);
+  const panel = await stageSettings(page, "Continental geology");
   expect(await fixture(page)).toMatchObject({
     publishedAs: "North coast",
     submitted: {
@@ -225,7 +265,7 @@ test("@generation @rendering set up a world and work through its geology steps",
 });
 test("@generation declare a range and its supporting island together", async ({ page }) => {
   await generateWorld(page);
-  const panel = sidebar(page);
+  const panel = await stageSettings(page, "Continental geology");
   await step(panel, "Landforms").click();
   await action(panel, "Add geographic instruction").click();
   await panel.getByRole("combobox", { name: "Placement", exact: true }).selectOption("newIsland");
@@ -247,8 +287,9 @@ test("@generation changes made in the Generation sidebar are published as they a
   page,
 }) => {
   await generateWorld(page);
-  const panel = sidebar(page);
-  await expect(action(panel, "Undo last change")).toBeDisabled();
+  const list = sidebar(page);
+  await expect(action(list, "Undo last change")).toBeDisabled();
+  const panel = await stageSettings(page, "Continental geology");
   await panel.getByRole("button", { name: /^Landmass 1/ }).click();
   await action(panel, "Keep through rerolls").click();
   // The sidebar takes up the host's reply, and the change went out under the map's own name.
@@ -257,7 +298,7 @@ test("@generation changes made in the Generation sidebar are published as they a
     lastChange: { kind: "pin", feature: "isle" },
     publishedAs: await page.locator(".app-header > strong").textContent(),
   });
-  await expect(action(panel, "Undo last change")).toBeEnabled();
+  await expect(action(list, "Undo last change")).toBeEnabled();
 
   // Edited settings wait for Apply, and a reroll redraws one step.
   await expect(action(panel, "Apply settings")).toBeDisabled();
@@ -271,15 +312,14 @@ test("@generation changes made in the Generation sidebar are published as they a
   await action(panel, "Reroll elevation").click();
   await expect.poll(() => lastChange(page)).toEqual({ kind: "reroll", owner: "elevation" });
 
-  await action(panel, "Close generation").click();
-  await expect(panel).toBeHidden();
+  await action(list, "Close generation").click();
+  await expect(list).toBeHidden();
   await page.getByRole("button", { name: "Generation", exact: true }).click();
-  await expect(stageStatus(page)).toHaveText("Continental geology");
+  await expect(stageStatus(page)).toHaveText(worldStatus);
   await expect(mapCanvas(page)).toBeVisible();
 });
 /** In the Elevation step a click on the map chooses where a height is set. */
-async function setHeightAtCentre(page: Page) {
-  const panel = sidebar(page);
+async function setHeightAtCentre(page: Page, panel: Locator) {
   await step(panel, "Elevation").click();
   await mapCanvas(page).click();
   await action(panel, "Set height").click();
@@ -305,8 +345,9 @@ for (const kind of ["city", "street"]) {
     await page.getByLabel("Map level").selectOption(kind);
     if (kind === "street") await page.getByLabel("Hex size").selectOption("10m");
     await page.getByRole("button", { name: "Generate", exact: true }).click();
-    const panel = sidebar(page);
-    await expect(stageStatus(page)).toHaveText("Local geology");
+    const list = sidebar(page);
+    await expect(stageStatus(page)).toHaveText("Local geology done · Urban composition pending");
+    const panel = await stageSettings(page, "Local geology");
     // A local map inherits its coasts and rock, so only two steps are its own.
     await expect(panel.locator(".geology-step-title")).toHaveText(["Landforms", "Elevation"]);
     await expect(action(panel, "Reroll landforms")).toBeVisible();
@@ -314,10 +355,10 @@ for (const kind of ["city", "street"]) {
     await expect(canvas).toBeVisible();
     if (kind === "street") {
       expect((await fixture(page))?.submitted?.local).toEqual({ kind, hexSize: "10m" });
-      await setHeightAtCentre(page);
+      await setHeightAtCentre(page, panel);
     } else {
-      await action(panel, "Close generation").click();
-      await expect(panel).toBeHidden();
+      await action(list, "Close generation").click();
+      await expect(list).toBeHidden();
       await expect(canvas).toBeVisible();
     }
   });

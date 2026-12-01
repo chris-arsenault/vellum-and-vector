@@ -91,10 +91,14 @@ pub struct Settings {
     pub landforms: FormControls,
     pub roughness: f64,
     pub instructions: Instructions,
+    /// How many stages after geology have been run. Generation pauses after each
+    /// stage; a stage beyond this has no products until it is run.
+    pub through: usize,
 }
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            through: 0,
             processes: Default::default(),
             local: None,
             scale: Default::default(),

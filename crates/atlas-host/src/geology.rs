@@ -150,6 +150,9 @@ pub enum Action {
         frame: Option<Bounds>,
         map: Option<MapRef>,
         selection: Option<Box<RegionSelection>>,
+        /// Run every stage of a new map instead of pausing after geology.
+        #[serde(default)]
+        all_stages: bool,
     },
     /// With `publish_as` the changed geology becomes the map's next revision at once and the
     /// reply's `published` names it; the candidate it came from closes.
@@ -226,6 +229,8 @@ pub enum Edit {
     RerollStage {
         stage: String,
     },
+    /// Run the next stage that has not been run.
+    Advance,
     ProcessControls {
         owner: String,
         controls: Value,
@@ -427,6 +432,7 @@ impl Workspace {
                 frame,
                 map,
                 selection,
+                all_stages,
             } => {
                 if local.is_some() && selection.is_none()
                     || centered_width.is_some() && local.is_none()
@@ -547,6 +553,9 @@ impl Workspace {
                 }
                 if let Some(source) = adopt {
                     adopt_coasts(&mut draft, store, source)?;
+                }
+                if all_stages && draft.geology.products.is_empty() {
+                    draft.settings.through = draft.stage().process_stages().len();
                 }
                 if draft.geology.products.is_empty() {
                     draft.regenerate(None)?;
@@ -802,7 +811,7 @@ impl Workspace {
             .map_err(error)?;
         for revision in d
             .geology
-            .geographic_amendments(&kernel, &magic)
+            .geographic_amendments(&kernel, magic.as_deref())
             .map_err(error)?
         {
             lineage.push(json!({"id": revision.id, "origin": revision.origin}));
@@ -811,6 +820,7 @@ impl Workspace {
         let result = json!({"published":published,"coverage":coverage,"corridors":corridors,"candidate":id,"prior":prior,"materialization":{"tiles":tiles,"sharedTiles":reused,"sampleBytes":sample_bytes},"bounds":d.frame,"width":grid.width,"height":grid.height,"heights":heights,"features":features,"lineage":lineage,"seed":s.seed,"controls":{"coasts":s.coasts,"structure":s.structure,"landforms":s.landforms,"roughness":s.roughness}});
         let mut result = result;
         result["processes"] = json!(d.stage().panels(&d.geology).map_err(error)?);
+        result["stages"] = json!(d.stage().stages());
         result["geography"] = json!(s.geography);
         result["scale"] = json!(s.scale);
         result["latitudeBounds"] = json!(s.geography.map(|g| [

@@ -49,6 +49,7 @@ fn main() -> std::io::Result<()> {
                 GeographicOutcome::decl(&authoring_cfg),
                 Placement::decl(&authoring_cfg),
                 atlas_generation_v2::processes::ProcessPanel::decl(&authoring_cfg),
+                atlas_generation_v2::geography::StageStatus::decl(&authoring_cfg),
                 GeographicIntent::decl(&authoring_cfg)
             ]
             .map(|decl| format!("export {decl}"))

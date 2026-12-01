@@ -14,10 +14,10 @@ impl Geology {
     pub fn geographic_amendments(
         &self,
         k: &dyn SpatialKernel,
-        published: &Manifestations,
+        published: Option<&Manifestations>,
     ) -> Result<Vec<Revision<Vec<Id>>>, String> {
         let mut changes = Changes::new();
-        let Some(early) = Manifestations::get(self) else {
+        let (Some(early), Some(published)) = (Manifestations::get(self), published) else {
             return Ok(vec![]);
         };
         self.physical_changes(early, &mut changes)?;

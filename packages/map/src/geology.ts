@@ -1,5 +1,11 @@
 import type { Bounds, Geometry, MapRef, RegionSelection } from "./generated";
-import type { GeographicIntent, Geography, ProcessPanel, Quality } from "./generatedGeography";
+import type {
+  GeographicIntent,
+  Geography,
+  ProcessPanel,
+  Quality,
+  StageStatus,
+} from "./generatedGeography";
 export type GeologyProduct =
   "landmass-topology" | "geological-provinces" | "landform-definitions" | "elevation";
 export interface GeologyControls {
@@ -31,6 +37,8 @@ export interface GeologyFeature {
 }
 export interface GeologyPreview {
   processes?: ProcessPanel[];
+  /** Every stage of this map in the order it runs; generation pauses after each one. */
+  stages?: StageStatus[];
   geography?: Geography | null;
   latitudeBounds?: [number, number] | null;
   scale?: { quality: Quality; level: number };
@@ -69,6 +77,7 @@ export type GeologyChange =
   | { kind: "seed"; seed: number }
   | { kind: "reroll"; owner: string }
   | { kind: "rerollStage"; stage: string }
+  | { kind: "advance" }
   | { kind: "processControls"; owner: string; controls: Record<string, unknown> }
   | ({ kind: "controls" } & GeologyControls)
   | { kind: "pin"; feature: string }
@@ -97,6 +106,8 @@ export type GeologyStart = {
   seed?: number;
   selection?: RegionSelection;
   map?: MapRef;
+  /** Run every stage of a new map instead of pausing after geology. */
+  allStages?: boolean;
 };
 export type GeologyAction =
   | GeologyStart

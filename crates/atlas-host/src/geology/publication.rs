@@ -314,8 +314,8 @@ fn records(
     }
     record_forms(g, summits, surface, fidelity, &mut add)?;
     let magic = draft.stage().published_magic(k, g)?;
-    record_outcomes(g, k, &magic, &mut add)?;
-    let amendments = g.geographic_amendments(k, &magic)?;
+    record_outcomes(g, k, magic.as_deref(), &mut add)?;
+    let amendments = g.geographic_amendments(k, magic.as_deref())?;
     tag_amendments(&mut rows, &amendments);
     Ok(Records {
         features: rows,
@@ -340,18 +340,21 @@ fn tag_amendments(
 fn record_outcomes(
     g: &Geology,
     k: &dyn SpatialKernel,
-    magic: &atlas_generation_v2::manifestations::Manifestations,
+    magic: Option<&atlas_generation_v2::manifestations::Manifestations>,
     mut add: impl FnMut(Id, &str, &str, &Geometry, &str, Value) -> Result<(), String>,
 ) -> Result<(), String> {
     use atlas_generation_v2::geography::Outcome;
     for (owner, revision) in &g.products {
         if let atlas_generation_v2::geology::Product::Geography(product) = &revision.value {
-            let features = match product.as_ref() {
-                Outcome::Sources(s) => magic.effective_sources(s).features().collect(),
-                Outcome::Ice(i) => magic.effective_ice(k, i)?.features(),
-                Outcome::Drainage(_) => g.published_water(k, magic)?.features(),
-                Outcome::Cover(_) => g.effective_cover(k, None)?.features(),
-                Outcome::Manifestations(_) => {
+            // Before the magical landscapes stage runs, each product shows as it was made.
+            let features = match (product.as_ref(), magic) {
+                (Outcome::Sources(s), Some(magic)) => {
+                    magic.effective_sources(s).features().collect()
+                }
+                (Outcome::Ice(i), Some(magic)) => magic.effective_ice(k, i)?.features(),
+                (Outcome::Drainage(_), Some(magic)) => g.published_water(k, magic)?.features(),
+                (Outcome::Cover(_), _) => g.effective_cover(k, None)?.features(),
+                (Outcome::Manifestations(_), Some(magic)) => {
                     let mut features = magic.features();
                     features.extend(magic.surface_features());
                     features
@@ -651,10 +654,15 @@ fn publish_climate(
         climate::{ClimateBand, Moisture, Ocean, Thermal, Wind},
         geography::Owned,
     };
-    let t = Thermal::require(g).map_err(error)?;
-    let o = Ocean::require(g).map_err(error)?;
-    let w = Wind::require(g).map_err(error)?;
-    let m = Moisture::require(g).map_err(error)?;
+    // Climate rasters exist once the climate stage has run.
+    let (Some(t), Some(o), Some(w), Some(m)) = (
+        Thermal::get(g),
+        Ocean::get(g),
+        Wind::get(g),
+        Moisture::get(g),
+    ) else {
+        return Ok(());
+    };
     for band in ClimateBand::ALL {
         let definition = band.definition();
         let name = definition.name.clone();

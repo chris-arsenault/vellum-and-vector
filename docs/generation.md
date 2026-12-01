@@ -38,16 +38,21 @@ change elevation. Working land and building foundations can clear vegetation. A 
 dam can impound water, and a permitted millrace can divert part of a stream and return
 it downstream. The finished map records the causing product and the revised features.
 
-The Generation sidebar lists the stages active at the selected scale. Each outcome
-retains its selected strategy, settings, seed and upstream revision identities.
-Reroll an outcome to vary it, or reroll a stage to vary its active outcomes together.
+The Generation sidebar lists the stages active at the selected scale. Generation runs
+one stage at a time: a new map runs geology, and each later stage runs on request. The
+map's settings record how many stages have run; a stage beyond that has no products and
+publishes nothing. Each outcome retains its selected strategy, settings, seed and
+upstream revision identities. Reroll an outcome to vary it, or reroll a stage to vary
+its active outcomes together. A change keeps its own stage and returns later stages to
+pending.
 Changing a process republishes the map through the existing edit and undo workflow.
 The finished map exposes vector features, terrain and climate raster layers through GIS.
 
 ## Geology stage
 
-**New world** opens the setup wizard. **Generate** publishes the world and opens it in
-the full-screen viewer. Select Geology in the **Generation** sidebar to edit its foundation.
+**New world** opens the setup wizard. **Generate** runs geology, publishes the world and
+opens it in the full-screen viewer. Open the geology stage's settings in the
+**Generation** sidebar to edit its foundation.
 
 Continents owns land and water boundaries. Geological structure places material
 provinces and fault networks on that geography. Landforms defines the shapes of ranges,

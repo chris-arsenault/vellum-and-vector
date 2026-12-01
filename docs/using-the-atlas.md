@@ -2,21 +2,26 @@
 
 ## Creating a map
 
-**New world** opens map setup. Choose dimensions, a seed, the latitude range and projection, and whether longitude wraps. **Resolution** shows the physical cell area and estimated cell count for Draft, Standard or Fine. A refined region inherits its parent's resolution unless you select another. Choose the geology settings and a name, then click **Generate** to open the result in the map viewer. The **Generation**
-sidebar lists the available stages. Select Geology for Continents, Geological
-structure, Landforms and Elevation. Open a step to edit its settings and apply them, or
-to reroll it with the same settings. Choose one of a step's shapes from its list or by
-clicking it on the map to keep it through rerolls, redraw its coast, add a hotspot or
-fault, or reshape it. Under Elevation, click the map to set a height at a point. Each
-change redraws the map from that step down and leaves the view where it was. **Undo
-last change** brings back the map from before the change. Refining a selection opens
-setup for a child of the selected parent revision.
+**New world** opens map setup. Choose dimensions, a seed, the latitude range and projection, and whether longitude wraps. **Resolution** shows the physical cell area and estimated cell count for Draft, Standard or Fine. A refined region inherits its parent's resolution unless you select another. Choose the geology settings and a name, then click **Generate**. Generate runs the
+first stage, geology, and opens the map with the **Generation** sidebar.
 
-Use the stage selector to edit climate, water, magical landscapes, ecology or
-civilization. Each process offers its own settings and reroll. On a city map, Urban
-composition controls district character and layout. On a street or outdoor ground map,
-Street composition controls access, holdings, premises and services. Use **Layers** to
-inspect the resulting geography and the published climate fields.
+The sidebar lists the map's stages in the order they run: geology, then magic
+foundations, climate, hydrology, magical landscapes, ecology and civilization, or urban
+and street composition on a local map. Generation pauses after each stage so the map
+can be inspected. **Run** on the next stage runs it. **Reroll** rolls a stage that has
+run again with the same settings. Rolling or changing a stage returns every later stage
+to pending, keeping its settings. **Undo last change** brings back the map from before
+the change.
+
+**Settings…** opens a stage's settings. Geology's settings hold the seed and the steps
+Continents, Geological structure, Landforms and Elevation, and dock beside the map. Open
+a step to edit its settings and apply them, or to reroll it. Choose one of a step's
+shapes from its list or by clicking it on the map to keep it through rerolls, redraw its
+coast, add a hotspot or fault, or reshape it. Under Elevation, click the map to set a
+height at a point. A later stage's settings list its processes, each with its own
+settings and reroll. Use **Layers** to inspect the resulting geography and the
+published climate fields. Refining a selection opens setup for a child of the selected
+parent revision.
 
 In the Hydrology step, **Add geographic instruction** can name a river near a point,
 inside a landmass or along a sketched course. Draw a course downstream to its outlet.

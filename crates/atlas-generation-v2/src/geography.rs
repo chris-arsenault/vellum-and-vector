@@ -38,6 +38,14 @@ mod physical;
 mod provenance;
 mod society;
 
+/// A generation stage of a map, the owners it runs and whether it has been run.
+#[derive(Clone, Debug, Serialize, ts_rs::TS)]
+pub struct StageStatus {
+    pub name: String,
+    pub owners: Vec<String>,
+    pub run: bool,
+}
+
 fn order(owner: &str) -> usize {
     PROCESSES
         .iter()
@@ -195,6 +203,59 @@ impl Stage<'_> {
         }
         Ok(child)
     }
+    /// The stages after geology this map runs, in order, each with the owners it runs.
+    pub fn process_stages(&self) -> Vec<(&'static str, Vec<&'static str>)> {
+        let mut stages: Vec<(&'static str, Vec<&'static str>)> = vec![];
+        for spec in PROCESSES {
+            if self.strategy(spec, false).is_none() && self.strategy(spec, true).is_none() {
+                continue;
+            }
+            match stages.last_mut() {
+                Some((name, owners)) if *name == spec.stage => owners.push(spec.id),
+                _ => stages.push((spec.stage, vec![spec.id])),
+            }
+        }
+        stages
+    }
+    /// Every stage of this map in the order it runs, and whether it has been run.
+    pub fn stages(&self) -> Vec<StageStatus> {
+        let geology = StageStatus {
+            name: if self.settings.local.is_some() {
+                "Local geology"
+            } else {
+                "Continental geology"
+            }
+            .into(),
+            owners: [
+                crate::geology::LAND,
+                crate::geology::ROCK,
+                crate::geology::FORMS,
+                crate::geology::HEIGHT,
+            ]
+            .map(String::from)
+            .into(),
+            run: true,
+        };
+        let later = self
+            .process_stages()
+            .into_iter()
+            .enumerate()
+            .map(|(i, (name, owners))| StageStatus {
+                name: name.into(),
+                owners: owners.into_iter().map(String::from).collect(),
+                run: i < self.settings.through,
+            });
+        std::iter::once(geology).chain(later).collect()
+    }
+    /// The number of stages after geology that a change to `owner` leaves run: the stage
+    /// that owns it stays, every later one returns to pending. Geology leaves none.
+    pub fn reach_after_change(&self, owner: &str) -> usize {
+        let index = self
+            .process_stages()
+            .iter()
+            .position(|(_, owners)| owners.contains(&owner));
+        index.map_or(0, |i| (i + 1).min(self.settings.through))
+    }
     fn strategy(&self, spec: &ProcessSpec, district: bool) -> Option<&'static str> {
         spec.strategy(
             self.settings.local,
@@ -260,6 +321,7 @@ impl Stage<'_> {
         };
         let mut effective_height = None;
         let district = self.captured_district(k)?;
+        let stages = self.process_stages();
         for spec in PROCESSES {
             if matches!(
                 spec.id,
@@ -287,6 +349,12 @@ impl Stage<'_> {
                 }
                 continue;
             };
+            // Generation pauses after each stage; a stage not yet run has no products.
+            let stage = stages.iter().position(|(name, _)| *name == spec.stage);
+            if stage.is_none_or(|i| i >= self.settings.through) {
+                candidate.withdraw(spec.id);
+                continue;
+            }
             let settings = self.settings.processes.get(spec.id);
             let seed = Chance::named(self.settings.seed, spec.id)
                 .about(&lineage.area.to_bytes())
@@ -431,5 +499,57 @@ impl Stage<'_> {
             | LocalWorks::ID => self.local_outcome(k, g, id, seed, lineage),
             _ => Err(format!("Missing owner implementation for {id}")),
         }
+    }
+}
+
+#[cfg(test)]
+mod staging {
+    use super::*;
+    use crate::geology::Settings;
+
+    fn stage(settings: &Settings) -> Stage<'_> {
+        Stage {
+            frame: atlas_map::Bounds(0., 0., 1e6, 5e5),
+            footprint: None,
+            parent: None,
+            settings,
+        }
+    }
+
+    #[test]
+    fn a_world_lists_geology_then_its_later_stages_in_order_and_pauses_after_geology() {
+        let settings = Settings::default();
+        let stages = stage(&settings).stages();
+        let names: Vec<_> = stages.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(
+            names[..4],
+            [
+                "Continental geology",
+                "Magic foundations",
+                "Climate",
+                "Hydrology"
+            ]
+        );
+        assert!(!names.contains(&"Street composition"), "{names:?}");
+        assert!(stages[0].run);
+        assert!(stages[1..].iter().all(|s| !s.run));
+    }
+
+    #[test]
+    fn a_change_keeps_its_own_stage_and_returns_later_stages_to_pending() {
+        let settings = Settings {
+            through: 5,
+            ..Default::default()
+        };
+        let s = stage(&settings);
+        // Climate is the second stage after geology.
+        assert_eq!(s.reach_after_change(Wind::ID), 2);
+        assert_eq!(s.reach_after_change(crate::geology::LAND), 0);
+        // A stage not yet run leaves the reach as it was.
+        let early = Settings {
+            through: 1,
+            ..Default::default()
+        };
+        assert_eq!(stage(&early).reach_after_change(Biomes::ID), 1);
     }
 }

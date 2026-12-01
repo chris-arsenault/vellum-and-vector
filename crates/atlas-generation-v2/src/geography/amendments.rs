@@ -27,11 +27,15 @@ impl Stage<'_> {
         effective.apply_practices(k, &practices, &self.controls::<Manifestations>()?)?;
         Ok(Cow::Owned(effective))
     }
+    /// The magic a published map shows; none before the magical landscapes stage runs.
     pub fn published_magic<'a>(
         &self,
         k: &dyn SpatialKernel,
         g: &'a Geology,
-    ) -> Result<Cow<'a, Manifestations>, String> {
+    ) -> Result<Option<Cow<'a, Manifestations>>, String> {
+        if Manifestations::get(g).is_none() {
+            return Ok(None);
+        }
         let mut magic = self.settled_magic(k, g)?;
         if let Some(services) = LocalWorks::get(g) {
             let mut practices = Vec::new();
@@ -58,7 +62,7 @@ impl Stage<'_> {
                 )?;
             }
         }
-        Ok(magic)
+        Ok(Some(magic))
     }
 }
 

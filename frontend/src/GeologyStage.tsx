@@ -1,14 +1,13 @@
-import { useId, useState } from "react";
+import { useState } from "react";
 import type { GeologyPreview, MapEditing, MapRef } from "@atlas/map";
 import { ErrorMessage } from "./ErrorMessage";
+import { GenerationStageDialog } from "./GenerationStageDialog";
+import { GenerationStages } from "./GenerationStages";
+import { stageSummary } from "./generationStages";
 import { GeologyOverlay } from "./GeologyOverlay";
-import { GeologyStep } from "./GeologyStep";
-import { GeographicRequests } from "./GeographicRequests";
-import { ProcessControls } from "./ProcessControls";
 import type { PublishedMapEngine } from "./publishedMapEngine";
 import { useGeologySession, type GeologySession } from "./useGeologySession";
 import { useGeologyStage, type GeologyStageModel } from "./useGeologyStage";
-import { stageScale } from "./geologySteps";
 import "./geologyStage.css";
 
 interface Props {
@@ -21,8 +20,8 @@ interface Props {
   open(reference: MapRef): void | Promise<void>;
 }
 /**
- * The Generation sidebar. The geology stage is a short run of steps, each built from the
- * one before; a change to a step redraws the map from that step down.
+ * The Generation sidebar: the stages of this map in the order they run. Generation pauses
+ * after each stage so the map can be inspected; each stage's settings open in a dialog.
  */
 export function GeologyStage(props: Props) {
   const session = useGeologySession(props.editing, props.reference, props.name, props.open);
@@ -36,7 +35,7 @@ export function GeologyStage(props: Props) {
       </header>
       <Status session={session} />
       <div className="finished-panel-content">
-        {session.stage && <Steps session={session} stage={session.stage} engine={props.engine} />}
+        {session.stage && <Stages session={session} stage={session.stage} engine={props.engine} />}
       </div>
     </aside>
   );
@@ -44,7 +43,7 @@ export function GeologyStage(props: Props) {
 function statusText({ stage, busy }: GeologySession) {
   if (busy) return stage ? "Redrawing the map…" : "Reading this map's geology…";
   if (!stage) return "This map's geology could not be read.";
-  return stageScale(stage) === "local" ? "Local geology" : "Continental geology";
+  return stageSummary(stage.stages ?? []);
 }
 /** Stays the same height whatever it says, so nothing below it moves while the map redraws. */
 function Status({ session }: { session: GeologySession }) {
@@ -59,61 +58,38 @@ function Status({ session }: { session: GeologySession }) {
     </div>
   );
 }
-interface StepsProps {
+interface StagesProps {
   session: GeologySession;
   stage: GeologyPreview;
   engine: PublishedMapEngine | null;
 }
-function Steps({ session, stage, engine }: StepsProps) {
+function Stages({ session, stage, engine }: StagesProps) {
   const model = useGeologyStage(session, stage);
-  const geology = stageScale(stage) === "local" ? "Local geology" : "Continental geology";
-  const [selected, setSelected] = useState(geology);
-  const stages = [...new Set(stage.processes?.map((process) => process.stage))];
+  const [opened, setOpened] = useState<string | null>(null);
+  const geology = opened !== null && opened === stage.stages?.[0]?.name;
+  const close = () => {
+    model.draw(null);
+    setOpened(null);
+  };
   return (
     <>
-      <Seed key={stage.seed} model={model} />
-      {stages.length > 0 && (
-        <label className="generation-stage-picker">
-          Generation stage
-          <select
-            value={selected}
-            onChange={(event) => {
-              model.draw(null);
-              setSelected(event.target.value);
-            }}
-          >
-            {[geology, ...stages].map((name) => (
-              <option key={name}>{name}</option>
-            ))}
-          </select>
-        </label>
-      )}
-      {selected !== geology && (
-        <button
-          type="button"
-          disabled={session.busy}
-          onClick={() => void session.change({ kind: "rerollStage", stage: selected })}
-        >
-          Reroll {selected}
-        </button>
-      )}
-      <InstructionOverlay engine={engine} model={model} geology={selected === geology} />
-      {selected === geology ? (
-        <div className="geology-steps">
-          {model.steps.map((step, index) => (
-            <GeologyStep key={step} model={model} step={step} number={index + 1} />
-          ))}
-        </div>
-      ) : (
-        stage.processes
-          ?.filter((process) => process.stage === selected)
-          .map((process) => (
-            <ProcessControls key={process.owner} process={process} session={session}>
-              {process.owner === "rivers-lakes" && (
-                <GeographicRequests model={{ ...model, open: "rivers-lakes" }} />
-              )}
-            </ProcessControls>
-          ))
+      <GenerationStages
+        stage={stage}
+        session={session}
+        open={(name) => {
+          model.draw(null);
+          setOpened(name);
+        }}
+      />
+      <InstructionOverlay engine={engine} model={model} geology={geology} />
+      {opened && (
+        <GenerationStageDialog
+          name={opened}
+          geology={geology}
+          model={model}
+          session={session}
+          close={close}
+        />
       )}
     </>
   );
@@ -123,7 +99,7 @@ function InstructionOverlay({
   model,
   geology,
 }: {
-  engine: StepsProps["engine"];
+  engine: StagesProps["engine"];
   model: GeologyStageModel;
   geology: boolean;
 }) {
@@ -139,39 +115,5 @@ function InstructionOverlay({
       select={model.select}
       place={model.place}
     />
-  );
-}
-function Seed({ model }: { model: GeologyStageModel }) {
-  const current = model.stage.seed;
-  const [seed, setSeed] = useState(current);
-  const id = useId();
-  return (
-    <div className="geology-seed">
-      <label htmlFor={id}>Seed</label>
-      <input
-        id={id}
-        type="number"
-        step={1}
-        value={Number.isFinite(seed) ? seed : ""}
-        onChange={(event) => setSeed(event.target.valueAsNumber)}
-      />
-      <button
-        type="button"
-        disabled={model.busy || !Number.isInteger(seed) || seed === current}
-        onClick={() => void model.change({ kind: "seed", seed })}
-      >
-        Use seed
-      </button>
-      <button
-        type="button"
-        disabled={model.busy}
-        onClick={() =>
-          void model.change({ kind: "seed", seed: crypto.getRandomValues(new Int32Array(1))[0] })
-        }
-      >
-        Random seed
-      </button>
-      <p className="hint">Every roll starts from the seed. A new seed redraws all the steps.</p>
-    </div>
   );
 }

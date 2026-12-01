@@ -128,6 +128,18 @@ impl<T: Clone> Checkpoint<T> {
     }
 }
 impl<T> Candidate<T> {
+    /// Remove an owner's product, as for a stage that has not been run.
+    pub fn withdraw(&mut self, owner: &str) {
+        if self.checkpoint.products.remove(owner).is_some() {
+            let ids: Vec<u8> = self
+                .checkpoint
+                .products
+                .values()
+                .flat_map(|r| r.id.to_bytes())
+                .collect();
+            self.checkpoint.id = Id::v5(self.base, &ids);
+        }
+    }
     /// Validate the effective products as a group before installing any related changes.
     pub fn install(
         &mut self,

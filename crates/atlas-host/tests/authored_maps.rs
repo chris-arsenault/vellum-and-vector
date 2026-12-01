@@ -350,3 +350,50 @@ fn check_republication(
     assert_eq!(published["mapId"], first_map["mapId"]);
     assert_ne!(published["revision"], first_map["revision"]);
 }
+
+#[test]
+fn generation_pauses_after_each_stage_and_a_change_returns_later_stages_to_pending() {
+    let (mut store, source, files) = blank_profile(AuthoredProfile::World);
+    call(&store, &files, &TerrainHistory::default(), island(&source));
+    let root = temporary("staged-generation");
+    let mut workspace = atlas_host::geology::Workspace::default();
+    let mut run = |action: serde_json::Value| {
+        workspace
+            .execute(
+                serde_json::from_value(action).unwrap(),
+                &mut store,
+                &files,
+                &root,
+            )
+            .unwrap()
+    };
+    let run_flags = |preview: &serde_json::Value| -> Vec<bool> {
+        preview["stages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["run"].as_bool().unwrap())
+            .collect()
+    };
+    let map = run(json!({"action":"start","adopt":source,"publishAs":"Staged"}));
+    let first = run(json!({"action":"start","map":map,"viewer":true}));
+    let flags = run_flags(&first);
+    assert!(flags.len() > 2 && flags[0] && flags[1..].iter().all(|r| !r));
+    assert!(first["processes"].as_array().unwrap().is_empty());
+
+    let next = run(
+        json!({"action":"vary","candidate":first["candidate"],"publishAs":"Staged","change":{"kind":"advance"}}),
+    );
+    let flags = run_flags(&next);
+    assert!(flags[1] && flags[2..].iter().all(|r| !r));
+    let second = next["stages"][1]["name"].clone();
+    let processes = next["processes"].as_array().unwrap();
+    assert!(!processes.is_empty() && processes.iter().all(|p| p["stage"] == second));
+
+    let rolled = run(
+        json!({"action":"vary","candidate":next["candidate"],"publishAs":"Staged",
+        "change":{"kind":"rerollStage","stage":first["stages"][0]["name"]}}),
+    );
+    assert!(run_flags(&rolled)[1..].iter().all(|r| !r));
+    assert!(rolled["processes"].as_array().unwrap().is_empty());
+}

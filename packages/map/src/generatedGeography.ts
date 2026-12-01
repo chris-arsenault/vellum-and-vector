@@ -35,6 +35,7 @@ export type ProcessPanel = {
   notices: Array<string>;
   controls: Record<string, unknown>;
 };
+export type StageStatus = { name: string; owners: Array<string>; run: boolean };
 export type GeographicIntent = {
   id: string;
   name: string;

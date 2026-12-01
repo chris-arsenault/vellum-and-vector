@@ -337,7 +337,7 @@ fn world(h: &Harness, options: &Options) -> io::Result<()> {
     let reference = generate(
         h,
         name,
-        json!({"action":"start","quality":options.get("quality"),"frame":frame,"seed":seed(options)?}),
+        json!({"action":"start","allStages":true,"quality":options.get("quality"),"frame":frame,"seed":seed(options)?}),
     )?;
     if options.get("name").is_none() {
         write_json(&h.world_file(), &Kept { reference })?;
@@ -399,7 +399,7 @@ fn region(h: &Harness, o: &Options) -> io::Result<()> {
             "Choose --level region, city, street or ground. Street and ground accept --hex-size.",
         )),
     };
-    generate(h,name,json!({"action":"start","quality":o.get("quality"),"local":local,"seed":roll,"selection":{"parent":parent,"spaceId":space,"geometry":geometry,"featureIds":[],"regionPath":path}})).map(drop)
+    generate(h,name,json!({"action":"start","allStages":true,"quality":o.get("quality"),"local":local,"seed":roll,"selection":{"parent":parent,"spaceId":space,"geometry":geometry,"featureIds":[],"regionPath":path}})).map(drop)
 }
 /// Keeps the map in the server library, as Save map does.
 fn save(harness: &Harness, reference: &MapRef) -> io::Result<()> {
