@@ -1,22 +1,263 @@
-.geology-workspace,
-.geology-workspace > fieldset {
-  border: 0;
-  margin: 0;
-  min-width: 0;
-  padding: 0;
-}
-.geology-workspace > legend {
-  font-size: 1.1rem;
-  font-weight: 600;
-}
-.geology-map-column,
-.geology-edit-column {
+/* The Generation sidebar: a status strip that never changes height, then the stage's steps
+   strung on a rail, because each step is built from the one above it. */
+.geology-status {
+  position: relative;
   display: grid;
-  gap: 0.5rem;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 8px;
+  flex-shrink: 0;
+  min-height: 38px;
+  padding: 6px 12px;
+  background: #eef3e9;
+  border-bottom: 1px solid #d4dbd0;
 }
-.geology-stage label {
-  margin: 0.4rem 0;
+.geology-status [role="status"] {
+  margin: 0;
+  font-weight: 650;
+  color: #273d32;
 }
-.geology-stage fieldset p {
-  margin: 0.5rem 0;
+.geology-status .error {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 5px 8px;
+  border-radius: 3px;
+  background: #f6dcd5;
+  color: #7c2416;
+  cursor: default;
+}
+.geology-status::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 -1px;
+  height: 2px;
+  background: linear-gradient(90deg, #4c713f00, #4c713f, #4c713f00) no-repeat 0 0 / 45% 100%;
+  opacity: 0;
+}
+.geology-status[data-busy="true"]::after {
+  opacity: 1;
+  animation: geology-redrawing 1.1s linear infinite;
+}
+@keyframes geology-redrawing {
+  from {
+    background-position-x: -45%;
+  }
+  to {
+    background-position-x: 145%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .geology-status[data-busy="true"]::after {
+    animation: none;
+    background: #4c713f;
+  }
+}
+.geology-stage .hint,
+.geology-stage p {
+  margin: 0;
+}
+.geology-intro {
+  padding-bottom: 10px;
+  color: #3d5345;
+}
+/* The seed gets a whole row: it is a ten-digit number. Its two actions sit under it. */
+.geology-seed {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+  padding-bottom: 12px;
+}
+.geology-seed label {
+  margin: 0;
+  font-weight: 650;
+}
+.geology-seed input {
+  grid-column: 2 / -1;
+}
+.geology-seed button {
+  justify-self: start;
+}
+.geology-seed .hint {
+  grid-column: 1 / -1;
+}
+.geology-steps {
+  position: relative;
+}
+.geology-steps::before {
+  content: "";
+  position: absolute;
+  top: 14px;
+  bottom: 14px;
+  left: 11px;
+  width: 1px;
+  background: #b4c2a8;
+}
+.geology-step {
+  position: relative;
+  border-top: 1px solid #d4dbd0;
+}
+.geology-step h3 {
+  margin: 0;
+}
+.geology-stage .geology-step h3 button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 9px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: #273d32;
+  text-align: left;
+  font-size: 13px;
+  font-weight: 650;
+}
+.geology-stage .geology-step h3 button:hover .geology-step-title {
+  text-decoration: underline;
+}
+.geology-step-number {
+  display: grid;
+  place-items: center;
+  flex: 0 0 23px;
+  height: 23px;
+  border: 1px solid #93a586;
+  border-radius: 50%;
+  background: #f8faf5;
+  color: #47643f;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.geology-step[data-open="true"] .geology-step-number {
+  border-color: #4c713f;
+  background: #4c713f;
+  color: #fff;
+}
+.geology-step-flag {
+  margin-left: auto;
+  padding: 1px 6px;
+  border-radius: 9px;
+  background: #f1e2bd;
+  color: #5e4a14;
+  font-size: 11px;
+  font-weight: 400;
+}
+.geology-step-body {
+  display: grid;
+  gap: 12px;
+  padding: 0 0 16px 32px;
+}
+.geology-reroll {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+}
+.geology-group {
+  display: grid;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px dashed #c5d0bd;
+}
+.geology-group h4 {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 0;
+  font-size: 12px;
+  font-weight: 650;
+  color: #273d32;
+}
+.geology-group h4 span {
+  font-weight: 400;
+  color: #66745f;
+}
+.geology-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.geology-stage .geology-go {
+  border-color: #c9a865;
+  background: #ddbe83;
+  color: #1d2c2c;
+  font-weight: 650;
+}
+.geology-stage .geology-go:hover:not(:disabled) {
+  background: #e8cd97;
+}
+.geology-shapes {
+  max-height: 158px;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+  border: 1px solid #d4dbd0;
+  border-radius: 3px;
+  background: #fff;
+}
+.geology-shapes:empty {
+  display: none;
+}
+.geology-stage .geology-shapes button {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: #273d32;
+  text-align: left;
+}
+.geology-stage .geology-shapes button:hover {
+  background: #eef3e9;
+}
+.geology-stage .geology-shapes button[aria-pressed="true"] {
+  background: #dce8d5;
+  font-weight: 650;
+}
+.geology-shapes small {
+  color: #66745f;
+  font-weight: 400;
+}
+/* The gold edge matches the outline the chosen shape wears on the map. */
+.geology-shape {
+  display: grid;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid #c5d0bd;
+  border-left: 3px solid #d9ae32;
+  border-radius: 3px;
+  background: #fff;
+}
+.geology-shape h5 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 650;
+}
+.geology-shape > button,
+.geology-tool > button {
+  justify-self: start;
+}
+.geology-tool {
+  display: grid;
+  gap: 8px;
+}
+.geology-kept {
+  color: #47643f;
+}
+.geology-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.geology-number {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.geology-number label {
+  margin: 0;
 }

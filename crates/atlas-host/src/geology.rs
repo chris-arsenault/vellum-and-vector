@@ -95,13 +95,17 @@ pub enum Action {
         map: Option<MapRef>,
         selection: Option<Box<RegionSelection>>,
     },
+    /// With `publish_as` the changed geology becomes the map's next revision at once and the
+    /// reply's `published` names it; the candidate it came from closes.
     Vary {
         candidate: Id,
         change: Box<Edit>,
+        publish_as: Option<String>,
     },
     Earlier {
         candidate: Id,
         checkpoint: Id,
+        publish_as: Option<String>,
     },
     Accept {
         candidate: Id,
@@ -177,6 +181,12 @@ pub enum Edit {
         width: f64,
     },
 }
+/// Geology changed from the candidate `from`. Published under a name, it closes `from`.
+struct Changed {
+    draft: Draft,
+    from: Id,
+    publish_as: Option<String>,
+}
 #[derive(Default)]
 pub struct Workspace {
     drafts: BTreeMap<Id, Draft>,
@@ -218,6 +228,7 @@ impl Workspace {
                 {
                     return Err(error("Choose one geology source"));
                 }
+                let opened = map.is_some();
                 let mut draft = if let Some(r) = map {
                     let map = store.open(&r)?;
                     if map.real_scale.is_some_and(|grid| grid.edits > 0) {
@@ -328,22 +339,33 @@ impl Workspace {
                     draft.regenerate(None)?;
                 }
                 if let Some(name) = publish_as {
-                    return self.publish(draft, &name, store, files, root);
+                    return Ok(json!(self.publish(&mut draft, &name, store, files, root)?));
                 }
-                self.preview(draft)
+                let published = draft.base.clone().filter(|_| opened);
+                self.preview(draft, published)
             }
-            Action::Vary { candidate, change } => {
+            Action::Vary {
+                candidate,
+                change,
+                publish_as,
+            } => {
                 let mut draft = self.get(candidate)?.clone();
                 let previous = (draft.geology.clone(), draft.settings.clone());
                 edits::apply(&mut draft, *change, &previous.1)?;
                 if previous.0.id != draft.geology.id {
                     draft.prior.push(Arc::new(previous));
                 }
-                self.preview(draft)
+                let change = Changed {
+                    draft,
+                    from: candidate,
+                    publish_as,
+                };
+                self.changed(change, store, files, root)
             }
             Action::Earlier {
                 candidate,
                 checkpoint,
+                publish_as,
             } => {
                 let mut draft = self.get(candidate)?.clone();
                 let i = draft
@@ -355,13 +377,18 @@ impl Workspace {
                 draft.prior.truncate(i);
                 draft.surface = None;
                 draft.published = None;
-                self.preview(draft)
+                let change = Changed {
+                    draft,
+                    from: candidate,
+                    publish_as,
+                };
+                self.changed(change, store, files, root)
             }
             Action::Accept { candidate, name } => {
-                let result =
-                    self.publish(self.get(candidate)?.clone(), &name, store, files, root)?;
+                let mut draft = self.get(candidate)?.clone();
+                let result = self.publish(&mut draft, &name, store, files, root)?;
                 self.drafts.remove(&candidate);
-                Ok(result)
+                Ok(json!(result))
             }
             Action::Discard { candidates } => {
                 for id in candidates {
@@ -371,14 +398,36 @@ impl Workspace {
             }
         }
     }
-    fn publish(
+    /// A change made under a name is the map's next revision; one made without stays a candidate.
+    fn changed(
         &mut self,
-        mut draft: Draft,
-        name: &str,
+        change: Changed,
         store: &mut dyn MapAccess,
         files: &MapFiles,
         root: &Path,
     ) -> io::Result<Value> {
+        let Changed {
+            mut draft,
+            from,
+            publish_as,
+        } = change;
+        let Some(name) = publish_as else {
+            return self.preview(draft, None);
+        };
+        let reference = self.publish(&mut draft, &name, store, files, root)?;
+        draft.base = Some(reference.clone());
+        let reply = self.preview(draft, Some(reference))?;
+        self.drafts.remove(&from);
+        Ok(reply)
+    }
+    fn publish(
+        &mut self,
+        draft: &mut Draft,
+        name: &str,
+        store: &mut dyn MapAccess,
+        files: &MapFiles,
+        root: &Path,
+    ) -> io::Result<MapRef> {
         if name.trim().is_empty() {
             return Err(error("Name this map"));
         }
@@ -405,21 +454,21 @@ impl Workspace {
             map_id: draft.base.as_ref().map_or_else(new_id, |m| m.map_id),
             revision: new_id(),
         };
-        storage::write(root, &reference, &draft)?;
-        let result =
-            publication::publish(store, files, &draft, &mut self.scratch, &reference, name);
+        storage::write(root, &reference, draft)?;
+        let result = publication::publish(store, files, draft, &mut self.scratch, &reference, name);
         if let Err(e) = result {
             storage::remove_revision(root, &reference)?;
             return Err(e);
         }
-        Ok(json!(reference))
+        Ok(reference)
     }
     fn get(&self, id: Id) -> io::Result<&Draft> {
         self.drafts
             .get(&id)
             .ok_or_else(|| error("This geology candidate has closed"))
     }
-    fn preview(&mut self, mut d: Draft) -> io::Result<Value> {
+    /// `published` is the map revision that already shows this geology, when one does.
+    fn preview(&mut self, mut d: Draft, published: Option<MapRef>) -> io::Result<Value> {
         let (size, tolerance) = if d.viewer { (512, 12.) } else { (144, 20.) };
         let grid = publication::grid(d.frame, size);
         let fidelity = grid.pixel_span().into_iter().fold(f64::INFINITY, f64::min);
@@ -517,7 +566,7 @@ impl Workspace {
             .map(|r| json!({"id":r.id,"origin":r.origin}))
             .collect();
         let prior = d.prior.iter().map(|v| v.0.id).collect::<Vec<_>>();
-        let result = json!({"coverage":coverage,"corridors":corridors,"candidate":id,"prior":prior,"materialization":{"tiles":tiles,"sharedTiles":reused,"sampleBytes":sample_bytes},"bounds":d.frame,"width":grid.width,"height":grid.height,"heights":heights,"features":features,"lineage":lineage,"seed":s.seed,"controls":{"coasts":s.coasts,"structure":s.structure,"landforms":s.landforms,"roughness":s.roughness}});
+        let result = json!({"published":published,"coverage":coverage,"corridors":corridors,"candidate":id,"prior":prior,"materialization":{"tiles":tiles,"sharedTiles":reused,"sampleBytes":sample_bytes},"bounds":d.frame,"width":grid.width,"height":grid.height,"heights":heights,"features":features,"lineage":lineage,"seed":s.seed,"controls":{"coasts":s.coasts,"structure":s.structure,"landforms":s.landforms,"roughness":s.roughness}});
         self.drafts.insert(id, d);
         Ok(result)
     }

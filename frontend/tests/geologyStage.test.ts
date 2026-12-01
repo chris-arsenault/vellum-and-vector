@@ -1,118 +1,212 @@
 import { expect, test } from "./uiTest";
 import { openFixtureMap } from "./harness";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import type { MapRef } from "@atlas/map";
 
-async function supplyCandidates(page: Page, result: MapRef) {
-  await page.evaluate((result) => {
-    const common = {
-      bounds: [0, 0, 100, 100],
-      width: 2,
-      height: 2,
-      features: [],
-      coverage: null,
-      corridors: [],
-      lineage: [],
-      prior: [],
-      seed: 7,
-      materialization: { tiles: 1, sharedTiles: 0, sampleBytes: 32 },
-      controls: {
-        roughness: 0.6,
-        coasts: {
-          count: 3,
-          sizeVariation: 0.4,
-          landFraction: 0.4,
-          fragmentation: 0.3,
-          roughness: 0.3,
+const isle = {
+  id: "isle",
+  owner: "landmass-topology",
+  kind: "Landmass",
+  pinned: false,
+  geometry: {
+    type: "Polygon",
+    coordinates: [
+      [
+        [20, 20],
+        [80, 20],
+        [80, 80],
+        [20, 80],
+        [20, 20],
+      ],
+    ],
+  },
+};
+/** The geology every supplied reply shares; the scenario's map spans 0 to 100 each way. */
+const geology = {
+  published: null,
+  bounds: [0, 0, 100, 100],
+  width: 2,
+  height: 2,
+  features: [isle],
+  coverage: null,
+  corridors: [],
+  lineage: [],
+  prior: [],
+  seed: 7,
+  materialization: { tiles: 1, sharedTiles: 0, sampleBytes: 32 },
+  controls: {
+    roughness: 0.6,
+    coasts: { count: 3, sizeVariation: 0.4, landFraction: 0.4, fragmentation: 0.3, roughness: 0.3 },
+    structure: { orientation: 0, diversity: 0.7, spacing: 0.3, activity: 0.5 },
+    landforms: {
+      prominence: 1800,
+      width: 0.4,
+      branching: 2,
+      density: 0.7,
+      asymmetry: 0.5,
+      rarity: 0.4,
+    },
+  },
+};
+const localTerrain = {
+  id: "local revision",
+  origin: { owner: "elevation", producer: "elevation", strategy: "local-terrain", inputs: [] },
+};
+/** Supplies the geology the sidebar opens on and the reply to every change made in it. */
+async function supplyGeology(page: Page, result: MapRef) {
+  await page.evaluate(
+    ({ geology, localTerrain, result }) => {
+      window.geologyFixture = {
+        first: { ...geology, candidate: "original", heights: [10, 20, -100, -200] },
+        second: {
+          ...geology,
+          candidate: "redrawn",
+          published: result,
+          prior: ["original"],
+          seed: 8,
+          heights: [10, 1800, -100, -200],
         },
-        structure: { orientation: 0, diversity: 0.7, spacing: 0.3, activity: 0.5 },
-        landforms: {
-          prominence: 1800,
-          width: 0.4,
-          branching: 2,
-          density: 0.7,
-          asymmetry: 0.5,
-          rarity: 0.4,
+        local: {
+          ...geology,
+          features: [],
+          candidate: "rock exposures",
+          heights: [120, 121, 126, 125],
+          lineage: [localTerrain],
         },
-      },
-    };
-    window.geologyFixture = {
-      first: { ...common, candidate: "original", heights: [10, 20, -100, -200] },
-      second: { ...common, candidate: "rerolled", heights: [10, 1800, -100, -200] },
-      local: {
-        ...common,
-        candidate: "rock exposures",
-        heights: [120, 121, 126, 125],
-        lineage: [
-          {
-            id: "local revision",
-            origin: {
-              owner: "elevation",
-              producer: "elevation",
-              strategy: "local-terrain",
-              inputs: [],
-            },
-          },
-        ],
-      },
-      result,
-    };
-  }, result);
+        result,
+      };
+    },
+    { geology, localTerrain, result }
+  );
 }
-test("@generation @rendering configure a world and compare geology in the full map viewer", async ({
-  page,
-}) => {
+const fixture = (page: Page) => page.evaluate(() => window.geologyFixture);
+const lastChange = async (page: Page) => (await fixture(page))?.lastChange;
+/** The strip under the sidebar's heading that names the stage or says the map is redrawing. */
+const stageStatus = (page: Page) => page.locator(".geology-status [role=status]");
+const mapCanvas = (page: Page) => page.getByRole("application", { name: "World map canvas" });
+const sidebar = (page: Page) =>
+  page.getByRole("complementary", { name: "Generation", exact: true });
+/** A step's heading; a step with edited settings says so beside its name. */
+const step = (panel: Locator, name: string) =>
+  panel.getByRole("button", { name: new RegExp(`^${name}`) });
+const action = (panel: Locator, name: string) => panel.getByRole("button", { name, exact: true });
+
+/** Sets up a world in the wizard; Generate opens its map with the Generation sidebar. */
+async function generateWorld(page: Page) {
   const result = await openFixtureMap(page);
   await page.goto("/");
-  await supplyCandidates(page, result);
+  await supplyGeology(page, result);
   await page.getByRole("button", { name: "New world", exact: true }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.getByLabel("Map name").fill("North coast");
   await page.getByLabel("Width · km").fill("1250");
   await page.getByLabel("Generation seed").fill("27");
   await page.getByRole("button", { name: /2Geology|2 Geology/ }).click();
-  await page.getByLabel("Landmass families").fill("6");
-  expect(await page.evaluate(() => window.geologyFixture?.submitted)).toBeUndefined();
+  await page.getByLabel("Landmasses", { exact: true }).fill("6");
+  expect((await fixture(page))?.submitted).toBeUndefined();
   await page.getByRole("button", { name: "Generate", exact: true }).click();
-  const canvas = page.getByRole("application", { name: "World map canvas" });
-  const panel = page.getByRole("complementary", { name: "Generation", exact: true });
-  await expect(canvas).toBeVisible();
-  await expect(panel.getByText("Continental geology", { exact: true })).toBeVisible();
-  expect(await page.evaluate(() => window.geologyFixture?.submitted)).toMatchObject({
-    seed: 27,
-    frame: [0, 0, 1250000, 3000000],
-    controls: { coasts: { count: 6 } },
+  await expect(mapCanvas(page)).toBeVisible();
+  await expect(stageStatus(page)).toHaveText("Continental geology");
+}
+
+test("@generation @rendering set up a world and work through its geology steps", async ({
+  page,
+}) => {
+  await generateWorld(page);
+  const canvas = mapCanvas(page);
+  const panel = sidebar(page);
+  expect(await fixture(page)).toMatchObject({
+    publishedAs: "North coast",
+    submitted: { seed: 27, frame: [0, 0, 1250000, 3000000], controls: { coasts: { count: 6 } } },
   });
-  expect(await page.evaluate(() => window.geologyFixture?.acceptedName)).toBe("North coast");
-  await panel.getByRole("button", { name: "Reroll elevation" }).click();
-  await expect(panel.getByRole("combobox", { name: "Candidate", exact: true })).toHaveValue("1");
-  const redPeak = () =>
-    canvas.locator(".geology-candidate-layer canvas").evaluate((node) => {
-      const c = node as HTMLCanvasElement;
-      const { data } = c.getContext("2d")!.getImageData(0, 0, c.width, c.height);
-      let max = 0;
-      for (let i = 0; i < data.length; i += 4)
-        if (data[i + 3] === 255) max = Math.max(max, data[i]);
-      return max;
-    });
-  await expect.poll(redPeak).toBeGreaterThan(195);
-  await panel.getByLabel("Compare with").selectOption("0");
-  await panel.getByRole("button", { name: "Show comparison on map" }).click();
-  await expect.poll(redPeak).toBeLessThan(180);
-  await panel.getByRole("button", { name: "Show working candidate" }).click();
-  await panel.getByRole("button", { name: "Close generation" }).click();
-  await page.getByRole("button", { name: "Generation", exact: true }).click();
-  await expect(panel.getByRole("combobox", { name: "Candidate", exact: true })).toHaveValue("1");
-  await panel.getByRole("button", { name: "Accept candidate" }).click();
-  await expect.poll(() => page.evaluate(() => window.geologyFixture?.accepted)).toBe("rerolled");
-  await expect(canvas).toBeVisible();
+  // The map is the only picture of the terrain, and there is nothing to compare it with.
+  await expect(canvas.locator(".geology-candidate-layer")).toHaveCount(0);
+  await expect(panel.getByText(/Candidate|Compare/)).toHaveCount(0);
+  await expect(panel.locator(".geology-step-title")).toHaveText([
+    "Continents",
+    "Geological structure",
+    "Landforms",
+    "Elevation",
+  ]);
+
+  // Choosing controls leaves the map's drawing surfaces in place.
+  await expect(canvas.locator(".geology-outlines canvas")).toHaveCount(1);
+  await canvas.evaluate((map) =>
+    map.querySelectorAll("canvas").forEach((surface) => (surface.dataset.kept = "yes"))
+  );
+  const landmass = panel.getByRole("button", { name: /^Landmass 1/ });
+  await landmass.click();
+  await panel.getByLabel("Coast detail", { exact: true }).fill("0.8");
+  await step(panel, "Landforms").click();
+  await step(panel, "Elevation").click();
+  // Edited settings belong to their step: Continents says so, and Elevation has none to apply.
+  await expect(step(panel, "Continents")).toContainText("settings not applied");
+  await expect(action(panel, "Apply settings")).toBeDisabled();
+  await step(panel, "Continents").click();
+  expect(
+    await canvas.evaluate((map) =>
+      [...map.querySelectorAll("canvas")].map((surface) => surface.dataset.kept)
+    )
+  ).not.toContain(undefined);
+
+  // A click on the map chooses the shape under it.
+  await expect(landmass).toHaveAttribute("aria-pressed", "false");
+  await canvas.click();
+  await expect(landmass).toHaveAttribute("aria-pressed", "true");
 });
+test("@generation changes made in the Generation sidebar are published as they are made", async ({
+  page,
+}) => {
+  await generateWorld(page);
+  const panel = sidebar(page);
+  await expect(action(panel, "Undo last change")).toBeDisabled();
+  await panel.getByRole("button", { name: /^Landmass 1/ }).click();
+  await action(panel, "Keep through rerolls").click();
+  // The sidebar takes up the host's reply, and the change went out under the map's own name.
+  await expect(panel.getByLabel("Seed", { exact: true })).toHaveValue("8");
+  expect(await fixture(page)).toMatchObject({
+    lastChange: { kind: "pin", feature: "isle" },
+    publishedAs: await page.locator(".app-header > strong").textContent(),
+  });
+  await expect(action(panel, "Undo last change")).toBeEnabled();
+
+  // Edited settings wait for Apply, and a reroll redraws one step.
+  await expect(action(panel, "Apply settings")).toBeDisabled();
+  await panel.getByLabel("Land", { exact: true }).fill("0.5");
+  await panel.getByLabel("Coast detail", { exact: true }).fill("0.8");
+  await action(panel, "Apply settings").click();
+  await expect
+    .poll(() => lastChange(page))
+    .toMatchObject({ kind: "controls", coasts: { landFraction: 0.5, roughness: 0.8 } });
+  await step(panel, "Elevation").click();
+  await action(panel, "Reroll elevation").click();
+  await expect.poll(() => lastChange(page)).toEqual({ kind: "reroll", owner: "elevation" });
+
+  await action(panel, "Close generation").click();
+  await expect(panel).toBeHidden();
+  await page.getByRole("button", { name: "Generation", exact: true }).click();
+  await expect(stageStatus(page)).toHaveText("Continental geology");
+  await expect(mapCanvas(page)).toBeVisible();
+});
+/** In the Elevation step a click on the map chooses where a height is set. */
+async function setHeightAtCentre(page: Page) {
+  const panel = sidebar(page);
+  await step(panel, "Elevation").click();
+  await mapCanvas(page).click();
+  await action(panel, "Set height").click();
+  const change = await lastChange(page);
+  if (change?.kind !== "height") throw new Error("Expected a picked height anchor");
+  for (const coordinate of change.point) {
+    expect(coordinate).toBeGreaterThan(45);
+    expect(coordinate).toBeLessThan(55);
+  }
+}
 for (const kind of ["city", "street"]) {
   test(`@generation refine a selected outline at ${kind} scale from setup`, async ({ page }) => {
     const map = await openFixtureMap(page);
-    await supplyCandidates(page, map);
+    await supplyGeology(page, map);
     await page.getByRole("button", { name: "Click boundary", exact: true }).click();
-    const canvas = page.getByRole("application", { name: "World map canvas" });
+    const canvas = mapCanvas(page);
     await canvas.click();
     await expect(
       page.getByRole("heading", { name: "Selected outline", exact: true })
@@ -122,31 +216,18 @@ for (const kind of ["city", "street"]) {
     await page.getByLabel("Map level").selectOption(kind);
     if (kind === "street") await page.getByLabel("Hex size").selectOption("10m");
     await page.getByRole("button", { name: "Generate", exact: true }).click();
-    const panel = page.getByRole("complementary", { name: "Generation", exact: true });
-    await expect(panel.getByText(/Elevation 120.0–126.0 m/)).toBeVisible();
-    const product = panel.getByRole("combobox", { name: "Product", exact: true });
-    await expect(product.locator("option")).toHaveText(["Landforms", "Elevation"]);
-    await product.selectOption("landform-definitions");
-    await expect(panel.getByRole("button", { name: "Reroll landforms" })).toBeVisible();
-    expect(await page.evaluate(() => window.geologyFixture?.requestedLevel)).toBe(kind);
+    const panel = sidebar(page);
+    await expect(stageStatus(page)).toHaveText("Local geology");
+    // A local map inherits its coasts and rock, so only two steps are its own.
+    await expect(panel.locator(".geology-step-title")).toHaveText(["Landforms", "Elevation"]);
+    await expect(action(panel, "Reroll landforms")).toBeVisible();
+    expect((await fixture(page))?.requestedLevel).toBe(kind);
     await expect(canvas).toBeVisible();
     if (kind === "street") {
-      expect(await page.evaluate(() => window.geologyFixture?.submitted?.local)).toEqual({
-        kind,
-        hexSize: "10m",
-      });
-      await product.selectOption("elevation");
-      await canvas.click();
-      await panel.getByRole("button", { name: "Apply height" }).click();
-      const change = await page.evaluate(() => window.geologyFixture?.lastChange);
-      expect(change?.kind).toBe("height");
-      if (change?.kind !== "height") throw new Error("Expected a picked height anchor");
-      for (const coordinate of change.point) {
-        expect(coordinate).toBeGreaterThan(45);
-        expect(coordinate).toBeLessThan(55);
-      }
+      expect((await fixture(page))?.submitted?.local).toEqual({ kind, hexSize: "10m" });
+      await setHeightAtCentre(page);
     } else {
-      await panel.getByRole("button", { name: "Finish geology" }).click();
+      await action(panel, "Close generation").click();
       await expect(panel).toBeHidden();
       await expect(canvas).toBeVisible();
     }

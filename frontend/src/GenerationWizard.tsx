@@ -1,15 +1,10 @@
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import {
-  geologyProductNames,
-  type GeologyControls,
-  type GeologyProduct,
-  type GeologyStart,
-  type MapEditing,
-} from "@atlas/map";
+import type { GeologyControls, GeologyStart, MapEditing } from "@atlas/map";
 import { Brand } from "./Brand";
 import { ErrorMessage } from "./ErrorMessage";
-import { GeologyFields } from "./GeologyControls";
+import { StepFields } from "./GeologyFields";
+import { stepAbout, stepTitle, stepsOf, type GeologyScale } from "./geologySteps";
 import { MapDimensions, WizardForm } from "./WizardForm";
 import { hexSizes } from "./realScale";
 import type { HexSize } from "@atlas/context";
@@ -192,12 +187,7 @@ function MapForm(props: FormProps) {
           </div>
           <div hidden={step !== steps[1]} onInvalidCapture={() => setStep(steps[1])}>
             {controls && (
-              <SetupControls
-                controls={controls}
-                local={!!props.local}
-                regional={!!props.start.selection}
-                update={update}
-              />
+              <SetupControls controls={controls} scale={setupScale(props)} update={update} />
             )}
           </div>
           <ErrorMessage error={props.defaultsError ?? generate.error} />
@@ -223,20 +213,21 @@ function MapForm(props: FormProps) {
     />
   );
 }
+/** A refined selection keeps its parent's land; a local map also keeps its rock. */
+function setupScale(props: FormProps): GeologyScale {
+  if (props.local) return "local";
+  return props.start.selection ? "region" : "world";
+}
 function SetupControls(props: {
   controls: GeologyControls;
-  local: boolean;
-  regional: boolean;
+  scale: GeologyScale;
   update(value: GeologyControls): void;
 }) {
-  return (Object.keys(geologyProductNames) as GeologyProduct[])
-    .filter((key) => !props.local || key === "landform-definitions" || key === "elevation")
-    .map((owner) => (
-      <fieldset key={owner}>
-        <legend>{geologyProductNames[owner]}</legend>
-        <div className="setup-world-grid">
-          <GeologyFields {...props} owner={owner} />
-        </div>
-      </fieldset>
-    ));
+  return stepsOf(props.scale).map((step) => (
+    <fieldset key={step}>
+      <legend>{stepTitle(step)}</legend>
+      <p className="setup-geology-about">{stepAbout[step]}</p>
+      <StepFields step={step} {...props} />
+    </fieldset>
+  ));
 }

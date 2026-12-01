@@ -29,23 +29,32 @@ interface Props {
   /** The edit session of a real-scale map; world and regional maps have none. */
   authoring?: AuthoringSession;
 }
+/** Where a map was last viewed, so its next revision opens at the same place and zoom. */
+interface Camera {
+  mapId: string;
+  spaceId: string;
+  center: number[];
+  resolution: number;
+}
 export function PublishedMapCanvas(props: Props) {
+  const camera = useRef<Camera | null>(null);
   return (
     // An edit that opens a located space (a cave level) gives the canvas a new space to show.
     <MapCanvas
       key={`${props.map.reference.mapId}:${props.map.reference.revision}:${props.map.spaces.map((space) => space.id).join(",")}`}
       {...props}
+      camera={camera}
     />
   );
 }
-function MapCanvas(props: Props) {
+function MapCanvas(props: Props & { camera: { current: Camera | null } }) {
   const [descriptor] = useState(() => ({ ...props.map }));
   const [viewer, setViewer] = useState<PublishedMapView | null>(null);
   const { busy, streetDetail, error, setError, report } = useMapStatus();
   const tilesLoading = useTilesLoading(viewer);
   const callbacks = useCallbacks(props);
   const coordinates = useRef<HTMLOutputElement>(null);
-  const { map, reader, spaceId, tool, presentation, selection } = props;
+  const { map, reader, spaceId, tool, presentation, selection, camera } = props;
   const mount = useCallback(
     (element: HTMLDivElement | null) => {
       if (!element) return;
@@ -53,13 +62,14 @@ function MapCanvas(props: Props) {
       const next = new PublishedMapView(engine, reader, report);
       setViewer(next);
       callbacks.current.onEngine(engine);
-      engine.map.getView().fit(descriptor.bounds, { padding: [35, 35, 35, 35] });
+      const keepCamera = placeCamera(engine, camera);
       return () => {
+        keepCamera();
         callbacks.current.onEngine(null);
         void next.close();
       };
     },
-    [descriptor, reader, spaceId, callbacks, report]
+    [descriptor, reader, spaceId, callbacks, report, camera]
   );
   useEffect(() => {
     viewer?.receive(map);
@@ -107,6 +117,25 @@ function MapCanvas(props: Props) {
       <ErrorMessage error={error} />
     </div>
   );
+}
+/**
+ * Opens on the place the map's previous revision was viewed, or on the whole map when
+ * there was none. The returned function records the view for the revision that follows.
+ */
+function placeCamera(engine: PublishedMapEngine, camera: { current: Camera | null }) {
+  const view = engine.map.getView();
+  const { mapId } = engine.descriptor.reference;
+  const spaceId = engine.space.id;
+  const kept = camera.current;
+  if (kept?.mapId === mapId && kept.spaceId === spaceId) {
+    view.setCenter(kept.center);
+    view.setResolution(kept.resolution);
+  } else view.fit(engine.descriptor.bounds, { padding: [35, 35, 35, 35] });
+  return () => {
+    const center = view.getCenter();
+    const resolution = view.getResolution();
+    if (center && resolution) camera.current = { mapId, spaceId, center, resolution };
+  };
 }
 function useMapStatus() {
   const [loading, setLoading] = useState<"map" | "detail" | null>("map");

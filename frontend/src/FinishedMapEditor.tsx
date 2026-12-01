@@ -70,7 +70,6 @@ function useFinishedMap(props: Props) {
   const { map, context } = props;
   const chrome = useViewedChrome(map, props.saved, props.viewed, props.generation.initial);
   const [engine, setEngine] = useState<PublishedMapEngine | null>(null);
-  const [started, setStarted] = useState(!!props.generation.initial);
   const canGenerate =
     !map.realScale?.edits &&
     (props.generation.initial ||
@@ -100,10 +99,7 @@ function useFinishedMap(props: Props) {
     setRegionTool(next);
   };
   const setPanel = (next: string) => {
-    if (next === "generation") {
-      setStarted(true);
-      clear();
-    }
+    if (next === "generation") clear();
     showPanel(next);
   };
   const value = usePublishedRegionPresentation(appearance, regions);
@@ -118,7 +114,7 @@ function useFinishedMap(props: Props) {
     props.refine(regionSelection(map, region, regions), region.name, region.child ?? undefined);
   return {
     ...{ props, map, context, value, change, inspection, setInspection, selected, select },
-    ...{ tool, setTool, engine, setEngine, canGenerate, started, setStarted, showPanel },
+    ...{ tool, setTool, engine, setEngine, canGenerate, showPanel },
     ...{
       panel,
       setPanel,
@@ -212,18 +208,13 @@ export function FinishedMapEditor(props: Props) {
         />
         <FinishedCanvas model={model} authoring={authoring} />
         {model.panel && model.panel !== "generation" && <FinishedControls model={model} />}
-        {model.started && (
+        {model.panel === "generation" && (
           <GeologyStage
             engine={model.engine}
-            visible={model.panel === "generation"}
             editing={props.context.editing}
             reference={props.map.reference}
             name={props.map.name}
             close={() => model.setPanel("")}
-            finish={() => {
-              model.setPanel("");
-              model.setStarted(false);
-            }}
             open={props.generation.openRevision}
           />
         )}

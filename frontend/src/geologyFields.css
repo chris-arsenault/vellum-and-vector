@@ -1,0 +1,52 @@
+/* Geology settings, shared by map setup (dark) and the Generation sidebar (light). */
+.geology-fields {
+  display: grid;
+  gap: 12px;
+}
+/* Map setup has room for two columns. */
+.setup-content .geology-fields {
+  grid-template-columns: repeat(2, minmax(0, 280px));
+  gap: 16px 28px;
+}
+.setup-geology-about {
+  margin: 0 0 12px;
+  opacity: 0.8;
+}
+.geology-field {
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  min-width: 0;
+}
+.geology-field-name {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.geology-field-name label {
+  display: block;
+  margin: 0;
+  color: inherit;
+  font-size: 12px;
+}
+.geology-field-name output {
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+}
+.geology-field input[type="range"] {
+  display: block;
+  width: 100%;
+  height: 18px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.geology-field-ends {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  opacity: 0.72;
+}

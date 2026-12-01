@@ -30,6 +30,8 @@ export interface GeologyFeature {
 }
 export interface GeologyPreview {
   candidate: string;
+  /** The map revision that shows this geology, once it has been published. */
+  published: MapRef | null;
   coverage: boolean[] | null;
   corridors: Geometry[];
   prior: string[];
@@ -87,9 +89,10 @@ export type GeologyAction =
   | GeologyStart
   | (GeologyStart & { publishAs: string })
   | { action: "defaults"; local?: GeologyStart["local"] }
-  | { action: "earlier"; candidate: string; checkpoint: string }
+  // With `publishAs`, the change becomes the map's next revision and its candidate closes.
+  | { action: "earlier"; candidate: string; checkpoint: string; publishAs?: string }
   | { action: "available"; map: MapRef }
-  | { action: "vary"; candidate: string; change: GeologyChange }
+  | { action: "vary"; candidate: string; change: GeologyChange; publishAs?: string }
   | { action: "accept"; candidate: string; name: string }
   | { action: "discard"; candidates: string[] };
 export type GeologyReply<A extends GeologyAction> = A extends

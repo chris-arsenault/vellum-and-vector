@@ -42,15 +42,17 @@ declare global {
       }
     ) => boolean;
     geologyFixture?: {
+      /** The geology the sidebar opens on. */
       first: { controls: GeologyControls; [key: string]: unknown };
+      /** The reply to every sidebar change; its `published` names the map to show. */
       second: unknown;
       result: unknown;
-      accepted?: string;
       local?: unknown;
       requestedLevel?: string;
       lastChange?: GeologyChange;
       submitted?: GeologyStart;
-      acceptedName?: string;
+      /** The name the last setup or sidebar change published under. */
+      publishedAs?: string;
     };
   }
 }
@@ -152,7 +154,7 @@ export function installSuppliedReplies() {
       fixture.submitted = action;
     }
     if (action.publishAs) {
-      fixture.acceptedName = action.publishAs;
+      fixture.publishedAs = action.publishAs;
       return fixture.result;
     }
     return fixture.requestedLevel ? fixture.local : fixture.first;
@@ -164,7 +166,7 @@ export function installSuppliedReplies() {
       candidate?: string;
       local?: { kind: string };
       map?: unknown;
-      name?: string;
+      publishAs?: string;
     }
   ) {
     if (action.action === "available") return Boolean(fixture?.local);
@@ -172,12 +174,9 @@ export function installSuppliedReplies() {
     if (!window.atlasScenario.generation || !fixture)
       throw new Error("UI scenarios must supply geology candidates.");
     if (action.action === "defaults") return fixture.first.controls;
-    if (action.action === "accept") {
-      fixture.accepted = action.candidate;
-      fixture.acceptedName = action.name;
-      return fixture.result;
-    }
     if (action.action === "start") return startCandidate(fixture, action as GeologyStart);
+    // A sidebar change is published as it is made.
+    fixture.publishedAs = action.publishAs;
     return fixture.second;
   }
   window.supplyGeology = (worker, message) => {

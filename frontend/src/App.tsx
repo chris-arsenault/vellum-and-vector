@@ -137,12 +137,12 @@ function useAtlas(context: FinishedContext) {
     ...{ offer: generation.offer, close: () => setJob(null) },
   });
   const { start } = jobs;
-  const openGeneration = (r: MapRef) => open(r, undefined, true);
+  const revise = useRevision(context, opening, current, setOpened);
   return {
     context,
     opened,
     ...generation,
-    ...useGeologyWorkflow(context, map.data, open, openGeneration, generation, setError),
+    ...useGeologyWorkflow(context, map.data, { open, revise }, generation, setError),
     job,
     lore,
     library,
@@ -166,6 +166,26 @@ function useAtlas(context: FinishedContext) {
 }
 const sameMap = (map: MapRef | undefined, reference: MapRef) =>
   map?.mapId === reference.mapId && map.revision === reference.revision;
+/**
+ * A regenerated revision takes the open map's place. The editor stays mounted, so its panels,
+ * camera and tool carry on; the revision is read first so the map never leaves the screen.
+ */
+function useRevision(
+  context: FinishedContext,
+  openingRef: { current: number },
+  currentRef: { current: MapRef | null },
+  setOpened: (update: (value: Opened | null) => Opened | null) => void
+) {
+  const cache = useQueryClient();
+  return async (reference: MapRef) => {
+    const request = openingRef.current;
+    const map = await context.maps.open(reference);
+    if (request !== openingRef.current || currentRef.current?.mapId !== reference.mapId) return;
+    cache.setQueryData(["finished-map", reference], map);
+    currentRef.current = reference;
+    setOpened((value) => value && { ...value, reference });
+  };
+}
 function useGenerationSetup(
   context: FinishedContext,
   map: MapDescriptor | undefined,

@@ -1,7 +1,13 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { CityChoice, RealScaleChoice } from "@atlas/context";
-import type { MapRef, MapDescriptor, GeologyStart, RegionSelection } from "@atlas/map";
+import type {
+  MapRef,
+  MapDescriptor,
+  GeologyStart,
+  RegionSelection,
+  SavedMapDocument,
+} from "@atlas/map";
 import type { FinishedContext } from "./App";
 import { attachChild, childSelection } from "./regionalJobs";
 import { realScaleFrame } from "./realScale";
@@ -33,16 +39,21 @@ function childGeology(
   }
   return start;
 }
+interface Maps {
+  open(reference: MapRef, saved?: SavedMapDocument, generation?: boolean): Promise<void>;
+  /** Shows a new revision of the open map without closing the editor. */
+  revise(reference: MapRef): Promise<void>;
+}
 export function useGeologyWorkflow(
   context: FinishedContext,
   map: MapDescriptor | undefined,
-  open: (r: MapRef) => Promise<void>,
-  openGeneration: (r: MapRef) => Promise<void>,
+  { open, revise }: Maps,
   generation: Generation,
   fail: (e: unknown) => void
 ) {
   const [geology, setGeology] = useState<{ start: GeologyStart; name: string } | null>(null);
   const cache = useQueryClient();
+  const openGeneration = (reference: MapRef) => open(reference, undefined, true);
   const createGeology = () =>
     setGeology({
       start: { action: "start", seed: crypto.getRandomValues(new Int32Array(1))[0] },
@@ -61,7 +72,7 @@ export function useGeologyWorkflow(
     } catch (error) {
       fail(error);
     }
-    await open(reference);
+    await revise(reference);
   };
   const refine: Generation["refine"] = async (selection, name, child, real, city) => {
     try {
