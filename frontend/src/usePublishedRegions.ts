@@ -276,10 +276,7 @@ export function usePublishedRegionPresentation(
   value: PublishedPresentation,
   regions: PublishedRegionsState
 ) {
-  return useMemo(
-    () => ({ ...value, ancestry: regions.ancestry }),
-    [value, regions.ancestry]
-  );
+  return useMemo(() => ({ ...value, ancestry: regions.ancestry }), [value, regions.ancestry]);
 }
 const emptyRegions: MapRegion[] = [];
 function regionAncestry(regions: MapRegion[], id: string | null) {
