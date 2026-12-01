@@ -15,11 +15,11 @@ struct Mesh {
 }
 const FREE: usize = usize::MAX;
 const OCEAN: usize = FREE - 1;
-// V1 Standard's world resolution, expressed as mean area for jittered Voronoi sites.
-// The same seed allocates the same continental interiors at every detail level.
-
-fn mesh_dimensions(width: f64, height: f64) -> Result<(usize, usize), String> {
-    let spacing = Scale::default().spacing(None).min(width.min(height) / 20.);
+fn mesh_dimensions(width: f64, height: f64, scale: Scale) -> Result<(usize, usize), String> {
+    let spacing = scale
+        .measures(Bounds(0., 0., width, height), None)
+        .spacing
+        .min(width.min(height) / 20.);
     // Keep the existing minimum partition on worlds narrower than three cells.
     let cols = (width / spacing).ceil().max(3.) as usize;
     let rows = (height / spacing).ceil().max(3.) as usize;
@@ -34,11 +34,21 @@ fn mesh_dimensions(width: f64, height: f64) -> Result<(usize, usize), String> {
 }
 
 #[test]
-fn world_growth_keeps_standard_cell_area_as_the_frame_grows() {
+fn world_growth_uses_the_selected_cell_spacing() {
+    use crate::scale::Quality;
     for (width, height) in [(1e6, 750_000.), (6e6, 3e6), (12e6, 6e6)] {
-        let (cols, rows) = mesh_dimensions(width, height).unwrap();
-        let mean_km2 = width * height / (cols * rows) as f64 / 1e6;
-        assert!((195.0..=200.0).contains(&mean_km2), "{mean_km2} km²");
+        for quality in [Quality::Draft, Quality::Standard, Quality::Fine] {
+            let scale = Scale { quality, level: 0 };
+            let expected = scale.measures(Bounds(0., 0., width, height), None).spacing;
+            let (cols, rows) = mesh_dimensions(width, height, scale).unwrap();
+            assert_eq!(
+                (cols, rows),
+                (
+                    (width / expected).ceil() as usize,
+                    (height / expected).ceil() as usize
+                )
+            );
+        }
     }
 }
 
@@ -304,13 +314,14 @@ impl Front {
 pub(super) fn assemble(
     k: &dyn SpatialKernel,
     world: WorldFrame,
+    scale: Scale,
     seed: u64,
     c: &CoastControls,
     pins: &[Arc<Landmass>],
 ) -> Result<(Continents, Option<Geometry>), String> {
     let draw = Chance::for_seed(seed, "continental allocation");
     let frame = world.bounds;
-    let dimensions = mesh_dimensions(frame.2 - frame.0, frame.3 - frame.1)?;
+    let dimensions = mesh_dimensions(frame.2 - frame.0, frame.3 - frame.1, scale)?;
     let mut mesh = Mesh::new(k, world, draw, dimensions)?;
     let pin_images = world
         .width()
@@ -323,7 +334,7 @@ pub(super) fn assemble(
         .transpose()?;
     let chart_pins = pin_images.as_ref().map_or(pins, |p| p.land.as_slice());
     let ocean = mesh.reserve(k, frame, draw, c.land_fraction, chart_pins)?;
-    let frame_area = Scale::default().measures(frame, None).area(1.);
+    let frame_area = scale.measures(frame, None).area(1.);
     let budget = available_cells(
         k,
         frame,
@@ -723,7 +734,7 @@ mod resolution {
     use atlas_gis::geometry::NativeGeos;
 
     #[test]
-    fn denser_growth_sites_recover_the_same_mainland_interiors() {
+    fn growth_allocates_the_requested_land_fraction_at_both_site_densities() {
         let k = NativeGeos::new(0.01).unwrap();
         let frame = Bounds(0., 0., 1e6, 500_000.);
         let controls = CoastControls {
@@ -765,14 +776,15 @@ mod resolution {
                 })
                 .collect::<Vec<_>>()
         };
-        let coarse = land((40, 20));
-        let fine = land((80, 40));
-        assert_eq!(coarse.len(), 2);
-        assert_eq!(fine.len(), 2);
-        for (a, b) in coarse.iter().zip(fine) {
-            let overlap = k.intersection_areas(a, std::slice::from_ref(&b)).unwrap()[0];
-            let shared = overlap / k.area(a).unwrap().max(k.area(&b).unwrap());
-            assert!(shared > 0.75, "shared mainland fraction {shared:.3}");
+        for dimensions in [(40, 20), (80, 40)] {
+            let continents = land(dimensions);
+            assert_eq!(continents.len(), 2);
+            let area: f64 = continents.iter().map(|g| k.area(g).unwrap()).sum();
+            let fraction = area / (frame.2 * frame.3);
+            assert!(
+                (fraction - controls.land_fraction).abs() < 0.05,
+                "land fraction {fraction}"
+            );
         }
     }
 

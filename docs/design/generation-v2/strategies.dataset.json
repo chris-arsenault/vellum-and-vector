@@ -62,7 +62,7 @@
       ],
       "Process ID": "continents",
       "Realization": "Identified land polygons, coastlines and marine connectivity, with mainland affinity for shelf chains, opening axes for rifted groups and tracks for oceanic islands.",
-      "Resolution semantics": "Allocate continental interiors on a quality-independent physical partition with enough sites across small extents. Sample shoreline bends at the selected physical spacing and at the wavelengths needed to retain bays and peninsulas. On a cylinder, growth neighbours and water passages connect across longitude.",
+      "Resolution semantics": "Allocate continental interiors on a partition sized from the selected resolution with enough sites across small extents. Sample shoreline bends at the selected physical spacing and at the wavelengths needed to retain bays and peninsulas. On a cylinder, growth neighbours and water passages connect across longitude.",
       "Status": "Implemented",
       "Strategy ID": "world-composition"
     },

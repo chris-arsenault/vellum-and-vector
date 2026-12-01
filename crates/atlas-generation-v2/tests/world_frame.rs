@@ -1,52 +1,6 @@
-use atlas_generation_v2::{
-    continents::{CoastControls, Continents},
-    scale::{Geography, Projection, Quality, Scale, WorldFrame},
-};
+use atlas_generation_v2::scale::{Geography, Projection, Quality, Scale, WorldFrame};
 use atlas_gis::geometry::NativeGeos;
 use atlas_map::{spatial::SpatialKernel, Bounds};
-
-#[test]
-fn detail_preserves_continental_interiors_and_shore_complexity() {
-    let k = NativeGeos::new(0.01).unwrap();
-    let frame = WorldFrame {
-        bounds: Bounds(0., 0., 800_000., 450_000.),
-        geography: Some(Geography::default()),
-    };
-    let world = |quality| {
-        Continents::at_scale(
-            &k,
-            frame,
-            42,
-            &CoastControls::default(),
-            &[],
-            Scale { quality, level: 0 },
-        )
-        .unwrap()
-    };
-    let draft = world(Quality::Draft);
-    for quality in [Quality::Standard, Quality::Fine] {
-        let other = world(quality);
-        for m in &draft.land {
-            let p = &other
-                .land
-                .iter()
-                .find(|p| p.id == m.id)
-                .expect("landmass survives")
-                .geometry;
-            let area = k.area(&m.geometry).unwrap().max(k.area(p).unwrap());
-            let overlap = k
-                .intersection_areas(p, std::slice::from_ref(&m.geometry))
-                .unwrap()[0];
-            assert!(overlap > 0.95 * area, "overlap {}", overlap / area);
-            let boundary = |g| k.length(&k.boundary(g).unwrap().unwrap()).unwrap();
-            let perimeter = boundary(&m.geometry) / boundary(p);
-            assert!(
-                (0.90..1.10).contains(&perimeter),
-                "shore length ratio {perimeter}"
-            );
-        }
-    }
-}
 
 #[test]
 fn poles_retain_longitude_and_only_longitude_wraps() {

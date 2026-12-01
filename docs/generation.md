@@ -61,7 +61,7 @@ World setup defaults to a cylindrical map covering both hemispheres. Choose open
 
 Draft, Standard and Fine set physical sampling distance. Setup estimates cell area, spacing and count for the selected extent. A region inherits the parent's quality unless the creator chooses another. Its scale level advances with selection depth and area. On small continental maps, the elevation grid retains enough samples across the extent to describe bays and mountain flanks. The setup estimate includes this adjustment. Street and ground derive sampling distance from the chosen hex size.
 
-Each owner applies that scale to its own geometry. Continental allocation uses a common physical partition across detail levels. Shore displacement samples the same bends more closely at finer settings. Geological structure samples curved contacts, landforms samples crest profiles, and elevation filters detail at the physical spacing of the output raster.
+Continental growth uses the selected resolution to size its Voronoi cells. Changing resolution can change which ground each continent occupies, even with the same seed. Shorelines, geological contacts, crest profiles and elevation each use the selected scale for their own sampling.
 
 ### How a world is constructed
 

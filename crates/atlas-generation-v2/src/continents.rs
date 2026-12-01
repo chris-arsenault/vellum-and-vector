@@ -165,7 +165,7 @@ impl Continents {
         {
             return Err("Continents need a positive count and fractional coast controls".into());
         }
-        let (mut result, ocean) = growth::assemble(kernel, world, seed, controls, pins)?;
+        let (mut result, ocean) = growth::assemble(kernel, world, scale, seed, controls, pins)?;
         if result.land.iter().any(|p| !p.pinned) {
             breakup::islands(kernel, world, seed, controls, &mut result, ocean.as_ref())?;
         }
