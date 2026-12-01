@@ -1,5 +1,5 @@
 import { expect, test } from "./uiTest";
-import { openFixtureMap } from "./harness";
+import { openFixtureMap, openSavedFixture } from "./harness";
 import type { Locator, Page } from "@playwright/test";
 import type { MapRef } from "@atlas/map";
 
@@ -178,6 +178,14 @@ test("@generation the sidebar lists the stages and runs the next one on request"
   await expect
     .poll(() => lastChange(page))
     .toEqual({ kind: "rerollStage", stage: "Continental geology" });
+});
+
+test("@generation a loaded generated map reopens its Generation sidebar", async ({ page }) => {
+  const map = await openFixtureMap(page);
+  await supplyGeology(page, map);
+  await openSavedFixture(page);
+  await page.getByRole("button", { name: "Generation", exact: true }).click();
+  await expect(stageStatus(page)).toHaveText(worldStatus);
 });
 
 test("@generation a later stage's process shows its own features for inspection", async ({

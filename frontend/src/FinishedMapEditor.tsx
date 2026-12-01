@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import type {
   Inspection,
   MapDescriptor,
@@ -70,12 +71,12 @@ function useFinishedMap(props: Props) {
   const { map, context } = props;
   const chrome = useViewedChrome(map, props.saved, props.viewed, props.generation.initial);
   const [engine, setEngine] = useState<PublishedMapEngine | null>(null);
-  const canGenerate =
-    !map.realScale?.edits &&
-    (props.generation.initial ||
-      map.layers.some((layer) =>
-        layer.attribution.some((a) => a === "Continental geology V2" || a === "Local geology V2")
-      ));
+  // A map can be generated further where the host keeps its generation checkpoint.
+  const stored = useQuery({
+    queryKey: ["generation-available", map.reference.mapId, map.reference.revision],
+    queryFn: () => context.editing.geology({ action: "available", map: map.reference }),
+  });
+  const canGenerate = !map.realScale?.edits && (props.generation.initial || stored.data === true);
   const { appearance, change, tool, setRegionTool, panel, showPanel } = chrome;
   const [inspection, setInspection] = useState<Inspection | null>(null);
   const [selected, select] = useState<PublishedFeature | null>(null);

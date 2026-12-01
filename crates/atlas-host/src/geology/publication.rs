@@ -535,7 +535,17 @@ pub fn publish(
             name: layer.name.clone(),
             space_id: draft.space,
             bounds: draft.frame,
-            attribution: vec!["Vellum & Vector".into()],
+            // The second entry names the generator; viewers and the harness read it to
+            // treat the layers as generated geology.
+            attribution: vec![
+                "Vellum & Vector".into(),
+                if draft.settings.local.is_some() {
+                    "Local geology V2"
+                } else {
+                    "Continental geology V2"
+                }
+                .into(),
+            ],
             catalog,
             source: LayerSource::Vector(VectorSource {
                 asset_id: asset_id.clone(),
