@@ -64,13 +64,14 @@ const CENTRE: f64 = 1_500.;
 /// What the map pictures draw, in drawing order.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Layer {
-    Park,
     Water,
     River,
     Field,
     /// A city block, coloured by its use.
     Block,
     CityGround,
+    CityTract,
+    Park,
     Plot,
     Square,
     Footpath,
@@ -108,6 +109,9 @@ type Symbol = (Layer, f64, &'static str);
 
 fn course_symbol(feature: &MapFeature, real_scale: bool) -> Option<Symbol> {
     let mean_width = |fallback: f64| {
+        if let Some(width) = feature.attributes.get("widthM").and_then(Value::as_f64) {
+            return width;
+        }
         feature
             .attributes
             .get("widths")
@@ -117,6 +121,7 @@ fn course_symbol(feature: &MapFeature, real_scale: bool) -> Option<Symbol> {
             .map_or(fallback, |w| w.iter().sum::<f64>() / w.len() as f64)
     };
     Some(match feature.kind.as_str() {
+        "millrace" => (Layer::River, mean_width(2.), WATER),
         "river" | "stream" | "canal" if real_scale => (Layer::River, mean_width(8.), WATER),
         "river" | "stream" | "canal" => (Layer::River, 8., WATER),
         "street"
@@ -127,9 +132,9 @@ fn course_symbol(feature: &MapFeature, real_scale: bool) -> Option<Symbol> {
         }
         "street" | "lane" if real_scale => (Layer::Way, mean_width(6.), "#e8ddc5"),
         "street" | "lane" => (Layer::Way, mean_width(6.), STREET),
-        "trail" => (Layer::Way, mean_width(2.5), "#a08f6a"),
+        "trail" | "track" | "alley" => (Layer::Way, mean_width(2.5), "#a08f6a"),
         "footpath" => (Layer::Footpath, mean_width(1.5), FOOTPATH),
-        "road" => (Layer::Way, 8., "#8a7350"),
+        "road" => (Layer::Way, mean_width(8.), "#8a7350"),
         "thoroughfare" if real_scale => (Layer::Avenue, mean_width(10.), "#f4d69b"),
         "thoroughfare" => match feature.attributes.get("class").and_then(Value::as_str) {
             Some("Avenue" | "Approach" | "Civic approach") => {
@@ -164,8 +169,11 @@ fn feature_symbol(feature: &MapFeature, real_scale: bool) -> Option<Symbol> {
         "park" => (Layer::Park, 0., "#a8bd90"),
         "square" if feature.name.as_deref() == Some("Common green") => (Layer::Park, 0., "#b4c39a"),
         "ocean" | "sea" | "lake" | "pool" | "lagoon" | "reservoir" => (Layer::Water, 0., WATER),
-        "field" => (Layer::Field, 0., FIELD.0),
-        "yard" => (Layer::Plot, 0., PLOT.0),
+        "field" | "pasture" | "orchard" => (Layer::Field, 0., FIELD.0),
+        "yard" | "house-lot" | "work-yard" | "trading-lot" | "civic-lot" | "court"
+        | "farmstead" => (Layer::Plot, 0., PLOT.0),
+        "garden" | "common" => (Layer::Plot, 0., "#beceaa"),
+        "city-tract" => (Layer::CityTract, 0., tract_colour(feature)),
         "square" => (Layer::Square, 0., "#ece5cf"),
         "urbanGround" => (
             Layer::CityGround,
@@ -190,6 +198,9 @@ fn feature_symbol(feature: &MapFeature, real_scale: bool) -> Option<Symbol> {
         "cityGate" => (Layer::Mark, 3., "#584335"),
         "majorWork" => (Layer::Mark, 14., "#1d1d1d"),
         "cityPlace" => (Layer::Mark, 4., "#853c55"),
+        "house" => (Layer::Building, 0., roof("residential")),
+        "shop" | "inn" | "warehouse" | "workshop" => (Layer::Building, 0., roof("economic")),
+        "institution" => (Layer::Building, 0., roof("civic")),
         "building" => (
             Layer::Building,
             0.,
@@ -203,6 +214,21 @@ fn feature_symbol(feature: &MapFeature, real_scale: bool) -> Option<Symbol> {
         ),
         _ => return course_symbol(feature, real_scale),
     })
+}
+
+fn tract_colour(feature: &MapFeature) -> &'static str {
+    let demand = feature.attributes.get("demand");
+    [
+        ("housing", "#d6b79d"),
+        ("work", "#aaa394"),
+        ("trade", "#cb986b"),
+        ("civic", "#b3a5ba"),
+        ("green", "#b9c69b"),
+    ]
+    .into_iter()
+    .filter_map(|(use_, colour)| Some((demand?.get(use_)?.as_f64()?, colour)))
+    .max_by(|a, b| a.0.total_cmp(&b.0))
+    .map_or("#debf9c", |(_, colour)| colour)
 }
 
 fn drawn(feature: &MapFeature, real_scale: bool) -> Option<Drawn> {
@@ -271,7 +297,9 @@ fn draw_feature(canvas: &mut Canvas, thing: &Drawn) {
             draw_course(canvas, thing, face);
         }
         Layer::CityGround => canvas.fill(&thing.geometry, thing.colour, None),
-        Layer::Block => canvas.fill(&thing.geometry, thing.colour, Some((PLOT.1, 0.6))),
+        Layer::Block | Layer::CityTract => {
+            canvas.fill(&thing.geometry, thing.colour, Some((PLOT.1, 0.6)))
+        }
         Layer::Mark => canvas.mark(&thing.geometry, thing.width, thing.colour),
         Layer::Field => canvas.fill(&thing.geometry, thing.colour, Some((FIELD.1, 0.6))),
         Layer::Plot | Layer::Square => {

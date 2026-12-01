@@ -4,6 +4,10 @@ All notable user-visible changes are recorded here.
 
 ## Unreleased
 
+- Added world and regional magic, climate, hydrology, ecology and civilization processes,
+  city district composition, and street and outdoor ground composition. The Generation
+  sidebar exposes each active process and publishes edits and rerolls with Undo.
+
 - World setup offers Draft, Standard and Fine with a physical sampling estimate. Worlds can wrap east–west, use a latitude range and projection, and refine a region spanning the longitude seam. [Generation guide](docs/generation.md#world-frame-and-detail)
 
 - Added geographic instructions to the Generation sidebar and the atlas MCP server.

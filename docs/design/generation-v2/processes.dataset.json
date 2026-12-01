@@ -173,7 +173,7 @@
       "Process ID": "magic-sources",
       "Responsibility": "Establish the present origins and early forcing of the seven systems wherever their medium and source evidence already exist; preserve distinct source identity, not a universal magic field.",
       "Stage": "Magic foundations",
-      "Status": "In development",
+      "Status": "Implemented",
       "V1 outcome provenance": "atlas.magic-initialize; magic-history; mantle-plume-roots",
       "Owned representation IDs": [
         "magic-source-records"
@@ -197,7 +197,7 @@
       "Process ID": "temperature",
       "Responsibility": "Compose present thermal geography at physically meaningful latitude, altitude, continentality and local source scales, with seasonality sufficient for climate and ice decisions.",
       "Stage": "Climate",
-      "Status": "In development",
+      "Status": "Implemented",
       "V1 outcome provenance": "atlas.atmospheric-climate; warmth-sources; ocean-distance; magic-climate",
       "Owned representation IDs": [
         "thermal-character"
@@ -220,7 +220,7 @@
       "Process ID": "ocean-circulation",
       "Responsibility": "Compose basin-specific prevailing surface and deep-water circulation corridors, marine exposure and upwelling/wake geography.",
       "Stage": "Climate",
-      "Status": "In development",
+      "Status": "Implemented",
       "V1 outcome provenance": "atlas.ocean-currents; external-coastal-forcing; magic-coast",
       "Owned representation IDs": [
         "ocean-current-pattern"
@@ -244,7 +244,7 @@
       "Process ID": "wind",
       "Responsibility": "Compose prevailing atmospheric circulation and geographically meaningful wind exposure/storm corridors, not time-evolving weather.",
       "Stage": "Climate",
-      "Status": "In development",
+      "Status": "Implemented",
       "V1 outcome provenance": "atlas.atmospheric-climate; magic-climate",
       "Owned representation IDs": [
         "wind-pattern"
@@ -269,7 +269,7 @@
       "Process ID": "moisture",
       "Responsibility": "Generate climate water availability, precipitation distribution and aridity including rain shadows, fog belts and seasonal contrasts.",
       "Stage": "Climate",
-      "Status": "In development",
+      "Status": "Implemented",
       "V1 outcome provenance": "atlas.atmospheric-climate; runoff; magic-climate",
       "Owned representation IDs": [
         "moisture-character"
@@ -295,7 +295,7 @@
       "Process ID": "ice",
       "Responsibility": "Compose present glaciers, ice caps, marine ice and relict glacial landscapes as recognizable terrain systems, with typed terrain and substrate modifications.",
       "Stage": "Hydrology",
-      "Status": "In development",
+      "Status": "Implemented",
       "V1 outcome provenance": "atlas.land-ice-mass-balance; ice-flow; glacial-erosion; glacial-deposition; glacial-meltwater; glacial-landforms; sea-ice",
       "Owned representation IDs": [
         "ice-geography"
@@ -323,7 +323,7 @@
       "Process ID": "rivers-lakes",
       "Responsibility": "Generate connected drainage, freshwater lakes, groundwater expressions and water-shaped inland/coastal landforms with coherent geography and explicit terrain modifications.",
       "Stage": "Hydrology",
-      "Status": "In development",
+      "Status": "Implemented",
       "V1 outcome provenance": "atlas.groundwater; runoff; current-water; drainage-conditioning; lake-basins; drainage-guidance; flow-routing; river-network; river-channel-geometry; glacial-meltwater; ocean-connectivity; atlas.river-floodplains; river-delta-formation; sediment-transport; coastal-erosion-and-deposition; external-coastal-forcing; groundwater; real-scale.pools; landmark.emplace",
       "Owned representation IDs": [
         "water-network"
@@ -371,7 +371,7 @@
       "Process ID": "magic-manifestations",
       "Responsibility": "Realize medium-specific magical geography and interference on effective physical geography, including distinct environmental effects and meaningful modifications; never substitute a generic influence heatmap for lore.",
       "Stage": "Magical landscapes",
-      "Status": "In development",
+      "Status": "Implemented",
       "V1 outcome provenance": "atlas.magic-rocks; magic-post-glacial; magic-classify; magic-coast; magic-history; magic-project",
       "Owned representation IDs": [
         "fire-influence",
@@ -408,7 +408,7 @@
       "Process ID": "soils",
       "Responsibility": "Compose coherent soil and surficial substrate geography, including depth, drainage and productive potential relevant to ecology and land use.",
       "Stage": "Ecology",
-      "Status": "In development",
+      "Status": "Implemented",
       "V1 outcome provenance": "atlas.lithification; marine-sedimentation; ecology-burial; groundwater; real-scale.rock",
       "Owned representation IDs": [
         "soil-material"
@@ -437,7 +437,7 @@
       "Process ID": "biomes",
       "Responsibility": "Compose natural and magical ecological regions with meaningful transition geometry and habitat variation.",
       "Stage": "Ecology",
-      "Status": "In development",
+      "Status": "Implemented",
       "V1 outcome provenance": "atlas.ecology-initialize; ecology-evolve; ecology-respond; ecology-present; magic-classify",
       "Owned representation IDs": [
         "biome-regions"
@@ -469,7 +469,7 @@
       "Process ID": "surface-cover",
       "Responsibility": "Realize visible vegetation and natural ground cover with spatial stand structure, disturbance character and true-scale individual detail.",
       "Stage": "Ecology",
-      "Status": "In development",
+      "Status": "Implemented",
       "V1 outcome provenance": "atlas.ecology-evolve; ecology-respond; ecology-present; real-scale.cover; real-scale.rock",
       "Owned representation IDs": [
         "cover-geometry"
@@ -496,7 +496,7 @@
       "Process ID": "resources",
       "Responsibility": "Compose distinct geographic resource opportunities and environmental hazard sites/regions from actual geology, ecology, water and magic.",
       "Stage": "Ecology",
-      "Status": "In development",
+      "Status": "Implemented",
       "V1 outcome provenance": "atlas.ecology-burial; ecology-evolve; atlas.geothermal; human.land.meet; human.place-offers",
       "Owned representation IDs": [
         "resource-hazard-sites"
@@ -549,7 +549,7 @@
       "Process ID": "settlements",
       "Responsibility": "Compose inhabited geography, not a population raster subsequently labeled as cities: own latent population character, settlement identity/function hierarchy, coherent occupied envelopes and appropriate population realization.",
       "Stage": "Civilization",
-      "Status": "In development",
+      "Status": "Implemented",
       "V1 outcome provenance": "human.land.found; land.grow; land.gather; land.meet; human.city.growth; human.places.record; land.gather; land.harden; town.initialize; town.maintenance; human.city.growth",
       "Owned representation IDs": [
         "population-character",
@@ -580,7 +580,7 @@
       "Process ID": "productive-land",
       "Responsibility": "Compose productive and managed land geography, distinct from natural ecology and realized economic exchange.",
       "Stage": "Civilization",
-      "Status": "In development",
+      "Status": "Implemented",
       "V1 outcome provenance": "human.land.feed; town.cultivation; ecology.human-time",
       "Owned representation IDs": [
         "productive-land-geometry"
@@ -608,7 +608,7 @@
       "Process ID": "economy",
       "Responsibility": "Compose distinctive livelihoods, trade relationships, regional economic specializations and relative prosperity with medium-specific crafts.",
       "Stage": "Civilization",
-      "Status": "In development",
+      "Status": "Implemented",
       "V1 outcome provenance": "human.land.trade; human.crafts.learn; town.livelihood; human.place-offers",
       "Owned representation IDs": [
         "economic-records"
@@ -638,7 +638,7 @@
       "Process ID": "cultures",
       "Responsibility": "Compose persistent, geographically intelligible cultural, linguistic and religious identities and their distributions, including plural and mixed regions.",
       "Stage": "Civilization",
-      "Status": "In development",
+      "Status": "Implemented",
       "V1 outcome provenance": "human.identity.found; identity.contact; identity.sunder; human.cultures",
       "Owned representation IDs": [
         "cultural-regions"
@@ -667,7 +667,7 @@
       "Process ID": "realms",
       "Responsibility": "Compose political geography, authority hierarchy, borders and contested/weakly controlled territories independently of cultural distribution.",
       "Stage": "Civilization",
-      "Status": "In development",
+      "Status": "Implemented",
       "V1 outcome provenance": "human.realms.found; realms.spread; human.politics",
       "Owned representation IDs": [
         "political-territory"
@@ -695,7 +695,7 @@
       "Process ID": "regional-ways",
       "Responsibility": "Generate a coherent intersettlement network of roads, trails, navigable routes and crossings that serves meaningful destinations and exchange.",
       "Stage": "Civilization",
-      "Status": "In development",
+      "Status": "Implemented",
       "V1 outcome provenance": "human.land.trade; built.layout; town.movement; real-scale.crossings; real-scale.trails",
       "Owned representation IDs": [
         "regional-route-network"
@@ -725,7 +725,7 @@
       "Process ID": "regional-places",
       "Responsibility": "Compose distinctive regional destinations, landmarks and major works with specific functions, geography, institutional support and spatial consequences.",
       "Stage": "Civilization",
-      "Status": "In development",
+      "Status": "Implemented",
       "V1 outcome provenance": "human.places; human.events; human.waterworks; human.dam-constraints; town.collective-investment; landmark.maintain",
       "Owned representation IDs": [
         "regional-place-records"
@@ -766,7 +766,7 @@
       "Process ID": "city-program",
       "Responsibility": "Compose a city's civic identity, district economic/social/trait programs and spatial intent before laying out actual city geography.",
       "Stage": "Urban composition",
-      "Status": "In development",
+      "Status": "Implemented",
       "V1 outcome provenance": "town.districts/district-programs; town.initialize; town.signals; town.land-competition",
       "Owned representation IDs": [
         "district-programs"
@@ -800,7 +800,7 @@
       "Process ID": "city-layout",
       "Responsibility": "Realize city's principal circulation, enclosure, urban district boundaries/tracts and major reserved geography as one coherent City-scale composition.",
       "Stage": "Urban composition",
-      "Status": "In development",
+      "Status": "Implemented",
       "V1 outcome provenance": "town.movement/principal-routes; town.districts/district-partition; town.construction/district-ground; town.collective-investment/defensive-enclosures; town.land-competition",
       "Owned representation IDs": [
         "city-layout-geometry"
@@ -827,7 +827,7 @@
       "Process ID": "street-layout",
       "Responsibility": "Realize true-width local circulation, street hierarchy, paths, access and crossings, preserving parent approaches and responding to actual intended land uses.",
       "Stage": "Street composition",
-      "Status": "In development",
+      "Status": "Implemented",
       "V1 outcome provenance": "town.movement/local-circulation; real-scale.trails; real-scale.crossings; town.signals",
       "Owned representation IDs": [
         "local-access-network"
@@ -859,7 +859,7 @@
       "Process ID": "local-holdings",
       "Responsibility": "Compose physically meaningful local parcels, working fields, open spaces and tenure/use geometry from access, program and actual ground.",
       "Stage": "Street composition",
-      "Status": "In development",
+      "Status": "Implemented",
       "V1 outcome provenance": "town.land-competition/parcel-claims; town.cultivation/local-holdings; town.collective-investment/local-commons-and-works",
       "Owned representation IDs": [
         "holding-geometry"
@@ -889,7 +889,7 @@
       "Process ID": "premises",
       "Responsibility": "Realize true-size building fabric, occupied premises, households, uses and condition with distinct architectural and livelihood patterns.",
       "Stage": "Street composition",
-      "Status": "In development",
+      "Status": "Implemented",
       "V1 outcome provenance": "town.construction/premises; town.livelihood; town.premises-upkeep; town.maintenance; real-scale.settlement",
       "Owned representation IDs": [
         "premises-records"
@@ -923,7 +923,7 @@
       "Process ID": "local-works",
       "Responsibility": "Realize smaller civic institutions, service sites, public works and locally meaningful places supporting the actual street/premises geography.",
       "Stage": "Street composition",
-      "Status": "In development",
+      "Status": "Implemented",
       "V1 outcome provenance": "town.collective-investment; town.sanitation; town.livelihood; town.premises-upkeep; human.place-offers",
       "Owned representation IDs": [
         "local-work-records"

@@ -144,6 +144,10 @@ fn published_shape(
     };
     Ok(Some(geometry))
 }
+struct Records {
+    features: Vec<MapFeature>,
+    amendments: Vec<atlas_generation_v2::stage::Revision<Vec<Id>>>,
+}
 fn records(
     draft: &Draft,
     k: &dyn SpatialKernel,
@@ -151,7 +155,7 @@ fn records(
     summits: &atlas_generation_v2::summits::Summits,
     surface: &atlas_generation_v2::surface::Surface,
     fidelity: f64,
-) -> Result<Vec<MapFeature>, String> {
+) -> Result<Records, String> {
     let g = &draft.geology;
     let instructions = &draft.settings.instructions;
     let names: BTreeMap<_, _> = instructions
@@ -202,8 +206,22 @@ fn records(
         let Some(geometry) = published_shape(k, &working, &mask)? else {
             return Ok(());
         };
-        let attributes = attributes.as_object().cloned().unwrap_or_default();
+        let mut attributes = attributes.as_object().cloned().unwrap_or_default();
         let ty = catalogue.describe(layer, kind, &attributes);
+        let name = names
+            .get(&id)
+            .map(|s| s.as_str())
+            .or_else(|| {
+                attributes
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+            })
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                attributes.insert("nameStatus".into(), json!("label"));
+                format!("{} {}", ty.label, rows.len() + 1)
+            });
         let values = BTreeMap::from([
             ("product".into(), json!(owner)),
             ("revision".into(), json!(g.products[owner].id)),
@@ -213,10 +231,7 @@ fn records(
             space_id: map.primary_space_id,
             entity_id: None,
             layer_id: format!("vector:{layer}"),
-            name: Some(names.get(&id).map_or_else(
-                || format!("{} {}", ty.label, rows.len() + 1),
-                |name| (*name).clone(),
-            )),
+            name: Some(name),
             kind: kind.into(),
             type_id: ty.id,
             catalog: MapFeatureCatalog {
@@ -232,7 +247,8 @@ fn records(
         });
         Ok(())
     };
-    for m in &g.land()?.land {
+    let land = g.effective_land(k)?;
+    for m in &land.land {
         let affinity = land_facts(m);
         add(m.id, "landmasses", "landmass", &m.geometry, LAND, affinity)?;
         if let Some(coast) = m.coastline(k, coords)? {
@@ -246,12 +262,11 @@ fn records(
             )?;
         }
     }
-    let land = g.land()?;
     let images = coords
         .width()
         .map(|w| land.in_chart(k, coords.bounds, w, true))
         .transpose()?;
-    for water in images.as_ref().unwrap_or(land).waters_in(k, coords)? {
+    for water in images.as_ref().unwrap_or(&land).waters_in(k, coords)? {
         add(
             water.id,
             "oceans",
@@ -297,8 +312,65 @@ fn records(
             json!({"system":belt.system,"widthMetres":belt.width}),
         )?;
     }
-    record_forms(g, summits, surface, fidelity, add)?;
-    Ok(rows)
+    record_forms(g, summits, surface, fidelity, &mut add)?;
+    let magic = draft.stage().published_magic(k, g)?;
+    record_outcomes(g, k, &magic, &mut add)?;
+    let amendments = g.geographic_amendments(k, &magic)?;
+    tag_amendments(&mut rows, &amendments);
+    Ok(Records {
+        features: rows,
+        amendments,
+    })
+}
+fn tag_amendments(
+    rows: &mut [MapFeature],
+    amendments: &[atlas_generation_v2::stage::Revision<Vec<Id>>],
+) {
+    let positions: BTreeMap<_, _> = rows.iter().enumerate().map(|(i, f)| (f.id, i)).collect();
+    for revision in amendments {
+        for index in revision.value.iter().filter_map(|id| positions.get(id)) {
+            let f = &mut rows[*index];
+            f.causes.push(revision.id.to_string());
+            f.catalog
+                .values
+                .insert("revision".into(), json!(revision.id));
+        }
+    }
+}
+fn record_outcomes(
+    g: &Geology,
+    k: &dyn SpatialKernel,
+    magic: &atlas_generation_v2::manifestations::Manifestations,
+    mut add: impl FnMut(Id, &str, &str, &Geometry, &str, Value) -> Result<(), String>,
+) -> Result<(), String> {
+    use atlas_generation_v2::geography::Outcome;
+    for (owner, revision) in &g.products {
+        if let atlas_generation_v2::geology::Product::Geography(product) = &revision.value {
+            let features = match product.as_ref() {
+                Outcome::Sources(s) => magic.effective_sources(s).features().collect(),
+                Outcome::Ice(i) => magic.effective_ice(k, i)?.features(),
+                Outcome::Drainage(_) => g.published_water(k, magic)?.features(),
+                Outcome::Cover(_) => g.effective_cover(k, None)?.features(),
+                Outcome::Manifestations(_) => {
+                    let mut features = magic.features();
+                    features.extend(magic.surface_features());
+                    features
+                }
+                _ => product.features(),
+            };
+            for feature in features {
+                add(
+                    feature.id,
+                    feature.layer,
+                    &feature.kind,
+                    &feature.geometry,
+                    owner,
+                    feature.attributes,
+                )?;
+            }
+        }
+    }
+    Ok(())
 }
 fn record_forms(
     g: &Geology,
@@ -403,7 +475,10 @@ pub fn publish(
         .ok_or_else(|| error("Missing accepted terrain surface"))?;
     surface.raster_into(grid, fidelity, &mut scratch.heights)?;
     let summits = scratch.summits.measure(grid, &scratch.heights)?;
-    let rows = records(draft, k, &map, summits, surface, fidelity).map_err(error)?;
+    let Records {
+        features: rows,
+        amendments,
+    } = records(draft, k, &map, summits, surface, fidelity).map_err(error)?;
     let vocab = vocabulary(profile);
     let catalogue = Catalogue {
         layers: &vocab,
@@ -440,19 +515,24 @@ pub fn publish(
             }
         }
         if let Some(style) = &mut catalog.default_style {
-            style.visible = key == "coastlines";
+            style.visible = matches!(
+                key,
+                "coastlines"
+                    | "rivers"
+                    | "lakes"
+                    | "settlements"
+                    | "routes"
+                    | "districts"
+                    | "roads"
+                    | "buildings"
+            );
         }
         map.layers.push(MapLayer {
             id,
             name: layer.name.clone(),
             space_id: draft.space,
             bounds: draft.frame,
-            attribution: vec![if draft.settings.local.is_some() {
-                "Local geology V2"
-            } else {
-                "Continental geology V2"
-            }
-            .into()],
+            attribution: vec!["Vellum & Vector".into()],
             catalog,
             source: LayerSource::Vector(VectorSource {
                 asset_id: asset_id.clone(),
@@ -464,7 +544,7 @@ pub fn publish(
         &json!({"type":"FeatureCollection","features":rows.iter().map(|f|json!({"type":"Feature","id":f.id,"geometry":f.geometry,"properties":{"featureId":(f.kind!="ocean").then_some(f.id),"layerId":f.layer_id,"kind":f.kind,"name":f.name,"typeId":f.type_id}})).collect::<Vec<_>>()}),
     )?;
     let world_bounds = g.terrain().map_err(error)?.world_frame();
-    let history = g
+    let mut history: Vec<_> = g
         .products
         .values()
         .map(|r| atlas_map::HistoryEntry {
@@ -485,6 +565,35 @@ pub fn publish(
             ]),
         })
         .collect();
+    for revision in g.terrain_revisions(k).map_err(error)? {
+        history.push(atlas_map::HistoryEntry {
+            id: revision.id,
+            title: "Elevation".into(),
+            description: format!("Terrain shaped by {}", revision.origin.producer),
+            epoch: None,
+            feature_ids: g
+                .changed_surfaces()
+                .find(|(owner, _)| *owner == revision.origin.producer)
+                .map(|(_, ops)| ops.into_iter().map(|(id, _)| id).collect())
+                .unwrap_or_default(),
+            attributes: BTreeMap::from([("lineage".into(), json!(revision.origin))]),
+        });
+    }
+    history.extend(
+        amendments
+            .into_iter()
+            .map(|revision| atlas_map::HistoryEntry {
+                id: revision.id,
+                title: revision.origin.owner.clone(),
+                description: format!(
+                    "{} amended by {}",
+                    revision.origin.owner, revision.origin.producer
+                ),
+                epoch: None,
+                feature_ids: revision.value,
+                attributes: BTreeMap::from([("lineage".into(), json!(revision.origin))]),
+            }),
+    );
     let columns = ["product", "revision"]
         .map(|key| atlas_map::MapColumn {
             key: key.into(),
@@ -521,10 +630,47 @@ pub fn publish(
             &map,
             atlas_publication::heightmap::encode(grid, &scratch.heights, coverage.as_deref())?,
         )?;
+        publish_climate(store, files, &map, g, grid, coverage.as_deref())?;
         store.finish(reference)
     })();
     if result.is_err() {
         store.discard(reference)?;
     }
     result
+}
+
+fn publish_climate(
+    store: &mut dyn MapAccess,
+    files: &MapFiles,
+    map: &MapDescriptor,
+    g: &Geology,
+    grid: RasterGrid,
+    coverage: Option<&[bool]>,
+) -> io::Result<()> {
+    use atlas_generation_v2::{
+        climate::{ClimateBand, Moisture, Ocean, Thermal, Wind},
+        geography::Owned,
+    };
+    let t = Thermal::require(g).map_err(error)?;
+    let o = Ocean::require(g).map_err(error)?;
+    let w = Wind::require(g).map_err(error)?;
+    let m = Moisture::require(g).map_err(error)?;
+    for band in ClimateBand::ALL {
+        let definition = band.definition();
+        let name = definition.name.clone();
+        let id = format!("climate:{}", definition.id);
+        let encoded = atlas_publication::heightmap::encode_field(grid, definition, |i| {
+            if coverage.is_some_and(|mask| !mask[i]) {
+                return None;
+            }
+            let p = at(
+                grid.bounds,
+                ((i % grid.width as usize) as f64 + 0.5) / f64::from(grid.width),
+                1. - ((i / grid.width as usize) as f64 + 0.5) / f64::from(grid.height),
+            );
+            band.sample_products(t, o, w, m, p)
+        })?;
+        crate::authored_maps::publish_raster(store, files, map, encoded, (&id, &name, "Climate"))?;
+    }
+    Ok(())
 }

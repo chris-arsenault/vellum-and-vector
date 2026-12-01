@@ -3,14 +3,25 @@
 ## Creating a map
 
 **New world** opens map setup. Choose dimensions, a seed, the latitude range and projection, and whether longitude wraps. **Resolution** shows the physical cell area and estimated cell count for Draft, Standard or Fine. A refined region inherits its parent's resolution unless you select another. Choose the geology settings and a name, then click **Generate** to open the result in the map viewer. The **Generation**
-sidebar lists the geology steps in the order they are built: Continents, Geological
-structure, Landforms and Elevation. Open a step to move its settings and apply them, or
+sidebar lists the available stages. Select Geology for Continents, Geological
+structure, Landforms and Elevation. Open a step to edit its settings and apply them, or
 to reroll it with the same settings. Choose one of a step's shapes from its list or by
 clicking it on the map to keep it through rerolls, redraw its coast, add a hotspot or
 fault, or reshape it. Under Elevation, click the map to set a height at a point. Each
 change redraws the map from that step down and leaves the view where it was. **Undo
 last change** brings back the map from before the change. Refining a selection opens
 setup for a child of the selected parent revision.
+
+Use the stage selector to edit climate, water, magical landscapes, ecology or
+civilization. Each process offers its own settings and reroll. On a city map, Urban
+composition controls district character and layout. On a street or outdoor ground map,
+Street composition controls access, holdings, premises and services. Use **Layers** to
+inspect the resulting geography and the published climate fields.
+
+In the Hydrology step, **Add geographic instruction** can name a river near a point,
+inside a landmass or along a sketched course. Draw a course downstream to its outlet.
+River settings also accept tributary connections and requirements for a shared river,
+a confluence or waterways flanking a site.
 
 On an authored world or region, **Generate from authored coasts** copies the drawn land
 polygons into a new map as pinned inputs. In browser mode use **Save** to retain the map

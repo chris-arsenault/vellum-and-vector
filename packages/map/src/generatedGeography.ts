@@ -9,7 +9,15 @@ export type Geography = {
   projection: Projection;
 };
 export type GeographicOutcome =
-  "island" | "shield" | "volcanicBelt" | "range" | "plateau" | "valley" | "highland" | "lowland";
+  | "island"
+  | "shield"
+  | "volcanicBelt"
+  | "range"
+  | "plateau"
+  | "valley"
+  | "highland"
+  | "lowland"
+  | "river";
 export type Placement =
   | { kind: "anywhere" }
   | { kind: "existing"; point: [number, number] }
@@ -19,6 +27,14 @@ export type Placement =
   | { kind: "along"; course: Array<[number, number]> }
   | { kind: "inside"; feature: string }
   | { kind: "between"; first: string; second: string };
+export type ProcessPanel = {
+  owner: string;
+  name: string;
+  stage: string;
+  strategy: string;
+  notices: Array<string>;
+  controls: Record<string, unknown>;
+};
 export type GeographicIntent = {
   id: string;
   name: string;

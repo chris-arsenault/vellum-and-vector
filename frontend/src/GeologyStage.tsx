@@ -3,6 +3,8 @@ import type { GeologyPreview, MapEditing, MapRef } from "@atlas/map";
 import { ErrorMessage } from "./ErrorMessage";
 import { GeologyOverlay } from "./GeologyOverlay";
 import { GeologyStep } from "./GeologyStep";
+import { GeographicRequests } from "./GeographicRequests";
+import { ProcessControls } from "./ProcessControls";
 import type { PublishedMapEngine } from "./publishedMapEngine";
 import { useGeologySession, type GeologySession } from "./useGeologySession";
 import { useGeologyStage, type GeologyStageModel } from "./useGeologyStage";
@@ -64,29 +66,79 @@ interface StepsProps {
 }
 function Steps({ session, stage, engine }: StepsProps) {
   const model = useGeologyStage(session, stage);
+  const geology = stageScale(stage) === "local" ? "Local geology" : "Continental geology";
+  const [selected, setSelected] = useState(geology);
+  const stages = [...new Set(stage.processes?.map((process) => process.stage))];
   return (
     <>
-      <GeologyOverlay
-        engine={engine}
-        features={model.features}
-        selected={model.selected?.id ?? ""}
-        points={model.points}
-        closed={model.tool === "coast" || model.tool === "area"}
-        drawing={model.drawing}
-        select={model.select}
-        place={model.place}
-      />
-      <p className="geology-intro">
-        Each step is built from the one above it. Changing a step redraws the map from that step
-        down.
-      </p>
       <Seed key={stage.seed} model={model} />
-      <div className="geology-steps">
-        {model.steps.map((step, index) => (
-          <GeologyStep key={step} model={model} step={step} number={index + 1} />
-        ))}
-      </div>
+      {stages.length > 0 && (
+        <label className="generation-stage-picker">
+          Generation stage
+          <select
+            value={selected}
+            onChange={(event) => {
+              model.draw(null);
+              setSelected(event.target.value);
+            }}
+          >
+            {[geology, ...stages].map((name) => (
+              <option key={name}>{name}</option>
+            ))}
+          </select>
+        </label>
+      )}
+      {selected !== geology && (
+        <button
+          type="button"
+          disabled={session.busy}
+          onClick={() => void session.change({ kind: "rerollStage", stage: selected })}
+        >
+          Reroll {selected}
+        </button>
+      )}
+      <InstructionOverlay engine={engine} model={model} geology={selected === geology} />
+      {selected === geology ? (
+        <div className="geology-steps">
+          {model.steps.map((step, index) => (
+            <GeologyStep key={step} model={model} step={step} number={index + 1} />
+          ))}
+        </div>
+      ) : (
+        stage.processes
+          ?.filter((process) => process.stage === selected)
+          .map((process) => (
+            <ProcessControls key={process.owner} process={process} session={session}>
+              {process.owner === "rivers-lakes" && (
+                <GeographicRequests model={{ ...model, open: "rivers-lakes" }} />
+              )}
+            </ProcessControls>
+          ))
+      )}
     </>
+  );
+}
+function InstructionOverlay({
+  engine,
+  model,
+  geology,
+}: {
+  engine: StepsProps["engine"];
+  model: GeologyStageModel;
+  geology: boolean;
+}) {
+  if (!geology && model.tool === null) return null;
+  return (
+    <GeologyOverlay
+      engine={engine}
+      features={geology ? model.features : []}
+      selected={geology ? (model.selected?.id ?? "") : ""}
+      points={model.points}
+      closed={model.tool === "coast" || model.tool === "area"}
+      drawing={model.drawing}
+      select={model.select}
+      place={model.place}
+    />
   );
 }
 function Seed({ model }: { model: GeologyStageModel }) {

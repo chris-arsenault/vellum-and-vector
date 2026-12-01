@@ -49,15 +49,8 @@ export function GeologyStep({ model, step, number }: Props & { number: number })
     </section>
   );
 }
-function list(names: string[]) {
-  if (names.length < 2) return names.join("");
-  return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
-}
 function Reroll({ model, step }: Props) {
   const title = stepTitle(step).toLowerCase();
-  const below = model.steps
-    .slice(model.steps.indexOf(step) + 1)
-    .map((id) => stepTitle(id).toLowerCase());
   return (
     <div className="geology-reroll">
       <button
@@ -67,10 +60,7 @@ function Reroll({ model, step }: Props) {
       >
         Reroll {title}
       </button>
-      <p className="hint">
-        Same settings, a different result.{" "}
-        {below.length ? `Also redraws ${list(below)}.` : "Nothing else changes."}
-      </p>
+      <p className="hint">Keeps the settings and redraws the processes that depend on this step.</p>
     </div>
   );
 }

@@ -11,7 +11,8 @@ export function footpathColour(wear: unknown, metres: number | undefined) {
 }
 export function surveyedRoadWidth(feature: RenderFeature) {
   const widths = feature.attributes.widths;
-  return Array.isArray(widths) && Number(widths[0]) > 0 ? Number(widths[0]) : undefined;
+  const width = Array.isArray(widths) ? Number(widths[0]) : Number(feature.attributes.widthM);
+  return Number.isFinite(width) && width > 0 ? width : undefined;
 }
 export function footpathStroke(measured: number | undefined, resolution: number, colour: number[]) {
   return new Stroke({ color: colour, width: measured === undefined ? 0.6 : measured / resolution });
@@ -34,7 +35,7 @@ export function roadStroke(feature: RenderFeature, colour: string, resolution: n
   const width =
     feature.kind === "thoroughfare"
       ? arterialWidth(feature.attributes.arterialStrength)
-      : (hierarchy[String(feature.attributes.roadClass)] ?? 0);
+      : (hierarchy[String(feature.attributes.roadClass ?? feature.kind)] ?? 0);
   const metres = surveyedRoadWidth(feature) ?? 0;
   if (feature.footprint && metres / resolution >= width) return undefined;
   return new Stroke({

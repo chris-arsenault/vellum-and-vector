@@ -137,6 +137,7 @@ fn write_products(dir: &Path, g: &Geology) -> io::Result<BTreeMap<String, Id>> {
         let location = dir.join(rev.id.to_string());
         if !location.exists() {
             let payload = match &rev.value {
+                Product::Geography(product) => vec![block(dir, product)?],
                 Product::Land(p) => blocks(dir, &p.land)?,
                 Product::Rock(p) => blocks(dir, &p.provinces)?,
                 Product::Forms(p) => blocks(dir, &p.forms)?,
@@ -173,10 +174,21 @@ fn write_products(dir: &Path, g: &Geology) -> io::Result<BTreeMap<String, Id>> {
 pub(super) fn read(root: &Path, r: &MapRef) -> io::Result<Draft> {
     let dir = root.join(r.map_id.to_string());
     let m: Manifest = decode(path(root, r))?;
-    let ancestor: Option<Arc<Geology>> = m
+    let mut ancestor: Option<Arc<Geology>> = m
         .ancestor
         .map(|id| decode(dir.join(id.to_string())))
         .transpose()?;
+    if let Some(parent) = m.parent.as_ref().filter(|_| {
+        ancestor
+            .as_ref()
+            .is_some_and(|g| !g.products.contains_key("magic-sources"))
+    }) {
+        // An older child captured geology alone. Reconstruct the other owners on the
+        // exact published parent revision before refining them inside this selection.
+        let mut parent = read(root, parent)?;
+        parent.update_processes()?;
+        ancestor = Some(Arc::new(parent.geology));
+    }
     let mut prior = vec![];
     for id in m.prior {
         let s: Snapshot = decode(dir.join(id.to_string()))?;
@@ -230,7 +242,12 @@ fn read_products(
         id: checkpoint,
         products: BTreeMap::new(),
     };
-    for key in [LAND, ROCK, FORMS, HEIGHT] {
+    for key in [LAND, ROCK, FORMS, HEIGHT].into_iter().chain(
+        products
+            .keys()
+            .map(String::as_str)
+            .filter(|key| ![LAND, ROCK, FORMS, HEIGHT].contains(key)),
+    ) {
         let id = *products
             .get(key)
             .ok_or_else(|| error("Incomplete geology checkpoint"))?;
@@ -247,7 +264,7 @@ fn read_products(
             FORMS => Product::Forms(Arc::new(Landforms {
                 forms: load(dir, ids)?,
             })),
-            _ => {
+            HEIGHT => {
                 let mut t: Terrain = decode(
                     dir.join(
                         ids.first()
@@ -264,6 +281,12 @@ fn read_products(
                     .transpose()
                     .map_err(error)?;
                 Product::Height(Arc::new(t))
+            }
+            _ => {
+                let [payload] = ids.as_slice() else {
+                    return Err(error("Missing process product"));
+                };
+                Product::Geography(Arc::new(decode(dir.join(payload.to_string()))?))
             }
         };
         g.products.insert(

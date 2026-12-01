@@ -22,6 +22,11 @@ interface Draft {
 const settingsKey = (controls: GeologyControls, step: GeologyProduct) =>
   JSON.stringify(stepSettings(controls, step));
 
+function appendVertex(points: Point[], point: Point) {
+  const last = points.at(-1);
+  return last && last[0] === point[0] && last[1] === point[1] ? points : [...points, point];
+}
+
 /** Each step's edits last until the map's own settings for that step change: an apply or an undo. */
 function useSettings(stage: GeologyPreview, steps: GeologyProduct[]) {
   const [drafts, setDrafts] = useState<Partial<Record<GeologyProduct, Draft>>>({});
@@ -102,8 +107,10 @@ export function useGeologyStage(session: GeologySession, stage: GeologyPreview) 
     },
     place: (point: Point) =>
       tool !== "request" &&
-      setPoints(
-        tool === "location" || (open === "elevation" && !tool) ? [point] : [...points, point]
+      setPoints((previous) =>
+        tool === "location" || (open === "elevation" && !tool)
+          ? [point]
+          : appendVertex(previous, point)
       ),
     clearPoints: () => setPoints([]),
     apply: (step: GeologyProduct) => change({ kind: "controls", ...settings.applying(step) }),

@@ -181,8 +181,12 @@ function groundFootprints(
         }),
       })
     );
-  const floors = feature.attributes.storeys;
-  if (feature.kind === "building" && typeof floors === "number" && floors > 1) {
+  const floors = feature.attributes.storeys ?? feature.attributes.floors;
+  if (
+    (feature.kind === "building" || feature.layerId === "buildings") &&
+    typeof floors === "number" &&
+    floors > 1
+  ) {
     const shadow = footprintGeometry(feature.geometry).clone();
     shadow.translate(floors * 0.85, -floors * 0.85);
     styles.push(
@@ -247,7 +251,10 @@ function plotColour(domain: PublishedFeature) {
 function featureColour(domain: PublishedFeature, base: LayerStyle) {
   if (domain.layerId === "roads") return roadColour(domain);
   if (domain.layerId === "plots") return plotColour(domain);
-  if (domain.kind === "building" && domain.layerId === "structures")
+  if (
+    (domain.kind === "building" && domain.layerId === "structures") ||
+    domain.layerId === "buildings"
+  )
     return roofColour(domain.attributes.buildingFunction) ?? markColours.structure;
   if (domain.layerId === "objects") return objectColours[domain.kind] ?? markColours.object;
   return markColours[kindMark[domain.layerId]] ?? base.color;

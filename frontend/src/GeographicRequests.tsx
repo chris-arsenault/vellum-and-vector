@@ -1,13 +1,16 @@
 import { useState, type ReactNode } from "react";
 import type { GeographicIntent, GeographicOutcome, GeologyProduct, Placement } from "@atlas/map";
-import type { DrawTool, GeologyStageModel as Model } from "./useGeologyStage";
+import type { DrawTool, GeologyStageModel } from "./useGeologyStage";
 import type { Point } from "./geologySteps";
 
-const outcomes: Record<GeologyProduct, GeographicOutcome[]> = {
+type InstructionOwner = GeologyProduct | "rivers-lakes";
+type Model = Omit<GeologyStageModel, "open"> & { open: InstructionOwner };
+const outcomes: Record<InstructionOwner, GeographicOutcome[]> = {
   "landmass-topology": ["island"],
   "geological-provinces": ["shield", "volcanicBelt"],
   "landform-definitions": ["range", "plateau", "valley"],
   elevation: ["highland", "lowland"],
+  "rivers-lakes": ["river"],
 };
 const names: Record<GeographicOutcome, string> = {
   island: "Island",
@@ -18,6 +21,7 @@ const names: Record<GeographicOutcome, string> = {
   valley: "Valley",
   highland: "High country",
   lowland: "Low country",
+  river: "River",
 };
 type Mode = Placement["kind"] | "newIsland";
 const labels: Record<Mode, string> = {
@@ -79,7 +83,7 @@ function fresh(model: Model, outcome: GeographicOutcome): GeographicIntent {
     placementRoll: 0,
   };
 }
-export function GeographicRequests({ model, children }: { model: Model; children: ReactNode }) {
+export function GeographicRequests({ model, children }: { model: Model; children?: ReactNode }) {
   const [editing, setEditing] = useState<GeographicIntent | null>(null);
   const kinds = outcomes[model.open];
   const rows = (model.stage.instructions ?? []).filter((row) =>
@@ -245,7 +249,7 @@ function Dimensions({
 }: {
   d: GeographicIntent;
   set(d: GeographicIntent): void;
-  owner: GeologyProduct;
+  owner: InstructionOwner;
 }) {
   return (
     <>
@@ -291,14 +295,14 @@ function Dimensions({
 function allowedModes(model: Model, d: GeographicIntent): Mode[] {
   const modes: Mode[] = ["anywhere", "at", "near", "within"];
   if (d.placement.kind === "existing") modes.unshift("existing");
-  if (["range", "valley", "volcanicBelt"].includes(d.outcome)) modes.push("along");
+  if (["range", "valley", "volcanicBelt", "river"].includes(d.outcome)) modes.push("along");
   if (model.open !== "landmass-topology") modes.push("inside");
   modes.push("between");
   if (model.scale !== "local" && model.open !== "landmass-topology") modes.push("newIsland");
   return modes;
 }
 function references(model: Model, d: GeographicIntent, mode: Mode) {
-  const all = Object.keys(outcomes) as GeologyProduct[];
+  const all = Object.keys(outcomes) as InstructionOwner[];
   const owners = all.slice(0, all.indexOf(model.open) + 1);
   const items = new Map(
     model.stage.features

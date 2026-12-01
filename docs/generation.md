@@ -19,11 +19,35 @@ units, representation, spatial access and revision semantics. The stage in Rust 
 the implemented strategies. Rows marked **In development** describe work to come. Read
 rows with `sulion dataset read <path>`.
 
+## Stages after geology
+
+The candidate selects a strategy for each outcome at the map's scale. Magical sources
+provide physical forcing to temperature, ocean circulation, wind and moisture. Ice and
+drainage use that climate and terrain. Magical landscapes bind sources to the resulting
+ice, water, substrate and atmospheric carriers. Soils, biomes, cover and resources then
+supply settlement, land use, trade, affiliation, territory, routes and regional works.
+
+City maps compose district programs, principal ways and district boundaries within
+settlement envelopes. At street scale a selection overlapping a city district uses its
+program and tracts. A street selection elsewhere, and outdoor ground, use settlement
+and working-land evidence for access, holdings, buildings and local services. Empty
+ground can remain unoccupied.
+
+Later works can revise earlier geography within their footprint. Drainage and ice can
+change elevation. Working land and building foundations can clear vegetation. A permitted
+dam can impound water, and a permitted millrace can divert part of a stream and return
+it downstream. The finished map records the causing product and the revised features.
+
+The Generation sidebar lists the stages active at the selected scale. Each outcome
+retains its selected strategy, settings, seed and upstream revision identities.
+Reroll an outcome to vary it, or reroll a stage to vary its active outcomes together.
+Changing a process republishes the map through the existing edit and undo workflow.
+The finished map exposes vector features, terrain and climate raster layers through GIS.
+
 ## Geology stage
 
-**New world** opens the setup wizard. **Generate** publishes the configured geology and
-opens the map in the full-screen viewer. The viewer's **Generation** sidebar controls
-the geology stage for that map.
+**New world** opens the setup wizard. **Generate** publishes the world and opens it in
+the full-screen viewer. Select Geology in the **Generation** sidebar to edit its foundation.
 
 Continents owns land and water boundaries. Geological structure places material
 provinces and fault networks on that geography. Landforms defines the shapes of ranges,

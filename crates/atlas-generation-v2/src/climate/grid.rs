@@ -1,0 +1,251 @@
+use crate::{
+    elevation::Terrain,
+    scale::{Quality, Scale, WorldFrame},
+    spatial::{at, edge_distance, mix, smooth, span, Point},
+};
+use atlas_map::{spatial::SpatialKernel, Bounds, Geometry};
+use serde::{Deserialize, Serialize};
+
+/// Owner-selected stations in physical coordinates. All four corners of a query
+/// participate in its reconstruction; longitude wraps only on the full world.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(super) struct Grid {
+    pub bounds: Bounds,
+    pub cols: usize,
+    pub rows: usize,
+    pub wrap: Option<f64>,
+}
+impl Grid {
+    fn new(bounds: Bounds, spacing: f64, wrap: Option<f64>) -> Self {
+        let count = |extent: f64| (extent / spacing).ceil() as usize + 1;
+        Self {
+            bounds,
+            cols: count(bounds.2 - bounds.0),
+            rows: count(bounds.3 - bounds.1),
+            wrap,
+        }
+    }
+    pub fn count(&self) -> usize {
+        self.cols * self.rows
+    }
+    pub fn steps(&self) -> Point {
+        [
+            (self.bounds.2 - self.bounds.0) / (self.cols - 1) as f64,
+            (self.bounds.3 - self.bounds.1) / (self.rows - 1) as f64,
+        ]
+    }
+    pub fn point(&self, i: usize) -> Point {
+        at(
+            self.bounds,
+            (i % self.cols) as f64 / (self.cols - 1) as f64,
+            (i / self.cols) as f64 / (self.rows - 1) as f64,
+        )
+    }
+    pub fn chart(&self, mut p: Point) -> Option<Point> {
+        if let Some(width) = self.wrap {
+            p[0] += (((self.bounds.0 + self.bounds.2) * 0.5 - p[0]) / width).round() * width;
+        }
+        crate::spatial::contains(self.bounds, p).then_some(p)
+    }
+    fn bracket(&self, p: Point) -> (usize, f64, f64) {
+        let [sx, sy] = self.steps();
+        let x = ((p[0] - self.bounds.0) / sx).clamp(0., (self.cols - 1) as f64);
+        let y = ((p[1] - self.bounds.1) / sy).clamp(0., (self.rows - 1) as f64);
+        let (i, j) = (
+            (x as usize).min(self.cols - 2),
+            (y as usize).min(self.rows - 2),
+        );
+        (j * self.cols + i, x - i as f64, y - j as f64)
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(bound(
+    serialize = "[f32;N]: Serialize",
+    deserialize = "[f32;N]: Deserialize<'de>"
+))]
+pub(super) struct Field<const N: usize> {
+    pub grid: Grid,
+    pub values: Vec<[f32; N]>,
+    boundary: Option<Box<(Field<N>, Vec<f32>)>>,
+}
+impl<const N: usize> Field<N> {
+    pub fn from_fn(grid: &Grid, mut f: impl FnMut(usize, Point) -> [f64; N]) -> Self {
+        Self {
+            grid: grid.clone(),
+            values: (0..grid.count())
+                .map(|i| f(i, grid.point(i)).map(|v| v as f32))
+                .collect(),
+            boundary: None,
+        }
+    }
+    pub fn at(&self, p: Point) -> Option<[f64; N]> {
+        Some(self.clamped(self.grid.chart(p)?))
+    }
+    pub fn clamped(&self, p: Point) -> [f64; N] {
+        let p = self.grid.chart(p).unwrap_or(p);
+        let (i, x, y) = self.grid.bracket(p);
+        let cols = self.grid.cols;
+        let local = std::array::from_fn(|n| {
+            let get = |k: usize| f64::from(self.values[k][n]);
+            mix(
+                mix(get(i), get(i + 1), x),
+                mix(get(i + cols), get(i + cols + 1), x),
+                y,
+            )
+        });
+        if let Some(parent) = &self.boundary {
+            let (parent, weights) = parent.as_ref();
+            let w = |j| f64::from(weights[j]);
+            let weight = mix(
+                mix(w(i), w(i + 1), x),
+                mix(w(i + cols), w(i + cols + 1), x),
+                y,
+            );
+            if weight < 1. {
+                if let Some(old) = parent.at(p) {
+                    return std::array::from_fn(|n| mix(old[n], local[n], weight));
+                }
+            }
+        }
+        local
+    }
+    pub fn inherit(mut self, d: &ClimateDomain, parent: Option<&Self>) -> Self {
+        if let Some(source) = parent {
+            let weights = d
+                .topo
+                .values
+                .iter()
+                .map(|v| {
+                    // Keep all corners of cells touching the selection boundary on the
+                    // parent's interpolation. Inside, fade into the more detailed product.
+                    let step = self.grid.steps();
+                    let collar = smooth(step[0].hypot(step[1]) / (span(self.grid.bounds) * 0.13));
+                    if collar >= 1. {
+                        v[2]
+                    } else {
+                        smooth((f64::from(v[2]) - collar) / (1. - collar)) as f32
+                    }
+                })
+                .collect();
+            self.boundary = Some(Box::new((source.clone(), weights)));
+        }
+        self
+    }
+}
+
+/// A transient terrain and shore cache shared by climate owners in one run.
+/// Metres of signed coast distance distinguish marine support from low dry land.
+pub struct ClimateDomain {
+    pub(super) topo: Field<3>,
+    pub(super) world: WorldFrame,
+    pub(super) water: Option<Geometry>,
+    pub(super) local: bool,
+}
+impl ClimateDomain {
+    pub fn from_terrain(
+        k: &dyn SpatialKernel,
+        terrain: &Terrain,
+        scale: Scale,
+    ) -> Result<Self, String> {
+        let frame = terrain.frame;
+        let world = terrain.coordinates();
+        let density = match scale.quality {
+            Quality::Draft => 28.,
+            Quality::Standard => 48.,
+            Quality::Fine => 76.,
+        };
+        // Below one kilometre the local strategies describe the shared outdoor climate.
+        let spacing = (span(frame) / density).max(1000.).max(scale.spacing(None));
+        let grid = Grid::new(frame, spacing, world.width());
+        let heights = terrain.evaluator(k)?;
+        let coasts = terrain.continents.index_for(k, world, frame)?;
+        let mask = terrain
+            .footprint
+            .as_ref()
+            .map(atlas_map::regions::as_geometry)
+            .unwrap_or_else(|| atlas_map::regions::rectangle(frame));
+        let boundary = terrain
+            .footprint
+            .as_ref()
+            .map(|f| crate::spatial::Boundary::new(k, f))
+            .transpose()?;
+        let mut values = Vec::new();
+        atlas_hpc::try_collect_into(
+            &mut values,
+            (0..grid.count()).map(|i| {
+                let p = grid.point(i);
+                let coast = coasts
+                    .distance(p)?
+                    .clamp(-span(world.bounds) * 4., span(world.bounds) * 4.);
+                let room = match &boundary {
+                    None => edge_distance(frame, p),
+                    Some(b) => b.inside_distance(p)?,
+                };
+                Ok::<_, String>([
+                    heights.height(p, spacing)? as f32,
+                    coast as f32,
+                    smooth(room / (span(frame) * 0.13)) as f32,
+                ])
+            }),
+        )?;
+        let land = world
+            .width()
+            .map(|width| terrain.continents.in_chart(k, frame, width, true))
+            .transpose()?;
+        let water = land
+            .as_ref()
+            .unwrap_or(&terrain.continents)
+            .water(k, &mask)?;
+        Ok(Self {
+            topo: Field {
+                grid,
+                values,
+                boundary: None,
+            },
+            world,
+            water,
+            local: terrain.local,
+        })
+    }
+    pub(super) fn lat(&self, p: Point) -> f64 {
+        self.world
+            .geography
+            .unwrap_or_default()
+            .latitude(self.world.bounds, p[1])
+    }
+    pub(super) fn step(&self) -> f64 {
+        self.topo
+            .grid
+            .steps()
+            .into_iter()
+            .fold(f64::INFINITY, f64::min)
+    }
+    pub(super) fn topo(&self, p: Point) -> [f64; 3] {
+        self.topo.clamped(p)
+    }
+}
+
+#[cfg(test)]
+impl ClimateDomain {
+    pub(super) fn fixture(
+        b: Bounds,
+        step: f64,
+        water: Option<Geometry>,
+        f: impl Fn(Point) -> [f64; 2],
+    ) -> Self {
+        let g = Grid::new(b, step, None);
+        Self {
+            topo: Field::from_fn(&g, |_, p| {
+                let [h, c] = f(p);
+                [h, c, smooth(edge_distance(b, p) / (span(b) * 0.13))]
+            }),
+            world: WorldFrame {
+                bounds: b,
+                geography: None,
+            },
+            water,
+            local: false,
+        }
+    }
+}

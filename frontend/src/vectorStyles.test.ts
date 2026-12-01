@@ -43,6 +43,7 @@ it("retains the hierarchy of shared city journeys at overview scale", () => {
   const feeder = { ...road, attributes: { widths: [10, 10], arterialStrength: 0.1 } };
   expect(width(main, 50)[0]).toBeGreaterThan(width(feeder, 50)[0] * 2);
   expect(width(main, 1)[0]).toBe(24);
+  expect(width({ ...road, attributes: { widthM: 7 } }, 0.5)[0]).toBe(14);
 });
 
 it("distinguishes unresolved tributaries and trunks at continental zoom without splitting every segment", () => {

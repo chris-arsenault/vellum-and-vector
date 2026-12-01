@@ -45,8 +45,21 @@ pub struct RegionalGrade {
     pub height: f64,
     pub feather: f64,
 }
+#[derive(Clone, Debug)]
+pub enum SurfaceChange {
+    OriginalCoast(Arc<Continents>),
+    Displacement(Arc<[crate::hydrology::Amendment]>),
+    Grading(Arc<[crate::street::Grade]>),
+}
+enum AppliedSurface<'a> {
+    Displacement(crate::hydrology::Earthworks<'a>),
+    Grading(crate::street::LocalGrading<'a>),
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Terrain {
+    /// Effective surface views resolve these from the checkpoint's immutable amendment groups.
+    #[serde(skip)]
+    pub earthworks: Vec<SurfaceChange>,
     #[serde(default)]
     pub geography: Option<crate::scale::Geography>,
     #[serde(default)]
@@ -74,6 +87,7 @@ pub struct Terrain {
 }
 /// Spatial indexes exist only while evaluating a particular immutable product version.
 pub struct Evaluator<'a> {
+    earthworks: Vec<AppliedSurface<'a>>,
     boundary: Option<crate::spatial::Boundary>,
     source: Terrain,
     coasts: CoastIndex,
@@ -347,6 +361,9 @@ impl Terrain {
             .map(|p| p.evaluator(kernel).map(Box::new))
             .transpose()?;
         let mut source = self.clone();
+        if let Some(SurfaceChange::OriginalCoast(base)) = self.earthworks.first() {
+            source.continents = base.clone();
+        }
         if let Some(w) = self.coordinates().width() {
             let pad = span(self.frame) * 0.35;
             let bounds = Bounds(
@@ -355,11 +372,26 @@ impl Terrain {
                 self.frame.2 + pad,
                 self.frame.3,
             );
-            source.continents = Arc::new(self.continents.in_chart(kernel, bounds, w, true)?);
+            source.continents = Arc::new(source.continents.in_chart(kernel, bounds, w, true)?);
             source.structure = Arc::new(self.structure.in_chart(kernel, bounds, w, true)?);
             source.forms = Arc::new(self.forms.in_chart(bounds, w, true));
         }
-        source.indexed(kernel, parent)
+        let mut evaluator = source.indexed(kernel, parent)?;
+        evaluator.earthworks = self
+            .earthworks
+            .iter()
+            .filter_map(|group| match group {
+                SurfaceChange::OriginalCoast(_) => None,
+                SurfaceChange::Displacement(ops) => Some(
+                    crate::hydrology::Earthworks::new(kernel, ops)
+                        .map(AppliedSurface::Displacement),
+                ),
+                SurfaceChange::Grading(ops) => {
+                    Some(crate::street::LocalGrading::new(kernel, ops).map(AppliedSurface::Grading))
+                }
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(evaluator)
     }
     fn indexed<'a>(
         self,
@@ -442,6 +474,7 @@ impl Terrain {
                 None => (vec![], vec![]),
             };
         Ok(Evaluator {
+            earthworks: vec![],
             grades: self
                 .grades
                 .iter()
@@ -696,7 +729,17 @@ impl Evaluator<'_> {
             smooth(distance / (scale * 0.028)) * inland
         })
     }
-    pub fn height(&self, mut p: Point, fidelity: f64) -> Result<f64, String> {
+    pub fn height(&self, p: Point, fidelity: f64) -> Result<f64, String> {
+        let mut height = self.base_height(p, fidelity)?;
+        for group in &self.earthworks {
+            height = match group {
+                AppliedSurface::Displacement(ops) => height + ops.displacement(p)?,
+                AppliedSurface::Grading(ops) => ops.height(p, height)?,
+            };
+        }
+        Ok(height)
+    }
+    fn base_height(&self, mut p: Point, fidelity: f64) -> Result<f64, String> {
         let terrain = &self.source;
         let fidelity = fidelity.max(terrain.sampling_metres.unwrap_or(0.));
         if terrain.parent.is_none() {

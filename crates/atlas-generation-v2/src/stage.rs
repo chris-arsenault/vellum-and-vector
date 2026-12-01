@@ -6,6 +6,15 @@ use std::{
     sync::Arc,
 };
 
+/// A feature an outcome owner supplies to the common GIS publication path.
+pub struct ProcessFeature {
+    pub id: Id,
+    pub layer: &'static str,
+    pub kind: String,
+    pub geometry: atlas_map::Geometry,
+    pub attributes: serde_json::Value,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Change {
     Whole,

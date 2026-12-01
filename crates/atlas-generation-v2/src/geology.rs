@@ -78,6 +78,8 @@ pub struct Instructions {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
+    /// Per-owner rerolls and authoring settings for stages downstream of geology.
+    pub processes: std::collections::BTreeMap<String, crate::processes::ProcessSettings>,
     pub scale: crate::scale::Scale,
     #[serde(default)]
     pub geography: Option<crate::scale::Geography>,
@@ -93,6 +95,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            processes: Default::default(),
             local: None,
             scale: Default::default(),
             geography: Some(Default::default()),
@@ -112,6 +115,7 @@ pub enum Product {
     Rock(Arc<Structure>),
     Forms(Arc<Landforms>),
     Height(Arc<Terrain>),
+    Geography(Arc<crate::geography::Outcome>),
 }
 pub type Geology = Checkpoint<Product>;
 pub struct FormAmendment<'a> {
@@ -504,6 +508,7 @@ impl Stage<'_> {
                 Product::Forms(Arc::new(forms))
             }
             _ => Product::Height(Arc::new(Terrain {
+                earthworks: vec![],
                 sampling_metres: Some(s.scale.measures(self.frame, s.local).spacing),
                 geography: s.geography,
                 constructed: true,

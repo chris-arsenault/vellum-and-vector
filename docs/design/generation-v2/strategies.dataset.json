@@ -200,7 +200,7 @@
       "Process ID": "magic-sources",
       "Realization": "Stable major source identities, spatial support and typed early forcing; pending medium-dependent origins are distinguishable from active sources.",
       "Resolution semantics": "Source identity and medium support at continental/basin scale; source reach in physical length independent of sample spacing. Represent major source groups, not every local core or crystal.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Strategy ID": "world-source-composition"
     },
     {
@@ -216,7 +216,7 @@
       "Process ID": "magic-sources",
       "Realization": "Source-linked finer branches and optional local records, compatible early forcing queries; inherited sources retain original identity and actual state.",
       "Resolution semantics": "Regional maps reveal finer source branches and candidate origins; City/Street/real-scale only reveal supported physical source geometry and local supply context. Do not repeat world source selection.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Strategy ID": "regional-source-realization"
     },
     {
@@ -229,7 +229,7 @@
       "Process ID": "temperature",
       "Realization": "Mean warmth and seasonal-range character with calibrated temperature query and spatial gradients; GIS climate views sampled at chosen fidelity.",
       "Resolution semantics": "Climate belt and continental gradient wavelengths in physical coordinates; calibrated present thermal regime with meaningful freezing thresholds, not weather at cell resolution.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Strategy ID": "macro-thermal"
     },
     {
@@ -245,7 +245,7 @@
       "Process ID": "temperature",
       "Realization": "Local thermal contrasts and same parent climate identity; finer sampling or analytic evaluation, no independent world climate re-generation.",
       "Resolution semantics": "Refine inherited broad temperature character at regional exposure/relief wavelength; City/Street/real-scale consume the meaningful local climatic regime, not downscale weather to each building.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Strategy ID": "regional-thermal"
     },
     {
@@ -258,7 +258,7 @@
       "Process ID": "ocean-circulation",
       "Realization": "Major attributed current routes and directional/exposure function, separate enclosed-basin circulation and sea links.",
       "Resolution semantics": "Major surface/deep corridors and basin exchange at actual ocean scale; current direction/strength at requested physical support, not a global dense fluid grid.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Strategy ID": "basin-currents"
     },
     {
@@ -271,7 +271,7 @@
       "Process ID": "ocean-circulation",
       "Realization": "Nearshore current and exposure detail attached to parent basin/corridor identities.",
       "Resolution semantics": "Refine nearshore current, shelf and strait character at actual regional marine geometry; smaller City/Street/Ground consumers inherit effective coastal query unless a supported local strategy is later justified.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Strategy ID": "coastal-current-detail"
     },
     {
@@ -284,7 +284,7 @@
       "Process ID": "wind",
       "Realization": "Prevailing vector function/corridors, strength and exposure, storm paths and seasonal character as supported.",
       "Resolution semantics": "Prevailing directional belts and coherent atmospheric corridors at planetary/continental reach; optional warm/cold seasonal regimes, not weather time series.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Strategy ID": "prevailing-circulation"
     },
     {
@@ -300,7 +300,7 @@
       "Process ID": "wind",
       "Realization": "Local wind/exposure query and detailed corridor geometry, same inherited regime.",
       "Resolution semantics": "Regional corridors and shelter; City/Street/real-scale resolve exposure at meaningful terrain/feature scale without simulating turbulent building flow.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Strategy ID": "terrain-exposure"
     },
     {
@@ -313,7 +313,7 @@
       "Process ID": "moisture",
       "Realization": "Precipitation/moisture character, aridity query and seasonal supply contrast; distinct storm/fog-related context.",
       "Resolution semantics": "Continental precipitation/water-availability and aridity character; calibrated climatic supply at physical scale, not runoff or soil inventory.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Strategy ID": "climate-moisture"
     },
     {
@@ -329,7 +329,7 @@
       "Process ID": "moisture",
       "Realization": "Finer climatic availability for ice, hydrology and habitats; shared edge and source context.",
       "Resolution semantics": "Regional rainfall and exposure gradients, local meaningful wet/dry context; City/Street/Ground consume climate, not per-parcel weather.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Strategy ID": "regional-moisture"
     },
     {
@@ -342,7 +342,7 @@
       "Process ID": "ice",
       "Realization": "Ice/sea-ice extents, glacier graph, glacial landform support and meltwater context; effective terrain/substrate revisions and actual source records where supported.",
       "Resolution semantics": "Major polar caps, alpine glacier systems and marine ice at physical support; retain ice identity and glacial landscape intent rather than exact subgrid ice stock.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Strategy ID": "ice-geography"
     },
     {
@@ -358,7 +358,7 @@
       "Process ID": "ice",
       "Realization": "Finer glacier and relict geometry, compatible meltwater/Aurora support and typed localized terrain/substrate amendments.",
       "Resolution semantics": "Refine ice and glacial forms at regional valley scale; local maps reveal true-size banks, moraine/till, ice edges and smaller cirques only where expressible.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Strategy ID": "glacial-detail"
     },
     {
@@ -371,7 +371,7 @@
       "Process ID": "rivers-lakes",
       "Realization": "Major directed river/lake/catchment graph, water-stage and significance character, major water landforms and effective geographic amendments.",
       "Resolution semantics": "World-scale basins, major river graph/lakes, channel significance and water-shaped relief; no precise widths/discharge for unresolvable tributaries.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Strategy ID": "macro-drainage"
     },
     {
@@ -384,7 +384,7 @@
       "Process ID": "rivers-lakes",
       "Realization": "Regional connected channels, lakes, watershed detail and water-shaped landforms; explicit terrain/coast/material revisions and compatible inherited links.",
       "Resolution semantics": "Regional tributary hierarchy, smaller lakes and shore forms, meaningful channel dimensions and local water stage where expressible; preserve major network identity.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Strategy ID": "regional-drainage"
     },
     {
@@ -399,7 +399,7 @@
       "Process ID": "rivers-lakes",
       "Realization": "Metric connected channels/banks/water surfaces and local water-related landforms, crossing queries and typed bounded terrain revisions.",
       "Resolution semantics": "City/Street/real-scale true water-surface and bed geometry, widths/depths in metres, bank slopes and flood exposure at requested physical scale; not regional line enlarged.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Strategy ID": "metric-channel"
     },
     {
@@ -443,7 +443,7 @@
       "Process ID": "magic-manifestations",
       "Realization": "Seven distinct effective domain products, supported meeting sites, wild-zone alternatives and paired links, localized physical modifications and source lineage.",
       "Resolution semantics": "Major domain supports and source-linked geographic regions, meeting fronts and nonlocal door connections at continental fidelity; separate domain quantity semantics.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Strategy ID": "macro-manifestations"
     },
     {
@@ -459,7 +459,7 @@
       "Process ID": "magic-manifestations",
       "Realization": "Finer domain supports and local magical features, coherent effects and lineage, alternate Veil positions at meaningful fidelity.",
       "Resolution semantics": "Region resolves local branches, confluences and habitat supports; City/Street/real-scale reveal actual vents, springs, ward edges, tears and local feature effects without generating new continental sources.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Strategy ID": "local-manifestations"
     },
     {
@@ -473,7 +473,7 @@
       "Process ID": "soils",
       "Realization": "Coherent attributed soil patches with local fertility/drainage/depth query; region-scale finer transitions and soil context.",
       "Resolution semantics": "World maps express broad soil character and significant soil belts; Region resolves material/deposition patches at physical wavelengths, not an exact soil profile per coarse cell.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Strategy ID": "substrate-provinces"
     },
     {
@@ -488,7 +488,7 @@
       "Process ID": "soils",
       "Realization": "Local ground/material patches and typed query for construction, cover and productive ground.",
       "Resolution semantics": "City/Street/Ground meaningful local ground and drainage at metre-scale support; no need to estimate chemistry per hex.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Strategy ID": "local-substrate"
     },
     {
@@ -501,7 +501,7 @@
       "Process ID": "biomes",
       "Realization": "Bioregion identities, ecological character and ecotone/mixture support.",
       "Resolution semantics": "Broad ecological regions, elevational belts, transition support and relative habitat mixture, not exact coverage fraction.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Strategy ID": "bioregions"
     },
     {
@@ -517,7 +517,7 @@
       "Process ID": "biomes",
       "Realization": "Finer habitat mixture and boundary geometry, same parent identities and local habitat suitability.",
       "Resolution semantics": "Region refines habitat and ecotones within parent character; City/Street/Ground resolve habitat patches only where relevant, not reassign macro biome to every lot.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Strategy ID": "habitat-mosaic"
     },
     {
@@ -531,7 +531,7 @@
       "Process ID": "surface-cover",
       "Realization": "Cover patches, stand character and density/spacing queries, natural baseline and effective cover where inherited.",
       "Resolution semantics": "World expresses major natural cover and stand character; Region resolves woodland/grass/wetland patches and clearings, not exact tree count or conserved fractions.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Strategy ID": "cover-patches"
     },
     {
@@ -546,7 +546,7 @@
       "Process ID": "surface-cover",
       "Realization": "True-size plants and ground objects or stand-detail geometry appropriate to fidelity, with stable records and exclusions.",
       "Resolution semantics": "City/Street/real-scale generate physical plant and ground objects only at expressible fidelity; City may show grove/stand geometry instead of every tree.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Strategy ID": "individual-cover"
     },
     {
@@ -560,7 +560,7 @@
       "Process ID": "resources",
       "Realization": "Identified resource provinces/sites, opportunity attributes, hazard geometry and supported exposure query.",
       "Resolution semantics": "World identifies major resource provinces, fisheries and hazard belts; Region reveals distinct deposits, sites and usable access opportunities at physical scale.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Strategy ID": "regional-opportunities"
     },
     {
@@ -575,7 +575,7 @@
       "Process ID": "resources",
       "Realization": "Local resource/hazard site geometry and typed access/exposure queries.",
       "Resolution semantics": "City/Street/Ground reveal site-scale deposits, springs, local exposures and hazard support; not mandatory ore inventory or a new mine.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Strategy ID": "local-sites"
     },
     {
@@ -617,7 +617,7 @@
       "Process ID": "settlements",
       "Realization": "Population-character function/support and stable major settlement records with function/class, hierarchical relations and latent size/development intent.",
       "Resolution semantics": "World describes latent occupation, functional hierarchy and characteristic settlement/catchment scale. Do not commit exact populations or building footprints where world resolution cannot express them.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Strategy ID": "settlement-hierarchy"
     },
     {
@@ -631,7 +631,7 @@
       "Process ID": "settlements",
       "Realization": "Regional/City latent character and connected settlement records/envelopes with realized census only at declared fidelity; fringe and rural support retained.",
       "Resolution semantics": "Region resolves settlement identities, smaller centres, connected built footprint and rural distribution; City consumes/refines parent inhabited envelope and may realize authoritative population where selected scale supports it. Counts are not forced from coarse density averages.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Strategy ID": "regional-footprints"
     },
     {
@@ -646,7 +646,7 @@
       "Process ID": "productive-land",
       "Realization": "Working-land polygons and productive character, access/irrigation intent; authorized cover/water changes; local holdings will resolve individual field boundaries.",
       "Resolution semantics": "World describes broad working-land patterns; Region delineates use envelopes and access; City refines managed land around inhabited body, not local cadastral plots.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Strategy ID": "working-land"
     },
     {
@@ -660,7 +660,7 @@
       "Process ID": "economy",
       "Realization": "Economic roles, craft/practice support, prospective exchange and demand graph, prosperity attributes for routes/programs/places.",
       "Resolution semantics": "World captures major livelihood/trade character and exchange reach; Region reveals smaller producers, specialist centres and local economic differentiation. Relative economic quantities, not exact goods inventory.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Strategy ID": "regional-specialization"
     },
     {
@@ -674,7 +674,7 @@
       "Process ID": "economy",
       "Realization": "Local economic character and use demand for City program, holdings and premises; retained signature trades.",
       "Resolution semantics": "City/Street expresses local livelihood, use demand and relative means; actual businesses and occupants realized in Premises, not pre-generated duplicate records.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Strategy ID": "urban-economic-character"
     },
     {
@@ -688,7 +688,7 @@
       "Process ID": "cultures",
       "Realization": "Overlapping cultural/faith/language regions and mixtures with stable identities and provenance.",
       "Resolution semantics": "World expresses identity families and overlapping homeland/mixing patterns; Region refines boundaries and smaller enclaves without re-founding cultures.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Strategy ID": "cultural-regions"
     },
     {
@@ -702,7 +702,7 @@
       "Process ID": "cultures",
       "Realization": "Local cultural character and affiliation mixtures, stable references for household/premises and institutions.",
       "Resolution semantics": "City/Street realizes local mixtures and customary character without new continental identity regions or mandatory household census.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Strategy ID": "local-identity"
     },
     {
@@ -716,7 +716,7 @@
       "Process ID": "realms",
       "Realization": "Political entities, administrative hierarchy, territory/control and claim polygons or frontier supports at relevant fidelity.",
       "Resolution semantics": "World composes political entities and broad control/claim; Region resolves boundaries and regional seats at physical geography fidelity, without founding a new realm merely because crop is isolated.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Strategy ID": "political-territories"
     },
     {
@@ -730,7 +730,7 @@
       "Process ID": "regional-ways",
       "Realization": "Attributed connected multimodal route graph with coherent geometry, hierarchy and supported crossings at representable scales.",
       "Resolution semantics": "World represents important interregional routes, shipping and crossings; Region realizes feeder roads, actual pass/crossing locations and more detailed route geometry.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Strategy ID": "intersettlement-network"
     },
     {
@@ -744,7 +744,7 @@
       "Process ID": "regional-places",
       "Realization": "Distinct place records, work geometry/role relations, reservations and associated explicit revisions for consequential works.",
       "Resolution semantics": "World realizes major destinations and rare works at suitable extent; Region reveals smaller supported sites and actual geographic relations, without ordinary premises or local service enumeration.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Strategy ID": "regional-site-composition"
     },
     {
@@ -757,7 +757,7 @@
       "Process ID": "city-program",
       "Realization": "Stable district programs and centres, civic order, desired land-use/density/permeability responses and reservations/destinations.",
       "Resolution semantics": "City scale plans district identities, centres and conditional demands, not final district polygons or streets. Reach is physical catchment, independent of a fixed district count.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Strategy ID": "district-intent"
     },
     {
@@ -770,7 +770,7 @@
       "Process ID": "city-layout",
       "Realization": "Principal network, crossings, enclosure/gates, authoritative district/tract boundaries and reservations with use character and identity.",
       "Resolution semantics": "City realizes principal ways, walls, major reserves and authoritative district/tract polygons; no ordinary block streets/buildings. Frame, settled body, walls and districtable territory are distinct.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Strategy ID": "city-network-and-partition"
     },
     {
@@ -783,7 +783,7 @@
       "Process ID": "street-layout",
       "Realization": "Metric local route/footpath graph, frontage and crossings with stable links to parent ways and boundaries.",
       "Resolution semantics": "Street map at metric width/detail within immutable City district ownership and tracts; city principal routes remain authoritative, not duplicated at finer resolution.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Strategy ID": "district-streets"
     },
     {
@@ -797,7 +797,7 @@
       "Process ID": "street-layout",
       "Realization": "True-width local streets, lanes, tracks, crossings and access/frontage graph.",
       "Resolution semantics": "Street or settlement-bearing real-scale map from Region; actual widths and local access over diffuse settlement fringe, no City district requirement.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Strategy ID": "standalone-streets"
     },
     {
@@ -810,7 +810,7 @@
       "Process ID": "local-holdings",
       "Realization": "True-size parcels, land-use intent, common/open ground and access/tenure relations within inherited district.",
       "Resolution semantics": "Metric parcel and use geometry in fixed City tract ownership; refine inherited major park/reservation outlines without taking their land.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Strategy ID": "district-holdings"
     },
     {
@@ -824,7 +824,7 @@
       "Process ID": "local-holdings",
       "Realization": "Parcels, working fields, pasture, yards, gardens and common-space polygons with access and use intent.",
       "Resolution semantics": "Metric lots and agricultural holdings for Region-sourced settlements, including diffuse fringe and true field shapes; no City partition.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Strategy ID": "standalone-holdings"
     },
     {
@@ -837,7 +837,7 @@
       "Process ID": "premises",
       "Realization": "Building footprints/forms and height/capacity character, premise use, households and occupancy, entrances/addresses and holding/route relations.",
       "Resolution semantics": "Metric buildings, use, entrances, household occupancy and condition within accepted plots and fixed district/tract identity; counts only where physically realizable.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Strategy ID": "district-buildings"
     },
     {
@@ -851,7 +851,7 @@
       "Process ID": "premises",
       "Realization": "True-size premises, building and household records with entrances, use and occupancy.",
       "Resolution semantics": "Metric buildings and households in Region-sourced town/village/real-scale settlement, not a miniature City district.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Strategy ID": "standalone-buildings"
     },
     {
@@ -864,7 +864,7 @@
       "Process ID": "local-works",
       "Realization": "Local service sites and works, constituent references and catchments, explicit supporting revisions when needed.",
       "Resolution semantics": "Metric local institutions/services and small works within City district; major city works already have authoritative identity and reservation.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Strategy ID": "district-services"
     },
     {
@@ -878,7 +878,7 @@
       "Process ID": "local-works",
       "Realization": "Local facility and common-work records with true geometry, access/service relations and coherent supporting changes.",
       "Resolution semantics": "Metric local institutions and communal works for diffuse towns and villages; facility scale follows actual settlement support, not a city quota.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Strategy ID": "standalone-services"
     },
     {

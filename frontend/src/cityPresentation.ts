@@ -2,7 +2,8 @@ import type { MapDescriptor, MapFeatureType } from "@atlas/map";
 import { vectorFamily } from "./renderFeature";
 import type { LayerStyle } from "./types";
 
-export const isCityGround = (kind: string) => kind === "urbanGround" || kind === "cityBlock";
+export const isCityGround = (kind: string) =>
+  ["urbanGround", "cityBlock", "city-tract"].includes(kind);
 export const occupiedCityGround = (type: Pick<MapFeatureType, "kind" | "count">) =>
   type.count > 0 && isCityGround(type.kind);
 

@@ -194,15 +194,49 @@ pub fn encode(grid: RasterGrid, heights: &[f32], coverage: Option<&[bool]>) -> i
     let scratch = BlockScratch::new(Memory(Cursor::new(Vec::new())));
     let mut storage = Coverage::samples(0, BlockCache::resident(budget, scratch));
     let raster = raster_of(grid, heights, coverage, &mut storage)?;
-    let mut bytes = Cursor::new(Vec::new());
-    ready(geotiff::write(
-        &mut bytes,
-        &raster,
+    encode_raster(&raster, &mut storage)
+}
+
+/// A sampled GIS overlay with the value, signed logarithm and coverage used by the viewer.
+pub fn encode_field(
+    grid: RasterGrid,
+    mut definition: RasterBand,
+    sample: impl Fn(usize) -> Option<f64>,
+) -> io::Result<Encoded> {
+    let count = grid.count()?;
+    let scratch = BlockScratch::new(Memory(Cursor::new(Vec::new())));
+    let mut storage = Coverage::samples(
+        0,
+        BlockCache::resident(count.saturating_mul(24).saturating_add(1 << 20), scratch),
+    );
+    definition.id = "value".into();
+    let mut raster = MapRaster::new(
+        grid,
+        vec![
+            (definition, Resampling::Mean),
+            (band("log-value", "log-value", None), Resampling::Mean),
+        ],
         &mut storage,
-        &Immediate,
-    ))??;
+    )?;
+    for cell in 0..count {
+        if let Some(value) = sample(cell) {
+            if !value.is_finite() {
+                return Err(io::Error::other("Nonfinite geographic raster value"));
+            }
+            raster.coverage.set(cell, 1.)?;
+            raster.planes[0].values.set(cell, value as f32)?;
+            raster.planes[1]
+                .values
+                .set(cell, (value.signum() * value.abs().ln_1p()) as f32)?;
+        }
+    }
+    encode_raster(&raster, &mut storage)
+}
+fn encode_raster(raster: &MapRaster, storage: &mut Coverage) -> io::Result<Encoded> {
+    let mut bytes = Cursor::new(Vec::new());
+    ready(geotiff::write(&mut bytes, raster, storage, &Immediate))??;
     Ok(Encoded {
         bytes: bytes.into_inner(),
-        source: source_of(&raster),
+        source: source_of(raster),
     })
 }

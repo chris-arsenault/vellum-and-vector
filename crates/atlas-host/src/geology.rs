@@ -48,6 +48,47 @@ struct Draft {
     published: Option<Surface>,
 }
 impl Draft {
+    fn stage(&self) -> Stage<'_> {
+        Stage {
+            frame: self.frame,
+            footprint: self.footprint.as_ref(),
+            parent: self.ancestor.as_deref(),
+            settings: &self.settings,
+        }
+    }
+    fn update_processes(&mut self) -> io::Result<()> {
+        let previous = self.geology.clone();
+        let mut candidate = self.geology.branch();
+        self.stage()
+            .generate_processes(&self.kernel()?, &mut candidate)
+            .map_err(error)?;
+        self.geology.accept(candidate).map_err(error)?;
+        self.invalidate_earthworks(&previous)
+    }
+    fn invalidate_earthworks(&mut self, previous: &Geology) -> io::Result<()> {
+        let k = self.kernel()?;
+        for (from, to) in [(previous, &self.geology), (&self.geology, previous)] {
+            for (owner, operations) in from.changed_surfaces() {
+                if to
+                    .products
+                    .get(owner)
+                    .is_some_and(|r| r.id == from.products[owner].id)
+                {
+                    continue;
+                }
+                for (_, support) in operations {
+                    let extent = k.bounds(support).map_err(error)?;
+                    for surface in [&mut self.surface, &mut self.published]
+                        .into_iter()
+                        .flatten()
+                    {
+                        surface.invalidate(extent);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
     fn precision(&self) -> f64 {
         ((self.frame.2 - self.frame.0).max(self.frame.3 - self.frame.1) / 1e9).max(1e-6)
     }
@@ -55,20 +96,23 @@ impl Draft {
         NativeGeos::new(self.precision()).map_err(error)
     }
     fn regenerate(&mut self, previous_settings: Option<&Settings>) -> io::Result<()> {
-        let stage = Stage {
-            frame: self.frame,
-            footprint: self.footprint.as_ref(),
-            parent: self.ancestor.as_deref(),
-            settings: &self.settings,
-        };
-        let next = stage
-            .generate(&self.kernel()?, &self.geology, previous_settings)
+        let previous = self.geology.clone();
+        let stage = self.stage();
+        let kernel = self.kernel()?;
+        let mut next = stage
+            .generate(&kernel, &self.geology, previous_settings)
             .map_err(error)?;
-        if self.geology.id != next.checkpoint.id {
+        if self.geology.products.get(HEIGHT).map(|r| r.id)
+            != next.checkpoint.products.get(HEIGHT).map(|r| r.id)
+        {
             self.surface = None;
             self.published = None;
         }
-        self.geology.accept(next).map_err(error)
+        self.stage()
+            .generate_processes(&kernel, &mut next)
+            .map_err(error)?;
+        self.geology.accept(next).map_err(error)?;
+        self.invalidate_earthworks(&previous)
     }
 }
 #[derive(Deserialize)]
@@ -178,6 +222,13 @@ pub enum Edit {
     },
     Reroll {
         owner: String,
+    },
+    RerollStage {
+        stage: String,
+    },
+    ProcessControls {
+        owner: String,
+        controls: Value,
     },
     Controls(Controls),
     Pin {
@@ -404,7 +455,8 @@ impl Workspace {
                     if selection.space_id != parent.primary_space_id {
                         return Err(error("Region belongs to another map space"));
                     }
-                    let ancestor = storage::read(root, &selection.parent)?;
+                    let mut ancestor = storage::read(root, &selection.parent)?;
+                    ancestor.update_processes()?;
                     let local = child_local(ancestor.settings.local, local);
                     let kernel = ancestor.kernel()?;
                     let shape = selection_chart(&selection, &parent, &kernel, centered_width)?;
@@ -425,6 +477,10 @@ impl Workspace {
                         parent: Some(selection.parent),
                         footprint: Some(selection.geometry),
                         settings: Settings {
+                            processes: ancestor
+                                .stage()
+                                .inherited_magic_settings()
+                                .map_err(error)?,
                             local,
                             scale,
                             geography: Some(ancestor.settings.geography.unwrap_or(Geography {
@@ -494,6 +550,8 @@ impl Workspace {
                 }
                 if draft.geology.products.is_empty() {
                     draft.regenerate(None)?;
+                } else {
+                    draft.update_processes()?;
                 }
                 if let Some(name) = publish_as {
                     return Ok(json!(self.publish(&mut draft, &name, store, files, root)?));
@@ -534,6 +592,7 @@ impl Workspace {
                 draft.prior.truncate(i);
                 draft.surface = None;
                 draft.published = None;
+                draft.update_processes()?;
                 let change = Changed {
                     draft,
                     from: candidate,
@@ -601,7 +660,7 @@ impl Workspace {
         );
         draft
             .geology
-            .terrain()
+            .effective_terrain(&kernel)
             .map_err(error)?
             .evaluator(&kernel)
             .map_err(error)?
@@ -647,12 +706,8 @@ impl Workspace {
             )
             .map_err(error)?,
         );
-        let evaluator = d
-            .geology
-            .terrain()
-            .map_err(error)?
-            .evaluator(&kernel)
-            .map_err(error)?;
+        let terrain = d.geology.effective_terrain(&kernel).map_err(error)?;
+        let evaluator = terrain.evaluator(&kernel).map_err(error)?;
         evaluator.fill(surface, d.frame, fidelity).map_err(error)?;
         drop(evaluator);
         surface.raster_into(grid, fidelity, &mut self.scratch.heights)?;
@@ -732,15 +787,30 @@ impl Workspace {
         }
         let corridors = preview_corridors(&d, clip)?;
         let s = &d.settings;
-        let lineage: Vec<_> = d
+        let mut lineage: Vec<_> = d
             .geology
             .products
             .values()
             .map(|r| json!({"id":r.id,"origin":r.origin}))
             .collect();
+        for revision in d.geology.terrain_revisions(&kernel).map_err(error)? {
+            lineage.push(json!({"id": revision.id, "origin": revision.origin}));
+        }
+        let magic = d
+            .stage()
+            .published_magic(&kernel, &d.geology)
+            .map_err(error)?;
+        for revision in d
+            .geology
+            .geographic_amendments(&kernel, &magic)
+            .map_err(error)?
+        {
+            lineage.push(json!({"id": revision.id, "origin": revision.origin}));
+        }
         let prior = d.prior.iter().map(|v| v.0.id).collect::<Vec<_>>();
         let result = json!({"published":published,"coverage":coverage,"corridors":corridors,"candidate":id,"prior":prior,"materialization":{"tiles":tiles,"sharedTiles":reused,"sampleBytes":sample_bytes},"bounds":d.frame,"width":grid.width,"height":grid.height,"heights":heights,"features":features,"lineage":lineage,"seed":s.seed,"controls":{"coasts":s.coasts,"structure":s.structure,"landforms":s.landforms,"roughness":s.roughness}});
         let mut result = result;
+        result["processes"] = json!(d.stage().panels(&d.geology).map_err(error)?);
         result["geography"] = json!(s.geography);
         result["scale"] = json!(s.scale);
         result["latitudeBounds"] = json!(s.geography.map(|g| [

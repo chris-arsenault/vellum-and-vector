@@ -161,18 +161,18 @@
     {
       "Applicability and realization": "World/Region coarse thermal gradients; local strategies reveal elevation/exposure anomalies at useful scales.",
       "Field ID": "thermal-character",
-      "GIS representation": "Optional climate raster; label dimensionless unless an explicitly calibrated temperature product is emitted.",
+      "GIS representation": "Mean temperature and seasonal range rasters in degrees Celsius.",
       "Meaning": "Relative present climate warmth/coldness, not a weather timestep or exact local temperature.",
       "Name": "Thermal character",
-      "Open design": "Confirm whether a direct climatological temperature in degrees is preferable to normalized character; seasonal channels not approved.",
+      "Open design": "The owner uses degrees Celsius for both thermal character and the seasonal range consumed by ice and ecology.",
       "Owner process": "temperature",
       "Persistence justification": "Independent shared thermal driver of several later features; cannot be reliably represented by a single categorical climate polygon.",
       "Refinement and boundaries": "Refine inherited thermal character with terrain and source context; preserve shared gradients; no yearly history.",
       "Representation": "Latent scalar",
-      "Status": "In development",
-      "Units and admissible domain": "Proposed signed normalized [-1,1], cold to warm; zero configured reference climate, missing distinct. Physical temperature conversion separately calibrated if needed.",
-      "Spatial access": "Owner-typed quantity query at world position and requested physical fidelity; bulk sampling into caller-selected working lattice. Return valid/absent/out-of-support explicitly; preserve Proposed signed normalized [-1,1], cold to warm; zero configured reference climate, missing distinct. Physical temperature conversion separately calibrated if needed.",
-      "Storage approach": "Climate owner function or sparse scalar tiles; choose authoritative form after profiling."
+      "Status": "Implemented",
+      "Units and admissible domain": "Mean temperature and seasonal range in degrees Celsius. The range is nonnegative. A missing sample is distinct from zero degrees.",
+      "Spatial access": "Sample mean temperature and seasonal range at a map position. Winter and summer estimates use half the seasonal range below and above the mean.",
+      "Storage approach": "A four-channel sampled field retains thermal character, seasonal range, reference elevation and source anomaly, together with point anchors and inherited boundary support."
     },
     {
       "Applicability and realization": "World/Region coastal zones; local interpretation only where meaningful.",
@@ -195,18 +195,18 @@
     {
       "Applicability and realization": "World/Region climate character and regional/local terrain-conditioned detail.",
       "Field ID": "moisture-character",
-      "GIS representation": "Optional moisture/aridity raster, clearly labeled relative; rainfall estimates only via explicit calibration.",
+      "GIS representation": "Annual precipitation and climatic aridity rasters.",
       "Meaning": "Relative climatic water availability, independently of temperature; not stored water mass, soil moisture or river discharge.",
       "Name": "Climatic moisture",
-      "Open design": "Confirm normalization and whether seasonality can remain feature/strategy parameters rather than new fields.",
+      "Open design": "Annual precipitation and aridity are published. Seasonal contrast and fog remain part of the moisture product.",
       "Owner process": "moisture",
       "Persistence justification": "Shared continuous environmental input for hydrology and ecology without atmospheric water stocks.",
       "Refinement and boundaries": "Carry broad humidity gradient and incoming wind/moisture context; vary finer values with exposure; no conservation.",
       "Representation": "Latent scalar",
-      "Status": "In development",
-      "Units and admissible domain": "Proposed [0,1], extremely arid to very wet; zero dry, not missing. Calibration to precipitation units is optional and explicit.",
-      "Spatial access": "Owner-typed quantity query at world position and requested physical fidelity; bulk sampling into caller-selected working lattice. Return valid/absent/out-of-support explicitly; preserve Proposed [0,1], extremely arid to very wet; zero dry, not missing. Calibration to precipitation units is optional and explicit.",
-      "Storage approach": "Owner-generated continuous gradient, procedural function or scalar tiles where expensive to recompute."
+      "Status": "Implemented",
+      "Units and admissible domain": "Annual precipitation in millimetres per year and aridity as a fraction from zero to one. Missing support is distinct from zero rain.",
+      "Spatial access": "Sample precipitation, aridity, seasonal contrast and fog at a map position. Precipitation incorporates local anchors before aridity is computed.",
+      "Storage approach": "A four-channel sampled field stores rainfall, evaporative demand, seasonal contrast and fog, together with local rainfall anchors and inherited boundary support."
     },
     {
       "Applicability and realization": "World/Region substrate context, finer local variation at useful physical scale.",
@@ -416,41 +416,41 @@
       "Refinement and boundaries": "World/Region/local as lore allows; retain source IDs, medium and edge continuity; resolve at requested physical fidelity without copying arbitrary parent averages.",
       "Representation": "Geometry and attributes",
       "Spatial access": "Domain-specific source lookup, proximity or medium query; no generic cross-domain numeric equivalence",
-      "Status": "In development",
+      "Status": "Implemented",
       "Storage approach": "Versioned source records and geometry; source parameter types owned by domain",
       "Units and admissible domain": "Per-domain typed attributes and physical extent; no mandatory shared intensity/range encoding"
     },
     {
       "Applicability and realization": "World/Region; preserve incoming/outgoing current paths across bounds",
       "Field ID": "ocean-current-pattern",
-      "GIS representation": "Current vectors or derived direction raster",
+      "GIS representation": "Surface and deep current vectors and a relative marine-exposure raster.",
       "Meaning": "Basin-scale directional current corridors and derived coastal marine exposure/upwelling context; exposure describes relative shelter versus offshore forcing, not a separate independent field.",
       "Name": "Marine circulation and exposure",
-      "Open design": "Confirm direction basis, exposure meaning and whether sampled cache is justified.",
+      "Open design": "Current corridors carry relative strength. Marine exposure is sampled on water and follows the accepted coast.",
       "Owner process": "ocean-circulation",
       "Persistence justification": "Preserve identity, accepted source data and reproducibility; sample or materialize only when needed.",
       "Refinement and boundaries": "World/Region; preserve incoming/outgoing current paths across bounds; resolve at requested physical fidelity without copying arbitrary parent averages.",
       "Representation": "Directional quantity",
       "Spatial access": "Current direction/strength and marine exposure at location/fidelity; corridor intersection and batch sampling.",
-      "Status": "In development",
-      "Storage approach": "Attributed corridors and basin-conditioned vector functions; derive coastal exposure from current, geography and context; cache sampled tiles if needed.",
+      "Status": "Implemented",
+      "Storage approach": "Current corridor records, accepted water geometry and a six-channel sampled field for direction, exposure, upwelling, warm wake and coastal support.",
       "Units and admissible domain": "Coordinate-aware direction, magnitude only with defined semantics; exposure relative or calibrated, inland not applicable; calm distinct from missing."
     },
     {
       "Applicability and realization": "World/Region/local; refine terrain shelter and shared directional context",
       "Field ID": "wind-pattern",
-      "GIS representation": "Wind arrows or optional vector-component raster",
+      "GIS representation": "East and north wind-component rasters and source-linked storm-track vectors.",
       "Meaning": "Prevailing air movement and terrain-conditioned exposure",
       "Name": "wind pattern",
-      "Open design": "Set exact feature types, fidelity and backing before implementation.",
+      "Open design": "The wind owner retains local wind and source-linked storm tracks.",
       "Owner process": "wind",
       "Persistence justification": "Preserve identity, accepted source data and reproducibility; sample or materialize only when needed.",
       "Refinement and boundaries": "World/Region/local; refine terrain shelter and shared directional context; resolve at requested physical fidelity without copying arbitrary parent averages.",
       "Representation": "Directional quantity",
       "Spatial access": "Point/bulk direction and strength at requested physical support",
-      "Status": "In development",
-      "Storage approach": "Owner vector function, corridors or tiled vector samples; no mandatory alignment with elevation grid",
-      "Units and admissible domain": "Direction in coordinate-aware basis; strength relative or physical as owner specifies; calm distinct from absent"
+      "Status": "Implemented",
+      "Storage approach": "A five-channel sampled field holds east and north components, shelter, seasonal reversal and storm strength. Storm tracks retain their source identity and width.",
+      "Units and admissible domain": "Relative east and north components, terrain shelter, seasonal reversal and storm strength. A calm vector is distinct from missing support."
     },
     {
       "Applicability and realization": "World/Region/local; retain glaciers and cross-edge paths",
@@ -464,7 +464,7 @@
       "Refinement and boundaries": "World/Region/local; retain glaciers and cross-edge paths; resolve at requested physical fidelity without copying arbitrary parent averages.",
       "Representation": "Geometry and attributes",
       "Spatial access": "Membership, boundary, extent, glacier path and relevant local measurements",
-      "Status": "In development",
+      "Status": "Implemented",
       "Storage approach": "Polygon/line records plus optional local surface quantities; no ice-stock ledger",
       "Units and admissible domain": "Ice type, physical footprint, optional thickness only when needed; relict forms distinct",
       "Revision and deformation contract": "Permit later declared modifications to ice geometry or associated signatures when supported by a later effect; retain prior accepted revision."
@@ -481,7 +481,7 @@
       "Refinement and boundaries": "Retain trunk/outlet identity, boundary links, flow and terrain context; co-compose deltas and tributaries with valid topology; no hidden upstream rewrite.",
       "Representation": "Composite product",
       "Spatial access": "Network traversal, outlet/edge identities, water/landform membership, channel intersections and metric hydraulics where realized; query related floodplain, delta and shore geometry.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Storage approach": "Versioned attributed river graph, lake and landform geometry, spatial index; optional local flood-exposure function; no compulsory global discharge grid.",
       "Units and admissible domain": "Typed directed graph and feature-specific geometries; coarse flow significance relative, metric widths/depths at appropriate scale, flood exposure and outlet conditions explicitly defined; no universal hydraulic stock.",
       "Revision and deformation contract": "Hydrology can produce explicit incision/deposition, terrain and shoreline amendments atomically with water topology; later dams/diversions can revise connected reaches, lakes and flood exposure via typed operations. Validate outlets and affected crossings against effective terrain."
@@ -516,7 +516,7 @@
       "Refinement and boundaries": "World/Region/local; refine patch boundaries and retain inherited class context; resolve at requested physical fidelity without copying arbitrary parent averages.",
       "Representation": "Composite product",
       "Spatial access": "Class membership and sampled local substrate characteristics; no required independent fertility raster.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Storage approach": "Attributed substrate polygons/patches with owner-local continuous fertility/drainage queries; optional categorical or scalar materialization.",
       "Units and admissible domain": "Typed classes and explicit unknown/mixed; relative fertility if used [0,1], water/inapplicable distinct from infertile; never interpolate numeric class IDs."
     },
@@ -532,7 +532,7 @@
       "Refinement and boundaries": "World/Region/local; preserve parent character, refine habitat mosaic and shared edges; resolve at requested physical fidelity without copying arbitrary parent averages.",
       "Representation": "Geometry and attributes",
       "Spatial access": "Membership, habitat suitability and transition query",
-      "Status": "In development",
+      "Status": "Implemented",
       "Storage approach": "Region polygons, transition functions and local class samples; no mandatory persistent class grid",
       "Units and admissible domain": "Typed biome/habitat identity and optional mixture weights with explicit meaning"
     },
@@ -548,7 +548,7 @@
       "Refinement and boundaries": "World/Region/local; feature identities retained; local objects realized only at useful scale; resolve at requested physical fidelity without copying arbitrary parent averages.",
       "Representation": "Composite product",
       "Spatial access": "Cover class, local abundance and patch character, individual object/exclusion queries at appropriate fidelity.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Storage approach": "Attributed cover patches, optional spatial functions and local object records; sparse sampled materialization only if helpful.",
       "Units and admissible domain": "Cover class and physical geometry; relative abundance with explicit no-data, characteristic patch length in metres if required; local plants actual dimensions. No conserved coarse tree count or exact fraction.",
       "Revision and deformation contract": "Permit explicit clearing, inundation and local cover replacement from later human or magical features; preserve natural-cover baseline and lineage."
@@ -565,7 +565,7 @@
       "Refinement and boundaries": "World/Region/local; retain site IDs and relevant cross-boundary extents; resolve at requested physical fidelity without copying arbitrary parent averages.",
       "Representation": "Geometry and attributes",
       "Spatial access": "Site lookup, eligibility and typed hazard exposure queries",
-      "Status": "In development",
+      "Status": "Implemented",
       "Storage approach": "Sparse attributed geometry and optional owner spatial functions for hazard/resource reach",
       "Units and admissible domain": "Feature-specific abundance, danger and access attributes with independent meanings; no generic resource scalar"
     },
@@ -581,7 +581,7 @@
       "Refinement and boundaries": "World/Region/City; preserve identity, refine connected envelope; no arbitrary coarse census conservation; resolve at requested physical fidelity without copying arbitrary parent averages.",
       "Representation": "Composite product",
       "Spatial access": "Settlement identity, class, extent, development character, catchment and census where realized.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Storage approach": "Versioned settlement records/geometry and typed development attributes; optional spatial function for intensity; no mandatory built-density array.",
       "Units and admissible domain": "Latent settlement class/size or relative development at coarse scale, physical geometry, exact persons only at explicit realization scale; actual built coverage derived from geometry.",
       "Revision and deformation contract": "Later deformation may affect a settlement's geographic support; preserve its identity and authored geometry; flag affected dependent records or apply declared local reconciliation, not implicit regeneration."
@@ -598,7 +598,7 @@
       "Refinement and boundaries": "World/Region/City; retain land use intent and rights; local holdings detail downstream; resolve at requested physical fidelity without copying arbitrary parent averages.",
       "Representation": "Geometry and attributes",
       "Spatial access": "Land-use membership, opportunity and parcel suitability",
-      "Status": "In development",
+      "Status": "Implemented",
       "Storage approach": "Attributed patches and catchments; local holdings separately owned",
       "Units and admissible domain": "Typed land use, physical geometry and owner-specific productive character; no food inventory"
     },
@@ -614,7 +614,7 @@
       "Refinement and boundaries": "World/Region/City/Street as strategy permits; retain regional roles while revealing local character; resolve at requested physical fidelity without copying arbitrary parent averages.",
       "Representation": "Composite product",
       "Spatial access": "Economic role, trade intent, prosperity and contextual demand query.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Storage approach": "Attributed settlement and trade graph/records; relative prosperity attributes and contextual query; materialize only when necessary.",
       "Units and admissible domain": "Typed roles, complementary trade relations and relative attributes; no currency ledger"
     },
@@ -630,7 +630,7 @@
       "Refinement and boundaries": "World/Region/City/Street; preserve families and context across edges; resolve at requested physical fidelity without copying arbitrary parent averages.",
       "Representation": "Composite product",
       "Spatial access": "Identity membership and mixture query; no numeric interpolation of IDs",
-      "Status": "In development",
+      "Status": "Implemented",
       "Storage approach": "Identity records, attributed polygons and mixture functions where useful",
       "Units and admissible domain": "Typed identities and optional mixture semantics; not a universal numeric culture code"
     },
@@ -646,7 +646,7 @@
       "Refinement and boundaries": "World/Region; preserve realm identities and shared borders; resolve at requested physical fidelity without copying arbitrary parent averages.",
       "Representation": "Geometry and attributes",
       "Spatial access": "Territory membership, boundary and jurisdiction/claim queries",
-      "Status": "In development",
+      "Status": "Implemented",
       "Storage approach": "Versioned polygon/line records and political hierarchy",
       "Units and admissible domain": "Realm IDs and explicit distinction of claim/control; physical geometry"
     },
@@ -662,7 +662,7 @@
       "Refinement and boundaries": "World/Region; preserve accepted approaches and cross-edge connectivity; resolve at requested physical fidelity without copying arbitrary parent averages.",
       "Representation": "Attributed graph",
       "Spatial access": "Graph traversal, route intersections, boundary links and crossing queries",
-      "Status": "In development",
+      "Status": "Implemented",
       "Storage approach": "Versioned graph and lines, spatial index, derived route costs",
       "Units and admissible domain": "Directed/undirected connectivity as appropriate, physical length, class, explicit crossing references",
       "Revision and deformation contract": "Later works may amend crossings or reroute affected links explicitly; otherwise identify invalid routes as conflicts/stale dependencies."
@@ -679,7 +679,7 @@
       "Refinement and boundaries": "World/Region; preserve parent sites and authored constraints; resolve at requested physical fidelity without copying arbitrary parent averages.",
       "Representation": "Geometry and attributes",
       "Spatial access": "Catalogue/geometry query, identity and related works",
-      "Status": "In development",
+      "Status": "Implemented",
       "Storage approach": "Versioned GIS-compatible records and links; no global POI-density field",
       "Units and admissible domain": "Catalogue kind, stable ID, location/extent and type-specific attributes"
     },
@@ -695,7 +695,7 @@
       "Refinement and boundaries": "City; retained program identity and author anchors; Street consumes fixed district program; resolve at requested physical fidelity without copying arbitrary parent averages.",
       "Representation": "Composite product",
       "Spatial access": "Program response by site and context; consumers never branch on type IDs",
-      "Status": "In development",
+      "Status": "Implemented",
       "Storage approach": "Versioned program records, centre geometry and conditional query functions",
       "Units and admissible domain": "Typed catalogue identities and owner-defined conditional responses; no numeric universal district encoding"
     },
@@ -711,7 +711,7 @@
       "Refinement and boundaries": "City; Street inherits fixed district geometry, principal roads and actual boundary context; resolve at requested physical fidelity without copying arbitrary parent averages.",
       "Representation": "Composite product",
       "Spatial access": "District/tract membership, principal route query, fixed edges and reservations",
-      "Status": "In development",
+      "Status": "Implemented",
       "Storage approach": "Versioned attributed network and polygon records with spatial index",
       "Units and admissible domain": "Stable feature IDs, physical geometry, membership and route topology"
     },
@@ -727,7 +727,7 @@
       "Refinement and boundaries": "Street/real-scale; City district and Region standalone strategies; shared approaches preserved; resolve at requested physical fidelity without copying arbitrary parent averages.",
       "Representation": "Attributed graph",
       "Spatial access": "Network connectivity, frontage query, passage/crossing feasibility",
-      "Status": "In development",
+      "Status": "Implemented",
       "Storage approach": "Versioned route graph and geometry; derived access samples on request",
       "Units and admissible domain": "True physical widths, connected graph edges, frontage and crossing IDs"
     },
@@ -743,7 +743,7 @@
       "Refinement and boundaries": "Street/real-scale; fixed district ownership or diffuse standalone fringe; resolve at requested physical fidelity without copying arbitrary parent averages.",
       "Representation": "Geometry and attributes",
       "Spatial access": "Membership, frontage, rights and fit queries",
-      "Status": "In development",
+      "Status": "Implemented",
       "Storage approach": "Versioned parcel polygons, relationships and spatial index",
       "Units and admissible domain": "True-size geometry, use/rights classes and stable ownership IDs"
     },
@@ -759,7 +759,7 @@
       "Refinement and boundaries": "Street/real-scale; retain authored structures, parent membership and fixed approaches; resolve at requested physical fidelity without copying arbitrary parent averages.",
       "Representation": "Composite product",
       "Spatial access": "Building/entrance lookup, occupancy and use query, geometry exclusions",
-      "Status": "In development",
+      "Status": "Implemented",
       "Storage approach": "Versioned building/household records and geometry, derived density from records",
       "Units and admissible domain": "Physical geometry/dimensions, realized occupants, typed uses and condition; no macro ledger"
     },
@@ -775,7 +775,7 @@
       "Refinement and boundaries": "Street/real-scale; preserve upstream works and local authored constraints; resolve at requested physical fidelity without copying arbitrary parent averages.",
       "Representation": "Geometry and attributes",
       "Spatial access": "Site lookup, service access and geometry query",
-      "Status": "In development",
+      "Status": "Implemented",
       "Storage approach": "Versioned geometry and typed records; derived coverage query",
       "Units and admissible domain": "Type-specific physical geometry, service attributes and identity"
     },
@@ -791,7 +791,7 @@
       "Refinement and boundaries": "World/Region/local per domain; preserve source identity, medium continuity and actual boundary behavior; resolve at requested physical fidelity without copying arbitrary parent averages.",
       "Representation": "Composite product",
       "Spatial access": "Typed Fire query with position, medium and fidelity; return absent vs zero vs outside support; bulk sampling only where meaningful.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Storage approach": "Source-linked geometry and domain-specific continuous/discontinuous functions or sparse sampled tiles as appropriate; no compulsory raster.",
       "Units and admissible domain": "Domain-owned types, units, admissible values and support; not interchangeable with other domains. Lore review required."
     },
@@ -807,7 +807,7 @@
       "Refinement and boundaries": "World/Region/local per domain; preserve source identity, medium continuity and actual boundary behavior; resolve at requested physical fidelity without copying arbitrary parent averages.",
       "Representation": "Composite product",
       "Spatial access": "Typed Aurora query with position, medium and fidelity; return absent vs zero vs outside support; bulk sampling only where meaningful.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Storage approach": "Source-linked geometry and domain-specific continuous/discontinuous functions or sparse sampled tiles as appropriate; no compulsory raster.",
       "Units and admissible domain": "Domain-owned types, units, admissible values and support; not interchangeable with other domains. Lore review required."
     },
@@ -823,7 +823,7 @@
       "Refinement and boundaries": "World/Region/local per domain; preserve source identity, medium continuity and actual boundary behavior; resolve at requested physical fidelity without copying arbitrary parent averages.",
       "Representation": "Composite product",
       "Spatial access": "Typed Pressure query with position, medium and fidelity; return absent vs zero vs outside support; bulk sampling only where meaningful.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Storage approach": "Source-linked geometry and domain-specific continuous/discontinuous functions or sparse sampled tiles as appropriate; no compulsory raster.",
       "Units and admissible domain": "Domain-owned types, units, admissible values and support; not interchangeable with other domains. Lore review required."
     },
@@ -839,7 +839,7 @@
       "Refinement and boundaries": "World/Region/local per domain; preserve source identity, medium continuity and actual boundary behavior; resolve at requested physical fidelity without copying arbitrary parent averages.",
       "Representation": "Composite product",
       "Spatial access": "Typed Greenwood query with position, medium and fidelity; return absent vs zero vs outside support; bulk sampling only where meaningful.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Storage approach": "Source-linked geometry and domain-specific continuous/discontinuous functions or sparse sampled tiles as appropriate; no compulsory raster.",
       "Units and admissible domain": "Domain-owned types, units, admissible values and support; not interchangeable with other domains. Lore review required."
     },
@@ -855,7 +855,7 @@
       "Refinement and boundaries": "World/Region/local per domain; preserve source identity, medium continuity and actual boundary behavior; resolve at requested physical fidelity without copying arbitrary parent averages.",
       "Representation": "Composite product",
       "Spatial access": "Typed Salt query with position, medium and fidelity; return absent vs zero vs outside support; bulk sampling only where meaningful.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Storage approach": "Source-linked geometry and domain-specific continuous/discontinuous functions or sparse sampled tiles as appropriate; no compulsory raster.",
       "Units and admissible domain": "Domain-owned types, units, admissible values and support; not interchangeable with other domains. Lore review required."
     },
@@ -871,7 +871,7 @@
       "Refinement and boundaries": "World/Region/local per domain; preserve source identity, medium continuity and actual boundary behavior; resolve at requested physical fidelity without copying arbitrary parent averages.",
       "Representation": "Composite product",
       "Spatial access": "Typed Veil query with position, medium and fidelity; return absent vs zero vs outside support; bulk sampling only where meaningful.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Storage approach": "Source-linked geometry and domain-specific continuous/discontinuous functions or sparse sampled tiles as appropriate; no compulsory raster.",
       "Units and admissible domain": "Domain-owned types, units, admissible values and support; not interchangeable with other domains. Lore review required."
     },
@@ -887,7 +887,7 @@
       "Refinement and boundaries": "World/Region/local per domain; preserve source identity, medium continuity and actual boundary behavior; resolve at requested physical fidelity without copying arbitrary parent averages.",
       "Representation": "Composite product",
       "Spatial access": "Typed Hallowed query with position, medium and fidelity; return absent vs zero vs outside support; bulk sampling only where meaningful.",
-      "Status": "In development",
+      "Status": "Implemented",
       "Storage approach": "Source-linked geometry and domain-specific continuous/discontinuous functions or sparse sampled tiles as appropriate; no compulsory raster.",
       "Units and admissible domain": "Domain-owned types, units, admissible values and support; not interchangeable with other domains. Lore review required."
     },
@@ -903,25 +903,25 @@
       "Refinement and boundaries": "World/Region/local where supported; preserve source references and meeting identity; resolve at requested physical fidelity without copying arbitrary parent averages.",
       "Representation": "Geometry and attributes",
       "Spatial access": "Meeting geometry, identity and typed effect query",
-      "Status": "In development",
+      "Status": "Implemented",
       "Storage approach": "Versioned meeting features referencing domain product revisions",
       "Units and admissible domain": "Domain-pair specific conditions and attributes; no universal summed influence"
     },
     {
       "Applicability and realization": "World/Region latent; City/Street census and households realized by settlement/premises contracts at explicit scale.",
       "Field ID": "population-character",
-      "GIS representation": "Optional relative population intensity raster; actual census/density published separately when realized from records.",
+      "GIS representation": "Settlement points and occupied envelopes carry development, interaction distance and census when known.",
       "Meaning": "Population-specific latent intensity, tendency and interaction scale. Intensity describes relative occupation, tendency describes spatial concentration/development propensity (not elapsed-time growth), scale describes characteristic physical reach. These are independent controls within one population product, not separately versioned scalar fields or universal model.",
       "Name": "Population character",
-      "Open design": "Recover prior latent population design, validate independent meanings and realization law; avoid three components if one is not useful, but do not discard needed controls.",
+      "Open design": "The settlement owner keeps rural occupation and the contribution of settled centres to local intensity separately from actual census counts.",
       "Owner process": "settlements",
       "Persistence justification": "Retain coarse authorable population character separately from realized settlement records to support painting/locking density intent and rerolling site/footprint; no requirement for separate backing arrays.",
       "Refinement and boundaries": "Differentiate across connected donor cells using inherited centres, boundary context and characteristic reach; no parent-cell stock fitting or historical time evolution.",
       "Representation": "Composite product",
       "Revision and deformation contract": "Read-only by default; later modifications require an explicit owner-defined operation and declared writer, or affected dependents are marked stale/conflicted. ",
       "Spatial access": "Typed population character query and bulk sampling at physical fidelity; evaluate components without requiring common lattice.",
-      "Status": "In development",
-      "Storage approach": "Population-owned multicomponent spatial function or samples, optionally attributed centres/corridors; may be pinned independently from settlement footprint within same semantic process.",
+      "Status": "Implemented",
+      "Storage approach": "The settlement revision stores occupation centres and their reach and strength alongside settled centres. The intensity query combines rural influence and centre development.",
       "Units and admissible domain": "Intensity nonnegative relative; tendency signed or alternative validated owner-specific encoding; characteristic interaction length in metres or calibrated log encoding. Exact ranges/realization law unsettled; no raw census at coarse scale."
     },
     {

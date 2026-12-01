@@ -1,8 +1,8 @@
 # Local atlas
 
-The native harness generates V2 world, regional and local geology. The harness
+The native harness generates V2 world, regional and local maps. The harness
 creates and accepts candidates. **Generate** in the editor publishes the initial
-map directly. Both paths use the same Rust geology stage and GIS publication.
+map directly. Both paths use the same Rust processes and GIS publication.
 The [process sampling guide](process-noise.md) describes field and event algorithms
 and how to compare them on a saved terrain raster. Start with the focused tests.
 
@@ -51,7 +51,10 @@ For a geological child of a kept map, use the same selection command with
 `--hex-size` (default `3m`). For example, select a 300 m square of exposed land with
 `region --parent NAME --at X,Y --width 300 --height 300 --level street --hex-size 3m --name NAME`.
 The child inherits its parent's coasts and substrate. Reroll Landforms to vary the exposed rock
-or Elevation to vary the fine relief around the accepted forms. These choices generate geology only.
+or Elevation to vary the fine relief around the accepted forms. Select a settlement
+for a city layout, then select inside a district for streets, holdings, buildings and
+services that inherit its program. A street or ground selection can also use regional
+settlement and farm geography directly.
 
 ## Local services
 

@@ -13,6 +13,10 @@ use std::sync::Arc;
 impl Product {
     pub fn feature_geometry(&self, id: Id) -> Option<Geometry> {
         match self {
+            Self::Geography(value) => match value.as_ref() {
+                crate::geography::Outcome::Drainage(water) => water.feature_geometry(id),
+                _ => None,
+            },
             Self::Land(v) => v
                 .land
                 .iter()
@@ -356,6 +360,9 @@ impl Realization<'_, '_> {
             }
             Product::Height(t) => {
                 self.grade_ground(t, d, center, draw, &domain)?;
+            }
+            Product::Geography(_) => {
+                return Err("Geology instruction addressed to a later stage".into())
             }
         }
         Ok(())

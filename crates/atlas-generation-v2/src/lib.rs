@@ -1,14 +1,24 @@
 //! Outcome-oriented authoring in the atlas planar metre frame.
 pub use atlas_chance::{chance, noise};
 mod chart;
+pub mod civilization;
+pub mod climate;
 pub mod continents;
+pub mod ecology;
 pub mod elevation;
+pub mod geography;
 pub mod geology;
+pub mod hydrology;
 pub mod intent;
 pub mod landforms;
+pub mod magic_foundations;
+pub mod manifestations;
+pub mod processes;
 pub mod scale;
 pub mod spatial;
 pub mod stage;
+pub mod street;
 pub mod structure;
 pub mod summits;
 pub mod surface;
+pub mod urban;

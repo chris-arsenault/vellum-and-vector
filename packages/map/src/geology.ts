@@ -1,5 +1,5 @@
 import type { Bounds, Geometry, MapRef, RegionSelection } from "./generated";
-import type { GeographicIntent, Geography, Quality } from "./generatedGeography";
+import type { GeographicIntent, Geography, ProcessPanel, Quality } from "./generatedGeography";
 export type GeologyProduct =
   "landmass-topology" | "geological-provinces" | "landform-definitions" | "elevation";
 export interface GeologyControls {
@@ -30,6 +30,7 @@ export interface GeologyFeature {
   pinned: boolean;
 }
 export interface GeologyPreview {
+  processes?: ProcessPanel[];
   geography?: Geography | null;
   latitudeBounds?: [number, number] | null;
   scale?: { quality: Quality; level: number };
@@ -49,7 +50,7 @@ export interface GeologyPreview {
   lineage: {
     id: string;
     origin: {
-      owner: GeologyProduct;
+      owner: string;
       producer: string;
       strategy: string;
       inputs: string[];
@@ -66,7 +67,9 @@ export type GeologyChange =
   | { kind: "declare"; instructions: GeographicIntent[] }
   | { kind: "forget"; instruction: string }
   | { kind: "seed"; seed: number }
-  | { kind: "reroll"; owner: GeologyProduct }
+  | { kind: "reroll"; owner: string }
+  | { kind: "rerollStage"; stage: string }
+  | { kind: "processControls"; owner: string; controls: Record<string, unknown> }
   | ({ kind: "controls" } & GeologyControls)
   | { kind: "pin"; feature: string }
   | { kind: "coast"; feature: string; geometry: Geometry }

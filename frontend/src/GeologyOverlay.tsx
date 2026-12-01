@@ -134,9 +134,15 @@ function useMapClicks(engine: PublishedMapEngine | null, layers: Layers | null, 
   }, [props]);
   useEffect(() => {
     if (!engine || !layers) return;
+    // OpenLayers combines two rapid clicks into a double click and omits both
+    // singleclick events. A sketch needs each vertex as it is placed.
+    const draw = engine.map.on("click", (event) => {
+      if (latest.current.drawing) latest.current.place([event.coordinate[0], event.coordinate[1]]);
+    });
+    const zoom = engine.map.on("dblclick", () => !latest.current.drawing);
     const click = engine.map.on("singleclick", (event) => {
-      const { drawing, place, select } = latest.current;
-      if (drawing) return place([event.coordinate[0], event.coordinate[1]]);
+      const { drawing, select } = latest.current;
+      if (drawing) return;
       // Shapes overlap, so the smallest one under the click is the one meant.
       const under: { id: string; area: number }[] = [];
       engine.map.forEachFeatureAtPixel(
@@ -150,6 +156,6 @@ function useMapClicks(engine: PublishedMapEngine | null, layers: Layers | null, 
       under.sort((a, b) => a.area - b.area);
       if (under[0]) select(under[0].id);
     });
-    return () => unByKey(click);
+    return () => unByKey([draw, zoom, click]);
   }, [engine, layers]);
 }

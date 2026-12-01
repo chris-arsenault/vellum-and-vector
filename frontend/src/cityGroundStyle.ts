@@ -1,7 +1,7 @@
 import { Fill, RegularShape, Stroke, Style, Text } from "ol/style.js";
 import { asArray } from "ol/color.js";
 import type { RenderFeature } from "./renderFeature";
-import { arterialWidth } from "./roadStyles";
+import { arterialWidth, surveyedRoadWidth } from "./roadStyles";
 import { isCityGround } from "./cityPresentation";
 
 const palette: Record<string, [string, string]> = {
@@ -26,9 +26,9 @@ export function cityRoadStyle(
   labels = false
 ) {
   const strength = feature.attributes.arterialStrength;
-  if (feature.kind !== "thoroughfare" || typeof strength !== "number") return undefined;
-  const widths = feature.attributes.widths;
-  const metres = Array.isArray(widths) ? Number(widths[0]) || 0 : 0;
+  if (feature.kind !== "thoroughfare") return undefined;
+  const metres = surveyedRoadWidth(feature) ?? 0;
+  if (typeof strength !== "number" && !metres) return undefined;
   return new Style({
     text:
       labels && resolution < 7 && feature.name !== "Avenue"
@@ -65,7 +65,7 @@ export function cityGroundStyle(
   labels = false,
   streetResolution?: number
 ) {
-  const text = labels ? cityLabel(feature) : undefined;
+  const text = cityLabel(feature, labels);
   if (feature.kind === "cityPlace")
     return new Style({
       text,
@@ -89,7 +89,11 @@ export function cityGroundStyle(
     return new Style({ text, stroke: new Stroke({ color: "#695d5b", width: 2.5 }) });
   if (!isCityGround(feature.kind)) return undefined;
   const colour = streetTract(tractColor(feature, ink), streetResolution);
-  return new Style({ text, fill: new Fill({ color: colour }) });
+  return new Style({
+    text,
+    fill: new Fill({ color: colour }),
+    zIndex: feature.kind === "city-tract" ? 1 : 0,
+  });
 }
 function streetTract(colour: string | number[], resolution?: number) {
   if (resolution === undefined) return colour;
@@ -100,7 +104,8 @@ function streetTract(colour: string | number[], resolution?: number) {
     Math.round(channel * pigment + paper * (1 - pigment));
   return [mix(r, 240), mix(g, 233), mix(b, 215), 1];
 }
-function cityLabel(feature: RenderFeature) {
+function cityLabel(feature: RenderFeature, labels: boolean) {
+  if (!labels || feature.attributes.nameStatus === "label") return undefined;
   const district = feature.kind === "district";
   return new Text({
     text: feature.name,

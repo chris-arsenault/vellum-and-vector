@@ -274,7 +274,7 @@ function riverWidth(feature: RenderFeature) {
           typeof value === "number" && Number.isFinite(value) ? Math.max(maximum, value) : maximum,
         0
       )
-    : Number(feature.attributes.width ?? 0);
+    : Number(feature.attributes.widthM ?? feature.attributes.width ?? 0);
   return Number.isFinite(width) && width > 0 ? width : 10;
 }
 function channelStrokeWidth(width: number, resolution: number) {

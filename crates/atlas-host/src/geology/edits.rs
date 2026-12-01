@@ -43,12 +43,51 @@ pub(super) fn apply(d: &mut Draft, edit: Edit, previous_settings: &Settings) -> 
         Edit::Seed { seed } => {
             s.seed = seed;
             s.rolls = [0; 4];
+            for process in s.processes.values_mut() {
+                process.roll = 0;
+            }
+        }
+        Edit::ProcessControls { owner, controls } => {
+            check_process(d, &owner)?;
+            if !controls.is_object() {
+                return Err(error("Process settings must be an object"));
+            }
+            let controls = atlas_generation_v2::geography::canonical_controls(&owner, controls)
+                .map_err(error)?;
+            d.settings.processes.entry(owner).or_default().controls = Some(controls);
+            return d.update_processes();
+        }
+        Edit::RerollStage { stage } => {
+            let owners: Vec<_> = d
+                .stage()
+                .panels(&d.geology)
+                .map_err(error)?
+                .into_iter()
+                .filter(|p| p.stage == stage)
+                .map(|p| p.owner)
+                .collect();
+            if owners.is_empty() {
+                return Err(error("Choose a generation stage available on this map"));
+            }
+            for owner in owners {
+                let settings = d.settings.processes.entry(owner).or_default();
+                settings.roll = settings
+                    .roll
+                    .checked_add(1)
+                    .ok_or_else(|| error("Reroll index exhausted"))?;
+            }
+            return d.update_processes();
         }
         Edit::Reroll { owner } => {
-            let i = [LAND, ROCK, FORMS, HEIGHT]
-                .iter()
-                .position(|&o| o == owner)
-                .ok_or_else(|| error("Unknown product"))?;
+            let Some(i) = [LAND, ROCK, FORMS, HEIGHT].iter().position(|&o| o == owner) else {
+                check_process(d, &owner)?;
+                let settings = d.settings.processes.entry(owner).or_default();
+                settings.roll = settings
+                    .roll
+                    .checked_add(1)
+                    .ok_or_else(|| error("Reroll index exhausted"))?;
+                return d.update_processes();
+            };
             s.rolls[i] = s.rolls[i]
                 .checked_add(1)
                 .ok_or_else(|| error("Reroll index exhausted"))?;
@@ -182,7 +221,7 @@ pub(super) fn apply(d: &mut Draft, edit: Edit, previous_settings: &Settings) -> 
             for surface in [&mut d.surface, &mut d.published].into_iter().flatten() {
                 surface.invalidate(anchor.support());
             }
-            return Ok(());
+            return d.update_processes();
         }
         Edit::Landform {
             points,
@@ -248,13 +287,25 @@ pub(super) fn apply(d: &mut Draft, edit: Edit, previous_settings: &Settings) -> 
             for surface in [&mut d.surface, &mut d.published].into_iter().flatten() {
                 surface.invalidate(support);
             }
-            return Ok(());
+            return d.update_processes();
         }
     }
     if editing_intent {
         return redraw_instruction(d, previous_settings);
     }
     d.regenerate(Some(previous_settings))
+}
+fn check_process(d: &Draft, owner: &str) -> io::Result<()> {
+    if d.stage()
+        .panels(&d.geology)
+        .map_err(error)?
+        .iter()
+        .any(|p| p.owner == owner)
+    {
+        Ok(())
+    } else {
+        Err(error("Choose a process generated at this map scale"))
+    }
 }
 /// With coasts, substrate and detail seeds fixed, only changed formation supports and grades
 /// contribute different heights. Keep materialized terrain outside those extents.
@@ -307,7 +358,7 @@ fn redraw_instruction(d: &mut Draft, previous: &Settings) -> io::Result<()> {
         }
     }
     [d.surface, d.published] = surfaces;
-    Ok(())
+    d.invalidate_earthworks(&old)
 }
 pub(super) fn instructions(d: &Draft) -> Vec<Value> {
     let declarations = &d.settings.instructions;
@@ -439,7 +490,7 @@ fn declare(d: &mut Draft, instructions: Vec<GeographicIntent>) -> io::Result<()>
         }
     }
     for d in &s.instructions.declarations {
-        let owners = [LAND, ROCK, FORMS, HEIGHT];
+        let owners = [LAND, ROCK, FORMS, HEIGHT, "rivers-lakes"];
         let rank = |owner| owners.iter().position(|&o| o == owner);
         for id in d.references() {
             if let Some(target) = s.instructions.declarations.iter().find(|i| i.id == id) {

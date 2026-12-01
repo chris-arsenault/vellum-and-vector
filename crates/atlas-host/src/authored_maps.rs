@@ -344,10 +344,29 @@ pub(crate) fn publish_terrain<S: MapAccess + ?Sized>(
     store: &mut S,
     files: &MapFiles,
     map: &MapDescriptor,
+    encoded: atlas_publication::heightmap::Encoded,
+) -> io::Result<()> {
+    publish_raster(
+        store,
+        files,
+        map,
+        encoded,
+        (
+            crate::authored_terrain::TERRAIN_LAYER,
+            "Elevation",
+            "Terrain",
+        ),
+    )
+}
+pub(crate) fn publish_raster<S: MapAccess + ?Sized>(
+    store: &mut S,
+    files: &MapFiles,
+    map: &MapDescriptor,
     mut encoded: atlas_publication::heightmap::Encoded,
+    (layer_id, name, group): (&str, &str, &str),
 ) -> io::Result<()> {
     let reference = &map.reference;
-    let id = format!("{}:terrain", reference.map_id);
+    let id = format!("{}:{layer_id}", reference.map_id);
     encoded.source.asset_id = id.clone();
     let location = format!("{}.tiff", uuid::Uuid::new_v4());
     files.ensure_directory()?;
@@ -360,13 +379,13 @@ pub(crate) fn publish_terrain<S: MapAccess + ?Sized>(
         illustration: false,
     };
     let layer = MapLayer {
-        id: crate::authored_terrain::TERRAIN_LAYER.into(),
-        name: "Elevation".into(),
+        id: layer_id.into(),
+        name: name.into(),
         space_id: map.primary_space_id,
         bounds: map.bounds,
         attribution: Vec::new(),
         catalog: LayerCatalog {
-            path: vec!["Terrain".into()],
+            path: vec![group.into()],
             common: true,
             feature_types: Vec::new(),
             default_style: None,

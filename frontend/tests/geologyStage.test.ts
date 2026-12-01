@@ -23,6 +23,24 @@ const isle = {
 };
 /** The geology every supplied reply shares; the scenario's map spans 0 to 100 each way. */
 const geology = {
+  processes: [
+    {
+      owner: "temperature",
+      name: "Temperature",
+      stage: "Climate",
+      strategy: "macro-thermal",
+      notices: [],
+      controls: { warmthC: 2, anchors: [] },
+    },
+    {
+      owner: "rivers-lakes",
+      name: "Rivers and lakes",
+      stage: "Hydrology",
+      strategy: "macro-drainage",
+      notices: [],
+      controls: { courses: [] },
+    },
+  ],
   published: null,
   bounds: [0, 0, 100, 100],
   width: 2,
@@ -110,6 +128,49 @@ async function generateWorld(page: Page) {
   await expect(mapCanvas(page)).toBeVisible();
   await expect(stageStatus(page)).toHaveText("Continental geology");
 }
+
+test("@generation apply climate controls from the generation sidebar", async ({ page }) => {
+  await generateWorld(page);
+  const panel = sidebar(page);
+  await panel.getByLabel("Generation stage").selectOption("Climate");
+  await panel.getByText("Temperature", { exact: true }).click();
+  await panel.getByLabel("Warmth c", { exact: true }).fill("5");
+  await panel.getByRole("button", { name: "Apply settings" }).click();
+  await expect
+    .poll(() => lastChange(page))
+    .toMatchObject({
+      kind: "processControls",
+      owner: "temperature",
+      controls: { warmthC: 5, anchors: [] },
+    });
+  await expect(panel.getByRole("button", { name: "Undo last change" })).toBeEnabled();
+});
+
+test("@generation sketch a named river in the hydrology step", async ({ page }) => {
+  await generateWorld(page);
+  const panel = sidebar(page);
+  await panel.getByLabel("Generation stage").selectOption("Hydrology");
+  await panel.getByText("Rivers and lakes", { exact: true }).click();
+  await panel.getByRole("button", { name: "Add geographic instruction" }).click();
+  await panel.getByLabel("Name", { exact: true }).fill("Ashwater");
+  await panel.getByRole("combobox", { name: "Placement", exact: true }).selectOption("along");
+  const canvas = mapCanvas(page);
+  await canvas.click({ position: { x: 150, y: 190 } });
+  await canvas.click({ position: { x: 220, y: 225 } });
+  await panel.getByRole("button", { name: "Apply instruction" }).click();
+  await expect
+    .poll(() => lastChange(page))
+    .toMatchObject({
+      kind: "declare",
+      instructions: [
+        {
+          outcome: "river",
+          name: "Ashwater",
+          placement: { kind: "along", course: [expect.any(Array), expect.any(Array)] },
+        },
+      ],
+    });
+});
 
 test("@generation @rendering set up a world and work through its geology steps", async ({
   page,

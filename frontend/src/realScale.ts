@@ -28,6 +28,7 @@ export const realScaleOrder = [
   "plots",
   "roads",
   "structures",
+  "buildings",
   "ruins",
   "caves",
   "caveWalls",

@@ -1,0 +1,201 @@
+use super::*;
+use crate::climate::{self, ClimateDomain, ClimateForcing, ClimateSources};
+use crate::hydrology::{Domain, HydroClimate};
+use crate::scale::Scale;
+
+pub(super) struct ClimateInputs {
+    domain: ClimateDomain,
+    sources: ClimateSources,
+}
+impl ClimateInputs {
+    pub(super) fn new(k: &dyn SpatialKernel, g: &Geology, scale: Scale) -> Result<Self, String> {
+        let domain = ClimateDomain::from_terrain(k, g.terrain()?, scale)?;
+        let forcing = MagicSources::require(g)?.forcing(k)?;
+        let sources = ClimateSources::sample(&domain, &|p, height| {
+            let source = forcing.at(p, height)?;
+            Ok(ClimateForcing {
+                fire_warming_c: source.fire_warming_c,
+                aurora: source.aurora_supply,
+                pressure_upwelling: source.pressure_upwelling,
+                pressure_wake: source.pressure_wake,
+                pressure_storm: source.pressure_storm,
+                pressure_direction: source.pressure_direction,
+                pressure_source: source.pressure_source,
+            })
+        })?;
+        Ok(Self { domain, sources })
+    }
+    pub(super) fn generate(
+        &self,
+        k: &dyn SpatialKernel,
+        stage: &Stage<'_>,
+        g: &Geology,
+        id: &str,
+        seed: u64,
+    ) -> Result<Outcome, String> {
+        let d = &self.domain;
+        let f = &self.sources;
+        let p = stage.parent;
+        Ok(match id {
+            Thermal::ID => Outcome::Temperature(climate::temperature(
+                d,
+                seed,
+                &stage.controls::<Thermal>()?,
+                p.and_then(Thermal::get),
+                f,
+            )?),
+            Ocean::ID => Outcome::Currents(climate::ocean_circulation(
+                k,
+                d,
+                Thermal::require(g)?,
+                seed,
+                &stage.controls::<Ocean>()?,
+                p.and_then(Ocean::get),
+                f,
+            )?),
+            Wind::ID => Outcome::Wind(climate::wind(
+                d,
+                Thermal::require(g)?,
+                Ocean::require(g)?,
+                seed,
+                &stage.controls::<Wind>()?,
+                p.and_then(Wind::get),
+                f,
+            )?),
+            Moisture::ID => Outcome::Moisture(climate::moisture(
+                d,
+                Thermal::require(g)?,
+                Ocean::require(g)?,
+                Wind::require(g)?,
+                seed,
+                &stage.controls::<Moisture>()?,
+                p.and_then(Moisture::get),
+                f,
+            )?),
+            _ => return Err(format!("Unknown climate owner {id}")),
+        })
+    }
+}
+
+impl Stage<'_> {
+    pub(super) fn water(
+        &self,
+        k: &dyn SpatialKernel,
+        g: &Geology,
+        id: &str,
+        seed: u64,
+        lineage: Lineage,
+    ) -> Result<Outcome, String> {
+        let thermal = Thermal::require(g)?;
+        let moisture = Moisture::require(g)?;
+        let ocean = Ocean::require(g)?;
+        let magic = MagicSources::require(g)?.forcing(k)?;
+        let forcing = |p, height| {
+            let t = thermal
+                .sample(p)
+                .ok_or("Missing thermal support for hydrology")?;
+            let rain = moisture
+                .sample(p)
+                .ok_or("Missing precipitation for hydrology")?;
+            let supply = magic.at(p, height)?;
+            Ok(HydroClimate {
+                temperature_c: t.mean_c,
+                seasonal_range_c: t.seasonal_range_c,
+                rainfall_mm_year: rain.annual_mm,
+                marine_exposure: ocean.sample(p).map_or(0., |m| m.exposure),
+                aurora_source: supply.aurora_source,
+                aurora_potential: supply.aurora_supply,
+            })
+        };
+        let domain = Domain::new(k, g.terrain()?, self.settings, lineage, &forcing)?;
+        Ok(match id {
+            IceGeography::ID => Outcome::Ice(IceGeography::generate(
+                &domain,
+                seed,
+                &self.controls::<IceGeography>()?,
+                self.parent.and_then(IceGeography::get),
+            )?),
+            WaterNetwork::ID => {
+                let rivers: Vec<_> = self
+                    .settings
+                    .instructions
+                    .declarations
+                    .iter()
+                    .filter(|d| d.outcome.owner() == WaterNetwork::ID)
+                    .cloned()
+                    .collect();
+                let reference = |id| {
+                    [
+                        crate::geology::LAND,
+                        crate::geology::ROCK,
+                        crate::geology::FORMS,
+                        crate::geology::HEIGHT,
+                    ]
+                    .into_iter()
+                    .find_map(|owner| g.products.get(owner)?.value.feature_geometry(id))
+                };
+                let mut network = WaterNetwork::generate_with_intents(
+                    &domain,
+                    seed,
+                    &self.controls::<WaterNetwork>()?,
+                    IceGeography::require(g)?,
+                    self.parent.and_then(WaterNetwork::get),
+                    (&rivers, &reference),
+                )?;
+                record_emergence(k, g, &mut network)?;
+                Outcome::Drainage(network)
+            }
+            _ => return Err(format!("Unknown hydrology owner {id}")),
+        })
+    }
+}
+
+fn record_emergence(
+    k: &dyn SpatialKernel,
+    g: &Geology,
+    network: &mut WaterNetwork,
+) -> Result<(), String> {
+    use crate::hydrology::{Earthwork, HydroFeature};
+    if !network
+        .amendments
+        .iter()
+        .any(|a| a.kind == Earthwork::ShoreAccretion)
+    {
+        return Ok(());
+    }
+    let terrain = g.terrain_before(k, Some(WaterNetwork::ID))?;
+    let shapes: Vec<_> = terrain
+        .continents
+        .land
+        .iter()
+        .map(|l| l.geometry.clone())
+        .collect();
+    if shapes.is_empty() {
+        return Ok(());
+    }
+    let Some(land) = k.union_all(&shapes)? else {
+        return Ok(());
+    };
+    let bed = terrain.evaluator(k)?;
+    let fidelity = terrain.sampling_metres.unwrap_or(1.);
+    let mut shore = std::collections::BTreeMap::<_, Vec<_>>::new();
+    for (cause, piece) in network.emerged_shore(k, &land, &|p| bed.height(p, fidelity))? {
+        shore.entry(cause).or_default().push(piece);
+    }
+    for (cause, pieces) in shore {
+        let Some(geometry) = k.union_all(&pieces)? else {
+            continue;
+        };
+        let id = atlas_map::Id::v5(cause, b"emergent shore");
+        network.landforms.retain(|f| f.id != id);
+        network.landforms.push(HydroFeature {
+            id,
+            cause,
+            geometry,
+            kind: "emergent-shore".into(),
+            layer: "geology".into(),
+            attributes: Default::default(),
+        });
+    }
+    Ok(())
+}

@@ -163,6 +163,7 @@ fn deep_water_has_offset_crests_transform_cuts_and_quiet_floor() {
     }
     let forms = Arc::new(Landforms::world(&k, &rock, 31, FormControls::default(), &[]).unwrap());
     let terrain = Terrain {
+        earthworks: vec![],
         geography: None,
         sampling_metres: None,
         constructed: true,
@@ -243,6 +244,7 @@ fn a_platform_and_an_impact_have_distinct_interior_sections() {
     let table = platform.unwrap();
     let crater = impact.unwrap();
     let build = |f| Terrain {
+        earthworks: vec![],
         geography: None,
         sampling_metres: None,
         constructed: true,
@@ -328,6 +330,7 @@ fn the_same_bent_trace_produces_a_range_or_a_rift_floor_and_changes_offshore_dep
         });
         let forms = Arc::new(Landforms::world(&k, &rock, 17, controls, &[]).unwrap());
         Terrain {
+            earthworks: vec![],
             geography: None,
             sampling_metres: None,
             constructed: true,

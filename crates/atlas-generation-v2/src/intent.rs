@@ -19,6 +19,7 @@ pub enum GeographicOutcome {
     Valley,
     Highland,
     Lowland,
+    River,
 }
 impl GeographicOutcome {
     pub fn owner(self) -> &'static str {
@@ -27,6 +28,7 @@ impl GeographicOutcome {
             Self::Shield | Self::VolcanicBelt => ROCK,
             Self::Range | Self::Plateau | Self::Valley => FORMS,
             Self::Highland | Self::Lowland => HEIGHT,
+            Self::River => "rivers-lakes",
         }
     }
 }
@@ -94,7 +96,7 @@ impl GeographicIntent {
             );
         }
         if self.height.is_some_and(|h| {
-            !h.is_finite() || h <= 0. || matches!(self.outcome.owner(), LAND | ROCK)
+            !h.is_finite() || h <= 0. || !matches!(self.outcome.owner(), FORMS | HEIGHT)
         }) {
             return Err("Height must be positive and applies to landforms or elevation".into());
         }
@@ -112,6 +114,7 @@ impl GeographicIntent {
                         GeographicOutcome::Range
                             | GeographicOutcome::Valley
                             | GeographicOutcome::VolcanicBelt
+                            | GeographicOutcome::River
                     ) =>
             {
                 course

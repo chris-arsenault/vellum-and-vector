@@ -84,6 +84,21 @@
 .geology-steps {
   position: relative;
 }
+.generation-stage-picker,
+.generation-process label {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0;
+}
+.generation-process > summary {
+  cursor: pointer;
+  padding: 8px 0;
+  font-weight: 650;
+}
+.generation-process textarea {
+  width: 100%;
+  min-height: 4em;
+}
 .geology-steps::before {
   content: "";
   position: absolute;
