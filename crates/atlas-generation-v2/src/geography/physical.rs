@@ -91,9 +91,12 @@ impl Stage<'_> {
         let ocean = Ocean::require(g)?;
         let magic = MagicSources::require(g)?.forcing(k)?;
         let forcing = |p, height| {
-            let t = thermal
-                .sample(p)
-                .ok_or("Missing thermal support for hydrology")?;
+            let t = thermal.sample(p).ok_or_else(|| {
+                format!(
+                    "Missing thermal support for hydrology at {p:?}; climate covers {:?}",
+                    thermal.extent()
+                )
+            })?;
             let rain = moisture
                 .sample(p)
                 .ok_or("Missing precipitation for hydrology")?;

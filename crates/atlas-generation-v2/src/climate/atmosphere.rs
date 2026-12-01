@@ -49,6 +49,10 @@ pub struct Thermal {
     anchors: Vec<ClimateAnchor>,
 }
 impl Thermal {
+    /// The ground the temperature field describes.
+    pub fn extent(&self) -> atlas_map::Bounds {
+        self.field.grid.bounds
+    }
     pub fn sample(&self, p: Point) -> Option<Temperature> {
         let [mean, range, _, _] = self.field.at(p)?;
         Some(Temperature {

@@ -379,6 +379,14 @@ impl Stage<'_> {
         }
         Ok(candidate)
     }
+    /// The frame of the whole world this map belongs to.
+    fn world_frame(&self) -> Result<Bounds, String> {
+        Ok(self
+            .parent
+            .map(|p| p.terrain().map(|t| t.world_frame()))
+            .transpose()?
+            .unwrap_or(self.frame))
+    }
     fn coordinates(&self) -> Result<crate::scale::WorldFrame, String> {
         Ok(crate::scale::WorldFrame {
             bounds: self
@@ -515,16 +523,22 @@ impl Stage<'_> {
                 local: s.local.is_some(),
                 frame: self.frame,
                 footprint: self.footprint.cloned(),
-                wavelength: s.scale.measures(self.frame, s.local).length(0.55),
+                // A region reads the same relief as its world at a finer sampling
+                // distance, so its hills are the parent's hills with more detail.
+                wavelength: if s.local.is_some() {
+                    s.scale.measures(self.frame, s.local).length(0.55)
+                } else {
+                    s.scale.measures(self.world_frame()?, None).length(0.55)
+                },
                 belt_width: if s.local.is_some() {
                     None
                 } else {
-                    let world = self
-                        .parent
-                        .map(|p| p.terrain().map(|t| t.world_frame()))
-                        .transpose()?
-                        .unwrap_or(self.frame);
-                    Some(s.scale.measures(world, None).length(0.045).min(135_000.))
+                    Some(
+                        s.scale
+                            .measures(self.world_frame()?, None)
+                            .length(0.045)
+                            .min(135_000.),
+                    )
                 },
                 seed,
                 roughness: s.roughness,

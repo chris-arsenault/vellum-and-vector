@@ -137,7 +137,71 @@ pub(super) fn partition(
             });
         }
     }
-    Ok(terranes)
+    rounded(k, rock, terranes, lattice.spacing * 0.8)
+}
+
+/// Contacts drawn through lattice cells step from cell to cell. Close and then open
+/// each block by `reach` so its contacts curve, carving the blocks from the rock in
+/// turn so they still divide it exactly. Ground no rounded block claims goes back to
+/// the block it came from.
+fn rounded(
+    k: &dyn SpatialKernel,
+    rock: &Geometry,
+    blocks: Vec<Terrane>,
+    reach: f64,
+) -> Result<Vec<Terrane>, String> {
+    let smooth = |g: &Geometry| -> Result<Option<Geometry>, String> {
+        let Some(closed) = k
+            .buffer(g, reach)?
+            .and_then(|g| k.buffer(&g, -reach).ok().flatten())
+        else {
+            return Ok(None);
+        };
+        Ok(k.buffer(&closed, -reach)?
+            .and_then(|g| k.buffer(&g, reach).ok().flatten()))
+    };
+    let mut remaining = Some(rock.clone());
+    let mut shapes: Vec<Vec<Geometry>> = vec![vec![]; blocks.len()];
+    for (t, b) in blocks.iter().enumerate() {
+        let (Some(rest), Some(round)) = (remaining.clone(), smooth(&b.geometry)?) else {
+            continue;
+        };
+        if let Some(shape) = k
+            .overlay(&rest, &round, Overlay::Intersection)?
+            .and_then(polygon)
+        {
+            remaining = k
+                .overlay(&rest, &shape, Overlay::Difference)?
+                .and_then(polygon);
+            shapes[t].push(shape);
+        }
+    }
+    if let Some(rest) = remaining {
+        for part in crate::continents::polygons(&rest)? {
+            let piece = Geometry::Polygon {
+                coordinates: part.clone(),
+            };
+            let at = k.interior_position(&piece)?;
+            let home = blocks
+                .iter()
+                .position(|b| k.covers_points(&b.geometry, &[at]).is_ok_and(|c| c[0]))
+                .unwrap_or(0);
+            shapes[home].push(piece);
+        }
+    }
+    let mut out = vec![];
+    for (b, parts) in blocks.into_iter().zip(shapes) {
+        if let Some(geometry) = (if parts.is_empty() {
+            None
+        } else {
+            k.union_all(&parts)?
+        })
+        .and_then(polygon)
+        {
+            out.push(Terrane { geometry, ..b });
+        }
+    }
+    Ok(out)
 }
 
 /// Seeds scattered over the rock, each the farthest of a few drawn candidates from

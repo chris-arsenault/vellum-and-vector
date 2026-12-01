@@ -79,8 +79,19 @@ impl<const N: usize> Field<N> {
             boundary: None,
         }
     }
+    /// The field at a point of its ground. A point within half a cell beyond the edge,
+    /// as when another product rounds the same frame differently, reads the edge.
     pub fn at(&self, p: Point) -> Option<[f64; N]> {
-        Some(self.clamped(self.grid.chart(p)?))
+        let q = self.grid.chart(p).or_else(|| {
+            let [sx, sy] = self.grid.steps();
+            let b = self.grid.bounds;
+            let near = Bounds(b.0 - sx / 2., b.1 - sy / 2., b.2 + sx / 2., b.3 + sy / 2.);
+            let wrapped = self.grid.wrap.map_or(p, |w| {
+                [p[0] + (((b.0 + b.2) * 0.5 - p[0]) / w).round() * w, p[1]]
+            });
+            crate::spatial::contains(near, wrapped).then_some(wrapped)
+        })?;
+        Some(self.clamped(q))
     }
     pub fn clamped(&self, p: Point) -> [f64; N] {
         let p = self.grid.chart(p).unwrap_or(p);

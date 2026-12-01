@@ -12,6 +12,7 @@ use atlas_map::{
 };
 use serde::{Deserialize, Serialize};
 use std::{cell::RefCell, sync::Arc};
+mod relief;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct HeightAnchor {
@@ -98,7 +99,7 @@ pub struct Evaluator<'a> {
     ridges: Vec<LineIndex>,
     platforms: Vec<Option<Platform>>,
     grades: Vec<Platform>,
-    contacts: LineIndex,
+    relief: relief::Relief,
     seafloor: Option<Seafloor>,
     parent: Option<Box<Evaluator<'a>>>,
     changed_forms: Vec<bool>,
@@ -108,6 +109,11 @@ struct Seafloor {
     shelf: Option<std::rc::Rc<dyn atlas_map::spatial::AreaMask>>,
     inland: Option<std::rc::Rc<dyn atlas_map::spatial::AreaMask>>,
     shelf_break: LineIndex,
+    /// Abyssal hills on the deep floor and the gullies that cut the slope, in metres.
+    hills: Fractal,
+    gullies: Fractal,
+    /// Hills stand on young crust beside the spreading axes; older floor lies buried.
+    ridges: LineIndex,
 }
 impl Seafloor {
     fn new(
@@ -153,12 +159,24 @@ impl Seafloor {
                 }
             }
         }
+        let draw = Chance::for_seed(terrain.seed, "seafloor relief");
         Ok(Some(Self {
             shelf: shelf.map(|g| k.prepare_area(&g)).transpose()?,
             inland: collect(Material::MarineSediment)?
                 .map(|g| k.prepare_area(&g))
                 .transpose()?,
             shelf_break: LineIndex::new(segments),
+            hills: Fractal::new(draw.nth(1), 90_000., 8, 2., 0.7, FractalShape::Fbm)?,
+            gullies: Fractal::new(draw.nth(2), 140_000., 5, 2., 0.6, FractalShape::Fbm)?,
+            ridges: LineIndex::new(
+                terrain
+                    .structure
+                    .belts
+                    .iter()
+                    .filter(|b| b.kind == crate::structure::BeltKind::SpreadingRidge)
+                    .flat_map(|b| b.axis.windows(2).map(|w| (b.id, w[0], w[1])))
+                    .collect::<Vec<_>>(),
+            ),
         }))
     }
     fn grade(
@@ -199,8 +217,29 @@ impl Seafloor {
             };
             return Ok(-185. * smooth(fraction));
         }
-        let slope = smooth(d / (span(terrain.world_frame()) * 0.088));
-        Ok(-185. - slope * (3410. + 300. * wiggle))
+        // The slope is steep off some coasts and runs out in a long rise off others.
+        let world = terrain.coordinates();
+        let reach = span(terrain.world_frame())
+            * 0.088
+            * (1.1
+                * terrain.band(
+                    terrain.seed ^ 0x5107,
+                    p,
+                    terrain.wavelength * 0.18,
+                    fidelity,
+                ))
+            .exp();
+        let slope = smooth(d / reach);
+        // Gullies and canyons score the slope where the gully field crosses nought.
+        let z = world.sample(p, |q| self.gullies.sample(q, fidelity)) / 0.09;
+        let gully = (1. - z.abs() / 0.35).max(0.).powi(2) * 4. * slope * (1. - slope);
+        let young = self
+            .ridges
+            .nearest(p)
+            .map_or(0., |(_, d)| (-d / 350_000.).exp() * smooth(d / 40_000.));
+        let hills =
+            world.sample(p, |q| self.hills.sample(q, fidelity)) / 0.09 * (20. + 140. * young);
+        Ok(-185. - slope * (3410. + 300. * wiggle) - 650. * gully + slope * slope * hills)
     }
 }
 struct Platform {
@@ -407,21 +446,7 @@ impl Terrain {
             .map(|p| p.geometry.clone())
             .collect();
         let provinces = kernel.index(&shapes)?;
-        let mut contacts = vec![];
-        for p in self
-            .structure
-            .provinces
-            .iter()
-            .filter(|p| !p.material.marine())
-        {
-            for ring in crate::continents::polygons(&p.geometry)?.iter().flatten() {
-                contacts.extend(
-                    ring.windows(2)
-                        .map(|w| (p.id, crate::spatial::xy(w[0]), crate::spatial::xy(w[1]))),
-                );
-            }
-        }
-        let contacts = LineIndex::new(contacts);
+        let relief = relief::Relief::new(self.seed)?;
         let mut envelopes = BoundsIndex::default();
         let ridges = self
             .forms
@@ -496,7 +521,7 @@ impl Terrain {
             nearby: RefCell::default(),
             ridges,
             platforms,
-            contacts,
+            relief,
             seafloor,
             parent,
             changed_forms,
@@ -640,33 +665,28 @@ impl Evaluator<'_> {
         }
         Ok(height)
     }
+    /// The ground between landforms, from the rock about the point.
     fn background(&self, p: Point, fidelity: f64) -> Result<f64, String> {
         let terrain = &self.source;
-        let Some((i, _)) = self.provinces.nearest_with_distance(Position::XY(p))? else {
-            return Ok(90.);
-        };
-        let province = &terrain.structure.provinces[i];
-        let (s, c) = province.bearing.sin_cos();
-        let (x, y) = (p[0] - province.center[0], p[1] - province.center[1]);
-        let q = [(c * x + s * y) * 0.5, -s * x + c * y];
-        let trend = match province.material {
-            Material::Shield => 290.,
-            Material::Volcanic => 380.,
-            Material::Metamorphic => 340.,
-            Material::Sedimentary => 130.,
-            Material::ShelfSediment | Material::MarineSediment | Material::OceanBasalt => 90.,
-        };
-        let interior = trend
-            * (1. + 0.55 * sampled_band(terrain.seed, q, province.length.max(fidelity), fidelity));
-        if !terrain.constructed {
-            return Ok(interior);
-        }
-        let seam = self.contacts.nearest(p).map_or(1., |(_, d)| {
-            smooth(d / (province.length * 0.095).max(fidelity))
-        });
-        let contact =
-            245. + 115. * terrain.band(terrain.seed, p, terrain.wavelength * 0.23, fidelity);
-        Ok(mix(contact, interior, seam))
+        self.relief
+            .height(terrain.coordinates(), p, fidelity, terrain.roughness, |q| {
+                Ok(self
+                    .provinces
+                    .nearest_with_distance(Position::XY(q))?
+                    .map(|(i, _)| terrain.structure.provinces[i].material))
+            })
+    }
+    /// How far the shore's lowland ramp reaches inland: a cliffed coast rises within a
+    /// few kilometres, a coastal plain spreads tens of kilometres.
+    fn shore_reach(&self, p: Point, fidelity: f64) -> f64 {
+        let terrain = &self.source;
+        let wander = terrain.band(
+            terrain.seed ^ 0xc0a5,
+            p,
+            terrain.wavelength * 0.12,
+            fidelity,
+        );
+        terrain.wavelength * 0.02 * (1.6 * wander).exp()
     }
     fn surface_level(&self, p: Point, distance: f64, fidelity: f64) -> Result<f64, String> {
         let terrain = &self.source;
@@ -694,14 +714,10 @@ impl Evaluator<'_> {
             if rise > 0. {
                 depth + rise * -depth / (rise - depth)
             } else {
-                depth + smooth(-distance / (scale * 0.028)) * rise
+                depth + smooth(-distance / self.shore_reach(p, fidelity)) * rise
             }
         } else {
-            let grain = terrain.roughness
-                * (180. * detail(21, 0.17)
-                    + 90. * detail(64, 0.07)
-                    + 38. * detail(98, 0.025)
-                    + 18. * detail(102, 0.01));
+            // The rock's own relief is part of the background.
             let base = self.background(p, fidelity)?;
             if !terrain.constructed {
                 let mut nearby = self.nearby.borrow_mut();
@@ -711,22 +727,21 @@ impl Evaluator<'_> {
                     .iter()
                     .map(|&i| terrain.forms.forms[i].contribution(p, &self.ridges[i]))
                     .sum::<f64>();
-                let delta = forms + grain + structural.unwrap_or(0.);
+                let delta = forms + structural.unwrap_or(0.);
                 let ground = if delta < 0. {
                     base * base / (base - delta)
                 } else {
                     base + delta
                 };
-                return Ok(smooth(distance / (scale * 0.028)) * ground);
+                return Ok(smooth(distance / self.shore_reach(p, fidelity)) * ground);
             }
-            let level =
-                self.terrain_forms(p, base + grain + structural.unwrap_or(0.), false, fidelity)?;
+            let level = self.terrain_forms(p, base + structural.unwrap_or(0.), false, fidelity)?;
             let inland = if level < 24. {
                 24. * 24. / (48. - level)
             } else {
                 level
             };
-            smooth(distance / (scale * 0.028)) * inland
+            smooth(distance / self.shore_reach(p, fidelity)) * inland
         })
     }
     pub fn height(&self, p: Point, fidelity: f64) -> Result<f64, String> {
