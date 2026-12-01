@@ -46,7 +46,7 @@ pub(super) fn framework(
 ) -> Result<(), String> {
     let roll = Chance::for_seed(key, "formation profile").about(&f.id.to_bytes());
     match f.kind {
-        Shape::Range | Shape::Escarpment => {
+        kind if kind.crested() => {
             let field = roll.noise(f.length * 0.43, 3);
             let value = |id: Id| {
                 let p = f.ridges.nodes[&id];
@@ -70,7 +70,7 @@ pub(super) fn framework(
                 .collect();
             f.framework = Some(Framework::Crests { stations });
         }
-        Shape::Basin | Shape::Plateau => {
+        Shape::Basin | Shape::Plateau | Shape::LavaPlateau => {
             // Follow the available block. A connected interior surviving the inset
             // supplies the nucleus, with slopes reaching into the surrounding platform.
             let inset = (p.length * 0.10).min(f.width * 0.45);
@@ -106,7 +106,10 @@ pub(super) fn framework(
                     shoulder: area.sqrt() * roll.between([0., 0.], [0.055, 0.14]),
                     tilt: roll.signed([1., 0.]) * 0.045,
                     fill_metres: roll.between([5., 1.], [42., 175.]),
-                    steps: if p.material == Material::Volcanic {
+                    // Stacked flows of a lava plateau end in a stair of terraces.
+                    steps: if f.kind == Shape::LavaPlateau {
+                        4. + roll.one_of([6., 0.], 4) as f64
+                    } else if p.material == Material::Volcanic {
                         3.
                     } else {
                         1.
@@ -399,7 +402,14 @@ pub(super) fn allocate(mut candidates: Vec<Form>, pins: &[Arc<Form>]) -> Vec<Arc
             p.id == f.id
                 || (p.pinned
                     || p.kind == f.kind
-                        && matches!(f.kind, Shape::Plateau | Shape::Basin | Shape::Crater))
+                        && matches!(
+                            f.kind,
+                            Shape::Plateau
+                                | Shape::Basin
+                                | Shape::Crater
+                                | Shape::LavaPlateau
+                                | Shape::StructuralDome
+                        ))
                     && (p.center[0] - f.center[0]).hypot(p.center[1] - f.center[1])
                         < 0.55 * (p.width + f.width)
         }) {
@@ -459,59 +469,150 @@ fn discrete_sites(
                 .first()
                 .is_some_and(|e| e.attribute == Corridor::Rift)
                 && site.indexed(6) < 0.55;
-        let vents = if volcanic {
-            2 + site.one_of([5., 2.], 6)
-        } else {
-            1
+        let group = Group {
+            k,
+            p,
+            mask: mask.as_ref(),
+            c,
+            id: Id::v5(
+                Id::v5(p.id, b"discrete formation"),
+                &(i as u64).to_be_bytes(),
+            ),
         };
+        if volcanic && site.indexed(7) < 0.45 {
+            group.field(&mut forms, center, radius, site, Shape::CinderCone)?;
+        } else if volcanic {
+            group.vents(&mut forms, center, radius, site)?;
+        } else if p.material.marine() || site.indexed(8) < c.rarity * 0.5 {
+            // An impact lands on any rock; elsewhere the rock decides what stands out.
+            group.field(&mut forms, center, radius, site, Shape::Crater)?;
+        } else if p.material == Material::Sedimentary {
+            group.field(&mut forms, center, radius, site, Shape::Mesa)?;
+        } else {
+            group.field(&mut forms, center, radius, site, Shape::Inselberg)?;
+        }
+    }
+    Ok(forms)
+}
+
+/// The formations of one discrete site in a province.
+struct Group<'a> {
+    k: &'a dyn SpatialKernel,
+    p: &'a Province,
+    mask: &'a dyn atlas_map::spatial::AreaMask,
+    c: FormControls,
+    id: Id,
+}
+impl Group<'_> {
+    fn form(&self, j: usize, kind: Shape, center: Point, radius: f64, height: f64) -> Form {
+        Form {
+            id: Id::v5(self.id, &(j as u64).to_be_bytes()),
+            center,
+            kind,
+            width: radius,
+            length: radius,
+            asymmetry: self.c.asymmetry * if kind == Shape::Crater { 0.18 } else { 1. },
+            height,
+            bearing: self.p.bearing,
+            pinned: false,
+            ridges: Graph::default(),
+            framework: None,
+        }
+    }
+    /// A chain of central vents along a fissure: stratovolcanoes, calderas and shields.
+    fn vents(
+        &self,
+        forms: &mut Vec<Form>,
+        center: Point,
+        radius: f64,
+        site: Chance,
+    ) -> Result<(), String> {
+        let c = self.c;
         let mut fissure = Walker {
             point: center,
-            heading: p.bearing + site.signed([3., 2.]) * 0.62,
+            heading: self.p.bearing + site.signed([3., 2.]) * 0.62,
         };
-        for j in 0..vents {
+        for j in 0..2 + site.one_of([5., 2.], 6) {
             let vent = site.nth(j as i32);
-            let id = Id::v5(
-                Id::v5(p.id, b"discrete formation"),
-                &[(i as u64).to_be_bytes(), (j as u64).to_be_bytes()].concat(),
-            );
-            let kind = if volcanic {
-                if vent.indexed(3) < c.rarity {
-                    Shape::Caldera
-                } else {
-                    Shape::Volcano
-                }
-            } else {
-                Shape::Crater
+            let kind = match vent.indexed(3) {
+                v if v < c.rarity => Shape::Caldera,
+                v if v > 0.75 => Shape::ShieldVolcano,
+                _ => Shape::Volcano,
             };
-            let mut f = Form {
-                id,
-                center: fissure.point,
-                kind,
-                width: radius * vent.between([2., 3.], [0.68, 1.]),
-                length: radius,
-                asymmetry: if volcanic {
-                    c.asymmetry
-                } else {
-                    c.asymmetry * 0.18
-                },
-                height: c.prominence * (radius / 25_000.).sqrt().clamp(0.12, 1.3),
-                bearing: fissure.heading,
-                pinned: false,
-                ridges: Graph::default(),
-                framework: None,
-            };
-            framework(k, &mut f, p, vent.seed() as u32 as u64)?;
+            let width = radius * vent.between([2., 3.], [0.68, 1.]);
+            let height = c.prominence * (radius / 25_000.).sqrt().clamp(0.12, 1.3);
+            let mut f = self.form(j, kind, fissure.point, width, height);
+            f.length = radius;
+            f.bearing = fissure.heading;
+            if kind == Shape::ShieldVolcano {
+                f.width *= 1.6;
+                f.length *= 1.6;
+                f.height *= 0.6;
+            }
+            framework(self.k, &mut f, self.p, vent.seed() as u32 as u64)?;
             forms.push(f);
             fissure.advance(
                 0.5 * vent.signed([3., 3.]),
                 radius * vent.between([3., 4.], [0.65, 1.6]),
             );
-            if !mask.covers(&Geometry::Point {
+            if !self.mask.covers(&Geometry::Point {
                 coordinates: Position::XY(fissure.point),
             })? {
                 break;
             }
         }
+        Ok(())
     }
-    Ok(forms)
+    /// A scatter of one kind about a site: a swarm of cinder cones, a group of
+    /// inselbergs, a mesa with its buttes, or a single impact.
+    fn field(
+        &self,
+        forms: &mut Vec<Form>,
+        center: Point,
+        radius: f64,
+        site: Chance,
+        kind: Shape,
+    ) -> Result<(), String> {
+        let c = self.c;
+        let (count, sizes, heights, reach) = match kind {
+            Shape::CinderCone => (6 + site.one_of([9., 0.], 10), [0.08, 0.2], [0.03, 0.1], 1.8),
+            Shape::Inselberg => (
+                3 + site.one_of([9., 0.], 7),
+                [0.12, 0.35],
+                [0.07, 0.25],
+                1.6,
+            ),
+            Shape::Mesa => (3 + site.one_of([9., 0.], 6), [0.1, 0.25], [0.05, 0.16], 1.6),
+            _ => (1, [1., 1.], [0., 0.], 0.),
+        };
+        if kind == Shape::Crater {
+            let height = c.prominence * (radius / 25_000.).sqrt().clamp(0.12, 1.3);
+            let mut f = self.form(0, kind, center, radius, height);
+            framework(self.k, &mut f, self.p, site.seed() as u32 as u64)?;
+            forms.push(f);
+            return Ok(());
+        }
+        for j in 0..count {
+            let r = site.nth(100 + j as i32);
+            // The first mesa is the parent table; the rest are buttes left as it wasted.
+            let size = if kind == Shape::Mesa && j == 0 {
+                r.between([0., 0.], [0.4, 0.7])
+            } else {
+                r.between([0., 0.], sizes)
+            };
+            let (a, d) = (r.angle([1., 0.]), radius * reach * r.unit([2., 0.]).sqrt());
+            let at = [center[0] + d * a.cos(), center[1] + d * a.sin()];
+            if j > 0
+                && !self.mask.covers(&Geometry::Point {
+                    coordinates: Position::XY(at),
+                })?
+            {
+                continue;
+            }
+            let at = if j == 0 { center } else { at };
+            let height = c.prominence * r.between([3., 0.], heights);
+            forms.push(self.form(j, kind, at, radius * size, height));
+        }
+        Ok(())
+    }
 }

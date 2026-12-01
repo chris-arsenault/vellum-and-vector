@@ -45,7 +45,9 @@ mod sections_test {
     }
 }
 mod local;
+mod skeletons;
 pub use construction::Framework;
+use skeletons::dome;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Shape {
@@ -64,8 +66,39 @@ pub enum Shape {
     Trench,
     RiftFloor,
     Seamount,
+    FoldBelt,
+    FaultBlocks,
+    Cuesta,
+    StructuralDome,
+    Inselberg,
+    Mesa,
+    ShieldVolcano,
+    CinderCone,
+    LavaPlateau,
 }
 impl Shape {
+    /// Relief carried on a network of crests whose heights vary from station to station.
+    pub fn crested(self) -> bool {
+        matches!(
+            self,
+            Self::Range | Self::Escarpment | Self::FoldBelt | Self::FaultBlocks | Self::Cuesta
+        )
+    }
+    /// Crests with a steep face on one side and a long gentle back slope.
+    fn tilted(self) -> bool {
+        matches!(self, Self::Escarpment | Self::FaultBlocks | Self::Cuesta)
+    }
+    /// Built by eruption.
+    pub fn volcanic(self) -> bool {
+        matches!(
+            self,
+            Self::Volcano
+                | Self::Caldera
+                | Self::ShieldVolcano
+                | Self::CinderCone
+                | Self::LavaPlateau
+        )
+    }
     pub fn name(self) -> &'static str {
         match self {
             Self::Range => "range",
@@ -83,6 +116,15 @@ impl Shape {
             Self::Trench => "trench",
             Self::RiftFloor => "rift-floor",
             Self::Seamount => "seamount",
+            Self::FoldBelt => "fold-belt",
+            Self::FaultBlocks => "fault-block-range",
+            Self::Cuesta => "cuesta",
+            Self::StructuralDome => "structural-dome",
+            Self::Inselberg => "inselberg",
+            Self::Mesa => "mesa",
+            Self::ShieldVolcano => "shield-volcano",
+            Self::CinderCone => "cinder-cone",
+            Self::LavaPlateau => "lava-plateau",
         }
     }
     pub fn supports_shore_distance(self, distance: f64) -> bool {
@@ -105,6 +147,9 @@ impl Shape {
                 | Self::Transform
                 | Self::Trench
                 | Self::RiftFloor
+                | Self::FoldBelt
+                | Self::FaultBlocks
+                | Self::Cuesta
         )
     }
 }
@@ -238,7 +283,7 @@ impl Form {
                 .map(|(edge, d, t, normal)| {
                     let [a, b] = stations.get(&edge).copied().unwrap_or([0.66, 0.48]);
                     let station = crate::spatial::mix(a, b, crate::spatial::smooth(t));
-                    let flank = if self.kind == Shape::Escarpment {
+                    let flank = if self.kind.tilted() {
                         crate::spatial::mix(
                             0.22,
                             1.,
@@ -279,16 +324,40 @@ impl Form {
         }
         let peak = (1. - r).powi(2);
         let rim = (-(r - 0.55).powi(2) / 0.018).exp() * (1. - r);
+        let theta = across.atan2(along);
         self.height
             * match self.kind {
-                Shape::Range => {
+                Shape::Range | Shape::FoldBelt | Shape::FaultBlocks | Shape::Cuesta => {
                     peak * (0.72
                         + 0.35 * grain
                         + 0.20 * sampled_band(key ^ 995, [dx, dy], self.width * 0.21, fidelity))
                 }
                 Shape::Valley => -peak,
                 Shape::Escarpment => peak * crate::spatial::smooth(1. + across * 5.),
-                Shape::Plateau => crate::spatial::smooth((1. - r) * 3.2) * (0.86 + 0.12 * grain),
+                Shape::Plateau | Shape::LavaPlateau => {
+                    crate::spatial::smooth((1. - r) * 3.2) * (0.86 + 0.12 * grain)
+                }
+                Shape::StructuralDome => dome(r, theta, grain),
+                // A bornhardt: bare rock walls rising abruptly from the plain.
+                Shape::Inselberg => {
+                    crate::spatial::smooth((1. - r) / 0.35)
+                        * (1. - 0.3 * r * r)
+                        * (0.9 + 0.2 * grain)
+                }
+                // Cap rock holds a flat top above cliffs; talus spreads below them.
+                Shape::Mesa => {
+                    let top = crate::spatial::smooth((0.8 - r) / 0.05);
+                    top * (0.95 + 0.05 * grain)
+                        + (1. - top) * 0.28 * crate::spatial::smooth((1. - r) / 0.2)
+                }
+                // Fluid basalt builds a broad low dome with a small summit pit.
+                Shape::ShieldVolcano => {
+                    (1. - r * r).max(0.).powf(0.9) * (1. + 0.06 * grain)
+                        - 0.08 * crate::spatial::smooth((0.07 - r) / 0.03)
+                }
+                Shape::CinderCone => {
+                    (1. - r).powf(1.1) - 0.4 * crate::spatial::smooth((0.2 - r) / 0.05)
+                }
                 Shape::Basin => -(1. - r * r).powi(2),
                 Shape::Volcano => peak,
                 Shape::Seamount => peak,
@@ -376,23 +445,50 @@ impl Form {
         }
         forms
     }
+    /// The landform a province's setting and rock make. Collision makes massifs or,
+    /// in bedded rock, fold belts; extension makes rift valleys or fault blocks; quiet
+    /// interiors make domes, plateaus, basins with cuestas, and volcanic provinces
+    /// shields, cones and lava plateaus.
     fn shape(material: Material, corridor: Option<Corridor>, seed: u64, rarity: f64) -> Shape {
-        let roll = Chance::for_seed(seed, "landform.kind").indexed(0);
-        match corridor {
-            Some(Corridor::Suture | Corridor::Margin) => Shape::Range,
-            Some(Corridor::Rift) => Shape::Valley,
-            Some(Corridor::Fault) => Shape::Escarpment,
-            None => match (material, roll) {
-                (_, v) if v < rarity * 0.20 => Shape::Crater,
-                (Material::Volcanic, v) if v < 0.12 + rarity * 0.65 => Shape::Caldera,
-                (Material::Volcanic, _) => Shape::Volcano,
-                (Material::Sedimentary, v) if v < 0.55 => Shape::Basin,
-                (Material::Sedimentary, _) => Shape::Valley,
-                (Material::Shield, v) if v < 0.78 => Shape::Plateau,
-                (_, v) if v > 0.83 => Shape::Escarpment,
-                _ => Shape::Range,
-            },
+        use Shape::*;
+        let draw = Chance::for_seed(seed, "landform.kind");
+        let roll = draw.indexed(0);
+        let options: &[(Shape, f64)] = match (corridor, material) {
+            (Some(Corridor::Margin), _) => &[(Range, 1.)],
+            (Some(Corridor::Suture), Material::Sedimentary) => &[(FoldBelt, 0.7), (Range, 0.3)],
+            (Some(Corridor::Suture), _) => &[(Range, 0.65), (FoldBelt, 0.35)],
+            (Some(Corridor::Rift), _) => &[(Valley, 0.45), (FaultBlocks, 0.55)],
+            (Some(Corridor::Fault), _) => &[(Escarpment, 0.45), (FaultBlocks, 0.35), (Range, 0.2)],
+            (None, _) if draw.indexed(1) < rarity * 0.2 => &[(Crater, 1.)],
+            (None, Material::Volcanic) => &[
+                (Caldera, 0.12 + 0.5 * rarity),
+                (Volcano, 0.35),
+                (ShieldVolcano, 0.25),
+                (LavaPlateau, 0.3),
+            ],
+            (None, Material::Sedimentary) => {
+                &[(Basin, 0.4), (Cuesta, 0.3), (Valley, 0.15), (Plateau, 0.15)]
+            }
+            (None, Material::Shield) => &[
+                (Plateau, 0.45),
+                (StructuralDome, 0.3),
+                (Basin, 0.15),
+                (Escarpment, 0.1),
+            ],
+            (None, Material::Metamorphic) => {
+                &[(StructuralDome, 0.35), (Range, 0.35), (Escarpment, 0.3)]
+            }
+            (None, _) => &[(Range, 1.)],
+        };
+        let total: f64 = options.iter().map(|o| o.1).sum();
+        let mut at = roll * total;
+        for &(kind, weight) in options {
+            if at < weight {
+                return kind;
+            }
+            at -= weight;
         }
+        options[options.len() - 1].0
     }
     fn new(p: &Province, seed: u64, c: FormControls) -> Self {
         let corridor = p.corridors.edges.first().map(|e| e.attribute);
@@ -432,6 +528,11 @@ impl Form {
             ridges: Graph::default(),
             pinned: false,
         };
+        // A dome rises about a centre rather than along an axis.
+        if kind == Shape::StructuralDome {
+            form.width = form.length * 0.8;
+            form.height *= 0.45;
+        }
         if kind.linear() {
             let root = Node {
                 id,
@@ -457,6 +558,23 @@ impl Form {
                         5,
                     );
                 }
+            }
+            match kind {
+                Shape::Range => {
+                    form.dendrites(seed, c.branching);
+                    return form;
+                }
+                Shape::FoldBelt | Shape::FaultBlocks => {
+                    form.center = p.center;
+                    form.parallels(seed, kind == Shape::FaultBlocks);
+                    return form;
+                }
+                Shape::Cuesta => {
+                    form.center = p.center;
+                    form.arcs(seed);
+                    return form;
+                }
+                _ => (),
             }
             let nodes: Vec<_> = form
                 .ridges

@@ -138,7 +138,9 @@ fn sites<'a>(g: &Ground<'_>, t: &'a Terrain, seed: u64) -> Result<Vec<Site<'a>>,
         let eligible = match f.kind {
             Shape::Crater => Some((SourceKind::FallenCore, 0.92)),
             Shape::Basin => Some((SourceKind::SaltBasin, 0.75)),
-            Shape::Volcano | Shape::Caldera => Some((SourceKind::FireVein, 1.)),
+            Shape::Volcano | Shape::Caldera | Shape::ShieldVolcano => {
+                Some((SourceKind::FireVein, 1.))
+            }
             _ => None,
         };
         if let Some((kind, suitability)) = eligible {

@@ -249,7 +249,7 @@ impl Platform {
         let (s, c) = f.bearing.sin_cos();
         let along = ((p[0] - f.center[0]) * c + (p[1] - f.center[1]) * s) / f.length;
         let grade = tilt * along.clamp(-2., 2.) * f.height;
-        let floor = if f.kind == Shape::Plateau {
+        let floor = if matches!(f.kind, Shape::Plateau | Shape::LavaPlateau) {
             220. + f.height + grade
         } else {
             36. + grade.abs() * 0.25

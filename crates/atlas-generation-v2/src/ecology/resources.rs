@@ -198,8 +198,10 @@ impl Formation<'_, '_> {
         for f in &d.terrain.forms.forms {
             use crate::landforms::Shape;
             let (kind, odds) = match f.kind {
-                Shape::Volcano | Shape::Caldera => (ResourceKind::Geothermal, 0.75),
-                Shape::Range | Shape::Escarpment => (ResourceKind::Landslide, 0.48),
+                Shape::Volcano | Shape::Caldera | Shape::ShieldVolcano | Shape::CinderCone => {
+                    (ResourceKind::Geothermal, 0.75)
+                }
+                kind if kind.crested() => (ResourceKind::Landslide, 0.48),
                 Shape::Crater => (ResourceKind::MineralVein, 0.59),
                 _ => continue,
             };

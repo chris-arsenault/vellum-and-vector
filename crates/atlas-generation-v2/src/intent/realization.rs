@@ -509,9 +509,13 @@ fn apply_bound_height(product: &mut Product, d: &GeographicIntent) -> Result<boo
     let slot = &mut forms[index];
     let same_kind = matches!(
         (slot.kind, d.outcome),
-        (Shape::Range, GeographicOutcome::Range)
-            | (Shape::Plateau, GeographicOutcome::Plateau)
-            | (Shape::Valley, GeographicOutcome::Valley)
+        (
+            Shape::Range | Shape::FoldBelt | Shape::FaultBlocks,
+            GeographicOutcome::Range
+        ) | (
+            Shape::Plateau | Shape::LavaPlateau | Shape::Mesa,
+            GeographicOutcome::Plateau
+        ) | (Shape::Valley, GeographicOutcome::Valley)
     );
     if !same_kind {
         if slot.pinned {
