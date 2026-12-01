@@ -55,6 +55,7 @@ fn offset(p: Point, bearing: f64, d: f64) -> Point {
 fn province_sites<'a>(
     g: &Ground<'_>,
     p: &'a Province,
+    seed: u64,
     sites: &mut Vec<Site<'a>>,
 ) -> Result<(), String> {
     // Interior representatives stay in C-shaped or split provinces even when the extent center does not.
@@ -101,36 +102,98 @@ fn province_sites<'a>(
             }
         }
         if p.material == Material::Sedimentary {
-            add(
-                SourceKind::GreenwoodAquifer,
-                pos,
-                0.55,
-                characteristic * 0.13,
-            );
+            if let Some(low) = lowest_ground(g, p, seed)? {
+                add(
+                    SourceKind::GreenwoodAquifer,
+                    low,
+                    0.55,
+                    characteristic * 0.13,
+                );
+            }
         }
-    } else if !land
-        && matches!(p.material, Material::OceanBasalt | Material::MarineSediment)
-        && g.height(pos)? < -750.
-        && g.ocean
-            .as_ref()
-            .map(|m| m.covers(&point(pos)))
-            .transpose()?
-            .unwrap_or(false)
-    {
-        add(
-            SourceKind::PressureLocus,
-            pos,
-            0.68,
-            characteristic.max(span(g.world.bounds) * 0.36),
+    }
+    Ok(())
+}
+/// Groundwater gathers under the low ground of bedded rock: of a few points drawn inside
+/// the province, the lowest dry one.
+fn lowest_ground(g: &Ground<'_>, p: &Province, seed: u64) -> Result<Option<Point>, String> {
+    let draw = Chance::for_seed(seed, "aquifer ground").about(&p.id.to_bytes());
+    let b = g.k.bounds(&p.geometry)?;
+    let inside = g.k.prepare_area(&p.geometry)?;
+    let mut lowest: Option<(f64, Point)> = None;
+    for i in 0..10 {
+        let q = at(
+            b,
+            draw.unit([f64::from(i), 0.]),
+            draw.unit([f64::from(i), 1.]),
         );
+        if !inside.covers(&point(q))? || !g.land(q)? {
+            continue;
+        }
+        let h = g.height(q)?;
+        if lowest.is_none_or(|(old, _)| h < old) {
+            lowest = Some((h, q));
+        }
+    }
+    Ok(lowest.map(|(_, q)| q))
+}
+/// Pressure gathers in deep, connected open water. Throw ranked points over the world and
+/// keep the deep ones offshore, spaced so loci spread across the oceans; deeper and more
+/// remote water is more suitable.
+fn pressure_sites(g: &Ground<'_>, seed: u64, sites: &mut Vec<Site<'_>>) -> Result<(), String> {
+    let Some(ocean) = g.ocean.as_ref() else {
+        return Ok(());
+    };
+    let b = g.world.bounds;
+    let reach = span(b) * 0.36;
+    let spacing = span(b) * 0.22;
+    let scatter =
+        crate::chance::Scatter::new(Chance::for_seed(seed, "pressure loci").seed(), [1, 2, 3]);
+    let mut ranked: Vec<(f64, usize)> = (0..240).map(|i| (scatter.rank(i), i)).collect();
+    // hpc-exempt: a short list of candidate throws ranked once by their drawn rank.
+    ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let mut kept: Vec<Point> = vec![];
+    for (_, i) in ranked {
+        if kept.len() >= 12 {
+            break;
+        }
+        let p = scatter.position(i, b);
+        if kept
+            .iter()
+            .any(|q| g.world.dx(p[0] - q[0]).hypot(p[1] - q[1]) < spacing)
+            || !ocean.covers(&point(p))?
+        {
+            continue;
+        }
+        let depth = -g.height(p)?;
+        let offshore = -g.coast.distance(g.canonical(p))?;
+        let suitability = crate::spatial::smooth((depth - 750.) / 2500.)
+            * crate::spatial::smooth(offshore / (span(b) * 0.08));
+        if suitability < 0.15 {
+            continue;
+        }
+        kept.push(p);
+        sites.push(Site {
+            id: Id::v5(
+                Id::from_name("pressure locus"),
+                &[seed.to_be_bytes(), (i as u64).to_be_bytes()].concat(),
+            ),
+            pos: p,
+            kind: SourceKind::PressureLocus,
+            reach,
+            axis: 0.,
+            suitability,
+            province: None,
+        });
     }
     Ok(())
 }
 fn sites<'a>(g: &Ground<'_>, t: &'a Terrain, seed: u64) -> Result<Vec<Site<'a>>, String> {
     let mut sites = vec![];
     for p in &t.structure.provinces {
-        province_sites(g, p, &mut sites)?;
+        province_sites(g, p, seed, &mut sites)?;
     }
+    pressure_sites(g, seed, &mut sites)?;
     for f in &t.forms.forms {
         if !g.mask.covers(&point(g.canonical(f.center)))? || !g.land(f.center)? {
             continue;
@@ -268,13 +331,17 @@ fn rays(
     let mut paths = vec![];
     let mut bounces = vec![];
     let step = (reach / 32.).max(1.);
-    for arm in 0..5 {
-        let mut angle = bearing + TAU * arm as f64 / 5. + draw.nth(arm).signed(root) * 0.16;
+    // A locus sends out a few rays at uneven angles rather than a regular star.
+    let arms = 3 + draw.one_of([9., 0.], 4) as i32;
+    for arm in 0..arms {
+        let mut angle =
+            bearing + TAU * (f64::from(arm) + 0.4 * draw.nth(arm).signed(root)) / f64::from(arms);
         let mut p = root;
         let mut ray = vec![Position::XY(p)];
         let mut depth = g.height(p)?;
         let mut reflected = false;
         for _ in 0..32 {
+            angle += refraction(g, p, angle, step)?;
             let mut q = offset(p, angle, step);
             if !contains(g.world.bounds, g.canonical(q)) {
                 break;
@@ -313,6 +380,19 @@ fn rays(
         },
         bounces,
     ))
+}
+/// How far a ray turns over one step. Like a swell it slows over shallower water and bends
+/// toward it, more sharply the steeper the seabed it crosses.
+fn refraction(g: &Ground<'_>, p: Point, angle: f64, step: f64) -> Result<f64, String> {
+    let e = step * 0.28;
+    let gx = (g.height([p[0] + e, p[1]])? - g.height([p[0] - e, p[1]])?) / (2. * e);
+    let gy = (g.height([p[0], p[1] + e])? - g.height([p[0], p[1] - e])?) / (2. * e);
+    let rise = gx.hypot(gy) * step;
+    if rise <= 0. {
+        return Ok(0.);
+    }
+    let shallower = gy.atan2(gx);
+    Ok(0.3 * (shallower - angle).sin() * (rise / 400.).min(1.))
 }
 fn realize(
     g: &Ground<'_>,

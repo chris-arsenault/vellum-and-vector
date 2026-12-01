@@ -93,6 +93,34 @@ fn controls() -> SourceControls {
 }
 
 #[test]
+fn open_deep_water_founds_spaced_pressure_loci_with_uneven_rays_at_default_settings() {
+    let k = NativeGeos::new(0.01).unwrap();
+    let t = terrain();
+    let (mut loci, mut arms) = (0, std::collections::BTreeSet::new());
+    for seed in [3, 5, 7, 11, 13, 17] {
+        let result =
+            MagicSources::generate(&k, &t, seed, &SourceControls::default(), None).unwrap();
+        let pressure: Vec<_> = result
+            .records
+            .iter()
+            .filter(|s| s.body.kind() == SourceKind::PressureLocus)
+            .collect();
+        for (i, a) in pressure.iter().enumerate() {
+            for b in &pressure[i + 1..] {
+                let d = (a.origin[0] - b.origin[0]).hypot(a.origin[1] - b.origin[1]);
+                assert!(d > 50_000., "loci {d} m apart");
+            }
+            if let Geometry::MultiLineString { coordinates } = &a.geometry {
+                arms.insert(coordinates.len());
+            }
+        }
+        loci += pressure.len();
+    }
+    assert!(loci >= 8, "{loci} pressure loci over six worlds");
+    assert!(arms.len() > 1, "every locus sent {arms:?} rays");
+}
+
+#[test]
 fn deep_rays_stay_in_water_and_land_veins_follow_a_fracture() {
     let k = NativeGeos::new(0.01).unwrap();
     let t = terrain();
