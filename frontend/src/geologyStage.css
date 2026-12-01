@@ -127,28 +127,40 @@
   flex-wrap: wrap;
   gap: 6px;
 }
-/* One stage's settings. Modal while settings are chosen; docked beside the map while a
-   tool takes points from it. */
+/* One stage's settings, docked beside the map so the open step's features can be chosen
+   on it. */
 .generation-stage-dialog {
-  width: min(520px, calc(100vw - 32px));
-  max-height: calc(100vh - 64px);
+  position: fixed;
+  inset: 72px 16px auto auto;
+  z-index: 12;
+  margin: 0;
+  width: min(380px, calc(100vw - 32px));
+  max-height: calc(100vh - 96px);
   overflow: auto;
   padding: 0 16px 16px;
   border: 1px solid #b4c2a8;
   border-radius: 8px;
   background: #fbfcf9;
   color: #1f2d25;
-}
-.generation-stage-dialog::backdrop {
-  background: #0006;
-}
-.generation-stage-dialog[data-docked="true"] {
-  position: fixed;
-  inset: 72px 16px auto auto;
-  margin: 0;
-  width: min(380px, calc(100vw - 32px));
-  max-height: calc(100vh - 96px);
   box-shadow: 0 6px 24px #0004;
+}
+.generation-attributes {
+  display: grid;
+  gap: 2px;
+  margin: 8px 0 0;
+  font-size: 0.85em;
+}
+.generation-attributes div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+}
+.generation-attributes dt {
+  color: #5c6e60;
+}
+.generation-attributes dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
 }
 .generation-stage-dialog .drawer-heading {
   position: sticky;

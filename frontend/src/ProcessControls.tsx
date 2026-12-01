@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useState, type FormEvent } from "react";
 import type { ProcessPanel } from "@atlas/map";
 import type { GeologySession } from "./useGeologySession";
 
@@ -81,14 +81,13 @@ function readField(form: FormData, key: string, value: unknown): unknown {
   }
 }
 
+/** A process's settings, applied together. */
 export function ProcessControls({
   process,
   session,
-  children,
 }: {
   process: ProcessPanel;
   session: GeologySession;
-  children?: ReactNode;
 }) {
   const [error, setError] = useState("");
   const settings = Object.entries(process.controls);
@@ -105,29 +104,21 @@ export function ProcessControls({
       setError(String(failure));
     }
   }
+  if (settings.length === 0) return null;
   return (
-    <details className="generation-process">
-      <summary>{process.name}</summary>
-      {process.notices.map((message, index) => (
-        <p className="hint" key={index}>
-          {message}
-        </p>
-      ))}
-      <button
-        type="button"
-        disabled={session.busy}
-        onClick={() => void session.change({ kind: "reroll", owner: process.owner })}
-      >
-        Reroll {process.name.toLowerCase()}
-      </button>
+    <div className="geology-group generation-process">
+      <h4>Settings</h4>
       <form key={JSON.stringify(process.controls)} onSubmit={apply}>
         {settings.map(([key, value]) => (
           <Field key={key} name={key} value={value} />
         ))}
         {error && <p role="alert">{error}</p>}
-        {settings.length > 0 && <button disabled={session.busy}>Apply settings</button>}
+        <div className="geology-actions">
+          <button className="geology-go" disabled={session.busy}>
+            Apply settings
+          </button>
+        </div>
       </form>
-      {children}
-    </details>
+    </div>
   );
 }

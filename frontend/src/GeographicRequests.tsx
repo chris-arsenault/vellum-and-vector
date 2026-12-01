@@ -306,7 +306,7 @@ function references(model: Model, d: GeographicIntent, mode: Mode) {
   const owners = all.slice(0, all.indexOf(model.open) + 1);
   const items = new Map(
     model.stage.features
-      .filter((f) => owners.includes(f.owner))
+      .filter((f) => (owners as string[]).includes(f.owner))
       .filter((f) => mode !== "inside" || ["Polygon", "MultiPolygon"].includes(f.geometry.type))
       .map((f) => [f.id, model.names.get(f.id) ?? f.kind + " " + f.id.slice(0, 6)])
   );

@@ -25,9 +25,18 @@ interface Props {
   place(point: Point): void;
 }
 const casing = new Stroke({ color: "#fffdf2cc", width: 3 });
-// A clear fill lets a click anywhere inside an outline select it.
+// A clear fill lets a click anywhere inside an outline select it. Point features, such as
+// vents, springs and settlements, show as marks.
 const plain = [
-  new Style({ stroke: casing, fill: new Fill({ color: "#ffffff01" }) }),
+  new Style({
+    stroke: casing,
+    fill: new Fill({ color: "#ffffff01" }),
+    image: new Circle({
+      radius: 4,
+      fill: new Fill({ color: "#fffdf2" }),
+      stroke: new Stroke({ color: "#3d3327", width: 1.5 }),
+    }),
+  }),
   new Style({ stroke: new Stroke({ color: "#3d3327", width: 1 }) }),
 ];
 const chosen = [
@@ -35,6 +44,11 @@ const chosen = [
   new Style({
     stroke: new Stroke({ color: "#ffd84a", width: 3 }),
     fill: new Fill({ color: "#ffd84a2e" }),
+    image: new Circle({
+      radius: 6,
+      fill: new Fill({ color: "#ffd84a" }),
+      stroke: new Stroke({ color: "#2b2118", width: 2 }),
+    }),
   }),
 ];
 const sketch = [

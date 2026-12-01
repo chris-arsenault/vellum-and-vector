@@ -1,8 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { ErrorMessage } from "./ErrorMessage";
 import { GeologyStep } from "./GeologyStep";
-import { GeographicRequests } from "./GeographicRequests";
-import { ProcessControls } from "./ProcessControls";
+import { ProcessStep } from "./ProcessStep";
 import type { GeologySession } from "./useGeologySession";
 import type { GeologyStageModel } from "./useGeologyStage";
 
@@ -15,29 +14,20 @@ interface Props {
   close(): void;
 }
 /**
- * The settings of one stage. A later stage's settings cover the map while they are being
- * chosen. Geology's steps choose and draw shapes on the map, so their dialog docks beside
- * it, as does any stage's dialog while a tool takes points from the map.
+ * The settings of one stage, docked beside the map. Each step or process opens in turn;
+ * the open one's features are outlined on the map and chosen there or from its list.
  */
 export function GenerationStageDialog({ name, geology, model, session, close }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const docked = geology || model.tool !== null;
   useEffect(() => {
     const element = dialog.current;
-    if (!element) return;
-    if (element.open) element.close();
-    if (docked) element.show();
-    else element.showModal();
-  }, [docked]);
-  useEffect(() => {
-    const element = dialog.current;
+    element?.show();
     return () => element?.close();
   }, []);
   return (
     <dialog
       ref={dialog}
       className="generation-stage-dialog"
-      data-docked={docked}
       aria-label={`${name} settings`}
       onCancel={(event) => {
         event.preventDefault();
@@ -82,22 +72,29 @@ function ProcessSettings({
 }) {
   return (
     <>
-      <button
-        type="button"
-        disabled={session.busy}
-        onClick={() => void session.change({ kind: "rerollStage", stage: name })}
-      >
-        Reroll {name.toLowerCase()}
-      </button>
-      {model.stage.processes
-        ?.filter((process) => process.stage === name)
-        .map((process) => (
-          <ProcessControls key={process.owner} process={process} session={session}>
-            {process.owner === "rivers-lakes" && (
-              <GeographicRequests model={{ ...model, open: "rivers-lakes" }} />
-            )}
-          </ProcessControls>
-        ))}
+      <div className="geology-reroll">
+        <button
+          type="button"
+          disabled={session.busy}
+          onClick={() => void session.change({ kind: "rerollStage", stage: name })}
+        >
+          Reroll {name.toLowerCase()}
+        </button>
+        <p className="hint">Rolls every process of this stage again with the same settings.</p>
+      </div>
+      <div className="geology-steps">
+        {model.stage.processes
+          ?.filter((process) => process.stage === name)
+          .map((process, index) => (
+            <ProcessStep
+              key={process.owner}
+              process={process}
+              number={index + 1}
+              model={model}
+              session={session}
+            />
+          ))}
+      </div>
     </>
   );
 }

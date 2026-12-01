@@ -30,10 +30,13 @@ export interface GeologyControls {
 export interface GeologyFeature {
   dimensions?: [number, number] | null;
   id: string;
-  owner: GeologyProduct;
+  /** The geology step or later process that made the feature. */
+  owner: string;
   kind: string;
   geometry: Geometry;
   pinned: boolean;
+  /** What a later process recorded about the feature as it made it. */
+  attributes?: Record<string, unknown> | null;
 }
 export interface GeologyPreview {
   processes?: ProcessPanel[];

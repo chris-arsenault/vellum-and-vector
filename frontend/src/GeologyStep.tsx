@@ -1,5 +1,6 @@
-import { useEffect, useId, useMemo, useRef } from "react";
+import { useId } from "react";
 import type { GeologyProduct } from "@atlas/map";
+import { FeatureList } from "./FeatureList";
 import { StepFields } from "./GeologyFields";
 import { GeographicRequests } from "./GeographicRequests";
 import { HeightTool, ShapeTools } from "./GeologyTools";
@@ -37,7 +38,7 @@ export function GeologyStep({ model, step, number }: Props & { number: number })
           <p className="hint">{stepAbout[step]}</p>
           <Reroll model={model} step={step} />
           <Settings model={model} step={step} />
-          <GeographicRequests model={model}>
+          <GeographicRequests model={{ ...model, open: step }}>
             {step === "elevation" ? (
               <HeightTool model={model} />
             ) : (
@@ -94,48 +95,17 @@ function Settings({ model, step }: Props) {
 function Shapes({ model, step }: Props) {
   const { features, names, selected } = model;
   const [, plural] = stepShapes[step] ?? ["shape", "Shapes"];
-  const chosen = useRef<HTMLButtonElement>(null);
-  const chosenId = selected?.id;
-  // Read down the list by kind: Caldera 1, Caldera 2, Range 1.
-  const listed = useMemo(() => {
-    const name = (id: string) => names.get(id) ?? "";
-    return [...features].sort((a, b) =>
-      name(a.id).localeCompare(name(b.id), "en", { numeric: true })
-    );
-  }, [features, names]);
-  // A shape picked on the map may sit outside the visible part of the list. Current browsers
-  // return a promise from scrolling, which an effect must not hand back as its cleanup.
-  useEffect(() => {
-    chosen.current?.scrollIntoView({ block: "nearest" });
-  }, [chosenId]);
   return (
-    <div className="geology-group">
-      <h4>
-        {plural} <span>{features.length}</span>
-      </h4>
-      {features.length ? (
-        <p className="hint">Choose one here or click it on the map.</p>
-      ) : (
-        <p className="hint">This step made none on this map.</p>
-      )}
-      <ul className="geology-shapes">
-        {listed.map((feature) => (
-          <li key={feature.id}>
-            <button
-              type="button"
-              ref={feature.id === chosenId ? chosen : undefined}
-              aria-pressed={feature.id === chosenId}
-              onClick={() => model.select(feature.id)}
-            >
-              {names.get(feature.id)}
-              {feature.pinned && <small>kept</small>}
-            </button>
-          </li>
-        ))}
-      </ul>
+    <FeatureList
+      features={features}
+      names={names}
+      selected={selected}
+      select={model.select}
+      plural={plural}
+    >
       {selected && (
         <ShapeTools model={model} feature={selected} name={names.get(selected.id) ?? ""} />
       )}
-    </div>
+    </FeatureList>
   );
 }

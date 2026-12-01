@@ -52,7 +52,8 @@ function useSettings(stage: GeologyPreview, steps: GeologyProduct[]) {
 export function useGeologyStage(session: GeologySession, stage: GeologyPreview) {
   const scale = stageScale(stage);
   const steps = stepsOf(scale);
-  const [open, setOpen] = useState<GeologyProduct>(steps[0]);
+  /** The open geology step or later process; its features are outlined on the map. */
+  const [open, setOpen] = useState<string>(steps[0]);
   const [chosen, setChosen] = useState("");
   const [tool, setTool] = useState<DrawTool | null>(null);
   const [points, setPoints] = useState<Point[]>([]);
@@ -92,7 +93,7 @@ export function useGeologyStage(session: GeologySession, stage: GeologyPreview) 
     busy: session.busy,
     selected: features.find((feature) => feature.id === chosen),
     drawing: open === "elevation" || tool !== null,
-    show(step: GeologyProduct) {
+    show(step: string) {
       setOpen(step);
       setChosen("");
       rest();

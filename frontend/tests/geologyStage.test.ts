@@ -21,6 +21,15 @@ const isle = {
     ],
   },
 };
+/** A feature the hydrology stage made, inspected on its own from that stage's settings. */
+const spring = {
+  id: "spring",
+  owner: "rivers-lakes",
+  kind: "spring",
+  pinned: false,
+  attributes: { dischargeM3s: 3.25 },
+  geometry: { type: "Point", coordinates: [50, 50] },
+};
 /** The geology every supplied reply shares; the scenario's map spans 0 to 100 each way. */
 const geology = {
   processes: [
@@ -51,7 +60,7 @@ const geology = {
   bounds: [0, 0, 100, 100],
   width: 2,
   height: 2,
-  features: [isle],
+  features: [isle, spring],
   coverage: null,
   corridors: [],
   lineage: [],
@@ -169,6 +178,22 @@ test("@generation the sidebar lists the stages and runs the next one on request"
   await expect
     .poll(() => lastChange(page))
     .toEqual({ kind: "rerollStage", stage: "Continental geology" });
+});
+
+test("@generation a later stage's process shows its own features for inspection", async ({
+  page,
+}) => {
+  await generateWorld(page);
+  const panel = await stageSettings(page, "Hydrology");
+  // The stage opens on its first process, whose features are outlined on the map.
+  await expect(step(panel, "Rivers and lakes")).toHaveAttribute("aria-expanded", "true");
+  await expect(mapCanvas(page).locator(".geology-outlines canvas")).toHaveCount(1);
+  const listed = panel.getByRole("button", { name: "Spring 1", exact: true });
+  await expect(listed).toHaveAttribute("aria-pressed", "false");
+  await mapCanvas(page).click();
+  await expect(listed).toHaveAttribute("aria-pressed", "true");
+  await expect(panel.locator(".generation-attributes")).toContainText("dischargeM3s");
+  await expect(panel.locator(".generation-attributes")).toContainText("3.25");
 });
 
 test("@generation apply climate controls from the generation sidebar", async ({ page }) => {

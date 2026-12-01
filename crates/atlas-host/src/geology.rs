@@ -762,17 +762,24 @@ impl Workspace {
                        kind: &str,
                        geometry: &Geometry,
                        pin: bool,
-                       dimensions: Option<[f64; 2]>|
+                       (dimensions, attributes): (Option<[f64; 2]>, Value)|
          -> io::Result<()> {
             if let Some(shape) = clip(geometry)? {
                 features.push(
-                        json!({"id":id,"owner":owner,"kind":kind,"geometry":shape,"pinned":pin,"dimensions":dimensions}),
+                        json!({"id":id,"owner":owner,"kind":kind,"geometry":shape,"pinned":pin,"dimensions":dimensions,"attributes":attributes}),
                     );
             }
             Ok(())
         };
         for m in &d.geology.land().map_err(error)?.land {
-            add(m.id, LAND, "Landmass", &m.geometry, m.pinned, None)?;
+            add(
+                m.id,
+                LAND,
+                "Landmass",
+                &m.geometry,
+                m.pinned,
+                (None, Value::Null),
+            )?;
         }
         for p in &d.geology.rock().map_err(error)?.provinces {
             add(
@@ -781,7 +788,7 @@ impl Workspace {
                 &format!("{:?}", p.material),
                 &p.geometry,
                 p.pinned,
-                None,
+                (None, Value::Null),
             )?;
         }
         for f in &d.geology.forms().map_err(error)?.forms {
@@ -791,7 +798,17 @@ impl Workspace {
                 f.kind.name(),
                 &f.geometry(),
                 f.pinned,
-                Some([f.height, f.width]),
+                (Some([f.height, f.width]), Value::Null),
+            )?;
+        }
+        for (owner, f) in process_features(&d.geology) {
+            add(
+                f.id,
+                owner,
+                &f.kind,
+                &f.geometry,
+                false,
+                (None, f.attributes),
             )?;
         }
         let corridors = preview_corridors(&d, clip)?;
@@ -833,6 +850,21 @@ impl Workspace {
     }
 }
 pub use storage::{copy_saved, delete_map};
+
+/// Each later process's features as it made them, so one stage's contribution can be
+/// inspected on its own before later stages amend it.
+fn process_features(g: &Geology) -> Vec<(&str, atlas_generation_v2::stage::ProcessFeature)> {
+    g.products
+        .iter()
+        .filter_map(|(owner, revision)| match &revision.value {
+            atlas_generation_v2::geology::Product::Geography(outcome) => {
+                Some((owner.as_str(), outcome))
+            }
+            _ => None,
+        })
+        .flat_map(|(owner, outcome)| outcome.features().into_iter().map(move |f| (owner, f)))
+        .collect()
+}
 
 fn adopt_coasts(d: &mut Draft, store: &dyn MapAccess, source: MapRef) -> io::Result<()> {
     let map = store.open(&source)?;

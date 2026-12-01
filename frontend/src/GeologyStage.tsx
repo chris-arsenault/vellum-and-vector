@@ -71,17 +71,19 @@ function Stages({ session, stage, engine }: StagesProps) {
     model.draw(null);
     setOpened(null);
   };
+  // Opening a stage opens its first step, so its features show on the map at once.
+  const open = (name: string) => {
+    const first =
+      name === stage.stages?.[0]?.name
+        ? model.steps[0]
+        : stage.processes?.find((process) => process.stage === name)?.owner;
+    if (first) model.show(first);
+    setOpened(name);
+  };
   return (
     <>
-      <GenerationStages
-        stage={stage}
-        session={session}
-        open={(name) => {
-          model.draw(null);
-          setOpened(name);
-        }}
-      />
-      <InstructionOverlay engine={engine} model={model} geology={geology} />
+      <GenerationStages stage={stage} session={session} open={open} />
+      <InstructionOverlay engine={engine} model={model} inspecting={opened !== null} />
       {opened && (
         <GenerationStageDialog
           name={opened}
@@ -94,21 +96,22 @@ function Stages({ session, stage, engine }: StagesProps) {
     </>
   );
 }
+/** Outlines the open step's or process's features while a stage's settings are open. */
 function InstructionOverlay({
   engine,
   model,
-  geology,
+  inspecting,
 }: {
   engine: StagesProps["engine"];
   model: GeologyStageModel;
-  geology: boolean;
+  inspecting: boolean;
 }) {
-  if (!geology && model.tool === null) return null;
+  if (!inspecting && model.tool === null) return null;
   return (
     <GeologyOverlay
       engine={engine}
-      features={geology ? model.features : []}
-      selected={geology ? (model.selected?.id ?? "") : ""}
+      features={inspecting ? model.features : []}
+      selected={inspecting ? (model.selected?.id ?? "") : ""}
       points={model.points}
       closed={model.tool === "coast" || model.tool === "area"}
       drawing={model.drawing}

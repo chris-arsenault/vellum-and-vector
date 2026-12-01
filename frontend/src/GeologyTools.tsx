@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import type { GeologyFeature } from "@atlas/map";
+import type { GeologyFeature, GeologyProduct } from "@atlas/map";
 import type { GeologyStageModel as Model } from "./useGeologyStage";
 import { heightAt, lengthUnit, stepShapes, type Point } from "./geologySteps";
 
@@ -27,7 +27,7 @@ function KeepShape({ model, feature }: ShapeProps) {
   if (feature.pinned)
     return (
       <p className="geology-kept">
-        Kept. Rerolls leave this {stepShapes[feature.owner]?.[0]} as it is.
+        Kept. Rerolls leave this {stepShapes[feature.owner as GeologyProduct]?.[0]} as it is.
       </p>
     );
   return (
