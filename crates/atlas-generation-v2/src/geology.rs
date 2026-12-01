@@ -379,6 +379,17 @@ impl Stage<'_> {
         }
         Ok(candidate)
     }
+    /// The relief wavelength and the lateral reach of tectonic belts. A region reads
+    /// the same relief as its world at a finer sampling distance, so its hills are the
+    /// parent's hills with more detail; local maps scale relief to their own ground.
+    fn relief_scales(&self) -> Result<(f64, Option<f64>), String> {
+        let s = self.settings;
+        if s.local.is_some() {
+            return Ok((s.scale.measures(self.frame, s.local).length(0.55), None));
+        }
+        let world = s.scale.measures(self.world_frame()?, None);
+        Ok((world.length(0.55), Some(world.length(0.045).min(135_000.))))
+    }
     /// The frame of the whole world this map belongs to.
     fn world_frame(&self) -> Result<Bounds, String> {
         Ok(self
@@ -523,23 +534,8 @@ impl Stage<'_> {
                 local: s.local.is_some(),
                 frame: self.frame,
                 footprint: self.footprint.cloned(),
-                // A region reads the same relief as its world at a finer sampling
-                // distance, so its hills are the parent's hills with more detail.
-                wavelength: if s.local.is_some() {
-                    s.scale.measures(self.frame, s.local).length(0.55)
-                } else {
-                    s.scale.measures(self.world_frame()?, None).length(0.55)
-                },
-                belt_width: if s.local.is_some() {
-                    None
-                } else {
-                    Some(
-                        s.scale
-                            .measures(self.world_frame()?, None)
-                            .length(0.045)
-                            .min(135_000.),
-                    )
-                },
+                wavelength: self.relief_scales()?.0,
+                belt_width: self.relief_scales()?.1,
                 seed,
                 roughness: s.roughness,
                 continents: g.land()?.clone(),

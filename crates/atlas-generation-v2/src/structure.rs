@@ -283,20 +283,9 @@ impl Structure {
                     spread: 0.6,
                     chance: local_draw.nth(9),
                 };
-                let zone = if corridors.edges.is_empty() {
-                    None
-                } else {
-                    ragged::band(kernel, &ragged::paths(&corridors.geometry()), reach)?
-                };
-                let split = |op| -> Result<Option<Geometry>, String> {
-                    Ok(match &zone {
-                        Some(z) => kernel.overlay(&p.geometry, z, op)?.and_then(polygon),
-                        None => None,
-                    })
-                };
-                let inclusion = split(Overlay::Intersection)?;
-                let remainder = split(Overlay::Difference)?;
-                if let (Some(geometry), Some(remainder)) = (inclusion, remainder) {
+                if let Some((geometry, remainder)) =
+                    ragged::split_about(kernel, &p.geometry, &corridors, reach)?
+                {
                     let center = xy(kernel.interior_position(&geometry)?);
                     let material = p.terrane_material(setting, controls, local_draw);
                     let local = Province {

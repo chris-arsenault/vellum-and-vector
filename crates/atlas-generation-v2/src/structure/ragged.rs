@@ -62,6 +62,29 @@ pub(super) fn band(
     k.union_all(&pieces)
 }
 
+/// The part of `host` within a band about a traced contact, and the rest of it; none
+/// when the trace is empty or the band leaves nothing on either side.
+pub(super) fn split_about<A>(
+    k: &dyn SpatialKernel,
+    host: &Geometry,
+    trace: &Graph<A>,
+    reach: Reach,
+) -> Result<Option<(Geometry, Geometry)>, String> {
+    if trace.edges.is_empty() {
+        return Ok(None);
+    }
+    let Some(zone) = band(k, &paths(&trace.geometry()), reach)? else {
+        return Ok(None);
+    };
+    let inside = k
+        .overlay(host, &zone, Overlay::Intersection)?
+        .and_then(polygon);
+    let outside = k
+        .overlay(host, &zone, Overlay::Difference)?
+        .and_then(polygon);
+    Ok(inside.zip(outside))
+}
+
 /// The rings of a polygonal shape as courses.
 pub(super) fn rings(shape: &Geometry) -> Result<Vec<Vec<Point>>, String> {
     Ok(crate::continents::polygons(shape)?
