@@ -255,6 +255,7 @@ describe("Rust crate dependency boundary", () => {
       "atlas-publication": publication,
       "atlas-chance": ["atlas-map", "rustfft"], // Spatial power spectra on the execution host.
       "atlas-generation-v2": [
+        "ts-rs",
         "atlas-hpc",
         "atlas-chance",
         "atlas-map",

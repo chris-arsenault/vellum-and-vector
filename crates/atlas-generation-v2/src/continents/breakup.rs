@@ -231,7 +231,7 @@ pub(super) fn embayment(
 
 pub(super) fn islands(
     k: &dyn SpatialKernel,
-    frame: Bounds,
+    coord: WorldFrame,
     seed: u64,
     c: &CoastControls,
     world: &mut Continents,
@@ -241,9 +241,21 @@ pub(super) fn islands(
         return Ok(());
     }
     let draw = Chance::for_seed(seed, "offshore island systems");
-    let coast = world.index(k)?;
+    let frame = coord.bounds;
+    let coast = match coord.width() {
+        Some(w) => world
+            .in_chart(
+                k,
+                Bounds(frame.0 - w / 2., frame.1, frame.2 + w / 2., frame.3),
+                w,
+                true,
+            )?
+            .index(k)?,
+        None => world.index(k)?,
+    };
     let mut groups = vec![];
     let sites = Islands {
+        coord,
         k,
         frame,
         seed,
@@ -258,7 +270,7 @@ pub(super) fn islands(
         &world
             .land
             .iter()
-            .map(|m| m.geometry.clone())
+            .flat_map(|m| coord.copies(&m.geometry))
             .collect::<Vec<_>>(),
     )?;
     if let Some(channel) = channel {
@@ -277,10 +289,9 @@ pub(super) fn islands(
             };
             m.geometry = g;
         }
-        occupied = match occupied {
-            Some(g) => k.union_all(&[g, m.geometry.clone()])?,
-            None => Some(m.geometry.clone()),
-        };
+        let mut obstacles = coord.copies(&m.geometry);
+        obstacles.extend(occupied.take());
+        occupied = k.union_all(&obstacles)?;
         world.land.push(Arc::new(m));
     }
     Ok(())
@@ -305,6 +316,7 @@ fn longest_shore(
     Ok(Some((longest.0, line)))
 }
 struct Islands<'a> {
+    coord: WorldFrame,
     k: &'a dyn SpatialKernel,
     frame: Bounds,
     seed: u64,
@@ -315,6 +327,7 @@ struct Islands<'a> {
 impl Islands<'_> {
     fn shelf_chains(&self, world: &Continents, groups: &mut Vec<Landmass>) -> Result<(), String> {
         let Islands {
+            coord,
             k,
             frame,
             seed,
@@ -351,7 +364,7 @@ impl Islands<'_> {
                 for sign in [-1., 1.] {
                     let d = sign * spacing * 1.8;
                     let at = [p[0] - s * d, p[1] + cos * d];
-                    if coast.distance(at)? < -size * 1.8 && edge_distance(frame, at) > size * 1.8 {
+                    if coast.distance(at)? < -size * 1.8 && coord.margin(at) > size * 1.8 {
                         islands.push(lobe(
                             at,
                             [size * 1.55, size * 0.65],
@@ -379,6 +392,7 @@ impl Islands<'_> {
     }
     fn ocean_tracks(&self, groups: &mut Vec<Landmass>) -> Result<(), String> {
         let Islands {
+            coord,
             k,
             frame,
             seed,
@@ -400,10 +414,10 @@ impl Islands<'_> {
                     plume.unit([j as f64, 0.]),
                     plume.unit([j as f64, 1.]),
                 );
-                let room = (-coast.distance(p)?).min(edge_distance(frame, p)).min(
+                let room = (-coast.distance(p)?).min(coord.margin(p)).min(
                     heads
                         .iter()
-                        .map(|q| (p[0] - q[0]).hypot(p[1] - q[1]))
+                        .map(|q| coord.dx(p[0] - q[0]).hypot(p[1] - q[1]))
                         .fold(f64::INFINITY, f64::min),
                 );
                 if room > radius * 6. && best.is_none_or(|(score, _)| room > score) {
@@ -427,7 +441,7 @@ impl Islands<'_> {
             let emerged = 1 + plume.one_of([6., 0.], 3);
             for j in 1..(emerged + 5) {
                 walker.advance(0.19 * plume.signed([j as f64, 3.]), radius * 2.8);
-                if edge_distance(frame, walker.point) < radius
+                if coord.margin(walker.point) < radius
                     || coast.distance(walker.point)? > -radius * 2.
                 {
                     break;

@@ -36,6 +36,24 @@ fn main() -> std::io::Result<()> {
     )?;
     // Authored-map calls (ADR 0019): the host's call types and the terrain shapes they carry.
     let authoring_cfg = ts_rs::Config::default();
+    use atlas_generation_v2::intent::{GeographicIntent, GeographicOutcome, Placement};
+    use ts_rs::TS;
+    fs::write(
+        map.with_file_name("generatedGeography.ts"),
+        format!(
+            "{header}{}\n",
+            [
+                atlas_generation_v2::scale::Quality::decl(&authoring_cfg),
+                atlas_generation_v2::scale::Projection::decl(&authoring_cfg),
+                atlas_generation_v2::scale::Geography::decl(&authoring_cfg),
+                GeographicOutcome::decl(&authoring_cfg),
+                Placement::decl(&authoring_cfg),
+                GeographicIntent::decl(&authoring_cfg)
+            ]
+            .map(|decl| format!("export {decl}"))
+            .join("\n")
+        ),
+    )?;
     fs::write(
         map.with_file_name("generatedAuthoring.ts"),
         format!(

@@ -7,7 +7,9 @@ use atlas_generation_v2::{
     continents::CoastControls,
     elevation::HeightAnchor,
     geology::{amend_form, Geology, LocalScale, Settings, Stage, FORMS, HEIGHT, LAND, ROCK},
+    intent::GeographicIntent,
     landforms::FormControls,
+    scale::{Geography, Quality, Scale},
     spatial::{contains as contains_point, valid, Point},
     structure::StructureControls,
     surface::Surface,
@@ -79,6 +81,14 @@ pub enum Action {
     Defaults {
         local: Option<LocalScale>,
     },
+    Estimate {
+        adopt: Option<MapRef>,
+        quality: Option<Quality>,
+        frame: Option<Bounds>,
+        selection: Option<Box<RegionSelection>>,
+        local: Option<LocalScale>,
+        centered_width: Option<f64>,
+    },
     Available {
         map: MapRef,
     },
@@ -89,6 +99,8 @@ pub enum Action {
         viewer: bool,
         local: Option<LocalScale>,
         centered_width: Option<f64>,
+        quality: Option<Quality>,
+        geography: Option<Geography>,
         seed: Option<i32>,
         adopt: Option<MapRef>,
         frame: Option<Bounds>,
@@ -150,6 +162,17 @@ impl Controls {
     rename_all_fields = "camelCase"
 )]
 pub enum Edit {
+    KeepHeight {
+        feature: Id,
+        height: f64,
+    },
+    /// Insert or replace related declarations together before the owning processes run.
+    Declare {
+        instructions: Vec<GeographicIntent>,
+    },
+    Forget {
+        instruction: Id,
+    },
     Seed {
         seed: i32,
     },
@@ -187,6 +210,128 @@ struct Changed {
     from: Id,
     publish_as: Option<String>,
 }
+fn selection_chart(
+    selection: &RegionSelection,
+    parent: &atlas_map::MapDescriptor,
+    k: &dyn SpatialKernel,
+    centered_width: Option<f64>,
+) -> io::Result<Geometry> {
+    use atlas_publication::features::chart::{working, Chart};
+    let space = parent
+        .spaces
+        .iter()
+        .find(|s| s.id == selection.space_id && s.id == parent.primary_space_id)
+        .ok_or_else(|| error("Region belongs to another map space"))?;
+    let domain = atlas_map::regions::as_geometry(&parent.footprint);
+    let chart = Chart {
+        domain: &domain,
+        bounds: space.bounds,
+        cylindrical: space.periodic_width.is_some(),
+    };
+    let shape = atlas_map::regions::as_geometry(&selection.geometry);
+    let shape = if chart.cylindrical {
+        let b = k.bounds(&shape).map_err(error)?;
+        if b.1 < space.bounds.1
+            || b.3 > space.bounds.3
+            || b.2 - b.0 > space.bounds.2 - space.bounds.0 + space.precision
+        {
+            return Err(error("Region extends beyond its parent map"));
+        }
+        chart.geometry(&shape, k).map_err(error)?
+    } else {
+        shape
+    };
+    if !atlas_map::regions::contains_outline(&domain, &shape, k).map_err(error)? {
+        return Err(error("Region extends beyond its parent map"));
+    }
+    let bounds = chart.compact_bounds(&shape, k).map_err(error)?;
+    if let Some(width) = centered_width {
+        if !width.is_finite() || width <= 0. {
+            return Err(error("Local frame width must be finite and positive"));
+        }
+        let (x, y) = ((bounds.0 + bounds.2) / 2., (bounds.1 + bounds.3) / 2.);
+        let frame = Bounds(
+            x - width / 2.,
+            y - width * 0.375,
+            x + width / 2.,
+            y + width * 0.375,
+        );
+        let mask = working(&domain, frame, space.periodic_width, k).map_err(error)?;
+        return k
+            .clip_by_rect(&mask, frame)
+            .map_err(error)?
+            .and_then(atlas_map::regions::polygon)
+            .ok_or_else(|| error("Local frame lies outside parent"));
+    }
+    working(&shape, bounds, space.periodic_width, k).map_err(error)
+}
+fn child_local(parent: Option<LocalScale>, requested: Option<LocalScale>) -> Option<LocalScale> {
+    requested.or_else(|| {
+        parent.map(|level| match level {
+            LocalScale::City => LocalScale::Street {
+                hex_size: atlas_publication::profile::HexSize::ThreeMetres,
+            },
+            other => other,
+        })
+    })
+}
+
+fn sampling_estimate(
+    store: &dyn MapAccess,
+    root: &Path,
+    quality: Option<Quality>,
+    (frame, adopt): (Option<Bounds>, Option<&MapRef>),
+    selection: Option<&RegionSelection>,
+    (local, centered_width): (Option<LocalScale>, Option<f64>),
+) -> io::Result<Value> {
+    let (scale, area, bounds, local) = if let Some(selection) = selection {
+        let parent = store.open(&selection.parent)?;
+        let kernel = NativeGeos::new(parent.spaces[0].precision).map_err(error)?;
+        let shape = selection_chart(selection, &parent, &kernel, centered_width)?;
+        let area = kernel.area(&shape).map_err(error)?;
+        let (prior, parent_local) = storage::sampling(root, &selection.parent)?;
+        (
+            prior.child(area, selection.region_path.len(), quality),
+            area,
+            kernel.bounds(&shape).map_err(error)?,
+            child_local(parent_local, local),
+        )
+    } else if let Some(source) = adopt {
+        let map = store.open(source)?;
+        let kernel = NativeGeos::new(map.spaces[0].precision).map_err(error)?;
+        let area = kernel
+            .area(&atlas_map::regions::as_geometry(&map.footprint))
+            .map_err(error)?;
+        (
+            Scale {
+                quality: quality.unwrap_or_default(),
+                level: map.region_scale.level,
+            },
+            area,
+            map.bounds,
+            local,
+        )
+    } else {
+        let frame = frame.unwrap_or(Bounds(0., 0., 6e6, 3e6));
+        if !valid(frame) {
+            return Err(error("Invalid world bounds"));
+        }
+        (
+            Scale {
+                quality: quality.unwrap_or_default(),
+                level: 0,
+            },
+            (frame.2 - frame.0) * (frame.3 - frame.1),
+            frame,
+            local,
+        )
+    };
+    let measure = scale.measures(bounds, local);
+    let spacing = measure.spacing;
+    Ok(
+        json!({"quality":scale.quality,"level":scale.level,"spacing":spacing,"cellArea":spacing.powi(2),"cells":measure.cells_in(area)}),
+    )
+}
 #[derive(Default)]
 pub struct Workspace {
     drafts: BTreeMap<Id, Draft>,
@@ -202,6 +347,21 @@ impl Workspace {
     ) -> io::Result<Value> {
         match action {
             Action::Defaults { local } => Ok(json!(Controls::for_scale(local))),
+            Action::Estimate {
+                adopt,
+                quality,
+                frame,
+                selection,
+                local,
+                centered_width,
+            } => sampling_estimate(
+                store,
+                root,
+                quality,
+                (frame, adopt.as_ref()),
+                selection.as_deref(),
+                (local, centered_width),
+            ),
             Action::Available { map } => Ok(json!(storage::available(root, &map))),
             Action::Start {
                 publish_as,
@@ -209,6 +369,8 @@ impl Workspace {
                 viewer,
                 local,
                 centered_width,
+                quality,
+                geography,
                 seed,
                 adopt,
                 frame,
@@ -243,42 +405,15 @@ impl Workspace {
                         return Err(error("Region belongs to another map space"));
                     }
                     let ancestor = storage::read(root, &selection.parent)?;
-                    let local = local.or_else(|| {
-                        ancestor.settings.local.map(|level| match level {
-                            LocalScale::City => LocalScale::Street {
-                                hex_size: atlas_publication::profile::HexSize::ThreeMetres,
-                            },
-                            other => other,
-                        })
-                    });
+                    let local = child_local(ancestor.settings.local, local);
                     let kernel = ancestor.kernel()?;
-                    let shape = atlas_map::regions::as_geometry(&selection.geometry);
-                    let area = atlas_map::regions::as_geometry(&parent.footprint);
-                    if !atlas_map::regions::contains_outline(&area, &shape, &kernel)
-                        .map_err(error)?
-                    {
-                        return Err(error("Region extends beyond its parent map"));
-                    }
-                    if let Some(width) = centered_width {
-                        if !(width.is_finite() && width > 0.) {
-                            return Err(error("Local frame width must be finite and positive"));
-                        }
-                        let Bounds(w, s, e, n) = kernel.bounds(&shape).map_err(error)?;
-                        let (x, y) = ((w + e) / 2., (s + n) / 2.);
-                        let frame = atlas_map::regions::rectangle(Bounds(
-                            x - width / 2.,
-                            y - width * 0.375,
-                            x + width / 2.,
-                            y + width * 0.375,
-                        ));
-                        let clipped = kernel
-                            .overlay(&area, &frame, atlas_map::spatial::Overlay::Intersection)
-                            .map_err(error)?
-                            .and_then(atlas_map::regions::polygon)
-                            .ok_or_else(|| error("Local frame lies outside parent"))?;
-                        selection.geometry =
-                            atlas_map::regions::as_region(clipped).map_err(error)?;
-                    }
+                    let shape = selection_chart(&selection, &parent, &kernel, centered_width)?;
+                    let scale = ancestor.settings.scale.child(
+                        kernel.area(&shape).map_err(error)?,
+                        selection.region_path.len(),
+                        quality,
+                    );
+                    selection.geometry = atlas_map::regions::as_region(shape).map_err(error)?;
                     Draft {
                         viewer,
                         frame: kernel
@@ -291,6 +426,21 @@ impl Workspace {
                         footprint: Some(selection.geometry),
                         settings: Settings {
                             local,
+                            scale,
+                            geography: Some(ancestor.settings.geography.unwrap_or(Geography {
+                                cylindrical: false,
+                                ..Default::default()
+                            })),
+                            instructions: atlas_generation_v2::geology::Instructions {
+                                inherited: ancestor
+                                    .settings
+                                    .instructions
+                                    .inherited
+                                    .into_iter()
+                                    .chain(ancestor.settings.instructions.declarations)
+                                    .collect(),
+                                ..Default::default()
+                            },
                             landforms: Controls::for_scale(local).landforms,
                             seed: seed.unwrap_or(ancestor.settings.seed),
                             ..Default::default()
@@ -306,6 +456,8 @@ impl Workspace {
                     if !valid(frame) {
                         return Err(error("Invalid world bounds"));
                     }
+                    let geography = geography.unwrap_or_default();
+                    geography.validate().map_err(error)?;
                     Draft {
                         viewer,
                         frame,
@@ -317,6 +469,11 @@ impl Workspace {
                         ancestor: None,
                         settings: Settings {
                             seed: seed.unwrap_or(42),
+                            geography: Some(geography),
+                            scale: Scale {
+                                quality: quality.unwrap_or_default(),
+                                level: 0,
+                            },
                             ..Default::default()
                         },
                         geology: Default::default(),
@@ -432,7 +589,7 @@ impl Workspace {
             return Err(error("Name this map"));
         }
         let kernel = draft.kernel()?;
-        let grid = publication::grid(draft.frame, 512);
+        let grid = publication::output_grid(draft.frame, &draft.settings);
         let fidelity = grid.pixel_span().into_iter().fold(f64::INFINITY, f64::min);
         let high = draft.published.get_or_insert(
             Surface::new(
@@ -470,7 +627,11 @@ impl Workspace {
     /// `published` is the map revision that already shows this geology, when one does.
     fn preview(&mut self, mut d: Draft, published: Option<MapRef>) -> io::Result<Value> {
         let (size, tolerance) = if d.viewer { (512, 12.) } else { (144, 20.) };
-        let grid = publication::grid(d.frame, size);
+        let grid = if d.viewer {
+            publication::output_grid(d.frame, &d.settings)
+        } else {
+            publication::grid(d.frame, size)
+        };
         let fidelity = grid.pixel_span().into_iter().fold(f64::INFINITY, f64::min);
         let kernel = d.kernel()?;
         let target = if d.viewer {
@@ -506,6 +667,32 @@ impl Workspace {
         let id = new_id();
         let mut features = vec![];
         let mask = d.footprint.as_ref().map(atlas_map::regions::as_geometry);
+        let world = d.geology.terrain().map_err(error)?.coordinates();
+        let domain = atlas_map::regions::rectangle(d.frame);
+        let chart = atlas_publication::features::chart::Chart {
+            domain: &domain,
+            bounds: d.frame,
+            cylindrical: world.width().is_some() && d.parent.is_none(),
+        };
+        let clip = |geometry: &Geometry| -> io::Result<Option<Geometry>> {
+            let working = if chart.cylindrical {
+                chart.geometry(geometry, &kernel)
+            } else {
+                atlas_publication::features::chart::working(
+                    geometry,
+                    d.frame,
+                    world.width(),
+                    &kernel,
+                )
+            }
+            .map_err(error)?;
+            let geometry = &working;
+            match &mask {
+                Some(m) => kernel.overlay(geometry, m, atlas_map::spatial::Overlay::Intersection),
+                None => kernel.clip_by_rect(geometry, d.frame),
+            }
+            .map_err(error)
+        };
         let mut add = |id: Id,
                        owner: &str,
                        kind: &str,
@@ -513,12 +700,7 @@ impl Workspace {
                        pin: bool,
                        dimensions: Option<[f64; 2]>|
          -> io::Result<()> {
-            let clipped = match &mask {
-                Some(m) => kernel.overlay(geometry, m, atlas_map::spatial::Overlay::Intersection),
-                None => kernel.clip_by_rect(geometry, d.frame),
-            }
-            .map_err(error)?;
-            if let Some(shape) = clipped {
+            if let Some(shape) = clip(geometry)? {
                 features.push(
                         json!({"id":id,"owner":owner,"kind":kind,"geometry":shape,"pinned":pin,"dimensions":dimensions}),
                     );
@@ -548,7 +730,7 @@ impl Workspace {
                 Some([f.height, f.width]),
             )?;
         }
-        let corridors = preview_corridors(&d, &kernel)?;
+        let corridors = preview_corridors(&d, clip)?;
         let s = &d.settings;
         let lineage: Vec<_> = d
             .geology
@@ -558,6 +740,14 @@ impl Workspace {
             .collect();
         let prior = d.prior.iter().map(|v| v.0.id).collect::<Vec<_>>();
         let result = json!({"published":published,"coverage":coverage,"corridors":corridors,"candidate":id,"prior":prior,"materialization":{"tiles":tiles,"sharedTiles":reused,"sampleBytes":sample_bytes},"bounds":d.frame,"width":grid.width,"height":grid.height,"heights":heights,"features":features,"lineage":lineage,"seed":s.seed,"controls":{"coasts":s.coasts,"structure":s.structure,"landforms":s.landforms,"roughness":s.roughness}});
+        let mut result = result;
+        result["geography"] = json!(s.geography);
+        result["scale"] = json!(s.scale);
+        result["latitudeBounds"] = json!(s.geography.map(|g| [
+            g.latitude(world.bounds, d.frame.1),
+            g.latitude(world.bounds, d.frame.3)
+        ]));
+        result["instructions"] = json!(edits::instructions(&d));
         self.drafts.insert(id, d);
         Ok(result)
     }
@@ -575,6 +765,10 @@ fn adopt_coasts(d: &mut Draft, store: &dyn MapAccess, source: MapRef) -> io::Res
         return Err(error("Choose an authored continental map"));
     }
     d.frame = map.bounds;
+    if let Some(g) = &mut d.settings.geography {
+        g.cylindrical = map.spaces[0].periodic_width.is_some();
+    }
+    d.settings.scale.level = map.region_scale.level;
     d.settings.instructions.adopted_region = map.profile == "region";
     d.footprint = Some(map.footprint);
     d.settings.instructions.adopted_coasts = Some(source.clone());
@@ -603,22 +797,22 @@ fn adopt_coasts(d: &mut Draft, store: &dyn MapAccess, source: MapRef) -> io::Res
     }
 }
 
-fn preview_corridors(d: &Draft, kernel: &dyn SpatialKernel) -> io::Result<Vec<Geometry>> {
+fn preview_corridors(
+    d: &Draft,
+    clip: impl Fn(&Geometry) -> io::Result<Option<Geometry>>,
+) -> io::Result<Vec<Geometry>> {
     let mut corridors = vec![];
     for p in &d.geology.rock().map_err(error)?.provinces {
         if p.corridors.edges.is_empty() {
             continue;
         }
         let trace = p.corridors.geometry();
-        if let Some(shape) = kernel.clip_by_rect(&trace, d.frame).map_err(error)? {
+        if let Some(shape) = clip(&trace)? {
             corridors.push(shape);
         }
     }
     for belt in &d.geology.rock().map_err(error)?.belts {
-        if let Some(shape) = kernel
-            .clip_by_rect(&belt.geometry(), d.frame)
-            .map_err(error)?
-        {
+        if let Some(shape) = clip(&belt.geometry())? {
             corridors.push(shape);
         }
     }

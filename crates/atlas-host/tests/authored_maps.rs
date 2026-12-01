@@ -141,6 +141,71 @@ fn check_restored_seafloor(before: &serde_json::Value, after: &serde_json::Value
 }
 
 #[test]
+fn blank_map_declarations_publish_together_reopen_and_undo_as_one_edit() {
+    let (mut store, source, files) = blank_profile(AuthoredProfile::World);
+    let root = temporary("geographic-instructions");
+    let mut workspace = atlas_host::geology::Workspace::default();
+    let mut run = |w: &mut atlas_host::geology::Workspace, action: serde_json::Value| {
+        w.execute(
+            serde_json::from_value(action).unwrap(),
+            &mut store,
+            &files,
+            &root,
+        )
+    };
+    let map = run(
+        &mut workspace,
+        json!({"action":"start","adopt":source,"publishAs":"Open water"}),
+    )
+    .unwrap();
+    let before = run(
+        &mut workspace,
+        json!({"action":"start","map":map,"viewer":true}),
+    )
+    .unwrap();
+    let island = atlas_map::Id::from_name("new island");
+    let range = atlas_map::Id::from_name("island range");
+    let declare = json!({"kind":"declare","instructions":[
+        {"id":range,"name":"High spine","outcome":"range","reach":14,"height":1600,"placement":{"kind":"inside","feature":island},"required":true},
+        {"id":island,"name":"Island","outcome":"island","reach":90,"placement":{"kind":"at","point":[500,250]},"required":true}
+    ]});
+    let applied=run(&mut workspace,json!({"action":"vary","candidate":before["candidate"],"publishAs":"Open water","change":declare})).unwrap();
+    assert_eq!(applied["instructions"].as_array().unwrap().len(), 2);
+    let mut reopened = atlas_host::geology::Workspace::default();
+    let saved = run(
+        &mut reopened,
+        json!({"action":"start","map":applied["published"],"viewer":true}),
+    )
+    .unwrap();
+    assert_eq!(saved["instructions"], applied["instructions"]);
+    assert!(saved["features"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|f| f["id"] == range.to_string()));
+    let conflict = json!({"id":atlas_map::Id::from_name("overlap"),"name":"second island","outcome":"island","reach":90,"placement":{"kind":"at","point":[500,250]},"required":true});
+    let err=run(&mut reopened,json!({"action":"vary","candidate":saved["candidate"],"publishAs":"Open water","change":{"kind":"declare","instructions":[conflict]}})).unwrap_err();
+    assert!(err.to_string().contains("second island"));
+    let restored=run(&mut reopened,json!({"action":"earlier","candidate":saved["candidate"],"checkpoint":saved["prior"][0],"publishAs":"Open water"})).unwrap();
+    assert!(restored["instructions"].as_array().unwrap().is_empty());
+    assert!(restored["features"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|f| f["id"] != island.to_string()));
+    let published: MapRef = serde_json::from_value(applied["published"].clone()).unwrap();
+    let space_id = store.access().open(&published).unwrap().primary_space_id;
+    let query = atlas_gis::map_store::FeatureQuery {
+        space_id,
+        feature_ids: Some(vec![range]),
+        ..Default::default()
+    };
+    let rows = store.access().features(&published, &query).unwrap();
+    assert_eq!(rows.items[0].name.as_deref(), Some("High spine"));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn a_blank_map_is_open_ocean_with_every_level_layer_and_a_terrain_raster() {
     let (store, reference, files) = blank();
     let map = store.access().open(&reference).unwrap();

@@ -2,8 +2,7 @@
 
 ## Creating a map
 
-**New world** opens map setup. Choose a name, dimensions, seed and geology settings,
-then click **Generate** to open the result in the map viewer. The **Generation**
+**New world** opens map setup. Choose dimensions, a seed, the latitude range and projection, and whether longitude wraps. **Resolution** shows the physical cell area and estimated cell count for Draft, Standard or Fine. A refined region inherits its parent's resolution unless you select another. Choose the geology settings and a name, then click **Generate** to open the result in the map viewer. The **Generation**
 sidebar lists the geology steps in the order they are built: Continents, Geological
 structure, Landforms and Elevation. Open a step to move its settings and apply them, or
 to reroll it with the same settings. Choose one of a step's shapes from its list or by
@@ -16,6 +15,24 @@ setup for a child of the selected parent revision.
 On an authored world or region, **Generate from authored coasts** copies the drawn land
 polygons into a new map as pinned inputs. In browser mode use **Save** to retain the map
 and its geology checkpoints after closing the tab.
+
+**Add geographic instruction** in a Generation step lets you name a feature before it
+exists. For example, open **Landforms**, choose **Mountain range** and select **On a new
+island**. Apply the instruction once. Continents finds open water and builds the island,
+Geological structure supplies its rock, and Landforms generates the range on it. Both
+instructions appear under their owning steps and can be edited there.
+
+Choose **Sketch a course** to guide a range, valley or volcanic belt. **Mark an area**
+can specify a search region for a feature, the extent of a rock province, or an area of
+high or low country. **Inside a feature** and **Between two features** follow the
+referenced geography when it changes. A required instruction reports a conflict if
+generation cannot meet it. **Allow another location** gives generation permission to
+try a different site. The instruction shows which placement succeeded.
+
+A step reroll varies generated detail. **Reroll placement** searches again for a
+flexibly placed feature. For an existing range, valley or plateau, **Keep height through
+rerolls** preserves its height while its shape can vary. Use **Keep through rerolls**
+to retain the whole feature.
 
 Select **Blank world** to create an empty atlas for geographic selection and
 presentation.

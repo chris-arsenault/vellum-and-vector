@@ -231,7 +231,7 @@ impl Form {
         let along = (c * dx + s * dy) / self.length;
         let across = (-s * dx + c * dy) / self.width;
         let key = self.id.0 as u64;
-        let grain = sampled_band(key, p, self.width * 0.64, fidelity);
+        let grain = sampled_band(key, [dx, dy], self.width * 0.64, fidelity);
         if let Some(Framework::Crests { stations }) = &self.framework {
             let relief = index
                 .sections(p, self.width * 1.5)
@@ -274,7 +274,7 @@ impl Form {
         if r >= 1. {
             return 0.;
         }
-        if let Some(profile) = self.radial_profile(p, r, across.atan2(along), fidelity) {
+        if let Some(profile) = self.radial_profile([dx, dy], r, across.atan2(along), fidelity) {
             return self.height * profile;
         }
         let peak = (1. - r).powi(2);
@@ -284,7 +284,7 @@ impl Form {
                 Shape::Range => {
                     peak * (0.72
                         + 0.35 * grain
-                        + 0.20 * sampled_band(key ^ 995, p, self.width * 0.21, 1.))
+                        + 0.20 * sampled_band(key ^ 995, [dx, dy], self.width * 0.21, fidelity))
                 }
                 Shape::Valley => -peak,
                 Shape::Escarpment => peak * crate::spatial::smooth(1. + across * 5.),
@@ -398,6 +398,22 @@ impl Form {
         let corridor = p.corridors.edges.first().map(|e| e.attribute);
         let kind = Self::shape(p.material, corridor, seed, c.rarity);
         let id = Id::v5(p.id, b"primary landform");
+        Self::compose(p, seed, c, kind, id)
+    }
+    pub(crate) fn declared(
+        k: &dyn atlas_map::spatial::SpatialKernel,
+        p: &Province,
+        seed: u64,
+        controls: FormControls,
+        kind: Shape,
+        id: Id,
+    ) -> Result<Self, String> {
+        let mut form = Self::compose(p, seed, controls, kind, id);
+        construction::framework(k, &mut form, p, seed)?;
+        Ok(form)
+    }
+    fn compose(p: &Province, seed: u64, c: FormControls, kind: Shape, id: Id) -> Self {
+        let corridor = p.corridors.edges.first().map(|e| e.attribute);
         let axis = p.corridors.edges.first().map_or(p.bearing, |edge| {
             let a = p.corridors.nodes[&edge.from];
             let b = p.corridors.nodes[&edge.to];
@@ -471,6 +487,71 @@ pub struct Landforms {
     pub forms: Vec<Arc<Form>>,
 }
 impl Landforms {
+    /// Sample each newly constructed crest along its existing course. Junctions, endpoints
+    /// and crest heights remain fixed as the distance between profile stations changes.
+    pub fn resolve(
+        &mut self,
+        scale: crate::scale::Scale,
+        local: Option<crate::geology::LocalScale>,
+    ) {
+        for form in &mut self.forms {
+            if form.pinned || !matches!(form.framework, Some(Framework::Crests { .. })) {
+                continue;
+            }
+            let form = Arc::make_mut(form);
+            let Some(Framework::Crests { stations }) = &mut form.framework else {
+                continue;
+            };
+            let graph = &mut form.ridges;
+            for e in std::mem::take(&mut graph.edges) {
+                let a = graph.nodes[&e.from];
+                let b = graph.nodes[&e.to];
+                let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+                let len = dx.hypot(dy);
+                let step = scale.spacing(local).max(form.width * 0.15);
+                let n = (len / step).ceil() as usize;
+                if n < 2 {
+                    graph.edges.push(e);
+                    continue;
+                }
+                let heights = stations.remove(&e.id).unwrap_or([1., 1.]);
+                let mut prev = Node {
+                    id: e.from,
+                    position: a,
+                };
+                let mut h = heights[0];
+                for j in 1..=n {
+                    let t = j as f64 / n as f64;
+                    let bend = 0.07
+                        * len.min(form.width)
+                        * (PI * t).sin()
+                        * sampled_band(e.id.0 as u64, [t, 0.], 0.45, 1. / n as f64);
+                    let next = if j == n {
+                        Node {
+                            id: e.to,
+                            position: b,
+                        }
+                    } else {
+                        Node {
+                            id: Id::v5(e.id, &(j as u64).to_be_bytes()),
+                            position: [
+                                a[0] + t * dx - bend * dy / len,
+                                a[1] + t * dy + bend * dx / len,
+                            ],
+                        }
+                    };
+                    graph.connect(prev, next.clone(), e.attribute);
+                    let next_h = crate::spatial::mix(heights[0], heights[1], t);
+                    stations.insert(
+                        graph.edges.last().expect("new crest segment").id,
+                        [h, next_h],
+                    );
+                    prev = next;
+                    h = next_h;
+                }
+            }
+        }
+    }
     pub fn world(
         kernel: &dyn atlas_map::spatial::SpatialKernel,
         structure: &Structure,
@@ -535,7 +616,12 @@ impl Landforms {
                         Some(b) => b.inside_distance(p)?,
                         None => edge_distance(frame, p),
                     } - f.width * 1.35;
-                    let draw = Chance::for_seed(seed, "regional spur").about(&id.to_bytes());
+                    let draw = Chance::for_seed(seed, "regional spur")
+                        .about(&frame.0.to_le_bytes())
+                        .about(&frame.1.to_le_bytes())
+                        .about(&frame.2.to_le_bytes())
+                        .about(&frame.3.to_le_bytes())
+                        .about(&id.to_bytes());
                     if room > 0. && draw.unit([0., 0.]) < controls.density {
                         let along = f.ridges.incident(id).next().map_or(f.bearing, |edge| {
                             let a = f.ridges.nodes[&edge.from];
@@ -546,7 +632,7 @@ impl Landforms {
                             Node { id, position: p },
                             along + draw.signed([1., 0.]) * 1.5,
                             room.min(f.length) / 8.,
-                            seed ^ (id.0 as u64 >> 2),
+                            draw.seed() as u32 as u64,
                             3,
                         );
                     }
@@ -563,6 +649,9 @@ impl Landforms {
                     < controls.density
             {
                 let local = Form::new(p, seed + i as u64, controls);
+                if forms.iter().any(|f| f.id == local.id) {
+                    continue;
+                }
                 let room = match boundary {
                     Some(b) => b.inside_distance(local.center)?,
                     None => edge_distance(frame, local.center),

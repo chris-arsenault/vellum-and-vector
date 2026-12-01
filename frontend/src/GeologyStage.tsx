@@ -71,7 +71,7 @@ function Steps({ session, stage, engine }: StepsProps) {
         features={model.features}
         selected={model.selected?.id ?? ""}
         points={model.points}
-        closed={model.tool === "coast"}
+        closed={model.tool === "coast" || model.tool === "area"}
         drawing={model.drawing}
         select={model.select}
         place={model.place}

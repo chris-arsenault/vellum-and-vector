@@ -278,31 +278,38 @@ fn paired_margin(
 
 pub(super) fn compose(
     k: &dyn SpatialKernel,
-    frame: Bounds,
+    world: crate::scale::WorldFrame,
     land: &Continents,
     provinces: &mut Vec<Arc<Province>>,
     seed: u64,
     c: StructureControls,
 ) -> Result<Vec<Arc<TectonicBelt>>, String> {
-    let coast = land.index(k)?;
+    let frame = world.bounds;
+    let images = world
+        .width()
+        .map(|w| land.in_chart(k, frame, w, true))
+        .transpose()?;
+    let chart_land = images.as_ref().unwrap_or(land);
+    let coast = chart_land.index_in(k, Some(world))?;
     let mut routes = Routes(vec![]);
-    let Some(water) = land
+    let Some(water) = chart_land
         .water(k, &atlas_map::regions::rectangle(frame))?
         .and_then(polygon)
     else {
         return Ok(routes.0);
     };
     let roll = Chance::for_seed(seed, "ocean crust");
-    let bank = shelves(k, frame, land, &water, &mut routes)?;
+    let water_domain = k.union_all(&world.copies(&water))?.ok_or("Empty ocean")?;
+    let bank = shelves(k, world, land, &water_domain, &mut routes)?;
     for p in provinces.iter().filter(|p| {
         p.corridors
             .edges
             .first()
             .is_some_and(|e| e.attribute == Corridor::Margin)
     }) {
-        paired_margin(k, &coast, p, &water, &mut routes)?;
+        paired_margin(k, &coast, p, &water_domain, &mut routes)?;
     }
-    for body in land.waters(k, frame)? {
+    for body in chart_land.waters_in(k, world)? {
         let parent = body.id;
         let zones = marine_domains(k, body, bank.as_ref())?;
         for (material, shape) in zones {
@@ -342,17 +349,18 @@ pub(super) fn compose(
 
 fn shelves(
     k: &dyn SpatialKernel,
-    frame: Bounds,
+    world: crate::scale::WorldFrame,
     land: &Continents,
     water: &Geometry,
     routes: &mut Routes,
 ) -> Result<Option<Geometry>, String> {
+    let frame = world.bounds;
     let mut banks = vec![];
     for m in &land.land {
         let scale = k.area(&m.geometry)?.sqrt();
         let width = (scale * 0.072).min(190_000.).min(span(frame) * 0.08);
         if let Some(bank) = k.buffer(&m.geometry, width)? {
-            banks.push(bank);
+            banks.extend(world.copies(&bank));
         }
         match &m.origin {
             LandOrigin::ShelfChain { mainland } => {
@@ -361,7 +369,13 @@ fn shelves(
                         let island = Geometry::Polygon {
                             coordinates: rings.clone(),
                         };
-                        let points = k.nearest_points(&island, &parent.geometry)?;
+                        let parent = atlas_publication::features::chart::working(
+                            &parent.geometry,
+                            k.bounds(&island)?,
+                            world.width(),
+                            k,
+                        )?;
+                        let points = k.nearest_points(&island, &parent)?;
                         if points[0] != points[1] {
                             if let Some(bank) = k.buffer(
                                 &Geometry::LineString {
@@ -369,7 +383,7 @@ fn shelves(
                                 },
                                 width,
                             )? {
-                                banks.push(bank);
+                                banks.extend(world.copies(&bank));
                             }
                         }
                     }

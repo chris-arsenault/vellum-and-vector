@@ -7,6 +7,10 @@ use serde_json::{json, Map, Value};
 
 pub fn call(backend: &dyn Backend, name: &str, args: &Value) -> Result<Value, String> {
     match name {
+        "geology" => {
+            let action = field(args, "action").ok_or("Provide a geology action")?;
+            backend.call(Endpoint::Editing, &method("geology", vec![action.clone()]))
+        }
         "list_maps" => list_maps(backend, args),
         "create_map" => create_map(backend, args),
         "describe_map" => Ok(results::describe(&open(backend, args)?)),

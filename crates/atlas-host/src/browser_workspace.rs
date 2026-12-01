@@ -91,6 +91,17 @@ impl BrowserWorkspace {
                 crate::geology::copy_saved(std::path::Path::new(GEOLOGY), &working, map)
                     .map_err(error)?;
             }
+            if let crate::geology::Action::Estimate { adopt: Some(r), .. } = &action {
+                self.ensure(r).map_err(error)?;
+            }
+            if let crate::geology::Action::Estimate {
+                selection: Some(s), ..
+            } = &action
+            {
+                self.ensure(&s.parent).map_err(error)?;
+                crate::geology::copy_saved(std::path::Path::new(GEOLOGY), &working, &s.parent)
+                    .map_err(error)?;
+            }
             if let crate::geology::Action::Start {
                 map,
                 selection,

@@ -30,6 +30,17 @@ pub(super) fn tolerance(settings: &Settings, fidelity: f64, continental: f64) ->
         continental
     }
 }
+pub(super) fn output_grid(bounds: Bounds, settings: &Settings) -> RasterGrid {
+    if settings.geography.is_none() {
+        return grid(bounds, 512);
+    }
+    let [width, height] = settings.scale.measures(bounds, settings.local).dimensions();
+    RasterGrid {
+        bounds,
+        width,
+        height,
+    }
+}
 pub fn grid(bounds: Bounds, long_side: u32) -> RasterGrid {
     let w = bounds.2 - bounds.0;
     let h = bounds.3 - bounds.1;
@@ -134,13 +145,27 @@ fn published_shape(
     Ok(Some(geometry))
 }
 fn records(
-    g: &Geology,
+    draft: &Draft,
     k: &dyn SpatialKernel,
     map: &MapDescriptor,
     summits: &atlas_generation_v2::summits::Summits,
     surface: &atlas_generation_v2::surface::Surface,
     fidelity: f64,
 ) -> Result<Vec<MapFeature>, String> {
+    let g = &draft.geology;
+    let instructions = &draft.settings.instructions;
+    let names: BTreeMap<_, _> = instructions
+        .inherited
+        .iter()
+        .chain(&instructions.declarations)
+        .filter(|d| {
+            !matches!(
+                d.placement,
+                atlas_generation_v2::intent::Placement::Existing { .. }
+            )
+        })
+        .map(|d| (d.id, &d.name))
+        .collect();
     let vocab = vocabulary(match map.profile.as_str() {
         "region" => AuthoredProfile::Region,
         "local" => AuthoredProfile::City,
@@ -151,6 +176,7 @@ fn records(
         magic: &[],
     };
     let mask = atlas_map::regions::as_geometry(&map.footprint);
+    let coords = g.terrain()?.coordinates();
     let mut rows = vec![];
     let mut add = |id: Id,
                    layer: &str,
@@ -159,7 +185,21 @@ fn records(
                    owner: &str,
                    attributes: Value|
      -> Result<(), String> {
-        let Some(geometry) = published_shape(k, shape, &mask)? else {
+        let working = if let Some(width) = coords.width() {
+            if map.spaces[0].periodic_width.is_some() {
+                atlas_publication::features::chart::Chart {
+                    domain: &mask,
+                    bounds: map.bounds,
+                    cylindrical: true,
+                }
+                .geometry(shape, k)?
+            } else {
+                atlas_publication::features::chart::working(shape, map.bounds, Some(width), k)?
+            }
+        } else {
+            shape.clone()
+        };
+        let Some(geometry) = published_shape(k, &working, &mask)? else {
             return Ok(());
         };
         let attributes = attributes.as_object().cloned().unwrap_or_default();
@@ -173,7 +213,10 @@ fn records(
             space_id: map.primary_space_id,
             entity_id: None,
             layer_id: format!("vector:{layer}"),
-            name: Some(format!("{} {}", ty.label, rows.len() + 1)),
+            name: Some(names.get(&id).map_or_else(
+                || format!("{} {}", ty.label, rows.len() + 1),
+                |name| (*name).clone(),
+            )),
             kind: kind.into(),
             type_id: ty.id,
             catalog: MapFeatureCatalog {
@@ -192,7 +235,7 @@ fn records(
     for m in &g.land()?.land {
         let affinity = land_facts(m);
         add(m.id, "landmasses", "landmass", &m.geometry, LAND, affinity)?;
-        if let Some(coast) = k.boundary(&m.geometry)? {
+        if let Some(coast) = m.coastline(k, coords)? {
             add(
                 Id::v5(m.id, b"coastline"),
                 "coastlines",
@@ -203,7 +246,12 @@ fn records(
             )?;
         }
     }
-    for water in g.land()?.waters(k, g.terrain()?.world_frame())? {
+    let land = g.land()?;
+    let images = coords
+        .width()
+        .map(|w| land.in_chart(k, coords.bounds, w, true))
+        .transpose()?;
+    for water in images.as_ref().unwrap_or(land).waters_in(k, coords)? {
         add(
             water.id,
             "oceans",
@@ -316,8 +364,15 @@ fn map_descriptor(
             grid.hex_size = hex_size.label().into();
             grid.across_flats = hex_size.across_flats();
             grid.feet = hex_size.feet();
+            grid.triangles_per_edge = draft.settings.scale.hex_edges();
         }
         _ => map.real_scale = None,
+    }
+    map.region_scale.level = draft.settings.scale.level;
+    if matches!(profile, AuthoredProfile::World)
+        && draft.settings.geography.is_some_and(|g| g.cylindrical)
+    {
+        map.spaces[0].periodic_width = Some(draft.frame.2 - draft.frame.0);
     }
     map.region_scale.enabled = map.real_scale.is_none();
     map.parent = draft.parent.clone();
@@ -340,7 +395,7 @@ pub fn publish(
     let g = &draft.geology;
     let k = &draft.kernel()?;
     let (mut map, profile) = map_descriptor(draft, reference, name);
-    let grid = grid(draft.frame, 512);
+    let grid = output_grid(draft.frame, &draft.settings);
     let fidelity = grid.pixel_span().into_iter().fold(f64::INFINITY, f64::min);
     let surface = draft
         .published
@@ -348,7 +403,7 @@ pub fn publish(
         .ok_or_else(|| error("Missing accepted terrain surface"))?;
     surface.raster_into(grid, fidelity, &mut scratch.heights)?;
     let summits = scratch.summits.measure(grid, &scratch.heights)?;
-    let rows = records(g, k, &map, summits, surface, fidelity).map_err(error)?;
+    let rows = records(draft, k, &map, summits, surface, fidelity).map_err(error)?;
     let vocab = vocabulary(profile);
     let catalogue = Catalogue {
         layers: &vocab,
@@ -408,6 +463,7 @@ pub fn publish(
     let bytes = serde_json::to_vec(
         &json!({"type":"FeatureCollection","features":rows.iter().map(|f|json!({"type":"Feature","id":f.id,"geometry":f.geometry,"properties":{"featureId":(f.kind!="ocean").then_some(f.id),"layerId":f.layer_id,"kind":f.kind,"name":f.name,"typeId":f.type_id}})).collect::<Vec<_>>()}),
     )?;
+    let world_bounds = g.terrain().map_err(error)?.world_frame();
     let history = g
         .products
         .values()
@@ -421,7 +477,12 @@ pub fn publish(
                 .filter(|f| f.causes.contains(&r.id.to_string()))
                 .map(|f| f.id)
                 .collect(),
-            attributes: BTreeMap::from([("lineage".into(), json!(r.origin))]),
+            attributes: BTreeMap::from([
+                ("lineage".into(), json!(r.origin)),
+                ("geography".into(), json!(draft.settings.geography)),
+                ("scale".into(), json!(draft.settings.scale)),
+                ("worldBounds".into(), json!(world_bounds)),
+            ]),
         })
         .collect();
     let columns = ["product", "revision"]

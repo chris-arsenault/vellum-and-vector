@@ -261,3 +261,18 @@
 .geology-number label {
   margin: 0;
 }
+.geographic-request {
+  display: grid;
+  gap: 0.5rem;
+  min-width: 0;
+}
+.geographic-request label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.geographic-request :is(input, select) {
+  min-width: 0;
+  max-width: 65%;
+}

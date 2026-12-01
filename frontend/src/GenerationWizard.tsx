@@ -8,6 +8,8 @@ import { stepAbout, stepTitle, stepsOf, type GeologyScale } from "./geologySteps
 import { MapDimensions, WizardForm } from "./WizardForm";
 import { hexSizes } from "./realScale";
 import type { HexSize } from "@atlas/context";
+import { SamplingFields, WorldGeographyFields } from "./WorldGeographyFields";
+import type { Geography, Quality } from "@atlas/map";
 import { NumberField } from "./WorkflowFields";
 
 interface Props {
@@ -80,6 +82,10 @@ function useBrief(props: FormProps) {
   const [name, setName] = useState(props.name);
   const [width, setWidth] = useState(6000),
     [height, setHeight] = useState(3000);
+  const [quality, setQuality] = useState<Quality | undefined>(props.start.quality);
+  const [geography, setGeography] = useState<Geography>(
+    props.start.geography ?? { cylindrical: true, south: -70, north: 70, projection: "equalArea" }
+  );
   const [seed, setSeed] = useState(props.start.seed);
   const [step, setStep] = useState("Map parameters");
   const [overrides, setOverrides] = useState<Record<string, GeologyControls>>({});
@@ -94,6 +100,8 @@ function useBrief(props: FormProps) {
           seed,
           local: props.local,
           controls,
+          quality,
+          ...(world && { geography }),
           ...(world && { frame: [0, 0, width * 1000, height * 1000] }),
         },
         name.trim()
@@ -102,6 +110,10 @@ function useBrief(props: FormProps) {
   return {
     name,
     setName,
+    quality,
+    setQuality,
+    geography,
+    setGeography,
     width,
     setWidth,
     height,
@@ -184,6 +196,16 @@ function MapForm(props: FormProps) {
           </header>
           <div hidden={step !== steps[0]} onInvalidCapture={() => setStep(steps[0])}>
             <MapParameters brief={brief} chooser={props.chooser} />
+            {world && <WorldGeographyFields value={brief.geography} change={brief.setGeography} />}
+            <SamplingFields
+              editing={props.editing}
+              start={props.start}
+              local={props.local}
+              width={width}
+              height={height}
+              quality={brief.quality}
+              change={brief.setQuality}
+            />
           </div>
           <div hidden={step !== steps[1]} onInvalidCapture={() => setStep(steps[1])}>
             {controls && (

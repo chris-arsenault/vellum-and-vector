@@ -171,7 +171,7 @@ fn main() {
     }
 }
 const USAGE: &str = "Local atlas · Generation V2
-  world [--fresh] [--name NAME] [--seed INTEGER] [--width METRES] [--height METRES]
+  world [--quality draft|standard|fine] [--fresh] [--name NAME] [--seed INTEGER] [--width METRES] [--height METRES]
   region --at X,Y (--width METRES [--height METRES] | --outline --choice N)
          --name NAME [--parent MAP_FOLDER] [--seed INTEGER]
          [--level region|city|street|ground] [--hex-size SIZE]
@@ -207,10 +207,10 @@ fn run() -> io::Result<()> {
     let options = Options::parse(arguments)?;
     let args = &options.positionals;
     let permits: &[&str] = match command.as_str() {
-        "world" => &["fresh", "name", "seed", "width", "height"],
+        "world" => &["fresh", "name", "seed", "width", "height", "quality"],
         "region" => &[
             "at", "width", "height", "outline", "choice", "name", "parent", "seed", "level",
-            "hex-size",
+            "hex-size", "quality",
         ],
         _ => &[],
     };
@@ -337,7 +337,7 @@ fn world(h: &Harness, options: &Options) -> io::Result<()> {
     let reference = generate(
         h,
         name,
-        json!({"action":"start","frame":frame,"seed":seed(options)?}),
+        json!({"action":"start","quality":options.get("quality"),"frame":frame,"seed":seed(options)?}),
     )?;
     if options.get("name").is_none() {
         write_json(&h.world_file(), &Kept { reference })?;
@@ -399,7 +399,7 @@ fn region(h: &Harness, o: &Options) -> io::Result<()> {
             "Choose --level region, city, street or ground. Street and ground accept --hex-size.",
         )),
     };
-    generate(h,name,json!({"action":"start","local":local,"seed":roll,"selection":{"parent":parent,"spaceId":space,"geometry":geometry,"featureIds":[],"regionPath":path}})).map(drop)
+    generate(h,name,json!({"action":"start","quality":o.get("quality"),"local":local,"seed":roll,"selection":{"parent":parent,"spaceId":space,"geometry":geometry,"featureIds":[],"regionPath":path}})).map(drop)
 }
 /// Keeps the map in the server library, as Save map does.
 fn save(harness: &Harness, reference: &MapRef) -> io::Result<()> {

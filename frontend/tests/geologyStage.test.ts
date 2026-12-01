@@ -101,6 +101,8 @@ async function generateWorld(page: Page) {
   await page.getByLabel("Map name").fill("North coast");
   await page.getByLabel("Width · km").fill("1250");
   await page.getByLabel("Generation seed").fill("27");
+  await page.getByRole("combobox", { name: "Resolution", exact: true }).selectOption("fine");
+  await page.getByLabel("Latitude range").selectOption("poles");
   await page.getByRole("button", { name: /2Geology|2 Geology/ }).click();
   await page.getByLabel("Landmasses", { exact: true }).fill("6");
   expect((await fixture(page))?.submitted).toBeUndefined();
@@ -117,7 +119,13 @@ test("@generation @rendering set up a world and work through its geology steps",
   const panel = sidebar(page);
   expect(await fixture(page)).toMatchObject({
     publishedAs: "North coast",
-    submitted: { seed: 27, frame: [0, 0, 1250000, 3000000], controls: { coasts: { count: 6 } } },
+    submitted: {
+      quality: "fine",
+      geography: { south: -90, north: 90, cylindrical: true },
+      seed: 27,
+      frame: [0, 0, 1250000, 3000000],
+      controls: { coasts: { count: 6 } },
+    },
   });
   // The map is the only picture of the terrain, and there is nothing to compare it with.
   await expect(canvas.locator(".geology-candidate-layer")).toHaveCount(0);
@@ -153,6 +161,26 @@ test("@generation @rendering set up a world and work through its geology steps",
   await expect(landmass).toHaveAttribute("aria-pressed", "false");
   await canvas.click();
   await expect(landmass).toHaveAttribute("aria-pressed", "true");
+});
+test("@generation declare a range and its supporting island together", async ({ page }) => {
+  await generateWorld(page);
+  const panel = sidebar(page);
+  await step(panel, "Landforms").click();
+  await action(panel, "Add geographic instruction").click();
+  await panel.getByRole("combobox", { name: "Placement", exact: true }).selectOption("newIsland");
+  await panel.getByLabel("Name", { exact: true }).fill("North spine");
+  await panel.getByLabel("Reach (m)", { exact: true }).fill("10");
+  expect(await lastChange(page)).toBeUndefined();
+  await action(panel, "Apply instruction").click();
+  await expect
+    .poll(() => lastChange(page))
+    .toMatchObject({
+      kind: "declare",
+      instructions: [
+        { outcome: "island", name: "North spine island" },
+        { outcome: "range", name: "North spine", placement: { kind: "inside" } },
+      ],
+    });
 });
 test("@generation changes made in the Generation sidebar are published as they are made", async ({
   page,

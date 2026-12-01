@@ -15,7 +15,7 @@ cargo +stable test --locked -p atlas-chance -p atlas-hpc -p atlas-generation-v2
 ```sh
 make local-up
 make local-world
-scripts/local-atlas.sh world --name Continental --seed 713 --width 6000000 --height 3000000
+scripts/local-atlas.sh world --name Continental --quality standard --seed 713 --width 6000000 --height 3000000
 make local-region AT=3000000,1500000 WIDTH=600000 NAME=Interior PARENT=Continental
 scripts/local-atlas.sh summary Interior
 scripts/local-atlas.sh compare Continental Interior
@@ -26,6 +26,7 @@ command uses that build. The default `world` reopens the kept map. To check chan
 generation code on the same inputs, run `make local-up`, then generate a named
 world with the original seed and dimensions. Compare its folder with the earlier
 one. Use `world --fresh` to replace the default kept reference in `world-v2.json`.
+Use `--quality draft|standard|fine` on world or region creation. Regions inherit the parent quality when omitted.
 Historical maps and trial data stay on disk. World and region use physical metres.
 To refine a published outline, use `region --at X,Y --outline --name NAME` to list
 choices, then add `--choice N`. The `geology` command also accepts an explicit

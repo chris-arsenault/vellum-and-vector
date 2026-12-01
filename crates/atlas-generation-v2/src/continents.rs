@@ -1,4 +1,5 @@
 use crate::chance::{sampled_band, Chance, Fractal, FractalShape};
+use crate::scale::{Scale, WorldFrame};
 use crate::spatial::{at, edge_distance, span, xy, LineIndex, Point};
 use atlas_map::{
     spatial::{AreaMask, Overlay, SpatialKernel},
@@ -71,7 +72,7 @@ pub fn polygons(shape: &Geometry) -> Result<&[Vec<Vec<Position>>], String> {
         _ => Err("Land requires polygon geometry".into()),
     }
 }
-fn lobe(center: Point, radii: Point, angle: f64, seed: u64, roughness: f64) -> Geometry {
+pub(crate) fn lobe(center: Point, radii: Point, angle: f64, seed: u64, roughness: f64) -> Geometry {
     let (s, c) = angle.sin_cos();
     let coast = Fractal::new(
         Chance::for_seed(seed, "coast.lobe"),
@@ -97,6 +98,33 @@ fn lobe(center: Point, radii: Point, angle: f64, seed: u64, roughness: f64) -> G
     }
 }
 
+impl Landmass {
+    pub fn coastline(
+        &self,
+        k: &dyn SpatialKernel,
+        world: WorldFrame,
+    ) -> Result<Option<Geometry>, String> {
+        let mut coast = k.boundary(&self.geometry)?;
+        if let Some(g) = world.geography {
+            let b = k.bounds(&self.geometry)?;
+            for (closed, y) in [
+                (g.south == -90., world.bounds.1),
+                (g.north == 90., world.bounds.3),
+            ] {
+                if !closed || y < b.1 || y > b.3 {
+                    continue;
+                }
+                let face = Geometry::LineString {
+                    coordinates: vec![Position::xy(b.0, y), Position::xy(b.2, y)],
+                };
+                if let Some(line) = coast.take() {
+                    coast = k.overlay(&line, &face, Overlay::Difference)?;
+                }
+            }
+        }
+        Ok(coast)
+    }
+}
 impl Continents {
     pub fn world(
         kernel: &dyn SpatialKernel,
@@ -104,6 +132,26 @@ impl Continents {
         seed: u64,
         controls: &CoastControls,
         pins: &[Arc<Landmass>],
+    ) -> Result<Self, String> {
+        Self::at_scale(
+            kernel,
+            WorldFrame {
+                bounds: frame,
+                geography: None,
+            },
+            seed,
+            controls,
+            pins,
+            Scale::default(),
+        )
+    }
+    pub fn at_scale(
+        kernel: &dyn SpatialKernel,
+        world: WorldFrame,
+        seed: u64,
+        controls: &CoastControls,
+        pins: &[Arc<Landmass>],
+        scale: Scale,
     ) -> Result<Self, String> {
         if controls.count == 0
             || ![
@@ -117,31 +165,45 @@ impl Continents {
         {
             return Err("Continents need a positive count and fractional coast controls".into());
         }
-        let (mut result, ocean) = growth::assemble(kernel, frame, seed, controls, pins)?;
+        let (mut result, ocean) = growth::assemble(kernel, world, seed, controls, pins)?;
         if result.land.iter().any(|p| !p.pinned) {
-            breakup::islands(kernel, frame, seed, controls, &mut result, ocean.as_ref())?;
+            breakup::islands(kernel, world, seed, controls, &mut result, ocean.as_ref())?;
         }
         growth::finish(
             kernel,
-            frame,
+            (world, scale),
             &mut result,
             seed,
             controls.roughness,
             ocean.as_ref(),
         )?;
-        result.adopt(kernel, pins)?;
+        result.adopt_in(kernel, pins, world.width())?;
         Ok(result)
     }
     pub fn adopt(&mut self, k: &dyn SpatialKernel, pins: &[Arc<Landmass>]) -> Result<(), String> {
+        self.adopt_in(k, pins, None)
+    }
+    pub fn adopt_in(
+        &mut self,
+        k: &dyn SpatialKernel,
+        pins: &[Arc<Landmass>],
+        width: Option<f64>,
+    ) -> Result<(), String> {
         for pin in pins {
             let mut next = vec![];
             for m in &self.land {
                 if m.id == pin.id {
                     continue;
                 }
+                let mask = atlas_publication::features::chart::working(
+                    &pin.geometry,
+                    k.bounds(&m.geometry)?,
+                    width,
+                    k,
+                )?;
                 if !k.relation(
                     &m.geometry,
-                    &pin.geometry,
+                    &mask,
                     atlas_map::spatial::Predicate::Intersects,
                 )? {
                     next.push(m.clone());
@@ -151,7 +213,7 @@ impl Continents {
                     return Err("The new coast overlaps another pinned landmass".into());
                 }
                 if let Some(shape) = k
-                    .overlay(&m.geometry, &pin.geometry, Overlay::Difference)?
+                    .overlay(&m.geometry, &mask, Overlay::Difference)?
                     .and_then(atlas_map::regions::polygon)
                 {
                     next.push(Arc::new(Landmass {
@@ -184,6 +246,20 @@ impl Continents {
         kernel.overlay(domain, &land, Overlay::Difference)
     }
     pub fn waters(&self, k: &dyn SpatialKernel, frame: Bounds) -> Result<Vec<WaterBody>, String> {
+        self.waters_in(
+            k,
+            WorldFrame {
+                bounds: frame,
+                geography: None,
+            },
+        )
+    }
+    pub fn waters_in(
+        &self,
+        k: &dyn SpatialKernel,
+        world: WorldFrame,
+    ) -> Result<Vec<WaterBody>, String> {
+        let frame = world.bounds;
         let domain = atlas_map::regions::rectangle(frame);
         let border = k.boundary(&domain)?.ok_or("Empty world frame")?;
         let mut bodies = vec![];
@@ -207,6 +283,9 @@ impl Continents {
                 });
             }
         }
+        if let Some(width) = world.width() {
+            join_marine_components(k, frame, width, &mut bodies)?;
+        }
         Ok(bodies)
     }
     pub fn region(
@@ -216,6 +295,22 @@ impl Continents {
         footprint: Option<&atlas_map::RegionGeometry>,
         seed: u64,
         roughness: f64,
+    ) -> Result<Self, String> {
+        self.region_at_scale(
+            kernel,
+            (frame, footprint),
+            seed,
+            roughness,
+            Scale::default(),
+        )
+    }
+    pub fn region_at_scale(
+        &self,
+        kernel: &dyn SpatialKernel,
+        (frame, footprint): (Bounds, Option<&atlas_map::RegionGeometry>),
+        seed: u64,
+        roughness: f64,
+        scale: Scale,
     ) -> Result<Self, String> {
         let mut land = vec![];
         let boundary = footprint
@@ -229,7 +324,7 @@ impl Continents {
             }
             let mut parts = polygons(&mass.geometry)?.to_vec();
             for ring in parts.iter_mut().flatten() {
-                *ring = refine_ring(ring, frame, boundary.as_ref(), seed, roughness)?;
+                *ring = refine_ring(ring, frame, boundary.as_ref(), seed, roughness, scale)?;
             }
             if let Some(island) = coastal_island(
                 &parts,
@@ -253,8 +348,38 @@ impl Continents {
         Ok(Self { land })
     }
     pub fn index(&self, kernel: &dyn SpatialKernel) -> Result<CoastIndex, String> {
+        self.index_in(kernel, None)
+    }
+    pub fn index_for(
+        &self,
+        k: &dyn SpatialKernel,
+        world: WorldFrame,
+        target: Bounds,
+    ) -> Result<CoastIndex, String> {
+        let images = world
+            .width()
+            .map(|w| self.in_chart(k, target, w, true))
+            .transpose()?;
+        images.as_ref().unwrap_or(self).index_in(k, Some(world))
+    }
+    pub fn index_in(
+        &self,
+        kernel: &dyn SpatialKernel,
+        world: Option<WorldFrame>,
+    ) -> Result<CoastIndex, String> {
         let mut segments = vec![];
         for mass in &self.land {
+            if let Some(world) = world.filter(|w| {
+                w.geography
+                    .is_some_and(|g| g.north == 90. || g.south == -90.)
+            }) {
+                if let Some(coast) = mass.coastline(kernel, world)? {
+                    for line in crate::spatial::trace_paths(&coast) {
+                        segments.extend(line.windows(2).map(|w| (mass.id, xy(w[0]), xy(w[1]))));
+                    }
+                }
+                continue;
+            }
             for ring in polygons(&mass.geometry)?.iter().flatten() {
                 segments.extend(ring.windows(2).map(|w| (mass.id, xy(w[0]), xy(w[1]))));
             }
@@ -277,6 +402,64 @@ impl Continents {
             edges: LineIndex::new(segments),
         })
     }
+}
+fn join_marine_components(
+    k: &dyn SpatialKernel,
+    frame: Bounds,
+    width: f64,
+    bodies: &mut Vec<WaterBody>,
+) -> Result<(), String> {
+    let mut groups = atlas_hpc::UnionFind::new(bodies.len());
+    let bounds = bodies
+        .iter()
+        .map(|b| k.bounds(&b.geometry))
+        .collect::<Result<Vec<_>, _>>()?;
+    for i in 0..bodies.len() {
+        groups.make(i);
+    }
+    let tolerance = width * 1e-8;
+    for (i, a) in bounds
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| b.0 <= frame.0 + tolerance)
+    {
+        let east = atlas_map::regions::translate(&bodies[i].geometry, width);
+        for (j, _) in bounds
+            .iter()
+            .enumerate()
+            .filter(|(j, b)| *j != i && b.2 >= frame.2 - tolerance && b.1 < a.3 && b.3 > a.1)
+        {
+            if let Some(contact) = k.overlay(&east, &bodies[j].geometry, Overlay::Intersection)? {
+                if k.length(&contact)? > tolerance {
+                    groups.union(i, j);
+                }
+            }
+        }
+    }
+    let mut parts = std::collections::BTreeMap::<usize, Vec<Geometry>>::new();
+    for (i, b) in bodies.drain(..).enumerate() {
+        parts.entry(groups.find(i)).or_default().push(b.geometry);
+    }
+    let mut largest = None;
+    for (id, parts) in parts {
+        let geometry = k.union_all(&parts)?.ok_or("Empty marine component")?;
+        let area = k.area(&geometry)?;
+        if largest.is_none_or(|(_, a)| area > a) {
+            largest = Some((bodies.len(), area));
+        }
+        bodies.push(WaterBody {
+            id: Id::v5(
+                Id::from_name("V2 marine topology"),
+                &(id as u64).to_be_bytes(),
+            ),
+            geometry,
+            open: false,
+        });
+    }
+    if let Some((i, _)) = largest {
+        bodies[i].open = true;
+    }
+    Ok(())
 }
 fn coastal_island(
     parts: &[Vec<Vec<Position>>],
@@ -331,6 +514,7 @@ fn refine_ring(
     boundary: Option<&crate::spatial::Boundary>,
     seed: u64,
     roughness: f64,
+    scale: Scale,
 ) -> Result<Vec<Position>, String> {
     let mut result = vec![];
     for pair in ring.windows(2) {
@@ -353,7 +537,7 @@ fn refine_ring(
             let pos = |t: f64| [a[0] + d[0] * t, a[1] + d[1] * t];
             let inside = edge_distance(frame, pos((cut[0] + cut[1]) / 2.)) > 0.;
             let steps = if inside {
-                ((cut[1] - cut[0]) * len / (span(frame) / 120.))
+                ((cut[1] - cut[0]) * len / scale.trace_step(span(frame), 120.))
                     .ceil()
                     .max(1.) as usize
             } else {
@@ -368,12 +552,11 @@ fn refine_ring(
                     Some(b) => b.inside_distance(p)? - len * (cut[1] - cut[0]) / steps as f64,
                     None => edge_distance(frame, p),
                 };
-                let offset = room.clamp(0., span(frame) / 150.)
-                    * roughness
-                    * sampled_band(seed, p, span(frame) / 45., 1.)
-                    * (std::f64::consts::PI * t).sin();
-                if inside && len > 0. {
-                    p = [p[0] - offset * d[1] / len, p[1] + offset * d[0] / len];
+                if inside && room > 0. {
+                    let reach = span(frame) / 45.;
+                    let amplitude = room.min(reach * 0.28) * roughness;
+                    let offset = |key| amplitude * sampled_band(key, p, reach, 1.);
+                    p = [p[0] + offset(seed), p[1] + offset(seed ^ 0xa39f)];
                 }
                 result.push(Position::XY(p));
             }
@@ -407,6 +590,30 @@ impl CoastIndex {
 #[cfg(test)]
 mod coast_roughness {
     use super::*;
+
+    #[test]
+    fn inherited_shore_bends_even_when_every_parent_segment_is_shorter_than_a_cell() {
+        let frame = Bounds(0., 0., 100_000., 80_000.);
+        let shore: Vec<_> = (0..=800)
+            .map(|i| Position::xy(10_000. + 100. * f64::from(i), 40_000.))
+            .collect();
+        for quality in [
+            crate::scale::Quality::Draft,
+            crate::scale::Quality::Standard,
+            crate::scale::Quality::Fine,
+        ] {
+            let scale = Scale { quality, level: 1 };
+            let refined = refine_ring(&shore, frame, None, 42, 0.8, scale).unwrap();
+            let bends = refined
+                .iter()
+                .filter(|p| (xy(**p)[1] - 40_000.).abs() > 20.)
+                .count();
+            assert!(
+                bends > shore.len() / 4,
+                "{quality:?}: {bends} displaced vertices"
+            );
+        }
+    }
 
     #[test]
     fn lobe_roughness_changes_the_silhouette_across_rolls() {

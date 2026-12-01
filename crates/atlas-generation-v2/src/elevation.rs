@@ -13,7 +13,7 @@ use atlas_map::{
 use serde::{Deserialize, Serialize};
 use std::{cell::RefCell, sync::Arc};
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct HeightAnchor {
     pub id: Id,
     pub point: Point,
@@ -38,8 +38,19 @@ impl HeightAnchor {
         }
     }
 }
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RegionalGrade {
+    pub id: Id,
+    pub outline: atlas_map::Geometry,
+    pub height: f64,
+    pub feather: f64,
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Terrain {
+    #[serde(default)]
+    pub geography: Option<crate::scale::Geography>,
+    #[serde(default)]
+    pub sampling_metres: Option<f64>,
     #[serde(default)]
     pub constructed: bool,
     #[serde(default)]
@@ -57,12 +68,14 @@ pub struct Terrain {
     pub structure: Arc<Structure>,
     pub forms: Arc<Landforms>,
     pub anchors: Vec<HeightAnchor>,
+    #[serde(default)]
+    pub grades: Vec<RegionalGrade>,
     pub parent: Option<Arc<Terrain>>,
 }
 /// Spatial indexes exist only while evaluating a particular immutable product version.
 pub struct Evaluator<'a> {
     boundary: Option<crate::spatial::Boundary>,
-    source: &'a Terrain,
+    source: Terrain,
     coasts: CoastIndex,
     belts: Option<BeltRelief>,
     provinces: Box<dyn SpatialIndex + 'a>,
@@ -70,6 +83,7 @@ pub struct Evaluator<'a> {
     nearby: RefCell<Vec<usize>>,
     ridges: Vec<LineIndex>,
     platforms: Vec<Option<Platform>>,
+    grades: Vec<Platform>,
     contacts: LineIndex,
     seafloor: Option<Seafloor>,
     parent: Option<Box<Evaluator<'a>>>,
@@ -117,7 +131,7 @@ impl Seafloor {
                     let a = crate::spatial::xy(w[0]);
                     let b = crate::spatial::xy(w[1]);
                     let mid = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
-                    if edge_distance(terrain.world_frame(), mid) > 0.
+                    if terrain.coordinates().margin(mid) > 0.
                         && coast.distance(mid)? < -terrain.wavelength * 0.00005
                     {
                         segments.push((Id::NIL, a, b));
@@ -143,7 +157,7 @@ impl Seafloor {
         let point = atlas_map::Geometry::Point {
             coordinates: Position::XY(p),
         };
-        let wiggle = sampled_band(terrain.seed, p, terrain.wavelength * 0.32, fidelity);
+        let wiggle = terrain.band(terrain.seed, p, terrain.wavelength * 0.32, fidelity);
         if self
             .inland
             .as_ref()
@@ -288,7 +302,7 @@ impl BeltRelief {
         index.nearest(p).map_or(0., |(_, d)| smooth(1. - d / width))
     }
     fn height(&self, p: Point, distance: f64, fidelity: f64, terrain: &Terrain) -> f64 {
-        let detail = |n, w| sampled_band(terrain.seed + n, p, terrain.wavelength * w, fidelity);
+        let detail = |n, w| terrain.band(terrain.seed + n, p, terrain.wavelength * w, fidelity);
         let belt_width = self.belt_width * (1. + 0.30 * detail(31, 0.15));
         let proximity = |index: &LineIndex, width| Self::proximity(index, p, width);
         let arc = proximity(&self.active_margins, belt_width * 3.);
@@ -304,7 +318,9 @@ impl BeltRelief {
             let collision = proximity(&self.sutures, belt_width * 1.8);
             let rift_floor = proximity(&self.rifts, belt_width * 0.45);
             let rift_flank = proximity(&self.rifts, belt_width * 1.25) * (1. - rift_floor);
-            let folds = self.folded_rock.sample(p, fidelity);
+            let folds = terrain
+                .coordinates()
+                .sample(p, |q| self.folded_rock.sample(q, fidelity));
             (collision + 0.55 * arc) * (360. + 780. * terrain.roughness * folds) + 370. * rift_flank
                 - 520. * rift_floor
         }
@@ -314,9 +330,44 @@ impl Terrain {
     pub fn world_frame(&self) -> Bounds {
         self.parent.as_ref().map_or(self.frame, |p| p.world_frame())
     }
+    pub fn coordinates(&self) -> crate::scale::WorldFrame {
+        crate::scale::WorldFrame {
+            bounds: self.world_frame(),
+            geography: self.geography,
+        }
+    }
+    fn band(&self, seed: u64, p: Point, wavelength: f64, fidelity: f64) -> f64 {
+        self.coordinates()
+            .sample(p, |q| sampled_band(seed, q, wavelength, fidelity))
+    }
     pub fn evaluator<'a>(&'a self, kernel: &'a dyn SpatialKernel) -> Result<Evaluator<'a>, String> {
-        let coasts = self.continents.index(kernel)?;
-        let seafloor = Seafloor::new(kernel, self, &coasts)?;
+        let parent = self
+            .parent
+            .as_ref()
+            .map(|p| p.evaluator(kernel).map(Box::new))
+            .transpose()?;
+        let mut source = self.clone();
+        if let Some(w) = self.coordinates().width() {
+            let pad = span(self.frame) * 0.35;
+            let bounds = Bounds(
+                self.frame.0 - pad,
+                self.frame.1,
+                self.frame.2 + pad,
+                self.frame.3,
+            );
+            source.continents = Arc::new(self.continents.in_chart(kernel, bounds, w, true)?);
+            source.structure = Arc::new(self.structure.in_chart(kernel, bounds, w, true)?);
+            source.forms = Arc::new(self.forms.in_chart(bounds, w, true));
+        }
+        source.indexed(kernel, parent)
+    }
+    fn indexed<'a>(
+        self,
+        kernel: &'a dyn SpatialKernel,
+        parent: Option<Box<Evaluator<'a>>>,
+    ) -> Result<Evaluator<'a>, String> {
+        let coasts = self.continents.index_in(kernel, Some(self.coordinates()))?;
+        let seafloor = Seafloor::new(kernel, &self, &coasts)?;
         let shapes: Vec<_> = self
             .structure
             .provinces
@@ -360,44 +411,45 @@ impl Terrain {
                 _ => Ok(None),
             })
             .collect::<Result<_, _>>()?;
-        let parent = self
-            .parent
-            .as_ref()
-            .map(|p| p.evaluator(kernel).map(Box::new))
-            .transpose()?;
-        let (changed_forms, replaced_forms) = match self.parent.as_deref().filter(|_| self.local) {
-            Some(p) => {
-                let by_id: std::collections::BTreeMap<_, _> =
-                    p.forms.forms.iter().map(|f| (f.id, f)).collect();
-                let mut replaced = std::collections::BTreeSet::new();
-                let changed = self
-                    .forms
-                    .forms
-                    .iter()
-                    .map(|f| match by_id.get(&f.id) {
-                        None => true,
-                        Some(old) if old.as_ref() == f.as_ref() => false,
-                        Some(_) => {
-                            replaced.insert(f.id);
-                            true
-                        }
-                    })
-                    .collect();
-                (
-                    changed,
-                    p.forms
+        let (changed_forms, replaced_forms) =
+            match parent.as_ref().map(|p| &p.source).filter(|_| self.local) {
+                Some(p) => {
+                    let by_id: std::collections::BTreeMap<_, _> =
+                        p.forms.forms.iter().map(|f| (f.id, f)).collect();
+                    let mut replaced = std::collections::BTreeSet::new();
+                    let changed = self
+                        .forms
                         .forms
                         .iter()
-                        .map(|f| replaced.contains(&f.id))
-                        .collect(),
-                )
-            }
-            None => (vec![], vec![]),
-        };
+                        .map(|f| match by_id.get(&f.id) {
+                            None => true,
+                            Some(old) if old.as_ref() == f.as_ref() => false,
+                            Some(_) => {
+                                replaced.insert(f.id);
+                                true
+                            }
+                        })
+                        .collect();
+                    (
+                        changed,
+                        p.forms
+                            .forms
+                            .iter()
+                            .map(|f| replaced.contains(&f.id))
+                            .collect(),
+                    )
+                }
+                None => (vec![], vec![]),
+            };
         Ok(Evaluator {
+            grades: self
+                .grades
+                .iter()
+                .map(|g| Platform::new(kernel, &g.outline))
+                .collect::<Result<_, _>>()?,
             belts: self
                 .belt_width
-                .map(|w| BeltRelief::new(self, w))
+                .map(|w| BeltRelief::new(&self, w))
                 .transpose()?,
             boundary: self
                 .footprint
@@ -498,7 +550,7 @@ impl Evaluator<'_> {
     }
     fn local_height(&self, parent: &Self, p: Point, fidelity: f64) -> Result<f64, String> {
         let base = parent.height(p, fidelity)?;
-        let terrain = self.source;
+        let terrain = &self.source;
         let room = match &self.boundary {
             Some(b) => b.inside_distance(p)?,
             None => edge_distance(terrain.frame, p),
@@ -511,7 +563,8 @@ impl Evaluator<'_> {
         let grain = substrate.map_or(0., |(i, _)| {
             let province = &terrain.structure.provinces[i];
             let (s, c) = province.bearing.sin_cos();
-            let q = [(c * p[0] + s * p[1]) * 0.48, -s * p[0] + c * p[1]];
+            let (x, y) = (p[0] - province.center[0], p[1] - province.center[1]);
+            let q = [(c * x + s * y) * 0.48, -s * x + c * y];
             let scale = match province.material {
                 Material::Sedimentary => 3.,
                 Material::Shield => 8.,
@@ -528,8 +581,13 @@ impl Evaluator<'_> {
         let delta = self.selected_relief(p, &self.changed_forms)
             - parent.selected_relief(p, &self.replaced_forms)
             + grain;
-        let radius_fraction =
-            |a: &HeightAnchor| (p[0] - a.point[0]).hypot(p[1] - a.point[1]) / a.radius;
+        let radius_fraction = |a: &HeightAnchor| {
+            terrain
+                .coordinates()
+                .dx(p[0] - a.point[0])
+                .hypot(p[1] - a.point[1])
+                / a.radius
+        };
         let protected = parent
             .source
             .anchors
@@ -543,19 +601,21 @@ impl Evaluator<'_> {
             delta
         };
         let mut height = base + edge * protected * smooth(room_to_datum) * adjusted;
+        height = self.grade(p, height, edge * protected, fidelity)?;
         for a in terrain.anchors.iter().skip(parent.source.anchors.len()) {
             height = mix(height, a.height, edge * smooth(1. - radius_fraction(a)));
         }
         Ok(height)
     }
     fn background(&self, p: Point, fidelity: f64) -> Result<f64, String> {
-        let terrain = self.source;
+        let terrain = &self.source;
         let Some((i, _)) = self.provinces.nearest_with_distance(Position::XY(p))? else {
             return Ok(90.);
         };
         let province = &terrain.structure.provinces[i];
         let (s, c) = province.bearing.sin_cos();
-        let q = [(c * p[0] + s * p[1]) * 0.5, -s * p[0] + c * p[1]];
+        let (x, y) = (p[0] - province.center[0], p[1] - province.center[1]);
+        let q = [(c * x + s * y) * 0.5, -s * x + c * y];
         let trend = match province.material {
             Material::Shield => 290.,
             Material::Volcanic => 380.,
@@ -572,13 +632,13 @@ impl Evaluator<'_> {
             smooth(d / (province.length * 0.095).max(fidelity))
         });
         let contact =
-            245. + 115. * sampled_band(terrain.seed, p, terrain.wavelength * 0.23, fidelity);
+            245. + 115. * terrain.band(terrain.seed, p, terrain.wavelength * 0.23, fidelity);
         Ok(mix(contact, interior, seam))
     }
     fn surface_level(&self, p: Point, distance: f64, fidelity: f64) -> Result<f64, String> {
-        let terrain = self.source;
+        let terrain = &self.source;
         let scale = terrain.wavelength;
-        let detail = |n, w| sampled_band(terrain.seed + n, p, scale * w, fidelity);
+        let detail = |n, w| terrain.band(terrain.seed + n, p, scale * w, fidelity);
         let structural = self
             .belts
             .as_ref()
@@ -636,8 +696,14 @@ impl Evaluator<'_> {
             smooth(distance / (scale * 0.028)) * inland
         })
     }
-    pub fn height(&self, p: Point, fidelity: f64) -> Result<f64, String> {
-        let terrain = self.source;
+    pub fn height(&self, mut p: Point, fidelity: f64) -> Result<f64, String> {
+        let terrain = &self.source;
+        let fidelity = fidelity.max(terrain.sampling_metres.unwrap_or(0.));
+        if terrain.parent.is_none() {
+            if let Some(w) = terrain.coordinates().width() {
+                p[0] = terrain.frame.0 + (p[0] - terrain.frame.0).rem_euclid(w);
+            }
+        }
         if terrain.local {
             return self.local_height(
                 self.parent
@@ -648,9 +714,13 @@ impl Evaluator<'_> {
             );
         }
         let distance = self.coasts.distance(p)?;
-        let mut height = self.surface_level(p, distance, fidelity)?;
+        let mut height = self.grade(p, self.surface_level(p, distance, fidelity)?, 1., fidelity)?;
         for anchor in &terrain.anchors {
-            let r = (p[0] - anchor.point[0]).hypot(p[1] - anchor.point[1]) / anchor.radius;
+            let r = terrain
+                .coordinates()
+                .dx(p[0] - anchor.point[0])
+                .hypot(p[1] - anchor.point[1])
+                / anchor.radius;
             if r < 1. && height.signum() == anchor.height.signum() {
                 let coast_weight = if r == 0. {
                     1.
@@ -668,6 +738,22 @@ impl Evaluator<'_> {
             let weight = smooth(room / (span(terrain.frame) * 0.1));
             if weight < 1. {
                 height = mix(parent.height(p, fidelity)?, height, weight);
+            }
+        }
+        Ok(height)
+    }
+    fn grade(&self, p: Point, mut height: f64, weight: f64, fidelity: f64) -> Result<f64, String> {
+        if height <= 0. {
+            return Ok(height);
+        }
+        for (area, grade) in self.grades.iter().zip(&self.source.grades) {
+            let inward = area.inward(p)?;
+            if inward > 0. {
+                let strength = weight * smooth(inward / grade.feather);
+                let relief =
+                    self.source
+                        .band(self.source.seed, p, grade.feather.max(fidelity), fidelity);
+                height = mix(height, grade.height * (1. + 0.035 * relief), strength);
             }
         }
         Ok(height)

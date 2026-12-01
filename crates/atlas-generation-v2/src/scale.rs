@@ -1,0 +1,229 @@
+//! Physical sampling and the coordinate frame inherited by every generation owner.
+use crate::geology::LocalScale;
+use atlas_map::Bounds;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum Quality {
+    Draft,
+    #[default]
+    Standard,
+    Fine,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum Projection {
+    EqualArea,
+    EvenDegrees,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Geography {
+    pub cylindrical: bool,
+    pub south: f64,
+    pub north: f64,
+    pub projection: Projection,
+}
+impl Default for Geography {
+    fn default() -> Self {
+        Self {
+            cylindrical: true,
+            south: -70.,
+            north: 70.,
+            projection: Projection::EqualArea,
+        }
+    }
+}
+impl Geography {
+    pub fn validate(self) -> Result<(), &'static str> {
+        if self.south >= -90. && self.north <= 90. && self.south < self.north {
+            Ok(())
+        } else {
+            Err("Choose increasing latitude limits between −90 and 90 degrees")
+        }
+    }
+    pub fn latitude(self, world: Bounds, y: f64) -> f64 {
+        let t = ((y - world.1) / (world.3 - world.1)).clamp(0., 1.);
+        let lerp = |a: f64, b: f64| a + t * (b - a);
+        match self.projection {
+            Projection::EvenDegrees => lerp(self.south, self.north),
+            Projection::EqualArea => {
+                lerp(self.south.to_radians().sin(), self.north.to_radians().sin())
+                    .clamp(-1., 1.)
+                    .asin()
+                    .to_degrees()
+            }
+        }
+    }
+    pub fn northing(self, world: Bounds, latitude: f64) -> f64 {
+        let ordinate = |v: f64| match self.projection {
+            Projection::EvenDegrees => v,
+            Projection::EqualArea => v.to_radians().sin(),
+        };
+        world.1
+            + (world.3 - world.1)
+                * (ordinate(latitude.clamp(self.south, self.north)) - ordinate(self.south))
+                / (ordinate(self.north) - ordinate(self.south))
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct WorldFrame {
+    pub bounds: Bounds,
+    pub geography: Option<Geography>,
+}
+impl WorldFrame {
+    pub fn width(self) -> Option<f64> {
+        self.geography
+            .filter(|g| g.cylindrical)
+            .map(|_| self.bounds.2 - self.bounds.0)
+    }
+    pub fn dx(self, x: f64) -> f64 {
+        self.width().map_or(x, |w| x - (x / w).round() * w)
+    }
+    pub fn margin(self, [x, y]: [f64; 2]) -> f64 {
+        let b = self.bounds;
+        let horizontal = if self.width().is_some() {
+            f64::INFINITY
+        } else {
+            (x - b.0).min(b.2 - x)
+        };
+        horizontal.min(y - b.1).min(b.3 - y)
+    }
+    pub fn ocean_margin(self, p: [f64; 2]) -> f64 {
+        let b = self.bounds;
+        let x = if self.width().is_some() {
+            f64::INFINITY
+        } else {
+            (p[0] - b.0).min(b.2 - p[0])
+        };
+        let g = self.geography.unwrap_or_default();
+        let south = if g.south == -90. {
+            f64::INFINITY
+        } else {
+            p[1] - b.1
+        };
+        let north = if g.north == 90. {
+            f64::INFINITY
+        } else {
+            b.3 - p[1]
+        };
+        x.min(south).min(north)
+    }
+    pub fn sample(self, p: [f64; 2], f: impl Fn([f64; 2]) -> f64) -> f64 {
+        let Some(w) = self.width() else { return f(p) };
+        let x = (p[0] - self.bounds.0).rem_euclid(w);
+        let a = [self.bounds.0 + x, p[1]];
+        crate::spatial::mix(f(a), f([a[0] - w, p[1]]), crate::spatial::smooth(x / w))
+    }
+    pub fn copies(self, g: &atlas_map::Geometry) -> Vec<atlas_map::Geometry> {
+        match self.width() {
+            Some(w) => vec![
+                atlas_map::regions::translate(g, -w),
+                g.clone(),
+                atlas_map::regions::translate(g, w),
+            ],
+            None => vec![g.clone()],
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+pub struct Scale {
+    pub quality: Quality,
+    pub level: u32,
+}
+/// Map-relative distances are fractions of the short axis. Areas use the full
+/// rectangular footprint and volumes take a physical thickness in metres.
+#[derive(Clone, Copy, Debug)]
+pub struct Measures {
+    pub bounds: Bounds,
+    pub spacing: f64,
+}
+impl Measures {
+    pub fn length(self, fraction: f64) -> f64 {
+        crate::spatial::span(self.bounds) * fraction
+    }
+    pub fn area(self, fraction: f64) -> f64 {
+        (self.bounds.2 - self.bounds.0) * (self.bounds.3 - self.bounds.1) * fraction
+    }
+    pub fn volume(self, area_fraction: f64, thickness: f64) -> f64 {
+        self.area(area_fraction) * thickness
+    }
+    pub fn cells_in(self, area: f64) -> f64 {
+        (area / self.spacing.powi(2)).ceil()
+    }
+    pub fn dimensions(self) -> [u32; 2] {
+        [self.bounds.2 - self.bounds.0, self.bounds.3 - self.bounds.1]
+            .map(|length| (length / self.spacing).ceil().max(1.) as u32)
+    }
+}
+impl Scale {
+    pub fn measures(self, bounds: Bounds, local: Option<LocalScale>) -> Measures {
+        let nominal = self.spacing(local);
+        // Small continental maps still need samples across a bay or mountain flank.
+        // Ground and street sampling follows the chosen tabletop hex exactly.
+        let spacing = if matches!(
+            local,
+            Some(LocalScale::Ground { .. } | LocalScale::Street { .. })
+        ) {
+            nominal
+        } else {
+            let long = (bounds.2 - bounds.0).max(bounds.3 - bounds.1);
+            let stations = match self.quality {
+                Quality::Draft => 96.,
+                Quality::Standard => 192.,
+                Quality::Fine => 384.,
+            };
+            nominal.min(long / stations)
+        };
+        Measures { bounds, spacing }
+    }
+    const REGION_AREA: f64 = 4e6 * 3e6 * 0.35;
+    pub fn child(self, area: f64, depth: usize, quality: Option<Quality>) -> Self {
+        let extent_level = ((Self::REGION_AREA / area.max(1.)).log(7.)).round() as u32;
+        Self {
+            quality: quality.unwrap_or(self.quality),
+            level: extent_level.max(self.level.saturating_add(depth.max(1) as u32)),
+        }
+    }
+    pub fn hex_edges(self) -> u32 {
+        match self.quality {
+            Quality::Draft => 1,
+            Quality::Standard => 2,
+            Quality::Fine => 3,
+        }
+    }
+    pub fn cell_area(self, local: Option<LocalScale>) -> f64 {
+        self.spacing(local).powi(2)
+    }
+    pub fn spacing(self, local: Option<LocalScale>) -> f64 {
+        if let Some(LocalScale::Street { hex_size } | LocalScale::Ground { hex_size }) = local {
+            let triangles = 6. * f64::from(self.hex_edges()).powi(2);
+            return (hex_size.across_flats().powi(2) * 3_f64.sqrt() / 2. / triangles).sqrt();
+        }
+        let standard = if self.level == 0 {
+            200e6
+        } else {
+            Self::REGION_AREA / 7_f64.powf(f64::from(self.level)) / 60_000.
+        };
+        standard.sqrt()
+            * match self.quality {
+                Quality::Draft => 2.,
+                Quality::Standard => 1.,
+                Quality::Fine => 0.5,
+            }
+    }
+    /// Keep enough samples to resolve the physical shape even in a coarse world.
+    pub fn trace_step(self, reach: f64, minimum_segments: f64) -> f64 {
+        let minimum = match self.quality {
+            Quality::Draft => minimum_segments,
+            Quality::Standard => minimum_segments * 1.5,
+            Quality::Fine => minimum_segments * 2.,
+        };
+        (reach / minimum).min(self.spacing(None) * 0.5)
+    }
+}

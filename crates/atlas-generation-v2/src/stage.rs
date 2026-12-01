@@ -13,6 +13,9 @@ pub enum Change {
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Origin {
+    /// Unresolved or relaxed author instructions for this realization.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub notices: BTreeMap<Id, String>,
     pub owner: String,
     pub producer: String,
     pub strategy: String,

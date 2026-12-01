@@ -55,7 +55,7 @@ fn the_handshake_answers_initialize_and_stays_silent_on_notifications() {
 }
 
 #[test]
-fn tools_list_offers_the_nine_tools_with_object_schemas() {
+fn tools_list_offers_the_editing_tools_with_object_schemas() {
     let backend = fake(Ok(Value::Null));
     let replies = run(
         &backend,
@@ -72,6 +72,7 @@ fn tools_list_offers_the_nine_tools_with_object_schemas() {
             "describe_map",
             "edit_history",
             "edit_terrain",
+            "geology",
             "list_kinds",
             "list_maps",
             "query_features",
@@ -108,6 +109,21 @@ fn create_map_forwards_the_exact_new_map_call() {
         reference
     );
     assert!(replies[0]["result"].get("isError").is_none());
+}
+#[test]
+fn geographic_instructions_reach_the_editors_geology_command() {
+    let backend = fake(Ok(json!({"published":{"mapId":"a","revision":"b"}})));
+    let action = json!({"action":"vary","candidate":"c","publishAs":"Coast","change":{"kind":"declare","instructions":[{"outcome":"range","name":"Spine"}]}});
+    let replies = run(&backend, &[call_tool("geology", json!({"action":action}))]);
+    assert!(replies[0].get("error").is_none());
+    let calls = backend.calls.borrow();
+    assert_eq!(
+        calls[0],
+        (
+            Endpoint::Editing,
+            json!({"method":"geology","args":[action]})
+        )
+    );
 }
 
 #[test]

@@ -31,13 +31,26 @@ basins and other relief. Elevation combines those shapes with the coast, substra
 author constraints into a signed surface in metres. The surface can be queried at a
 point or sampled into tiles at the requested fidelity.
 
+### World frame and detail
+
+World setup defaults to a cylindrical map covering both hemispheres. Choose open east–west edges, a northern or pole-to-pole extent, or custom south and north latitudes. Equal-area spacing interpolates the sine of latitude. Even-degree spacing interpolates latitude directly. Both preserve longitude at the polar edges. Regional capture retains the world's latitude reference and joins a selection across the longitude seam in a compact local frame.
+
+Draft, Standard and Fine set physical sampling distance. Setup estimates cell area, spacing and count for the selected extent. A region inherits the parent's quality unless the creator chooses another. Its scale level advances with selection depth and area. On small continental maps, the elevation grid retains enough samples across the extent to describe bays and mountain flanks. The setup estimate includes this adjustment. Street and ground derive sampling distance from the chosen hex size.
+
+Each owner applies that scale to its own geometry. Continental allocation uses a common physical partition across detail levels. Shore displacement samples the same bends more closely at finer settings. Geological structure samples curved contacts, landforms samples crest profiles, and elevation filters detail at the physical spacing of the output raster.
+
 ### How a world is constructed
 
 1. **Allocate and grow land.** Continents budgets dry area after pinned outlines,
    routes open-water passages across a coarse cost field, and grows competing
-   fronts on a finer Voronoi partition. A front can take only a neighbouring
-   cell. Its remaining area, heading, shared edges and correlated field determine
-   which arm extends and which embayment fills. Working distances are in metres.
+   fronts on a jittered Voronoi partition. World dimensions determine the number of
+   sites, with enough sites across small worlds to resolve separate interiors. Changing the continent count changes how
+   many fronts compete on that partition. Each core needs room for its share of
+   land between the ocean passages, map edges and other cores. A front extends
+   through adjacent cells along its strike. Regional variations favour headlands
+   and embayments, and growth becomes less favourable as it approaches open
+   water. The bonus for touching existing land scales with cell width relative
+   to the size of the continent.
 2. **Open and finish the shore.** Continents ranks prospective crossings by the
    smaller surviving block and the length cut through land. Fragmentation lowers
    the resistance to opening a cut. An isthmus can divide while an equally large
@@ -45,7 +58,8 @@ point or sampled into tiles at the requested fidelity.
    Interior cuts can enclose a sea or open into a bay.
    Shelf islands follow a particular mainland reach. Independent
    oceanic tracks have emergent heads and submerged continuations. Shore
-   refinement checks the resulting polygon components, holes and neighbours.
+   refinement samples a shared displacement field along the whole coast in
+   metres, then checks the resulting polygon components, holes and neighbours.
 3. **Divide and route the crust.** Geological structure partitions the margins
    and interiors, reserves inactive rock and cuts bands along the local strike.
    Activity selects which traces carry deformation. Offshore it partitions
@@ -113,25 +127,33 @@ Generation sidebar offers Landforms and Elevation for those maps.
 
 ### Generation time
 
-These wall-clock measurements cover the four geology processes in a release
-build on one development machine on 2026-12-01. For a 6,000 × 3,000 km world
-at seed 42, each reroll started from the same initial candidate and
-included the downstream work needed for a fresh 144 × 72 preview.
+These measurements describe the initial Standard-area mesh before the
+continental growth and shore-refinement correction. Release-build wall times
+on one development machine on 2026-12-01, one
+observation per seed and operation with default controls. The native preview
+includes all four geology processes, terrain sampling and the harness reply.
+The Continents column times the process alone with its corresponding product seed.
 
-| Preview operation | Native | Chromium (WASM) |
-| --- | ---: | ---: |
-| Generate from seed | 2.88 s | 3.02 s |
-| Reroll Continents | 2.97 s | 3.51 s |
-| Reroll Geological structure | 1.52 s | 2.02 s |
-| Reroll Landforms | 0.93 s | 1.11 s |
-| Reroll Elevation | 0.82 s | 0.95 s |
+| World extent | Seed | Growth cells | Native Continents | Native preview |
+| --- | ---: | ---: | ---: | ---: |
+| 1,000 × 750 km | 42 | 3,834 | 0.65 s | 2.52 s |
+| 6,000 × 3,000 km | 42 | 90,525 | 6.95 s | 10.06 s |
+| 6,000 × 3,000 km | 713 | 90,525 | 7.18 s | 10.66 s |
 
-For a finished map, the native local atlas harness generates the candidate,
-publishes it to GIS and exports the local map. That took **11.3 s** at seed 42
-and **13.9 s** at seed 713 for the same 6,000 × 3,000 km extent. One
-12,000 × 6,000 km run took **43.3 s** with other validation work running
-concurrently. Each timing is a single observation. Later generation stages
-such as Hydrology and Ice are outside these measurements.
+In a Chromium worker, seed 42 at 6,000 × 3,000 km took **16.42 s** for
+a 144 × 72 preview. Rerolling from that candidate took 16.67 s for Continents,
+4.04 s for Geological structure, 1.86 s for Landforms and 1.51 s for Elevation.
+Each reroll includes the affected downstream processes and preview sampling.
+
+The native harness took **19.77 s** at seed 42 and **22.25 s** at seed 713 to
+generate, publish and export the 6,000 × 3,000 km world. The same command on the
+previous mesh took 8.92 s and 7.53 s respectively. Run the
+[local atlas harness](local-atlas.md) against the build being measured:
+
+```sh
+make local-up
+time scripts/local-atlas.sh world --name Timing-42 --seed 42 --width 6000000 --height 3000000
+```
 
 ## Libraries and checks
 

@@ -2,7 +2,7 @@ use crate::{
     continents::{CoastControls, Continents, Landmass},
     elevation::{HeightAnchor, Terrain},
     landforms::{Form, FormControls, Landforms},
-    spatial::{span, valid},
+    spatial::valid,
     stage::{schedule, Candidate, Change, Checkpoint, Origin, Process, Revision},
     structure::{Province, Structure, StructureControls},
 };
@@ -65,6 +65,9 @@ pub enum LocalScale {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Instructions {
+    pub declarations: Vec<crate::intent::GeographicIntent>,
+    /// Instructions carried by the captured parent products, already realized at parent scale.
+    pub inherited: Vec<crate::intent::GeographicIntent>,
     pub adopted_coasts: Option<atlas_map::MapRef>,
     pub adopted_region: bool,
     pub land: Vec<Arc<Landmass>>,
@@ -75,6 +78,9 @@ pub struct Instructions {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
+    pub scale: crate::scale::Scale,
+    #[serde(default)]
+    pub geography: Option<crate::scale::Geography>,
     pub local: Option<LocalScale>,
     pub seed: i32,
     pub rolls: [u32; 4],
@@ -88,6 +94,8 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             local: None,
+            scale: Default::default(),
+            geography: Some(Default::default()),
             seed: 42,
             rolls: [0; 4],
             coasts: Default::default(),
@@ -222,6 +230,18 @@ impl Stage<'_> {
             _ => serde_json::to_vec(&(s.roughness, &pins.heights)),
         }
         .map_err(|e| e.to_string())?;
+        let mut bytes = bytes;
+        bytes.extend(
+            serde_json::to_vec(&(s.scale, s.geography, s.local)).map_err(|e| e.to_string())?,
+        );
+        let declarations = pins
+            .declarations
+            .iter()
+            .filter(|d| d.outcome.owner() == PROCESSES[i].product)
+            .collect::<Vec<_>>();
+        if !declarations.is_empty() {
+            bytes.extend(serde_json::to_vec(&declarations).map_err(|e| e.to_string())?);
+        }
         let lineage = Lineage::of_world(s.seed).refined(
             &serde_json::to_vec(&(self.frame, self.footprint)).map_err(|e| e.to_string())?,
         );
@@ -237,6 +257,7 @@ impl Stage<'_> {
             return Err("Invalid geology frame".into());
         }
         let s = self.settings;
+        s.geography.map(|g| g.validate()).transpose()?;
         if !s.roughness.is_finite() || s.roughness < 0. {
             return Err("Terrain roughness must be finite and nonnegative".into());
         }
@@ -301,6 +322,7 @@ impl Stage<'_> {
                     |r| r.origin.seed,
                 );
             let origin = Origin {
+                notices: Default::default(),
                 owner: p.product.into(),
                 producer: p.product.into(),
                 strategy: strategies[i - start].into(),
@@ -341,10 +363,27 @@ impl Stage<'_> {
             for input in PROCESSES[i].reads {
                 origin.inputs.push(candidate.checkpoint.products[*input].id);
             }
-            let value = self.produce(kernel, &candidate.checkpoint, i, origin.seed)?;
+            let mut value = self.produce(kernel, &candidate.checkpoint, i, origin.seed)?;
+            origin.notices = self.realize_declarations(
+                kernel,
+                &candidate.checkpoint,
+                &mut value,
+                owner,
+                origin.seed,
+            )?;
             candidate.install(vec![Revision::create(origin, value)?], |_| Ok(()))?;
         }
         Ok(candidate)
+    }
+    fn coordinates(&self) -> Result<crate::scale::WorldFrame, String> {
+        Ok(crate::scale::WorldFrame {
+            bounds: self
+                .parent
+                .map(|p| p.terrain().map(|t| t.world_frame()))
+                .transpose()?
+                .unwrap_or(self.frame),
+            geography: self.settings.geography,
+        })
     }
     fn continents(&self, k: &dyn SpatialKernel, seed: u64) -> Result<Product, String> {
         let s = self.settings;
@@ -352,16 +391,27 @@ impl Stage<'_> {
         let mut continents = if pins.adopted_coasts.is_some() {
             Continents { land: vec![] }
         } else if let Some(p) = self.parent {
-            p.land()?
-                .region(k, self.frame, self.footprint, seed, s.coasts.roughness)?
+            let parent = p.land()?;
+            let images = self
+                .coordinates()?
+                .width()
+                .map(|w| parent.in_chart(k, self.frame, w, false))
+                .transpose()?;
+            images.as_ref().unwrap_or(parent).region_at_scale(
+                k,
+                (self.frame, self.footprint),
+                seed,
+                s.coasts.roughness,
+                s.scale,
+            )?
         } else {
-            Continents::world(k, self.frame, seed, &s.coasts, &pins.land)?
+            Continents::at_scale(k, self.coordinates()?, seed, &s.coasts, &pins.land, s.scale)?
         };
         if self.parent.is_some() || pins.adopted_coasts.is_some() {
-            continents.adopt(k, &pins.land)?;
+            continents.adopt_in(k, &pins.land, self.coordinates()?.width())?;
         }
         if !pins.heights.is_empty() || !pins.forms.is_empty() {
-            let index = continents.index(k)?;
+            let index = continents.index_for(k, self.coordinates()?, self.frame)?;
             for h in &pins.heights {
                 if index.distance(h.point)?.signum() != h.height.signum() {
                     return Err("This coastline conflicts with a pinned height".into());
@@ -395,29 +445,58 @@ impl Stage<'_> {
             0 => self.continents(k, seed)?,
             1 => {
                 let mut rock = if let Some(p) = self.parent {
-                    p.rock()?.region(
+                    let parent = p.rock()?;
+                    let images = self
+                        .coordinates()?
+                        .width()
+                        .map(|w| parent.in_chart(k, self.frame, w, false))
+                        .transpose()?;
+                    images.as_ref().unwrap_or(parent).region_at_scale(
                         k,
                         (self.frame, edge()?.as_ref()),
                         g.land()?,
                         seed,
-                        s.structure,
+                        (s.structure, s.scale),
                     )?
                 } else {
-                    Structure::world(k, self.frame, g.land()?, seed, s.structure)?
+                    Structure::at_scale(
+                        k,
+                        self.coordinates()?,
+                        g.land()?,
+                        seed,
+                        s.structure,
+                        s.scale,
+                    )?
                 };
+                if self.parent.is_some() {
+                    rock.regional_islands(k, g.land()?, seed, s)?;
+                }
                 rock.adopt(k, &pins.provinces, g.land()?)?;
                 Product::Rock(Arc::new(rock))
             }
             2 => {
                 let mut forms = if s.local.is_some() {
                     let p = self.parent.ok_or("Local landforms need a parent")?;
-                    Landforms::local(k, self.frame, edge()?.as_ref(), p, seed, s.landforms)?
+                    Landforms::local(k, self.frame, edge()?.as_ref(), p, seed, s)?
                 } else if let Some(p) = self.parent {
-                    p.forms()?
-                        .region(self.frame, edge()?.as_ref(), seed, g.rock()?, s.landforms)?
+                    let parent = p.forms()?;
+                    let images = self
+                        .coordinates()?
+                        .width()
+                        .map(|w| parent.in_chart(self.frame, w, false));
+                    images.as_ref().unwrap_or(parent).region(
+                        self.frame,
+                        edge()?.as_ref(),
+                        seed,
+                        g.rock()?,
+                        s.landforms,
+                    )?
                 } else {
                     Landforms::world(k, g.rock()?, seed, s.landforms, &pins.forms)?
                 };
+                if s.local.is_none() {
+                    forms.resolve(s.scale, s.local);
+                }
                 for pin in &pins.forms {
                     forms.forms.retain(|f| f.id != pin.id);
                     forms.forms.push(pin.clone());
@@ -425,11 +504,13 @@ impl Stage<'_> {
                 Product::Forms(Arc::new(forms))
             }
             _ => Product::Height(Arc::new(Terrain {
+                sampling_metres: Some(s.scale.measures(self.frame, s.local).spacing),
+                geography: s.geography,
                 constructed: true,
                 local: s.local.is_some(),
                 frame: self.frame,
                 footprint: self.footprint.cloned(),
-                wavelength: span(self.frame) * 0.55,
+                wavelength: s.scale.measures(self.frame, s.local).length(0.55),
                 belt_width: if s.local.is_some() {
                     None
                 } else {
@@ -438,13 +519,21 @@ impl Stage<'_> {
                         .map(|p| p.terrain().map(|t| t.world_frame()))
                         .transpose()?
                         .unwrap_or(self.frame);
-                    Some((span(world) * 0.045).min(135_000.))
+                    Some(s.scale.measures(world, None).length(0.045).min(135_000.))
                 },
                 seed,
                 roughness: s.roughness,
                 continents: g.land()?.clone(),
                 structure: g.rock()?.clone(),
                 forms: g.forms()?.clone(),
+                grades: if s.local.is_some() {
+                    vec![]
+                } else {
+                    self.parent
+                        .map(|p| p.terrain().map(|t| t.grades.clone()))
+                        .transpose()?
+                        .unwrap_or_default()
+                },
                 anchors: self
                     .parent
                     .map(|p| p.terrain().map(|t| t.anchors.clone()))

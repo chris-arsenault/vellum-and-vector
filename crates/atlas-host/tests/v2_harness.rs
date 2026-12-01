@@ -4,7 +4,7 @@ use std::process::Command;
 #[test]
 fn retired_commands_and_flags_fail_before_contacting_a_host() {
     for args in [
-        &["world", "--quality", "draft"][..],
+        &["world", "--recipe", "legacy"][..],
         &["experiment", "run", "recipe.json"],
         &["resume", "job"],
         &["city", "--at", "0,0"],

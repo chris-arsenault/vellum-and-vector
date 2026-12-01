@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef } from "react";
 import type { GeologyProduct } from "@atlas/map";
 import { StepFields } from "./GeologyFields";
+import { GeographicRequests } from "./GeographicRequests";
 import { HeightTool, ShapeTools } from "./GeologyTools";
 import type { GeologyStageModel as Model } from "./useGeologyStage";
 import { stepAbout, stepShapes, stepTitle } from "./geologySteps";
@@ -36,11 +37,13 @@ export function GeologyStep({ model, step, number }: Props & { number: number })
           <p className="hint">{stepAbout[step]}</p>
           <Reroll model={model} step={step} />
           <Settings model={model} step={step} />
-          {step === "elevation" ? (
-            <HeightTool model={model} />
-          ) : (
-            <Shapes model={model} step={step} />
-          )}
+          <GeographicRequests model={model}>
+            {step === "elevation" ? (
+              <HeightTool model={model} />
+            ) : (
+              <Shapes model={model} step={step} />
+            )}
+          </GeographicRequests>
         </div>
       )}
     </section>

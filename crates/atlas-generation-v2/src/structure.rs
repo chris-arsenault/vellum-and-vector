@@ -98,6 +98,7 @@ impl Province {
 mod crust;
 
 struct Belt {
+    sampling: crate::scale::Scale,
     seed: u64,
     center: Point,
     radius: f64,
@@ -114,10 +115,12 @@ impl Belt {
         ]
     }
     fn stripe(&self, lo: f64, hi: f64) -> Geometry {
-        let point = |i: usize, v| Position::XY(self.point(i as f64 / 12. - 1., v));
-        let mut ring: Vec<_> = (0..=24)
+        let reach = 2. * self.radius.max(1.);
+        let count = (reach / self.sampling.trace_step(reach, 24.)).ceil() as usize;
+        let point = |i: usize, v| Position::XY(self.point(2. * i as f64 / count as f64 - 1., v));
+        let mut ring: Vec<_> = (0..=count)
             .map(|i| point(i, lo))
-            .chain((0..=24).rev().map(|i| point(i, hi)))
+            .chain((0..=count).rev().map(|i| point(i, hi)))
             .collect();
         ring.push(ring[0]);
         Geometry::Polygon {
@@ -127,12 +130,61 @@ impl Belt {
 }
 
 impl Structure {
+    /// Refinement ordinarily reuses the parent's rock partition. A newly declared island
+    /// introduces dry ground where that parent has only marine substrate.
+    pub(crate) fn regional_islands(
+        &mut self,
+        k: &dyn SpatialKernel,
+        land: &Continents,
+        seed: u64,
+        settings: &crate::geology::Settings,
+    ) -> Result<(), String> {
+        let mut added = vec![];
+        for mass in &land.land {
+            if settings
+                .instructions
+                .declarations
+                .iter()
+                .any(|d| d.outcome == crate::intent::GeographicOutcome::Island && d.id == mass.id)
+            {
+                crust::compose(
+                    k,
+                    mass,
+                    seed,
+                    settings.structure,
+                    settings.scale,
+                    &mut added,
+                )?;
+            }
+        }
+        self.adopt(k, &added, land)
+    }
     pub fn world(
         kernel: &dyn SpatialKernel,
         frame: Bounds,
         land: &Continents,
         seed: u64,
         controls: StructureControls,
+    ) -> Result<Self, String> {
+        Self::at_scale(
+            kernel,
+            crate::scale::WorldFrame {
+                bounds: frame,
+                geography: None,
+            },
+            land,
+            seed,
+            controls,
+            Default::default(),
+        )
+    }
+    pub fn at_scale(
+        kernel: &dyn SpatialKernel,
+        world: crate::scale::WorldFrame,
+        land: &Continents,
+        seed: u64,
+        controls: StructureControls,
+        scale: crate::scale::Scale,
     ) -> Result<Self, String> {
         if !controls.orientation.is_finite()
             || !(0.05..=1.).contains(&controls.spacing)
@@ -142,9 +194,9 @@ impl Structure {
         }
         let mut provinces = vec![];
         for mass in &land.land {
-            crust::compose(kernel, mass, seed, controls, &mut provinces)?;
+            crust::compose(kernel, mass, seed, controls, scale, &mut provinces)?;
         }
-        let belts = tectonics::compose(kernel, frame, land, &mut provinces, seed, controls)?;
+        let belts = tectonics::compose(kernel, world, land, &mut provinces, seed, controls)?;
         Ok(Self { provinces, belts })
     }
     pub fn region(
@@ -154,6 +206,16 @@ impl Structure {
         land: &Continents,
         seed: u64,
         controls: StructureControls,
+    ) -> Result<Self, String> {
+        self.region_at_scale(kernel, window, land, seed, (controls, Default::default()))
+    }
+    pub fn region_at_scale(
+        &self,
+        kernel: &dyn SpatialKernel,
+        window: (Bounds, Option<&crate::spatial::Boundary>),
+        land: &Continents,
+        seed: u64,
+        (controls, sampling): (StructureControls, crate::scale::Scale),
     ) -> Result<Self, String> {
         let (bounds, boundary) = window;
         let mut provinces = vec![];
@@ -233,6 +295,7 @@ impl Structure {
             // A local terrane occupies a lobe inside the parent province. Cut the same
             // contact from the host rock so categorical membership stays unambiguous.
             let belt = Belt {
+                sampling,
                 seed: seed ^ (p.id.0 as u64 >> 2),
                 center: p.center,
                 radius: length * 0.55,
@@ -249,8 +312,13 @@ impl Structure {
                 if let (Some(geometry), Some(remainder)) = (inclusion, remainder) {
                     let center = xy(kernel.interior_position(&geometry)?);
                     let material = p.terrane_material(setting, controls, local_draw);
+                    let local_id = Id::v5(
+                        p.id,
+                        &serde_json::to_vec(&(bounds, seed, sampling.level))
+                            .map_err(|e| e.to_string())?,
+                    );
                     let root = Node {
-                        id: Id::v5(p.id, &seed.to_be_bytes()),
+                        id: Id::v5(local_id, b"contact"),
                         position: center,
                     };
                     let corridors = crust::crustal_trace(
@@ -263,10 +331,7 @@ impl Structure {
                     )?;
                     let local = Province {
                         pinned: false,
-                        id: Id::v5(
-                            p.id,
-                            &serde_json::to_vec(&(bounds, seed)).map_err(|e| e.to_string())?,
-                        ),
+                        id: local_id,
                         parent: p.id,
                         geometry,
                         center,

@@ -4,6 +4,12 @@ All notable user-visible changes are recorded here.
 
 ## Unreleased
 
+- World setup offers Draft, Standard and Fine with a physical sampling estimate. Worlds can wrap east–west, use a latitude range and projection, and refine a region spanning the longitude seam. [Generation guide](docs/generation.md#world-frame-and-detail)
+
+- Added geographic instructions to the Generation sidebar and the atlas MCP server.
+  Authors can request features, mark regions, sketch courses, and place geology in
+  relation to other features. [Using the atlas](docs/using-the-atlas.md#creating-a-map)
+
 - World geology now grows and splits continents, places island chains on
   continental shelves and isolated islands in deep water, and opens inland seas.
   Mountain crests can rise above plateau interiors. Offshore, volcanic arcs

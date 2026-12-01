@@ -23,8 +23,23 @@ pub(super) fn apply(d: &mut Draft, edit: Edit, previous_settings: &Settings) -> 
         }
     }
     let kernel = d.kernel()?;
+    let editing_intent = matches!(edit, Edit::Declare { .. } | Edit::Forget { .. });
     let s = &mut d.settings;
     match edit {
+        Edit::KeepHeight { feature, height } => {
+            keep_height(d, feature, height)?;
+            return redraw_instruction(d, previous_settings);
+        }
+        Edit::Declare { instructions } => declare(d, instructions)?,
+        Edit::Forget { instruction } => {
+            let index = s
+                .instructions
+                .declarations
+                .iter()
+                .position(|d| d.id == instruction)
+                .ok_or_else(|| error("Select an instruction on this map"))?;
+            s.instructions.declarations.remove(index);
+        }
         Edit::Seed { seed } => {
             s.seed = seed;
             s.rolls = [0; 4];
@@ -107,7 +122,7 @@ pub(super) fn apply(d: &mut Draft, edit: Edit, previous_settings: &Settings) -> 
             let terrain = d.geology.terrain().map_err(error)?;
             if terrain
                 .continents
-                .index(&kernel)
+                .index_for(&kernel, terrain.coordinates(), d.frame)
                 .map_err(error)?
                 .distance(point)
                 .map_err(error)?
@@ -128,7 +143,11 @@ pub(super) fn apply(d: &mut Draft, edit: Edit, previous_settings: &Settings) -> 
                 }
             }
             if terrain.anchors.iter().any(|a| {
-                (point[0] - a.point[0]).hypot(point[1] - a.point[1]) < radius.max(a.radius)
+                terrain
+                    .coordinates()
+                    .dx(point[0] - a.point[0])
+                    .hypot(point[1] - a.point[1])
+                    < radius.max(a.radius)
             }) {
                 return Err(error("This height edit conflicts with a pinned height"));
             }
@@ -190,7 +209,11 @@ pub(super) fn apply(d: &mut Draft, edit: Edit, previous_settings: &Settings) -> 
                     .geology
                     .land()
                     .map_err(error)?
-                    .index(&kernel)
+                    .index_for(
+                        &kernel,
+                        d.geology.terrain().map_err(error)?.coordinates(),
+                        d.frame,
+                    )
                     .map_err(error)?
                     .distance(f.center)
                     .map_err(error)?;
@@ -202,6 +225,9 @@ pub(super) fn apply(d: &mut Draft, edit: Edit, previous_settings: &Settings) -> 
             f.pinned = true;
             s.instructions.forms.retain(|p| p.id != feature);
             s.instructions.forms.push(Arc::new(f.clone()));
+            if !s.instructions.declarations.is_empty() || !s.instructions.inherited.is_empty() {
+                return redraw_instruction(d, previous_settings);
+            }
             let instructions = Stage {
                 frame: d.frame,
                 footprint: d.footprint.as_ref(),
@@ -225,7 +251,207 @@ pub(super) fn apply(d: &mut Draft, edit: Edit, previous_settings: &Settings) -> 
             return Ok(());
         }
     }
+    if editing_intent {
+        return redraw_instruction(d, previous_settings);
+    }
     d.regenerate(Some(previous_settings))
+}
+/// With coasts, substrate and detail seeds fixed, only changed formation supports and grades
+/// contribute different heights. Keep materialized terrain outside those extents.
+fn redraw_instruction(d: &mut Draft, previous: &Settings) -> io::Result<()> {
+    let old = d.geology.clone();
+    let mut surfaces = [d.surface.take(), d.published.take()];
+    d.regenerate(Some(previous))?;
+    if [LAND, ROCK]
+        .iter()
+        .any(|&owner| old.products[owner].id != d.geology.products[owner].id)
+    {
+        return Ok(());
+    }
+    let kernel = d.kernel()?;
+    let periodic_width = d.geology.terrain().map_err(error)?.coordinates().width();
+    let mut invalidate = |bounds: Bounds| {
+        for surface in surfaces.iter_mut().flatten() {
+            surface.invalidate(bounds);
+            if let Some(width) = periodic_width {
+                for dx in [-width, width] {
+                    surface.invalidate(Bounds(bounds.0 + dx, bounds.1, bounds.2 + dx, bounds.3));
+                }
+            }
+        }
+    };
+    for (from, to) in [(&old, &d.geology), (&d.geology, &old)] {
+        let to_forms: BTreeMap<_, _> = to
+            .forms()
+            .map_err(error)?
+            .forms
+            .iter()
+            .map(|f| (f.id, f))
+            .collect();
+        for f in &from.forms().map_err(error)?.forms {
+            if to_forms.get(&f.id) != Some(&f) {
+                invalidate(f.support());
+            }
+        }
+        let a = from.terrain().map_err(error)?;
+        let b = to.terrain().map_err(error)?;
+        for anchor in &a.anchors {
+            if !b.anchors.contains(anchor) {
+                invalidate(anchor.support());
+            }
+        }
+        for grade in &a.grades {
+            if !b.grades.contains(grade) {
+                invalidate(kernel.bounds(&grade.outline).map_err(error)?);
+            }
+        }
+    }
+    [d.surface, d.published] = surfaces;
+    Ok(())
+}
+pub(super) fn instructions(d: &Draft) -> Vec<Value> {
+    let declarations = &d.settings.instructions;
+    let geometry = |id| {
+        d.geology
+            .products
+            .values()
+            .find_map(|r| r.value.feature_geometry(id))
+    };
+    declarations
+        .inherited
+        .iter()
+        .map(|i| (i, true))
+        .chain(declarations.declarations.iter().map(|i| (i, false)))
+        .map(|(i, inherited)| {
+            let shape = geometry(i.id);
+            let notice = d
+                .geology
+                .products
+                .get(i.outcome.owner())
+                .and_then(|revision| revision.origin.notices.get(&i.id));
+            let status = if let Some(reason) = notice {
+                reason.as_str()
+            } else if shape.is_some() {
+                "satisfied"
+            } else if inherited {
+                "outside or unresolved in this selection"
+            } else if i.references().iter().any(|id| geometry(*id).is_none()) {
+                "waiting for referenced geography"
+            } else {
+                "no compatible site found"
+            };
+            json!({"instruction":i,"inherited":inherited,"status":status})
+        })
+        .collect()
+}
+fn keep_height(d: &mut Draft, feature: Id, height: f64) -> io::Result<()> {
+    let s = &mut d.settings;
+    use atlas_generation_v2::intent::{GeographicOutcome, Placement};
+    if s.instructions
+        .inherited
+        .iter()
+        .any(|i| i.id == feature && i.height.is_some_and(|h| h != height))
+    {
+        return Err(error("Change the inherited height on its parent map"));
+    }
+    let f = d
+        .geology
+        .forms()
+        .map_err(error)?
+        .forms
+        .iter()
+        .find(|f| f.id == feature)
+        .ok_or_else(|| error("Choose a landform"))?;
+    if f.pinned {
+        return Err(error("This shape is already kept in full"));
+    }
+    let outcome = match f.kind {
+        atlas_generation_v2::landforms::Shape::Range => GeographicOutcome::Range,
+        atlas_generation_v2::landforms::Shape::Plateau => GeographicOutcome::Plateau,
+        atlas_generation_v2::landforms::Shape::Valley => GeographicOutcome::Valley,
+        _ => return Err(error("Choose a range, plateau or valley")),
+    };
+    if let Some(existing) = s
+        .instructions
+        .declarations
+        .iter_mut()
+        .find(|i| i.id == feature)
+    {
+        existing.height = Some(height);
+        existing.validate().map_err(error)?;
+    } else {
+        let instruction = GeographicIntent {
+            id: feature,
+            name: format!("{} height", f.kind.name()),
+            outcome,
+            required: true,
+            prefer_location: true,
+            height: Some(height),
+            placement: Placement::Existing { point: f.center },
+            reach: f.length,
+            placement_roll: 0,
+        };
+        instruction.validate().map_err(error)?;
+        s.instructions.declarations.push(instruction);
+    }
+    Ok(())
+}
+fn declare(d: &mut Draft, instructions: Vec<GeographicIntent>) -> io::Result<()> {
+    let s = &mut d.settings;
+    if instructions.is_empty() {
+        return Err(error("Specify at least one instruction"));
+    }
+    for instruction in instructions {
+        instruction.validate().map_err(error)?;
+        if s.local.is_some() && matches!(instruction.outcome.owner(), LAND | ROCK) {
+            return Err(error(
+                "This scale inherits its coasts and rock from its parent",
+            ));
+        }
+        if s.instructions
+            .inherited
+            .iter()
+            .any(|d| d.id == instruction.id)
+        {
+            return Err(error("Edit an inherited instruction on its parent map"));
+        }
+        if !s
+            .instructions
+            .declarations
+            .iter()
+            .any(|old| old.id == instruction.id)
+            && d.geology
+                .products
+                .values()
+                .any(|p| p.value.feature_geometry(instruction.id).is_some())
+        {
+            return Err(error("Use a new identity for a new geographic instruction"));
+        }
+        if let Some(existing) = s
+            .instructions
+            .declarations
+            .iter_mut()
+            .find(|d| d.id == instruction.id)
+        {
+            *existing = instruction;
+        } else {
+            s.instructions.declarations.push(instruction);
+        }
+    }
+    for d in &s.instructions.declarations {
+        let owners = [LAND, ROCK, FORMS, HEIGHT];
+        let rank = |owner| owners.iter().position(|&o| o == owner);
+        for id in d.references() {
+            if let Some(target) = s.instructions.declarations.iter().find(|i| i.id == id) {
+                if rank(target.outcome.owner()) > rank(d.outcome.owner()) {
+                    return Err(error(
+                        "Choose a reference that is generated before this feature",
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 fn pin(d: &mut Draft, id: Id, geometry: Option<Geometry>) -> io::Result<()> {
     let pins = &mut d.settings.instructions;

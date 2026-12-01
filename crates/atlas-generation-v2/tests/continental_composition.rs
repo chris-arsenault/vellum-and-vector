@@ -23,7 +23,7 @@ fn mainland(bounds: Bounds) -> Continents {
 #[test]
 fn size_distribution_changes_which_continent_dominates_the_world() {
     let k = NativeGeos::new(0.01).unwrap();
-    let bounds = Bounds(0., 0., 6e6, 3e6);
+    let bounds = Bounds(0., 0., 800_000., 400_000.);
     let largest_share = |seed, variation| {
         let controls = CoastControls {
             size_variation: variation,
@@ -74,8 +74,8 @@ fn changing_physical_extent_moves_land_at_the_same_relative_coordinates() {
         }
         dry
     };
-    let ordinary = sample(6e6);
-    let larger = sample(12e6);
+    let ordinary = sample(650_000.);
+    let larger = sample(1_300_000.);
     let changed = ordinary.iter().zip(&larger).filter(|(a, b)| a != b).count();
     assert!(
         changed > ordinary.len() / 10,
@@ -163,6 +163,8 @@ fn deep_water_has_offset_crests_transform_cuts_and_quiet_floor() {
     }
     let forms = Arc::new(Landforms::world(&k, &rock, 31, FormControls::default(), &[]).unwrap());
     let terrain = Terrain {
+        geography: None,
+        sampling_metres: None,
         constructed: true,
         local: false,
         frame,
@@ -174,6 +176,7 @@ fn deep_water_has_offset_crests_transform_cuts_and_quiet_floor() {
         continents: land,
         structure: rock.clone(),
         forms,
+        grades: vec![],
         anchors: vec![],
         parent: None,
     };
@@ -240,6 +243,8 @@ fn a_platform_and_an_impact_have_distinct_interior_sections() {
     let table = platform.unwrap();
     let crater = impact.unwrap();
     let build = |f| Terrain {
+        geography: None,
+        sampling_metres: None,
         constructed: true,
         local: false,
         frame,
@@ -251,6 +256,7 @@ fn a_platform_and_an_impact_have_distinct_interior_sections() {
         continents: land.clone(),
         structure: rock.clone(),
         forms: Arc::new(Landforms { forms: vec![f] }),
+        grades: vec![],
         anchors: vec![],
         parent: None,
     };
@@ -322,6 +328,8 @@ fn the_same_bent_trace_produces_a_range_or_a_rift_floor_and_changes_offshore_dep
         });
         let forms = Arc::new(Landforms::world(&k, &rock, 17, controls, &[]).unwrap());
         Terrain {
+            geography: None,
+            sampling_metres: None,
             constructed: true,
             local: false,
             frame,
@@ -333,6 +341,7 @@ fn the_same_bent_trace_produces_a_range_or_a_rift_floor_and_changes_offshore_dep
             continents: land.clone(),
             structure: rock,
             forms,
+            grades: vec![],
             anchors: vec![],
             parent: None,
         }

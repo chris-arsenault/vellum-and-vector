@@ -1,4 +1,5 @@
 import type { Bounds, Geometry, MapRef, RegionSelection } from "./generated";
+import type { GeographicIntent, Geography, Quality } from "./generatedGeography";
 export type GeologyProduct =
   "landmass-topology" | "geological-provinces" | "landform-definitions" | "elevation";
 export interface GeologyControls {
@@ -29,6 +30,10 @@ export interface GeologyFeature {
   pinned: boolean;
 }
 export interface GeologyPreview {
+  geography?: Geography | null;
+  latitudeBounds?: [number, number] | null;
+  scale?: { quality: Quality; level: number };
+  instructions?: { instruction: GeographicIntent; inherited: boolean; status: string }[];
   candidate: string;
   /** The map revision that shows this geology, once it has been published. */
   published: MapRef | null;
@@ -57,6 +62,9 @@ export interface GeologyPreview {
   controls: GeologyControls;
 }
 export type GeologyChange =
+  | { kind: "keepHeight"; feature: string; height: number }
+  | { kind: "declare"; instructions: GeographicIntent[] }
+  | { kind: "forget"; instruction: string }
   | { kind: "seed"; seed: number }
   | { kind: "reroll"; owner: GeologyProduct }
   | ({ kind: "controls" } & GeologyControls)
@@ -73,6 +81,8 @@ export type GeologyChange =
     };
 export type GeologyStart = {
   action: "start";
+  quality?: Quality;
+  geography?: Geography;
   controls?: GeologyControls;
   viewer?: boolean;
   local?:
@@ -88,6 +98,10 @@ export type GeologyStart = {
 export type GeologyAction =
   | GeologyStart
   | (GeologyStart & { publishAs: string })
+  | ({ action: "estimate" } & Pick<
+      GeologyStart,
+      "frame" | "adopt" | "quality" | "selection" | "local" | "centeredWidth"
+    >)
   | { action: "defaults"; local?: GeologyStart["local"] }
   // With `publishAs`, the change becomes the map's next revision and its candidate closes.
   | { action: "earlier"; candidate: string; checkpoint: string; publishAs?: string }
@@ -98,13 +112,15 @@ export type GeologyAction =
 export type GeologyReply<A extends GeologyAction> = A extends
   { action: "accept" } | { action: "start"; publishAs: string }
   ? MapRef
-  : A extends { action: "defaults" }
-    ? GeologyControls
-    : A extends { action: "discard" }
-      ? null
-      : A extends { action: "available" }
-        ? boolean
-        : GeologyPreview;
+  : A extends { action: "estimate" }
+    ? { quality: Quality; level: number; spacing: number; cellArea: number; cells: number }
+    : A extends { action: "defaults" }
+      ? GeologyControls
+      : A extends { action: "discard" }
+        ? null
+        : A extends { action: "available" }
+          ? boolean
+          : GeologyPreview;
 
 export const geologyProductNames: Record<GeologyProduct, string> = {
   "landmass-topology": "Continents",

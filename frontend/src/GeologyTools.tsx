@@ -126,6 +126,7 @@ function LandformTool({ model, feature }: ShapeProps) {
         <NumberBox label={`Width (${unit.label})`} value={width} change={setWidth} />
       </div>
       <MoveLandform model={model} feature={feature} />
+      <KeepHeight model={model} feature={feature} height={height} />
       <button
         type="button"
         className="geology-go"
@@ -146,6 +147,18 @@ function LandformTool({ model, feature }: ShapeProps) {
   );
 }
 /** A long landform follows a clicked line; a round one takes a centre and one far end. */
+function KeepHeight({ model, feature, height }: ShapeProps & { height: number }) {
+  if (feature.pinned || !["range", "plateau", "valley"].includes(feature.kind)) return null;
+  return (
+    <button
+      type="button"
+      disabled={model.busy || !(height > 0)}
+      onClick={() => void model.change({ kind: "keepHeight", feature: feature.id, height })}
+    >
+      Keep height through rerolls
+    </button>
+  );
+}
 function MoveLandform({ model, feature }: ShapeProps) {
   if (model.tool !== "landform")
     return (

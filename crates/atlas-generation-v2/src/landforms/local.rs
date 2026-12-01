@@ -10,23 +10,36 @@ impl Landforms {
         boundary: Option<&Boundary>,
         parent: &Geology,
         seed: u64,
-        controls: FormControls,
+        settings: &crate::geology::Settings,
     ) -> Result<Self, String> {
-        let mut forms: Vec<_> = parent
-            .forms()?
+        let controls = settings.landforms;
+        let width = parent.terrain()?.coordinates().width();
+        let inherited = parent.forms()?;
+        let images = width.map(|w| inherited.in_chart(frame, w, false));
+        let mut forms: Vec<_> = images
+            .as_ref()
+            .unwrap_or(inherited)
             .forms
             .iter()
             .filter(|f| intersects(f.support(), frame))
             .cloned()
             .collect();
-        let structure = parent.rock()?;
+        let source = parent.rock()?;
+        let images = width
+            .map(|w| source.in_chart(kernel, frame, w, false))
+            .transpose()?;
+        let structure = images.as_ref().unwrap_or(source);
         let shapes: Vec<_> = structure
             .provinces
             .iter()
             .map(|p| p.geometry.clone())
             .collect();
         let provinces = kernel.index(&shapes)?;
-        let coasts = parent.land()?.index(kernel)?;
+        let source = parent.land()?;
+        let images = width
+            .map(|w| source.in_chart(kernel, frame, w, true))
+            .transpose()?;
+        let coasts = images.as_ref().unwrap_or(source).index(kernel)?;
         let draw = Chance::for_seed(seed, "local exposures")
             .about(&frame.0.to_le_bytes())
             .about(&frame.1.to_le_bytes());
@@ -85,7 +98,10 @@ impl Landforms {
             };
             if ledge {
                 for (j, angle) in [bearing, bearing + PI].into_iter().enumerate() {
-                    let steps = controls.branching.saturating_add(1);
+                    let expressible = (length / settings.scale.spacing(settings.local))
+                        .ceil()
+                        .max(1.) as u8;
+                    let steps = controls.branching.saturating_add(1).min(expressible);
                     form.branch(
                         Node {
                             id,

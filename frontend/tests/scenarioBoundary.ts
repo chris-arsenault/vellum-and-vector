@@ -173,6 +173,8 @@ export function installSuppliedReplies() {
     if (action.action === "discard") return null;
     if (!window.atlasScenario.generation || !fixture)
       throw new Error("UI scenarios must supply geology candidates.");
+    if (action.action === "estimate")
+      return { quality: "standard", level: 0, spacing: 14142, cellArea: 2e8, cells: 90000 };
     if (action.action === "defaults") return fixture.first.controls;
     if (action.action === "start") return startCandidate(fixture, action as GeologyStart);
     // A sidebar change is published as it is made.

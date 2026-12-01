@@ -11,7 +11,8 @@ import {
 } from "./geologySteps";
 
 /** A tool that takes points clicked on the map. The Elevation step always takes one. */
-export type DrawTool = "coast" | "structure" | "landform";
+export type DrawTool =
+  "coast" | "structure" | "landform" | "location" | "area" | "course" | "request";
 /** Slider edits to one step that the map does not show yet. */
 interface Draft {
   /** The step's settings on the map when the edits began. */
@@ -55,14 +56,22 @@ export function useGeologyStage(session: GeologySession, stage: GeologyPreview) 
     () => stage.features.filter((feature) => feature.owner === open),
     [stage, open]
   );
-  const names = useMemo(() => featureNames(features), [features]);
+  const names = useMemo(() => {
+    const names = featureNames(features);
+    for (const { instruction } of stage.instructions ?? []) {
+      if (instruction.placement.kind !== "existing") names.set(instruction.id, instruction.name);
+    }
+    return names;
+  }, [features, stage.instructions]);
   const rest = () => {
     setTool(null);
     setPoints([]);
   };
   /** Redraws the map with the change; a tool's points stay if the change is refused. */
   const change = async (change: GeologyChange) => {
-    if (await session.change(change)) rest();
+    const applied = await session.change(change);
+    if (applied) rest();
+    return applied;
   };
   return {
     ...settings,
@@ -87,11 +96,15 @@ export function useGeologyStage(session: GeologySession, stage: GeologyPreview) 
       setChosen(id);
       rest();
     },
-    draw(next: DrawTool | null) {
+    draw(next: DrawTool | null, initial: Point[] = []) {
       setTool(next);
-      setPoints([]);
+      setPoints(initial);
     },
-    place: (point: Point) => setPoints(open === "elevation" ? [point] : [...points, point]),
+    place: (point: Point) =>
+      tool !== "request" &&
+      setPoints(
+        tool === "location" || (open === "elevation" && !tool) ? [point] : [...points, point]
+      ),
     clearPoints: () => setPoints([]),
     apply: (step: GeologyProduct) => change({ kind: "controls", ...settings.applying(step) }),
   };

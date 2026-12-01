@@ -142,12 +142,12 @@
       "Superseded by": "geological-provinces"
     },
     {
-      "Applicability and realization": "World and Region compose terrain at map fidelity. City, Street and outdoor Ground add local detail to the captured parent height at physical sampling distances.",
+      "Applicability and realization": "World and Region compose terrain at the physical spacing of the selected quality and extent. A cylindrical world evaluates both sides of the longitude seam on the same terrain. City, Street and outdoor Ground add local detail to the captured parent height at physical sampling distances.",
       "Field ID": "elevation",
       "GIS representation": "Publish existing terrain-compatible elevation raster in metres; bathymetry may be masked/derived view of the same signed field; slope/aspect/contours are derived products.",
       "Meaning": "Signed terrain height in metres relative to sea level. The same surface describes the land, shelf, continental slope, enclosed seas and deep seabed.",
       "Name": "Realized terrain elevation",
-      "Open design": "The current stage supports radius-based height anchors and terrain revisions from changed landforms. Later deformation producers remain in development.",
+      "Open design": "The stage supports point height anchors, marked areas of high or low country and terrain revisions from changed landforms. Later deformation producers remain in development.",
       "Owner process": "elevation",
       "Persistence justification": "The viewer reads the published GIS raster. Private checkpoints retain the inputs to continuous terrain evaluation and reusable materialized tiles for later edits and refinement.",
       "Refinement and boundaries": "Inherit macro terrain character and fixed major landmarks/shared boundary profiles; new wavelengths add detail without fitting parent averages exactly. Pin accepted boundary/author heights where required.",
@@ -155,7 +155,7 @@
       "Status": "Implemented",
       "Units and admissible domain": "Metres relative to agreed vertical datum; finite signed values; zero is datum, not missing. Land/sea compatibility follows accepted coast and sea stand.",
       "Spatial access": "Owner-typed height query at world position and requested physical fidelity; bulk sampling into caller-selected working lattice. Return valid/absent/out-of-support explicitly; preserve Metres relative to agreed vertical datum; finite signed values; zero is datum, not missing. Land/sea compatibility follows accepted coast and sea stand.",
-      "Storage approach": "Terrain retains continuous composition inputs, parent terrain where applicable and height anchors. Surface materializes requested windows as adaptive tiles and shares unaffected tiles across revisions. GIS receives a signed raster.",
+      "Storage approach": "Terrain retains continuous composition inputs, parent terrain where applicable, height anchors and regional grades with polygonal support, target height and feather distance. Surface materializes requested windows as adaptive tiles and shares unaffected tiles across revisions. GIS receives a signed raster.",
       "Revision and deformation contract": "A height anchor revises elevation within its radius. A landform amendment commits revised landforms and dependent terrain together. Future ice, hydrology, magic and engineering producers need typed changes with physical support, edge behavior and protected constraints."
     },
     {
@@ -361,7 +361,7 @@
       "Open design": "Continents stores identified land polygons and pins. The host derives water bodies and coastlines from polygon topology. Further shoreline amendments belong to their future producers.",
       "Owner process": "continents",
       "Persistence justification": "Preserve identity, accepted source data and reproducibility; sample or materialize only when needed.",
-      "Refinement and boundaries": "World/Region; preserve landmass IDs and anchored coast segments; refine coastline detail only where allowed; resolve at requested physical fidelity without copying arbitrary parent averages.",
+      "Refinement and boundaries": "Keep each landmass and anchored coast in a continuous metre chart. On cylindrical worlds, publish both seam fragments under the same identity and rejoin them for regional capture. The closed polar face contributes no coastline.",
       "Representation": "Geometry and attributes",
       "Spatial access": "Point membership, polygon/edge queries, bulk land mask; boundary classification explicit",
       "Status": "Implemented",

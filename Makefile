@@ -30,7 +30,7 @@ test-architecture:
 
 contracts:
 	cargo run -p atlas-host --bin export_contracts
-	pnpm exec prettier --write packages/map/src/generated.ts packages/map/src/generatedEditing.ts packages/map/src/generatedStructure.ts packages/atlas-context/src/generated.ts
+	pnpm exec prettier --write packages/map/src/generated.ts packages/map/src/generatedEditing.ts packages/map/src/generatedStructure.ts packages/map/src/generatedGeography.ts packages/atlas-context/src/generated.ts
 
 wasm-engine:
 	@command -v em++ >/dev/null || { echo 'Activate Emscripten SDK 6.0.10 before building the browser engine.' >&2; exit 1; }

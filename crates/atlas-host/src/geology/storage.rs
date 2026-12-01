@@ -45,6 +45,16 @@ struct Stored {
     #[serde(default)]
     belts: Vec<Id>,
 }
+pub(super) fn sampling(
+    root: &Path,
+    r: &MapRef,
+) -> io::Result<(
+    atlas_generation_v2::scale::Scale,
+    Option<atlas_generation_v2::geology::LocalScale>,
+)> {
+    let manifest: Manifest = decode(path(root, r))?;
+    Ok((manifest.settings.scale, manifest.settings.local))
+}
 fn path(root: &Path, r: &MapRef) -> PathBuf {
     root.join(r.map_id.to_string()).join(r.revision.to_string())
 }
@@ -179,7 +189,7 @@ pub(super) fn read(root: &Path, r: &MapRef) -> io::Result<Draft> {
     let published = if m.tiles.is_empty() {
         None
     } else {
-        let grid = super::publication::grid(m.frame, 512);
+        let grid = super::publication::output_grid(m.frame, &m.settings);
         let fidelity = grid.pixel_span().into_iter().fold(f64::INFINITY, f64::min);
         let mut surface = atlas_generation_v2::surface::Surface::new(
             m.frame,

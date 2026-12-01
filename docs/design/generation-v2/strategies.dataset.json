@@ -55,14 +55,14 @@
   "items": [
     {
       "Acceptance": "Compare whole worlds at matching settings for the distribution of land among major masses, the spacing of ocean basins, and the continuity or breakup of peninsulas and island arcs. Rerolls retain pinned coasts.",
-      "Behavior": "Budget dry area and route open water. Grow connected Voronoi fronts by remaining share, boundary contact, strike and correlated chance. Rank compatible cuts, separate their conjugate shores, cut embayments or inland seas, place shelf and oceanic island systems, then refine and classify the shore.",
-      "Inherited and boundary inputs": "Planar map frame, product seed and pinned land outlines.",
+      "Behavior": "Budget dry area and route open water. Site continent cores by their area, separation, and room between ocean margins. Grow connected Voronoi fronts by remaining share, physical cell width at contacts, strike, clearance from water and regional variation in metres. Rank compatible cuts, separate their conjugate shores, cut embayments or inland seas, place shelf and oceanic island systems, then displace shores in a shared spatial field and classify them.",
+      "Inherited and boundary inputs": "Physical world bounds, longitude boundary, latitude limits, detail level, product seed and pinned land outlines.",
       "Map types": [
         "World"
       ],
       "Process ID": "continents",
       "Realization": "Identified land polygons, coastlines and marine connectivity, with mainland affinity for shelf chains, opening axes for rifted groups and tracks for oceanic islands.",
-      "Resolution semantics": "Macro landmass composition; no subcell geometry requirement",
+      "Resolution semantics": "Allocate continental interiors on a quality-independent physical partition with enough sites across small extents. Sample shoreline bends at the selected physical spacing and at the wavelengths needed to retain bays and peninsulas. On a cylinder, growth neighbours and water passages connect across longitude.",
       "Status": "Implemented",
       "Strategy ID": "world-composition"
     },
@@ -75,7 +75,7 @@
       ],
       "Process ID": "continents",
       "Realization": "Detailed coastline and inherited landmass relationships.",
-      "Resolution semantics": "Refine coastline only at newly expressible wavelengths.",
+      "Resolution semantics": "Capture joined seam fragments in a continuous regional frame. Refine the shoreline at the selected regional spacing while preserving shared boundary crossings.",
       "Status": "Implemented",
       "Strategy ID": "regional-coast"
     },
@@ -88,7 +88,7 @@
       ],
       "Process ID": "geological-structure",
       "Realization": "Land and seabed material provinces, structural corridor graphs and routed belts with shared system identities.",
-      "Resolution semantics": "Coarse provinces, structural direction and latent terrain scale.",
+      "Resolution semantics": "Province reach and orientation follow the landmass. Sample curved structural contacts at the selected physical spacing.",
       "Status": "Implemented",
       "Strategy ID": "continental-provinces"
     },
@@ -101,7 +101,7 @@
       ],
       "Process ID": "geological-structure",
       "Realization": "Regional structural skeletons and substrate; no rock-column reconstruction.",
-      "Resolution semantics": "Reveal subprovince and structural detail without simulating history.",
+      "Resolution semantics": "Reveal subprovinces at regional reach and sample their contacts at regional spacing.",
       "Status": "Implemented",
       "Strategy ID": "regional-structure"
     },
@@ -114,7 +114,7 @@
       ],
       "Process ID": "elevation",
       "Realization": "Signed land and seabed heights in metres, sampled into the published terrain raster. Summit height and prominence are derived from the realized surface.",
-      "Resolution semantics": "Realize map-visible elevation raster from coarse relief character; not a conserved child mean.",
+      "Resolution semantics": "Evaluate the accepted terrain at the selected world spacing, with periodic fields and feature images on a cylinder.",
       "Status": "Implemented",
       "Strategy ID": "macro-relief"
     },
@@ -127,7 +127,7 @@
       ],
       "Process ID": "elevation",
       "Realization": "Regional elevation and gradients, inherited major topography.",
-      "Resolution semantics": "Finer terrain realization; parent values guide shape rather than exact numerical fitting.",
+      "Resolution semantics": "Sample regional terrain at the selected level and quality. Inherit parent values at the edge of the captured footprint.",
       "Status": "Implemented",
       "Strategy ID": "regional-relief"
     },
@@ -191,22 +191,22 @@
       "Superseded by": "landforms/local-landforms"
     },
     {
-      "Acceptance": "Distinct domain source distributions and no duplicated anchors.",
-      "Behavior": "Use domain-specific source eligibility, rarity, clustering and geographical constraints, not a single generic magical field.",
-      "Inherited and boundary inputs": "Geology, sea topology, lore, enabled domains and authored anchors.",
+      "Acceptance": "Vein versus impact distribution, deep-water rays with exposure/shielding, plausible deposition belts; changing seed or abundance yields distinct source geography while pinned sources persist. No unsupported origins or one generic influence raster.",
+      "Behavior": "Place Fire vein roots at eligible landward heat/fracture systems and fallen cores at actual impacts; cluster branches and debris according to source character. Seed Pressure in deep connected water, construct directional reflected ray support and exposed/shadowed coastal intersections. Compose Aurora deposition potential from latitude and high ground; retain candidate groundwater/Salt support without inventing actual later media. Honor explicit existing human evidence only; no natural Veil or Hallowed.",
+      "Inherited and boundary inputs": "World topology including longitude seam, land/submarine structure, impacts and terrain, authored source anchors, lore/medium enablement. Rays crossing longitude use joined geometry.",
       "Map types": [
         "World"
       ],
       "Process ID": "magic-sources",
-      "Realization": "Major source records and potential descriptors.",
-      "Resolution semantics": "Sparse source identities and latent influence scale.",
+      "Realization": "Stable major source identities, spatial support and typed early forcing; pending medium-dependent origins are distinguishable from active sources.",
+      "Resolution semantics": "Source identity and medium support at continental/basin scale; source reach in physical length independent of sample spacing. Represent major source groups, not every local core or crystal.",
       "Status": "In development",
       "Strategy ID": "world-source-composition"
     },
     {
-      "Acceptance": "No re-founding parent source or unexplained source at clip edge.",
-      "Behavior": "Refine source geometry and derive eligible local sources with stable parent relations; retain actual medium and identity.",
-      "Inherited and boundary inputs": "Parent source records, influence contours, cross-edge corridors, local lore context.",
+      "Acceptance": "Adjacent regions preserve connected source paths and source lineage; regional/local detail differs without duplicating parent sources or inventing unsupported local origins. A landlocked crop cannot create oceanic Pressure.",
+      "Behavior": "Intersect parent source geometry and support with captured map. Extend branching mineral conduits and localized impact debris within material eligibility, refine ray/medium support where physically expressible, identify smaller geothermal, spring or ice-source candidates using inherited evidence; keep future-medium origins pending unless actual inherited medium is known. At local scale use real vein, crystal/core/spring locations where appropriate; no independent regional Pressure source merely because frame contains deep water.",
+      "Inherited and boundary inputs": "Parent source IDs, support and off-map ray/vein paths, actual medium boundaries, effective captured source evidence and geology, protected pins. Source influence can enter from outside frame.",
       "Map types": [
         "Region",
         "City",
@@ -214,28 +214,28 @@
         "Real-scale"
       ],
       "Process ID": "magic-sources",
-      "Realization": "Finer source anchors and compatible influence potential.",
-      "Resolution semantics": "Reveal smaller sources only where lore and parent evidence permit.",
+      "Realization": "Source-linked finer branches and optional local records, compatible early forcing queries; inherited sources retain original identity and actual state.",
+      "Resolution semantics": "Regional maps reveal finer source branches and candidate origins; City/Street/real-scale only reveal supported physical source geometry and local supply context. Do not repeat world source selection.",
       "Status": "In development",
       "Strategy ID": "regional-source-realization"
     },
     {
-      "Acceptance": "Distinct zones, realistic directional gradients, readable local anomalies.",
-      "Behavior": "Compose latitude/lapse/maritime bands with coherent anomalies and early magical-source influence.",
-      "Inherited and boundary inputs": "World terrain/coast and source context; authored thermal zones.",
+      "Acceptance": "Equatorial-to-polar contrast, warm lowlands/cold highlands, maritime vs continental seasonal range and source-linked anomalies; distinct climate regimes across seeds without changing geology.",
+      "Behavior": "Construct latitudinal mean and seasonal contrast belts, maritime moderation along coastal reach, lapse with elevation, interior variation and source-conditioned anomaly envelopes. Preserve large-scale gradients under correlated noise; account for inland basins and polar/highland cold, use authored thermal zones as constraints/preferences.",
+      "Inherited and boundary inputs": "World latitude, rotation/seasonality settings, wrapped longitude, accepted topography/coast and early Fire/Aurora source forcing; authored anchors.",
       "Map types": [
         "World"
       ],
       "Process ID": "temperature",
-      "Realization": "Thermal character and map-visible raster if needed.",
-      "Resolution semantics": "Climatic thermal character at coarse scale.",
+      "Realization": "Mean warmth and seasonal-range character with calibrated temperature query and spatial gradients; GIS climate views sampled at chosen fidelity.",
+      "Resolution semantics": "Climate belt and continental gradient wavelengths in physical coordinates; calibrated present thermal regime with meaningful freezing thresholds, not weather at cell resolution.",
       "Status": "In development",
       "Strategy ID": "macro-thermal"
     },
     {
-      "Acceptance": "Smooth regional seams and meaningful mountain/valley contrasts.",
-      "Behavior": "Refine parent thermal gradients with terrain exposure, height and localized source influence; avoid excessive fine noise.",
-      "Inherited and boundary inputs": "Parent thermal character and boundary gradients; terrain and retained magic sources.",
+      "Acceptance": "Adjacent regional edge queries agree; cold basin/high ridge vs nearby lowland has intelligible contrast, local detail doesn't erase the parent's climate or invent micro-weather.",
+      "Behavior": "Evaluate parent thermal field, add only appropriate regional/local lapse, valley cold pooling, slope/exposure and actual source anomalies with smooth inherited boundary weighting; keep mean/seasonal semantics and calibration. Use actual inherited current/ice effects only when explicitly part of effective product/context, not future same-stage inputs.",
+      "Inherited and boundary inputs": "Pinned parent thermal product and outside gradients, effective parent coast/elevation/source context, local topography and author anchors; shared edge samples/physical coordinate frame.",
       "Map types": [
         "Region",
         "City",
@@ -243,54 +243,54 @@
         "Real-scale"
       ],
       "Process ID": "temperature",
-      "Realization": "Local thermal context for downstream consumers.",
-      "Resolution semantics": "Resolve microclimate character at meaningful scales; no weather timeline.",
+      "Realization": "Local thermal contrasts and same parent climate identity; finer sampling or analytic evaluation, no independent world climate re-generation.",
+      "Resolution semantics": "Refine inherited broad temperature character at regional exposure/relief wavelength; City/Street/real-scale consume the meaningful local climatic regime, not downscale weather to each building.",
       "Status": "In development",
       "Strategy ID": "regional-thermal"
     },
     {
-      "Acceptance": "No current crossing land; coherent basins and directional corridors.",
-      "Behavior": "Construct gyre and boundary-current corridors constrained to basins, straits, thermal regimes and Pressure origins.",
-      "Inherited and boundary inputs": "Accepted oceans/bathymetry, thermal bands and sources.",
+      "Acceptance": "Closed or exchanged circulation routes remain in water, viable straits conduct flow, enclosed seas differ from large open basins; cold exposed shores and warm sheltered wakes align with support.",
+      "Behavior": "Partition connected water by shelves, basin depth and viable straits. Grow coherent gyre/current circuits and return paths from latitude/thermal gradients and actual basin shape, connect exchanges only through feasible openings; vary branch width and transport. Resolve Pressure ray intersections, upwelling and wake/shelter context against real bathymetry, export directional corridors and exposure.",
+      "Inherited and boundary inputs": "Ocean connectivity, deep/shelf terrain, thermal gradients, source ray graph and longitude wrap; pinned current paths and maritime constraints.",
       "Map types": [
         "World"
       ],
       "Process ID": "ocean-circulation",
-      "Realization": "Current paths and exposure context.",
-      "Resolution semantics": "Basin-scale directional circulation.",
+      "Realization": "Major attributed current routes and directional/exposure function, separate enclosed-basin circulation and sea links.",
+      "Resolution semantics": "Major surface/deep corridors and basin exchange at actual ocean scale; current direction/strength at requested physical support, not a global dense fluid grid.",
       "Status": "In development",
       "Strategy ID": "basin-currents"
     },
     {
-      "Acceptance": "Exposed vs sheltered shores distinguishable; no clip-edge current break.",
-      "Behavior": "Refine parent current direction through coastal geometry, shelter, shelf depth and narrows; retain external current paths.",
-      "Inherited and boundary inputs": "Parent current crossings, offshore context, coast and bathymetry.",
+      "Acceptance": "Exposed headland and sheltered bay differ; adjacent regions agree on current continuation; clipping a basin does not change current direction or create land crossings.",
+      "Behavior": "Capture parent corridor crossings; refine path width/direction around capes, shelf breaks, islands and narrows, grow local eddies/lee shelter where supported. Compute exposure/upwelling from offshore rays and local geometry without inventing a basin-scale return loop inside crop.",
+      "Inherited and boundary inputs": "Incoming/outgoing offshore current and Pressure rays, parent exposure character, coastline and shelf shape including outside-frame obstacles, protected current anchors.",
       "Map types": [
         "Region"
       ],
       "Process ID": "ocean-circulation",
-      "Realization": "Nearshore exposure and current character.",
-      "Resolution semantics": "Resolve local marine exposure without simulating fluid dynamics.",
+      "Realization": "Nearshore current and exposure detail attached to parent basin/corridor identities.",
+      "Resolution semantics": "Refine nearshore current, shelf and strait character at actual regional marine geometry; smaller City/Street/Ground consumers inherit effective coastal query unless a supported local strategy is later justified.",
       "Status": "In development",
       "Strategy ID": "coastal-current-detail"
     },
     {
-      "Acceptance": "Readable directions and belts rather than independently random vectors.",
-      "Behavior": "Compose circulation bands, land/sea effects and terrain steering; add spatially coherent directional variation and Pressure wakes.",
-      "Inherited and boundary inputs": "Thermal/coastal context, terrain and sources.",
+      "Acceptance": "Continental-scale belts and storm tracks are spatially coherent; flow around ranges/passes visible, changes to thermal/topographic inputs have intelligible effects, no independent random arrows.",
+      "Behavior": "Compose broad circulation cells, thermal-gradient and maritime bias, then route major flow pathways around topographic barriers with channeling, convergence and lee shelter. Generate Pressure-linked storm corridors from wakes; preserve physically meaningful directional transitions and optional seasonal reversal.",
+      "Inherited and boundary inputs": "World thermal belts, land/sea, relief, current/Pressure context, rotation convention and author wind directions; seam wrap.",
       "Map types": [
         "World"
       ],
       "Process ID": "wind",
-      "Realization": "Prevailing wind corridors or vector field.",
-      "Resolution semantics": "Coarse prevailing directional fields.",
+      "Realization": "Prevailing vector function/corridors, strength and exposure, storm paths and seasonal character as supported.",
+      "Resolution semantics": "Prevailing directional belts and coherent atmospheric corridors at planetary/continental reach; optional warm/cold seasonal regimes, not weather time series.",
       "Status": "In development",
       "Strategy ID": "prevailing-circulation"
     },
     {
-      "Acceptance": "Windward/leeward and sheltered sites differ; shared boundary continuity.",
-      "Behavior": "Resolve shelter and channeling through valleys, passes and coasts using inherited circulation; avoid inventing independent regional circulation.",
-      "Inherited and boundary inputs": "Parent wind directions, external approach, terrain and sources.",
+      "Acceptance": "Pass and sheltered valley have distinct direction/strength; shared border paths continue; a cropped area cannot create an unrelated global circulation or produce fake wind around every building.",
+      "Behavior": "Trace/refine inherited wind trajectories through actual valleys, passes, coastal cuts and major slopes, attenuate in lee and channel through openings. Add conditioned directional variation without reversing parent circulation arbitrarily; retain storm path identity and seasonal context.",
+      "Inherited and boundary inputs": "Parent directions, incoming/outgoing corridors and storm IDs, off-frame terrain barriers, actual relief/coast/current context and author wind anchors.",
       "Map types": [
         "Region",
         "City",
@@ -298,28 +298,28 @@
         "Real-scale"
       ],
       "Process ID": "wind",
-      "Realization": "Local exposure/directional character.",
-      "Resolution semantics": "Local wind/exposure character.",
+      "Realization": "Local wind/exposure query and detailed corridor geometry, same inherited regime.",
+      "Resolution semantics": "Regional corridors and shelter; City/Street/real-scale resolve exposure at meaningful terrain/feature scale without simulating turbulent building flow.",
       "Status": "In development",
       "Strategy ID": "terrain-exposure"
     },
     {
-      "Acceptance": "Wet and arid geography not reducible to latitude.",
-      "Behavior": "Trace moisture from marine sources along prevailing flow; attenuate in interiors and rain shadows, enhance windward slopes and coherent wet belts.",
-      "Inherited and boundary inputs": "Temperature, wind, currents, terrain and source influence.",
+      "Acceptance": "Ridges produce actual asymmetric wet/dry sides; maritime wet belts, dry continental interiors and Pressure fog/storm regions differ visibly. Change prevailing flow and rain shadow moves accordingly.",
+      "Behavior": "Seed marine moisture supply using thermal/current and exposure context; transport along wind trajectories, reduce by travel and windward ascent, produce leeward depletion and inland gradients, add convergence and source-linked storm/fog corridors. Mix neighboring trajectories within regime; distinguish hot dryness, cold desert and moist cold belts; express seasonal contrast when supported.",
+      "Inherited and boundary inputs": "World prevailing wind, sea and current, terrain, temperature and Pressure forcing; seam and authored moisture requirements.",
       "Map types": [
         "World"
       ],
       "Process ID": "moisture",
-      "Realization": "Climatic moisture potential.",
-      "Resolution semantics": "Broad moisture and aridity tendency.",
+      "Realization": "Precipitation/moisture character, aridity query and seasonal supply contrast; distinct storm/fog-related context.",
+      "Resolution semantics": "Continental precipitation/water-availability and aridity character; calibrated climatic supply at physical scale, not runoff or soil inventory.",
       "Status": "In development",
       "Strategy ID": "climate-moisture"
     },
     {
-      "Acceptance": "Meaningful rain shadows and shared-edge continuity; no annual runoff simulation.",
-      "Behavior": "Resolve topographic exposure and local wet/dry gradients, preserving parent moisture character and author constraints.",
-      "Inherited and boundary inputs": "Parent gradients and incoming wind/moisture, terrain and coast.",
+      "Acceptance": "Windward slopes and lee basins differentiate at finer scales; no edge drying/artificial reset; no conversion of climate field into exact stream discharge.",
+      "Behavior": "Carry parent incoming moisture corridors across frame; refine ascent, local valley shelter, coast/fog access and terrain-conditioned precipitation at new wavelengths. Preserve broad calibration and parent aridity; only include inherited water-related effects through explicit context.",
+      "Inherited and boundary inputs": "Parent moisture gradients and upstream wind fetch, outside mountain barriers, local terrain/coast, source anomalies and authored zones.",
       "Map types": [
         "Region",
         "City",
@@ -327,28 +327,28 @@
         "Real-scale"
       ],
       "Process ID": "moisture",
-      "Realization": "Local moisture context.",
-      "Resolution semantics": "Finer climatic availability, not actual water balance.",
+      "Realization": "Finer climatic availability for ice, hydrology and habitats; shared edge and source context.",
+      "Resolution semantics": "Regional rainfall and exposure gradients, local meaningful wet/dry context; City/Street/Ground consume climate, not per-parcel weather.",
       "Status": "In development",
       "Strategy ID": "regional-moisture"
     },
     {
-      "Acceptance": "Coherent ice caps and credible high-altitude ice, not random snow dots.",
-      "Behavior": "Choose coherent cold/wet regions and ice extent from climate and relief; trace major glacial corridors, distinguish relict signatures. Co-compose ice and bounded glacial excavation/deposition effects against the input surface; declare affected terrain/substrate revisions and shared-edge constraints.",
-      "Inherited and boundary inputs": "Climate, terrain, coast, Aurora and authored ice anchors.",
+      "Acceptance": "Polar cap vs alpine tongues differ; glaciers connect downhill to plausible termini; major relict valleys/moraines are recognizable, no arbitrary ice dots or unsupported Aurora.",
+      "Behavior": "Group cold/snow-supplied basins into caps and accumulation catchments, grow downhill tongues along valley skeletons, join tributaries and set termination from climate/terrain. Construct broad glacial troughs, overdeepened basins and moraine/relict character where representable; distinguish sea ice along currents and thermal margins. Bind actual Aurora ice support; jointly apply authorized terrain changes.",
+      "Inherited and boundary inputs": "World thermal/moisture regime, terrain and material, coast/current exposure, Aurora deposition, author ice and relief anchors.",
       "Map types": [
         "World"
       ],
       "Process ID": "ice",
-      "Realization": "Major ice geometry and glacial character. Include explicit lineage-linked revisions of affected upstream products where applicable.",
-      "Resolution semantics": "Major ice caps, glacier provinces and sea-ice extent.",
+      "Realization": "Ice/sea-ice extents, glacier graph, glacial landform support and meltwater context; effective terrain/substrate revisions and actual source records where supported.",
+      "Resolution semantics": "Major polar caps, alpine glacier systems and marine ice at physical support; retain ice identity and glacial landscape intent rather than exact subgrid ice stock.",
       "Status": "In development",
       "Strategy ID": "ice-geography"
     },
     {
-      "Acceptance": "Valley-aligned glaciers and legible relict landforms; no hidden relief rewrite.",
-      "Behavior": "Grow valley-guided ice branches, select compatible cirques, till and moraine patterns, retain extent and external tongue connections. Co-compose ice and bounded glacial excavation/deposition effects against the input surface; declare affected terrain/substrate revisions and shared-edge constraints.",
-      "Inherited and boundary inputs": "Parent glacier IDs and boundaries, local terrain, climate and magic.",
+      "Acceptance": "Glacial valley, cirque and moraine morphology are visible and physically supported; adjacent regions share glacier crossings, local detail retains identity and does not abruptly change protected terrain.",
+      "Behavior": "Extend inherited glacier skeleton and tributaries through actual regional valleys, vary width/ice thickness character and termination, construct U-shaped cross sections, cirque bowls, hanging valleys and lateral/terminal moraine geometry; preserve major glacier/ice boundaries at shared crossings. Local strategies detail terrain/ice contact and relict deposits; no duplicate macro glaciers.",
+      "Inherited and boundary inputs": "Parent glacier IDs/catchments and ice edge, external accumulation/meltwater context, terrain/material and ice-source evidence, protected coastline/relief and boundary profiles.",
       "Map types": [
         "Region",
         "City",
@@ -356,49 +356,49 @@
         "Real-scale"
       ],
       "Process ID": "ice",
-      "Realization": "Detailed ice and glacial feature geometry. Include explicit lineage-linked revisions of affected upstream products where applicable.",
-      "Resolution semantics": "Reveal glacial tongues, moraines and compatible local signatures.",
+      "Realization": "Finer glacier and relict geometry, compatible meltwater/Aurora support and typed localized terrain/substrate amendments.",
+      "Resolution semantics": "Refine ice and glacial forms at regional valley scale; local maps reveal true-size banks, moraine/till, ice edges and smaller cirques only where expressible.",
       "Status": "In development",
       "Strategy ID": "glacial-detail"
     },
     {
-      "Acceptance": "All trunks reach valid outlets, lakes have meaningful connections, no everywhere-rivers. Water-shaped features agree with connected topology and effective terrain; any declared amendments preserve protected features and boundary continuity.",
-      "Behavior": "Resolve major catchments and outlets, route hierarchical drainage and compose major lakes, valleys, deltas/estuaries and coast-related water landforms as one coherent network/terrain outcome. Use moisture and terrain context, distinguish closed basins, retain author river/shore requirements.",
-      "Inherited and boundary inputs": "World relief, coast, moisture, ice and author anchors.",
+      "Acceptance": "River hierarchies connect to real outlets or closed basins, inland seas not mistaken for freshwater, lake and delta shapes fit terrain; different wet/dry settings yield different drainage density; no every-cell stream or clipping dead end.",
+      "Behavior": "Use effective surface to construct terrain-conforming watershed support and outlet/spill graph; differentiate ocean, inland marine, closed freshwater/saline and boundary outlets. Rank trunk and tributary initiation by contributing area, climatic water, melt and material, connect toward legitimate outlets; allocate lake extents from basin shape and supply. Co-compose major valleys, floodplains, deltas/estuaries and coastline effects as supported, atomically validate revised network and terrain.",
+      "Inherited and boundary inputs": "World signed terrain and basin geometry, land/sea topology, moisture/thermal/ice, substrate and marine exposure, pinned waterways/outlets; wrap world seams.",
       "Map types": [
         "World"
       ],
       "Process ID": "rivers-lakes",
-      "Realization": "Major catchments, rivers, lakes, outlets and major water-shaped features.",
-      "Resolution semantics": "Major catchments, rivers and lakes; latent flow significance rather than precise channels.",
+      "Realization": "Major directed river/lake/catchment graph, water-stage and significance character, major water landforms and effective geographic amendments.",
+      "Resolution semantics": "World-scale basins, major river graph/lakes, channel significance and water-shaped relief; no precise widths/discharge for unresolvable tributaries.",
       "Status": "In development",
       "Strategy ID": "macro-drainage"
     },
     {
-      "Acceptance": "No cut-off rivers, duplicate trunks or artificial edge outlets. Water-shaped features agree with connected topology and effective terrain; any declared amendments preserve protected features and boundary continuity.",
-      "Behavior": "Grow tributaries and refine parent trunk/confluences; compose local channels, lakes, valley floors, floodplains, springs, delta/distributary or estuary geometry, shoreline shapes and significant waterfalls with coherent drainage and effective terrain.",
-      "Inherited and boundary inputs": "Parent graph IDs, upstream/downstream edge connections, external catchments, local terrain and author courses.",
+      "Acceptance": "Adjacent independently refined regions connect the same reaches, contributing area and outlet context; visible tributaries and varied channel/lake forms, no boundary-as-outlet artifact. Required confluence or same-river relations hold at actual topology; protected incompatible courses report conflict.",
+      "Behavior": "Capture parent trunk reaches, entry/exit points and catchment contribution; refine routes through new valley detail, grow tributaries with real drainage area and climate/substrate contrast. Resolve smaller closed depressions/spill and springs; co-compose floodplain, meander belts, deltas/distributaries, estuaries, shore beaches/spits and significant waterfalls; apply typed valley/channel/deposition changes consistent with effective graph. Evaluate required network/placement relations with owner-specific alternatives.",
+      "Inherited and boundary inputs": "Parent water graph IDs and actual external drainage, outlet/spill conditions, effective terrain and coastline, ice/meltwater, climate/material, off-map coastal exposure and author courses.",
       "Map types": [
         "Region"
       ],
       "Process ID": "rivers-lakes",
-      "Realization": "Connected regional channels, lakes and water-landform geometry.",
-      "Resolution semantics": "Resolve tributary networks, channel locations and regional lake outlines.",
+      "Realization": "Regional connected channels, lakes, watershed detail and water-shaped landforms; explicit terrain/coast/material revisions and compatible inherited links.",
+      "Resolution semantics": "Regional tributary hierarchy, smaller lakes and shore forms, meaningful channel dimensions and local water stage where expressible; preserve major network identity.",
       "Status": "In development",
       "Strategy ID": "regional-drainage"
     },
     {
-      "Acceptance": "Coherent banks, usable crossing inputs, no decorative-width waterways. Water-shaped features agree with connected topology and effective terrain; any declared amendments preserve protected features and boundary continuity.",
-      "Behavior": "Realize true-size channels, width/depth, banks, pools/riffles, floodplain limits, shore bars, springs and waterfalls. Preserve network IDs, crossing support and author geometry; no duplicate river or shore owners.",
-      "Inherited and boundary inputs": "Parent channel IDs and crossing anchors, incoming/outgoing flow context.",
+      "Acceptance": "True channel geometry supports actual road/ford/bridge decisions; no decoratively constant width, severed trunk or discontinuous stage at edge; preserve existing crossings and parent identity, report conflicts with protected works.",
+      "Behavior": "Preserve parent network IDs, centreline crossings and water-level support; derive longitudinal grade and local cross-section from significance, slope and substrate, refine bends, pools/riffles, falls, banks and shore bars using coherent connected geometry. Construct local tributary/spring only when supported, expose feasible crossing depth/width/grade and floodplain geometry. Use bounded incision/deposition to fit terrain; no hidden water network refounding.",
+      "Inherited and boundary inputs": "Parent trunk/outlet, incoming flow significance and actual boundary water levels/geometry, inherited crossings and protected structures, local terrain/material, lake and coast context.",
       "Map types": [
         "City",
         "Street",
         "Real-scale"
       ],
       "Process ID": "rivers-lakes",
-      "Realization": "Metric channels, banks, water surfaces and true-size related water features.",
-      "Resolution semantics": "True channel geometry and crossing context.",
+      "Realization": "Metric connected channels/banks/water surfaces and local water-related landforms, crossing queries and typed bounded terrain revisions.",
+      "Resolution semantics": "City/Street/real-scale true water-surface and bed geometry, widths/depths in metres, bank slopes and flood exposure at requested physical scale; not regional line enlarged.",
       "Status": "In development",
       "Strategy ID": "metric-channel"
     },
@@ -434,22 +434,22 @@
       "Superseded by": "rivers-lakes/metric-channel"
     },
     {
-      "Acceptance": "All enabled domains distinct, no source-free anomaly patches.",
-      "Behavior": "Grow source-influenced medium-specific corridors and extents using accepted physical geography; derive supported meetings once. Declare domain/medium-specific supported modifications to physical products, including terrain or water; preserve base revision and source identity.",
-      "Inherited and boundary inputs": "Lore/source records, water, ice, climate and terrain.",
+      "Acceptance": "Map each domain separately and see distinct medium-dependent geometry; no source-free halos, no Hallowed in uninhabited world, no Veil without eligible interference. Related land/water changes preserve coherent effective products.",
+      "Behavior": "Realize Fire fracture/debris support and warm downstream corridors, Aurora ice/relict charge, Pressure ray reinforcement and coastal effects, Greenwood spring/rooting corridors and supported habitat envelopes, Salt closed-basin/brine/dust patterns. Locate domain-specific confluences on actual overlaps/gradients; form eligible Veil tears and pair stable ones across real sites. Hallowed and human-caused Salt require evidence, otherwise pending/absent. Apply coherent typed physical amendments where part of outcome.",
+      "Inherited and boundary inputs": "Early source/ray graph, effective coast/terrain/substrate, water, climate and ice, inherited or authored human evidence only when present; world seam and paired door endpoints.",
       "Map types": [
         "World"
       ],
       "Process ID": "magic-manifestations",
-      "Realization": "Large magical landscapes, confluence sites, hazards. Include explicit lineage-linked revisions of affected upstream products where applicable.",
-      "Resolution semantics": "Domain regions and major meetings.",
+      "Realization": "Seven distinct effective domain products, supported meeting sites, wild-zone alternatives and paired links, localized physical modifications and source lineage.",
+      "Resolution semantics": "Major domain supports and source-linked geographic regions, meeting fronts and nonlocal door connections at continental fidelity; separate domain quantity semantics.",
       "Status": "In development",
       "Strategy ID": "macro-manifestations"
     },
     {
-      "Acceptance": "Distinct lore-consistent local signatures; no unexplained border discontinuity.",
-      "Behavior": "Refine influence using actual medium, obstacles and boundaries; reveal eligible local effects and meetings, retain parent identity. Declare domain/medium-specific supported modifications to physical products, including terrain or water; preserve base revision and source identity.",
-      "Inherited and boundary inputs": "Parent source/meeting IDs, boundary context and local physical media.",
+      "Acceptance": "Refinement retains parent character and cross-edge continuity; visible local outcomes differ by medium, protected interior and concentrated ward rim remain distinct; no replicated doors or invented new Hallowed source.",
+      "Behavior": "Clip and refine parent medium paths and gradients using actual local fractures, banks, aquifers, ice and cover/habitat evidence. Trace thermal cracks, brine/vegetation fronts, spring and ice effects; preserve source IDs, paired door ends and boundary/ward conditions. Resolve genuinely smaller eligible source or meeting if evidence supports it, use owner-specific physical amendments and preserve protected anchors; late human effects are inherited or explicitly supported, never re-founded from map kind.",
+      "Inherited and boundary inputs": "Parent domain/source/meeting IDs, external medium/ray/water paths, actual inherited human practice and ward geometry, paired endpoint references, local substrate and author restrictions.",
       "Map types": [
         "Region",
         "City",
@@ -457,57 +457,57 @@
         "Real-scale"
       ],
       "Process ID": "magic-manifestations",
-      "Realization": "Local domain extents, effects and feature geometry. Include explicit lineage-linked revisions of affected upstream products where applicable.",
-      "Resolution semantics": "Detail domain shapes at appropriate physical scales.",
+      "Realization": "Finer domain supports and local magical features, coherent effects and lineage, alternate Veil positions at meaningful fidelity.",
+      "Resolution semantics": "Region resolves local branches, confluences and habitat supports; City/Street/real-scale reveal actual vents, springs, ward edges, tears and local feature effects without generating new continental sources.",
       "Status": "In development",
       "Strategy ID": "local-manifestations"
     },
     {
-      "Acceptance": "Distinct material settings, no noise-only class switching.",
-      "Behavior": "Compose correlated substrate patches from rock, terrain, water and moisture; distinguish alluvial, peat, sandy, thin and saline contexts.",
-      "Inherited and boundary inputs": "Parent lithology and soil character where refining; physical and magical context.",
+      "Acceptance": "At regional scale rivers have meaningful alluvial corridors, slopes differ from basins, peat/salt/rock settings have distinct use potential; no class stripes or parent-cell boundaries.",
+      "Behavior": "Use landform/terrain and geology to derive soil settings; grow alluvial/fan belts from actual water geometry, residual/rocky soils on uplands, outwash/till and saline/peat patches in eligible basins. Vary depth, drainage and fertility within setting through correlated local evidence; preserve parent material and add smaller heterogeneous patches on regional maps. Apply actual Fire/Greenwood/Salt influences.",
+      "Inherited and boundary inputs": "Pinned parent soil/material identities where refining, effective terrain, hydrology/deposits, thermal/moisture and ice context, magical supports, regional boundary gradients and authored soil zones.",
       "Map types": [
         "World",
         "Region"
       ],
       "Process ID": "soils",
-      "Realization": "Soil classes and productive substrate potential.",
-      "Resolution semantics": "Broad soil/material classes and latent productive character.",
+      "Realization": "Coherent attributed soil patches with local fertility/drainage/depth query; region-scale finer transitions and soil context.",
+      "Resolution semantics": "World maps express broad soil character and significant soil belts; Region resolves material/deposition patches at physical wavelengths, not an exact soil profile per coarse cell.",
       "Status": "In development",
       "Strategy ID": "substrate-provinces"
     },
     {
-      "Acceptance": "Ground distinctions match local environment and accepted works.",
-      "Behavior": "Resolve small soil transitions around banks, slopes, exposed rock and wet hollows; retain constraints on accepted ground.",
-      "Inherited and boundary inputs": "Parent soil/material identity and local relief/water.",
+      "Acceptance": "Local ground follows actual bank, slope and hollows; parent soil character retained, no arbitrary material switches at edges or substrate assigned from building type.",
+      "Behavior": "Resolve local alluvial shelves, wet hollows, exposed rock, thin slopes, sand/till and organic/saline ground from inherited soil and actual terrain/water geometry. Preserve fixed workings and altered ground; derive local depth/drainage/fertility for holding and vegetation eligibility, not a new macro soil draw.",
+      "Inherited and boundary inputs": "Parent soil identity and effective terrain/water, actual substrate and magic supports, altered ground and protected structures/soil author constraints; outside drainage context.",
       "Map types": [
         "City",
         "Street",
         "Real-scale"
       ],
       "Process ID": "soils",
-      "Realization": "Local substrate character and eligibility context.",
-      "Resolution semantics": "Visible ground and local fertility/drainage character.",
+      "Realization": "Local ground/material patches and typed query for construction, cover and productive ground.",
+      "Resolution semantics": "City/Street/Ground meaningful local ground and drainage at metre-scale support; no need to estimate chemistry per hex.",
       "Status": "In development",
       "Strategy ID": "local-substrate"
     },
     {
-      "Acceptance": "Recognizable natural and magical biomes; no hard grid stripes.",
-      "Behavior": "Grow spatially coherent biome regions from suitability envelopes and magic; vary ecotone widths and patch scale.",
-      "Inherited and boundary inputs": "Accepted climate, soils, waters and magic; biome anchors.",
+      "Acceptance": "Different forest, grass, desert, tundra and wetland patterns with actual transitions; magical biomes legible from source geometry; Hallowed never replaces habitat by a new biome.",
+      "Behavior": "Site competing biome/habitat nuclei in suitable thermal/moisture/soil/ice conditions; grow coherent regions along gradients and corridors, respect barriers and vary transition width. Retain small viable refugia, coastal and floodplain corridors where expressible. Overlay lore-defined habitats only on actual domain support, preserving separate Hallowed protection and Veil alternate geography.",
+      "Inherited and boundary inputs": "World climate, substrate, water/ice, elevation and domain-specific influences; authored regions, wrap and habitat boundaries.",
       "Map types": [
         "World"
       ],
       "Process ID": "biomes",
-      "Realization": "Biome regions and ecological character.",
-      "Resolution semantics": "Large ecological regions and transitional character.",
+      "Realization": "Bioregion identities, ecological character and ecotone/mixture support.",
+      "Resolution semantics": "Broad ecological regions, elevational belts, transition support and relative habitat mixture, not exact coverage fraction.",
       "Status": "In development",
       "Strategy ID": "bioregions"
     },
     {
-      "Acceptance": "Parent character readable, finer wetland/ridge transitions present.",
-      "Behavior": "Resolve mixed habitats and ecotones with terrain, wetness and soil variation; do not require exact parent area proportions.",
-      "Inherited and boundary inputs": "Parent biome identities and edge context, local physical evidence.",
+      "Acceptance": "Parent ecological character is recognizable with more diversity; local river/ridge/moisture gradients yield meaningful patches; no abrupt seam or ecology re-founded on every local map.",
+      "Behavior": "Use inherited habitat identities and gradients to grow finer patches on local water, substrate, exposure and terrain; add wetland strips, elevation fingers, refugia and forest/grass transition mosaics. Honor supported Greenwood habitat envelope and other magical boundary effects; use effective land/cover context only where inherited, not future surface-cover output.",
+      "Inherited and boundary inputs": "Parent region IDs, ecotone gradients and external habitat continuations, local soil/terrain/water/ice and domain support; authored habitat protection.",
       "Map types": [
         "Region",
         "City",
@@ -515,66 +515,66 @@
         "Real-scale"
       ],
       "Process ID": "biomes",
-      "Realization": "Finer habitat mosaic.",
-      "Resolution semantics": "Finer habitat patches within inherited ecological character.",
+      "Realization": "Finer habitat mixture and boundary geometry, same parent identities and local habitat suitability.",
+      "Resolution semantics": "Region refines habitat and ecotones within parent character; City/Street/Ground resolve habitat patches only where relevant, not reassign macro biome to every lot.",
       "Status": "In development",
       "Strategy ID": "habitat-mosaic"
     },
     {
-      "Acceptance": "Organic stand structure and distinguishable clearings; no uniform cover.",
-      "Behavior": "Grow stand mosaics, clearings, open grass, wetlands and rock exposure by habitat and spatial correlation.",
-      "Inherited and boundary inputs": "Biome, soil and terrain; parent cover character and author patches.",
+      "Acceptance": "Forests exhibit stand diversity, clearings and graded edges, different density at same biome; regional refinement introduces new patches without arbitrary parent-average fitting or erased authored clearing.",
+      "Behavior": "Within habitat regions grow competing vegetation and exposed-ground patches along terrain, soil and water gradients. Vary abundance, crown/stand spacing and disturbance character at their own physical scales; allocate old-growth cores, regrowth, wetland reed belts and treeline gaps. Preserve inherited identities, existing clearance and magical effects; materialize only visible cover detail.",
+      "Inherited and boundary inputs": "Parent cover identities and habitat character, effective soil/terrain/water, domain extents, shared edge support, inherited human-use amendments and author forest/clearing locks.",
       "Map types": [
         "World",
         "Region"
       ],
       "Process ID": "surface-cover",
-      "Realization": "Cover polygons or compact cover raster/character.",
-      "Resolution semantics": "Vegetation/cover patch character, not exact tree count.",
+      "Realization": "Cover patches, stand character and density/spacing queries, natural baseline and effective cover where inherited.",
+      "Resolution semantics": "World expresses major natural cover and stand character; Region resolves woodland/grass/wetland patches and clearings, not exact tree count or conserved fractions.",
       "Status": "In development",
       "Strategy ID": "cover-patches"
     },
     {
-      "Acceptance": "Realistic spacing, coherent clusters and clear paths; no decorative scatter across barriers.",
-      "Behavior": "Cluster local species/cover classes, use spatial packing and exclusions around fixed features; vary stand structure and density.",
-      "Inherited and boundary inputs": "Parent cover, habitat, local ground, authored exclusions and known works.",
+      "Acceptance": "Plant spacing/crown clusters and clearings fit site geometry; no scatter through buildings, open water or roads; local cover reflects parent habitat and density character without exact world-tree count.",
+      "Behavior": "Resolve accepted cover patches to clustered individual vegetation, shrub, reed, stone and deadwood objects via variable-density and crown/spacing-aware sampling. Place along actual banks and ground, retain clearings, exclude water/roads/pinned structures and known built/reserved ground. Preserve stand structure and actual ecological context; downstream construction clears only needed support by explicit amendment.",
+      "Inherited and boundary inputs": "Parent effective cover patches and stand IDs, local terrain/soil/water, protected trees and inherited works/routes/reservations; adjacent stand support.",
       "Map types": [
         "City",
         "Street",
         "Real-scale"
       ],
       "Process ID": "surface-cover",
-      "Realization": "Individual cover and patches.",
-      "Resolution semantics": "True-size plants, stones and ground objects where visible.",
+      "Realization": "True-size plants and ground objects or stand-detail geometry appropriate to fidelity, with stable records and exclusions.",
+      "Resolution semantics": "City/Street/real-scale generate physical plant and ground objects only at expressible fidelity; City may show grove/stand geometry instead of every tree.",
       "Status": "In development",
       "Strategy ID": "individual-cover"
     },
     {
-      "Acceptance": "Distinct regional opportunities, no every-cell deposits.",
-      "Behavior": "Choose sparse eligible clusters from physical and magical setting; differentiate abundance and accessibility.",
-      "Inherited and boundary inputs": "Parent province/hazard IDs, geological and ecological context.",
+      "Acceptance": "Mineral chains, placer reaches, fish grounds and habitat resources form different patterns; hazard extent matches actual underlying mechanism, rare sites remain rare; region does not re-found a parent deposit.",
+      "Behavior": "Grow resource supports along actual fractures, strata, geothermal/impact sites, river gravels and ecological corridors; cluster site candidates with rarity, grade/exposure and accessibility variation. Distinguish visible surface deposit from buried opportunity; derive flood/landslide/ice/storm/volcanic/magic hazards from actual support and cite source identity. Regional refinement reveals smaller deposits and local hazard edges, not identical resource nodes in each cell.",
+      "Inherited and boundary inputs": "Parent resource/hazard IDs and extents when present, geology, terrain/water and cover/biome, magical sources/confluences, author pins and external support.",
       "Map types": [
         "World",
         "Region"
       ],
       "Process ID": "resources",
-      "Realization": "Resource sites/regions and hazard character.",
-      "Resolution semantics": "Resource provinces and significant sites/hazards.",
+      "Realization": "Identified resource provinces/sites, opportunity attributes, hazard geometry and supported exposure query.",
+      "Resolution semantics": "World identifies major resource provinces, fisheries and hazard belts; Region reveals distinct deposits, sites and usable access opportunities at physical scale.",
       "Status": "In development",
       "Strategy ID": "regional-opportunities"
     },
     {
-      "Acceptance": "Sites physically supported and no duplicate deposits.",
-      "Behavior": "Resolve eligible source sites and local exposure geometry; preserve identities and support downstream placement.",
-      "Inherited and boundary inputs": "Parent sites and hazard extent, local terrain and habitat.",
+      "Acceptance": "Resource placement has physical support, hazard limits match actual banks/slopes/media, no duplicates of known deposits or invented extraction; adjacent crops agree on affected shared features.",
+      "Behavior": "Intersect parent deposit/hazard supports with local geology/terrain and water; reveal accessible outcrops/veins, usable spring/fish/wood opportunities and actual flood/slope/magic exposure at meaningful physical scale. Place smaller eligible source-linked sites only where evidence permits; later works determines exploitation.",
+      "Inherited and boundary inputs": "Parent deposit IDs/extent, local material and effective water/cover, inherited mines/works and protected sites, cross-edge hazard support.",
       "Map types": [
         "City",
         "Street",
         "Real-scale"
       ],
       "Process ID": "resources",
-      "Realization": "Local resource/hazard records.",
-      "Resolution semantics": "Reveal meaningful local resource and hazard features.",
+      "Realization": "Local resource/hazard site geometry and typed access/exposure queries.",
+      "Resolution semantics": "City/Street/Ground reveal site-scale deposits, springs, local exposures and hazard support; not mandatory ore inventory or a new mine.",
       "Status": "In development",
       "Strategy ID": "local-sites"
     },
@@ -608,276 +608,276 @@
       "Superseded by": "settlements/regional-footprints"
     },
     {
-      "Acceptance": "Credible city/town hierarchy, stable identities and meaningful locations. Population character, settlement hierarchy and footprints agree without exact ancestor totals or loss of independent authoring controls.",
-      "Behavior": "Compose coarse relative population character (occupation, concentration tendency, interaction reach), rural background and attraction corridors; choose centres and hierarchy using geography and competing catchments. Retain pinned population or site intent, no exact ancestor census.",
-      "Inherited and boundary inputs": "Population character, geography, author sites.",
+      "Acceptance": "World maps show meaningful rural/urban variation, distinct functional centres and networks of clustered or sparse settlement; two valid rerolls can differ in hierarchy and occupation, not only labels. No obligatory exact World census or isolated uniform population cells.",
+      "Behavior": "Build connected habitable opportunity from water, terrain, workable soils/cover, resource and strategic access. Allocate rural support and choose competing centres across characteristic interaction reaches; differentiate functional port, crossing, market, resource, defensive or other viable roles, not census ranks alone. Grow catchments along accessible corridors and barriers; vary regional urbanization, clustering and sparse frontiers. Accept author-required centres/relations, pin population character independently where feasible; emit coarse footprint/size intent.",
+      "Inherited and boundary inputs": "World geography, resource/hazard and magic access, authored population zones and feature/site requirements; joined longitude and true external water/access barriers.",
       "Map types": [
         "World"
       ],
       "Process ID": "settlements",
-      "Realization": "Population character, settlement identities/classes and coarse size/footprint intent.",
-      "Resolution semantics": "Settlement class, identity and scale; no exact coarse census requirement.",
+      "Realization": "Population-character function/support and stable major settlement records with function/class, hierarchical relations and latent size/development intent.",
+      "Resolution semantics": "World describes latent occupation, functional hierarchy and characteristic settlement/catchment scale. Do not commit exact populations or building footprints where world resolution cannot express them.",
       "Status": "In development",
       "Strategy ID": "settlement-hierarchy"
     },
     {
-      "Acceptance": "Recognizable compact cities, not cell-locked diffusion; no duplicate settlements. Population character, settlement hierarchy and footprints agree without exact ancestor totals or loss of independent authoring controls.",
-      "Behavior": "Differentiate population character across connected donor cells and inherited centres; grow connected built footprints, distinguish fringe/rural/satellite settlement, realize census where specified, without historical time or parent-cell fitting. Allow population character and settlement geometry to remain independently pinned.",
-      "Inherited and boundary inputs": "Parent settlement IDs, latent population, geography and author outlines; outside context.",
+      "Acceptance": "Large cities concentrate into readable connected footprints across coarse cells, with appropriate satellites and fringes; inherited identity and real spatial relations persist, no cell-locked diffusion or exact stock fitting. Exact census where authoritative is honored; comparable regions are diverse.",
+      "Behavior": "Capture inherited centres and their influence beyond the footprint. Refine occupation and competing attraction across donor-cell boundaries, grow irregular connected built body along accessible terrain/corridors and reserve actual water, cliffs and protected ground. Allocate satellites, farms, fringes and rural support separately; fit urban character and site function rather than expanding every cell. On City maps refine a specific settlement's inhabited extent, development character and census for district programming, not refound hierarchy. If an exact census is authored/established, allocate across connected feasible support and report impossible capacity instead of silently losing people.",
+      "Inherited and boundary inputs": "Parent population character, settlement IDs/anchors/function and envelope or authoritative census, external centres/catchments, approach and terrain/water continuations, authored constraints. City frame includes countryside beyond occupied body.",
       "Map types": [
         "Region",
         "City"
       ],
       "Process ID": "settlements",
-      "Realization": "Regional/City population character, connected settlement geometry, rural distribution and scale-appropriate census.",
-      "Resolution semantics": "Realize connected built body and supported census where contract requires it.",
+      "Realization": "Regional/City latent character and connected settlement records/envelopes with realized census only at declared fidelity; fringe and rural support retained.",
+      "Resolution semantics": "Region resolves settlement identities, smaller centres, connected built footprint and rural distribution; City consumes/refines parent inhabited envelope and may realize authoritative population where selected scale supports it. Counts are not forced from coarse density averages.",
       "Status": "In development",
       "Strategy ID": "regional-footprints"
     },
     {
-      "Acceptance": "Productive land suited to geography; no exact food-population coupling.",
-      "Behavior": "Allocate productive tracts by soil, slope, settlement accessibility and competing uses; compose crop, pasture and fallow patches. Declare clearance/drainage modifications to cover or water where justified; retain baseline and constraints.",
-      "Inherited and boundary inputs": "Settlement catchments, soils/water, parent land-use character and rights.",
+      "Acceptance": "Working ground follows workable geography and access, dense cultivated valleys and open uplands differ, protected woodland remains, food does not force population. No conflicting land-cover authority or arbitrary parcel-size detail at World.",
+      "Behavior": "Allocate cultivable and pastoral opportunity within connected settlement catchments using slope, soil/water, cover, access and actual rights. Grow irregular field/working belts along valleys and workable approaches, vary mixed use, managed woodland, fallow and grazing. Reserve protected habitats and city open space; where needed explicitly clear or drain permitted ground. City uses actual fringe and planned reserves, not an artificial urban agricultural quota.",
+      "Inherited and boundary inputs": "Parent land-use intent and working-land identities, settlement catchments and external access, effective soil/terrain/water/cover, protected rights and inherited reservations.",
       "Map types": [
         "World",
         "Region",
         "City"
       ],
       "Process ID": "productive-land",
-      "Realization": "Agricultural and pastoral envelopes. Include explicit lineage-linked revisions of affected upstream products where applicable.",
-      "Resolution semantics": "Working land character and regional agricultural footprint.",
+      "Realization": "Working-land polygons and productive character, access/irrigation intent; authorized cover/water changes; local holdings will resolve individual field boundaries.",
+      "Resolution semantics": "World describes broad working-land patterns; Region delineates use envelopes and access; City refines managed land around inhabited body, not local cadastral plots.",
       "Status": "In development",
       "Strategy ID": "working-land"
     },
     {
-      "Acceptance": "Distinct producer/market/port roles rather than uniform markets.",
-      "Behavior": "Draw specialized livelihoods and magical crafts by local resource fit, size and complementary exchange; apply diversity weights.",
-      "Inherited and boundary inputs": "Settlements, resources, productive land and lore; parent trade identities.",
+      "Acceptance": "Different settlement functions and relative prosperity emerge, including specialist mining/fishing/trade towns, complementary exchanges and actual magical craft support. No universal market at each town or imaginary trade partner at a frame edge.",
+      "Behavior": "Rank feasible economic roles against comparative resource, production, settlement function and access context; allocate complementary specialization with spatial diversity and competing markets. Match trade demand/supply classes using terrain/sea/Veil access estimates, establish directed trade relations and significant destinations. Derive prosperity and medium-supported practices from actual opportunities; refine parent role and connections rather than randomly reassign.",
+      "Inherited and boundary inputs": "Parent economic roles and exchange identities, regional settlement/catchment, external suppliers and geographic routes/access estimates, productive land, resource and magic media; authored economic anchors.",
       "Map types": [
         "World",
         "Region"
       ],
       "Process ID": "economy",
-      "Realization": "Economic roles and trade demand.",
-      "Resolution semantics": "Economic character, complementary opportunities and trade intent.",
+      "Realization": "Economic roles, craft/practice support, prospective exchange and demand graph, prosperity attributes for routes/programs/places.",
+      "Resolution semantics": "World captures major livelihood/trade character and exchange reach; Region reveals smaller producers, specialist centres and local economic differentiation. Relative economic quantities, not exact goods inventory.",
       "Status": "In development",
       "Strategy ID": "regional-specialization"
     },
     {
-      "Acceptance": "Local specializations remain connected to broader economy.",
-      "Behavior": "Differentiate local economic character from accepted regional roles, approaches, settlement character and site opportunity; district-program and premises consume this input later, not vice versa.",
-      "Inherited and boundary inputs": "Parent regional roles and trade relationships, settlement and physical geography, accepted regional approaches; no dependency on future district program.",
+      "Acceptance": "Local trade/work character remains linked to regional specialization, not uniform business weights or arbitrary assignment by district label; no premises counted twice.",
+      "Behavior": "Refine inherited specialization into local demand conditioned on accepted settlement character, fixed regional approaches and opportunity. On City maps identify concentrated work/market/service tendencies before district programs; on Street maps refine inherited economic roles with site context without generating actual businesses. Keep prosperity and livelihood distinct. Subsequent district and premises owners combine this product with their own program and placement context rather than economy reading a downstream program.",
+      "Inherited and boundary inputs": "Parent settlement economic role, known trade and approaches, actual local site context and physical geography. No same-map or future district or premise dependency.",
       "Map types": [
         "City",
         "Street"
       ],
       "Process ID": "economy",
-      "Realization": "Local economic demand and character.",
-      "Resolution semantics": "Local livelihood and wealth intent for later placement.",
+      "Realization": "Local economic character and use demand for City program, holdings and premises; retained signature trades.",
+      "Resolution semantics": "City/Street expresses local livelihood, use demand and relative means; actual businesses and occupants realized in Premises, not pre-generated duplicate records.",
       "Status": "In development",
       "Strategy ID": "urban-economic-character"
     },
     {
-      "Acceptance": "Plausible mixed frontiers and enclaves, stable parent identity.",
-      "Behavior": "Grow cultural catchments via cost and geography; represent layered tongue/faith and mixed frontiers, refine without re-founding families.",
-      "Inherited and boundary inputs": "Parent identities, settlements, geography, economic context and anchors.",
+      "Acceptance": "Languages and faiths have distinct extents, related families and mixed ports/frontiers are legible, parent identities survive refinement; no forced identity per realm or invented unrelated people in each crop.",
+      "Behavior": "Establish stable nuclei and related identity families from settlement/geographic context and author/lore evidence. Grow cultural, linguistic and faith distributions separately along accessible settlement corridors and isolation barriers; vary mixture by contact and exchange, including minority enclaves and second-language regions. Refine parent identity mixtures on actual occupied support, preserving named relations and contested/mixed frontiers.",
+      "Inherited and boundary inputs": "Parent cultural/faith/language identities and mixture gradients, external contact corridors, settlement/economic and geographic context, author-defined families and anchors.",
       "Map types": [
         "World",
         "Region"
       ],
       "Process ID": "cultures",
-      "Realization": "Cultural/faith/language regions and identities.",
-      "Resolution semantics": "Cultural families, mixed regions and identity inheritance.",
+      "Realization": "Overlapping cultural/faith/language regions and mixtures with stable identities and provenance.",
+      "Resolution semantics": "World expresses identity families and overlapping homeland/mixing patterns; Region refines boundaries and smaller enclaves without re-founding cultures.",
       "Status": "In development",
       "Strategy ID": "cultural-regions"
     },
     {
-      "Acceptance": "Local diversity consistent with inherited families, no duplicated cultures.",
-      "Behavior": "Realize neighborhood/household cultural character from accepted parent composition and local program.",
-      "Inherited and boundary inputs": "Parent cultural identities and district/settlement context.",
+      "Acceptance": "Local mixture is plausible in the inherited region, preserves minorities and distinct affiliations; no new unrelated identities or mechanically homogeneous districts.",
+      "Behavior": "Use parent mixtures, settlement role, actual inherited population and local economic/contact context to differentiate communities, religious/linguistic affiliation and learned languages. Preserve enclaves and minority access; feed generic local identity/architectural context into later district program, premises and facilities. Do not derive identity from housing form or district label; downstream owners combine the inherited identity with their own program responses.",
+      "Inherited and boundary inputs": "Parent culture/faith/tongue identities and mixtures, actual settlement and economic context and existing authored community anchors. No future district/premises input.",
       "Map types": [
         "City",
         "Street"
       ],
       "Process ID": "cultures",
-      "Realization": "Local identity character.",
-      "Resolution semantics": "Local identity mixture rather than new macro cultural regions.",
+      "Realization": "Local cultural character and affiliation mixtures, stable references for household/premises and institutions.",
+      "Resolution semantics": "City/Street realizes local mixtures and customary character without new continental identity regions or mandatory household census.",
       "Status": "In development",
       "Strategy ID": "local-identity"
     },
     {
-      "Acceptance": "Coherent capitals and borders; no arbitrary hard tile rectangles.",
-      "Behavior": "Seed capitals and expand weighted accessible territories, preserve contested frontiers and refine boundaries along local geography.",
-      "Inherited and boundary inputs": "Parent realms, culture, economy, terrain and author borders.",
+      "Acceptance": "Coherent capitals/regions and contrasting realms, political and cultural boundaries need not coincide, diffuse frontiers and enclaves retain meaning. Adjacent refinements agree on shared border, no fake new capital or tiled boundaries.",
+      "Behavior": "Select plausible seats from strategic/economic/cultural roles and access; grow competing authority reach over settlement/geographic support, distinguish controlled centres and claimed land. Compose nested jurisdictions, enclaves, independent city-states, contested frontier and fragmented/relict territories; refine parent borders along actual rivers/ridges/agreements where not fixed. Retain shared control/claim identities and avoid partitioning uninhabited terrain by default.",
+      "Inherited and boundary inputs": "Parent realm/capital/jurisdiction IDs, border and outside allegiance context, settlement/cultural/economic support, barriers/water/Veil links and author borders.",
       "Map types": [
         "World",
         "Region"
       ],
       "Process ID": "realms",
-      "Realization": "Realms, jurisdictions and borders.",
-      "Resolution semantics": "Political entity hierarchy, control and claim at geographical fidelity.",
+      "Realization": "Political entities, administrative hierarchy, territory/control and claim polygons or frontier supports at relevant fidelity.",
+      "Resolution semantics": "World composes political entities and broad control/claim; Region resolves boundaries and regional seats at physical geography fidelity, without founding a new realm merely because crop is isolated.",
       "Status": "In development",
       "Strategy ID": "political-territories"
     },
     {
-      "Acceptance": "Meaningful destinations, detours and crossings; no artificial crop dead ends.",
-      "Behavior": "Select journeys and route over geographic costs, merge shared corridors; survey crossings and preserve hierarchy.",
-      "Inherited and boundary inputs": "Parent route IDs and boundary approaches, settlement roles, terrain, water and authored links.",
+      "Acceptance": "Routes reach real destinations, share trunk corridors, respect slope/water and connect across cropped borders; ports/bridges/ferries are supported, not arbitrary straight-line intersections. Different demand/terrain produces meaningfully different networks.",
+      "Behavior": "Select necessary journeys and trade/destination demand, connect regional centres with a sparse terrain-aware backbone plus justified alternatives, merge common segments and grade hierarchy. Search terrain and river crossing alternatives, use real port/shore access and navigable water, retain actual Veil edges. Region refines parent trunks, adds feeders and viable local connections, preserves inherited crossing/approach identity and external continuity. Apply bounded crossing/grade amendments only when authorized.",
+      "Inherited and boundary inputs": "Parent route and crossing IDs, outside approaches and actual destination anchors, effective terrain and water, economic demand/rights and known passage restrictions; authored routes and reserved areas.",
       "Map types": [
         "World",
         "Region"
       ],
       "Process ID": "regional-ways",
-      "Realization": "Connected regional network and crossing intent.",
-      "Resolution semantics": "Major roads at world scale, detailed route connections at Region.",
+      "Realization": "Attributed connected multimodal route graph with coherent geometry, hierarchy and supported crossings at representable scales.",
+      "Resolution semantics": "World represents important interregional routes, shipping and crossings; Region realizes feeder roads, actual pass/crossing locations and more detailed route geometry.",
       "Status": "In development",
       "Strategy ID": "intersettlement-network"
     },
     {
-      "Acceptance": "No arbitrary catalogue scatter; retained sites stable and accessible when appropriate.",
-      "Behavior": "Use existing catalogue eligibility, rarity, site suitability and regional accessibility; realize existing authored/anticipated destination anchors without duplicating their identities, then additional sites and major works. Explicitly amend affected routes, water or terrain where required and permitted.",
-      "Inherited and boundary inputs": "Parent place identities, physical geography, settlement and travel context, lore.",
+      "Acceptance": "Major places have actual meaningful site relationships and effects, same kind varies in purpose/shape, rare works remain rare, parent work isn't duplicated. A dam retains viable outlet and affected route/settlement conflicts are handled explicitly.",
+      "Behavior": "Rank catalogue site opportunities using geology/resource/settlement/culture/magic and access; allocate rare works by purpose and sponsorship, bind existing destination intent and reserve constituent roles/geometry. Compose site-specific support such as protected harbor, quarry face, dam/reservoir/outlet, shrine or paired door complex. Refine inherited sites by identity, reveal smaller eligible places, explicitly amend related route/terrain/water/cover and supported magical products when needed. Generate current ruin/relict character from evidence, not elapsed history.",
+      "Inherited and boundary inputs": "Parent place/major-work IDs, existing reservations and external approach/demand, effective geographic/media and institutional support; author sites and protected geometry.",
       "Map types": [
         "World",
         "Region"
       ],
       "Process ID": "regional-places",
-      "Realization": "Meaningful place records and relationships. Include explicit lineage-linked revisions of affected upstream products where applicable.",
-      "Resolution semantics": "Major places and works at world scale; smaller sites at regional scale.",
+      "Realization": "Distinct place records, work geometry/role relations, reservations and associated explicit revisions for consequential works.",
+      "Resolution semantics": "World realizes major destinations and rare works at suitable extent; Region reveals smaller supported sites and actual geographic relations, without ordinary premises or local service enumeration.",
       "Status": "In development",
       "Strategy ID": "regional-site-composition"
     },
     {
-      "Acceptance": "Distinct compatible programs, not fixed count or manually coded pair templates.",
-      "Behavior": "Choose centres across built body; sample role/social/trait via local evidence and repeat penalties; expose continuous owner responses for use, density and access.",
-      "Inherited and boundary inputs": "Parent settlement identity/footprint/census, founding policy, catalogue, authored districts and regional approaches.",
+      "Acceptance": "Strongly differentiated programs with plausible eligibility and diversity, no quota-driven uniform districts or type-pair hand templates; downstream layouts respond to combined owner-defined demands, district names not merely labels.",
+      "Behavior": "Site distinct program centres across the inhabited body using reachable ground, settlement density, regional approaches and planned civic/work destinations. Draw one economic role, one social character and eligible trait combination from existing district catalogue; ordinary is exclusive, evidence gates magical traits, repetition penalty encourages diversity. Compose owner responses for housing/work/civic/green use, access, reservation and service demand spatially; preserve identities and authored programs. Provide intended centre/extent and major destination requests to City layout.",
+      "Inherited and boundary inputs": "Parent settlement envelope/identity, population/census and economic/cultural character, effective terrain, water/magic evidence and works; authored districts and regional approaches; no final same-map layout dependency.",
       "Map types": [
         "City"
       ],
       "Process ID": "city-program",
-      "Realization": "Semantic district programs, centre anchors, planned destinations and reservation requests; no final district, park or road polygons.",
-      "Resolution semantics": "Compose role, social character and trait programs before final district geometry.",
+      "Realization": "Stable district programs and centres, civic order, desired land-use/density/permeability responses and reservations/destinations.",
+      "Resolution semantics": "City scale plans district identities, centres and conditional demands, not final district polygons or streets. Reach is physical catchment, independent of a fixed district count.",
       "Status": "In development",
       "Strategy ID": "district-intent"
     },
     {
-      "Acceptance": "Real continuity, no partition outside occupied territory, correct edge/tract identities.",
-      "Behavior": "Route major journeys, design walls/gates and reserved spaces, partition occupied body by actual barriers and shared edges; assign disconnected compatible pieces. Declare bounded grading or water adjustments for works, protect fixed parent approaches and identify conflicts.",
-      "Inherited and boundary inputs": "City program, terrain, accepted regional roads and authored geometry; external approaches.",
+      "Acceptance": "City reads as coherent diverse city with labels off, substantially occupied districts not fragmented empty strips, usable major approaches and actual wall/gate/crossing relationships. Preserve reserved areas and no false boundary wall or ordinary street/building clutter.",
+      "Behavior": "Route principal journeys between incoming approaches, program centres, major sites and planned destinations over terrain/water/rights; compare crossing and hillside alternatives, merge useful shared routes and compose gate/wall/enclosure relationships within owner. Allocate major parks/reservations; split actual built body into precincts using roads, rivers, walls and land-use support. Grow district polygons over shared edges from program centres, preserve disconnected compatible pieces where warranted, assign tracts and dominant use mix/density, preserve outlying settlements and rural fringe. Commit any authorized bounded earthwork/water changes with coherent routes.",
+      "Inherited and boundary inputs": "Accepted settlement body/identity and population, district programs, actual regional approaches/works, terrain/water and author roads/parks/district geometry; outside demand and parent features.",
       "Map types": [
         "City"
       ],
       "Process ID": "city-layout",
-      "Realization": "Principal ways, walls, gates, parks, districts, tracts. Include explicit lineage-linked revisions of affected upstream products where applicable.",
-      "Resolution semantics": "Authoritative principal routes, district polygons and tracts.",
+      "Realization": "Principal network, crossings, enclosure/gates, authoritative district/tract boundaries and reservations with use character and identity.",
+      "Resolution semantics": "City realizes principal ways, walls, major reserves and authoritative district/tract polygons; no ordinary block streets/buildings. Frame, settled body, walls and districtable territory are distinct.",
       "Status": "In development",
       "Strategy ID": "city-network-and-partition"
     },
     {
-      "Acceptance": "Fixed parent approaches and ownership; no invented neighbor fabric or district-ID branches.",
-      "Behavior": "Rank frontage, local trips and shortcuts; connect fixed through routes and shared border anchors, route around barriers and survey physical crossings. Declare local grading/crossing modifications where justified, protect parent boundary geometry.",
-      "Inherited and boundary inputs": "Immutable district polygons/tracts, principal routes, owner responses, adjacent district context and author ways.",
+      "Acceptance": "Distinct program responses yield meaningfully different street grain, hierarchy and access; true widths, fixed principal ways and shared approaches retained, no duplicate crossings, fictional barriers or inaccessible frontage.",
+      "Behavior": "Start with inherited through roads, crossings, boundary approach anchors, planned destinations/reservations and district owner responses. Generate and rank candidate frontage lanes, local trips, back lanes and shortcuts using actual demand/terrain/rights; share path segments, vary hierarchy and spacing/grain, route viable hillside/water crossings. Connect across actual accessible district boundaries without treating polygon as wall; use anticipated demand and generic responses, no type-ID branch or later building feedback.",
+      "Inherited and boundary inputs": "Fixed City district polygons/tracts and principal routes, adjacent district destinations/access and shared crossings, actual local terrain/water, protected sites and authored ways; outside context without generating neighbor fabric.",
       "Map types": [
         "Street"
       ],
       "Process ID": "street-layout",
-      "Realization": "Streets, lanes, footpaths, crossings and frontage. Include explicit lineage-linked revisions of affected upstream products where applicable.",
-      "Resolution semantics": "True-width local ways inside fixed City district geometry.",
+      "Realization": "Metric local route/footpath graph, frontage and crossings with stable links to parent ways and boundaries.",
+      "Resolution semantics": "Street map at metric width/detail within immutable City district ownership and tracts; city principal routes remain authoritative, not duplicated at finer resolution.",
       "Status": "In development",
       "Strategy ID": "district-streets"
     },
     {
-      "Acceptance": "Natural fringe and connections beyond crop; no fictional district boundary.",
-      "Behavior": "Compose connected frontage and field access with diffuse fringe, extend regional approaches, route around physical constraints. Declare local grading/crossing modifications where justified, protect parent boundary geometry.",
-      "Inherited and boundary inputs": "Regional settlement identity and envelope, regional ways, external farms/destinations; no district required.",
+      "Acceptance": "Small village or town layout reads naturally with rural fringe, connected external approaches and field access; no invented district boundary or severed parent routes; different topography/roles produce distinctive layouts.",
+      "Behavior": "Begin with inherited regional approaches, settlement nucleus and working land/destinations. Grow local streets along occupied support and field access, connect frontage and useful shortcuts, rank by actual demand, terrain and rights; allow natural sparse ends and organic/ordered grain, choose viable fords/bridges and hillside routes. Extend to external farms/markets through shared anchors; no manufactured city partition or uniform street grid.",
+      "Inherited and boundary inputs": "Parent settlement identity/extent, regional routes, outside working land and destinations, actual water/terrain and authored access rights; diffuse crop edge except real barriers.",
       "Map types": [
         "Street",
         "Real-scale"
       ],
       "Process ID": "street-layout",
-      "Realization": "Local access graph and frontage. Include explicit lineage-linked revisions of affected upstream products where applicable.",
-      "Resolution semantics": "True-width local ways for Region-sourced small settlement.",
+      "Realization": "True-width local streets, lanes, tracks, crossings and access/frontage graph.",
+      "Resolution semantics": "Street or settlement-bearing real-scale map from Region; actual widths and local access over diffuse settlement fringe, no City district requirement.",
       "Status": "In development",
       "Strategy ID": "standalone-streets"
     },
     {
-      "Acceptance": "No road overlap or inappropriate cultivation in protected parks; district responses drive variety.",
-      "Behavior": "Subdivide viable frontage and courts by owner-supplied use/tenure and space requirements; protect common space and reserved works. Inherited City parks/reservations are authoritative; refine owned local detail, never claim or repartition reserved land.",
-      "Inherited and boundary inputs": "Fixed district/tracts, accepted streets, local program, author holdings and rights.",
+      "Acceptance": "Tenement court vs estate/work-yard structure differs according to owner responses, no overlapping parcels/roads, inaccessible slivers or conversion of protected parks; shared boundaries and access valid.",
+      "Behavior": "Identify viable street-bounded faces/frontage; partition into irregular plots, courts, common passages and gardens using site depth, access, rights and generic program demand. Allocate housing/work/civic/open-ground uses by competing conditional needs and compatible adjacency, vary plot sizes and depths; preserve major reserves, access and true channel geometry. No district-ID switch or mandatory rectilinear blocks.",
+      "Inherited and boundary inputs": "Immutable district/tract boundaries, principal/local ways and frontage, program responses, city reservations/works, local terrain/water, author plots and rights; actual boundary approaches.",
       "Map types": [
         "Street"
       ],
       "Process ID": "local-holdings",
-      "Realization": "Lots, rights, fields where supported and open spaces.",
-      "Resolution semantics": "True-size parcels within fixed City tract ownership.",
+      "Realization": "True-size parcels, land-use intent, common/open ground and access/tenure relations within inherited district.",
+      "Resolution semantics": "Metric parcel and use geometry in fixed City tract ownership; refine inherited major park/reservation outlines without taking their land.",
       "Status": "In development",
       "Strategy ID": "district-holdings"
     },
     {
-      "Acceptance": "Rural holdings continue naturally beyond crop; no invented district.",
-      "Behavior": "Partition occupied frontage and orient field strips/pastures to actual ways, reserve commons and reflect terrain and working access. Inherited City parks/reservations are authoritative; refine owned local detail, never claim or repartition reserved land.",
-      "Inherited and boundary inputs": "Regional working land, local ways, settlement character and external fields.",
+      "Acceptance": "Natural transition from village lots to fields, recognizable strips/pasture and workable access, no arbitrary rectangle grid or invented district; field geometry respects inherited use and actual water/terrain.",
+      "Behavior": "Partition accessible street frontage into variable residential/work plots, yards and commons; use working-land intent and terrain/access to shape estates, arable strips oriented to actual approaches/contour, larger pasture/orchard polygons and fallow. Reserve water/steep ground and protected sites; give workable access and explicit shared rights, preserve inherited use context.",
+      "Inherited and boundary inputs": "Regional working-land and settlement character, local ways and outside farms, terrain/water/soil, authored parcel and access rights; actual external field continuations.",
       "Map types": [
         "Street",
         "Real-scale"
       ],
       "Process ID": "local-holdings",
-      "Realization": "Parcels, fields, pasture, yards and commons.",
-      "Resolution semantics": "True-size lots and working fields in diffuse settlement fringe.",
+      "Realization": "Parcels, working fields, pasture, yards, gardens and common-space polygons with access and use intent.",
+      "Resolution semantics": "Metric lots and agricultural holdings for Region-sourced settlements, including diffuse fringe and true field shapes; no City partition.",
       "Status": "In development",
       "Strategy ID": "standalone-holdings"
     },
     {
-      "Acceptance": "Strong local differentiation; valid access, no overlaps and no census duplication.",
-      "Behavior": "Sample weighted uses and housing forms by program owner responses, frontage, wealth and site capacity; pack buildings and courts into accepted lots, assign occupants and condition. Declare localized foundation/clearance/grade modifications if needed; preserve parcel and access constraints.",
-      "Inherited and boundary inputs": "Fixed district/tract membership, accepted parcels and ways, realized population contract, authored structures.",
+      "Acceptance": "District layouts visually express combinations through morphology/use, not template stamps. Nonoverlap, valid true-scale access, coherent use and occupancy/census, protected structures retained; no duplicate people or building over roads.",
+      "Behavior": "Choose competing housing/work/trade/institutional uses through owner responses and actual frontage, demand, prosperity and site conditions; vary cluster pattern and housing forms, pack true-size attached rows, courts, compounds, estates and other forms within lot rights/setbacks. Provide entrances and service access, realized capacity and occupants respecting any authoritative census; allow vertical capacity where suitable and report infeasibility. Explicit localized clearance/grade only when authorized.",
+      "Inherited and boundary inputs": "Fixed City district/tract identity, accepted lots/routes, program and economic/cultural character, census constraint where authoritative, reserved works, actual terrain/cover/hazards and authored structures.",
       "Map types": [
         "Street"
       ],
       "Process ID": "premises",
-      "Realization": "Building geometry, premises use, address/entrance and household records. Include explicit lineage-linked revisions of affected upstream products where applicable.",
-      "Resolution semantics": "True-size district premises, households and entrances.",
+      "Realization": "Building footprints/forms and height/capacity character, premise use, households and occupancy, entrances/addresses and holding/route relations.",
+      "Resolution semantics": "Metric buildings, use, entrances, household occupancy and condition within accepted plots and fixed district/tract identity; counts only where physically realizable.",
       "Status": "In development",
       "Strategy ID": "district-buildings"
     },
     {
-      "Acceptance": "Recognizable village/town fabric with workable field and street access.",
-      "Behavior": "Choose farmsteads, houses, workshops and local businesses from settlement livelihood and lot access, vary attached forms and condition by character. Declare localized foundation/clearance/grade modifications if needed; preserve parcel and access constraints.",
-      "Inherited and boundary inputs": "Regional settlement context and accepted lots/ways, existing structures; no district program required.",
+      "Acceptance": "Recognizable village/town fabric, usable farm and street access, actual livelihood variation and appropriate size; no mandatory urban forms or fabricated district, no overlaps or duplicated occupants.",
+      "Behavior": "Fit farmsteads, houses, workshops, lodging, shops and other uses to actual holdings, livelihood and available access; vary detached/attached/court forms, architectural character and condition by role, culture and means. Allocate occupants against actual capacity and inherited settlement evidence; preserve rural yard/field links, shared passages and authored structures.",
+      "Inherited and boundary inputs": "Regional settlement and economic/cultural identity, accepted parcels/routes, external farm and service context, terrain/water/cover, actual author geometry and population constraints.",
       "Map types": [
         "Street",
         "Real-scale"
       ],
       "Process ID": "premises",
-      "Realization": "Buildings, premises, households and entrances. Include explicit lineage-linked revisions of affected upstream products where applicable.",
-      "Resolution semantics": "True-size premises for small settlements without district.",
+      "Realization": "True-size premises, building and household records with entrances, use and occupancy.",
+      "Resolution semantics": "Metric buildings and households in Region-sourced town/village/real-scale settlement, not a miniature City district.",
       "Status": "In development",
       "Strategy ID": "standalone-buildings"
     },
     {
-      "Acceptance": "Accessible facilities with coherent catchments and no overlap.",
-      "Behavior": "Select reserved/eligible sites by service access, need, civic character and terrain; recognize known works and allocate local facility geometry. Declare bounded terrain/water/cover amendments for supported works; preserve parent anchors and validate dependent local geometry.",
-      "Inherited and boundary inputs": "District owner responses, accepted roads, lots, premises and reserved works; adjacent service context.",
+      "Acceptance": "Facilities follow actual demand and accessible eligible sites, distinct civic character and local effects, no duplicate regional/city work, no conflict with protected rights or geometry; meaningful service coverage across district boundary.",
+      "Behavior": "Rank facility/works candidates by actual households, local use and walkable coverage, suitable water/ground and civic/economic program. Use existing reserved sites or premises; compose wells, markets/courts, sanitation, shared workshops, shrines and other supported facilities with real access and functional geometry, not one type per district. Apply explicit bounded modifications only where supported and authorized; retain parent works and coherent routes/rights.",
+      "Inherited and boundary inputs": "Fixed district/tract ownership, accepted roads/plots/premises, inherited regional/city works and reservations, adjacent service demand, water/hazard/magic/practice context and author sites.",
       "Map types": [
         "Street"
       ],
       "Process ID": "local-works",
-      "Realization": "Local civic facilities, wells, service sites and notable places. Include explicit lineage-linked revisions of affected upstream products where applicable.",
-      "Resolution semantics": "True-size local institutions and public works.",
+      "Realization": "Local service sites and works, constituent references and catchments, explicit supporting revisions when needed.",
+      "Resolution semantics": "Metric local institutions/services and small works within City district; major city works already have authoritative identity and reservation.",
       "Status": "In development",
       "Strategy ID": "district-services"
     },
     {
-      "Acceptance": "Works match settlement size and terrain, no unjustified urban facilities.",
-      "Behavior": "Choose contextually supported communal and service sites with local access and settlement scale; preserve regional anchors. Declare bounded terrain/water/cover amendments for supported works; preserve parent anchors and validate dependent local geometry.",
-      "Inherited and boundary inputs": "Regional settlement roles and accepted roads/lots/buildings; external users.",
+      "Acceptance": "Facilities match town size/function and actual terrain/water, are reachable by inhabitants and outside workers, preserve regional works and no duplicate POIs or invented urban facilities.",
+      "Behavior": "Choose communal wells, mills, market/meeting grounds, shrines, sanitation, local defenses and appropriate service sites based on existing town function, actual households/working land and shared access. Use available sites/premises, coordinate associated access and water support; preserve known works, authorize localized amendments explicitly. Do not force an urban facility set onto every small place.",
+      "Inherited and boundary inputs": "Regional settlement roles and known works, accepted local routes/holdings/buildings and outside users/farms, actual terrain/water and supported practices, author sites and protections.",
       "Map types": [
         "Street",
         "Real-scale"
       ],
       "Process ID": "local-works",
-      "Realization": "Local institutions, communal sites and service features. Include explicit lineage-linked revisions of affected upstream products where applicable.",
-      "Resolution semantics": "Local works for diffuse towns and villages.",
+      "Realization": "Local facility and common-work records with true geometry, access/service relations and coherent supporting changes.",
+      "Resolution semantics": "Metric local institutions and communal works for diffuse towns and villages; facility scale follows actual settlement support, not a city quota.",
       "Status": "In development",
       "Strategy ID": "standalone-services"
     },
@@ -890,7 +890,7 @@
       ],
       "Process ID": "landforms",
       "Realization": "Stable formation identities and terrain profiles. Ordinary ranges share a crest profile on both flanks. Escarpments have a steeper face on one side. Elevation can combine a range with an overlapping plateau.",
-      "Resolution semantics": "Major features whose significance is expressible at world scale.",
+      "Resolution semantics": "Place major forms at physical size. Sample crest geometry and heights between fixed junctions at the chosen detail level.",
       "Status": "Implemented",
       "Strategy ID": "macro-landforms"
     },

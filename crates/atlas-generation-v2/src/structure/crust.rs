@@ -23,6 +23,7 @@ fn carve(
 }
 
 struct Crust<'a> {
+    sampling: crate::scale::Scale,
     kernel: &'a dyn SpatialKernel,
     mass: &'a Landmass,
     bearing: f64,
@@ -153,12 +154,14 @@ pub(super) fn compose(
     mass: &Landmass,
     seed: u64,
     controls: StructureControls,
+    sampling: crate::scale::Scale,
     provinces: &mut Vec<Arc<Province>>,
 ) -> Result<(), String> {
     let draw = Chance::for_seed(seed, "crustal setting").about(&mass.id.to_bytes());
     let scale = k.area(&mass.geometry)?.sqrt();
     let bearing = controls.orientation + draw.signed([1., 0.]) * PI * 0.5;
     let crust = Crust {
+        sampling,
         kernel: k,
         mass,
         bearing,
@@ -266,6 +269,7 @@ impl Crust<'_> {
             controls,
             bearing,
             scale,
+            ..
         } = *self;
         let belts = (2.1 / controls.spacing).ceil() as usize;
         for i in 0..belts {
@@ -332,6 +336,7 @@ impl Crust<'_> {
             let bounds = k.bounds(rock)?;
             let length = (bounds.2 - bounds.0).hypot(bounds.3 - bounds.1);
             let belt = Belt {
+                sampling: self.sampling,
                 seed: draw.seed() as u32 as u64,
                 center: at(bounds, 0.5, 0.5),
                 radius: length,

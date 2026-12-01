@@ -47,6 +47,7 @@ Returns the changed pixel rectangle, terrain version and whether undo/redo remai
 
 pub fn tool_definitions() -> Vec<Value> {
     vec![
+        tool("geology", "Use the editor's geology actions. Start with {action:'start',map,viewer:true}. The result has candidate, instructions and features. Apply {action:'vary',candidate,publishAs,change:{kind:'declare',instructions:[...]}}. Each instruction has a UUID id, name, outcome (island, shield, volcanicBelt, range, plateau, valley, highland or lowland), required, reach in metres, optional height and placement. Placement kinds are anywhere, at(point), near(point,radius), within(outline), along(course), inside(feature) and between(first,second). Points are [x,y] metres. Use stable IDs to edit or reference declarations in the same call. A forget change removes one instruction. Reroll by owner, earlier restores a checkpoint, discard closes candidate handles.",json!({"action":{"type":"object","required":["action"],"properties":{"action":{"type":"string"}}}}),&["action"]),
         tool(
             "list_maps",
             "List saved maps on the atlas server with their map references. Pass `cursor` from a previous `next` to continue.",
