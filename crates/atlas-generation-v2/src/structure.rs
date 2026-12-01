@@ -1,4 +1,4 @@
-use crate::chance::{sampled_band, Chance, Walker};
+use crate::chance::{sampled_band, Chance};
 use crate::{
     continents::Continents,
     spatial::{at, span, xy, Graph, Node, Point},
@@ -17,8 +17,19 @@ pub enum Material {
     Sedimentary,
     Volcanic,
     Metamorphic,
+    ShelfSediment,
+    OceanBasalt,
+    MarineSediment,
 }
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+impl Material {
+    pub fn marine(self) -> bool {
+        matches!(
+            self,
+            Self::ShelfSediment | Self::OceanBasalt | Self::MarineSediment
+        )
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Corridor {
     Fault,
     Suture,
@@ -41,7 +52,11 @@ pub struct Province {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Structure {
     pub provinces: Vec<Arc<Province>>,
+    #[serde(default)]
+    pub belts: Vec<Arc<TectonicBelt>>,
 }
+mod tectonics;
+pub use tectonics::{BeltKind, TectonicBelt};
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct StructureControls {
@@ -60,6 +75,27 @@ impl Default for StructureControls {
         }
     }
 }
+
+impl Province {
+    fn terrane_material(
+        &self,
+        setting: Corridor,
+        controls: StructureControls,
+        draw: Chance,
+    ) -> Material {
+        if draw.unit([1., 0.]) >= controls.diversity {
+            return self.material;
+        }
+        match setting {
+            Corridor::Suture => Material::Metamorphic,
+            Corridor::Rift if draw.unit([2., 0.]) < controls.activity => Material::Volcanic,
+            Corridor::Rift => Material::Sedimentary,
+            _ => self.material,
+        }
+    }
+}
+
+mod crust;
 
 struct Belt {
     seed: u64,
@@ -89,39 +125,11 @@ impl Belt {
         }
     }
 }
-pub(crate) fn walk(
-    graph: &mut Graph<Corridor>,
-    root: Node,
-    vector: (f64, f64),
-    seed: u64,
-    kind: Corridor,
-) {
-    let (heading, step) = vector;
-    if step <= 0. {
-        return;
-    }
-    let mut walker = Walker {
-        point: root.position,
-        heading,
-    };
-    let drift = Chance::for_seed(seed, "structure.corridor.drift").about(&root.id.to_bytes());
-    let mut last = root;
-    for i in 0..6 {
-        walker.advance(drift.signed([f64::from(i), 0.]) * 0.31, step);
-        let next = Node {
-            id: Id::v5(
-                last.id,
-                &[seed.to_be_bytes().as_slice(), &[i as u8, kind as u8]].concat(),
-            ),
-            position: walker.point,
-        };
-        graph.connect(last, next.clone(), kind);
-        last = next;
-    }
-}
+
 impl Structure {
     pub fn world(
         kernel: &dyn SpatialKernel,
+        frame: Bounds,
         land: &Continents,
         seed: u64,
         controls: StructureControls,
@@ -134,92 +142,10 @@ impl Structure {
         }
         let mut provinces = vec![];
         for mass in &land.land {
-            let bounds = kernel.bounds(&mass.geometry)?;
-            let key = seed ^ (mass.id.0 as u64 >> 2);
-            let bearing = controls.orientation
-                + (Chance::for_seed(key, "structure.bearing").indexed(0) - 0.5) * PI * 0.85;
-            let belt = Belt {
-                center: at(bounds, 0.5, 0.5),
-                radius: (bounds.2 - bounds.0).hypot(bounds.3 - bounds.1) * 0.65,
-                seed: key,
-                bearing,
-            };
-            let count = (2. / controls.spacing).ceil() as usize;
-            for j in 0..count {
-                let v = |k: usize| -1.25 + 2.5 * k as f64 / count as f64;
-                let Some(shape) = kernel
-                    .overlay(
-                        &mass.geometry,
-                        &belt.stripe(v(j), v(j + 1)),
-                        Overlay::Intersection,
-                    )?
-                    .and_then(polygon)
-                else {
-                    continue;
-                };
-                if kernel.area(&shape)? <= 0. {
-                    continue;
-                }
-                let center = xy(kernel.interior_position(&shape)?);
-                let id = Id::v5(mass.id, &(j as u64).to_be_bytes());
-                let length = belt.radius
-                    * controls.spacing
-                    * (0.7 + Chance::for_seed(key, "structure.length").indexed(j as u64));
-                let material = if Chance::for_seed(key, "structure.volcanism").indexed(j as u64)
-                    < controls.activity * 0.24
-                {
-                    Material::Volcanic
-                } else if Chance::for_seed(key, "structure.shield").indexed(j as u64)
-                    > controls.diversity
-                {
-                    Material::Shield
-                } else {
-                    match (Chance::for_seed(key, "structure.material").indexed(j as u64) * 4.)
-                        .floor() as u8
-                    {
-                        0 => Material::Shield,
-                        1 => Material::Sedimentary,
-                        2 => Material::Metamorphic,
-                        _ => Material::Volcanic,
-                    }
-                };
-                let mut province = Province {
-                    id,
-                    pinned: false,
-                    parent: mass.id,
-                    geometry: shape,
-                    center,
-                    material,
-                    bearing,
-                    length,
-                    corridors: Graph::default(),
-                };
-                let kind = [
-                    Corridor::Fault,
-                    Corridor::Suture,
-                    Corridor::Rift,
-                    Corridor::Margin,
-                ][j % 4];
-                for side in 0..2 {
-                    let root = Node {
-                        id: Id::v5(id, b"structural axis"),
-                        position: center,
-                    };
-                    walk(
-                        &mut province.corridors,
-                        root,
-                        (
-                            bearing + PI * side as f64,
-                            length * (0.55 + controls.activity) / 7.,
-                        ),
-                        key + j as u64 + side,
-                        if side == 0 { kind } else { Corridor::Fault },
-                    );
-                }
-                provinces.push(Arc::new(province));
-            }
+            crust::compose(kernel, mass, seed, controls, &mut provinces)?;
         }
-        Ok(Self { provinces })
+        let belts = tectonics::compose(kernel, frame, land, &mut provinces, seed, controls)?;
+        Ok(Self { provinces, belts })
     }
     pub fn region(
         &self,
@@ -231,8 +157,19 @@ impl Structure {
     ) -> Result<Self, String> {
         let (bounds, boundary) = window;
         let mut provinces = vec![];
+        let belts = self
+            .belts
+            .iter()
+            .filter(|b| crate::spatial::intersects(b.support(), bounds))
+            .cloned()
+            .collect();
+        for p in self.provinces.iter().filter(|p| p.material.marine()) {
+            if crate::spatial::intersects(kernel.bounds(&p.geometry)?, bounds) {
+                provinces.push(p.clone());
+            }
+        }
         if land.land.is_empty() {
-            return Ok(Self { provinces });
+            return Ok(Self { provinces, belts });
         }
         let domain = kernel
             .union_all(
@@ -248,13 +185,13 @@ impl Structure {
                 .overlay(&domain, &b.geometry, Overlay::Intersection)?
                 .and_then(polygon)
             else {
-                return Ok(Self { provinces });
+                return Ok(Self { provinces, belts });
             };
             area
         } else {
             domain
         };
-        for province in &self.provinces {
+        for province in self.provinces.iter().filter(|p| !p.material.marine()) {
             if province.pinned {
                 provinces.push(province.clone());
                 continue;
@@ -285,27 +222,21 @@ impl Structure {
                 None => crate::spatial::edge_distance(bounds, p.center),
             };
             let length = span(bounds).min(room).min(p.length) * controls.spacing.sqrt();
-            let root = Node {
-                id: Id::v5(p.id, &seed.to_be_bytes()),
-                position: p.center,
-            };
-            walk(
-                &mut p.corridors,
-                root,
-                (
-                    p.bearing + controls.orientation,
-                    length * (0.55 + controls.activity) / 8.,
-                ),
-                seed,
-                Corridor::Suture,
-            );
+            let local_draw = Chance::for_seed(seed, "regional contact").about(&p.id.to_bytes());
+            let setting = p
+                .corridors
+                .edges
+                .first()
+                .map_or(Corridor::Fault, |e| e.attribute);
+            let local_bearing =
+                p.bearing + controls.orientation + local_draw.signed([0., 0.]) * 0.65;
             // A local terrane occupies a lobe inside the parent province. Cut the same
             // contact from the host rock so categorical membership stays unambiguous.
             let belt = Belt {
                 seed: seed ^ (p.id.0 as u64 >> 2),
                 center: p.center,
                 radius: length * 0.55,
-                bearing: p.bearing,
+                bearing: local_bearing,
             };
             if length > 0. && controls.diversity > 0. {
                 let zone = belt.stripe(-0.35, 0.35);
@@ -317,14 +248,19 @@ impl Structure {
                     .and_then(polygon);
                 if let (Some(geometry), Some(remainder)) = (inclusion, remainder) {
                     let center = xy(kernel.interior_position(&geometry)?);
-                    let material = if Chance::for_seed(seed, "structure.terrane.material")
-                        .indexed(p.id.0 as u64)
-                        < controls.diversity
-                    {
-                        Material::Volcanic
-                    } else {
-                        p.material
+                    let material = p.terrane_material(setting, controls, local_draw);
+                    let root = Node {
+                        id: Id::v5(p.id, &seed.to_be_bytes()),
+                        position: center,
                     };
+                    let corridors = crust::crustal_trace(
+                        kernel,
+                        &geometry,
+                        root,
+                        (local_bearing, length * (0.55 + controls.activity) / 12.),
+                        local_draw,
+                        setting,
+                    )?;
                     let local = Province {
                         pinned: false,
                         id: Id::v5(
@@ -335,9 +271,9 @@ impl Structure {
                         geometry,
                         center,
                         material,
-                        bearing: p.bearing + 0.18,
+                        bearing: local_bearing,
                         length,
-                        corridors: Graph::default(),
+                        corridors,
                     };
                     provinces.push(Arc::new(local));
                     p.geometry = remainder;
@@ -345,7 +281,7 @@ impl Structure {
             }
             provinces.push(Arc::new(p));
         }
-        Ok(Self { provinces })
+        Ok(Self { provinces, belts })
     }
     pub fn adopt(
         &mut self,
@@ -361,14 +297,24 @@ impl Structure {
             .iter()
             .map(|m| m.geometry.clone())
             .collect::<Vec<_>>();
-        let domain = k
-            .union_all(&shapes)?
-            .ok_or("A pinned province needs land")?;
+        let domain = if shapes.is_empty() {
+            None
+        } else {
+            k.union_all(&shapes)?
+        };
         for pin in pins {
-            if !atlas_map::regions::contains_outline(&domain, &pin.geometry, k)? {
-                return Err(
-                    "A pinned geological province would extend beyond the new coast".into(),
-                );
+            let fits = match (&domain, pin.material.marine()) {
+                (None, marine) => marine,
+                (Some(land), true) => k
+                    .overlay(&pin.geometry, land, Overlay::Intersection)?
+                    .and_then(polygon)
+                    .is_none(),
+                (Some(land), false) => {
+                    atlas_map::regions::contains_outline(land, &pin.geometry, k)?
+                }
+            };
+            if !fits {
+                return Err("A pinned geological province crosses its required shoreline".into());
             }
             let mut next = vec![];
             for p in &self.provinces {

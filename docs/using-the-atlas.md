@@ -1,0 +1,173 @@
+# Using the atlas
+
+## Creating a map
+
+**New world** opens map setup. Choose a name, dimensions, seed and geology settings,
+then click **Generate** to open the result in the map viewer. The **Generation**
+sidebar lists the geology steps in the order they are built: Continents, Geological
+structure, Landforms and Elevation. Open a step to move its settings and apply them, or
+to reroll it with the same settings. Choose one of a step's shapes from its list or by
+clicking it on the map to keep it through rerolls, redraw its coast, add a hotspot or
+fault, or reshape it. Under Elevation, click the map to set a height at a point. Each
+change redraws the map from that step down and leaves the view where it was. **Undo
+last change** brings back the map from before the change. Refining a selection opens
+setup for a child of the selected parent revision.
+
+On an authored world or region, **Generate from authored coasts** copies the drawn land
+polygons into a new map as pinned inputs. In browser mode use **Save** to retain the map
+and its geology checkpoints after closing the tab.
+
+Select **Blank world** to create an empty atlas for geographic selection and
+presentation.
+
+## Historical generation
+
+**Historical generation** opens the setup workflow of the historical generator. Its
+[setup wizard](generation-workflows.md#setup-wizard) and model are described in the
+historical generation guide.
+
+### Limitations
+
+The historical generator runs the process groups registered in
+[backlog entry 37](backlog.md#world-generation). A World map starts once a group that
+forms land is registered.
+
+## Sidebar
+
+The editor's right sidebar follows the current task:
+
+| Current task      | Sidebar content                                                                        | Next action                                     |
+| ----------------- | -------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| Explore the map   | Map name, area and previously chosen regions                                           | Choose a region or click a feature              |
+| Inspect a feature | Feature information, origin and relationships                                          | Use its boundary or choose a surrounding region |
+| Inspect a region  | Extent, current detail and child regions                                               | Refine this region or choose a smaller one      |
+| Choose an outline | Existing-boundary, custom-outline and dividing-line tools with instructions            | Preview and keep the region, or cancel          |
+| Refine a region   | Inherited context, detail setting, optional variation settings and generation feedback | Generate detail or return to the region         |
+
+World setup, manual authoring and library workspaces are outside this sidebar. Boundary
+tools appear during outline selection. Refining creates the child map, opens it and
+shows a modal over it with only editable settings.
+
+## Toolbar and inspection
+
+The toolbar has three groups. **View** holds **Pan** and **Inspect**. With **Inspect**,
+click the map and a menu lists every feature at that point plus **Numerical
+substrate**; choosing one shows only that item in the right-hand pane. A feature shows
+its properties, origin and relationships; settlements also show their residents and the
+peoples among them, their country and its use, their realm, their history through the
+eras and where their ways lead. The numerical substrate explains the place: the map
+colour and its class, the biome and any magic system behind it, with the stored values
+of each cell size folded underneath. **Registry** searches the open map's published
+geography.
+
+**Select a region by** holds the ways to outline a region: **Click boundary**, **Draw
+polygon** and **Draw freehand**. In **Click boundary**, Shift+drag a line across a
+boundary to split it, then click the part on the side you want. Real-scale maps add
+**Map tools** (**Measure**, **Edit map**).
+
+Double-click or press Enter to finish a polygon outline. Escape cancels the unfinished
+selection. Hold Space to pan, or choose **Pan** for drag navigation.
+
+## Regions and refinement
+
+Choose **Regions** to explore a smaller geographic subject. Use an existing boundary,
+trace a custom outline, or combine a dividing line with rivers, shores and the current
+boundary. Each tool explains its map interaction. Right-click a selection to refine it
+into finer geography; keeping the outline as a named region first is optional. A
+feature's **Use boundary as region** action enters the same flow. Point features offer
+selection of a surrounding geographic region.
+
+Regional detail controls terrain spacing. Optional settings hold the detail seed and
+inclusion of inherited magical geography, settlements and routes. Refinement retains
+completed history and connected parent geography. Choosing a region alone does not
+generate detail. Regions nest to any useful geographic depth, without fixed ranks or
+changing into city, site or interior map types. Use the breadcrumbs and region hierarchy
+to move between them.
+
+Generated World and Region maps are read-only. Real-scale maps add their own GIS
+authoring ([ADR 0016](adr/0016-real-scale-maps.md)), and an authored map of any level
+starts blank and is drawn by hand with the same commands
+([ADR 0019](adr/0019-authored-maps.md)).
+
+## Appearance and layers
+
+Every map opens with its feature layers off; turn layers on under **Layers** or choose
+a layer preset.
+
+Open **Appearance** to switch between the **Surface**, **Topographic** and **Relief**
+base maps. Surface, the default, paints natural and magical surface classes under the
+hillshade with a legend in the terrain appearance panel; generated magic places draw
+with a colour and mark per feature rule, so a hot spring, a vent and an Aurora field are
+distinguishable without switching presets. Living landscapes a magic system makes
+through its own forcing appear as surface classes and named biome regions: Fire's ember
+groves and thaw meadows, Aurora's rime forests and glow-lichen barrens, and the fog
+heath and moss forest on a coast facing a Pressure upwelling front.
+
+The compact drawer floats over the map and closes when you finish. **Layers** holds
+visible features and overlays. **Add overlay** opens a separate floating chooser with
+searchable theme groups. **All fields** includes diagnostic channels. Checked fields
+stay in the overlay stack even when hidden; uncheck them in the chooser or use Remove to
+take them out of the stack. Active rows provide visibility, opacity and move-up/down
+buttons. Expand a row for its legend, or use its settings icon to edit the palette,
+scale and range in place. Biome legends show category names and colors. **Features**
+shows a compact hierarchy with counts and color swatches. Collapse groups or filter by
+name; show empty layers when preparing to author them.
+
+Each feature layer's **Style** button opens contextual appearance controls. Vector
+styles include common color, width and label settings; **Advanced symbol rules** opens
+GeoStyler. Fields support color ramps, linear or signed logarithmic scaling, and display
+ranges. Missing coverage is transparent, while measured zero remains visible. The
+**Adjust terrain appearance** icon beside the base choices controls lighting,
+exaggeration and contour interval. These display settings do not change the geography.
+
+## Views, drawn maps and sheets
+
+**Views** holds saved compositions. Views retain the geographic subject, base, field
+overlays, vector styles and cartographic finishing together. **Save map view** creates a
+separate composition; opening it restores its subject and appearance.
+
+For a drawn map, choose **Appearance → Drawn map** on the current map or a region
+selected through **Regions**. Choose an ink-and-wash or monochrome treatment and a
+physical, political, cultural or infrastructure subject. Terrain illustrations use
+existing relief, water and woodland geography. The selected region supplies the map
+footprint and ancestry; choosing a region or changing the drawing never generates finer
+geography.
+
+Political maps distinguish sovereign territory from optional control and claims.
+Generated shared borders use a common rounded depiction, and land washes stop at
+physical shorelines. Biomes combine distinct washes with tree, grass, reed, dune or rock
+motifs; named landmarks and sites have their own symbols. Fault traces are optional
+geological detail. Under **Layers**, **Social distributions** adds independent cultural,
+language and religious hatches and population dots. Several distributions can coexist
+on the same map.
+
+**Map → Sheet** supplies a title, frame, legend, compass and scale. **Download map
+PNG** renders the same composition at the chosen image dimensions entirely in the
+browser. Export excludes selection highlighting and editor controls. The raster
+investigation presentation remains available for numerical fields and advanced GIS
+symbol rules. GIS and map-image exports download local files.
+
+## Saving, the library and jobs
+
+In browser mode, choose **Save map** to retain the completed map, its views,
+presentation settings and navigation. **Saved maps** reopens it without regeneration.
+Browser saves belong to this browser and site origin; clearing site data removes them.
+Closing the tab stops browser generation.
+
+On the server, completed worlds and regions appear automatically in **Server maps**, and
+presentation and navigation preferences save automatically. Server maps are shared by
+home devices, and server jobs continue when a browser disconnects or closes progress.
+Private captured inputs remain on the same host for later refinement; viewing reads only
+the published GIS map.
+
+**Saved maps** or **Server maps** lists worlds and the regions refined from them as a
+one-line-per-map tree. A map's generation shows on its row; running, stopped or failed
+generations sit under the map they refine, including server jobs started on another
+device. **Cancel generation** stops a running job. A stopped or failed job keeps its
+latest checkpoint, and **Resume generation** continues from it; stopping the backend
+ends running jobs. Deleting asks for confirmation in a modal over the library.
+
+The map library shows the current stage of each generation; a failed job retains that
+stage and the error. Generation logs its inputs and elapsed stage messages to the
+browser console; server logs include start, stop, elapsed duration and completed epoch
+durations.

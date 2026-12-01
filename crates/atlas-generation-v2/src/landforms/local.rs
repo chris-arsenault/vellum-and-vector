@@ -50,6 +50,9 @@ impl Landforms {
                 Material::Shield => 0.72,
                 Material::Volcanic => 0.85,
                 Material::Metamorphic => 0.65,
+                Material::ShelfSediment | Material::MarineSediment | Material::OceanBasalt => {
+                    continue
+                }
             };
             if chance.indexed(0) > exposure {
                 continue;
@@ -69,6 +72,7 @@ impl Landforms {
             let id = Id::v5(province.id, &location);
             let mut form = Form {
                 id,
+                framework: None,
                 center,
                 bearing,
                 length,

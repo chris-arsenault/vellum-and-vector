@@ -26,6 +26,7 @@ fn local_exposures_respond_to_substrate_and_add_to_the_accepted_surface() {
     let k = NativeGeos::new(0.001).unwrap();
     let frame = Bounds(-2000., -2000., 2000., 2000.);
     let land = Arc::new(Landmass {
+        origin: Default::default(),
         id: Id::from_name("island"),
         geometry: rectangle(frame),
         pinned: true,

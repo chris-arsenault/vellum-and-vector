@@ -200,10 +200,10 @@ built-in strategy extends its domain schema and strategy declaration. Magic fiel
 descriptors supply unit, quantity, initial value, carried lifetime and publication
 to allocation, advection, inheritance and projection.
 
-These are current implementation mechanics. Per the user's 2026-10-22
-clarification, the seven magic systems are first-class world processes;
+These are current implementation mechanics. The seven magic systems are first-class
+world processes;
 system-specific code is permitted. Read
-[magic source authority](../AGENTS.md#magic-source-authority),
+the [magic lore](lore/magic.md),
 [the product contract](product-spec.md#103-magical-generation--the-seven-systems)
 and [ADR 0007](adr/0007-magic-systems-are-materials.md). No system is reduced to
 generic effects and Canonry's named setting lore is not imported. No speculative

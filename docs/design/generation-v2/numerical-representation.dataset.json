@@ -145,7 +145,7 @@
       "Applicability and realization": "World and Region compose terrain at map fidelity. City, Street and outdoor Ground add local detail to the captured parent height at physical sampling distances.",
       "Field ID": "elevation",
       "GIS representation": "Publish existing terrain-compatible elevation raster in metres; bathymetry may be masked/derived view of the same signed field; slope/aspect/contours are derived products.",
-      "Meaning": "Signed map-scale terrain surface, including seabed where supported; a realized surface for GIS and terrain consumers, not a conserved parent-cell quantity.",
+      "Meaning": "Signed terrain height in metres relative to sea level. The same surface describes the land, shelf, continental slope, enclosed seas and deep seabed.",
       "Name": "Realized terrain elevation",
       "Open design": "The current stage supports radius-based height anchors and terrain revisions from changed landforms. Later deformation producers remain in development.",
       "Owner process": "elevation",
@@ -355,8 +355,8 @@
     {
       "Applicability and realization": "World and Region generate landmass geometry. City, Street and outdoor Ground reuse the captured parent product revision.",
       "Field ID": "landmass-topology",
-      "GIS representation": "Existing coastline and landmass GIS features",
-      "Meaning": "Continental identities, land/sea geometry, connected marine topology and shelf-group intent",
+      "GIS representation": "Landmasses with origin attributes, coastlines and ocean polygons classified as open ocean or inland sea. Continental and rifted groups carry their own shelf ID, shelf chains reference the mainland, and oceanic islands carry an edifice radius.",
+      "Meaning": "Identified land polygons with continental, rifted, shelf-chain or oceanic-island origins. Their boundaries define coastlines and the connected bodies of open or enclosed marine water.",
       "Name": "landmass topology",
       "Open design": "Continents stores identified land polygons and pins. The host derives water bodies and coastlines from polygon topology. Further shoreline amendments belong to their future producers.",
       "Owner process": "continents",
@@ -365,17 +365,17 @@
       "Representation": "Geometry and attributes",
       "Spatial access": "Point membership, polygon/edge queries, bulk land mask; boundary classification explicit",
       "Status": "Implemented",
-      "Storage approach": "Versioned polygons, spatial index and derived masks; authoritative outlines, not sampled masks",
+      "Storage approach": "Identified polygon geometry and pins. Rifted groups retain an axis and half-opening, shelf chains a mainland ID, and oceanic islands a track and radius. Derive coastlines and marine water bodies from the accepted outlines.",
       "Units and admissible domain": "Stable polygon/line IDs; physical coordinates; topology adjacency; land and sea explicit",
       "Revision and deformation contract": "Permit declared shoreline/topology amendments (e.g. delta, coastal deposition or inundation where genuinely marine); preserve stable landmass IDs and authored constraints; record connectivity changes and spatial footprint."
     },
     {
       "Applicability and realization": "World and Region generate provinces and structural corridors. City, Street and outdoor Ground reuse the captured parent revision.",
       "Field ID": "geological-provinces",
-      "GIS representation": "Province and structural feature layers where catalogue supports them",
-      "Meaning": "Geological provinces, material classes and structural grain (fault/suture/rift/margin corridors); optionally continuous background relief character. Background baseline (relative broad vertical trend), amplitude (strength of background relief variation), and characteristic wavelength (physical length) are components or province attributes when needed, not separately versioned products. They describe setting, not actual mountain ranges or final elevation.",
+      "GIS representation": "Province polygons with material and bearing, corridor lines identified by province, and belt traces with structural system ID and width in metres.",
+      "Meaning": "Material provinces and structural grain on land and underwater. Provinces carry material, bearing, characteristic length and local corridor graphs. Belts carry the axes and widths that locate related features such as volcanic arcs and offshore trenches.",
       "Name": "Geological structure and background relief character",
-      "Open design": "Province geometry, material, bearing, length and corridor graph supply the setting for landform growth and elevation.",
+      "Open design": "Landforms and Elevation read the province attributes, corridor graph and routed belts. Additional background quantities require a consumer.",
       "Owner process": "geological-structure",
       "Persistence justification": "Preserve identity, accepted source data and reproducibility; sample or materialize only when needed.",
       "Refinement and boundaries": "World/Region; preserve province identities and structural edge crossings; resolve at requested physical fidelity without copying arbitrary parent averages.",
@@ -927,8 +927,8 @@
     {
       "Applicability and realization": "World and Region generate forms and refine inherited skeletons. City, Street and outdoor Ground retain intersecting forms and add substrate-conditioned outcrops and ledges. Elevation realizes their shape contributions.",
       "Field ID": "landform-definitions",
-      "GIS representation": "Publish compatible landform records with geometry/metrics derived from the effective realized surface where needed; source intent remains authoritative for composition.",
-      "Meaning": "Terrain-defining shape models and identities: branching ridge skeletons, plateau/basin envelopes, valleys, volcanoes, craters and escarpments. Own intended morphology; elevation owns realized metric surface and derived summit measurements.",
+      "GIS representation": "Publish formation geometry with intended relief, width and applicable profile attributes. Publish measured summits from the realized surface.",
+      "Meaning": "Identified terrain forms with crest networks, platform and basin footprints, volcanic and impact profiles, scarps and profiles along seafloor structures. Landforms sets the intended relief. Elevation realizes the surface and supplies summit measurements.",
       "Name": "Landform definitions",
       "Open design": "Feature-specific shape parameters, contribution/support and overlap rules; no separate classification process.",
       "Owner process": "landforms",
@@ -938,7 +938,7 @@
       "Revision and deformation contract": "Landform definition can be modified by subsequent processes via explicit geometry/attribute amendments with retained identity or declared split/retirement; realized summit metrics derived from current terrain. ",
       "Spatial access": "Landform lookup, geometry intersection, local shape contribution and point/bulk sampling at physical fidelity; typed shape and explicit support, overlap rules and boundaries.",
       "Status": "Implemented",
-      "Storage approach": "Versioned typed feature geometry, skeleton graphs, envelopes and owner-defined shape functions/parameters; optional sampled materialization.",
+      "Storage approach": "Typed forms retain geometry, dimensions and shape parameters. Where applicable, profiles retain crest station heights, platform shoulders, tilt and fill, or impact and edifice parameters.",
       "Units and admissible domain": "Feature-specific typed geometries, physical characteristic length/width/prominence and shape parameters; coarse values are intended character, not realized summit measurements; no universal shape schema."
     }
   ]

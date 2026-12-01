@@ -42,6 +42,8 @@ struct Snapshot {
 struct Stored {
     origin: Origin,
     payload: Vec<Id>,
+    #[serde(default)]
+    belts: Vec<Id>,
 }
 fn path(root: &Path, r: &MapRef) -> PathBuf {
     root.join(r.map_id.to_string()).join(r.revision.to_string())
@@ -131,7 +133,10 @@ fn write_products(dir: &Path, g: &Geology) -> io::Result<BTreeMap<String, Id>> {
                 Product::Height(p) => {
                     let stripped = Terrain {
                         continents: empty_land(),
-                        structure: Arc::new(Structure { provinces: vec![] }),
+                        structure: Arc::new(Structure {
+                            provinces: vec![],
+                            belts: vec![],
+                        }),
                         forms: Arc::new(Landforms { forms: vec![] }),
                         parent: None,
                         ..(**p).clone()
@@ -143,6 +148,10 @@ fn write_products(dir: &Path, g: &Geology) -> io::Result<BTreeMap<String, Id>> {
                 &location,
                 encode(&Stored {
                     origin: rev.origin.clone(),
+                    belts: match &rev.value {
+                        Product::Rock(r) => blocks(dir, &r.belts)?,
+                        _ => vec![],
+                    },
                     payload,
                 })?,
             )?;
@@ -223,6 +232,7 @@ fn read_products(
             })),
             ROCK => Product::Rock(Arc::new(Structure {
                 provinces: load(dir, ids)?,
+                belts: load(dir, &stored.belts)?,
             })),
             FORMS => Product::Forms(Arc::new(Landforms {
                 forms: load(dir, ids)?,
@@ -287,6 +297,7 @@ pub fn copy_saved(source: &Path, target: &Path, r: &MapRef) -> io::Result<()> {
         if blocks.insert(id) {
             let stored: Stored = decode(src.join(id.to_string()))?;
             blocks.extend(stored.payload);
+            blocks.extend(stored.belts);
         }
     }
     for id in blocks {

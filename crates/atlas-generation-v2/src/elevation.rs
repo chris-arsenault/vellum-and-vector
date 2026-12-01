@@ -1,9 +1,9 @@
-use crate::chance::sampled_band;
+use crate::chance::{sampled_band, Chance, Fractal, FractalShape};
 use crate::{
     continents::{CoastIndex, Continents},
-    landforms::Landforms,
+    landforms::{Framework, Landforms, Shape},
     spatial::{edge_distance, mix, smooth, span, LineIndex, Point},
-    structure::{Material, Structure},
+    structure::{Corridor, Material, Structure},
     surface::Surface,
 };
 use atlas_map::{
@@ -41,10 +41,16 @@ impl HeightAnchor {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Terrain {
     #[serde(default)]
+    pub constructed: bool,
+    #[serde(default)]
     pub local: bool,
     pub frame: Bounds,
     pub footprint: Option<atlas_map::RegionGeometry>,
     pub wavelength: f64,
+    /// Lateral influence of tectonic belts, in metres. A surface without this
+    /// component evaluates the coast, substrate and accepted landforms alone.
+    #[serde(default)]
+    pub belt_width: Option<f64>,
     pub seed: u64,
     pub roughness: f64,
     pub continents: Arc<Continents>,
@@ -58,13 +64,251 @@ pub struct Evaluator<'a> {
     boundary: Option<crate::spatial::Boundary>,
     source: &'a Terrain,
     coasts: CoastIndex,
+    belts: Option<BeltRelief>,
     provinces: Box<dyn SpatialIndex + 'a>,
     envelopes: BoundsIndex,
     nearby: RefCell<Vec<usize>>,
     ridges: Vec<LineIndex>,
+    platforms: Vec<Option<Platform>>,
+    contacts: LineIndex,
+    seafloor: Option<Seafloor>,
     parent: Option<Box<Evaluator<'a>>>,
     changed_forms: Vec<bool>,
     replaced_forms: Vec<bool>,
+}
+struct Seafloor {
+    shelf: Option<std::rc::Rc<dyn atlas_map::spatial::AreaMask>>,
+    inland: Option<std::rc::Rc<dyn atlas_map::spatial::AreaMask>>,
+    shelf_break: LineIndex,
+}
+impl Seafloor {
+    fn new(
+        k: &dyn SpatialKernel,
+        terrain: &Terrain,
+        coast: &CoastIndex,
+    ) -> Result<Option<Self>, String> {
+        if !terrain
+            .structure
+            .provinces
+            .iter()
+            .any(|p| p.material.marine())
+        {
+            return Ok(None);
+        }
+        let collect = |material| -> Result<Option<atlas_map::Geometry>, String> {
+            let shapes: Vec<_> = terrain
+                .structure
+                .provinces
+                .iter()
+                .filter(|p| p.material == material)
+                .map(|p| p.geometry.clone())
+                .collect();
+            if shapes.is_empty() {
+                Ok(None)
+            } else {
+                k.union_all(&shapes)
+            }
+        };
+        let shelf = collect(Material::ShelfSediment)?;
+        let mut segments = vec![];
+        if let Some(area) = &shelf {
+            for ring in crate::continents::polygons(area)?.iter().flatten() {
+                for w in ring.windows(2) {
+                    let a = crate::spatial::xy(w[0]);
+                    let b = crate::spatial::xy(w[1]);
+                    let mid = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
+                    if edge_distance(terrain.world_frame(), mid) > 0.
+                        && coast.distance(mid)? < -terrain.wavelength * 0.00005
+                    {
+                        segments.push((Id::NIL, a, b));
+                    }
+                }
+            }
+        }
+        Ok(Some(Self {
+            shelf: shelf.map(|g| k.prepare_area(&g)).transpose()?,
+            inland: collect(Material::MarineSediment)?
+                .map(|g| k.prepare_area(&g))
+                .transpose()?,
+            shelf_break: LineIndex::new(segments),
+        }))
+    }
+    fn grade(
+        &self,
+        p: Point,
+        offshore: f64,
+        terrain: &Terrain,
+        fidelity: f64,
+    ) -> Result<f64, String> {
+        let point = atlas_map::Geometry::Point {
+            coordinates: Position::XY(p),
+        };
+        let wiggle = sampled_band(terrain.seed, p, terrain.wavelength * 0.32, fidelity);
+        if self
+            .inland
+            .as_ref()
+            .map(|m| m.covers(&point))
+            .transpose()?
+            .unwrap_or(false)
+        {
+            return Ok(-(390. + 180. * wiggle) * smooth(offshore / (terrain.wavelength * 0.055)));
+        }
+        let d = self
+            .shelf_break
+            .nearest(p)
+            .map_or(f64::INFINITY, |(_, d)| d);
+        if self
+            .shelf
+            .as_ref()
+            .map(|m| m.covers(&point))
+            .transpose()?
+            .unwrap_or(false)
+        {
+            let fraction = if d.is_finite() {
+                offshore / (offshore + d).max(1.)
+            } else {
+                smooth(offshore / (terrain.wavelength * 0.10))
+            };
+            return Ok(-185. * smooth(fraction));
+        }
+        let slope = smooth(d / (span(terrain.world_frame()) * 0.088));
+        Ok(-185. - slope * (3410. + 300. * wiggle))
+    }
+}
+struct Platform {
+    interior: std::rc::Rc<dyn atlas_map::spatial::AreaMask>,
+    boundary: LineIndex,
+}
+struct PlatformGrade {
+    weight: f64,
+    level: f64,
+    fill: Option<f64>,
+}
+impl Platform {
+    fn new(k: &dyn SpatialKernel, outline: &atlas_map::Geometry) -> Result<Self, String> {
+        let mut lines = vec![];
+        for ring in crate::continents::polygons(outline)?.iter().flatten() {
+            lines.extend(
+                ring.windows(2)
+                    .map(|w| (Id::NIL, crate::spatial::xy(w[0]), crate::spatial::xy(w[1]))),
+            );
+        }
+        Ok(Self {
+            interior: k.prepare_area(outline)?,
+            boundary: LineIndex::new(lines),
+        })
+    }
+    fn level(
+        &self,
+        f: &crate::landforms::Form,
+        p: Point,
+        base: f64,
+    ) -> Result<Option<PlatformGrade>, String> {
+        let Some(Framework::Platform {
+            shoulder,
+            tilt,
+            steps,
+            fill_metres,
+            ..
+        }) = &f.framework
+        else {
+            return Ok(None);
+        };
+        let w = smooth(self.inward(p)? / shoulder);
+        if w == 0. {
+            return Ok(None);
+        }
+        let (s, c) = f.bearing.sin_cos();
+        let along = ((p[0] - f.center[0]) * c + (p[1] - f.center[1]) * s) / f.length;
+        let grade = tilt * along.clamp(-2., 2.) * f.height;
+        let floor = if f.kind == Shape::Plateau {
+            220. + f.height + grade
+        } else {
+            36. + grade.abs() * 0.25
+        };
+        let w = if *steps > 1. {
+            (w * steps).floor() / steps * 0.25 + w * 0.75
+        } else {
+            w
+        };
+        let target = mix(base, floor, w);
+        Ok(Some(PlatformGrade {
+            weight: w,
+            level: target,
+            fill: (f.kind == Shape::Basin).then_some(*fill_metres),
+        }))
+    }
+    fn inward(&self, p: Point) -> Result<f64, String> {
+        if !self.interior.covers(&atlas_map::Geometry::Point {
+            coordinates: Position::XY(p),
+        })? {
+            return Ok(0.);
+        }
+        Ok(self.boundary.nearest(p).map_or(0., |(_, d)| d))
+    }
+}
+struct BeltRelief {
+    sutures: LineIndex,
+    rifts: LineIndex,
+    active_margins: LineIndex,
+    folded_rock: Fractal,
+    belt_width: f64,
+}
+impl BeltRelief {
+    fn new(terrain: &Terrain, belt_width: f64) -> Result<Self, String> {
+        let corridors = |kind: Corridor| {
+            LineIndex::new(terrain.structure.provinces.iter().flat_map(|p| {
+                p.corridors
+                    .edges
+                    .iter()
+                    .filter(move |e| {
+                        e.attribute == kind
+                            && (kind != Corridor::Margin || p.material == Material::Volcanic)
+                    })
+                    .map(|e| (e.id, p.corridors.nodes[&e.from], p.corridors.nodes[&e.to]))
+            }))
+        };
+
+        Ok(Self {
+            sutures: corridors(Corridor::Suture),
+            rifts: corridors(Corridor::Rift),
+            active_margins: corridors(Corridor::Margin),
+            folded_rock: Fractal::new(
+                Chance::for_seed(terrain.seed, "folded terrain"),
+                belt_width,
+                5,
+                2.,
+                0.68,
+                FractalShape::Ridges,
+            )?,
+            belt_width,
+        })
+    }
+    fn proximity(index: &LineIndex, p: Point, width: f64) -> f64 {
+        index.nearest(p).map_or(0., |(_, d)| smooth(1. - d / width))
+    }
+    fn height(&self, p: Point, distance: f64, fidelity: f64, terrain: &Terrain) -> f64 {
+        let detail = |n, w| sampled_band(terrain.seed + n, p, terrain.wavelength * w, fidelity);
+        let belt_width = self.belt_width * (1. + 0.30 * detail(31, 0.15));
+        let proximity = |index: &LineIndex, width| Self::proximity(index, p, width);
+        let arc = proximity(&self.active_margins, belt_width * 3.);
+        if distance < 0. {
+            let offshore = -distance;
+            let shelf = belt_width * (1.55 - 1.18 * arc) * (1. + 0.42 * detail(36, 0.23));
+            let slope = smooth((offshore - shelf * 0.55) / (shelf * 1.9));
+            let trench = arc * (-((offshore - shelf * 1.8) / shelf).powi(2)).exp();
+            -smooth(offshore / shelf) * 190.
+                - slope * (3100. + 850. * detail(17, 0.28))
+                - 2450. * trench * smooth(offshore / shelf)
+        } else {
+            let collision = proximity(&self.sutures, belt_width * 1.8);
+            let rift_floor = proximity(&self.rifts, belt_width * 0.45);
+            let rift_flank = proximity(&self.rifts, belt_width * 1.25) * (1. - rift_floor);
+            let folds = self.folded_rock.sample(p, fidelity);
+            (collision + 0.55 * arc) * (360. + 780. * terrain.roughness * folds) + 370. * rift_flank
+                - 520. * rift_floor
+        }
+    }
 }
 impl Terrain {
     pub fn world_frame(&self) -> Bounds {
@@ -72,6 +316,7 @@ impl Terrain {
     }
     pub fn evaluator<'a>(&'a self, kernel: &'a dyn SpatialKernel) -> Result<Evaluator<'a>, String> {
         let coasts = self.continents.index(kernel)?;
+        let seafloor = Seafloor::new(kernel, self, &coasts)?;
         let shapes: Vec<_> = self
             .structure
             .provinces
@@ -79,6 +324,21 @@ impl Terrain {
             .map(|p| p.geometry.clone())
             .collect();
         let provinces = kernel.index(&shapes)?;
+        let mut contacts = vec![];
+        for p in self
+            .structure
+            .provinces
+            .iter()
+            .filter(|p| !p.material.marine())
+        {
+            for ring in crate::continents::polygons(&p.geometry)?.iter().flatten() {
+                contacts.extend(
+                    ring.windows(2)
+                        .map(|w| (p.id, crate::spatial::xy(w[0]), crate::spatial::xy(w[1]))),
+                );
+            }
+        }
+        let contacts = LineIndex::new(contacts);
         let mut envelopes = BoundsIndex::default();
         let ridges = self
             .forms
@@ -89,6 +349,17 @@ impl Terrain {
                 f.ridges.index()
             })
             .collect();
+        let platforms = self
+            .forms
+            .forms
+            .iter()
+            .map(|f| match &f.framework {
+                Some(Framework::Platform { outline, .. }) => {
+                    Platform::new(kernel, outline).map(Some)
+                }
+                _ => Ok(None),
+            })
+            .collect::<Result<_, _>>()?;
         let parent = self
             .parent
             .as_ref()
@@ -124,6 +395,10 @@ impl Terrain {
             None => (vec![], vec![]),
         };
         Ok(Evaluator {
+            belts: self
+                .belt_width
+                .map(|w| BeltRelief::new(self, w))
+                .transpose()?,
             boundary: self
                 .footprint
                 .as_ref()
@@ -135,6 +410,9 @@ impl Terrain {
             envelopes,
             nearby: RefCell::default(),
             ridges,
+            platforms,
+            contacts,
+            seafloor,
             parent,
             changed_forms,
             replaced_forms,
@@ -142,6 +420,71 @@ impl Terrain {
     }
 }
 impl Evaluator<'_> {
+    // Freeze the host grade, lay in broad platforms, then expose crests and
+    // aprons, excavate, and finally raise the connected part of a filled floor.
+    fn terrain_forms(
+        &self,
+        p: Point,
+        base: f64,
+        marine: bool,
+        fidelity: f64,
+    ) -> Result<f64, String> {
+        let mut nearby = self.nearby.borrow_mut();
+        self.envelopes
+            .query_into(Bounds(p[0], p[1], p[0], p[1]), &mut nearby);
+        let mut platform = base;
+        let mut basins = vec![];
+        let mut crest: f64 = 0.;
+        let mut excavation: f64 = 0.;
+        let mut pin = None;
+        for &i in nearby.iter() {
+            let f = &self.source.forms.forms[i];
+            let ocean = matches!(
+                f.kind,
+                Shape::SpreadingRidge
+                    | Shape::Trench
+                    | Shape::Seamount
+                    | Shape::Transform
+                    | Shape::RiftFloor
+            );
+            if marine != ocean && !matches!(f.kind, Shape::Seamount | Shape::Crater) {
+                continue;
+            }
+            if let Some(zone) = &self.platforms[i] {
+                let Some(PlatformGrade {
+                    weight: w,
+                    level: target,
+                    fill,
+                }) = zone.level(f, p, base)?
+                else {
+                    continue;
+                };
+                if let Some(floor) = fill {
+                    basins.push((w, target, floor));
+                } else {
+                    platform = platform.max(target);
+                }
+                if f.pinned {
+                    pin = Some(target);
+                }
+                continue;
+            }
+            let h = f.sample_profile(p, &self.ridges[i], fidelity);
+            if f.pinned && h != 0. {
+                pin = Some(base + h);
+            }
+            crest = crest.max(h);
+            excavation = excavation.min(h);
+        }
+        let bed = basins.iter().fold(platform, |h, &(w, target, _)| {
+            h.min(target + (1. - w) * (platform - base))
+        });
+        let cut = bed + crest + excavation;
+        let height = basins
+            .iter()
+            .fold(cut, |h, &(w, _, floor)| h.max(mix(cut, cut.max(floor), w)));
+        Ok(pin.unwrap_or(height))
+    }
     fn selected_relief(&self, p: Point, selected: &[bool]) -> f64 {
         let mut nearby = self.nearby.borrow_mut();
         self.envelopes
@@ -173,6 +516,8 @@ impl Evaluator<'_> {
                 Material::Sedimentary => 3.,
                 Material::Shield => 8.,
                 Material::Metamorphic => 6.,
+                Material::ShelfSediment | Material::MarineSediment => 2.,
+                Material::OceanBasalt => 6.,
                 Material::Volcanic => 11.,
             };
             terrain.roughness
@@ -216,9 +561,80 @@ impl Evaluator<'_> {
             Material::Volcanic => 380.,
             Material::Metamorphic => 340.,
             Material::Sedimentary => 130.,
+            Material::ShelfSediment | Material::MarineSediment | Material::OceanBasalt => 90.,
         };
-        Ok(trend
-            * (1. + 0.55 * sampled_band(terrain.seed, q, province.length.max(fidelity), fidelity)))
+        let interior = trend
+            * (1. + 0.55 * sampled_band(terrain.seed, q, province.length.max(fidelity), fidelity));
+        if !terrain.constructed {
+            return Ok(interior);
+        }
+        let seam = self.contacts.nearest(p).map_or(1., |(_, d)| {
+            smooth(d / (province.length * 0.095).max(fidelity))
+        });
+        let contact =
+            245. + 115. * sampled_band(terrain.seed, p, terrain.wavelength * 0.23, fidelity);
+        Ok(mix(contact, interior, seam))
+    }
+    fn surface_level(&self, p: Point, distance: f64, fidelity: f64) -> Result<f64, String> {
+        let terrain = self.source;
+        let scale = terrain.wavelength;
+        let detail = |n, w| sampled_band(terrain.seed + n, p, scale * w, fidelity);
+        let structural = self
+            .belts
+            .as_ref()
+            .map(|belts| belts.height(p, distance, fidelity, terrain));
+        Ok(if distance < 0. {
+            let depth = structural.unwrap_or_else(|| {
+                -smooth(-distance / (scale * 0.08)) * 200.
+                    - smooth(-distance / (scale * 0.48)) * (2950. + 750. * detail(17, 0.28))
+            });
+            if !terrain.constructed {
+                return Ok(depth);
+            }
+            let depth = match &self.seafloor {
+                Some(floor) => floor.grade(p, -distance, terrain, fidelity)?,
+                None => depth,
+            };
+            let level = self.terrain_forms(p, depth, true, fidelity)?;
+            // Swell approaching an emerged summit fades into its accepted shoreline.
+            let rise = level - depth;
+            if rise > 0. {
+                depth + rise * -depth / (rise - depth)
+            } else {
+                depth + smooth(-distance / (scale * 0.028)) * rise
+            }
+        } else {
+            let grain = terrain.roughness
+                * (180. * detail(21, 0.17)
+                    + 90. * detail(64, 0.07)
+                    + 38. * detail(98, 0.025)
+                    + 18. * detail(102, 0.01));
+            let base = self.background(p, fidelity)?;
+            if !terrain.constructed {
+                let mut nearby = self.nearby.borrow_mut();
+                self.envelopes
+                    .query_into(Bounds(p[0], p[1], p[0], p[1]), &mut nearby);
+                let forms = nearby
+                    .iter()
+                    .map(|&i| terrain.forms.forms[i].contribution(p, &self.ridges[i]))
+                    .sum::<f64>();
+                let delta = forms + grain + structural.unwrap_or(0.);
+                let ground = if delta < 0. {
+                    base * base / (base - delta)
+                } else {
+                    base + delta
+                };
+                return Ok(smooth(distance / (scale * 0.028)) * ground);
+            }
+            let level =
+                self.terrain_forms(p, base + grain + structural.unwrap_or(0.), false, fidelity)?;
+            let inland = if level < 24. {
+                24. * 24. / (48. - level)
+            } else {
+                level
+            };
+            smooth(distance / (scale * 0.028)) * inland
+        })
     }
     pub fn height(&self, p: Point, fidelity: f64) -> Result<f64, String> {
         let terrain = self.source;
@@ -232,33 +648,7 @@ impl Evaluator<'_> {
             );
         }
         let distance = self.coasts.distance(p)?;
-        let scale = terrain.wavelength;
-        let detail = |n, w| sampled_band(terrain.seed + n, p, scale * w, fidelity);
-        let mut height = if distance < 0. {
-            -smooth(-distance / (scale * 0.08)) * 200.
-                - smooth(-distance / (scale * 0.48)) * (2950. + 750. * detail(17, 0.28))
-        } else {
-            let mut nearby = self.nearby.borrow_mut();
-            self.envelopes
-                .query_into(Bounds(p[0], p[1], p[0], p[1]), &mut nearby);
-            let relief = nearby
-                .iter()
-                .map(|&i| terrain.forms.forms[i].contribution(p, &self.ridges[i]))
-                .sum::<f64>();
-            let grain = terrain.roughness
-                * (180. * detail(21, 0.17)
-                    + 90. * detail(64, 0.07)
-                    + 38. * detail(98, 0.025)
-                    + 18. * detail(102, 0.01));
-            let base = self.background(p, fidelity)?;
-            let delta = relief + grain;
-            let inland = if delta < 0. {
-                base * base / (base - delta)
-            } else {
-                base + delta
-            };
-            smooth(distance / (scale * 0.028)) * inland
-        };
+        let mut height = self.surface_level(p, distance, fidelity)?;
         for anchor in &terrain.anchors {
             let r = (p[0] - anchor.point[0]).hypot(p[1] - anchor.point[1]) / anchor.radius;
             if r < 1. && height.signum() == anchor.height.signum() {

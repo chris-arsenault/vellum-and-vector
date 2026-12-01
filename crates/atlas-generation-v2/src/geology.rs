@@ -368,8 +368,10 @@ impl Stage<'_> {
                 }
             }
             for f in &pins.forms {
-                if index.distance(f.center)? < 0. {
-                    return Err("This coastline would submerge a pinned landform".into());
+                if !f.kind.supports_shore_distance(index.distance(f.center)?) {
+                    return Err(
+                        "This coastline conflicts with the setting of a pinned landform".into(),
+                    );
                 }
             }
         }
@@ -401,7 +403,7 @@ impl Stage<'_> {
                         s.structure,
                     )?
                 } else {
-                    Structure::world(k, g.land()?, seed, s.structure)?
+                    Structure::world(k, self.frame, g.land()?, seed, s.structure)?
                 };
                 rock.adopt(k, &pins.provinces, g.land()?)?;
                 Product::Rock(Arc::new(rock))
@@ -414,7 +416,7 @@ impl Stage<'_> {
                     p.forms()?
                         .region(self.frame, edge()?.as_ref(), seed, g.rock()?, s.landforms)?
                 } else {
-                    Landforms::world(g.rock()?, seed, s.landforms, &pins.forms)?
+                    Landforms::world(k, g.rock()?, seed, s.landforms, &pins.forms)?
                 };
                 for pin in &pins.forms {
                     forms.forms.retain(|f| f.id != pin.id);
@@ -423,10 +425,21 @@ impl Stage<'_> {
                 Product::Forms(Arc::new(forms))
             }
             _ => Product::Height(Arc::new(Terrain {
+                constructed: true,
                 local: s.local.is_some(),
                 frame: self.frame,
                 footprint: self.footprint.cloned(),
                 wavelength: span(self.frame) * 0.55,
+                belt_width: if s.local.is_some() {
+                    None
+                } else {
+                    let world = self
+                        .parent
+                        .map(|p| p.terrain().map(|t| t.world_frame()))
+                        .transpose()?
+                        .unwrap_or(self.frame);
+                    Some((span(world) * 0.045).min(135_000.))
+                },
                 seed,
                 roughness: s.roughness,
                 continents: g.land()?.clone(),

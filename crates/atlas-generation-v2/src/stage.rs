@@ -33,7 +33,12 @@ impl<T> Revision<T> {
     pub fn create(origin: Origin, value: T) -> Result<Self, String> {
         let bytes = serde_json::to_vec(&origin).map_err(|e| e.to_string())?;
         Ok(Self {
-            id: Id::v5(Id::from_name("V2 product revision"), &bytes),
+            // Saved revisions use this ID as an immutable storage key. The changed
+            // geology algorithms can produce different geography from the same origin.
+            id: Id::v5(
+                Id::from_name("V2 continental and marine terrain frameworks"),
+                &bytes,
+            ),
             origin,
             value,
         })

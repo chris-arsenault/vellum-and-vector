@@ -37,6 +37,40 @@ impl Boundary {
         Ok(self.edges.nearest(p).map_or(0., |(_, d)| d))
     }
 }
+
+/// A clipped ordered trace may contain adjacent sublines or isolated tangent
+/// points. Join consecutive stations before assigning a formation identity.
+pub(crate) fn trace_paths(g: &Geometry) -> Vec<Vec<Position>> {
+    fn append(g: &Geometry, out: &mut Vec<Vec<Position>>) {
+        match g {
+            Geometry::GeometryCollection { geometries } => {
+                for part in geometries {
+                    append(part, out);
+                }
+            }
+            Geometry::MultiLineString { coordinates } => {
+                for part in coordinates {
+                    join(part, out);
+                }
+            }
+            Geometry::LineString { coordinates } => join(coordinates, out),
+            _ => (),
+        }
+    }
+    fn join(line: &[Position], out: &mut Vec<Vec<Position>>) {
+        if line.len() < 2 {
+            return;
+        }
+        if let Some(prev) = out.last_mut().filter(|p| p.last() == line.first()) {
+            prev.extend_from_slice(&line[1..]);
+        } else {
+            out.push(line.to_vec());
+        }
+    }
+    let mut out = vec![];
+    append(g, &mut out);
+    out
+}
 pub fn xy(p: Position) -> Point {
     let [x, y, _] = p.coordinates();
     [x, y]
@@ -106,6 +140,35 @@ impl LineIndex {
         self.0
             .nearest_neighbor(p)
             .map(|s| (s.data, s.distance_2(&p).sqrt()))
+    }
+    /// Normal distance measured to the left of the directed segment, and position along it.
+    pub fn section(&self, p: Point) -> Option<(Id, f64, f64)> {
+        let (id, d, t, _) = Self::segment_section(self.0.nearest_neighbor(p)?, p);
+        Some((id, d, t))
+    }
+    pub(crate) fn sections(
+        &self,
+        p: Point,
+        radius: f64,
+    ) -> impl Iterator<Item = (Id, f64, f64, f64)> + '_ {
+        self.0
+            .locate_within_distance(p, radius * radius)
+            .map(move |s| Self::segment_section(s, p))
+    }
+    fn segment_section(s: &Segment, p: Point) -> (Id, f64, f64, f64) {
+        let a = s.geom().from;
+        let b = s.geom().to;
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let cross = dx * (p[1] - a[1]) - dy * (p[0] - a[0]);
+        let side = cross.signum();
+        let t = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy)
+            / dx.mul_add(dx, dy * dy).max(f64::MIN_POSITIVE);
+        (
+            s.data,
+            s.distance_2(&p).sqrt() * if side < 0. { -1. } else { 1. },
+            t.clamp(0., 1.),
+            cross / dx.hypot(dy).max(f64::MIN_POSITIVE),
+        )
     }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]

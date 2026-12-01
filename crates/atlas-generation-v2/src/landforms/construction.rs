@@ -1,0 +1,517 @@
+use super::*;
+use crate::{
+    continents::polygons,
+    spatial::{smooth, xy},
+    structure::{BeltKind, TectonicBelt},
+};
+use atlas_map::{
+    regions::polygon,
+    spatial::{Overlay, SpatialKernel},
+};
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Framework {
+    Crests {
+        stations: std::collections::BTreeMap<Id, [f64; 2]>,
+    },
+    Platform {
+        outline: Geometry,
+        bounds: Bounds,
+        shoulder: f64,
+        tilt: f64,
+        steps: f64,
+        #[serde(default)]
+        fill_metres: f64,
+    },
+    Impact {
+        fill: f64,
+        complex: bool,
+        preservation: f64,
+    },
+    Edifice {
+        summit: f64,
+        apron_bearing: f64,
+    },
+    Axis {
+        system: Id,
+        polarity: f64,
+    },
+}
+
+pub(super) fn framework(
+    k: &dyn SpatialKernel,
+    f: &mut Form,
+    p: &Province,
+    key: u64,
+) -> Result<(), String> {
+    let roll = Chance::for_seed(key, "formation profile").about(&f.id.to_bytes());
+    match f.kind {
+        Shape::Range | Shape::Escarpment => {
+            let field = roll.noise(f.length * 0.43, 3);
+            let value = |id: Id| {
+                let p = f.ridges.nodes[&id];
+                let saddle = if f.ridges.incident(id).count() > 2 {
+                    0.24
+                } else {
+                    0.
+                };
+                (0.94 + 0.48 * field.signed(p) - saddle).max(0.24)
+            };
+            let stations = f
+                .ridges
+                .edges
+                .iter()
+                .map(|e| {
+                    (
+                        e.id,
+                        [value(e.from) * e.attribute, value(e.to) * e.attribute],
+                    )
+                })
+                .collect();
+            f.framework = Some(Framework::Crests { stations });
+        }
+        Shape::Basin | Shape::Plateau => {
+            // Follow the available block. A connected interior surviving the inset
+            // supplies the nucleus, with slopes reaching into the surrounding platform.
+            let inset = (p.length * 0.10).min(f.width * 0.45);
+            let interior = k.buffer(&p.geometry, -inset)?.and_then(polygon);
+            let Some(interior) = interior else {
+                return Ok(());
+            };
+            let mut largest = None;
+            for rings in polygons(&interior)? {
+                let g = Geometry::Polygon {
+                    coordinates: rings.clone(),
+                };
+                let area = k.area(&g)?;
+                if largest.as_ref().is_none_or(|(v, _)| area > *v) {
+                    largest = Some((area, g));
+                }
+            }
+            if let Some((area, core)) = largest {
+                let Some(expanded) = k.buffer(&core, inset * 0.8)? else {
+                    return Ok(());
+                };
+                let Some(outline) = k
+                    .overlay(&p.geometry, &expanded, Overlay::Intersection)?
+                    .and_then(polygon)
+                else {
+                    return Ok(());
+                };
+                let bounds = k.bounds(&outline)?;
+                f.center = xy(k.interior_position(&outline)?);
+                f.framework = Some(Framework::Platform {
+                    outline,
+                    bounds,
+                    shoulder: area.sqrt() * roll.between([0., 0.], [0.055, 0.14]),
+                    tilt: roll.signed([1., 0.]) * 0.045,
+                    fill_metres: roll.between([5., 1.], [42., 175.]),
+                    steps: if p.material == Material::Volcanic {
+                        3.
+                    } else {
+                        1.
+                    },
+                });
+            }
+        }
+        Shape::Crater => {
+            f.framework = Some(Framework::Impact {
+                fill: roll.between([0., 0.], [0.06, 0.81]),
+                complex: f.width > 9_000. && p.material != Material::ShelfSediment,
+                preservation: roll.between([1., 0.], [0.45, 1.]),
+            })
+        }
+        Shape::Caldera | Shape::Volcano | Shape::Seamount => {
+            f.framework = Some(Framework::Edifice {
+                summit: roll.between([0., 0.], [0.12, 0.33]),
+                apron_bearing: p.bearing + roll.signed([1., 0.]) * 0.65,
+            })
+        }
+        _ => (),
+    }
+    Ok(())
+}
+
+impl Form {
+    pub(super) fn ocean_section(&self, p: Point, index: &LineIndex, grain: f64) -> f64 {
+        let Some((_, distance, t)) = index.section(p) else {
+            return 0.;
+        };
+        let polarity = match self.framework {
+            Some(Framework::Axis { polarity, .. }) => polarity,
+            _ => 1.,
+        };
+        let x = distance * polarity / self.width;
+        let envelope = smooth(1. - x.abs());
+        match self.kind {
+            Shape::SpreadingRidge => {
+                envelope
+                    * (0.96 + 0.09 * grain - 0.24 * (-(x / 0.09).powi(2)).exp()
+                        + 0.065 * (x * 28.).cos())
+            }
+            Shape::Trench => {
+                envelope
+                    * (0.22 * (-((x - 0.57) / 0.16).powi(2)).exp()
+                        - (-((x + 0.14) / if x > -0.14 { 0.38 } else { 0.19 }).powi(2)).exp())
+            }
+            Shape::Transform => -envelope * (0.65 + 0.12 * t),
+            Shape::RiftFloor => {
+                envelope * (-0.65 + 0.86 * (-((x.abs() - 0.66) / 0.21).powi(2)).exp())
+            }
+            _ => 0.,
+        }
+    }
+    pub(super) fn radial_profile(
+        &self,
+        p: Point,
+        r: f64,
+        direction: f64,
+        fidelity: f64,
+    ) -> Option<f64> {
+        let roll = self.id.0 as u64;
+        match self.framework.as_ref()? {
+            Framework::Impact {
+                complex,
+                fill,
+                preservation,
+            } => {
+                let sector = sampled_band(roll, [direction.cos(), direction.sin()], 0.58, 0.025);
+                let rim = (-((r - 0.64) / 0.066).powi(2)).exp()
+                    * (preservation + 0.38 * sector).clamp(0., 1.);
+                let bowl = smooth((0.64 - r) / 0.24);
+                let terrace = if *complex {
+                    0.14 * smooth((0.53 - r) / 0.035) - 0.17 * smooth((0.43 - r) / 0.03)
+                        + 0.36 * (-(r / 0.12).powi(2)).exp()
+                } else {
+                    0.
+                };
+                Some(
+                    0.62 * rim - bowl * (1. - fill)
+                        + terrace
+                        + 0.12 * smooth((1. - r) / 0.27) * smooth((r - 0.66) / 0.08),
+                )
+            }
+            Framework::Edifice {
+                summit,
+                apron_bearing,
+            } => {
+                let apron = (direction + self.bearing - apron_bearing)
+                    .cos()
+                    .max(0.)
+                    .powi(3);
+                let flank =
+                    (1. - r).powf(1.8) + 0.17 * apron * smooth((1. - r) * 2.) * smooth(r * 4.);
+                let hollow = if self.kind == Shape::Caldera {
+                    0.85 * smooth((summit - r) / 0.06)
+                } else {
+                    0.
+                };
+                let grain = sampled_band(roll, p, self.width * 0.38, fidelity);
+                Some(flank * (1. + 0.12 * r * grain) - hollow)
+            }
+            _ => None,
+        }
+    }
+}
+
+fn constituent(b: &TectonicBelt, i: usize, kind: Shape, p: Point, width: f64, height: f64) -> Form {
+    let id = Id::v5(b.id, &(i as u64).to_be_bytes());
+    Form {
+        id,
+        center: p,
+        kind,
+        width,
+        length: width,
+        bearing: 0.,
+        height,
+        ridges: Graph::default(),
+        asymmetry: 0.26,
+        pinned: false,
+        framework: Some(Framework::Axis {
+            system: b.system,
+            polarity: 1.,
+        }),
+    }
+}
+fn belt_forms(b: &TectonicBelt, seed: u64, c: FormControls) -> Result<Vec<Form>, String> {
+    let roll = Chance::for_seed(seed, "belt profiles").about(&b.id.to_bytes());
+    let mut forms = vec![];
+    let width = b.width * (0.58 + c.width * 1.3);
+    if matches!(b.kind, BeltKind::OceanicTrack | BeltKind::VolcanicArc) {
+        let mut distance = f64::INFINITY;
+        for (i, pair) in b.axis.windows(2).enumerate() {
+            let a = pair[0];
+            let z = pair[1];
+            let heading = (z[1] - a[1]).atan2(z[0] - a[0]);
+            distance += (z[0] - a[0]).hypot(z[1] - a[1]);
+            if b.kind == BeltKind::VolcanicArc && distance < width * 1.15 {
+                continue;
+            }
+            distance = 0.;
+            let local = roll.nth(i as i32);
+            let kind = if b.kind == BeltKind::OceanicTrack {
+                Shape::Seamount
+            } else if local.indexed(1) < c.rarity {
+                Shape::Caldera
+            } else {
+                Shape::Volcano
+            };
+            let taper = if b.kind == BeltKind::OceanicTrack {
+                1. - 0.63 * i as f64 / b.axis.len() as f64
+            } else {
+                1.
+            };
+            let radius = width * local.between([1., 1.], [0.65, 1.3]);
+            let mut f = constituent(
+                b,
+                i,
+                kind,
+                a,
+                radius,
+                c.prominence * local.between([2., 0.], [0.6, 1.65]) * taper,
+            );
+            f.length *= 1.22;
+            f.bearing = heading;
+            f.framework = Some(Framework::Edifice {
+                summit: 0.23,
+                apron_bearing: heading + local.signed([4., 0.]),
+            });
+            forms.push(f);
+        }
+    } else {
+        let (kind, factor) = match b.kind {
+            BeltKind::SpreadingRidge => (Shape::SpreadingRidge, 1.1),
+            BeltKind::Trench => (Shape::Trench, 1.7),
+            BeltKind::Transform => (Shape::Transform, 0.35),
+            _ => (Shape::RiftFloor, 0.6),
+        };
+        let mut f = constituent(
+            b,
+            0,
+            kind,
+            b.axis[b.axis.len() / 2],
+            width,
+            c.prominence * factor,
+        );
+        f.ridges = Graph::drawn(b.id, &b.axis, 1.)?;
+        forms.push(f);
+    }
+    Ok(forms)
+}
+
+pub(super) fn systems(
+    k: &dyn SpatialKernel,
+    rock: &Structure,
+    seed: u64,
+    c: FormControls,
+) -> Result<Vec<Form>, String> {
+    let mut forms = vec![];
+    if c.density <= 0. {
+        return Ok(forms);
+    }
+    for b in &rock.belts {
+        forms.extend(belt_forms(b, seed, c)?);
+    }
+    forms.extend(platforms(k, rock, seed, c)?);
+    for p in &rock.provinces {
+        forms.extend(discrete_sites(k, p, seed, c)?);
+    }
+    Ok(forms)
+}
+
+fn platforms(
+    k: &dyn SpatialKernel,
+    rock: &Structure,
+    seed: u64,
+    c: FormControls,
+) -> Result<Vec<Form>, String> {
+    let mut continents = std::collections::BTreeMap::<Id, Vec<&Province>>::new();
+    for p in rock
+        .provinces
+        .iter()
+        .filter(|p| !p.material.marine() && p.corridors.edges.is_empty())
+    {
+        continents.entry(p.parent).or_default().push(p);
+    }
+    let mut forms = vec![];
+    for (mainland, blocks) in continents {
+        if blocks.len() < 2 {
+            continue;
+        }
+        let draw = Chance::for_seed(seed, "continental platforms").about(&mainland.to_bytes());
+        if draw.indexed(0) >= c.density {
+            continue;
+        }
+        let shapes: Vec<_> = blocks.iter().map(|p| p.geometry.clone()).collect();
+        let Some(rock) = k.union_all(&shapes)? else {
+            continue;
+        };
+        let mut host = (*blocks[0]).clone();
+        host.id = Id::v5(mainland, b"continental platform");
+        host.length = k.area(&rock)?.sqrt() * 0.5;
+        host.center = xy(k.interior_position(&rock)?);
+        let mut spine = Walker {
+            point: host.center,
+            heading: host.bearing + draw.signed([2., 1.]),
+        };
+        let mut path = vec![Position::XY(spine.point)];
+        for i in 0..5 {
+            spine.advance(0.55 * draw.signed([i as f64, 3.]), host.length * 0.17);
+            path.push(Position::XY(spine.point));
+        }
+        let Some(reach) = k.buffer(
+            &Geometry::LineString { coordinates: path },
+            host.length * draw.between([3., 1.], [0.3, 0.68]),
+        )?
+        else {
+            continue;
+        };
+        let Some(support) = k
+            .overlay(&rock, &reach, Overlay::Intersection)?
+            .and_then(polygon)
+        else {
+            continue;
+        };
+        host.geometry = support;
+        let key = draw.seed() as u32 as u64;
+        let mut f = Form::new(&host, key, c);
+        f.ridges = Graph::default();
+        f.kind = if draw.indexed(1) < 0.44 {
+            Shape::Basin
+        } else {
+            Shape::Plateau
+        };
+        framework(k, &mut f, &host, key)?;
+        if f.framework.is_some() {
+            forms.push(f);
+        }
+    }
+    Ok(forms)
+}
+
+pub(super) fn allocate(mut candidates: Vec<Form>, pins: &[Arc<Form>]) -> Vec<Arc<Form>> {
+    // Keep a pinned site, then give each independent major formation first claim
+    // on its own type of ground. Vents may share their host's apron.
+    let mut out = pins.to_vec();
+    candidates.sort_by(|a, b| b.width.total_cmp(&a.width).then_with(|| a.id.cmp(&b.id)));
+    for f in candidates {
+        if out.iter().any(|p| {
+            p.id == f.id
+                || (p.pinned
+                    || p.kind == f.kind
+                        && matches!(f.kind, Shape::Plateau | Shape::Basin | Shape::Crater))
+                    && (p.center[0] - f.center[0]).hypot(p.center[1] - f.center[1])
+                        < 0.55 * (p.width + f.width)
+        }) {
+            continue;
+        }
+        out.push(Arc::new(f));
+    }
+    out
+}
+
+fn select_site(
+    mask: &dyn atlas_map::spatial::AreaMask,
+    bounds: Bounds,
+    site: Chance,
+) -> Result<Option<Point>, String> {
+    for j in 0..18 {
+        let q = crate::spatial::at(bounds, site.unit([j as f64, 0.]), site.unit([j as f64, 1.]));
+        if mask.covers(&Geometry::Point {
+            coordinates: Position::XY(q),
+        })? {
+            return Ok(Some(q));
+        }
+    }
+    Ok(None)
+}
+fn discrete_sites(
+    k: &dyn SpatialKernel,
+    p: &Province,
+    seed: u64,
+    c: FormControls,
+) -> Result<Vec<Form>, String> {
+    let mut forms = vec![];
+    let roll = Chance::for_seed(seed, "formation sites").about(&p.id.to_bytes());
+    let area = k.area(&p.geometry)?;
+    if area <= 0. {
+        return Ok(vec![]);
+    }
+    let bounds = k.bounds(&p.geometry)?;
+    let rate = c.density * (0.33 + c.rarity) * (1. + area.sqrt() / 700_000.).ln_1p() / area;
+    // Very thin shelves have a large bounding box. Select from the province
+    // interior if sampled candidates all fall beyond that fragmented outline.
+    let count = roll
+        .poisson_points(0, Bounds(0., 0., 1., 1.), rate * area, |_| rate * area)?
+        .len();
+    let mask = k.prepare_area(&p.geometry)?;
+    for i in 0..count {
+        let site = roll.nth(i as i32);
+        let center = select_site(mask.as_ref(), bounds, site)?;
+        let Some(center) = center.or((i == 0).then_some(p.center)) else {
+            continue;
+        };
+        let radius =
+            (area.sqrt() * site.between([2., 2.], [0.018, 0.075])).min(220_000.) * (0.7 + c.width);
+        let volcanic = matches!(p.material, Material::Volcanic)
+            || p.corridors
+                .edges
+                .first()
+                .is_some_and(|e| e.attribute == Corridor::Rift)
+                && site.indexed(6) < 0.55;
+        let vents = if volcanic {
+            2 + site.one_of([5., 2.], 6)
+        } else {
+            1
+        };
+        let mut fissure = Walker {
+            point: center,
+            heading: p.bearing + site.signed([3., 2.]) * 0.62,
+        };
+        for j in 0..vents {
+            let vent = site.nth(j as i32);
+            let id = Id::v5(
+                Id::v5(p.id, b"discrete formation"),
+                &[(i as u64).to_be_bytes(), (j as u64).to_be_bytes()].concat(),
+            );
+            let kind = if volcanic {
+                if vent.indexed(3) < c.rarity {
+                    Shape::Caldera
+                } else {
+                    Shape::Volcano
+                }
+            } else {
+                Shape::Crater
+            };
+            let mut f = Form {
+                id,
+                center: fissure.point,
+                kind,
+                width: radius * vent.between([2., 3.], [0.68, 1.]),
+                length: radius,
+                asymmetry: if volcanic {
+                    c.asymmetry
+                } else {
+                    c.asymmetry * 0.18
+                },
+                height: c.prominence * (radius / 25_000.).sqrt().clamp(0.12, 1.3),
+                bearing: fissure.heading,
+                pinned: false,
+                ridges: Graph::default(),
+                framework: None,
+            };
+            framework(k, &mut f, p, vent.seed() as u32 as u64)?;
+            forms.push(f);
+            fissure.advance(
+                0.5 * vent.signed([3., 3.]),
+                radius * vent.between([3., 4.], [0.65, 1.6]),
+            );
+            if !mask.covers(&Geometry::Point {
+                coordinates: Position::XY(fissure.point),
+            })? {
+                break;
+            }
+        }
+    }
+    Ok(forms)
+}

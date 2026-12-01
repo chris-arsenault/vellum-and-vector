@@ -1,42 +1,9 @@
-# GIS/domain-backed generation workflows
+# Historical generation workflows
 
-## Continental geology
-
-**New world** opens the setup wizard for `atlas-generation-v2`. **Generate**
-publishes the configured geology and opens the map in the full-screen viewer.
-The viewer's **Generation** sidebar controls the geology stage for that map.
-Continents owns land and water boundaries. Geological structure places material
-provinces and fault networks on that geography. Landforms defines the shapes of
-ranges, basins and other relief. Elevation combines those shapes with the coast,
-substrate and author constraints into a signed surface in metres. The surface
-can be queried at a point or sampled into tiles at the requested fidelity.
-
-Each candidate records its seed, instructions and input product revisions. A
-reroll starts from the selected candidate and reruns the affected owners. Drawing
-a height anchor changes terrain within its radius. Redrawing a ridge revises
-both the landform and the terrain it supports. The editor can compare candidates
-and accept any of them. Acceptance writes the effective features and terrain
-raster to GIS through the same finished-map contract in the browser and backend.
-The host retains the generator checkpoint separately for later authoring.
-
-A regional candidate captures the selected parent revision and polygon. It
-inherits identifiable features, adds detail inside the selection and meets the
-parent relief at the edge. An authored world or region can also supply the
-initial land polygons. Those coasts become pinned inputs in a new map.
-
-City, Street and outdoor Ground maps reuse the parent coast and province revisions.
-Their two local strategies retain overlapping landforms, grow outcrops and ledges
-according to the substrate, and add fine relief to the captured parent height.
-The Generation sidebar offers Landforms and Elevation for those maps. Closing it
-keeps the working candidate while the map stays open. **Finish geology** closes
-the stage on the published map. Geology is the only implemented V2 stage.
-
-The [process catalog](design/generation-v2/processes.dataset.json) records each
-owner's inputs, outputs and controls. The [strategy catalog](design/generation-v2/strategies.dataset.json)
-records how it works at each map scale. The [product catalog](design/generation-v2/numerical-representation.dataset.json)
-records units, representation, spatial access and revision semantics. The stage
-in Rust selects the implemented strategies. Catalog rows marked **In development**
-describe future work.
+This guide describes the historical generator in `crates/atlas-generation`, opened from
+**Historical generation** in the app. The current generator is described in the
+[generation guide](generation.md). [Backlog entry 37](backlog.md#world-generation) lists
+which of this generator's process groups are registered and run.
 
 ## Historical generation
 
@@ -50,6 +17,41 @@ The server retains completed worlds and children automatically; the library read
 published map heads without requiring saved view preferences. Interrupted work resumes
 only through an explicit action at a supported completed boundary. Presentation reads
 only the published GIS map.
+
+## Setup wizard
+
+Define the world, then choose land and materials, water/climate/life, magical
+influences, and people/places. Each feature has its switch and operative settings
+together. Direct navigation preserves the draft; **Review defaults** skips ahead when
+the defaults suit the map.
+
+World size and latitude are independent. **Latitude frame** places any map as a northern
+band, two hemispheres or a full globe; latitudes use an equal-area spacing, and a full
+globe wraps air and ocean east to west. **Rainfall regime** chooses Dry, Mixed
+(Earth-like) or Wet worlds; the raw `rainfall` setting scales moisture supply between
+those anchors. See [latitude climate](#latitude-climate).
+
+Feature choices change geography; layer visibility changes display. Coupled operations
+such as glacial sculpting appear as one choice. Rivers and incision remain independent.
+Dependency messages link to their providers and offer explicit repairs. One shared epoch
+selector connects physical, ecological and magical controls. Geology always runs; magic
+and people are selectable. People live a loose pass inside every physical epoch and
+settled human eras around the last one: early eras before it, the rest after. Review
+shows resolved choices and output layers.
+
+Advanced JSON configuration edits the same feature-owned recipe. Applying JSON
+regenerates compatibility fields without starting generation. Invalid field text and
+unapplied JSON block launch. Effective run inputs remain in the session.
+
+Physical epochs evolve competing plant groups, young and mature trees, seed banks, soil
+resources and grazing, browsing, predatory and aquatic animals. Colonization and
+migration follow reachable routes; ice, waterlogging, drought, fire and magic change the
+communities inherited by later epochs. Configure **Ecological regime** beside Living
+ecology for the selected shared epoch, or start with the wet/dry/cold/recovery cycle
+preset in **Edit shared history**. **Biomes and life** exposes the resulting fields and
+selectable land-biome regions; the Biomes overlay uses named categories. Organic
+deposits and their later burial remain downstream consequences. See the
+[ecology model](#ecology-and-organic-geology).
 
 ## Geographic regional refinement
 
@@ -93,13 +95,9 @@ The shared Rust resolution and region-selection code owns the ladder. Rectangula
 frames and coastal context determine the area being sampled.
 Setup shows approximate spacing and sample count before generation.
 
-Child maps use a rectangular working frame around the subject, including nearby
-land and sea. This frame may extend beyond the source map's footprint; the
-surrounding geography can develop independently. Generation publishes only map-owned
-features and fields; it does not write finer detail onto parent feature records.
-The selected outline does not constrain generated feature geometry. Generation
-can change its own map's records beyond that outline; cross-map writes remain
-invalid regardless of where their geometry lies.
+A refined map is its selected organic outline. Generation publishes only map-owned
+features and fields; it does not write finer detail onto parent feature records, and
+cross-map writes remain invalid regardless of where their geometry lies.
 Later generation pages all of the map's own feature records, including geometry
 beyond the starting outline. Presentation and export preserve that geometry.
 Presentation, inspection, registry and export read the open map's geography.
@@ -292,7 +290,7 @@ can open existing finer geography; it does not generate that geography.
 The seven magic systems are first-class world effects and processes. Their physical
 motivations, media, feedback and interference follow
 [product specification 10.3](product-spec.md#103-magical-generation--the-seven-systems)
-and the [magic source authority](../AGENTS.md#magic-source-authority), without importing
+and the [magic lore](lore/magic.md), without importing
 named setting lore. The systems share the process structure where it serves them and use
 system-specific operations where their behavior requires it. The coupling between the
 pillars is decided in [ADR 0004](adr/0004-coupling-through-each-systems-medium.md), and
@@ -377,15 +375,14 @@ the question physical processes already ask about what binds the ground. No
 physical process names a human band.
 
 Places are read from the layers after each era, as peaks are read from
-terrain. A town is where more people live than their own land feeds, and its
-zone is every such cell from which people thicken, cell to cell, up to the same
-densest cell. The place registry matches zones to the places already known: a
+terrain. A town's zone is every cell from which people thicken, cell to cell, up to
+the same densest cell. The place registry matches zones to the places already known: a
 zone on a known place's ground is that place, and a place no zone continues is
 abandoned and publishes as the ruin of itself. A place's hinterland is the land
 that reaches it most cheaply. A way runs between two neighbouring places through
-the cheapest crossing of the border between their hinterlands. Its travellers
-follow the smaller place's size and the cost of the way: enough make a road,
-fewer a track, and a way mostly over water is a lane. Travellers wear the ground
+the cheapest crossing of the border between their hinterlands. Travellers go between
+every pair of places within reach along their cheapest route, and each leg carries the
+sum: enough make a road, fewer a track, and a way mostly over water is a lane. Travellers wear the ground
 of their way, which later travel finds cheaper. A realm keeps up the most
 travelled land ways out of its seat as highways. The place catalogue publishes
 settlements, ruins and ways; a settlement record states its site, its zone and
@@ -677,9 +674,6 @@ Conditional work must supply the facts required by the subsequent sequence.
 | ------------ | ------------------------------------------------------------------------------------------------------- |
 | World        | Initialize broad geography; evolve physical/magical epochs; derive present features and human geography |
 | Region/Local | Capture the parent's present and completed history; develop finer present geography in rounds           |
-| Ground       | Capture parent context; generate real-scale land, water, cover and ways; derive hex marks               |
-| Settlement   | On a ground map, generate streets, plots and buildings from the people living there                     |
-| Cave         | Resolve substrate, fractures, water and magic; generate passages, chambers and surface entrances        |
 | Structure    | Bind a located frame and access to a building; capture outside context; floors are drawn by hand        |
 
 These are configurations of the same process model. Real-scale kinds run on the shared
@@ -1616,7 +1610,7 @@ polar faces. Transport uses the planar metre chart.
 The active browser worker invokes Rust WASM. The native adapter invokes the same Rust
 generation core. Rust owns preparation, naming, publication and storage behavior;
 TypeScript supplies UI, view code and facade/platform bindings.
-The old TypeScript runner and its tests are deleted. Publication separates private numerical
+Publication separates private numerical
 working/captured inputs from the GIS map read by presentation, inspection and export.
 
 ## Geographic significance at every scale

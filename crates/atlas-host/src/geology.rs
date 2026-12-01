@@ -548,16 +548,7 @@ impl Workspace {
                 Some([f.height, f.width]),
             )?;
         }
-        let mut corridors = vec![];
-        for p in &d.geology.rock().map_err(error)?.provinces {
-            if p.corridors.edges.is_empty() {
-                continue;
-            }
-            let trace = p.corridors.geometry();
-            if let Some(shape) = kernel.clip_by_rect(&trace, d.frame).map_err(error)? {
-                corridors.push(shape);
-            }
-        }
+        let corridors = preview_corridors(&d, &kernel)?;
         let s = &d.settings;
         let lineage: Vec<_> = d
             .geology
@@ -598,6 +589,7 @@ fn adopt_coasts(d: &mut Draft, store: &dyn MapAccess, source: MapRef) -> io::Res
             atlas_generation_v2::continents::polygons(&f.geometry).map_err(error)?;
             d.settings.instructions.land.push(Arc::new(
                 atlas_generation_v2::continents::Landmass {
+                    origin: Default::default(),
                     id: f.id,
                     geometry: f.geometry,
                     pinned: true,
@@ -609,4 +601,26 @@ fn adopt_coasts(d: &mut Draft, store: &dyn MapAccess, source: MapRef) -> io::Res
         }
         query.cursor = page.next;
     }
+}
+
+fn preview_corridors(d: &Draft, kernel: &dyn SpatialKernel) -> io::Result<Vec<Geometry>> {
+    let mut corridors = vec![];
+    for p in &d.geology.rock().map_err(error)?.provinces {
+        if p.corridors.edges.is_empty() {
+            continue;
+        }
+        let trace = p.corridors.geometry();
+        if let Some(shape) = kernel.clip_by_rect(&trace, d.frame).map_err(error)? {
+            corridors.push(shape);
+        }
+    }
+    for belt in &d.geology.rock().map_err(error)?.belts {
+        if let Some(shape) = kernel
+            .clip_by_rect(&belt.geometry(), d.frame)
+            .map_err(error)?
+        {
+            corridors.push(shape);
+        }
+    }
+    Ok(corridors)
 }

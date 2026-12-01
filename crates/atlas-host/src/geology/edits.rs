@@ -66,7 +66,11 @@ pub(super) fn apply(d: &mut Draft, edit: Edit, previous_settings: &Settings) -> 
             }
             province.center = points[0];
             if points.len() == 1 {
-                province.material = atlas_generation_v2::structure::Material::Volcanic;
+                province.material = if province.material.marine() {
+                    atlas_generation_v2::structure::Material::OceanBasalt
+                } else {
+                    atlas_generation_v2::structure::Material::Volcanic
+                };
             } else {
                 province.corridors = atlas_generation_v2::spatial::Graph::drawn(
                     feature,
@@ -182,19 +186,19 @@ pub(super) fn apply(d: &mut Draft, edit: Edit, previous_settings: &Settings) -> 
             f.height = height;
             if !points.is_empty() {
                 f.redraw(&points).map_err(error)?;
-                if d.geology
+                let shore = d
+                    .geology
                     .land()
                     .map_err(error)?
                     .index(&kernel)
                     .map_err(error)?
                     .distance(f.center)
-                    .map_err(error)?
-                    <= 0.
-                {
-                    return Err(error("Place the landform on land"));
+                    .map_err(error)?;
+                if !f.kind.supports_shore_distance(shore) {
+                    return Err(error("Choose ground compatible with this landform"));
                 }
             }
-            f.width = width;
+            f.resize_width(width);
             f.pinned = true;
             s.instructions.forms.retain(|p| p.id != feature);
             s.instructions.forms.push(Arc::new(f.clone()));
@@ -237,6 +241,7 @@ fn pin(d: &mut Draft, id: Id, geometry: Option<Geometry>) -> io::Result<()> {
         m.pinned = true;
         if let Some(shape) = geometry {
             m.geometry = shape;
+            m.origin = Default::default();
         }
         pins.land.retain(|p| p.id != id);
         pins.land.push(Arc::new(m));

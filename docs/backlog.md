@@ -1,17 +1,18 @@
 # Product backlog
 
-The product supports a self-contained browser with explicit saves and a private LAN
-backend that retains completed maps automatically. Public hosting remains
-future scope. The retired backend prototypes are removed. Real-scale maps and authored
-maps are edited, by hand and by agents over the local MCP server; generated World and
-Region maps stay read-only under the [current product scope](product-spec.md), and an
-entry that involves editing them does not authorize implementation, repair or deletion
-of existing code.
+Planned work that is not built. The product today is a self-contained browser with
+explicit saves and a private LAN backend that retains completed maps automatically.
+Real-scale maps and authored maps are edited by hand and by agents over the local MCP
+server; generated World and Region maps are read-only under the
+[current product scope](product-spec.md), and an entry that involves editing them
+authorizes no implementation, repair or deletion of existing code by itself.
 
 The entries under World generation, People, Magic, Regional refinement and Cities and
-towns are the generator's open work; entry 37 says which of its process groups run
-today. The entries under Documents list what durable documents still say against a later
-direction, or leave out.
+towns are the historical generator's open work; entry 37 says which of its process
+groups run today. Work on the current generator is planned in its
+[design catalogues](design/generation-v2/), where a row marked **In development** is
+work to come. The entries under Documents list what durable documents still say against
+a later direction, or leave out.
 
 The reasons and findings behind the entries are written in four design files:
 [generation findings](design/generation-findings.md) (land, water, climate, ice, life,
@@ -140,23 +141,11 @@ the viewer, storage, publication and CI).
       that compensate for lattice units. Keep generation deterministic and its
       causal process sequence intact.
 
-- [x] **2. Decide what an ice-age round's bands become.** People inside a
-      geological epoch live a loose pass: they move with the wild and build
-      nothing, so an epoch leaves no towns. The same people go on into the
-      settled eras; nobody is founded twice
-      ([ADR 0012](adr/0012-people-live-on-the-lands-layers.md)).
-
 - [ ] **3. Ocean-surrounded worlds.** The map-boundary setting reserves this
       choice. Add a physical ocean rim that survives tectonic, erosional and
       sea-level epochs, using the existing conditioning and authored-protection
       rules; a painted border or land clipped at the map edge is not an ocean
       boundary.
-
-- [x] **4. Let inherited weak beds affect later deformation.** Ground supplies
-      finite seam thickness, continuity and cap geometry to collision and
-      reactivation. Salt and ordinary weak beds use the same response; erosion
-      and disruption can remove it. No fixed broad, low belt template is imposed
-      ([ADR 0007](adr/0007-magic-systems-are-materials.md)).
 
 - [ ] **5. Support true spherical worlds.** Generate a complete planet with
       spherical distances, cell areas and adjacency and no physical boundary at the
@@ -357,35 +346,15 @@ the viewer, storage, publication and CI).
 
 ## Magic
 
-Shared physical magic interactions are implemented in the
-[generation guide](generation-workflows.md): items 4 and 6–11, existing
-source/access/maintenance boundaries within item 12, and shared producers for
-14–19. Regional execution remains open in those regional items. New society
-designs and deferred authoring retain their separate scope.
+The [historical generation guide](generation-workflows.md) describes the shared physical
+magic interactions, the source, access and maintenance boundaries within item 12, and
+the shared producers for items 14–19. Regional execution is open in the regional items.
 
 People's use of magic follows
 [ADR 0012](adr/0012-people-live-on-the-lands-layers.md): each system's craft
-breaks a rule an existing process obeys. Item 12 lists the rules not yet broken.
-Item 13 remains deferred authoring.
+breaks a rule an existing process obeys. Item 12 lists the rules still to break.
+Item 13 is authoring work.
 
-- [x] **6. Hold sea ice with Aurora shelf charge.** Marine ice reads retained
-      persistence; melting and transport act on its actual carrier.
-- [x] **7. Drift stocks with ocean currents.** Declared marine carriers follow
-      currents and water-connected recipients alongside the other shared carriers.
-- [x] **8. Carry Greenwood litter into receiving ground.** River sediment moves
-      charged organic material into deposits and retained beds; groundwater can
-      leach it and return charge at suitable ground. Braided-channel morphology
-      remains shared river work.
-- [x] **9. Mobilise existing brine under clearance.** Reduced root uptake returns
-      actual stored groundwater and its dissolved charge. Water volume per area
-      is not treated as a water-table elevation; clearance cannot create Salt.
-- [x] **10. Develop isolated basins and move their residue.** Shared coastal
-      contact, sediment movement, connectivity and drying support Salt formation;
-      storms carry actual grains. Available material and water determine whether
-      the sequence completes, and later deposits can cover its residue.
-- [x] **11. Show actual Veil displacement.** Completed surveys retain overlapping
-      wild-zone identities; inspection compares earlier and current footprints.
-      Disjoint or ended patches do not acquire invented trajectories.
 - [ ] **12. Rules people's magic does not yet break.** A rule can be broken only
       once a process asks it as a shared question. Still written inside their
       processes: a wall holding in a siege (Fire), the season that vegetation
@@ -797,36 +766,17 @@ simulations.
       a zoom shows. Whether publishing every place with its importance is affordable
       was assumed and never measured.
 
+- [ ] **97. Add a satellite appearance.** A base map that paints the land as seen from
+      above, beside Surface, Topographic and Relief.
+
+- [ ] **98. Author labels and symbols per feature.** Let a creator set one feature's
+      label and symbol in the editor, beside the layer-wide styles.
+
 ## Documents
 
-Each entry names a durable document and what in it a later direction overrides, what no
-longer describes the code, or what it leaves out. The documents themselves are unchanged.
-
-- [ ] **82. Product contract.** In the [product contract](product-spec.md):
-  - Section 10.6 says "A town is where more people live than their own land feeds".
-    That definition is rejected as too simple (entry 64).
-  - The paragraph on deferred manual editing says to preserve its code and tests.
-    Authoring is in scope on real-scale maps and on authored world, region and city
-    maps, and the archived TypeScript authoring code is deleted. AGENTS.md carries
-    the same paragraph.
-  - The text on regional maps says "The child map includes a rectangular working area
-    around the selected subject". A refined map is its selected organic outline.
-  - The same text says inherited people "grow, starve and move" on the finer land.
-    The people's refinement processes run on a refined map and its people roughly
-    match its parent's; nothing copies or fits the parent's number.
-
-- [ ] **83. Generation guide.** In the [generation guide](generation-workflows.md):
-  - The Society section says "A town is where more people live than their own land
-    feeds" (entry 64).
-  - It says "Child maps use a rectangular working frame around the subject" and "The
-    selected outline does not constrain generated feature geometry". A refined map
-    is its selected organic outline.
-  - It says a way's travellers "follow the smaller place's size and the cost of the
-    way". The generator sends travellers between every pair of places within
-    reach along their cheapest route, and each leg carries the sum.
-  - Its table of compositions gives Ground, Settlement and Cave rows as what runs.
-    The group that forms real-scale ground, cover and caves is not registered
-    (entry 37).
+Each entry names a durable document and what in it a later direction overrides, what
+differs from the code, or what it leaves out. A changed decision gets a new ADR, and an
+ADR superseded in full becomes a tombstone.
 
 - [ ] **84. Generation modules guide.** The [modules guide](generation-modules.md) has
       no account of the area contract: areas with lineage, and places that record the
@@ -880,7 +830,7 @@ longer describes the code, or what it leaves out. The documents themselves are u
       placement and typed custom surveys; presentation changes wait for the
       owner's direction.
 - [ ] **22. Mark blocks used on sample reads.** The
-      [block cache](../packages/domain/src/lattice/blockCache.ts) evicts by a clock
+      block cache evicts by a clock
       whose used flag is set only when a block is pinned, so per-sample passes
       through `Band.get` and `Band.set` evict first-in, first-out. Set the flag on
       reads at a cost the resident path does not notice, and compare with
@@ -959,6 +909,14 @@ longer describes the code, or what it leaves out. The documents themselves are u
       beside the new ones. The change belongs to the shared deploy outside this
       repository.
 
+- [ ] **99. Run the retained authoring scenarios.** Bring the browser scenarios tagged
+      `@deferred-authoring` into the standard Playwright run with the editing tools
+      they exercise.
+
+- [ ] **100. Run the wasm-bindgen test binaries.** The standalone wasm-bindgen runner's
+      Emscripten test binaries carry duplicate closure exports. Build them so the
+      runner executes and can gate CI.
+
 ## Hosted workspace
 
 - [ ] **26. Add a hosted workspace with agent operations.** Private persistent
@@ -987,9 +945,9 @@ longer describes the code, or what it leaves out. The documents themselves are u
       publishes; regeneration switches references atomically. Moving a local
       map to hosted is an explicit export and import with stable identities. - Platform: use the shared Ahara load balancer, VPC, RDS, Cognito and state
       bucket, with no NAT gateway or remote-state reads, and reconcile the
-      existing Ahara registrations for this project. - The old backends and migrations
-      are removed. LAN backend work follows ADR 0015 and does not adopt this item's
-      public hosting or execution recovery proposals. For any future hosted transition,
+      existing Ahara registrations for this project. - LAN backend work follows ADR 0015
+      and stands apart from this item's public hosting and execution recovery
+      proposals. For any hosted transition,
       inspect the applied migration history before choosing a transition and
       never rewrite an applied migration.
 

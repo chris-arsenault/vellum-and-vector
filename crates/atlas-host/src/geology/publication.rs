@@ -67,14 +67,71 @@ fn form_facts(
     surface: &atlas_generation_v2::surface::Surface,
     fidelity: f64,
 ) -> Result<Value, String> {
+    use atlas_generation_v2::landforms::Framework;
     use atlas_generation_v2::landforms::Shape;
-    let mut facts = json!({"intendedReliefMetres":f.height});
+    let mut facts = json!({"intendedReliefMetres":f.height,"widthMetres":f.width});
+    if let Some(profile) = &f.framework {
+        facts["profile"] = match profile {
+            Framework::Crests { stations } => json!({"crestSegments":stations.len()}),
+            Framework::Platform {
+                shoulder,
+                fill_metres,
+                ..
+            } => {
+                json!({"shoulderMetres":shoulder,"floorFillMetres":if f.kind==Shape::Basin {Some(fill_metres)}else{None}})
+            }
+            Framework::Impact {
+                complex,
+                fill,
+                preservation,
+            } => json!({"complex":complex,"fillFraction":fill,"rimPreservation":preservation}),
+            Framework::Edifice {
+                summit,
+                apron_bearing,
+            } => json!({"summitRadiusFraction":summit,"apronBearing":apron_bearing}),
+            Framework::Axis { system, .. } => json!({"system":system}),
+        };
+    }
     if matches!(f.kind, Shape::Outcrop | Shape::Ledge) {
         if let Some(height) = surface.sample(f.center, fidelity)? {
             facts["surfaceHeightMetres"] = json!(height);
         }
     }
     Ok(facts)
+}
+fn land_facts(m: &atlas_generation_v2::continents::Landmass) -> Value {
+    use atlas_generation_v2::continents::LandOrigin;
+    match &m.origin {
+        LandOrigin::Continental => json!({"origin":"continental","shelfGroup":m.id}),
+        LandOrigin::Rifted { half_opening, .. } => {
+            json!({"origin":"rifted","shelfGroup":m.id,"openingMetres":2.*half_opening})
+        }
+        LandOrigin::ShelfChain { mainland } => {
+            json!({"origin":"shelf-chain","shelfGroup":mainland})
+        }
+        LandOrigin::OceanicIsland { radius, .. } => {
+            json!({"origin":"oceanic-island","edificeRadiusMetres":radius})
+        }
+    }
+}
+fn published_shape(
+    k: &dyn SpatialKernel,
+    shape: &Geometry,
+    mask: &Geometry,
+) -> Result<Option<Geometry>, String> {
+    let Some(geometry) = k.overlay(shape, mask, Overlay::Intersection)? else {
+        return Ok(None);
+    };
+    let geometry = match shape {
+        Geometry::Polygon { .. } | Geometry::MultiPolygon { .. } => {
+            let Some(g) = atlas_map::regions::polygon(geometry) else {
+                return Ok(None);
+            };
+            g
+        }
+        _ => geometry,
+    };
+    Ok(Some(geometry))
 }
 fn records(
     g: &Geology,
@@ -102,17 +159,8 @@ fn records(
                    owner: &str,
                    attributes: Value|
      -> Result<(), String> {
-        let Some(geometry) = k.overlay(shape, &mask, Overlay::Intersection)? else {
+        let Some(geometry) = published_shape(k, shape, &mask)? else {
             return Ok(());
-        };
-        let geometry = match shape {
-            Geometry::Polygon { .. } | Geometry::MultiPolygon { .. } => {
-                let Some(g) = atlas_map::regions::polygon(geometry) else {
-                    return Ok(());
-                };
-                g
-            }
-            _ => geometry,
         };
         let attributes = attributes.as_object().cloned().unwrap_or_default();
         let ty = catalogue.describe(layer, kind, &attributes);
@@ -142,14 +190,8 @@ fn records(
         Ok(())
     };
     for m in &g.land()?.land {
-        add(
-            m.id,
-            "landmasses",
-            "landmass",
-            &m.geometry,
-            LAND,
-            json!({"shelfGroup":m.id}),
-        )?;
+        let affinity = land_facts(m);
+        add(m.id, "landmasses", "landmass", &m.geometry, LAND, affinity)?;
         if let Some(coast) = k.boundary(&m.geometry)? {
             add(
                 Id::v5(m.id, b"coastline"),
@@ -168,7 +210,7 @@ fn records(
             "ocean",
             &water.geometry,
             LAND,
-            json!({"openOcean":water.open}),
+            json!({"openOcean":water.open,"setting":if water.open {"open-ocean"}else{"inland-sea"}}),
         )?;
     }
     for p in &g.rock()?.provinces {
@@ -197,6 +239,26 @@ fn records(
             )?;
         }
     }
+    for belt in &g.rock()?.belts {
+        add(
+            belt.id,
+            "faults",
+            belt.kind.name(),
+            &belt.geometry(),
+            ROCK,
+            json!({"system":belt.system,"widthMetres":belt.width}),
+        )?;
+    }
+    record_forms(g, summits, surface, fidelity, add)?;
+    Ok(rows)
+}
+fn record_forms(
+    g: &Geology,
+    summits: &atlas_generation_v2::summits::Summits,
+    surface: &atlas_generation_v2::surface::Surface,
+    fidelity: f64,
+    mut add: impl FnMut(Id, &str, &str, &Geometry, &str, Value) -> Result<(), String>,
+) -> Result<(), String> {
     for f in &g.forms()?.forms {
         let facts = form_facts(f, surface, fidelity)?;
         add(f.id, "geology", f.kind.name(), &f.geometry(), FORMS, facts)?;
@@ -223,7 +285,7 @@ fn records(
             json!({"landform":f.id,"heightMetres":height,"prominenceMetres":prominence}),
         )?;
     }
-    Ok(rows)
+    Ok(())
 }
 fn map_descriptor(
     draft: &Draft,

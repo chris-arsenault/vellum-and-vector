@@ -6,6 +6,25 @@ use atlas_map::{
 };
 use serde::{Deserialize, Serialize};
 use std::{f64::consts::TAU, rc::Rc, sync::Arc};
+mod breakup;
+mod growth;
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub enum LandOrigin {
+    #[default]
+    Continental,
+    Rifted {
+        axis: Geometry,
+        half_opening: f64,
+    },
+    ShelfChain {
+        mainland: Id,
+    },
+    OceanicIsland {
+        track: Vec<Point>,
+        radius: f64,
+    },
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -30,6 +49,8 @@ impl Default for CoastControls {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Landmass {
     pub id: Id,
+    #[serde(default)]
+    pub origin: LandOrigin,
     pub geometry: Geometry,
     pub pinned: bool,
 }
@@ -76,57 +97,6 @@ fn lobe(center: Point, radii: Point, angle: f64, seed: u64, roughness: f64) -> G
     }
 }
 
-fn family(center: Point, r: f64, seed: u64, controls: &CoastControls) -> Vec<Geometry> {
-    let angle = TAU * Chance::for_seed(seed, "coast.bearing").indexed(0);
-    let mut land = vec![lobe(
-        center,
-        [r * 1.15, r * 0.7],
-        angle,
-        seed,
-        controls.roughness,
-    )];
-    let mut tips = vec![center];
-    for i in 1..=7 {
-        let from = tips
-            [(Chance::for_seed(seed, "coast.lobe.parent").indexed(i) * tips.len() as f64) as usize];
-        let axis = angle + TAU * Chance::for_seed(seed, "coast.lobe.axis").indexed(i);
-        let radius = r * (0.35 + 0.4 * Chance::for_seed(seed, "coast.lobe.radius").indexed(i));
-        let step = r
-            * (0.44
-                + controls.fragmentation * Chance::for_seed(seed, "coast.lobe.step").indexed(i));
-        let tip = [from[0] + step * axis.cos(), from[1] + step * axis.sin()];
-        land.push(lobe(
-            tip,
-            [
-                radius * (1.05 + 0.36 * Chance::for_seed(seed, "coast.lobe.length").indexed(i)),
-                radius * (0.42 + 0.24 * Chance::for_seed(seed, "coast.lobe.width").indexed(i)),
-            ],
-            axis,
-            seed + i,
-            controls.roughness,
-        ));
-        tips.push(tip);
-    }
-    for i in 0..(controls.fragmentation * 12.).round() as u64 {
-        let distance = r * (1.65 + 0.16 * i as f64);
-        let a = angle
-            + 0.12 * i as f64
-            + Chance::for_seed(seed, "coast.island.angle").indexed(i) * 0.13;
-        let island = [
-            center[0] + distance * a.cos(),
-            center[1] + distance * a.sin(),
-        ];
-        let size = r * (0.05 + 0.11 * Chance::for_seed(seed, "coast.island.size").indexed(i));
-        land.push(lobe(
-            island,
-            [size, size * 0.64],
-            a,
-            seed + i + 25,
-            controls.roughness,
-        ));
-    }
-    land
-}
 impl Continents {
     pub fn world(
         kernel: &dyn SpatialKernel,
@@ -147,92 +117,18 @@ impl Continents {
         {
             return Err("Continents need a positive count and fractional coast controls".into());
         }
-        let mut land = vec![];
-        let mut occupied = None;
-        let n = f64::from(controls.count);
-        let mut centers: Vec<Point> = vec![];
-        let radius =
-            ((frame.2 - frame.0) * (frame.3 - frame.1) * controls.land_fraction / (n * 5.4)).sqrt();
-        for i in 0..u64::from(controls.count) {
-            let id = Id::v5(
-                Id::from_name("V2 landmass"),
-                &[seed.to_be_bytes(), i.to_be_bytes()].concat(),
-            );
-            if radius == 0. {
-                continue;
-            }
-            let key = seed.wrapping_add(7981 * (i + 1));
-            let center = (0..8)
-                .map(|j| {
-                    at(
-                        frame,
-                        0.08 + 0.84 * Chance::for_seed(key, "coast.center.east").indexed(j),
-                        0.10 + 0.80 * Chance::for_seed(key, "coast.center.north").indexed(j),
-                    )
-                })
-                .max_by(|a, b| {
-                    let spacing = |p: Point| {
-                        centers
-                            .iter()
-                            .map(|q| (p[0] - q[0]).hypot(p[1] - q[1]))
-                            .fold(f64::INFINITY, f64::min)
-                    };
-                    spacing(*a).total_cmp(&spacing(*b))
-                })
-                .unwrap();
-            centers.push(center);
-            let size = radius
-                * (1.
-                    + controls.size_variation
-                        * (Chance::for_seed(key, "coast.size").indexed(0) * 1.45 - 0.68));
-            let lobes = family(center, size, key, controls);
-            let Some(mut shape) = kernel.union_all(&lobes)? else {
-                continue;
-            };
-            // An interior cut leaves a sea. Offsetting the same cut to the shore opens a gulf.
-            if Chance::for_seed(key, "coast.basin.presence").indexed(0) < 0.65 {
-                let a = Chance::for_seed(key, "coast.basin.angle").indexed(0) * TAU;
-                let offset = size * Chance::for_seed(key, "coast.basin.offset").indexed(0);
-                let basin = lobe(
-                    [center[0] + a.cos() * offset, center[1] + a.sin() * offset],
-                    [
-                        size * (0.18
-                            + 0.26 * Chance::for_seed(key, "coast.basin.width").indexed(0)),
-                        size * 0.14,
-                    ],
-                    a,
-                    key + 39,
-                    controls.roughness,
-                );
-                if let Some(cut) = kernel.overlay(&shape, &basin, Overlay::Difference)? {
-                    shape = cut;
-                }
-            }
-            let Some(clipped) = kernel.clip_by_rect(&shape, frame)? else {
-                continue;
-            };
-            shape = clipped;
-            if let Some(prior) = &occupied {
-                // Preserve ocean straits between independent families and exact author outlines.
-                let buffer = kernel
-                    .buffer(prior, radius * 0.035)?
-                    .ok_or("Empty coast buffer")?;
-                let Some(remainder) = kernel.overlay(&shape, &buffer, Overlay::Difference)? else {
-                    continue;
-                };
-                shape = remainder;
-            }
-            occupied = match occupied {
-                Some(old) => kernel.union_all(&[old, shape.clone()])?,
-                None => Some(shape.clone()),
-            };
-            land.push(Arc::new(Landmass {
-                id,
-                geometry: shape,
-                pinned: false,
-            }));
+        let (mut result, ocean) = growth::assemble(kernel, frame, seed, controls, pins)?;
+        if result.land.iter().any(|p| !p.pinned) {
+            breakup::islands(kernel, frame, seed, controls, &mut result, ocean.as_ref())?;
         }
-        let mut result = Self { land };
+        growth::finish(
+            kernel,
+            frame,
+            &mut result,
+            seed,
+            controls.roughness,
+            ocean.as_ref(),
+        )?;
         result.adopt(kernel, pins)?;
         Ok(result)
     }
@@ -348,9 +244,8 @@ impl Continents {
             let shape = Geometry::MultiPolygon { coordinates: parts };
             match kernel.canonical(&shape) {
                 Ok(geometry) => land.push(Arc::new(Landmass {
-                    id: mass.id,
                     geometry,
-                    pinned: false,
+                    ..(**mass).clone()
                 })),
                 Err(_) => land.push(mass.clone()), // A narrow strait can leave no room for a displacement.
             }

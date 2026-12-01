@@ -89,27 +89,14 @@ fn the_geology_stage_adopts_the_actual_gis_coast_and_reopens_its_private_checkpo
     );
     let initial = execute(json!({"action":"start","map":first_map}));
     assert_eq!(initial["controls"]["roughness"], controls["roughness"]);
-    let land = |v: &serde_json::Value| {
-        v["features"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|f| f["owner"] == "landmass-topology")
-            .cloned()
-            .collect::<Vec<_>>()
-    };
-    let original = land(&initial);
-    assert_eq!(original.len(), 1);
-    assert_eq!(original[0]["pinned"], true);
+    let original = adopted_island(&initial);
     let rolled = execute(
         json!({"action":"vary","candidate":initial["candidate"],"change":{"kind":"reroll","owner":"landmass-topology"}}),
     );
     assert_eq!(original, land(&rolled));
     let published =
         execute(json!({"action":"accept","candidate":rolled["candidate"],"name":"Adopted island"}));
-    assert_ne!(published["mapId"], json!(source.map_id));
-    assert_eq!(published["mapId"], first_map["mapId"]);
-    assert_ne!(published["revision"], first_map["revision"]);
+    check_republication(&published, &first_map, source.map_id);
     let saved = temporary("saved-geology");
     let r = serde_json::from_value(published.clone()).unwrap();
     assert_eq!(store.access().open(&r).unwrap().profile, "region");
@@ -125,6 +112,7 @@ fn the_geology_stage_adopts_the_actual_gis_coast_and_reopens_its_private_checkpo
         )
         .unwrap();
     assert_eq!(land(&restored), original);
+    check_restored_seafloor(&rolled, &restored);
     assert_eq!(restored["controls"]["roughness"], controls["roughness"]);
     assert!(
         restored["width"].as_u64().max(restored["height"].as_u64())
@@ -135,6 +123,21 @@ fn the_geology_stage_adopts_the_actual_gis_coast_and_reopens_its_private_checkpo
     assert_eq!(old["lineage"], initial["lineage"]);
     std::fs::remove_dir_all(root).unwrap();
     std::fs::remove_dir_all(saved).unwrap();
+}
+
+fn check_restored_seafloor(before: &serde_json::Value, after: &serde_json::Value) {
+    let ids = |preview: &serde_json::Value| {
+        preview["features"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| f["kind"] == "ShelfSediment" || f["kind"] == "OceanBasalt")
+            .map(|f| f["id"].as_str().unwrap().to_owned())
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let marine = ids(before);
+    assert!(!marine.is_empty());
+    assert_eq!(marine, ids(after));
 }
 
 #[test]
@@ -256,4 +259,29 @@ fn terrain_strokes_follow_the_coast_and_undo() {
         .execute(&mut store.clone(), &files, &history)
         .unwrap();
     assert!(height_at(&terrain(&store, &files, &reference), 100.0, 100.0) < 0.0);
+}
+
+fn land(v: &serde_json::Value) -> Vec<serde_json::Value> {
+    v["features"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["owner"] == "landmass-topology")
+        .cloned()
+        .collect::<Vec<_>>()
+}
+fn adopted_island(initial: &serde_json::Value) -> Vec<serde_json::Value> {
+    let original = land(initial);
+    assert_eq!(original.len(), 1);
+    assert_eq!(original[0]["pinned"], true);
+    original
+}
+fn check_republication(
+    published: &serde_json::Value,
+    first_map: &serde_json::Value,
+    source: atlas_map::Id,
+) {
+    assert_ne!(published["mapId"], json!(source));
+    assert_eq!(published["mapId"], first_map["mapId"]);
+    assert_ne!(published["revision"], first_map["revision"]);
 }

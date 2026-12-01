@@ -675,7 +675,7 @@ by rights, priority and effort. Under the fundamental rule a choice made by weig
 and taking the best is a constructed result. What the design wanted is kept above: several
 plausible outcomes stay possible and the best score is never a mandate. The later form
 writes such a choice as many small steps that chance takes part in, with the chance taken
-from the engine's one chance library ([AGENTS.md](../../AGENTS.md#the-fundamental-rule)).
+from the engine's one chance library ([AGENTS.md](../../AGENTS.md#generation)).
 
 ### Order within a round
 

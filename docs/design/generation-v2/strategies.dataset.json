@@ -54,14 +54,14 @@
   },
   "items": [
     {
-      "Acceptance": "Contrasting seeds have varied silhouettes and coherent straits; no isolated noise specks; author pin retained.",
-      "Behavior": "Seed cores, grow lobes and connected island families; shape coastline with directional warped detail at world fidelity; classify ocean connectivity.",
+      "Acceptance": "Compare whole worlds at matching settings for the distribution of land among major masses, the spacing of ocean basins, and the continuity or breakup of peninsulas and island arcs. Rerolls retain pinned coasts.",
+      "Behavior": "Budget dry area and route open water. Grow connected Voronoi fronts by remaining share, boundary contact, strike and correlated chance. Rank compatible cuts, separate their conjugate shores, cut embayments or inland seas, place shelf and oceanic island systems, then refine and classify the shore.",
       "Inherited and boundary inputs": "Planar map frame, product seed and pinned land outlines.",
       "Map types": [
         "World"
       ],
       "Process ID": "continents",
-      "Realization": "Landmass identities, coast outlines, land/sea topology and shelf grouping intent.",
+      "Realization": "Identified land polygons, coastlines and marine connectivity, with mainland affinity for shelf chains, opening axes for rifted groups and tracks for oceanic islands.",
       "Resolution semantics": "Macro landmass composition; no subcell geometry requirement",
       "Status": "Implemented",
       "Strategy ID": "world-composition"
@@ -80,14 +80,14 @@
       "Strategy ID": "regional-coast"
     },
     {
-      "Acceptance": "Distinct structures and compatible rock associations; recognizable directional belts crossing cells.",
-      "Behavior": "Anisotropic partition of interiors/margins; construct coherent fault/suture/belt skeletons, stable shields, rift and arc contexts; assign correlated rock character.",
+      "Acceptance": "Trace an active arc along its coast, compare its substrate with a passive margin, and follow a rift or suture through the continental interior. Quieter land retains more undeformed crust.",
+      "Behavior": "Partition margins and interior contacts, select deformation on the fixed blocks and assign rock bands. Extend the partition over shelf, enclosed marine and deep ocean substrate. Pair offshore trenches with active arcs, carry rift openings and oceanic tracks into structure, and offset spreading segments across transforms.",
       "Inherited and boundary inputs": "Accepted continents; optional authored province/fault anchors.",
       "Map types": [
         "World"
       ],
       "Process ID": "geological-structure",
-      "Realization": "Province and structural vectors, substrate classes and minimal latent terrain character.",
+      "Realization": "Land and seabed material provinces, structural corridor graphs and routed belts with shared system identities.",
       "Resolution semantics": "Coarse provinces, structural direction and latent terrain scale.",
       "Status": "Implemented",
       "Strategy ID": "continental-provinces"
@@ -107,13 +107,13 @@
     },
     {
       "Acceptance": "Prominent summits, variable chain width, plains and basin contrast; no flat raised ribbons or land/sea contradictions. Preserve selected landform identities and intended shapes during elevation rerolls.",
-      "Behavior": "Sample signed coast distance, substrate background, accepted landform shape contributions and scale-filtered detail. Apply height anchors. Publication measures summits and prominence on the realized terrain.",
+      "Behavior": "Set coastal, shelf, enclosed-sea and abyssal grades. Interpolate station profiles, platform shoulders and tilted floors, combine exposed relief, cut excavations and fill basin beds. Apply material-oriented relief and sampling-scale detail, honor anchors, and measure summits on the realized surface.",
       "Inherited and boundary inputs": "Accepted coast and structural grain; elevation controls and pinned heights. Accepted landform definitions, stable feature IDs, shape constraints and anchors.",
       "Map types": [
         "World"
       ],
       "Process ID": "elevation",
-      "Realization": "World terrain raster, relief character, bathymetry where contract supports it.",
+      "Realization": "Signed land and seabed heights in metres, sampled into the published terrain raster. Summit height and prominence are derived from the realized surface.",
       "Resolution semantics": "Realize map-visible elevation raster from coarse relief character; not a conserved child mean.",
       "Status": "Implemented",
       "Strategy ID": "macro-relief"
@@ -882,14 +882,14 @@
       "Strategy ID": "standalone-services"
     },
     {
-      "Acceptance": "Distinct coherent landform definitions; inherited identities and boundary shapes preserved; elevation rerolls preserve accepted landforms while varying terrain detail.",
-      "Behavior": "Compose macro landform definitions from structural skeletons and provinces: branching ranges, plateau and basin envelopes, volcanic/crater shapes and scarps; assign feature-specific shape parameters and stable identities.",
+      "Acceptance": "With a fixed trace and substrate, exchanging rift and suture changes both the landform and the sign of its relief. Volcanic margins can carry an aligned chain of vents. Accepted feature identity survives terrain rerolls.",
+      "Behavior": "Allocate competing formation sites around pinned supports. Construct connected platforms and basin floors, branching crests with saddles, scarp faces, fissure fields, oceanic edifices, impact rims and fills. Route ridge, transform, trench and rift profiles on their accepted axes.",
       "Inherited and boundary inputs": "Accepted continental topology, geological provinces/structural grain and relief character, parent landform definitions/IDs and shared boundary anchors; authored geometry; no dependency on realized elevation.",
       "Map types": [
         "World"
       ],
       "Process ID": "landforms",
-      "Realization": "Typed landform definitions and shape contributions consumed by elevation; stable identity and parent anchors.",
+      "Realization": "Stable formation identities and terrain profiles. Ordinary ranges share a crest profile on both flanks. Escarpments have a steeper face on one side. Elevation can combine a range with an overlapping plateau.",
       "Resolution semantics": "Major features whose significance is expressible at world scale.",
       "Status": "Implemented",
       "Strategy ID": "macro-landforms"

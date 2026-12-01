@@ -1,95 +1,80 @@
 # World Atlas Creator
 
-**Product and map authority — 2026-10-29 user correction:** This is a mapmaking
-tool for tabletop roleplaying. Generation supplies interesting maps and world
-history; numerical accuracy is secondary. Regional maps share coordinates and
-completed history, but develop independently. Elevation, coastlines and other
-geography need not remain physically consistent with parent maps or old history
-under revision. Child refinement never changes parent or sibling maps.
-The starting regional outline does not limit changes to that map's own geometry;
-generation, later reads and export retain local geography beyond it. Zoom
-stays on the current map; switching maps is explicit. Seamless cross-map zoom is
-undesired. This supersedes the older single-authority and frozen-boundary
-requirements throughout this design baseline.
+## Current product direction
 
-**Dedicated regional refinement — 2026-10-30 user correction:** Refine the captured
-present surface with regional algorithms at the selected physical scale, deforming
-and fractalizing it by physical processes. Do not repeat the world's history:
-no tectonic reconstruction, epochs or society eras. Shared physical calculations and browser execution/storage infrastructure
-remain useful. Refinement must add actual terrain, coastal structure, smaller
-drainage, habitat patches and places; denser samples of unchanged classes do not
-meet this requirement. Smaller settlements do not require exact inherited
-population allocations.
+This section governs wherever a later section differs from it.
 
-**Deferred product scope — 2026-10-28:** Manual editing, its associated authoring
-tools, and undo are out of active scope pending proper design. Stop implementation
-and repair work on them. Preserve the existing code and tests for future redesign;
-this direction does not authorize deleting them or preventing their return. Older
-requirements for these features describe future scope, not acceptance criteria for
-current work. Their existing implementation is not accepted product behavior.
-Generation, regional selection and refinement, inspection, presentation, explicit
-local saves and export remain active scope. Completed causal generation history
-is separate from undo.
+**Product and map authority.** This is a mapmaking tool for tabletop roleplaying.
+Generation supplies interesting maps and world history; numerical accuracy is
+secondary. Regional maps share coordinates and completed history, and develop
+independently. Elevation, coastlines and other geography may differ from parent maps
+and from old history under revision. Child refinement leaves parent and sibling maps
+unchanged. The starting regional outline does not limit changes to that map's own
+geometry; generation, later reads and export retain local geography beyond it. Zoom
+stays on the current map; switching maps is explicit.
 
-**Real-scale maps — 2026-11-16 owner direction:** Ground maps (outdoor land and caves),
-settlement plans on ground maps (streets, plots, buildings, addresses) and structure maps
-(building floors) are real-scale map kinds, drawn as hexes built from the shared
-triangular lattice at a creator-chosen hex size. Their land is generated from captured
-parent context; only the parent's major landmarks must appear and roughly agree.
-Manual authoring and undo are in scope for these maps only, as ordinary GIS editing of
-their 2D layers, which become the map's authority at the first edit. Interiors are mostly
-drawn by hand and show the outside context, especially magic prevalence. This supersedes
-the Local, Site and Interior rows of section 4.1 and the deferral of authoring for these
-maps. See [ADR 0016](adr/0016-real-scale-maps.md).
+**Regional refinement.** Geographic regions nest arbitrarily within the existing map
+type. Refinement works on the captured present surface with regional algorithms at the
+selected physical scale, deforming and fractalizing it by physical processes, and
+leaves the world's history as recorded: tectonic reconstruction, epochs and society
+eras belong to the world. Refinement adds actual terrain, coastal structure, smaller
+drainage, habitat patches and places; denser samples of unchanged classes fall short of
+this requirement. Smaller settlements take approximate, not exact, shares of inherited
+population. Ordinary creative edits change linked two-dimensional map representations
+and surface overlays and leave the procedural world as generated. Site, city-layout and
+interior development have their own map kinds.
 
-**Authored maps — 2026-11-21 owner direction:** A creator can start a blank all-ocean map
-and author world, region and city maps in the GIS store: draw landmasses (coast polygons
-decide land and sea), shape elevation with a brush, guide lines and height-bearing features,
-draw rivers as plain lines, and place any feature kind in the catalogue. City maps get a
-handful of street and parcel controls. An agent over MCP performs the same operations.
-Authored maps view, inspect, save and export like any published map. Merging with
-generation, multi-user editing and image overlays are later. This lifts the World and
-Region authoring deferral for authored maps. See [ADR 0019](adr/0019-authored-maps.md).
+**Real-scale maps.** Ground maps (outdoor land and caves), settlement plans on ground
+maps (streets, plots, buildings, addresses) and structure maps (building floors) are
+real-scale map kinds, drawn as hexes at a creator-chosen hex size. They take the place
+of the Local, Site and Interior rows of section 4.1. Their land is generated from
+captured parent context; only the parent's major landmarks must appear and roughly
+agree. Manual authoring and undo apply to these maps as ordinary GIS editing of their
+2D layers, which become the map's authority at the first edit. Interiors are mostly
+drawn by hand and show the outside context, especially magic prevalence. See
+[ADR 0016](adr/0016-real-scale-maps.md).
 
-**Current implementation scope — updated 2026-11-15:** Support pure browser or pure
-LAN backend execution, with computation and storage together. One Rust engine runs
-on both hosts. The browser UI reads finished GIS maps; numerical generation inputs
-have separate storage and lifetimes. Completed browser jobs retain maps and captured
-refinement inputs; explicit Save stores view and selection changes. Server worlds and child maps are retained
-automatically and discoverable in Server maps; presentation preferences save automatically.
-Browser jobs stop with the tab; backend jobs belong to the service. Both retain their
-latest supported checkpoint for explicit resumption. The library groups worlds,
-regions and jobs, and exposes unattached or incompatible records for deletion.
-[ADR 0015](adr/0015-finished-maps-and-execution-hosts.md)
-supersedes older browser-only and hosted-service assumptions. Real-scale maps and
-authored maps, which start blank at any level, are edited through one command set that
-MCP shares ([ADR 0016](adr/0016-real-scale-maps.md),
-[ADR 0019](adr/0019-authored-maps.md)); generated World and Region maps stay read-only.
+**Authored maps.** A creator can start a blank all-ocean map and author world, region
+and city maps in the GIS store: draw landmasses (coast polygons decide land and sea),
+shape elevation with a brush, guide lines and height-bearing features, draw rivers as
+plain lines, and place any feature kind in the catalogue. City maps get a handful of
+street and parcel controls. An agent over MCP performs the same operations. Authored
+maps view, inspect, save and export like any published map. See
+[ADR 0019](adr/0019-authored-maps.md).
 
-**Regional refinement and map authority — 2026-10-26:** Geographic regions can
-nest arbitrarily within the existing map type. Refinement elaborates retained
-terrain, drainage, living landscapes and society without replaying completed
-epochs or eras. Ordinary creative edits change linked two-dimensional map
-representations and surface overlays; they do not reconstruct the procedural
-world. This direction supersedes older requirements for physical consistency of
-every manual edit. Site, city-layout and interior development remain outside
-this regional flow.
+**Generated maps.** Generated World and Region maps are read-only. Generation, regional
+selection and refinement, inspection, presentation, explicit local saves and export
+apply to them. Completed causal generation history is separate from undo.
 
-**Magic direction — clarified 2026-10-22, completed 2026-10-25:** the seven
-magic systems (Fire, Aurora, Pressure, Greenwood, Salt, Hallowed, Veil) are
-first-class world effects and processes with distinct physical motivations.
-Use Canonry as a mechanism reference without importing its named setting lore.
-Each system keeps its specific behavior; none is reduced to generic effects.
-Source placement, system-specific settings and shaping remain; see section 10.3
-and [magic source authority](../AGENTS.md#magic-source-authority).
+**Execution and storage.** The product runs wholly in the browser or wholly on a LAN
+backend, with computation and storage together. One Rust engine runs on both hosts. The
+browser UI reads finished GIS maps; numerical generation inputs have separate storage
+and lifetimes. Completed browser jobs retain maps and captured refinement inputs;
+explicit Save stores view and selection changes. Server worlds and child maps are
+retained automatically and discoverable in Server maps; presentation preferences save
+automatically. Browser jobs stop with the tab; backend jobs belong to the service. Both
+retain their latest supported checkpoint for explicit resumption. The library groups
+worlds, regions and jobs, and exposes unattached or incompatible records for deletion.
+Real-scale maps and authored maps are edited through one command set that MCP shares.
+See [ADR 0015](adr/0015-finished-maps-and-execution-hosts.md).
 
-## Product, Domain, and Generation Design — Implementation-Agent Handoff
+**Magic.** The seven magic systems (Fire, Aurora, Pressure, Greenwood, Salt, Hallowed,
+Veil) are first-class world effects and processes with distinct physical motivations.
+Canonry is a mechanism reference; its named setting lore stays out of the atlas. Each
+system keeps its specific behavior. Source placement, system-specific settings and
+shaping remain; see section 10.3 and the [magic lore](lore/magic.md).
 
-**Status:** Consolidated design baseline (v0.1)  
-**Date:** 2026-10-17  
-**Audience:** Product/design agents, domain architects, GIS specialists, procedural-generation engineers, UI implementers, test agents  
+**Generation.** New worlds use the current generator described in the
+[generation guide](generation.md) and
+[ADR 0020](adr/0020-current-generation-outcome-owning-processes.md). Its design
+catalogues define each process's outcome and acceptance. Sections 10 and 11 describe
+generation domains in the terms of the historical generator; where they differ from the
+catalogues, the catalogues govern current generation.
+
+## Product, domain and generation design
+
 **Source project:** [chris-arsenault/the-canonry-game](https://github.com/chris-arsenault/the-canonry-game)  
-**Scope:** Product behavior, domain concepts, architectural constraints, and acceptance contracts. This is **not** a code design or mandate to reuse Godot, the Canonry kernel, or any specific database.
+**Scope:** Product behavior, domain concepts, architectural constraints, and acceptance contracts. Code design and the choice of engine and database are implementation decisions recorded in the [ADRs](adr/README.md).
 
 ---
 
@@ -107,7 +92,7 @@ The product draws heavily on _The Canonry Game_'s deterministic, causal, multi-e
 3. Maintain a **rigorous coordinate and spatial-reference model** for geographic features at every level, using mature GIS concepts and tooling wherever feasible.
 4. Treat **physical, magical, political, cultural, and future custom GIS layers** as shared world data, not map-specific drawings.
 5. Introduce **independent, causally interacting generation domains** for political and cultural geography alongside physical and magical systems.
-6. Provide a persistent **agent-accessible domain service**, eventually exposed through MCP, which edits the same authoritative world model as the graphical UI.
+6. Provide a persistent **agent-accessible domain service**, exposed through MCP, which edits the same authoritative world model as the graphical UI.
 
 **Core product rule:** A finished world map, from a continent map to a tavern floor plan, must have a traceable geographic parent and a resolvable world location. Only _templates_ may be authored independently of a world.
 
@@ -122,11 +107,11 @@ The product draws heavily on _The Canonry Game_'s deterministic, causal, multi-e
 - **Implementation option:** A candidate technology or realization that requires an architecture decision; do not silently treat it as an accepted product requirement.
 - **Deferred:** A future capability or explicitly out-of-scope item.
 
-The requirements and invariants below supersede architectural suggestions from earlier discussion when they conflict.
+Requirements and invariants take precedence over architectural suggestions.
 
 ---
 
-## 2. Product goals, principles, and non-goals
+## 2. Product goals, principles and scope
 
 ### 2.1 Primary goals — accepted
 
@@ -154,16 +139,16 @@ The requirements and invariants below supersede architectural suggestions from e
 9. **Cost follows requested detail.** Fine generation should only occur where explicitly materialized, not over the entire planet by default.
 10. **Do not build a civilization simulator by accident.** Political and cultural generation can be staged and historically causal without implementing Canonry's entire gameplay runtime.
 
-### 2.3 Non-goals for the first usable product
+### 2.3 Scope of the first usable product
 
-- Running an ongoing civilization simulation or continuously advancing in-world time after generation.
-- Editing historical epochs as a timeline editor, or providing a time slider through past map snapshots.
-- Generating every level everywhere or generating new detail merely by zooming.
-- Enforcing realistic Earth physics on worlds with explicit supernatural exceptions.
-- Requiring 3D modeling or true spherical globe rendering for the initial editor.
-- Duplicating ArcGIS/QGIS's full analysis, survey, or enterprise administration product surface.
-- Producing final custom painting/drawing palettes in this specification; those tools are a later focused design task.
-- Multiplayer simultaneous editing, public publishing portals, or a comprehensive lore-writing system as prerequisites for the geographic editor.
+- Generation produces a completed present-day world; in-world time stands still once generation finishes.
+- History is fixed output. The editor shows the present map and the history recorded for it.
+- Detail is generated where a creator asks for it. Zooming changes the view only.
+- A world follows its own declared physical and supernatural laws.
+- The editor is two-dimensional, on a planar chart.
+- GIS capability covers what map authoring, inspection and interchange need.
+- Painting and drawing palettes are specified in their own design.
+- The geographic editor serves one creator at a time and stands apart from publishing portals and lore-writing tools.
 
 ---
 
@@ -324,9 +309,7 @@ valleys rather than adding roughness alone. Streams follow gathered runoff;
 standing water needs a basin and sufficient supply. The people the child
 inherits settle its finer land in each round, and towns appear where they
 gather, without another human era.
-The child map includes a rectangular working area around the selected
-subject, with surrounding land and sea available for independent development even
-outside the source map's footprint. Climate responds to finer relief; habitats
+A refined map is its selected organic outline. Climate responds to finer relief; habitats
 and existing magical landscapes follow their own media without creating another
 history or renewing inherited material stocks. Captured cover is the habitat
 prior; it develops under the new relief, soil, wetness and magical media (a tree
@@ -336,8 +319,9 @@ places respond to one another through shared media; established summits, rivers
 and towns shape their own surroundings and keep their identities. Known places
 keep their records and names. Smaller settlements, local ways, fords, bridges and
 mills are read from where the inherited people live on the finer land, by the
-same rules the world uses, and other POIs come from useful sites. The parent's
-people are starting conditions: on the finer land they grow, starve and move, and
+same rules the world uses, and other POIs come from useful sites. The people's
+refinement processes run on the refined map, and its people roughly match its parent's
+without copying or fitting the parent's number;
 only major landmarks must agree with the parent. The child shows the cultural and political regions,
 ruins and events its parent recorded.
 
@@ -624,7 +608,7 @@ identity and outline; it does not load and copy every numerical layer.
 5. **Refine:** Develop finer surface geography through dedicated regional algorithms without repeating the world's history or advancing time.
 6. **Validate:** Check product ownership, located space, identity and authored protection without requiring outline containment or parent-height agreement.
 7. **Publish:** Install the finer map as one coherent regional operation; preserve its source map and existing drawings.
-8. **Present:** Explore and export the separate map. Manual authoring of regional maps remains deferred.
+8. **Present:** Explore and export the separate map.
 
 ### 9.4 Allowed and disallowed examples
 
@@ -889,7 +873,7 @@ The initial generator can use a constrained historical model rather than a compl
 
 Geography and human domains inform settlement and infrastructure placement. Include roads, ports, routes, settlements, structures, and their network/topological constraints as a generation domain or subdomain with explicit dependencies. At Site and Interior profiles, use specialized algorithms for layout, cave passages, parcels, building footprints, walls, rooms, and furnishings, together with direct authoring.
 
-Generated settlements are read from where people live. People are spread over the land as population, farmland, pasture and built-up ground; they grow where the land feeds them, gather along cheap travel and build where they stay. A town is where more people live than their own land feeds, and it keeps its name while its crowd grows, shrinks or moves; a town that empties is shown as its own ruin. Populations use exaggerated realism: a capital commonly holds a few hundred thousand people and an exceptional city can approach two million. A city too large for one street map is drawn first as a City map of about five to twelve districts, a number a player can use, and each district then opens as its own street map ([ADR 0018](adr/0018-cities-refine-into-city-and-district-maps.md)). Each settlement states the land it stands on, the hinterland that reaches it most cheaply and why it is there. Ways run between neighbouring settlements through the cheapest crossing between their hinterlands and show as roads, tracks or sea lanes by their travellers. People try dams on the rivers of their own ground, and a dam stands where it makes a lake the map can show. Famines, disasters and sieges are recorded at the settlements they befell.
+Generated settlements are read from where people live. People are spread over the land as population, farmland, pasture and built-up ground; they grow where the land feeds them, gather along cheap travel and build where they stay. A town keeps its name while its crowd grows, shrinks or moves; a town that empties is shown as its own ruin. Populations use exaggerated realism: a capital commonly holds a few hundred thousand people and an exceptional city can approach two million. A city too large for one street map is drawn first as a City map of about five to twelve districts, a number a player can use, and each district then opens as its own street map ([ADR 0018](adr/0018-cities-refine-into-city-and-district-maps.md)). Each settlement states the land it stands on, the hinterland that reaches it most cheaply and why it is there. Ways run between neighbouring settlements through the cheapest crossing between their hinterlands and show as roads, tracks or sea lanes by their travellers. People try dams on the rivers of their own ground, and a dam stands where it makes a lake the map can show. Famines, disasters and sieges are recorded at the settlements they befell.
 
 Do not require all content categories to be generated at every level; generators advertise where they are applicable.
 
@@ -1150,7 +1134,7 @@ The following are target-product requirements. `Core` means foundational to the 
 | TMP-01  | Detached templates declare parent-context/coordinate requirements and bind to real geography on placement.   | Core                    |
 | DOM-01  | The UI and agents consume the same versioned domain operations and validation.                               | Core                    |
 | DOM-02  | Backend supports spatial queries, preview/commit, generator jobs, feature history, and undo/versioning.      | Core                    |
-| DOM-03  | MCP exposes appropriate authorized domain operations without direct mutable-store bypass.                    | Planned interface       |
+| DOM-03  | MCP exposes appropriate authorized domain operations without direct mutable-store bypass.                    | Core                    |
 | INT-01  | GIS-compatible geometric interchange is supported with documented CRS/metadata behavior.                     | Core                    |
 | EXT-01  | New generation domains and layer types can be registered without rewriting the world/mapped-area model.      | Architecture constraint |
 
@@ -1213,7 +1197,7 @@ An agent proposes “Add a river through the center of this region.” It reads 
 
 These issues need engineering decisions/prototypes, but **do not block the product specification**:
 
-1. **Global topology and projection:** Cylinder and open metre charts are supported. Ocean-rim generation and geodesic spherical geometry remain deferred.
+1. **Global topology and projection:** Cylinder and open metre charts are supported.
 2. **Authority across varying detail:** How coarse parent constraint geometry, high-resolution child geometry, cross-area patches, and cartographic generalization are stored and reconciled.
 3. **GIS persistence split:** Which data live in a spatial database versus raster/tile/object storage versus generator artifacts; evaluate costs and query/edit patterns.
 4. **Magic fidelity and social use:** Represent each of the seven systems' practices (fire-core extraction and release, Aurora crystal/ice-memory practices, depth-dependent Pressure use and the rest) with their distinct costs and interference at atlas scale. Distinguish lore-supported additions from existing implementations.

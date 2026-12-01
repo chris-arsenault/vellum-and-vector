@@ -43,14 +43,12 @@ contexts or another test's output. A retry or different test order must work.
   Refine reply publishes the fixture's prepared, unsaved "Coastal reach" child.
 - Keep supplied lifecycle responses in `scenarioBoundary.ts`. Do not add sleeps,
   larger worlds, timeout increases or parameter matrices to establish setup.
-- Retained `@deferred-authoring` scenarios keep their existing behavior for future
-  redesign and remain excluded from routine runs.
+- Scenarios tagged `@deferred-authoring` are excluded from routine runs.
 
 For each new assertion, identify the smallest relevant UI boundary and check
 whether an existing scenario can share its map. Domain algorithms, numerical
 perturbations and geometry variants belong in explicit-input Rust tests. Full
-generation workloads run separately from the UI suite; the old TypeScript
-generation tests remain archived and outside CI.
+generation workloads run separately from the UI suite.
 
 Run focused cases with `pnpm --dir frontend exec playwright test tests/<file>`.
 Compare affected scenario timings after fixture changes. A passing small-grid

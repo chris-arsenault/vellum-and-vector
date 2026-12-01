@@ -1,0 +1,70 @@
+# Changelog
+
+All notable user-visible changes are recorded here.
+
+## Unreleased
+
+- World geology now grows and splits continents, places island chains on
+  continental shelves and isolated islands in deep water, and opens inland seas.
+  Mountain crests can rise above plateau interiors. Offshore, volcanic arcs
+  follow active margins alongside trenches, and transform faults connect
+  offset spreading ridges. [Generation guide](docs/generation.md#how-a-world-is-constructed)
+
+## v0.1.0 - 2026-11-30
+
+### World generation
+
+- Added a geology stage for new worlds. Continents, geological structure, landforms and
+  elevation generate as separate products.
+- Added the Generation sidebar: the geology steps in the order they are built, each with
+  its settings, a reroll, and tools to keep, redraw or reshape its shapes and to set
+  heights. Each change redraws the open map in place and can be undone.
+- Added local geology for City, Street and outdoor Ground maps, which inherit the
+  parent's coast and provinces.
+- Added generation from authored coasts: drawn land polygons become pinned inputs of a
+  new map.
+
+### Regions and refinement
+
+- Added region selection by existing boundary, drawn polygon or freehand outline, with
+  regions nested to any depth.
+- Added regional refinement: a selected region becomes an independent, finer map and
+  its parent stays unchanged.
+- Added real-scale maps drawn as hexes at a creator-chosen hex size.
+
+### Authoring
+
+- Added hand editing on real-scale maps with GIS drawing tools and undo.
+- Added authored maps of any level that start as blank ocean. Coast polygons decide land
+  and sea, an elevation brush shapes terrain, rivers are drawn as lines and every
+  catalogue kind is placeable.
+- Added an MCP server that gives agents the same authoring commands as the editor.
+
+### Viewing and presentation
+
+- Added Surface, Topographic and Relief base maps with adjustable lighting,
+  exaggeration and contours.
+- Added a layer tree, field overlays with editable palettes and ranges, and advanced
+  symbol rules.
+- Added the Inspect tool, which lists every feature at a clicked point and explains the
+  numerical substrate under it, and a Registry that searches published geography.
+- Added drawn maps in ink-and-wash or monochrome with physical, political, cultural and
+  infrastructure subjects.
+- Added saved map views, map sheets with title, frame, legend, compass and scale, and
+  PNG and GIS export.
+- Added the magic lore bible, readable in the app.
+
+### Storage and hosts
+
+- Added browser execution: the engine runs as WASM in a worker, and **Save map** keeps
+  a map across reloads.
+- Added a LAN backend: the same engine runs natively with a PostGIS database, completed
+  maps appear on every home device, and jobs continue after a browser disconnects.
+- Added a map library that groups worlds, their regions and their generation jobs.
+- Added cancelling a running generation and resuming a stopped one from its latest
+  checkpoint.
+
+### Documentation
+
+- Reorganized the documentation into an index-style README and agent guide, topic
+  documents, an ADR index and a separate guide for the current generator.

@@ -5,7 +5,7 @@ const outDir = port === 26001 ? "dist" : `.artifacts/test-${port}`;
 const fixture = process.env.CI ? "" : "make -C .. browser-fixture && ";
 export default defineConfig({
   testDir: "./tests",
-  // Retained scenarios for the manual authoring work deferred in AGENTS.md.
+  // Retained scenarios for the deferred manual authoring work.
   grepInvert: /@deferred-authoring/,
   timeout: 120000,
   expect: { timeout: 30000 },

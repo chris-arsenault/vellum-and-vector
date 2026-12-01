@@ -1,12 +1,51 @@
 use crate::chance::{sampled_band, Chance, Walker};
 use crate::{
     spatial::{edge_distance, intersects, Graph, LineIndex, Node, Point},
-    structure::{Material, Province, Structure},
+    structure::{Corridor, Material, Province, Structure},
 };
 use atlas_map::{Bounds, Geometry, Id, Position};
 use serde::{Deserialize, Serialize};
 use std::{f64::consts::PI, sync::Arc};
+mod construction;
+#[cfg(test)]
+mod sections_test {
+    use super::*;
+    #[test]
+    fn two_different_crest_heights_join_continuously_across_their_shared_flank() {
+        let id = Id::from_name("compound range");
+        let mut graph = Graph::drawn(id, &[[0., 0.], [10_000., 0.]], 1.).unwrap();
+        let second =
+            Graph::drawn(Id::v5(id, b"spur"), &[[0., 2_000.], [10_000., 2_000.]], 1.).unwrap();
+        let stations = std::collections::BTreeMap::from([
+            (graph.edges[0].id, [1., 1.]),
+            (second.edges[0].id, [0.38, 0.38]),
+        ]);
+        graph.nodes.extend(second.nodes);
+        graph.edges.extend(second.edges);
+        let form = Form {
+            id,
+            center: [5000., 0.],
+            kind: Shape::Range,
+            length: 5000.,
+            width: 6000.,
+            height: 2500.,
+            bearing: 0.,
+            asymmetry: 0.,
+            pinned: false,
+            ridges: graph,
+            framework: Some(Framework::Crests { stations }),
+        };
+        let ridges = form.ridges.index();
+        let a = form.sample_profile([5000., 999.], &ridges, 50.);
+        let b = form.sample_profile([5000., 1001.], &ridges, 50.);
+        assert!(
+            a > 1000. && (a - b).abs() < 10.,
+            "opposite sides of the join: {a} and {b} m"
+        );
+    }
+}
 mod local;
+pub use construction::Framework;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Shape {
@@ -20,6 +59,11 @@ pub enum Shape {
     Escarpment,
     Outcrop,
     Ledge,
+    SpreadingRidge,
+    Transform,
+    Trench,
+    RiftFloor,
+    Seamount,
 }
 impl Shape {
     pub fn name(self) -> &'static str {
@@ -34,12 +78,33 @@ impl Shape {
             Self::Escarpment => "escarpment",
             Self::Outcrop => "outcrop",
             Self::Ledge => "ledge",
+            Self::SpreadingRidge => "spreading-ridge",
+            Self::Transform => "transform",
+            Self::Trench => "trench",
+            Self::RiftFloor => "rift-floor",
+            Self::Seamount => "seamount",
+        }
+    }
+    pub fn supports_shore_distance(self, distance: f64) -> bool {
+        match self {
+            Self::Seamount | Self::Crater => true,
+            Self::SpreadingRidge | Self::Trench | Self::Transform | Self::RiftFloor => {
+                distance < 0.
+            }
+            _ => distance > 0.,
         }
     }
     fn linear(self) -> bool {
         matches!(
             self,
-            Self::Range | Self::Valley | Self::Escarpment | Self::Ledge
+            Self::Range
+                | Self::Valley
+                | Self::Escarpment
+                | Self::Ledge
+                | Self::SpreadingRidge
+                | Self::Transform
+                | Self::Trench
+                | Self::RiftFloor
         )
     }
 }
@@ -67,6 +132,8 @@ impl Default for FormControls {
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Form {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub framework: Option<Framework>,
     pub id: Id,
     pub kind: Shape,
     pub center: Point,
@@ -81,6 +148,9 @@ pub struct Form {
 }
 impl Form {
     pub fn support(&self) -> Bounds {
+        if let Some(Framework::Platform { bounds, .. }) = &self.framework {
+            return *bounds;
+        }
         let radius = self.length.max(self.width) * (1. + 0.64 * self.asymmetry).max(1.35);
         let [x, y] = self.center;
         let mut b = Bounds(x - radius, y - radius, x + radius, y + radius);
@@ -95,6 +165,9 @@ impl Form {
         b
     }
     pub fn geometry(&self) -> Geometry {
+        if let Some(Framework::Platform { outline, .. }) = &self.framework {
+            return outline.clone();
+        }
         if self.kind.linear() {
             return self.ridges.geometry();
         }
@@ -120,6 +193,12 @@ impl Form {
             * (0.42 * sampled_band(key, direction, 0.57, 0.015)
                 + 0.22 * sampled_band(key ^ 772, direction, 0.24, 0.015))
     }
+    pub fn resize_width(&mut self, width: f64) {
+        if let Some(Framework::Platform { shoulder, .. }) = &mut self.framework {
+            *shoulder *= width / self.width;
+        }
+        self.width = width;
+    }
     pub fn redraw(&mut self, points: &[Point]) -> Result<(), String> {
         if points.len() < 2 {
             return Err("Draw the center and axis endpoint or a ridge path".into());
@@ -129,6 +208,9 @@ impl Form {
         let length = (b[0] - a[0]).hypot(b[1] - a[1]);
         if length <= 0. {
             return Err("Choose distinct axis endpoints".into());
+        }
+        if matches!(self.framework, Some(Framework::Platform { .. })) {
+            self.framework = None;
         }
         if self.kind.linear() {
             self.ridges = Graph::drawn(self.id, points, 1.)?;
@@ -141,12 +223,42 @@ impl Form {
         Ok(())
     }
     pub fn contribution(&self, p: Point, index: &LineIndex) -> f64 {
+        self.sample_profile(p, index, 1.)
+    }
+    pub(crate) fn sample_profile(&self, p: Point, index: &LineIndex, fidelity: f64) -> f64 {
         let (s, c) = self.bearing.sin_cos();
         let (dx, dy) = (p[0] - self.center[0], p[1] - self.center[1]);
         let along = (c * dx + s * dy) / self.length;
         let across = (-s * dx + c * dy) / self.width;
         let key = self.id.0 as u64;
-        let grain = sampled_band(key, p, self.width * 0.64, 1.);
+        let grain = sampled_band(key, p, self.width * 0.64, fidelity);
+        if let Some(Framework::Crests { stations }) = &self.framework {
+            let relief = index
+                .sections(p, self.width * 1.5)
+                .map(|(edge, d, t, normal)| {
+                    let [a, b] = stations.get(&edge).copied().unwrap_or([0.66, 0.48]);
+                    let station = crate::spatial::mix(a, b, crate::spatial::smooth(t));
+                    let flank = if self.kind == Shape::Escarpment {
+                        crate::spatial::mix(
+                            0.22,
+                            1.,
+                            crate::spatial::smooth(0.5 + normal / (self.width * 0.23)),
+                        )
+                    } else {
+                        1.
+                    };
+                    let r = (d / (self.width * (0.45 + 0.63 * station) * flank)).abs();
+                    station * (1. - r).max(0.).powf(1.52)
+                })
+                .fold(0., f64::max);
+            let folded = sampled_band(
+                key ^ 995,
+                [along * self.length * 0.4, across * self.width],
+                self.width * 0.21,
+                fidelity,
+            );
+            return self.height * relief * (1. + 0.25 * grain + 0.23 * folded);
+        }
         let r = if self.kind.linear() {
             index
                 .nearest(p)
@@ -162,6 +274,9 @@ impl Form {
         if r >= 1. {
             return 0.;
         }
+        if let Some(profile) = self.radial_profile(p, r, across.atan2(along), fidelity) {
+            return self.height * profile;
+        }
         let peak = (1. - r).powi(2);
         let rim = (-(r - 0.55).powi(2) / 0.018).exp() * (1. - r);
         self.height
@@ -176,6 +291,10 @@ impl Form {
                 Shape::Plateau => crate::spatial::smooth((1. - r) * 3.2) * (0.86 + 0.12 * grain),
                 Shape::Basin => -(1. - r * r).powi(2),
                 Shape::Volcano => peak,
+                Shape::Seamount => peak,
+                Shape::SpreadingRidge | Shape::Trench | Shape::RiftFloor | Shape::Transform => {
+                    self.ocean_section(p, index, grain)
+                }
                 Shape::Caldera => {
                     rim * 1.8 + (1. - r) * 0.38 - crate::spatial::smooth((0.52 - r) * 8.) * 0.65
                 }
@@ -209,18 +328,75 @@ impl Form {
             last = node;
         }
     }
-    fn new(p: &Province, seed: u64, c: FormControls) -> Self {
+    fn companions(&self, province: &Province, seed: u64, c: FormControls) -> Vec<Form> {
+        let draw = Chance::for_seed(seed, "structural landform assemblage");
+        let mut forms: Vec<Form> = Vec::new();
+        for edge in &province.corridors.edges {
+            let site = draw.about(&edge.to.to_bytes());
+            if site.unit([0., 0.]) >= c.density {
+                continue;
+            }
+            let a = province.corridors.nodes[&edge.from];
+            let center = province.corridors.nodes[&edge.to];
+            let reach = (center[0] - a[0]).hypot(center[1] - a[1]);
+            let radius = self.width.min(reach * 1.8) * site.between([1., 0.], [0.48, 1.1]);
+            if radius <= 0.
+                || forms.iter().any(|f| {
+                    (f.center[0] - center[0]).hypot(f.center[1] - center[1]) < f.length + radius
+                })
+            {
+                continue;
+            }
+            let kind = match edge.attribute {
+                Corridor::Margin if province.material == Material::Volcanic => {
+                    if site.unit([2., 0.]) < c.rarity {
+                        Shape::Caldera
+                    } else {
+                        Shape::Volcano
+                    }
+                }
+                Corridor::Rift => Shape::Basin,
+                Corridor::Suture if site.unit([3., 0.]) < 0.45 => Shape::Plateau,
+                _ => continue,
+            };
+            let elongation = if kind == Shape::Basin { 1.8 } else { 1. };
+            forms.push(Form {
+                framework: None,
+                id: Id::v5(edge.id, b"associated landform"),
+                center,
+                kind,
+                bearing: (center[1] - a[1]).atan2(center[0] - a[0]),
+                length: radius * elongation,
+                width: radius * site.between([4., 0.], [0.65, 1.]),
+                asymmetry: c.asymmetry,
+                height: c.prominence * site.between([5., 0.], [0.3, 1.25]),
+                ridges: Graph::default(),
+                pinned: false,
+            });
+        }
+        forms
+    }
+    fn shape(material: Material, corridor: Option<Corridor>, seed: u64, rarity: f64) -> Shape {
         let roll = Chance::for_seed(seed, "landform.kind").indexed(0);
-        let kind = match (p.material, roll) {
-            (_, v) if v < c.rarity * 0.20 => Shape::Crater,
-            (Material::Volcanic, v) if v < 0.12 + c.rarity * 0.65 => Shape::Caldera,
-            (Material::Volcanic, _) => Shape::Volcano,
-            (Material::Sedimentary, v) if v < 0.55 => Shape::Basin,
-            (Material::Sedimentary, _) => Shape::Valley,
-            (Material::Shield, v) if v < 0.45 => Shape::Plateau,
-            (_, v) if v > 0.83 => Shape::Escarpment,
-            _ => Shape::Range,
-        };
+        match corridor {
+            Some(Corridor::Suture | Corridor::Margin) => Shape::Range,
+            Some(Corridor::Rift) => Shape::Valley,
+            Some(Corridor::Fault) => Shape::Escarpment,
+            None => match (material, roll) {
+                (_, v) if v < rarity * 0.20 => Shape::Crater,
+                (Material::Volcanic, v) if v < 0.12 + rarity * 0.65 => Shape::Caldera,
+                (Material::Volcanic, _) => Shape::Volcano,
+                (Material::Sedimentary, v) if v < 0.55 => Shape::Basin,
+                (Material::Sedimentary, _) => Shape::Valley,
+                (Material::Shield, v) if v < 0.78 => Shape::Plateau,
+                (_, v) if v > 0.83 => Shape::Escarpment,
+                _ => Shape::Range,
+            },
+        }
+    }
+    fn new(p: &Province, seed: u64, c: FormControls) -> Self {
+        let corridor = p.corridors.edges.first().map(|e| e.attribute);
+        let kind = Self::shape(p.material, corridor, seed, c.rarity);
         let id = Id::v5(p.id, b"primary landform");
         let axis = p.corridors.edges.first().map_or(p.bearing, |edge| {
             let a = p.corridors.nodes[&edge.from];
@@ -228,6 +404,7 @@ impl Form {
             (b[1] - a[1]).atan2(b[0] - a[0])
         });
         let mut form = Self {
+            framework: None,
             id,
             kind,
             center: p.center,
@@ -244,14 +421,26 @@ impl Form {
                 id,
                 position: p.center,
             };
-            for i in 0..2 {
-                form.branch(
-                    root.clone(),
-                    axis + i as f64 * PI,
-                    form.length / 6.,
-                    seed + i,
-                    5,
-                );
+            if let Some(corridor) = corridor {
+                // Carry the course and junctions of the belt into the terrain feature.
+                for edge in p.corridors.edges.iter().filter(|e| e.attribute == corridor) {
+                    let node = |id| Node {
+                        id,
+                        position: p.corridors.nodes[&id],
+                    };
+                    form.ridges.connect(node(edge.from), node(edge.to), 1.);
+                }
+                form.center = form.ridges.nodes[&p.corridors.edges[0].from];
+            } else {
+                for i in 0..2 {
+                    form.branch(
+                        root.clone(),
+                        axis + i as f64 * PI,
+                        form.length / 6.,
+                        seed + i,
+                        5,
+                    );
+                }
             }
             let nodes: Vec<_> = form
                 .ridges
@@ -265,8 +454,9 @@ impl Form {
                     .clone();
                 form.branch(
                     node,
-                    p.bearing
-                        + (Chance::for_seed(seed, "landform.branch.angle").indexed(i) - 0.5) * PI,
+                    axis + (if i % 2 == 0 { 1. } else { -1. })
+                        * (0.45
+                            + Chance::for_seed(seed, "landform.branch.angle").indexed(i) * 1.05),
                     form.length / 10.,
                     seed + 18 + i,
                     3,
@@ -282,6 +472,7 @@ pub struct Landforms {
 }
 impl Landforms {
     pub fn world(
+        kernel: &dyn atlas_map::spatial::SpatialKernel,
         structure: &Structure,
         seed: u64,
         c: FormControls,
@@ -295,18 +486,26 @@ impl Landforms {
         {
             return Err("Invalid landform controls".into());
         }
-        let mut forms = pins.to_vec();
+        let mut candidates = construction::systems(kernel, structure, seed, c)?;
         for p in &structure.provinces {
             let key = seed ^ (p.id.0 as u64 >> 2);
-            if Chance::for_seed(key, "landform.density").indexed(0) > c.density
-                || pins
-                    .iter()
-                    .any(|f| f.id == Id::v5(p.id, b"primary landform"))
-            {
+            if p.material.marine() {
                 continue;
             }
-            forms.push(Arc::new(Form::new(p, key, c)));
+            let occupancy = if p.corridors.edges.is_empty() {
+                0.52
+            } else {
+                1.
+            };
+            if Chance::for_seed(key, "landform.density").indexed(0) >= c.density * occupancy {
+                continue;
+            }
+            let mut primary = Form::new(p, key, c);
+            construction::framework(kernel, &mut primary, p, key)?;
+            candidates.extend(primary.companions(p, key, c));
+            candidates.push(primary);
         }
+        let forms = construction::allocate(candidates, pins);
         Ok(Self { forms })
     }
     pub fn region(
@@ -322,7 +521,12 @@ impl Landforms {
             .iter()
             .filter(|f| intersects(f.support(), frame))
             .map(|f| -> Result<Arc<Form>, String> {
-                if f.pinned || !f.kind.linear() {
+                if f.pinned
+                    || !matches!(
+                        f.kind,
+                        Shape::Range | Shape::Valley | Shape::Escarpment | Shape::Ledge
+                    )
+                {
                     return Ok(f.clone());
                 }
                 let mut local = (**f).clone();
@@ -331,10 +535,16 @@ impl Landforms {
                         Some(b) => b.inside_distance(p)?,
                         None => edge_distance(frame, p),
                     } - f.width * 1.35;
-                    if room > 0. {
+                    let draw = Chance::for_seed(seed, "regional spur").about(&id.to_bytes());
+                    if room > 0. && draw.unit([0., 0.]) < controls.density {
+                        let along = f.ridges.incident(id).next().map_or(f.bearing, |edge| {
+                            let a = f.ridges.nodes[&edge.from];
+                            let b = f.ridges.nodes[&edge.to];
+                            (b[1] - a[1]).atan2(b[0] - a[0])
+                        });
                         local.branch(
                             Node { id, position: p },
-                            f.bearing + 1.,
+                            along + draw.signed([1., 0.]) * 1.5,
                             room.min(f.length) / 8.,
                             seed ^ (id.0 as u64 >> 2),
                             3,
@@ -358,6 +568,15 @@ impl Landforms {
                     None => edge_distance(frame, local.center),
                 };
                 if room > local.length.max(local.width) * 1.35 {
+                    for form in local.companions(p, seed + i as u64, controls) {
+                        let room = match boundary {
+                            Some(b) => b.inside_distance(form.center)?,
+                            None => edge_distance(frame, form.center),
+                        };
+                        if room > form.length.max(form.width) * 1.65 {
+                            forms.push(Arc::new(form));
+                        }
+                    }
                     forms.push(Arc::new(local));
                 }
             }
