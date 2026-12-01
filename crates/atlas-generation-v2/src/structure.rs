@@ -1,4 +1,4 @@
-use crate::chance::{sampled_band, Chance};
+use crate::chance::Chance;
 use crate::{
     continents::Continents,
     spatial::{at, span, xy, Graph, Node, Point},
@@ -96,38 +96,8 @@ impl Province {
 }
 
 mod crust;
-
-struct Belt {
-    sampling: crate::scale::Scale,
-    seed: u64,
-    center: Point,
-    radius: f64,
-    bearing: f64,
-}
-impl Belt {
-    fn point(&self, u: f64, v: f64) -> Point {
-        let bend = 0.13 * sampled_band(self.seed, [u, 0.], 0.8, 0.01)
-            + 0.06 * sampled_band(self.seed, [u, 0.], 0.37, 0.01);
-        let (s, c) = self.bearing.sin_cos();
-        [
-            self.center[0] + self.radius * (c * u - s * (v + bend)),
-            self.center[1] + self.radius * (s * u + c * (v + bend)),
-        ]
-    }
-    fn stripe(&self, lo: f64, hi: f64) -> Geometry {
-        let reach = 2. * self.radius.max(1.);
-        let count = (reach / self.sampling.trace_step(reach, 24.)).ceil() as usize;
-        let point = |i: usize, v| Position::XY(self.point(2. * i as f64 / count as f64 - 1., v));
-        let mut ring: Vec<_> = (0..=count)
-            .map(|i| point(i, lo))
-            .chain((0..=count).rev().map(|i| point(i, hi)))
-            .collect();
-        ring.push(ring[0]);
-        Geometry::Polygon {
-            coordinates: vec![ring],
-        }
-    }
-}
+mod ragged;
+mod terranes;
 
 impl Structure {
     /// Refinement ordinarily reuses the parent's rock partition. A newly declared island
@@ -147,14 +117,7 @@ impl Structure {
                 .iter()
                 .any(|d| d.outcome == crate::intent::GeographicOutcome::Island && d.id == mass.id)
             {
-                crust::compose(
-                    k,
-                    mass,
-                    seed,
-                    settings.structure,
-                    settings.scale,
-                    &mut added,
-                )?;
+                crust::compose(k, mass, seed, settings.structure, &mut added)?;
             }
         }
         self.adopt(k, &added, land)
@@ -184,7 +147,9 @@ impl Structure {
         land: &Continents,
         seed: u64,
         controls: StructureControls,
-        scale: crate::scale::Scale,
+        // Province contacts are drawn at a share of each band's width, not at the
+        // map's sampling distance.
+        _scale: crate::scale::Scale,
     ) -> Result<Self, String> {
         if !controls.orientation.is_finite()
             || !(0.05..=1.).contains(&controls.spacing)
@@ -194,7 +159,7 @@ impl Structure {
         }
         let mut provinces = vec![];
         for mass in &land.land {
-            crust::compose(kernel, mass, seed, controls, scale, &mut provinces)?;
+            crust::compose(kernel, mass, seed, controls, &mut provinces)?;
         }
         let belts = tectonics::compose(kernel, world, land, &mut provinces, seed, controls)?;
         Ok(Self { provinces, belts })
@@ -292,43 +257,48 @@ impl Structure {
                 .map_or(Corridor::Fault, |e| e.attribute);
             let local_bearing =
                 p.bearing + controls.orientation + local_draw.signed([0., 0.]) * 0.65;
-            // A local terrane occupies a lobe inside the parent province. Cut the same
-            // contact from the host rock so categorical membership stays unambiguous.
-            let belt = Belt {
-                sampling,
-                seed: seed ^ (p.id.0 as u64 >> 2),
-                center: p.center,
-                radius: length * 0.55,
-                bearing: local_bearing,
-            };
+            // A local terrane follows a contact walked through the parent province, as
+            // wide as a ragged band about it. Cut the same contact from the host rock
+            // so categorical membership stays unambiguous.
             if length > 0. && controls.diversity > 0. {
-                let zone = belt.stripe(-0.35, 0.35);
-                let inclusion = kernel
-                    .overlay(&p.geometry, &zone, Overlay::Intersection)?
-                    .and_then(polygon);
-                let remainder = kernel
-                    .overlay(&p.geometry, &zone, Overlay::Difference)?
-                    .and_then(polygon);
+                let local_id = Id::v5(
+                    p.id,
+                    &serde_json::to_vec(&(bounds, seed, sampling.level))
+                        .map_err(|e| e.to_string())?,
+                );
+                let root = Node {
+                    id: Id::v5(local_id, b"contact"),
+                    position: p.center,
+                };
+                let corridors = crust::crustal_trace(
+                    kernel,
+                    &p.geometry,
+                    root,
+                    (local_bearing, length * (0.55 + controls.activity) / 12.),
+                    local_draw,
+                    setting,
+                )?;
+                let reach = ragged::Reach {
+                    base: length * 0.12,
+                    spread: 0.6,
+                    chance: local_draw.nth(9),
+                };
+                let zone = if corridors.edges.is_empty() {
+                    None
+                } else {
+                    ragged::band(kernel, &ragged::paths(&corridors.geometry()), reach)?
+                };
+                let split = |op| -> Result<Option<Geometry>, String> {
+                    Ok(match &zone {
+                        Some(z) => kernel.overlay(&p.geometry, z, op)?.and_then(polygon),
+                        None => None,
+                    })
+                };
+                let inclusion = split(Overlay::Intersection)?;
+                let remainder = split(Overlay::Difference)?;
                 if let (Some(geometry), Some(remainder)) = (inclusion, remainder) {
                     let center = xy(kernel.interior_position(&geometry)?);
                     let material = p.terrane_material(setting, controls, local_draw);
-                    let local_id = Id::v5(
-                        p.id,
-                        &serde_json::to_vec(&(bounds, seed, sampling.level))
-                            .map_err(|e| e.to_string())?,
-                    );
-                    let root = Node {
-                        id: Id::v5(local_id, b"contact"),
-                        position: center,
-                    };
-                    let corridors = crust::crustal_trace(
-                        kernel,
-                        &geometry,
-                        root,
-                        (local_bearing, length * (0.55 + controls.activity) / 12.),
-                        local_draw,
-                        setting,
-                    )?;
                     let local = Province {
                         pinned: false,
                         id: local_id,

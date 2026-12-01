@@ -359,9 +359,18 @@ fn shelves(
     for m in &land.land {
         let scale = k.area(&m.geometry)?.sqrt();
         let width = (scale * 0.072).min(190_000.).min(span(frame) * 0.08);
-        if let Some(bank) = k.buffer(&m.geometry, width)? {
+        // A shelf is broad off a passive coast with a wide sedimentary apron and
+        // narrow or absent where deep water comes close to shore.
+        let reach = |base: f64, spread: f64| super::ragged::Reach {
+            base,
+            spread,
+            chance: Chance::for_seed(m.id.0 as u64, "continental shelf"),
+        };
+        let bank = super::ragged::band(k, &super::ragged::rings(&m.geometry)?, reach(width, 1.))?;
+        if let Some(bank) = bank {
             banks.extend(world.copies(&bank));
         }
+        banks.extend(world.copies(&m.geometry));
         match &m.origin {
             LandOrigin::ShelfChain { mainland } => {
                 if let Some(parent) = land.land.iter().find(|g| g.id == *mainland) {
@@ -377,12 +386,8 @@ fn shelves(
                         )?;
                         let points = k.nearest_points(&island, &parent)?;
                         if points[0] != points[1] {
-                            if let Some(bank) = k.buffer(
-                                &Geometry::LineString {
-                                    coordinates: points.to_vec(),
-                                },
-                                width,
-                            )? {
+                            let link = vec![points.map(xy).to_vec()];
+                            if let Some(bank) = super::ragged::band(k, &link, reach(width, 0.4))? {
                                 banks.extend(world.copies(&bank));
                             }
                         }

@@ -23,7 +23,6 @@ fn carve(
 }
 
 struct Crust<'a> {
-    sampling: crate::scale::Scale,
     kernel: &'a dyn SpatialKernel,
     mass: &'a Landmass,
     bearing: f64,
@@ -154,14 +153,12 @@ pub(super) fn compose(
     mass: &Landmass,
     seed: u64,
     controls: StructureControls,
-    sampling: crate::scale::Scale,
     provinces: &mut Vec<Arc<Province>>,
 ) -> Result<(), String> {
     let draw = Chance::for_seed(seed, "crustal setting").about(&mass.id.to_bytes());
     let scale = k.area(&mass.geometry)?.sqrt();
     let bearing = controls.orientation + draw.signed([1., 0.]) * PI * 0.5;
     let crust = Crust {
-        sampling,
         kernel: k,
         mass,
         bearing,
@@ -170,7 +167,6 @@ pub(super) fn compose(
         controls,
     };
     let width = scale * draw.between([0., 0.], [0.028, 0.09]);
-    let interior = k.buffer(&mass.geometry, -width)?.and_then(polygon);
     if matches!(
         mass.origin,
         crate::continents::LandOrigin::OceanicIsland { .. }
@@ -193,12 +189,33 @@ pub(super) fn compose(
         )?);
         return Ok(());
     }
-    crust.margin(interior.as_ref(), width, provinces)?;
+    // The margin is as broad as its basins and accreted wedges make it: wide along
+    // one reach of coast, thin or missing where older interior rock reaches the sea.
+    let zone = ragged::band(
+        k,
+        &ragged::rings(&mass.geometry)?,
+        ragged::Reach {
+            base: width,
+            spread: 0.8,
+            chance: draw.nth(7),
+        },
+    )?;
+    let (margin, interior) = match zone {
+        Some(zone) => (
+            k.overlay(&mass.geometry, &zone, Overlay::Intersection)?
+                .and_then(polygon),
+            k.overlay(&mass.geometry, &zone, Overlay::Difference)?
+                .and_then(polygon),
+        ),
+        None => (None, Some(mass.geometry.clone())),
+    };
+    crust.margin(margin, interior.as_ref(), width, provinces)?;
     crust.interior(interior, provinces)
 }
 impl Crust<'_> {
     fn margin(
         &self,
+        mut margin: Option<Geometry>,
         interior: Option<&Geometry>,
         width: f64,
         provinces: &mut Vec<Arc<Province>>,
@@ -211,13 +228,10 @@ impl Crust<'_> {
             bearing,
             ..
         } = *self;
-        let mut margin = match interior {
-            Some(inside) => k
-                .overlay(&mass.geometry, inside, Overlay::Difference)?
-                .and_then(polygon),
-            None => Some(mass.geometry.clone()),
-        };
-        if let Some(inside) = interior {
+        // An arc stands off its coast at a steady distance above the subducting slab,
+        // so its guide is the shore set in by half the margin's typical width.
+        let guide = k.buffer(&mass.geometry, -0.5 * width)?.and_then(polygon);
+        if let (Some(inside), Some(_)) = (guide.as_ref(), interior) {
             for i in 0..2 {
                 let arc = draw.nth(i + 10);
                 let active = arc.unit([2., 0.]) < controls.activity * (1.2 - 0.45 * f64::from(i));
@@ -228,7 +242,12 @@ impl Crust<'_> {
                     arc,
                     Id::v5(mass.id, &[i as u8, 1]),
                 )?;
-                if let Some(belt) = k.buffer(&graph.geometry(), width * 1.2)? {
+                let reach = ragged::Reach {
+                    base: width * 1.2,
+                    spread: 0.5,
+                    chance: arc.nth(9),
+                };
+                if let Some(belt) = ragged::band(k, &ragged::paths(&graph.geometry()), reach)? {
                     if let Some(shape) = carve(k, &mut margin, &belt)? {
                         provinces.push(self.province(
                             i as u64,
@@ -295,10 +314,12 @@ impl Crust<'_> {
             if graph.edges.is_empty() {
                 continue;
             }
-            if let Some(belt) = k.buffer(
-                &graph.geometry(),
-                reach * local.between([4., 2.], [0.7, 2.1]),
-            )? {
+            let band = ragged::Reach {
+                base: reach * local.between([4., 2.], [0.7, 2.1]),
+                spread: 0.6,
+                chance: local.nth(9),
+            };
+            if let Some(belt) = ragged::band(k, &ragged::paths(&graph.geometry()), band)? {
                 if let Some(shape) = carve(k, &mut interior, &belt)? {
                     let rock = if local.indexed(19) < controls.diversity {
                         material
@@ -328,50 +349,42 @@ impl Crust<'_> {
             draw,
             bearing,
             controls,
+            scale,
             ..
         } = *self;
-        // Adjacent resistant and sedimentary blocks inherit the interior strike.
-        // Their contacts remain in place as material diversity or activity changes.
-        if let Some(rock) = &interior {
-            let bounds = k.bounds(rock)?;
-            let length = (bounds.2 - bounds.0).hypot(bounds.3 - bounds.1);
-            let belt = Belt {
-                sampling: self.sampling,
-                seed: draw.seed() as u32 as u64,
-                center: at(bounds, 0.5, 0.5),
-                radius: length,
-                bearing,
-            };
-            let bands = 2 + draw.one_of([9., 0.], 4);
-            for i in 0..bands {
-                let roll = draw.nth(i as i32 + 100);
-                let offset = (i as f64 + 0.5) / bands as f64 - 0.5;
-                let band = belt.stripe(offset, offset + roll.between([1., 1.], [0.032, 0.085]));
-                if let Some(shape) = carve(k, &mut interior, &band)? {
-                    let material = if roll.indexed(3) > controls.diversity {
-                        Material::Shield
-                    } else if roll.indexed(4) < 0.55 {
-                        Material::Sedimentary
-                    } else {
-                        Material::Metamorphic
-                    };
-                    provinces.push(self.province(
-                        i as u64 + 1000,
-                        shape,
-                        material,
-                        Graph::default(),
-                        bearing,
-                    )?);
-                }
-            }
-        }
-        if let Some(shape) = interior {
+        let Some(rock) = interior.take() else {
+            return Ok(());
+        };
+        // The rest of the interior is an assembly of terranes. The largest are old
+        // shield; the others take the rock their history left, as diversity allows.
+        // Their contacts stay in place as material diversity or activity changes.
+        let count = 3 + (4. / controls.spacing).round() as usize;
+        let terranes = terranes::partition(k, &rock, (bearing, scale), count, draw.nth(100))?;
+        if terranes.is_empty() {
             provinces.push(self.province(
                 u64::MAX,
-                shape,
+                rock,
                 Material::Shield,
                 Graph::default(),
                 bearing,
+            )?);
+            return Ok(());
+        }
+        for (i, t) in terranes.into_iter().enumerate() {
+            let roll = draw.nth(i as i32 + 100);
+            let material = if t.share > 0.2 || roll.indexed(3) > controls.diversity {
+                Material::Shield
+            } else if roll.indexed(4) < 0.55 {
+                Material::Sedimentary
+            } else {
+                Material::Metamorphic
+            };
+            provinces.push(self.province(
+                i as u64 + 1000,
+                t.geometry,
+                material,
+                Graph::default(),
+                t.strike,
             )?);
         }
         Ok(())
