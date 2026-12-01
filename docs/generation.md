@@ -61,30 +61,54 @@ World setup defaults to a cylindrical map covering both hemispheres. Choose open
 
 Draft, Standard and Fine set physical sampling distance. Setup estimates cell area, spacing and count for the selected extent. A region inherits the parent's quality unless the creator chooses another. Its scale level advances with selection depth and area. On small continental maps, the elevation grid retains enough samples across the extent to describe bays and mountain flanks. The setup estimate includes this adjustment. Street and ground derive sampling distance from the chosen hex size.
 
-Continental growth uses the selected resolution to size its Voronoi cells. Changing resolution can change which ground each continent occupies, even with the same seed. Shorelines, geological contacts, crest profiles and elevation each use the selected scale for their own sampling.
+Continental growth uses the selected resolution to size its Voronoi cells. Changing resolution can change which ground each continent occupies, even with the same seed. Coastal roughness reaches down to the growth cell, so a finer resolution adds bends to a jagged coast rather than smoothing it. Shorelines, geological contacts, crest profiles and elevation each use the selected scale for their own sampling.
 
 ### How a world is constructed
 
-1. **Allocate and grow land.** Continents budgets dry area after pinned outlines,
-   routes open-water passages across a coarse cost field, and grows competing
-   fronts on a jittered Voronoi partition. World dimensions determine the number of
-   sites, with enough sites across small worlds to resolve separate interiors. Changing the continent count changes how
-   many fronts compete on that partition. Each core needs room for its share of
-   land between the ocean passages, map edges and other cores. A front extends
-   through adjacent cells along its strike. Regional variations favour headlands
-   and embayments, and growth becomes less favourable as it approaches open
-   water. The bonus for touching existing land scales with cell width relative
-   to the size of the continent.
-2. **Open and finish the shore.** Continents ranks prospective crossings by the
-   smaller surviving block and the length cut through land. Fragmentation lowers
-   the resistance to opening a cut. An isthmus can divide while an equally large
-   compact mainland stays intact. Compatible cuts separate pieces along a common guide.
-   Interior cuts can enclose a sea or open into a bay.
+1. **Plan and grow land.** Continents budgets dry area after pinned outlines,
+   reserves a ragged open margin at the map edge, and grows competing fronts on a
+   jittered Voronoi partition. World dimensions determine the number of sites,
+   with enough sites across small worlds to resolve separate interiors. Changing
+   the continent count changes how many fronts compete on that partition. Each
+   core needs room for about half its continent and keeps clear of the plans
+   already drawn, so continents spread over latitude.
+
+   Each continent first draws a plan: one to four blocks that overlap, touch or
+   stand apart joined by a narrow wandering land bridge; a spine that wanders out
+   from each block's centre; and arms walked out from the spine as peninsulas and
+   panhandles. A block is no broader than the open water about it allows; the rest
+   of its area runs along a longer spine. Area lost to blocks or arms with no room
+   becomes further arms. A warp bends the plan so arms hook and blocks lean.
+   Regional variation in metres adds embayments and promontories. A regional
+   character field divides the coast into smooth and jagged reaches; Roughness sets
+   the jagged share. Jagged reaches carry a rough displacement in metres down to the
+   growth cell.
+
+   The front takes the most favourable free cell until it has its share. It stops
+   once its best remaining ground lies well outside its plan, and the share it could
+   not place passes to fronts with room. When every front has stopped short, all
+   reach a step further past their plans. Continents never take ground within two
+   cells of one another, so neighbours meet across a strait and keep the sizes their
+   shares give them.
+2. **Open passages.** After growth, a body of water enclosed by land and holding
+   at least half a percent of the map is joined to the world ocean. The strait
+   follows the cheapest crossing of land through a rough field of cost, so it finds
+   a narrow neck and wanders across it; it is one to three cells wide. Smaller
+   enclosed water stays an enclosed sea.
+3. **Open and finish the shore.** Continents ranks prospective crossings by the
+   smaller surviving block and the length cut through land. A break follows an
+   irregular course rather than a straight cut. Fragmentation lowers the resistance
+   to opening a cut. An isthmus can divide while an equally large compact mainland
+   stays intact. Compatible cuts separate pieces along a common guide. Most
+   detached blocks stay across a narrow rift sea. Greater fragmentation lets more of
+   them drift: the block turns about one end of the break and moves off, opening an
+   ocean wider at one end between conjugate shores, where the map and other land
+   leave room. Interior cuts can enclose a sea or open into a bay.
    Shelf islands follow a particular mainland reach. Independent
    oceanic tracks have emergent heads and submerged continuations. Shore
    refinement samples a shared displacement field along the whole coast in
    metres, then checks the resulting polygon components, holes and neighbours.
-3. **Divide and route the crust.** Geological structure partitions the margins
+4. **Divide and route the crust.** Geological structure partitions the margins
    and interiors, reserves inactive rock and cuts bands along the local strike.
    Activity selects which traces carry deformation. Offshore it partitions
    shelf, enclosed marine and deep ocean rock. Active margins supply paired arc
@@ -92,12 +116,12 @@ Continental growth uses the selected resolution to size its Voronoi cells. Chang
    strike set the orientation of a spreading centre. High-clearance stations
    along that direction supply ridge segments and the transforms between their
    displaced ends.
-4. **Build formations.** Landforms allocates major supports around pins and
+5. **Build formations.** Landforms allocates major supports around pins and
    resolves competing sites. Ranges carry linked crest heights and saddles.
    Plateaus and basins have a connected interior, edge grade and tilt.
    Fissures carry clustered vents, oceanic tracks carry tapering edifices and
    impact structures have excavation, rim preservation, ejecta and floor fill.
-5. **Realize the surface.** Elevation sets the shore datum and the broad grade.
+6. **Realize the surface.** Elevation sets the shore datum and the broad grade.
    It interpolates along and across the accepted traces, grades platforms by
    inward distance, takes the higher overlapping flank, applies excavations
    and fills basin floors. The existing adaptive surface samples these profiles

@@ -24,11 +24,13 @@ fn crossing(
             center[1] + extent * (u * s + v * c),
         )
     };
-    let bend = roll.noise(0.27, 3);
-    let mut ring: Vec<_> = (-24..=24)
+    // A break follows weakness in the crust, not a straight line: the conjugate shores
+    // keep matching bulges and re-entrants down to a few hundredths of the mainland.
+    let bend = roll.noise(0.27, 7);
+    let mut ring: Vec<_> = (-120..=120)
         .map(|i| {
-            let u = f64::from(i) / 20.;
-            point(u, 0.067 * bend.signed([u, 0.]))
+            let u = f64::from(i) / 100.;
+            point(u, 0.16 * bend.signed([u, 0.]))
         })
         .collect();
     let Some(axis) = k.clip_trace(
@@ -78,9 +80,79 @@ fn crossing(
         normal: [-s * sign, c * sign],
     }))
 }
-fn shift(p: &mut Position, normal: Point, amount: f64) {
-    let [x, y] = xy(*p);
-    *p = Position::xy(x + normal[0] * amount, y + normal[1] * amount);
+/// How a detached block leaves its mainland: turned about a pole by `turn` radians, then
+/// carried `distance` along the cut's normal. A narrow rift is a short carry without
+/// a turn; a drift opens an ocean that is wider at one end.
+#[derive(Clone, Copy)]
+struct Opening {
+    pole: Point,
+    turn: f64,
+    normal: Point,
+    distance: f64,
+}
+impl Opening {
+    fn apply(&self, [x, y]: Point, share: f64) -> Point {
+        let (s, c) = (self.turn * share).sin_cos();
+        let [dx, dy] = [x - self.pole[0], y - self.pole[1]];
+        let d = self.distance * share;
+        [
+            self.pole[0] + c * dx - s * dy + self.normal[0] * d,
+            self.pole[1] + s * dx + c * dy + self.normal[1] * d,
+        ]
+    }
+    fn moved(&self, block: &Geometry) -> Result<Geometry, String> {
+        let mut coords = polygons(block)?.to_vec();
+        for p in coords.iter_mut().flatten().flatten() {
+            *p = Position::XY(self.apply(xy(*p), 1.));
+        }
+        Ok(Geometry::MultiPolygon {
+            coordinates: coords,
+        })
+    }
+}
+/// The openings tried for a cut, widest first, ending with the narrow rift.
+fn openings(
+    cut: &Cut,
+    draw: Chance,
+    n: i32,
+    extent: f64,
+    narrow: f64,
+    drift: bool,
+) -> Vec<Opening> {
+    let r = draw.nth(40 + n);
+    let ends = crate::spatial::trace_paths(&cut.axis);
+    let pole = ends
+        .first()
+        .and_then(|line| {
+            if r.happens([0., 0.], 0.5) {
+                line.first()
+            } else {
+                line.last()
+            }
+        })
+        .map_or([0., 0.], |p| xy(*p));
+    let narrow = Opening {
+        pole,
+        turn: 0.,
+        normal: cut.normal,
+        distance: narrow * 2.,
+    };
+    if !drift {
+        return vec![narrow];
+    }
+    let wide = extent * r.between([1., 0.], [0.07, 0.2]);
+    let turn = r.signed([2., 0.]) * 0.25;
+    let mut tried: Vec<_> = [1., 0.6, 0.35]
+        .iter()
+        .map(|share| Opening {
+            pole,
+            turn: turn * share,
+            normal: cut.normal,
+            distance: wide * share,
+        })
+        .collect();
+    tried.push(narrow);
+    tried
 }
 fn ranked_cuts(
     k: &dyn SpatialKernel,
@@ -104,11 +176,15 @@ fn ranked_cuts(
     candidates.sort_by(|a, b| b.score.total_cmp(&a.score));
     Ok(candidates)
 }
+/// Whether a moved block has room where it lands: inside the map and clear of other land.
+pub(super) type Room<'a> = &'a dyn Fn(&Geometry) -> Result<bool, String>;
+
 pub(super) fn rift(
     k: &dyn SpatialKernel,
     shape: Geometry,
     seed: u64,
     fragmentation: f64,
+    room: Room,
 ) -> Result<(Geometry, LandOrigin), String> {
     let draw = Chance::for_seed(seed, "continental extension");
     let limit = (fragmentation * (1.4 + 2.2 * draw.indexed(7)) + draw.indexed(0)).floor() as usize;
@@ -123,10 +199,13 @@ pub(super) fn rift(
     // through a compact mainland requires much greater extension.
     let resistance = (1. - fragmentation) * draw.between([5., 1.], [0.95, 2.15]);
     let opening = extent * draw.between([2., 0.], [0.016, 0.052]);
+    // Greater extension carries more detached blocks off as separate continents with an
+    // ocean between conjugate shores; the rest stay across a narrow rift sea.
+    let drifting = 0.15 + 0.6 * fragmentation;
     let mut mainland = shape;
     let mut detached = vec![];
     let mut guides = vec![];
-    for cut in candidates {
+    for (n, cut) in candidates.into_iter().enumerate() {
         if cut.score < resistance {
             break;
         }
@@ -142,22 +221,25 @@ pub(super) fn rift(
         if k.area(&rest)? < 0.24 * area {
             continue;
         }
-        let mut coords = polygons(&cut.block)?.to_vec();
-        for p in coords.iter_mut().flatten().flatten() {
-            shift(p, cut.normal, opening * 2.);
-        }
-        let moved = Geometry::MultiPolygon {
-            coordinates: coords,
-        };
-        if k.relation(&moved, &rest, atlas_map::spatial::Predicate::Intersects)? {
-            continue;
-        }
         let mut paths = crate::spatial::trace_paths(&cut.axis);
         if paths.is_empty() {
             continue;
         }
+        let drift = draw.nth(60 + n as i32).happens([0., 0.], drifting);
+        let mut chosen = None;
+        for o in openings(&cut, draw, n as i32, extent, opening, drift) {
+            let moved = o.moved(&cut.block)?;
+            if !k.relation(&moved, &rest, atlas_map::spatial::Predicate::Intersects)?
+                && room(&moved)?
+            {
+                chosen = Some((o, moved));
+                break;
+            }
+        }
+        let Some((o, moved)) = chosen else { continue };
+        // The guide runs midway between the conjugate shores.
         for p in paths.iter_mut().flatten() {
-            shift(p, cut.normal, opening);
+            *p = Position::XY(o.apply(xy(*p), 0.5));
         }
         mainland = rest;
         detached.push(moved);
@@ -477,6 +559,76 @@ mod tests {
     use atlas_gis::geometry::NativeGeos;
     use atlas_map::regions::rectangle;
 
+    fn open(_: &Geometry) -> Result<bool, String> {
+        Ok(true)
+    }
+
+    /// The widest water between any two of the parts.
+    fn widest_gap(k: &NativeGeos, parts: &Geometry) -> f64 {
+        let blocks: Vec<_> = polygons(parts)
+            .unwrap()
+            .iter()
+            .map(|p| Geometry::Polygon {
+                coordinates: p.clone(),
+            })
+            .collect();
+        let mut widest = 0_f64;
+        for (i, a) in blocks.iter().enumerate() {
+            for b in &blocks[i + 1..] {
+                widest = widest.max(k.distance(a, b).unwrap());
+            }
+        }
+        widest
+    }
+
+    /// How many guides there are and how many bend away from their chord.
+    fn bent_guides(k: &NativeGeos, axis: &Geometry) -> (usize, usize) {
+        let lines = crate::spatial::trace_paths(axis);
+        let bent = lines
+            .iter()
+            .filter(|line| {
+                let [a, b] = [line[0], line[line.len() - 1]].map(xy);
+                let chord = (b[0] - a[0]).hypot(b[1] - a[1]);
+                let length = k
+                    .length(&Geometry::LineString {
+                        coordinates: (*line).clone(),
+                    })
+                    .unwrap();
+                length > 1.02 * chord
+            })
+            .count();
+        (lines.len(), bent)
+    }
+
+    #[test]
+    fn extension_drifts_blocks_across_an_ocean_along_an_irregular_break() {
+        let k = NativeGeos::new(0.01).unwrap();
+        let land = rectangle(Bounds(0., 0., 2_000_000., 1_000_000.));
+        let extent = 2_000_000_f64.hypot(1_000_000.);
+        let (mut widest, mut breaks, mut bent) = (0_f64, 0, 0);
+        for seed in [3, 5, 7, 11, 13, 17] {
+            let (parts, origin) = rift(&k, land.clone(), seed, 1., &open).unwrap();
+            if let LandOrigin::Rifted { axis, .. } = origin {
+                widest = widest.max(widest_gap(&k, &parts));
+                let (n, b) = bent_guides(&k, &axis);
+                breaks += n;
+                bent += b;
+            }
+        }
+        // The widest narrow rift is about a tenth of the mainland's extent.
+        assert!(widest > 0.11 * extent, "widest opening {}", widest / extent);
+        assert!(
+            breaks > 0 && bent * 3 >= breaks * 2,
+            "{bent} of {breaks} breaks bend"
+        );
+        // With no room anywhere, nothing detaches.
+        for seed in [3, 5, 7] {
+            let (parts, origin) = rift(&k, land.clone(), seed, 1., &|_| Ok(false)).unwrap();
+            assert!(matches!(origin, LandOrigin::Continental));
+            assert_eq!(polygons(&parts).unwrap().len(), 1);
+        }
+    }
+
     #[test]
     fn a_short_neck_separates_substantial_conjugate_blocks() {
         let k = NativeGeos::new(0.01).unwrap();
@@ -489,14 +641,14 @@ mod tests {
             .unwrap()
             .unwrap();
         let area = k.area(&land).unwrap();
-        let (whole, _) = rift(&k, land.clone(), 11, 0.).unwrap();
+        let (whole, _) = rift(&k, land.clone(), 11, 0., &open).unwrap();
         assert_eq!(polygons(&whole).unwrap().len(), 1);
         let compact = rectangle(Bounds(0., 0., area.sqrt(), area.sqrt()));
         let breaks_at_moderate_extension = |shape: &Geometry| {
             [11, 13, 17, 41]
                 .into_iter()
                 .filter(|&seed| {
-                    let (_, origin) = rift(&k, shape.clone(), seed, 0.45).unwrap();
+                    let (_, origin) = rift(&k, shape.clone(), seed, 0.45, &open).unwrap();
                     matches!(origin, LandOrigin::Rifted { .. })
                 })
                 .count()
@@ -504,7 +656,7 @@ mod tests {
         assert!(breaks_at_moderate_extension(&land) > breaks_at_moderate_extension(&compact));
         let mut necks = 0;
         for seed in [11, 13, 17, 41] {
-            let (parts, origin) = rift(&k, land.clone(), seed, 1.).unwrap();
+            let (parts, origin) = rift(&k, land.clone(), seed, 1., &open).unwrap();
             let LandOrigin::Rifted { axis, .. } = origin else {
                 continue;
             };

@@ -81,7 +81,7 @@
   },
   "items": [
     {
-      "Algorithm direction": "Reserve open-water passages and grow connected land from an area budget. Rank cuts by crossing length and the size of the surviving blocks, place shelf chains and oceanic islands, then refine the shoreline while preserving its topology.",
+      "Algorithm direction": "Grow each continent from a plan of blocks, wandering spines, walked arms and narrow bridges, bent by a warp and roughened in metres down to the growth cell, with smooth and jagged reaches set by a regional character field. Continents keep a strait between them. After growth, join large enclosed water to the world ocean through straits that follow the cheapest randomized crossing of land. Rank cuts by crossing length and the size of the surviving blocks along irregular breaks, let some blocks drift into an opening ocean, place shelf chains and oceanic islands, then refine the shoreline while preserving its topology.",
       "Authoring controls": "Land fraction, continent size/count distribution, fragmentation and coast character. Pin or redraw an outline, or declare an island with a location domain and physical reach. Construct its free shoreline in eligible open water.",
       "Inputs": "Planar map extent, product seed and authored coast outlines. Regional refinement also reads its captured parent landmass topology.",
       "Name": "Continents",

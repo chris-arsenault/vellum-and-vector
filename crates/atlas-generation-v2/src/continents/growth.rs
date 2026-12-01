@@ -12,9 +12,12 @@ struct Mesh {
     // Distance in metres to the nearest reserved ocean margin.
     ocean_room: atlas_hpc::FloatList,
     cell_area: f64,
+    dimensions: (usize, usize),
 }
 const FREE: usize = usize::MAX;
 const OCEAN: usize = FREE - 1;
+// Ground under a pinned coast: land that growth never takes.
+const PINNED: usize = FREE - 2;
 fn mesh_dimensions(width: f64, height: f64, scale: Scale) -> Result<(usize, usize), String> {
     let spacing = scale
         .measures(Bounds(0., 0., width, height), None)
@@ -147,10 +150,35 @@ impl Mesh {
             sites,
             owners,
             cell_area: width * height / (cols * rows) as f64,
+            dimensions: (cols, rows),
         })
     }
     fn neighbours(&self, i: usize) -> impl Iterator<Item = usize> + '_ {
         self.links[i].iter().map(|&n| n as usize)
+    }
+    /// Whether ground another front has taken lies within two links of a site.
+    fn near_other(&self, i: usize, owner: usize) -> bool {
+        let other = |j: usize| self.owners[j] < PINNED && self.owners[j] != owner;
+        self.neighbours(i)
+            .any(|n| other(n) || self.neighbours(n).any(other))
+    }
+    /// The room to open water in metres at the site whose jittered lattice cell holds
+    /// `p`, where that site is still free.
+    fn ground(&self, [x, y]: Point) -> Option<f64> {
+        let (cols, rows) = self.dimensions;
+        let frame = self.world.bounds;
+        let u = (x - frame.0) / (frame.2 - frame.0);
+        let u = if self.world.width().is_some() {
+            u.rem_euclid(1.)
+        } else {
+            u
+        };
+        let v = (y - frame.1) / (frame.3 - frame.1);
+        if !(0.0..1.).contains(&u) || !(0.0..1.).contains(&v) {
+            return None;
+        }
+        let i = (v * rows as f64) as usize * cols + (u * cols as f64) as usize;
+        (self.owners[i] == FREE).then(|| self.ocean_room[i])
     }
     fn connected_ground(&self) -> (Vec<usize>, Vec<f64>) {
         let mut sets = atlas_hpc::UnionFind::new(self.sites.len());
@@ -193,7 +221,7 @@ impl Mesh {
                 .zip(k.covers_points(&pin.geometry, &positions)?)
             {
                 if covered {
-                    *owner = OCEAN;
+                    *owner = PINNED;
                 }
             }
         }
@@ -206,65 +234,38 @@ impl Mesh {
         draw: Chance,
         fraction: f64,
         pins: &[Arc<Landmass>],
-    ) -> Result<Option<Geometry>, String> {
+    ) -> Result<(), String> {
         self.exclude_pins(k, pins)?;
-        // Open lanes span the frame, meandering between the two facing ocean ends.
+        // The open margin repels growth over its whole width but reserves only its
+        // outer part, so a coast near the map edge is shaped by the continent's own
+        // field rather than ruled parallel to the frame. Passages between ocean
+        // basins are cut after growth, where the land allows (`passages`).
         let boundary = draw.noise(span(frame) * 0.31, 3);
+        // Reserved water has a ragged edge in metres, so a coast that reaches it is
+        // as broken as any other rather than ruled along a smooth margin. The
+        // raggedness only widens the margin.
+        let ragged = super::body::detail(draw.nth(9), 180_000.);
+        let cell = self.cell_area.sqrt();
+        let edges: Vec<f64> = self
+            .sites
+            .iter()
+            .map(|&p| {
+                (30_000. * self.world.sample(p, |q| ragged.sample(q, cell))
+                    / super::body::DETAIL_SPREAD)
+                    .abs()
+            })
+            .collect();
         for (i, &p) in self.sites.iter().enumerate() {
             let inset = span(frame)
                 * (0.06 + 0.065 * self.world.sample(p, |q| boundary.signed(q)))
-                * (1. - fraction);
+                * (1. - fraction)
+                + edges[i];
             self.ocean_room[i] -= inset;
-            if self.ocean_room[i] < 0. {
+            if self.ocean_room[i] + 0.7 * inset < 0. {
                 self.owners[i] = OCEAN;
             }
         }
-        let lanes = 1 + draw.one_of([1., 0.], 3);
-        let mut channels = vec![];
-        for lane in 0..lanes {
-            let roll = draw.nth(lane as i32);
-            let horizontal = roll.indexed(0) < 0.5;
-            let mid = (lane as f64 + roll.between([2., 0.], [0.2, 0.8])) / lanes as f64;
-            let route = ocean_route(
-                frame,
-                roll,
-                horizontal,
-                mid,
-                horizontal && self.world.width().is_some(),
-            );
-            let width = span(frame) * (1. - fraction) * roll.between([3., 0.], [0.045, 0.105])
-                / lanes as f64;
-            if width <= 0. {
-                continue;
-            }
-            let routes = self.world.copies(&route);
-            let axis = LineIndex::new(routes.iter().flat_map(|r| {
-                let Geometry::LineString { coordinates } = r else {
-                    unreachable!()
-                };
-                coordinates
-                    .windows(2)
-                    .map(|w| (Id::NIL, xy(w[0]), xy(w[1])))
-            }));
-            let banks = roll.noise(span(frame) * 0.22, 4);
-            for (i, &p) in self.sites.iter().enumerate() {
-                let (_, distance) = axis.nearest(p).expect("ocean route has segments");
-                let room =
-                    distance - width * (1. + 0.6 * self.world.sample(p, |q| banks.signed(q)));
-                self.ocean_room[i] = self.ocean_room[i].min(room);
-                if room < 0. {
-                    self.owners[i] = OCEAN;
-                }
-            }
-            if let Some(channel) = k.buffer(&route, width * 0.35)? {
-                channels.extend(self.world.copies(&channel));
-            }
-        }
-        if channels.is_empty() {
-            Ok(None)
-        } else {
-            k.union_all(&channels)
-        }
+        Ok(())
     }
 }
 
@@ -274,39 +275,34 @@ struct Front {
     core: Point,
     target: f64,
     cells: atlas_hpc::CellList,
-    candidates: BinaryHeap<(i64, usize)>,
-    heading: f64,
-    stretch: f64,
+    // Ranked by the whole score; the second term is the body's own score.
+    candidates: BinaryHeap<(i64, i64, usize)>,
     radius: f64,
     ocean_weight: f64,
-    grain: crate::chance::Noise,
-    margin: crate::chance::Noise,
+    body: super::body::Body,
+    // Its best remaining ground lies beyond its body; it takes no more.
+    spent: bool,
 }
 impl Front {
+    /// Whether the front can still take ground.
+    fn open(&self) -> bool {
+        !self.spent && !self.candidates.is_empty()
+    }
     fn annex(&mut self, mesh: &mut Mesh, i: usize, owner: usize) {
         mesh.owners[i] = owner;
         self.cells.push(i as u32);
-        let (s, c) = self.heading.sin_cos();
         for n in mesh.neighbours(i).filter(|&n| mesh.owners[n] == FREE) {
-            let [x, y] = [
-                mesh.world.dx(mesh.sites[n][0] - self.core[0]),
-                mesh.sites[n][1] - self.core[1],
-            ];
             let contact = mesh
                 .neighbours(n)
                 .filter(|&j| mesh.owners[j] == owner)
                 .count();
-            let along = (c * x + s * y) / self.stretch;
-            let across = (-s * x + c * y) * self.stretch;
             // One additional contact can advance a front by about one cell width.
             let join = contact as f64 * mesh.cell_area.sqrt() / self.radius;
             let room = (mesh.ocean_room[n] / self.radius).clamp(0., 1.);
-            let score = join
-                + self.grain.signed([along, across])
-                + 0.65 * mesh.world.sample(mesh.sites[n], |p| self.margin.signed(p))
-                - along.hypot(across) / self.radius
-                - self.ocean_weight * (1. - room).powi(2);
-            self.candidates.push(((score * 1e6) as i64, n));
+            let body = self.body.score(mesh.world, self.core, mesh.sites[n]);
+            let score = join + body - self.ocean_weight * (1. - room).powi(2);
+            self.candidates
+                .push(((score * 1e6) as i64, (body * 1e6) as i64, n));
         }
     }
 }
@@ -333,7 +329,7 @@ pub(super) fn assemble(
         })
         .transpose()?;
     let chart_pins = pin_images.as_ref().map_or(pins, |p| p.land.as_slice());
-    let ocean = mesh.reserve(k, frame, draw, c.land_fraction, chart_pins)?;
+    mesh.reserve(k, frame, draw, c.land_fraction, chart_pins)?;
     let frame_area = scale.measures(frame, None).area(1.);
     let budget = available_cells(
         k,
@@ -342,7 +338,12 @@ pub(super) fn assemble(
         c.land_fraction * frame_area,
         mesh.cell_area,
     )?;
-    let fronts = grow(&mut mesh, seed, c, pins, budget);
+    let mut fronts = grow(&mut mesh, seed, c, pins, budget);
+    let courses = passages::open(&mut mesh, draw.nth(70));
+    for (owner, f) in fronts.iter_mut().enumerate() {
+        f.cells.retain(|&i| mesh.owners[i as usize] == owner);
+    }
+    let ocean = straits(k, world, &courses, mesh.cell_area.sqrt())?;
     let mut land = pins.to_vec();
     let mut occupied = if pins.is_empty() {
         None
@@ -360,31 +361,39 @@ pub(super) fn assemble(
             None => Some(channel.clone()),
         };
     }
-    for f in fronts {
-        let cells: Vec<_> = f
-            .cells
-            .iter()
-            .filter_map(|&i| {
-                let i = i as usize;
-                let x = mesh.sites[i][0] - f.core[0];
-                mesh.cells[i]
-                    .as_ref()
-                    .map(|g| atlas_map::regions::translate(g, world.dx(x) - x))
-            })
-            .collect();
-        let Some(outline) = k.union_all(&cells)? else {
-            continue;
-        };
-        let inset = mesh.cell_area.sqrt() * 0.09;
-        // Round the cell fronts and reserve narrow passages between neighbouring groups.
-        let Some(inner) = k.buffer(&outline, -2. * inset)?.and_then(polygon) else {
-            continue;
-        };
-        let Some(outline) = k.buffer(&inner, 1.65 * inset)?.and_then(polygon) else {
+    let mut outlines = fronts
+        .iter()
+        .map(|f| outline(k, &mesh, world, f))
+        .collect::<Result<Vec<_>, _>>()?;
+    let gap = 2. * mesh.cell_area.sqrt();
+    for (i, f) in fronts.iter().enumerate() {
+        let Some(outline) = outlines[i].take() else {
             continue;
         };
         let cut = super::breakup::embayment(k, &outline, f.key, c.fragmentation)?;
-        let (shape, origin) = super::breakup::rift(k, cut, f.key, c.fragmentation)?;
+        // A detached block may only drift where no other continent lies or will lie.
+        let mut others: Vec<_> = outlines[i + 1..]
+            .iter()
+            .flatten()
+            .flat_map(|g| world.copies(g))
+            .collect();
+        others.extend(occupied.clone());
+        let obstacle = if others.is_empty() {
+            None
+        } else {
+            k.union_all(&others)?
+        };
+        let room = |moved: &Geometry| -> Result<bool, String> {
+            let b = k.bounds(moved)?;
+            if world.margin([b.0, b.1]) < gap || world.margin([b.2, b.3]) < gap {
+                return Ok(false);
+            }
+            match &obstacle {
+                Some(o) => Ok(k.distance(moved, o)? > gap),
+                None => Ok(true),
+            }
+        };
+        let (shape, origin) = super::breakup::rift(k, cut, f.key, c.fragmentation, &room)?;
         let clip = if let Some(w) = world.width() {
             Bounds(frame.0 - w, frame.1, frame.2 + w, frame.3)
         } else {
@@ -413,6 +422,35 @@ pub(super) fn assemble(
         }));
     }
     Ok((Continents { land }, ocean))
+}
+
+/// A front's cells joined into one shore, rounded at the cell corners.
+fn outline(
+    k: &dyn SpatialKernel,
+    mesh: &Mesh,
+    world: WorldFrame,
+    f: &Front,
+) -> Result<Option<Geometry>, String> {
+    let cells: Vec<_> = f
+        .cells
+        .iter()
+        .filter_map(|&i| {
+            let i = i as usize;
+            let x = mesh.sites[i][0] - f.core[0];
+            mesh.cells[i]
+                .as_ref()
+                .map(|g| atlas_map::regions::translate(g, world.dx(x) - x))
+        })
+        .collect();
+    let Some(outline) = k.union_all(&cells)? else {
+        return Ok(None);
+    };
+    let inset = mesh.cell_area.sqrt() * 0.09;
+    // Round the cell fronts and reserve narrow passages between neighbouring groups.
+    let Some(inner) = k.buffer(&outline, -2. * inset)?.and_then(polygon) else {
+        return Ok(None);
+    };
+    Ok(k.buffer(&inner, 1.65 * inset)?.and_then(polygon))
 }
 
 fn grow(
@@ -453,12 +491,7 @@ fn grow(
         let roll = draw.about(&id.to_bytes());
         let target = budget * weight / total;
         let radius = (target.max(1.) * mesh.cell_area).sqrt();
-        let grain = roll.noise(radius * 0.64, 5);
-        // Regional embayments and promontories keep their physical reach as
-        // the continent's overall area and the number of growth sites change.
-        let margin = roll
-            .nth(1)
-            .noise(roll.between([5., 8.], [140_000., 320_000.]), 3);
+        let site = roll.noise(radius * 0.64, 3);
         let ocean_weight = 3. * (1. - c.land_fraction);
         let core = (0..mesh.sites.len())
             .filter(|&i| mesh.owners[i] == FREE)
@@ -471,50 +504,136 @@ fn grow(
                             / (radius + f.radius)
                     })
                     .fold(1.5, f64::min);
-                let room = (mesh.ocean_room[i] / radius).clamp(0., 1.);
+                // A core needs room for about half its continent from the open margin;
+                // beyond that, room is no reason to prefer a site, so cores spread over
+                // latitude instead of lining up along the middle of the map.
+                let room = (mesh.ocean_room[i] / (0.5 * radius)).clamp(0., 1.);
                 let group = groups[i];
                 let committed = (assigned[group] + target) / capacity[group];
-                ((clearance
-                    + ocean_weight * room
-                    + mesh
-                        .world
-                        .sample(p, |q| grain.signed(q) + 0.65 * margin.signed(q))
-                    - 4. * committed * committed)
+                // A new core keeps well clear of the bodies already planned.
+                let claimed: f64 = fronts
+                    .iter()
+                    .map(|f| (2.5 - f.body.reach(mesh.world, f.core, p)).max(0.).powi(2))
+                    .sum();
+                ((clearance + ocean_weight * room + mesh.world.sample(p, |q| site.signed(q))
+                    - 4. * committed * committed
+                    - 4. * claimed)
                     * 1e6) as i64
             });
         let Some(core) = core else { break };
         assigned[groups[core]] += target;
-        let mut front = Front {
+        let body = super::body::plan(
+            mesh.sites[core],
+            target * mesh.cell_area,
+            roll,
+            (mesh.cell_area.sqrt(), c.roughness),
+            |p| {
+                mesh.ground(p).filter(|_| {
+                    fronts
+                        .iter()
+                        .all(|f| f.body.reach(mesh.world, f.core, p) > 1.3)
+                })
+            },
+        );
+        fronts.push(Front {
             id,
             key: seed.wrapping_add(7981 * (group as u64 + 1)),
             core: mesh.sites[core],
             target,
             cells: vec![],
             candidates: BinaryHeap::new(),
-            heading: roll.angle([1., 2.]),
-            stretch: roll.between([2., 2.], [0.8, 2.4]),
             radius,
             ocean_weight,
-            grain,
-            margin,
-        };
-        front.annex(mesh, core, fronts.len());
-        fronts.push(front);
+            body,
+            spent: false,
+        });
+        let owner = fronts.len() - 1;
+        fronts[owner].annex(mesh, core, owner);
     }
+    flood(mesh, &mut fronts);
+    fronts
+}
+
+/// The body score below which a front's best remaining ground lies well outside its
+/// body: the front is spent and stops rather than fill ground its plan does not hold.
+const SPENT: f64 = -1.5;
+/// How far past their bodies spent fronts may reach, a step at a time, while the
+/// world still lacks the land its controls ask for.
+const RELAXED: [f64; 2] = [-3., 0.25];
+
+/// Each front in turn, the one furthest from its share first, takes its most
+/// favourable free site until it has its share, is spent or has nothing left to take.
+/// The share a spent front could not place passes to the fronts that still have room;
+/// when every front is spent, all reach a step further past their bodies.
+fn flood(mesh: &mut Mesh, fronts: &mut [Front]) {
+    let mut floor = SPENT;
+    loop {
+        take(mesh, fronts, floor);
+        if !pass_on(fronts, &mut floor) {
+            break;
+        }
+    }
+}
+
+/// The fronts take ground in turn until each has its share or cannot go on.
+fn take(mesh: &mut Mesh, fronts: &mut [Front], floor: f64) {
     while let Some((owner, f)) = fronts
         .iter_mut()
         .enumerate()
-        .filter(|(_, f)| !f.candidates.is_empty() && (f.cells.len() as f64) < f.target)
+        .filter(|(_, f)| f.open() && (f.cells.len() as f64) < f.target)
         .min_by(|(_, a), (_, b)| {
             (a.cells.len() as f64 / a.target).total_cmp(&(b.cells.len() as f64 / b.target))
         })
     {
-        let (_, next) = f.candidates.pop().unwrap();
-        if mesh.owners[next] == FREE {
-            f.annex(mesh, next, owner);
+        let top = f.candidates.pop().unwrap();
+        // Continents that meet leave a strait of at least two cells between them, so
+        // each keeps the size its share gives it. Composite continents come from the
+        // blocks of one plan.
+        if mesh.near_other(top.2, owner) {
+            continue;
+        }
+        if (top.1 as f64) < floor * 1e6 {
+            f.candidates.push(top);
+            f.spent = true;
+        } else if mesh.owners[top.2] == FREE {
+            f.annex(mesh, top.2, owner);
         }
     }
-    fronts
+}
+
+/// Passes the share stopped fronts could not place to the fronts still open, first
+/// letting every front reach a step further when none is. False when nothing is left
+/// to place or no front can take it.
+fn pass_on(fronts: &mut [Front], floor: &mut f64) -> bool {
+    let mut unplaced = 0.;
+    for f in fronts.iter_mut().filter(|f| !f.open()) {
+        unplaced += (f.target - f.cells.len() as f64).max(0.);
+        f.target = f.target.min(f.cells.len() as f64);
+    }
+    if unplaced < 1. {
+        return false;
+    }
+    if !fronts.iter().any(Front::open) {
+        *floor -= RELAXED[1];
+        if *floor < RELAXED[0] {
+            return false;
+        }
+        for f in fronts.iter_mut() {
+            f.spent = false;
+        }
+    }
+    let open: f64 = fronts
+        .iter()
+        .filter(|f| f.open())
+        .map(|f| f.radius * f.radius)
+        .sum();
+    if open <= 0. {
+        return false;
+    }
+    for f in fronts.iter_mut().filter(|f| f.open()) {
+        f.target += unplaced * f.radius * f.radius / open;
+    }
+    true
 }
 
 pub(super) fn finish(
@@ -592,66 +711,33 @@ pub(super) fn finish(
     Ok(())
 }
 
-fn ocean_route(
-    frame: Bounds,
-    draw: Chance,
-    horizontal: bool,
-    middle: f64,
-    closed: bool,
-) -> Geometry {
-    const STATIONS: usize = 13;
-    const ROWS: usize = 15;
-    let mut back = [[0usize; ROWS]; STATIONS];
-    let mut cost = [f64::INFINITY; ROWS];
-    let start = (middle * (ROWS - 1) as f64).round() as usize;
-    cost[start] = 0.;
-    let noise = draw.noise(span(frame) * 0.43, 2);
-    let station = |i: usize, j: usize| {
-        let u = i as f64 / (STATIONS - 1) as f64;
-        let v = (j as f64
-            + draw.signed([
-                if closed && i == STATIONS - 1 {
-                    0.
-                } else {
-                    i as f64
-                },
-                j as f64,
-            ]) * 0.26)
-            / (ROWS - 1) as f64;
-        if horizontal {
-            at(frame, u, v)
-        } else {
-            at(frame, v, u)
+/// The cut straits as water that later shore displacement and land must leave open.
+fn straits(
+    k: &dyn SpatialKernel,
+    world: WorldFrame,
+    courses: &[Vec<Point>],
+    cell: f64,
+) -> Result<Option<Geometry>, String> {
+    let mut channels = vec![];
+    for course in courses.iter().filter(|c| c.len() > 1) {
+        // Follow the course across the longitude seam without jumping back.
+        let mut line = vec![course[0]];
+        for p in &course[1..] {
+            let last = line[line.len() - 1];
+            line.push([last[0] + world.dx(p[0] - last[0]), p[1]]);
         }
-    };
-    for (i, links) in back.iter_mut().enumerate().skip(1) {
-        let mut next = [0.; ROWS];
-        for j in 0..ROWS {
-            let p = station(i, j);
-            let (parent, value) = (j.saturating_sub(2)..=(j + 2).min(ROWS - 1))
-                .map(|from| (from, cost[from] + 0.14 * j.abs_diff(from) as f64))
-                .min_by(|a, b| a.1.total_cmp(&b.1))
-                .unwrap();
-            links[j] = parent;
-            next[j] = value
-                + 0.8 * noise.signed(p)
-                + 0.75 * (j as f64 / (ROWS - 1) as f64 - middle).abs();
+        let route = Geometry::LineString {
+            coordinates: line.into_iter().map(Position::XY).collect(),
+        };
+        if let Some(channel) = k.buffer(&route, 0.3 * cell)? {
+            channels.extend(world.copies(&channel));
         }
-        cost = next;
     }
-    let end = (middle + draw.signed([4., 2.]) * 0.30).clamp(0.08, 0.92);
-    let mut j = if closed {
-        start
+    if channels.is_empty() {
+        Ok(None)
     } else {
-        (end * (ROWS - 1) as f64).round() as usize
-    };
-    let mut path = vec![];
-    for i in (0..STATIONS).rev() {
-        path.push(Position::XY(station(i, j)));
-        j = back[i][j];
+        k.union_all(&channels)
     }
-    path.reverse();
-    Geometry::LineString { coordinates: path }
 }
 
 fn available_cells(
@@ -843,3 +929,7 @@ mod resolution {
         assert!(changed_area(&coarse, &dense) + changed_area(&dense, &coarse) < 0.1 * moved);
     }
 }
+
+mod passages;
+#[cfg(test)]
+mod shape;

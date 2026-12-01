@@ -7,6 +7,7 @@ use atlas_map::{
 };
 use serde::{Deserialize, Serialize};
 use std::{f64::consts::TAU, rc::Rc, sync::Arc};
+mod body;
 mod breakup;
 mod growth;
 

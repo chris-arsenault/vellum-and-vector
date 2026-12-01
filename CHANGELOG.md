@@ -4,6 +4,13 @@ All notable user-visible changes are recorded here.
 
 ## Unreleased
 
+- Continents are now built from blocks, wandering spines, peninsulas, panhandles and
+  isthmuses, with smooth and jagged reaches of coast. Finer resolution adds coastal
+  detail. Ocean lanes no longer cut the map into strips: straits open after growth
+  where large seas would be enclosed. Some rifted blocks drift apart across an
+  opening ocean. Continents spread over latitude instead of lining up along the middle
+  of the map. [Generation guide](docs/generation.md#how-a-world-is-constructed)
+
 - Added world and regional magic, climate, hydrology, ecology and civilization processes,
   city district composition, and street and outdoor ground composition. The Generation
   sidebar exposes each active process and publishes edits and rerolls with Undo.

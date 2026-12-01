@@ -55,14 +55,14 @@
   "items": [
     {
       "Acceptance": "Compare whole worlds at matching settings for the distribution of land among major masses, the spacing of ocean basins, and the continuity or breakup of peninsulas and island arcs. Rerolls retain pinned coasts.",
-      "Behavior": "Budget dry area and route open water. Site continent cores by their area, separation, and room between ocean margins. Grow connected Voronoi fronts by remaining share, physical cell width at contacts, strike, clearance from water and regional variation in metres. Rank compatible cuts, separate their conjugate shores, cut embayments or inland seas, place shelf and oceanic island systems, then displace shores in a shared spatial field and classify them.",
+      "Behavior": "Budget dry area and reserve a ragged open margin. Site continent cores by their area, separation, clearance from earlier plans and room for about half the continent. Plan each continent as blocks, wandering spines, walked arms and bridges sized to the open ground, bent by a warp, with regional variation and coast roughness in metres and a character field dividing smooth from jagged reaches. Flood each plan on the Voronoi partition by remaining share; a front stops beyond its plan and passes its unplaced share on, and continents keep a strait between them. Join large enclosed water to the world ocean through straits on the cheapest randomized crossing. Rank compatible cuts along irregular breaks, separate conjugate shores across a rift sea or a drifting ocean opening where there is room, cut embayments or inland seas, place shelf and oceanic island systems, then displace shores in a shared spatial field and classify them.",
       "Inherited and boundary inputs": "Physical world bounds, longitude boundary, latitude limits, detail level, product seed and pinned land outlines.",
       "Map types": [
         "World"
       ],
       "Process ID": "continents",
       "Realization": "Identified land polygons, coastlines and marine connectivity, with mainland affinity for shelf chains, opening axes for rifted groups and tracks for oceanic islands.",
-      "Resolution semantics": "Allocate continental interiors on a partition sized from the selected resolution with enough sites across small extents. Sample shoreline bends at the selected physical spacing and at the wavelengths needed to retain bays and peninsulas. On a cylinder, growth neighbours and water passages connect across longitude.",
+      "Resolution semantics": "Allocate continental interiors on a partition sized from the selected resolution with enough sites across small extents. Coast roughness reaches the growth cell, so finer resolution adds bends. Sample shoreline bends at the selected physical spacing and at the wavelengths needed to retain bays and peninsulas. On a cylinder, growth neighbours, plans and straits connect across longitude.",
       "Status": "Implemented",
       "Strategy ID": "world-composition"
     },
