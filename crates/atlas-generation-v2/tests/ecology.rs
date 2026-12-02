@@ -32,18 +32,12 @@ fn run_cover(
     let up = Upstream::of(Cover::ID).with(soils).with(biomes);
     Cover::generate(d, &up, seed, c, parent)
 }
-fn run_resources(
-    d: &Domain<'_>,
-    (soils, biomes, cover): (&Soils, &Biomes, &Cover),
-    seed: u64,
-    c: &ResourceControls,
-    parent: Option<&Resources>,
-) -> Result<Resources, String> {
-    let up = Upstream::of(Resources::ID)
+/// The reads of the resources owner, supplied with its three ecology products.
+fn resource_reads<'a>(soils: &'a Soils, biomes: &'a Biomes, cover: &'a Cover) -> Upstream<'a> {
+    Upstream::of(Resources::ID)
         .with(soils)
         .with(biomes)
-        .with(cover);
-    Resources::generate(d, &up, seed, c, parent)
+        .with(cover)
 }
 
 fn ground() -> Terrain {
@@ -133,7 +127,9 @@ fn entirely_marine_frames_support_storms_and_fisheries_without_terrestrial_ecolo
                 fish: 1.,
                 ..Default::default()
             };
-            let resources = run_resources(&d, (&soil, &biome, &cover), 4, &c, None).unwrap();
+            let resources =
+                Resources::generate(&d, &resource_reads(&soil, &biome, &cover), 4, &c, None)
+                    .unwrap();
             assert!(
                 soil.features().is_empty()
                     && biome.features().is_empty()
@@ -269,7 +265,8 @@ fn pinned_parent_deposit_survives_refinement_and_flood_extent_follows_the_given_
         }],
         ..Default::default()
     };
-    let world_resources = run_resources(&d, (&soil, &biome, &cover), 4, &c, None).unwrap();
+    let world_resources =
+        Resources::generate(&d, &resource_reads(&soil, &biome, &cover), 4, &c, None).unwrap();
     let risk = world_resources.query(&k).unwrap();
     assert!(risk.at([240., 112.]).unwrap() > 0.27);
     assert_eq!(risk.at([240., 90.]).unwrap(), 0.);
@@ -294,7 +291,14 @@ fn pinned_parent_deposit_survives_refinement_and_flood_extent_follows_the_given_
     let ss = Soils::generate(&local, 9, &Default::default(), Some(&soil)).unwrap();
     let bs = run_biomes(&local, &ss, 10, &Default::default(), Some(&biome)).unwrap();
     let cs = run_cover(&local, &ss, &bs, 11, &Default::default(), Some(&cover)).unwrap();
-    let sites = run_resources(&local, (&ss, &bs, &cs), 12, &c, Some(&world_resources)).unwrap();
+    let sites = Resources::generate(
+        &local,
+        &resource_reads(&ss, &bs, &cs),
+        12,
+        &c,
+        Some(&world_resources),
+    )
+    .unwrap();
     let found: Vec<_> = sites
         .sites
         .iter()
