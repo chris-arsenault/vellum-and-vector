@@ -71,8 +71,17 @@ const CONTINENT_SIGMA_METRES: f64 = 900_000.;
 /// subtropical interiors and oceanic highs beside them, cold highs over boreal interiors
 /// and oceanic lows beside those.
 const CONTINENTAL_PRESSURE: f64 = 1.;
+/// Strength of each ocean's own cell: a high centred in its subtropics, a low toward
+/// its subpolar side. A subtropical ocean high stands about 13 hPa above its margins,
+/// against about 10 hPa from the equatorial trough to the subtropical ridge, which the
+/// belts span as two units.
+const OCEAN_CELLS: f64 = 2.5;
+/// Spread that rounds an ocean's cell about the water farthest from land.
+const OCEAN_CELL_SIGMA_METRES: f64 = 400_000.;
 /// Strength of the drawn pressure swells at full variability.
-const PRESSURE_SWELLS: f64 = 0.6;
+const PRESSURE_SWELLS: f64 = 1.2;
+/// Octaves of the drawn pressure swells, broad cells down to regional bends.
+const SWELL_OCTAVES: usize = 5;
 /// Latitude by which the earth's turning fully steers the wind along the isobars.
 const STEERING_ONSET_DEGREES: f64 = 15.;
 /// How far friction turns the wind across the isobars toward low pressure, over sea
@@ -87,10 +96,43 @@ const BLOCKING_SLOPE: f64 = 0.012;
 /// Spread over which slopes steer the wind.
 const TERRAIN_SIGMA_METRES: f64 = 40_000.;
 /// Streamline starts lie this many station steps apart.
-const STREAMLINE_SPACING_STEPS: f64 = 5.;
+const STREAMLINE_SPACING_STEPS: f64 = 7.;
+/// Steps traced along each streamline, each a tenth of the spacing between starts.
+const STREAMLINE_STEPS: usize = 24;
 
+/// How far each sea station lies from land, as a share of the farthest any water in its
+/// latitude row lies: one at the heart of the widest ocean, rising toward the heart of
+/// every narrower one, rounded so each ocean's cell has a smooth centre.
+fn openness(d: &ClimateDomain) -> Vec<f64> {
+    let grid = &d.topo.grid;
+    let offshore: Vec<f64> = d
+        .topo
+        .values
+        .iter()
+        .map(|v| f64::from((-v[1]).max(0.)))
+        .collect();
+    let row_max: Vec<f64> = (0..grid.rows)
+        .map(|r| {
+            offshore[r * grid.cols..(r + 1) * grid.cols]
+                .iter()
+                .fold(0., |a: f64, &b| a.max(b))
+        })
+        .collect();
+    let share: Vec<f64> = (0..grid.count())
+        .map(|i| {
+            let top = row_max[i / grid.cols];
+            if top > 0. {
+                offshore[i] / top
+            } else {
+                0.
+            }
+        })
+        .collect();
+    grid.blur(&share, OCEAN_CELL_SIGMA_METRES.max(2. * d.step()))
+}
 /// The pressure the wind answers to at every station: planetary belts of low and high
-/// pressure, continental cells from the spread of land, and drawn swells.
+/// pressure, continental cells from the spread of land, each ocean's own cell, and
+/// drawn swells.
 fn pressure(d: &ClimateDomain, seed: u64, c: &WindControls) -> Vec<f64> {
     let grid = &d.topo.grid;
     let land: Vec<f64> = d
@@ -100,10 +142,11 @@ fn pressure(d: &ClimateDomain, seed: u64, c: &WindControls) -> Vec<f64> {
         .map(|v| f64::from(u8::from(v[1] > 0.)))
         .collect();
     let broad = grid.blur(&land, CONTINENT_SIGMA_METRES.max(3. * d.step()));
+    let open = openness(d);
     let swells = Noise::new(
         Chance::for_seed(seed, "climate.wind.pressure"),
-        span(d.world.bounds) * 0.35,
-        3,
+        span(d.world.bounds) * 0.45,
+        SWELL_OCTAVES,
     );
     (0..grid.count())
         .map(|i| {
@@ -116,8 +159,13 @@ fn pressure(d: &ClimateDomain, seed: u64, c: &WindControls) -> Vec<f64> {
             let continental = CONTINENTAL_PRESSURE
                 * interior
                 * (smooth((band - 45.) / 20.) - smooth(1. - (band - 28.).abs() / 18.));
+            let oceanic = OCEAN_CELLS
+                * open[i]
+                * (smooth(1. - (band - 30.).abs() / 16.)
+                    - 0.6 * smooth(1. - (band - 58.).abs() / 14.));
             belts
                 + continental
+                + oceanic
                 + c.variability * PRESSURE_SWELLS * d.world.sample(p, |q| swells.signed(q))
         })
         .collect()
@@ -304,7 +352,7 @@ fn streamlines(d: &ClimateDomain, field: &Field<4>, seed: u64) -> Vec<Streamline
         let mut total = 0.;
         let mut p = start;
         let mut heading: Option<Point> = None;
-        for _ in 0..10 {
+        for _ in 0..STREAMLINE_STEPS {
             let [x, y, _, _] = field.clamped(p);
             let speed = x.hypot(y);
             // A line ends where winds meet head on, as at the equatorial convergence.
@@ -314,8 +362,8 @@ fn streamlines(d: &ClimateDomain, field: &Field<4>, seed: u64) -> Vec<Streamline
             heading = Some([x, y]);
             total += speed;
             let q = [
-                p[0] + x / speed * spacing * 0.12,
-                p[1] + y / speed * spacing * 0.12,
+                p[0] + x / speed * spacing * 0.1,
+                p[1] + y / speed * spacing * 0.1,
             ];
             // A line stops at the edge of the ground and at the seam of a wrapping world.
             if grid.chart(q) != Some(q) {
@@ -328,7 +376,7 @@ fn streamlines(d: &ClimateDomain, field: &Field<4>, seed: u64) -> Vec<Streamline
             let steps = (points.len() - 1) as f64;
             lines.push(Streamline {
                 speed: total / steps / typical.max(f64::MIN_POSITIVE),
-                head_metres: spacing * 0.12,
+                head_metres: spacing * 0.15,
                 points,
             });
         }

@@ -247,6 +247,20 @@ fn winds_follow_pressure_belts_ocean_highs_and_ridges() {
         west_side[1] > 0. && west_side[1] > east_side[1] + 0.3,
         "{west_side:?} {east_side:?}"
     );
+    // A wide ocean holds its own high: the flow turns about it even far from any land.
+    let (wide, row) = air(400_000., 5_600_000., flat);
+    let flank = |xs: [f64; 3]| {
+        xs.iter()
+            .map(|&x| wide.sample([x, row(31.)]).unwrap().vector[1])
+            .sum::<f64>()
+            / 3.
+    };
+    let west_side = flank([1_200_000., 2_000_000., 2_600_000.]);
+    let east_side = flank([3_400_000., 4_000_000., 4_800_000.]);
+    assert!(
+        west_side > 0.15 && east_side < 0. && west_side - east_side > 0.4,
+        "{west_side} {east_side}"
+    );
     // A north-south ridge turns the westerlies to run along it.
     let ridge = |p: Point| 2500. * (-((p[0] - 3_000_000.) / 120_000.).powi(2)).exp();
     let (land, row) = air(7e6, -1., flat);
