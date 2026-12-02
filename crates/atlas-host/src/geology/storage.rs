@@ -201,7 +201,7 @@ pub(super) fn read(root: &Path, r: &MapRef) -> io::Result<Draft> {
     let published = if m.tiles.is_empty() {
         None
     } else {
-        let grid = super::publication::output_grid(m.frame, &m.settings);
+        let grid = super::publication::output_grid(m.frame, &m.settings, m.parent.is_some());
         let fidelity = grid.pixel_span().into_iter().fold(f64::INFINITY, f64::min);
         let mut surface = atlas_generation_v2::surface::Surface::new(
             m.frame,

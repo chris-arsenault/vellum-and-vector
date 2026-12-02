@@ -183,6 +183,15 @@ fn source_of(raster: &MapRaster) -> RasterSource {
 }
 /// The terrain GeoTIFF with its overviews and the source that describes it.
 pub fn encode(grid: RasterGrid, heights: &[f32], coverage: Option<&[bool]>) -> io::Result<Encoded> {
+    encode_with(grid, heights, coverage, geotiff::Seam::Open)
+}
+/// [`encode`] for a terrain raster with the given seam.
+pub fn encode_with(
+    grid: RasterGrid,
+    heights: &[f32],
+    coverage: Option<&[bool]>,
+    seam: geotiff::Seam,
+) -> io::Result<Encoded> {
     let count = grid.count()?;
     if count != heights.len()
         || coverage.is_some_and(|v| v.len() != count)
@@ -194,12 +203,13 @@ pub fn encode(grid: RasterGrid, heights: &[f32], coverage: Option<&[bool]>) -> i
     let scratch = BlockScratch::new(Memory(Cursor::new(Vec::new())));
     let mut storage = Coverage::samples(0, BlockCache::resident(budget, scratch));
     let raster = raster_of(grid, heights, coverage, &mut storage)?;
-    encode_raster(&raster, &mut storage)
+    encode_raster(&raster, &mut storage, seam)
 }
 
 /// A sampled GIS overlay with the value, signed logarithm and coverage used by the viewer.
 pub fn encode_field(
     grid: RasterGrid,
+    seam: geotiff::Seam,
     mut definition: RasterBand,
     sample: impl Fn(usize) -> Option<f64>,
 ) -> io::Result<Encoded> {
@@ -230,11 +240,17 @@ pub fn encode_field(
                 .set(cell, (value.signum() * value.abs().ln_1p()) as f32)?;
         }
     }
-    encode_raster(&raster, &mut storage)
+    encode_raster(&raster, &mut storage, seam)
 }
-fn encode_raster(raster: &MapRaster, storage: &mut Coverage) -> io::Result<Encoded> {
+fn encode_raster(
+    raster: &MapRaster,
+    storage: &mut Coverage,
+    seam: geotiff::Seam,
+) -> io::Result<Encoded> {
     let mut bytes = Cursor::new(Vec::new());
-    ready(geotiff::write(&mut bytes, raster, storage, &Immediate))??;
+    ready(geotiff::write_with(
+        &mut bytes, raster, storage, &Immediate, seam,
+    ))??;
     Ok(Encoded {
         bytes: bytes.into_inner(),
         source: source_of(raster),

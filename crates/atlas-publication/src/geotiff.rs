@@ -21,6 +21,29 @@ fn error(error: impl std::fmt::Display) -> io::Error {
     io::Error::other(error.to_string())
 }
 
+/// Whether a raster's east and west edges meet. A viewer repeats a wrapping raster tile by
+/// tile, so each of its stored levels must span the world in whole tiles: a tile that
+/// overhangs the seam pushes the next copy of the world out by the overhang.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Seam {
+    Open,
+    Wraps,
+}
+/// The wrapping grid over `bounds` nearest a sampling `width` pixels across: whole tiles
+/// across, in a count with enough factors of two that the reduced images keep whole tiles
+/// until they are under sixteen tiles across, and square pixels.
+pub fn wrapping_grid(bounds: atlas_map::Bounds, width: u32) -> RasterGrid {
+    let tiles = f64::from(width.max(1)) / f64::from(TILE_SIZE);
+    // A unit of at most an eighth of the width keeps the rounding within a sixteenth.
+    let unit = (tiles / 8.).log2().floor().max(0.).exp2();
+    let across = ((tiles / unit).round().max(1.) * unit) as u32 * TILE_SIZE;
+    let pixel = (bounds.2 - bounds.0) / f64::from(across);
+    RasterGrid {
+        bounds,
+        width: across,
+        height: ((bounds.3 - bounds.1) / pixel).round().max(1.) as u32,
+    }
+}
 /// Encode independent native tiles concurrently, then write their ordered TIFF directory entries.
 pub async fn write<W: Write + Seek>(
     writer: W,
@@ -28,13 +51,30 @@ pub async fn write<W: Write + Seek>(
     storage: &mut Coverage,
     control: &impl GenerationControl,
 ) -> io::Result<()> {
+    write_with(writer, source, storage, control, Seam::Open).await
+}
+/// [`write`] for a raster with the given seam. A wrapping raster must hold whole tiles
+/// across, and is reduced only while its reduction still does.
+pub async fn write_with<W: Write + Seek>(
+    writer: W,
+    source: &MapRaster,
+    storage: &mut Coverage,
+    control: &impl GenerationControl,
+    seam: Seam,
+) -> io::Result<()> {
     source.validate()?;
+    if seam == Seam::Wraps && !source.grid.width.is_multiple_of(TILE_SIZE) {
+        return Err(error(
+            "A wrapping map raster must span its world in whole tiles",
+        ));
+    }
     let mut encoder = TiffEncoder::new_big(writer).map_err(error)?;
     write_level(&mut encoder, source, false, control).await?;
     let mut overview = None;
     while {
-        let current = overview.as_ref().unwrap_or(source);
-        current.grid.width > TILE_SIZE || current.grid.height > TILE_SIZE
+        let current = overview.as_ref().unwrap_or(source).grid;
+        (current.width > TILE_SIZE || current.height > TILE_SIZE)
+            && (seam == Seam::Open || (current.width / TILE_SIZE).is_multiple_of(2))
     } {
         let next = overview
             .as_ref()
@@ -266,4 +306,71 @@ fn tile(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod seams {
+    use super::*;
+    use crate::heightmap::encode_with;
+    use atlas_map::Bounds;
+    use tiff::decoder::Decoder;
+
+    fn level_widths(bytes: Vec<u8>) -> Vec<u32> {
+        let mut decoder = Decoder::new(io::Cursor::new(bytes)).unwrap();
+        let mut widths = vec![decoder.dimensions().unwrap().0];
+        while decoder.more_images() {
+            decoder.next_image().unwrap();
+            widths.push(decoder.dimensions().unwrap().0);
+        }
+        widths
+    }
+
+    /// Every stored level of a wrapping raster spans the world in whole tiles, whatever
+    /// the world's shape and sampling, near the sampling asked for and with square pixels.
+    #[test]
+    fn wrapping_rasters_hold_whole_tiles_at_every_level() {
+        let cases: [(f64, f64, &[u32]); 3] = [
+            (6e6, 0.5, &[40, 300, 425, 700, 1300]),
+            (1e6, 4., &[40, 425, 700]),
+            (40e6, 0.1, &[4600]),
+        ];
+        for (span, tall, widths) in cases {
+            for &width in widths {
+                let bounds = Bounds(0., 0., span, span * tall);
+                let grid = wrapping_grid(bounds, width);
+                // Within half a tile, or a sixteenth of a wide raster; never under one tile.
+                assert!(
+                    grid.width == TILE_SIZE
+                        || grid.width.abs_diff(width) <= (TILE_SIZE / 2).max(width / 16),
+                    "{width} px sampled as {}",
+                    grid.width
+                );
+                let [x, y] = grid.pixel_span();
+                assert!((x / y - 1.).abs() < 0.02, "pixels {x} × {y}");
+                let heights = vec![1.; grid.count().unwrap()];
+                let encoded = encode_with(grid, &heights, None, Seam::Wraps).unwrap();
+                let widths = level_widths(encoded.bytes);
+                assert!(
+                    widths.iter().all(|w| w.is_multiple_of(TILE_SIZE)),
+                    "{span} m × {tall}, {width} px: levels {widths:?}"
+                );
+                assert!(
+                    widths.last().unwrap() / TILE_SIZE <= 16,
+                    "levels {widths:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_wrapping_raster_with_an_overhanging_tile_is_refused() {
+        let grid = RasterGrid {
+            bounds: Bounds(0., 0., 6e6, 3e6),
+            width: 425,
+            height: 213,
+        };
+        let heights = vec![1.; grid.count().unwrap()];
+        assert!(encode_with(grid, &heights, None, Seam::Wraps).is_err());
+        assert!(encode_with(grid, &heights, None, Seam::Open).is_ok());
+    }
 }

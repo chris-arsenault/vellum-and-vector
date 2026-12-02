@@ -15,6 +15,7 @@ use atlas_map::{
 };
 use atlas_publication::{
     catalogue::{Catalogue, Layer},
+    geotiff::{wrapping_grid, Seam},
     raster::RasterGrid,
 };
 use serde_json::{json, Value};
@@ -75,15 +76,40 @@ pub(super) fn tolerance(settings: &Settings, fidelity: f64, continental: f64) ->
         continental
     }
 }
-pub(super) fn output_grid(bounds: Bounds, settings: &Settings) -> RasterGrid {
+/// Whether the published map repeats east–west: only a whole cylindrical world does, not
+/// a region or a local map cut from one. `child` is whether the map refines a parent map.
+pub(super) fn seam(settings: &Settings, child: bool) -> Seam {
+    if settings.local.is_none()
+        && !child
+        && !settings.instructions.adopted_region
+        && settings.geography.is_some_and(|g| g.cylindrical)
+    {
+        Seam::Wraps
+    } else {
+        Seam::Open
+    }
+}
+/// The seam of a published map's rasters, from whether its space repeats east–west.
+fn published_seam(map: &MapDescriptor) -> Seam {
+    if map.spaces[0].periodic_width.is_some() {
+        Seam::Wraps
+    } else {
+        Seam::Open
+    }
+}
+/// The published raster grid; `child` is whether the map refines a parent map.
+pub(super) fn output_grid(bounds: Bounds, settings: &Settings, child: bool) -> RasterGrid {
     if settings.geography.is_none() {
         return grid(bounds, 512);
     }
     let [width, height] = settings.scale.measures(bounds, settings.local).dimensions();
-    RasterGrid {
-        bounds,
-        width,
-        height,
+    match seam(settings, child) {
+        Seam::Wraps => wrapping_grid(bounds, width),
+        Seam::Open => RasterGrid {
+            bounds,
+            width,
+            height,
+        },
     }
 }
 pub fn grid(bounds: Bounds, long_side: u32) -> RasterGrid {
@@ -489,9 +515,7 @@ fn map_descriptor(
         _ => map.real_scale = None,
     }
     map.region_scale.level = draft.settings.scale.level;
-    if matches!(profile, AuthoredProfile::World)
-        && draft.settings.geography.is_some_and(|g| g.cylindrical)
-    {
+    if seam(&draft.settings, draft.parent.is_some()) == Seam::Wraps {
         map.spaces[0].periodic_width = Some(draft.frame.2 - draft.frame.0);
     }
     map.region_scale.enabled = map.real_scale.is_none();
@@ -515,7 +539,7 @@ pub fn publish(
     let g = &draft.geology;
     let k = &draft.kernel()?;
     let (mut map, profile) = map_descriptor(draft, reference, name);
-    let grid = output_grid(draft.frame, &draft.settings);
+    let grid = output_grid(draft.frame, &draft.settings, draft.parent.is_some());
     let fidelity = grid.pixel_span().into_iter().fold(f64::INFINITY, f64::min);
     let surface = draft
         .published
@@ -664,7 +688,12 @@ pub fn publish(
             store,
             files,
             &map,
-            atlas_publication::heightmap::encode(grid, &scratch.heights, coverage.as_deref())?,
+            atlas_publication::heightmap::encode_with(
+                grid,
+                &scratch.heights,
+                coverage.as_deref(),
+                published_seam(&map),
+            )?,
         )?;
         publish_climate(store, files, &map, g, grid, coverage.as_deref())?;
         store.finish(reference)
@@ -700,17 +729,22 @@ fn publish_climate(
         let definition = band.definition();
         let name = definition.name.clone();
         let id = format!("climate:{}", definition.id);
-        let encoded = atlas_publication::heightmap::encode_field(grid, definition, |i| {
-            if coverage.is_some_and(|mask| !mask[i]) {
-                return None;
-            }
-            let p = at(
-                grid.bounds,
-                ((i % grid.width as usize) as f64 + 0.5) / f64::from(grid.width),
-                1. - ((i / grid.width as usize) as f64 + 0.5) / f64::from(grid.height),
-            );
-            band.sample_products(t, o, w, m, p)
-        })?;
+        let encoded = atlas_publication::heightmap::encode_field(
+            grid,
+            published_seam(map),
+            definition,
+            |i| {
+                if coverage.is_some_and(|mask| !mask[i]) {
+                    return None;
+                }
+                let p = at(
+                    grid.bounds,
+                    ((i % grid.width as usize) as f64 + 0.5) / f64::from(grid.width),
+                    1. - ((i / grid.width as usize) as f64 + 0.5) / f64::from(grid.height),
+                );
+                band.sample_products(t, o, w, m, p)
+            },
+        )?;
         crate::authored_maps::publish_raster(store, files, map, encoded, &id, &name, "Climate")?;
     }
     Ok(())
@@ -719,6 +753,7 @@ fn publish_climate(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use atlas_generation_v2::scale::Geography;
 
     fn layer(id: &str) -> Layer {
         Layer {
@@ -756,6 +791,28 @@ mod tests {
             relations: vec![],
             causes: vec![],
         }
+    }
+    /// Only a whole cylindrical world wraps; its rasters are laid out for the seam and a
+    /// region cut from it keeps its own sampling.
+    #[test]
+    fn only_a_cylindrical_world_publishes_wrapping_rasters() {
+        let bounds = Bounds(0., 0., 6e6, 3e6);
+        let world = Settings::default();
+        assert_eq!(seam(&world, false), Seam::Wraps);
+        assert_eq!(seam(&world, true), Seam::Open);
+        let mut flat = Settings::default();
+        flat.geography = flat.geography.map(|g| Geography {
+            cylindrical: false,
+            ..g
+        });
+        assert_eq!(seam(&flat, false), Seam::Open);
+        let sampled = world.scale.measures(bounds, None).dimensions();
+        assert_eq!(
+            output_grid(bounds, &world, false),
+            wrapping_grid(bounds, sampled[0])
+        );
+        let region = output_grid(bounds, &world, true);
+        assert_eq!([region.width, region.height], sampled);
     }
     #[test]
     fn generated_layers_count_their_types_and_show_their_structure() {

@@ -690,7 +690,7 @@ impl Workspace {
             return Err(error("Name this map"));
         }
         let kernel = draft.kernel()?;
-        let grid = publication::output_grid(draft.frame, &draft.settings);
+        let grid = publication::output_grid(draft.frame, &draft.settings, draft.parent.is_some());
         let fidelity = grid.pixel_span().into_iter().fold(f64::INFINITY, f64::min);
         let high = draft.published.get_or_insert(
             Surface::new(
@@ -729,7 +729,7 @@ impl Workspace {
     fn preview(&mut self, mut d: Draft, published: Option<MapRef>) -> io::Result<Value> {
         let (size, tolerance) = if d.viewer { (512, 12.) } else { (144, 20.) };
         let grid = if d.viewer {
-            publication::output_grid(d.frame, &d.settings)
+            publication::output_grid(d.frame, &d.settings, d.parent.is_some())
         } else {
             publication::grid(d.frame, size)
         };
