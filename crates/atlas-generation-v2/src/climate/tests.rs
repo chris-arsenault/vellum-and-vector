@@ -444,6 +444,42 @@ fn a_vein_between_stations_still_warms_its_ground() {
         at(&plain)
     );
 }
+#[test]
+fn interiors_take_the_rain_of_the_air_above_them() {
+    let k = NativeGeos::new(0.1).unwrap();
+    let b = Bounds(0., 0., 6_000_000., 3_000_000.);
+    let (west, east) = (1_500_000., 4_500_000.);
+    let water = k
+        .overlay(
+            &rectangle(b),
+            &rectangle(Bounds(west, 0., east, 3_000_000.)),
+            Overlay::Difference,
+        )
+        .unwrap()
+        .unwrap();
+    // Lowland rising gently from the shore, so no coast gains a windward wall.
+    let d = ClimateDomain::fixture(b, 60_000., Some(water), |p| {
+        let coast = (p[0] - west).min(east - p[0]);
+        [
+            if coast > 0. {
+                20. + coast * 2e-4
+            } else {
+                -4000.
+            },
+            coast,
+        ]
+    });
+    let c = testing::run(&k, &d, &ClimateControls::default(), None);
+    let aridity = |x: f64, lat| {
+        let y = crate::scale::Geography::default().northing(b, lat);
+        c.moisture.sample([x, y]).unwrap().aridity
+    };
+    // Under the equatorial trough the air keeps rising and raining 1500 km inland; under
+    // the subtropical high it sinks, and an interior as far from the sea is a desert.
+    let (humid, desert) = (aridity(3_000_000., 4.), aridity(3_000_000., 26.));
+    assert!(humid < 0.3, "trough interior aridity {humid}");
+    assert!(desert > 0.5, "high interior aridity {desert}");
+}
 /// Climate over a 6000 by 3000 km world, sea west of 1000 km and low land east of it,
 /// under the given source influence.
 fn sea_and_land(forcing: &dyn Fn(Point) -> ClimateForcing) -> Climate {
@@ -473,7 +509,7 @@ fn fire_country_draws_rain_and_aurora_ground_holds_a_dry_high() {
     };
     let read = |c: Climate| {
         (
-            c.wind.sample(site).unwrap().pressure,
+            c.wind.sample(site).unwrap().deep_pressure,
             c.moisture.sample(site).unwrap().annual_mm,
         )
     };

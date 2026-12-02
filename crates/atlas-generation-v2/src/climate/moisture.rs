@@ -22,7 +22,9 @@ impl Default for MoistureControls {
     fn default() -> Self {
         Self {
             wetness: 1.,
-            drying_reach_metres: 700_000.,
+            // Air carries sea moisture thousands of kilometres inland, rained out and
+            // given back by the ground on the way; where it sinks, it simply yields none.
+            drying_reach_metres: 5_000_000.,
             orographic_contrast: 1.,
             storm_contribution: 1.,
             anchors: vec![],
@@ -81,7 +83,7 @@ fn evaporation(sea_c: f64) -> f64 {
 /// can wring out.
 fn ascent_yield(d: &ClimateDomain, air: &WindSample, p: Point) -> f64 {
     let poleward = air.vector[1] * d.lat(p).signum();
-    let rising = POLEWARD_ASCENT * poleward - air.pressure;
+    let rising = POLEWARD_ASCENT * poleward - air.deep_pressure;
     ASCENT_LIMIT / (1. + (ASCENT_LIMIT - 1.) * (-ASCENT_PER_PRESSURE * rising).exp())
 }
 /// What the air reaching a site brought with it, traced back along the wind to its sea.

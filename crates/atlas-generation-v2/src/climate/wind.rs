@@ -32,10 +32,10 @@ pub struct WindSample {
     pub vector: Point,
     pub shelter: f64,
     pub seasonal_reversal: f64,
-    /// Sea-level pressure the wind answers to, in units of the planetary belts' swing
-    /// (about 5 hPa): below zero in troughs where air converges and rises, above it under
-    /// highs where air sinks.
-    pub pressure: f64,
+    /// Pressure of the deep circulation, in units of the planetary belts' swing (about
+    /// 5 hPa): below zero in troughs where the air rises, above it under highs where it
+    /// sinks. It leaves out the shallow heat lows and cold highs of continents.
+    pub deep_pressure: f64,
 }
 /// A short line traced along the wind from a scattered start, for reading its direction.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -49,7 +49,7 @@ pub struct Streamline {
 /// Each station holds the wind's components and, apart from them, its speed. Blending
 /// components alone between stations of opposite wind cancels them, drawing a false calm
 /// line wherever the wind turns about; the speed is blended in its own right. Beside them
-/// it holds shelter, seasonal reversal and the pressure the wind was drawn from.
+/// it holds shelter, seasonal reversal and the pressure of the deep circulation.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Wind {
     field: Field<6>,
@@ -65,13 +65,13 @@ impl Wind {
     pub fn near(&self, p: Point) -> WindSample {
         Self::read(self.field.clamped(p))
     }
-    fn read([x, y, speed, shelter, seasonal_reversal, pressure]: [f64; 6]) -> WindSample {
+    fn read([x, y, speed, shelter, seasonal_reversal, deep_pressure]: [f64; 6]) -> WindSample {
         let dir = unit([x, y]);
         WindSample {
             vector: [dir[0] * speed, dir[1] * speed],
             shelter,
             seasonal_reversal,
-            pressure,
+            deep_pressure,
         }
     }
 }
@@ -159,6 +159,17 @@ fn openness(d: &ClimateDomain) -> Vec<f64> {
         .collect();
     grid.blur(&share, d.degrees(OCEAN_CELL_SIGMA_DEGREES).max(d.step()))
 }
+/// Pressure at every station, in units of the planetary belts' swing.
+struct Pressure {
+    /// What the surface wind answers to: the deep circulation and the shallow heat lows
+    /// and cold highs of the continents.
+    surface: Vec<f64>,
+    /// The deep circulation alone, whose highs sink the air aloft and whose lows lift it:
+    /// the planetary belts, each ocean's own cell, the cells of magical heat and cold, and
+    /// drawn swells. A continent's summer heat low turns the wind at the ground while the
+    /// air above it still sinks.
+    deep: Vec<f64>,
+}
 /// The pressure the wind answers to at every station: planetary belts of low and high
 /// pressure, continental cells from the spread of land, each ocean's own cell, the lows
 /// and highs of magical heat and cold, and drawn swells.
@@ -167,7 +178,7 @@ fn pressure(
     seed: u64,
     c: &WindControls,
     forcing: &[ClimateForcing],
-) -> Vec<f64> {
+) -> Pressure {
     let grid = &d.topo.grid;
     let charge: Vec<f64> = forcing
         .iter()
@@ -192,7 +203,7 @@ fn pressure(
         span(d.world.bounds) * 0.5,
         3,
     );
-    (0..grid.count())
+    let (deep, continental): (Vec<f64>, Vec<f64>) = (0..grid.count())
         .map(|i| {
             let p = grid.point(i);
             let lat = d.lat(p);
@@ -209,13 +220,17 @@ fn pressure(
                 * open[i]
                 * (smooth(1. - (band - 30.).abs() / 16.)
                     - 0.6 * smooth(1. - (band - 58.).abs() / 14.));
-            belts
-                + continental
+            let deep = belts
                 + oceanic
                 + magical[i]
-                + c.variability * PRESSURE_SWELLS * d.world.sample(p, |q| swells.signed(q))
+                + c.variability * PRESSURE_SWELLS * d.world.sample(p, |q| swells.signed(q));
+            (deep, continental)
         })
-        .collect()
+        .unzip();
+    Pressure {
+        surface: deep.iter().zip(&continental).map(|(a, b)| a + b).collect(),
+        deep,
+    }
 }
 /// The slope of a station field east and north over the given step lengths, across the
 /// seam of a world that wraps.
@@ -332,12 +347,12 @@ pub fn wind(
     let grid = &d.topo.grid;
     let step = d.step();
     // A region keeps its parent's pressure and planetary wind.
-    let (pressure, planetary) = match parent {
+    let (deep, planetary) = match parent {
         Some(_) => (vec![], vec![]),
         None => {
             let pressure = pressure(d, seed, c, d.forcing(up)?);
-            let planetary = prevailing(d, &pressure);
-            (pressure, planetary)
+            let planetary = prevailing(d, &pressure.surface);
+            (pressure.deep, planetary)
         }
     };
     let reversal = monsoons(d, c);
@@ -398,7 +413,7 @@ pub fn wind(
             speed,
             shelter,
             reversal[i],
-            old.map_or_else(|| pressure[i], |w| w.pressure),
+            old.map_or_else(|| deep[i], |w| w.deep_pressure),
         ];
         old.map_or(local, |w| {
             let prior = [
@@ -407,7 +422,7 @@ pub fn wind(
                 w.vector[0].hypot(w.vector[1]),
                 w.shelter,
                 w.seasonal_reversal,
-                w.pressure,
+                w.deep_pressure,
             ];
             std::array::from_fn(|j| mix(prior[j], local[j], fade))
         })
