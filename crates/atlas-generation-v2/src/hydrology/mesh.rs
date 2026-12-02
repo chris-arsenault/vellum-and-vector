@@ -132,32 +132,6 @@ impl Mesh {
             self.active.has(j).then_some(j)
         })
     }
-    pub fn area_shape(
-        &self,
-        domain: &Domain<'_>,
-        cells: &[usize],
-    ) -> Result<Option<Geometry>, String> {
-        let [dx, dy] = self.step;
-        let rects: Vec<_> = cells
-            .iter()
-            .map(|&i| {
-                let x = self.bounds.0 + (i % self.nx) as f64 * dx;
-                let y = self.bounds.1 + (i / self.nx) as f64 * dy;
-                rectangle(Bounds(x, y, x + dx, y + dy))
-            })
-            .collect();
-        let Some(mut g) = domain.kernel.union_all(&rects)? else {
-            return Ok(None);
-        };
-        let r = 0.23 * dx.min(dy);
-        // Round the sampled cell corners while retaining narrow necks.
-        if let Some(inner) = domain.kernel.buffer(&g, -r)? {
-            if let Some(rounded) = domain.kernel.buffer(&inner, r)? {
-                g = rounded;
-            }
-        }
-        domain.clip(&g)
-    }
     pub fn groups(&self, labels: &[u8]) -> Vec<(u8, Vec<usize>)> {
         let mut visited = BitSet::new(labels.len());
         let mut groups = Vec::new();
@@ -181,6 +155,10 @@ impl Mesh {
         groups
     }
     pub fn trace(&self, domain: &Domain<'_>, pts: &[Point]) -> Result<Option<Geometry>, String> {
+        domain.clip(&trace(&self.unwrapped(domain, pts)))
+    }
+    /// A station path made continuous across the world's seam.
+    pub fn unwrapped(&self, domain: &Domain<'_>, pts: &[Point]) -> Vec<Point> {
         let mut pts = pts.to_vec();
         if let Some(w) = domain.wrap.filter(|_| self.wrap) {
             for i in 1..pts.len() {
@@ -188,6 +166,6 @@ impl Mesh {
                 pts[i][0] -= (dx / w).round() * w;
             }
         }
-        domain.clip(&trace(&pts))
+        pts
     }
 }

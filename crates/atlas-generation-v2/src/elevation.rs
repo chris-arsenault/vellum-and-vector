@@ -50,10 +50,13 @@ pub struct RegionalGrade {
 pub enum SurfaceChange {
     OriginalCoast(Arc<Continents>),
     Displacement(Arc<[crate::hydrology::Amendment]>),
+    /// Ground ice or water wore down, laid on or pressed down over a whole map.
+    Reshaping(Arc<crate::hydrology::Reshaping>),
     Grading(Arc<[crate::street::Grade]>),
 }
 enum AppliedSurface<'a> {
     Displacement(crate::hydrology::Earthworks<'a>),
+    Reshaping(crate::hydrology::Reshaped<'a>),
     Grading(crate::street::LocalGrading<'a>),
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -425,6 +428,9 @@ impl Terrain {
                     crate::hydrology::Earthworks::new(kernel, ops)
                         .map(AppliedSurface::Displacement),
                 ),
+                SurfaceChange::Reshaping(field) => Some(
+                    crate::hydrology::Reshaped::new(field, kernel).map(AppliedSurface::Reshaping),
+                ),
                 SurfaceChange::Grading(ops) => {
                     Some(crate::street::LocalGrading::new(kernel, ops).map(AppliedSurface::Grading))
                 }
@@ -749,6 +755,7 @@ impl Evaluator<'_> {
         for group in &self.earthworks {
             height = match group {
                 AppliedSurface::Displacement(ops) => height + ops.displacement(p)?,
+                AppliedSurface::Reshaping(field) => height + field.displacement(p, fidelity)?,
                 AppliedSurface::Grading(ops) => ops.height(p, height)?,
             };
         }

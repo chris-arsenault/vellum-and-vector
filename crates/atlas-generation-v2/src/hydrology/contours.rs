@@ -88,6 +88,62 @@ impl super::mesh::Mesh {
             None => Ok(None),
         }
     }
+    /// The outline of a group of stations where a continuous field is positive: `node`
+    /// gives the field at a station, `at` at any point, given the value interpolated
+    /// there between stations, when the field can be sampled. Squares the edge crosses
+    /// are resampled at terrain resolution, or interpolated between stations, so the
+    /// edge follows the field instead of cells.
+    pub(super) fn field_outline(
+        &self,
+        d: &Domain<'_>,
+        cells: &[usize],
+        node: &dyn Fn(usize) -> f64,
+        at: Option<&FieldAt<'_>>,
+    ) -> Result<Option<Geometry>, String> {
+        let mut origins = atlas_hpc::BitSet::new(self.points.len());
+        let mut member = atlas_hpc::BitSet::new(self.points.len());
+        for &cell in cells {
+            member.add(cell);
+            for y in [-1, 0] {
+                for x in [-1, 0] {
+                    if let Some(i) = self.offset(cell, x, y) {
+                        origins.add(i);
+                    }
+                }
+            }
+        }
+        let mut parts = vec![];
+        let mut next = origins.next_set(0);
+        while let Some(i) = next {
+            next = origins.next_set(i + 1);
+            let Some(ids) = self.quad(i) else { continue };
+            let corners = ids.map(|j| {
+                let mut p = self.points[j];
+                if let Some(width) = d.wrap.filter(|_| self.wrap) {
+                    p[0] -= ((p[0] - self.points[ids[0]][0]) / width).round() * width;
+                }
+                let value = if self.active.has(j) { node(j) } else { -1. };
+                Vertex {
+                    p,
+                    level: [if member.has(j) { value } else { -value.abs() }, 1.],
+                }
+            });
+            // A square wholly inside is laid on the same subdivision as a resampled
+            // neighbour without sampling it, so their shared edges meet vertex for vertex.
+            if corners.iter().all(|v| v.level[0] > 0.) {
+                refine_field(corners, None, &mut parts)?;
+            } else if corners.iter().any(|v| v.level[0] > 0.) {
+                refine_field(corners, at, &mut parts)?;
+            }
+        }
+        if parts.is_empty() {
+            return Ok(None);
+        }
+        match d.kernel.union_all(&parts)? {
+            Some(g) => d.clip(&g),
+            None => Ok(None),
+        }
+    }
     fn offset(&self, i: usize, dx: isize, dy: isize) -> Option<usize> {
         let mut x = (i % self.nx) as isize + dx;
         let y = (i / self.nx) as isize + dy;
@@ -139,6 +195,65 @@ impl super::mesh::Mesh {
         }
         vertices
     }
+}
+/// Resample a square the field's edge crosses at the terrain samples between stations.
+/// Without `at`, the field between stations is interpolated from the corners.
+/// A field at any point, given the value interpolated there between stations.
+pub(super) type FieldAt<'a> = dyn Fn(Point, f64) -> Result<f64, String> + 'a;
+fn refine_field(
+    corners: [Vertex; 4],
+    at: Option<&FieldAt<'_>>,
+    parts: &mut Vec<Geometry>,
+) -> Result<(), String> {
+    const INTERVALS: usize = 3;
+    let mut vertices = Vec::with_capacity((INTERVALS + 1).pow(2));
+    for j in 0..=INTERVALS {
+        for i in 0..=INTERVALS {
+            let u = i as f64 / INTERVALS as f64;
+            let v = j as f64 / INTERVALS as f64;
+            let weights = [(1. - u) * (1. - v), u * (1. - v), u * v, (1. - u) * v];
+            if let Some(k) = weights.iter().position(|w| *w == 1.) {
+                vertices.push(corners[k]);
+                continue;
+            }
+            let p = std::array::from_fn(|k| {
+                weights
+                    .iter()
+                    .zip(corners)
+                    .map(|(w, c)| w * c.p[k])
+                    .sum::<f64>()
+            });
+            let blended = || {
+                weights
+                    .iter()
+                    .zip(corners)
+                    .map(|(w, c)| w * c.level[0])
+                    .sum::<f64>()
+            };
+            let value = at.map_or_else(|| Ok(blended()), |at| at(p, blended()))?;
+            // Only the group's own stations lend it ground; a neighbouring group's
+            // field stays outside.
+            let assigned = weights
+                .iter()
+                .zip(corners)
+                .any(|(&w, c)| w > 0. && c.level[0] > 0.);
+            vertices.push(Vertex {
+                p,
+                level: [if assigned { value } else { -value.abs() }, 1.],
+            });
+        }
+    }
+    for j in 0..INTERVALS {
+        for i in 0..INTERVALS {
+            let a = j * (INTERVALS + 1) + i;
+            let b = a + 1;
+            let c = b + INTERVALS + 1;
+            let e = c - 1;
+            face([vertices[a], vertices[b], vertices[c]], parts);
+            face([vertices[a], vertices[c], vertices[e]], parts);
+        }
+    }
+    Ok(())
 }
 fn refine_quad(
     corners: [Vertex; 4],

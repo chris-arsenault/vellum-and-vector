@@ -4,6 +4,15 @@ All notable user-visible changes are recorded here.
 
 ## Unreleased
 
+- Rivers now form continental systems, with main stems winding from source to sea and
+  dendritic tributaries. Some rivers die out in deserts. Lakes hold water only where
+  inflow beats evaporation, so each basin is open, closed and saline, or dry. Ice and
+  running water reshape the terrain. They wear valleys and scour lowlands, lay fans,
+  plains, filled basin flats, till and outwash, and build deltas. Fjords and ground
+  pressed down by old ice sheets flood. Today's ice and the relict ice of a colder past
+  both leave their mark. Maps saved with the earlier glacial and valley earthworks no
+  longer open. [Generation guide](docs/generation.md#stages-after-geology)
+
 - Continents are now built from blocks, wandering spines, peninsulas, panhandles and
   isthmuses, with smooth and jagged reaches of coast. Finer resolution adds coastal
   detail. Ocean lanes no longer cut the map into strips: straits open after growth

@@ -66,13 +66,7 @@ fn mountain<'a>(k: &'a NativeGeos, temperature: f64, rain: f64) -> Domain<'a> {
 #[test]
 fn snow_supply_feeds_downslope_ice_and_charges_only_supported_ice() {
     let k = NativeGeos::new(0.001).unwrap();
-    let mut controls = IceControls {
-        shaping: Shaping {
-            permitted: true,
-            ..Default::default()
-        },
-        ..Default::default()
-    };
+    let mut controls = IceControls::default();
     controls
         .shaping
         .protected
@@ -85,15 +79,16 @@ fn snow_supply_feeds_downslope_ice_and_charges_only_supported_ice() {
     );
     assert!(cool.meltwater.iter().any(|m| m.volume_m3_year > 1_000.) && !cool.aurora.is_empty());
     assert!(hot.meltwater.is_empty() && hot.aurora.is_empty());
-    let effects = Earthworks::new(&k, &cool.amendments).unwrap();
-    let trough = cool
-        .amendments
+    // The ice wore the ground along its glacier, and left the protected strip as it was.
+    let reshaped = Reshaped::new(cool.reshaping.as_deref().unwrap(), &k).unwrap();
+    let glacier = cool
+        .records
         .iter()
-        .find(|a| a.kind == Earthwork::GlacialTrough && k.bounds(&a.support).unwrap().0 > 400.)
+        .find(|f| f.kind == "glacier" && k.bounds(&f.geometry).unwrap().0 > 400.)
         .unwrap();
-    let pos = xy(k.line_at(&trough.axis, 0.5).unwrap());
-    assert!(effects.displacement(pos).unwrap() < -1.);
-    assert!(effects.displacement([200., 2500.]).unwrap().abs() < 0.001);
+    let pos = xy(k.line_at(&glacier.geometry, 0.5).unwrap());
+    assert!(reshaped.displacement(pos, 10.).unwrap() < -1.);
+    assert_eq!(reshaped.displacement([200., 2500.], 10.).unwrap(), 0.);
 }
 
 #[test]
@@ -177,9 +172,10 @@ fn drainage_distinguishes_inland_marine_water_from_a_closed_saline_basin() {
                 inland_sea: true,
                 permeability: 0.2,
                 crater: bowl < 0.8,
+                // Semi-arid: the bowl's own catchment fills it part way and no further.
                 climate: HydroClimate {
                     temperature_c: 10.,
-                    rainfall_mm_year: 120.,
+                    rainfall_mm_year: 450.,
                     ..Default::default()
                 },
             })
@@ -281,8 +277,9 @@ fn lake_shore_tracks_the_rotated_basin_at_its_water_level() {
                 inland_sea: false,
                 permeability: 0.4,
                 crater: false,
+                // Semi-arid: the basin holds a closed lake short of its rim.
                 climate: HydroClimate {
-                    rainfall_mm_year: 110.,
+                    rainfall_mm_year: 450.,
                     temperature_c: 15.,
                     ..Default::default()
                 },

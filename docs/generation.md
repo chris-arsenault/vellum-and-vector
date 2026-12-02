@@ -33,8 +33,19 @@ program and tracts. A street selection elsewhere, and outdoor ground, use settle
 and working-land evidence for access, holdings, buildings and local services. Empty
 ground can remain unoccupied.
 
-Later works can revise earlier geography within their footprint. Drainage and ice can
-change elevation. Working land and building foundations can clear vegetation. A permitted
+Later works can revise earlier geography within their footprint. Ice, then running water,
+solution and weathering, reshape the terrain in one pass each, with no feedback loop. Each
+works on the drainage stations: it wears ground by its work and the rock's erodibility,
+carries the material down its flow, and lays it where that flow slackens or ends, as
+fans, plains, filled basins, till and outwash. What it carries is conserved. Material
+either settles on land, or leaves at the coast, where some of it builds deltas. Relict
+ice presses the land down. The result is a displacement field on the station lattice,
+with fractal texture below station spacing. The terrain reads that field at any
+resolution, so a refined region sees the same reshaped ground. The fields also publish
+landforms and deposit kinds. Ground worn below sea level where it opens to the sea
+becomes sea. Ground an author protects, or that lies outside a confined footprint, keeps
+its height. Ice reshapes the ground before water routes over it.
+Working land and building foundations can clear vegetation. A permitted
 dam can impound water, and a permitted millrace can divert part of a stream and return
 it downstream. The finished map records the causing product and the revised features.
 
@@ -95,6 +106,7 @@ Continental growth uses the selected resolution to size its Voronoi cells. Chang
    reach a step further past their plans. Continents never take ground within two
    cells of one another, so neighbours meet across a strait and keep the sizes their
    shares give them.
+
 2. **Open passages.** After growth, a body of water enclosed by land and holding
    at least half a percent of the map is joined to the world ocean. The strait
    follows the cheapest crossing of land through a rough field of cost, so it finds
@@ -187,11 +199,11 @@ observation per seed and operation with default controls. The native preview
 includes all four geology processes, terrain sampling and the harness reply.
 The Continents column times the process alone with its corresponding product seed.
 
-| World extent | Seed | Growth cells | Native Continents | Native preview |
-| --- | ---: | ---: | ---: | ---: |
-| 1,000 × 750 km | 42 | 3,834 | 0.65 s | 2.52 s |
-| 6,000 × 3,000 km | 42 | 90,525 | 6.95 s | 10.06 s |
-| 6,000 × 3,000 km | 713 | 90,525 | 7.18 s | 10.66 s |
+| World extent     | Seed | Growth cells | Native Continents | Native preview |
+| ---------------- | ---: | -----------: | ----------------: | -------------: |
+| 1,000 × 750 km   |   42 |        3,834 |            0.65 s |         2.52 s |
+| 6,000 × 3,000 km |   42 |       90,525 |            6.95 s |        10.06 s |
+| 6,000 × 3,000 km |  713 |       90,525 |            7.18 s |        10.66 s |
 
 In a Chromium worker, seed 42 at 6,000 × 3,000 km took **16.42 s** for
 a 144 × 72 preview. Rerolling from that candidate took 16.67 s for Continents,
@@ -210,10 +222,10 @@ time scripts/local-atlas.sh world --name Timing-42 --seed 42 --width 6000000 --h
 
 ## Libraries and checks
 
-| Need                                    | Where                                                       |
-| --------------------------------------- | ----------------------------------------------------------- |
-| Chance, noise, fractals, walks          | [Process sampling guide](process-noise.md)                  |
-| Packed collections and work buffers     | [`crates/atlas-hpc/src/lib.rs`](../crates/atlas-hpc/src/lib.rs) |
-| Fast tests on explicit inputs           | `cargo +stable test -p atlas-chance -p atlas-generation-v2` |
-| Benchmarks                              | `make test-perf`                                            |
-| A generated map to look at              | [Local atlas](local-atlas.md)                               |
+| Need                                | Where                                                           |
+| ----------------------------------- | --------------------------------------------------------------- |
+| Chance, noise, fractals, walks      | [Process sampling guide](process-noise.md)                      |
+| Packed collections and work buffers | [`crates/atlas-hpc/src/lib.rs`](../crates/atlas-hpc/src/lib.rs) |
+| Fast tests on explicit inputs       | `cargo +stable test -p atlas-chance -p atlas-generation-v2`     |
+| Benchmarks                          | `make test-perf`                                                |
+| A generated map to look at          | [Local atlas](local-atlas.md)                                   |

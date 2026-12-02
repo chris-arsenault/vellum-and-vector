@@ -205,15 +205,19 @@ impl WaterNetwork {
         if let Some(p) = waterfall(d, &path)? {
             feature("waterfall", "geology", point(p));
         }
-        if let Some(work) = c.shaping.amendment(
-            d,
-            r.id,
-            Earthwork::ChannelBed,
-            &r.geometry,
-            r.width_m * (0.5 + 1.5 * c.incision),
-            -r.depth_m * (0.4 + 1.6 * c.incision),
-        )? {
-            works.push(work);
+        // On a metric map a river's own channel is cut into the ground; at coarser scales
+        // the ground water reshaped over the whole map (`reshaping`) carries its valley.
+        if r.metric {
+            if let Some(work) = c.shaping.amendment(
+                d,
+                r.id,
+                Earthwork::ChannelBed,
+                &r.geometry,
+                r.width_m * (0.5 + 1.5 * c.incision),
+                -r.depth_m * (0.4 + 1.6 * c.incision),
+            )? {
+                works.push(work);
+            }
         }
         mouth(d, c, r, &path, &mut feature, &mut works)?;
         self.landforms

@@ -1,6 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { MapDescriptor, SavedMapDocument } from "@atlas/map";
-import { startingPresentation, type ViewedChrome } from "./carriedPresentation";
+import {
+  revisedPresentation,
+  startingPresentation,
+  type ViewedChrome,
+} from "./carriedPresentation";
 import type { PublishedTool } from "./publishedInteractions";
 
 /** A carried tool only holds if this map can still use it. */
@@ -22,9 +26,9 @@ export function useViewedChrome(
   viewed: ViewedChrome | undefined,
   generation = false
 ) {
-  const [appearance, change] = useState(() =>
-    startingPresentation(map, saved, viewed?.read() ?? null)
-  );
+  const [held, change] = useState(() => startingPresentation(map, saved, viewed?.read() ?? null));
+  // A regenerated revision replaces the map under this editor without reopening it.
+  const appearance = useMemo(() => revisedPresentation(held, map), [held, map]);
   const [tool, setRegionTool] = useState(() => usableTool(viewed?.read()?.tool, map));
   const [panel, showPanel] = useState(() => {
     if (generation) return "generation";

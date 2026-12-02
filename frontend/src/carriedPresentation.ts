@@ -74,6 +74,30 @@ export function startingPresentation(
       : undefined;
   return stored ?? initialPublishedPresentation(map);
 }
+/**
+ * A revision that replaces the open map keeps the viewer's styles for the layers it still
+ * has, takes its defaults for layers it gained and drops those it lost. A presentation that
+ * already matches the map's layers is returned as it is.
+ */
+export function revisedPresentation(
+  value: PublishedPresentation,
+  map: MapDescriptor
+): PublishedPresentation {
+  const defaults = defaultStyles(map, value.drawing);
+  const matches = (styles: LayerStyle[] | null) =>
+    !styles ||
+    (styles.length === defaults.length &&
+      defaults.every((d) => styles.some((s) => s.layerId === d.layerId)));
+  if (matches(value.styles) && matches(value.rasterStyles)) return value;
+  const keep = (styles: LayerStyle[], fallback: LayerStyle[]) =>
+    fallback.map((d) => styles.find((s) => s.layerId === d.layerId) ?? d);
+  return {
+    ...value,
+    styles: keep(value.styles, defaults),
+    rasterStyles:
+      value.rasterStyles && keep(value.rasterStyles, initialPublishedPresentation(map).styles),
+  };
+}
 /** The previous style of each layer this map shares with it; layers it lacks keep their defaults. */
 function carryStyles(
   defaults: LayerStyle[],

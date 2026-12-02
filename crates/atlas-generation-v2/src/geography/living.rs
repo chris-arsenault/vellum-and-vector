@@ -74,9 +74,10 @@ fn supports(k: &dyn SpatialKernel, g: &Geology, up: &Upstream<'_>) -> Result<Vec
     );
     for f in water.landforms.iter().chain(&ice.records) {
         let kind = match f.kind.as_str() {
-            "floodplain" | "delta" => SupportKind::Floodplain,
+            "floodplain" | "delta" | "lake-flat" => SupportKind::Floodplain,
+            "alluvial-plain" | "alluvial-fan" | "outwash-plain" => SupportKind::Alluvium,
             "spring" => SupportKind::Spring,
-            "moraine" | "till" => SupportKind::GlacialTill,
+            "moraine" | "till" | "till-plain" | "drumlin-field" => SupportKind::GlacialTill,
             "ice-cap" | "glacier" | "snowfield" => SupportKind::Ice,
             _ => continue,
         };
@@ -94,7 +95,6 @@ fn supports(k: &dyn SpatialKernel, g: &Geology, up: &Upstream<'_>) -> Result<Vec
     for (_, ops) in g.terrain_operations() {
         for op in ops {
             let kind = match op.kind {
-                Earthwork::Till => SupportKind::GlacialTill,
                 Earthwork::Alluvium => SupportKind::Alluvium,
                 Earthwork::ShoreAccretion => SupportKind::ShoreDeposit,
                 _ => continue,

@@ -48,6 +48,9 @@ pub struct WaterNetwork {
     pub lakes: Vec<Lake>,
     pub landforms: Vec<HydroFeature>,
     pub amendments: Vec<Amendment>,
+    /// How running and standing water wore down and laid on the ground.
+    #[serde(default)]
+    pub reshaping: Option<std::sync::Arc<Reshaping>>,
     /// Declaration identity and native reach identity both survive publication and capture.
     #[serde(default)]
     pub bindings: BTreeMap<Id, RiverBinding>,

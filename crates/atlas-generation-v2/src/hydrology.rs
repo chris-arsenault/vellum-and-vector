@@ -19,10 +19,13 @@ mod contours;
 mod ice;
 mod mesh;
 mod network;
+mod reshaping;
 mod water;
 mod water_forms;
+mod work;
 pub use ice::*;
 pub use network::*;
+pub use reshaping::*;
 pub use water::WaterControls;
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -288,9 +291,6 @@ impl HydroFeature {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Earthwork {
-    GlacialTrough,
-    Cirque,
-    Till,
     ChannelBed,
     Alluvium,
     ShoreAccretion,
@@ -308,10 +308,11 @@ pub struct Amendment {
     pub radius_m: f64,
     pub displacement_m: f64,
 }
+/// Where ice and water may reshape the ground: everywhere unless an author confines it to a
+/// footprint or protects ground from it.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Shaping {
-    pub permitted: bool,
     pub footprint: Option<Geometry>,
     pub protected: Vec<Geometry>,
 }
@@ -329,7 +330,7 @@ impl Shaping {
         radius: f64,
         amount: f64,
     ) -> Result<Option<Amendment>, String> {
-        if !self.permitted || radius <= 0. {
+        if radius <= 0. {
             return Ok(None);
         }
         let k = domain.kernel;

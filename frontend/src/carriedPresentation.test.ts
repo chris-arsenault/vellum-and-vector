@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { MapDescriptor } from "@atlas/map";
-import { startingPresentation, viewedChrome } from "./carriedPresentation";
+import { revisedPresentation, startingPresentation, viewedChrome } from "./carriedPresentation";
 
 function map(revision: string, street: boolean) {
   const layers = ["roads", "plots", "structures", "landUse"].map((kind) => ({
@@ -26,6 +26,29 @@ function map(revision: string, street: boolean) {
     realScale: street ? { kind: "ground" } : null,
   } as unknown as MapDescriptor;
 }
+
+it("styles the layers a regenerated revision adds and keeps the viewer's choices", () => {
+  const before = map("geology", false);
+  const after = {
+    ...before,
+    reference: { revision: "climate" },
+    layers: [
+      ...before.layers,
+      { ...before.layers[0], id: "vector:climate", catalog: { ...before.layers[0].catalog } },
+    ],
+  } as unknown as MapDescriptor;
+  const opened = startingPresentation(before, undefined, null);
+  expect(revisedPresentation(opened, before)).toBe(opened);
+  const chosen = {
+    ...opened,
+    styles: opened.styles.map((s) => (s.layerId === "vector:roads" ? { ...s, opacity: 0.4 } : s)),
+  };
+  const revised = revisedPresentation(chosen, after);
+  expect(revised.styles.map((s) => s.layerId)).toContain("vector:climate");
+  expect(revised.styles.find((s) => s.layerId === "vector:roads")?.opacity).toBe(0.4);
+  const gone = revisedPresentation(revised, before);
+  expect(gone.styles.map((s) => s.layerId)).not.toContain("vector:climate");
+});
 
 it("opens City streets, roofs and precincts at Street scale and carries an explicitly hidden layer", () => {
   const city = map("city", false),

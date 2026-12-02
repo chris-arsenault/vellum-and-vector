@@ -137,6 +137,20 @@ impl Geology {
                 t.continents = land;
             }
         }
+        // Ground ice reshaped, then ground water reshaped, as later owners see it.
+        let reshaped = [
+            IceGeography::get(self)
+                .and_then(|ice| ice.reshaping.clone().map(|r| (IceGeography::ID, r))),
+            WaterNetwork::get(self)
+                .and_then(|water| water.reshaping.clone().map(|r| (WaterNetwork::ID, r))),
+        ];
+        for (owner, field) in reshaped.into_iter().flatten() {
+            if precedes(owner) {
+                Arc::make_mut(&mut terrain)
+                    .earthworks
+                    .push(SurfaceChange::Reshaping(field));
+            }
+        }
         for (owner, ops) in self.terrain_operations() {
             if precedes(owner) {
                 Arc::make_mut(&mut terrain)
@@ -160,6 +174,28 @@ impl Geology {
         use crate::continents::Landmass;
         use atlas_map::spatial::Predicate;
         let mut land = self.land()?.clone();
+        // Ground ice wore or pressed below the sea where it opens onto it: fjords and
+        // drowned lowlands.
+        let drowned: Vec<&atlas_map::Geometry> = IceGeography::get(self)
+            .into_iter()
+            .flat_map(|ice| ice.records.iter())
+            .filter(|f| f.kind == "drowned-ground")
+            .map(|f| &f.geometry)
+            .collect();
+        for sea in drowned {
+            let masses = &mut Arc::make_mut(&mut land).land;
+            for mass in masses.iter_mut().filter(|m| !m.pinned) {
+                if !k.relation(&mass.geometry, sea, Predicate::Intersects)? {
+                    continue;
+                }
+                if let Some(left) = k
+                    .overlay(&mass.geometry, sea, atlas_map::spatial::Overlay::Difference)?
+                    .and_then(atlas_map::regions::polygon)
+                {
+                    Arc::make_mut(mass).geometry = left;
+                }
+            }
+        }
         let Some(water) = WaterNetwork::get(self) else {
             return Ok(land);
         };
