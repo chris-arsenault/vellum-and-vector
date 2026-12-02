@@ -22,7 +22,14 @@ pub(crate) fn run(
     c: &ClimateControls,
     parent: Option<&Climate>,
 ) -> Climate {
-    let wind = wind(d, 4, &c.wind, parent.map(|p| &p.wind)).unwrap();
+    let wind = wind(
+        d,
+        &Upstream::of(Wind::ID),
+        4,
+        &c.wind,
+        parent.map(|p| &p.wind),
+    )
+    .unwrap();
     let up = Upstream::of(Ocean::ID).with(&wind);
     let ocean = ocean_circulation(k, d, &up, 3, &c.currents, parent.map(|p| &p.ocean)).unwrap();
     let up = Upstream::of(Thermal::ID).with(&wind).with(&ocean);

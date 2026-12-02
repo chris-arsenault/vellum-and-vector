@@ -220,7 +220,15 @@ fn air(west: f64, east: f64, relief: impl Fn(Point) -> f64) -> (Wind, impl Fn(f6
         [if coast > 0. { 200. + relief(p) } else { -4000. }, coast]
     });
     let row = move |lat| crate::scale::Geography::default().northing(b, lat);
-    (wind(&d, 3, &WindControls::default(), None).unwrap(), row)
+    let wind = wind(
+        &d,
+        &Upstream::of(Wind::ID),
+        3,
+        &WindControls::default(),
+        None,
+    )
+    .unwrap();
+    (wind, row)
 }
 #[test]
 fn winds_follow_pressure_belts_ocean_highs_and_ridges() {
@@ -415,6 +423,68 @@ fn rain_falls_where_air_rises_and_over_warm_water() {
     let warm = open_sea(&ClimateControls::default(), &quiet)(3_000_000., 50.);
     assert!(warm > 1.2 * cold, "warm {warm} cold {cold}");
 }
+#[test]
+fn a_vein_between_stations_still_warms_its_ground() {
+    // Stations stand every 15 km; the vein runs between two of them.
+    let vein = |p: Point| ClimateForcing {
+        fire_warming_c: if (p[0] - 922_500.).abs() < 4_000. {
+            6.
+        } else {
+            0.
+        },
+        ..Default::default()
+    };
+    let warmed = thermal(domain(), &ThermalControls::default(), &vein);
+    let plain = thermal(domain(), &ThermalControls::default(), &quiet);
+    let at = |t: &Thermal| t.sample([922_500., 300_000.]).unwrap().mean_c;
+    assert!(
+        at(&warmed) > at(&plain) + 3.,
+        "{} vs {}",
+        at(&warmed),
+        at(&plain)
+    );
+}
+/// Climate over a 6000 by 3000 km world, sea west of 1000 km and low land east of it,
+/// under the given source influence.
+fn sea_and_land(forcing: &dyn Fn(Point) -> ClimateForcing) -> Climate {
+    let b = Bounds(0., 0., 6_000_000., 3_000_000.);
+    let water = rectangle(Bounds(0., 0., 1_000_000., 3_000_000.));
+    let d = ClimateDomain::fixture(b, 60_000., Some(water), |p| {
+        let coast = p[0] - 1_000_000.;
+        [if coast > 0. { 300. } else { -4000. }, coast]
+    });
+    run(d, &ClimateControls::default(), forcing)
+}
+#[test]
+fn fire_country_draws_rain_and_aurora_ground_holds_a_dry_high() {
+    let b = Bounds(0., 0., 6_000_000., 3_000_000.);
+    let site = [
+        1_400_000.,
+        crate::scale::Geography::default().northing(b, 25.),
+    ];
+    let near = move |p: Point| (p[0] - site[0]).hypot(p[1] - site[1]) < 250_000.;
+    let fire = |p| ClimateForcing {
+        fire_warming_c: if near(p) { 5. } else { 0. },
+        ..Default::default()
+    };
+    let aurora = |p| ClimateForcing {
+        aurora: if near(p) { 1. } else { 0. },
+        ..Default::default()
+    };
+    let read = |c: Climate| {
+        (
+            c.wind.sample(site).unwrap().pressure,
+            c.moisture.sample(site).unwrap().annual_mm,
+        )
+    };
+    let (pressure, rain) = read(sea_and_land(&quiet));
+    let (low, wet) = read(sea_and_land(&fire));
+    let (high, dry) = read(sea_and_land(&aurora));
+    assert!(low < pressure - 1., "fire {low} against {pressure}");
+    assert!(wet > 1.4 * rain, "fire {wet} mm against {rain}");
+    assert!(high > pressure + 1., "aurora {high} against {pressure}");
+    assert!(dry < 0.75 * rain, "aurora {dry} mm against {rain}");
+}
 /// Temperature on a 3000 km square, land between `west` and `east` metres, with extra
 /// relief around a station at `site`.
 fn heat(west: f64, east: f64, site: Point, relief: impl Fn(f64) -> f64) -> Thermal {
@@ -480,7 +550,14 @@ fn a_narrow_open_strait_exchanges_water_between_return_loops() {
     let strait = rectangle(Bounds(480_000., 285_000., 580_000., 315_000.));
     let sea = k.union_all(&[left, right, strait]).unwrap().unwrap();
     let d = ClimateDomain::fixture(FRAME, STEP, Some(sea.clone()), |_| [-300., -5000.]);
-    let wind = wind(&d, 1, &WindControls::default(), None).unwrap();
+    let wind = wind(
+        &d,
+        &Upstream::of(Wind::ID),
+        1,
+        &WindControls::default(),
+        None,
+    )
+    .unwrap();
     let up = Upstream::of(Ocean::ID).with(&wind);
     let ocean = ocean_circulation(&k, &d, &up, 5, &CurrentControls::default(), None).unwrap();
     let cross = rectangle(Bounds(520_000., 285_000., 540_000., 315_000.));

@@ -115,6 +115,6 @@ mod tests {
     #[should_panic(expected = "without declaring")]
     fn supplying_an_undeclared_product_is_refused() {
         let sources = MagicSources::default();
-        let _ = Upstream::of(Wind::ID).with(&sources);
+        let _ = Upstream::of(MagicSources::ID).with(&sources);
     }
 }

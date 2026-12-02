@@ -88,8 +88,10 @@ fn ascent_yield(d: &ClimateDomain, air: &WindSample, p: Point) -> f64 {
 struct Trajectory {
     /// Moisture the air took up over its source sea.
     supply: f64,
-    /// Metres travelled from the sea.
-    travelled: f64,
+    /// Metres the air has come over land: the straight distance back to where the trace
+    /// ended, and never less than the distance to the nearest sea. Air that winds or
+    /// circles in a cell mixes with the air beside it, so its loops add no drying.
+    reach: f64,
     /// Metres of ground climbed on the way, before the last step to the site.
     climbs: f64,
     /// Metres the ground rises over the last step to the site.
@@ -108,12 +110,14 @@ fn trace(
     let step = d.step();
     let mut path = Trajectory {
         supply: REMOTE_SUPPLY,
-        travelled: 0.,
+        reach: 0.,
         climbs: 0.,
         windward: 0.,
     };
     let mut pos = p;
     let mut downstream = d.topo(p)[0].max(0.);
+    // Whether the trace found where its air came from: a sea or the parent's ground.
+    let mut source = false;
     for n in 0..TRACE_STEPS {
         let direction = unit(w.near(pos).vector);
         if direction == [0., 0.] {
@@ -130,6 +134,7 @@ fn trace(
             if let Some(v) = parent.and_then(|v| v.sample(pos)) {
                 let yielded = ascent_yield(d, &w.near(pos), pos);
                 path.supply = (v.annual_mm / 1500. / yielded).clamp(0.08, 1.8);
+                source = true;
             }
             break;
         };
@@ -140,17 +145,24 @@ fn trace(
         } else {
             path.climbs += ascent;
         }
-        path.travelled += move_by;
+        pos = next;
         if shore <= 0. {
             let sea_c = ocean
                 .sample(next)
                 .map_or_else(|| t.near(next).mean_c, |s| s.temperature_c);
             path.supply = evaporation(sea_c);
+            source = true;
             break;
         }
         downstream = up.max(0.);
-        pos = next;
     }
+    // Air that never leaves its cell is fed from the nearest sea by mixing.
+    let inland = d.topo(p)[1].max(0.);
+    path.reach = if source {
+        d.world.dx(pos[0] - p[0]).hypot(pos[1] - p[1]).max(inland)
+    } else {
+        inland
+    };
     path
 }
 /// Moisture runs last in climate. Air takes up water over the sea as warm as currents
@@ -195,7 +207,7 @@ pub fn moisture(
         let fog = (-coast.abs() / 65_000.).exp()
             * (ocean.sample(p).map_or(0., |s| s.upwelling) + forcing[i].pressure_upwelling * 0.2)
                 .min(1.);
-        let attenuation = (-path.travelled / c.drying_reach_metres
+        let attenuation = (-path.reach / c.drying_reach_metres
             - path.climbs * c.orographic_contrast / 1750.)
             .exp();
         let lift = 1. + c.orographic_contrast * (path.windward / 650.).min(3.);

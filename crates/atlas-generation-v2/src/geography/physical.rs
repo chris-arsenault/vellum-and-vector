@@ -42,6 +42,7 @@ impl Stage<'_> {
         Ok(match id {
             Wind::ID => Outcome::Wind(climate::wind(
                 d,
+                up,
                 seed,
                 &self.controls::<Wind>()?,
                 p.and_then(Wind::get),

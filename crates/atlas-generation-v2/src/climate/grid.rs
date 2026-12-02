@@ -191,6 +191,9 @@ impl<const N: usize> Field<N> {
     }
 }
 
+/// Samples taken across each side of a station's cell when it reads the sources.
+const CELL_SAMPLES: usize = 4;
+
 /// A transient terrain and shore cache shared by climate owners in one run.
 /// Metres of signed coast distance distinguish marine support from low dry land.
 pub struct ClimateDomain {
@@ -268,22 +271,36 @@ impl ClimateDomain {
             local: terrain.local,
         })
     }
-    /// Sample magical source influence once at every station against its height.
-    /// Sampling errors propagate before any product is made.
+    /// Sample magical source influence once for every station against the ground's height.
+    /// A station takes the strongest influence anywhere in its cell, so a vein or a ray
+    /// narrower than the spacing between stations registers wherever it runs rather than
+    /// only where a station happens to stand on it. Sampling errors propagate before any
+    /// product is made.
     pub fn force(
         mut self,
         forcing: &dyn Fn(Point, f64) -> Result<ClimateForcing, String>,
     ) -> Result<Self, String> {
+        let steps = self.topo.grid.steps();
         let mut values = vec![];
         atlas_hpc::try_collect_into(
             &mut values,
             (0..self.topo.grid.count()).map(|i| {
-                let v = forcing(self.topo.grid.point(i), f64::from(self.topo.values[i][0]))?;
-                if v.finite() {
-                    Ok(v)
-                } else {
-                    Err("A climate source returned a nonfinite influence".to_string())
+                let centre = self.topo.grid.point(i);
+                let mut strongest = ClimateForcing::default();
+                for n in 0..CELL_SAMPLES * CELL_SAMPLES {
+                    let offset =
+                        |k: usize, step: f64| ((k as f64 + 0.5) / CELL_SAMPLES as f64 - 0.5) * step;
+                    let p = [
+                        centre[0] + offset(n % CELL_SAMPLES, steps[0]),
+                        centre[1] + offset(n / CELL_SAMPLES, steps[1]),
+                    ];
+                    let v = forcing(p, self.topo(p)[0])?;
+                    if !v.finite() {
+                        return Err("A climate source returned a nonfinite influence".to_string());
+                    }
+                    strongest = strongest.strongest(v);
                 }
+                Ok(strongest)
             }),
         )?;
         self.forcing = values;

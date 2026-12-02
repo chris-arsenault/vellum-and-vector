@@ -1,6 +1,7 @@
-use super::{anchors_valid, grid::Field, unit, ClimateAnchor, ClimateDomain};
+use super::{anchors_valid, grid::Field, unit, ClimateAnchor, ClimateDomain, ClimateForcing};
 use crate::{
     chance::{Chance, Noise, Scatter},
+    geography::Upstream,
     spatial::{mix, smooth, span, Point},
 };
 use serde::{Deserialize, Serialize};
@@ -98,6 +99,15 @@ const SWELL_OCTAVES: usize = 5;
 /// along their length, at full swing of the drawn field: the equatorial trough and the
 /// subtropical ridge lie well off their mean latitude in places.
 const BELT_WANDER_DEGREES: f64 = 12.;
+/// Pressure lowered for each degree a fire vein field warms the ground: the heat drives the
+/// air up over the field and draws the wind in, so fire country holds its own low and its
+/// own rain.
+const FIRE_LOW_PER_C: f64 = 0.5;
+/// Pressure raised over fully charged aurora ground: the cold it holds sinks the air above
+/// into a dome of dry, still high pressure.
+const AURORA_HIGH: f64 = 2.;
+/// Spread of a source's low or high, so the wind turns about it as a cell.
+const SOURCE_CELL_SIGMA_DEGREES: f64 = 3.;
 /// Spread over which wind speed is read, so calm belts are bands of light and variable
 /// air a few degrees across rather than lines.
 const CALM_SIGMA_DEGREES: f64 = 2.;
@@ -150,10 +160,20 @@ fn openness(d: &ClimateDomain) -> Vec<f64> {
     grid.blur(&share, d.degrees(OCEAN_CELL_SIGMA_DEGREES).max(d.step()))
 }
 /// The pressure the wind answers to at every station: planetary belts of low and high
-/// pressure, continental cells from the spread of land, each ocean's own cell, and
-/// drawn swells.
-fn pressure(d: &ClimateDomain, seed: u64, c: &WindControls) -> Vec<f64> {
+/// pressure, continental cells from the spread of land, each ocean's own cell, the lows
+/// and highs of magical heat and cold, and drawn swells.
+fn pressure(
+    d: &ClimateDomain,
+    seed: u64,
+    c: &WindControls,
+    forcing: &[ClimateForcing],
+) -> Vec<f64> {
     let grid = &d.topo.grid;
+    let charge: Vec<f64> = forcing
+        .iter()
+        .map(|f| AURORA_HIGH * f.aurora.clamp(0., 1.) - FIRE_LOW_PER_C * f.fire_warming_c)
+        .collect();
+    let magical = grid.blur(&charge, d.degrees(SOURCE_CELL_SIGMA_DEGREES).max(d.step()));
     let land: Vec<f64> = d
         .topo
         .values
@@ -192,6 +212,7 @@ fn pressure(d: &ClimateDomain, seed: u64, c: &WindControls) -> Vec<f64> {
             belts
                 + continental
                 + oceanic
+                + magical[i]
                 + c.variability * PRESSURE_SWELLS * d.world.sample(p, |q| swells.signed(q))
         })
         .collect()
@@ -290,10 +311,12 @@ fn steer_by_terrain(v: Point, slope: Point) -> Point {
     let turned = unit([dir[0] - block * n[0], dir[1] - block * n[1]]);
     [turned[0] * speed, turned[1] * speed]
 }
-/// Wind runs first in climate. Uneven heating by sunlight, land and height drives it,
-/// so it reads that heating directly rather than any later temperature product.
+/// Wind runs first in climate. Uneven heating by sunlight, land, height and magical
+/// sources drives it, so it reads that heating directly rather than any later
+/// temperature product.
 pub fn wind(
     d: &ClimateDomain,
+    up: &Upstream<'_>,
     seed: u64,
     c: &WindControls,
     parent: Option<&Wind>,
@@ -312,7 +335,7 @@ pub fn wind(
     let (pressure, planetary) = match parent {
         Some(_) => (vec![], vec![]),
         None => {
-            let pressure = pressure(d, seed, c);
+            let pressure = pressure(d, seed, c, d.forcing(up)?);
             let planetary = prevailing(d, &pressure);
             (pressure, planetary)
         }

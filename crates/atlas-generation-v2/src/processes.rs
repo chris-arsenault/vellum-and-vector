@@ -76,7 +76,7 @@ pub static PROCESSES: &[ProcessSpec] = &[
         id: "wind",
         stage: "Climate",
         name: "Wind",
-        reads: &["landmass-topology", "elevation"],
+        reads: &["landmass-topology", "elevation", "magic-sources"],
         strategies: [
             Some("prevailing-circulation"),
             Some("terrain-exposure"),

@@ -39,6 +39,25 @@ pub struct ClimateForcing {
     pub pressure_source: Option<Id>,
 }
 impl ClimateForcing {
+    /// The stronger of two influences, field by field. A pressure ray's direction and
+    /// source come with its stronger reach.
+    fn strongest(self, other: Self) -> Self {
+        let reach = |f: &Self| f.pressure_wake.max(f.pressure_upwelling);
+        let ray = if reach(&other) > reach(&self) {
+            &other
+        } else {
+            &self
+        };
+        Self {
+            fire_warming_c: self.fire_warming_c.max(other.fire_warming_c),
+            aurora: self.aurora.max(other.aurora),
+            pressure_upwelling: self.pressure_upwelling.max(other.pressure_upwelling),
+            pressure_wake: self.pressure_wake.max(other.pressure_wake),
+            pressure_storm: self.pressure_storm.max(other.pressure_storm),
+            pressure_direction: ray.pressure_direction,
+            pressure_source: ray.pressure_source,
+        }
+    }
     fn finite(&self) -> bool {
         [
             self.fire_warming_c,
