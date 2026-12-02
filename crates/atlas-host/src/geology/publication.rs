@@ -10,13 +10,58 @@ use atlas_generation_v2::{
 use atlas_gis::{map_files::MapFiles, map_store::MapAccess};
 use atlas_map::{
     spatial::{Overlay, SpatialKernel},
-    Bounds, Geometry, Id, LayerSource, MapDescriptor, MapFeature, MapFeatureCatalog, MapLayer,
-    MapRef, Position, PublicationBatch, PublishedAsset, VectorSource,
+    Bounds, Geometry, Id, LayerCatalog, LayerSource, MapDescriptor, MapFeature, MapFeatureCatalog,
+    MapLayer, MapRef, Position, PublicationBatch, PublishedAsset, VectorSource,
 };
-use atlas_publication::{catalogue::Catalogue, raster::RasterGrid};
+use atlas_publication::{
+    catalogue::{Catalogue, Layer},
+    raster::RasterGrid,
+};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, io};
 
+/// The catalogue of one published vector layer: the vocabulary's types and any its features
+/// add, each counted, and whether the layer shows when the map opens. Viewers list, draw and
+/// pick only the types a map says it holds.
+fn layer_catalog(
+    layer: &Layer,
+    features: &[&MapFeature],
+    vocab: &BTreeMap<String, Layer>,
+    catalogue: &Catalogue<'_>,
+) -> LayerCatalog {
+    let mut catalog = catalogue_of(layer, vocab);
+    for f in features {
+        if !catalog.feature_types.iter().any(|t| t.id == f.type_id) {
+            catalog.feature_types.push(catalogue.describe(
+                &layer.id,
+                &f.kind,
+                &f.attributes.clone().into_iter().collect(),
+            ));
+        }
+    }
+    for kind in &mut catalog.feature_types {
+        kind.count = features.iter().filter(|f| f.type_id == kind.id).count() as u32;
+    }
+    if let Some(style) = &mut catalog.default_style {
+        // Generated physical and magical structure shows; the climate's lines and the ocean
+        // and landmass areas wait to be switched on.
+        style.visible = matches!(
+            layer.id.as_str(),
+            "coastlines"
+                | "geology"
+                | "faults"
+                | "magic"
+                | "rivers"
+                | "lakes"
+                | "settlements"
+                | "routes"
+                | "districts"
+                | "roads"
+                | "buildings"
+        );
+    }
+    catalog
+}
 #[derive(Default)]
 pub(super) struct Scratch {
     pub heights: Vec<f32>,
@@ -494,7 +539,7 @@ pub fn publish(
     }
     for (id, features) in grouped {
         let key = id.trim_start_matches("vector:");
-        let fallback = atlas_publication::catalogue::Layer {
+        let fallback = Layer {
             id: key.into(),
             name: key.into(),
             family: "physical".into(),
@@ -507,29 +552,7 @@ pub fn publish(
             schema: BTreeMap::new(),
         };
         let layer = vocab.get(key).unwrap_or(&fallback);
-        let mut catalog = catalogue_of(layer, &vocab);
-        for f in features {
-            if !catalog.feature_types.iter().any(|t| t.id == f.type_id) {
-                catalog.feature_types.push(catalogue.describe(
-                    key,
-                    &f.kind,
-                    &f.attributes.clone().into_iter().collect(),
-                ));
-            }
-        }
-        if let Some(style) = &mut catalog.default_style {
-            style.visible = matches!(
-                key,
-                "coastlines"
-                    | "rivers"
-                    | "lakes"
-                    | "settlements"
-                    | "routes"
-                    | "districts"
-                    | "roads"
-                    | "buildings"
-            );
-        }
+        let catalog = layer_catalog(layer, &features, &vocab, &catalogue);
         map.layers.push(MapLayer {
             id,
             name: layer.name.clone(),
@@ -691,4 +714,86 @@ fn publish_climate(
         crate::authored_maps::publish_raster(store, files, map, encoded, &id, &name, "Climate")?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn layer(id: &str) -> Layer {
+        Layer {
+            id: id.into(),
+            name: id.into(),
+            family: "physical".into(),
+            color: "#8c8573".into(),
+            representation: "vector".into(),
+            representations: None,
+            profiles: vec![],
+            generator: None,
+            facts: None,
+            schema: BTreeMap::new(),
+        }
+    }
+    fn feature(layer: &str, kind: &str, catalogue: &Catalogue<'_>, n: u8) -> MapFeature {
+        MapFeature {
+            id: Id::from_name(&format!("{layer} {kind} {n}")),
+            space_id: Id::from_name("space"),
+            entity_id: None,
+            layer_id: format!("vector:{layer}"),
+            name: None,
+            kind: kind.into(),
+            type_id: catalogue.describe(layer, kind, &Default::default()).id,
+            catalog: MapFeatureCatalog {
+                values: BTreeMap::new(),
+                origin: "generated".into(),
+                map_only: false,
+            },
+            geometry: Geometry::Point {
+                coordinates: Position::XY([0., 0.]),
+            },
+            footprint: None,
+            attributes: BTreeMap::new(),
+            relations: vec![],
+            causes: vec![],
+        }
+    }
+    #[test]
+    fn generated_layers_count_their_types_and_show_their_structure() {
+        let vocab = BTreeMap::from([
+            ("geology".into(), layer("geology")),
+            ("climate".into(), layer("climate")),
+        ]);
+        let catalogue = Catalogue {
+            layers: &vocab,
+            magic: &[],
+        };
+        let cirques: Vec<_> = (0..3)
+            .map(|n| feature("geology", "cirque", &catalogue, n))
+            .collect();
+        let catalog = layer_catalog(
+            &vocab["geology"],
+            &cirques.iter().collect::<Vec<_>>(),
+            &vocab,
+            &catalogue,
+        );
+        let cirque = catalog
+            .feature_types
+            .iter()
+            .find(|t| t.kind == "cirque")
+            .unwrap();
+        assert_eq!(cirque.count, 3);
+        assert!(catalog.default_style.unwrap().visible);
+        let streamline = [feature("climate", "wind-streamline", &catalogue, 0)];
+        let catalog = layer_catalog(
+            &vocab["climate"],
+            &streamline.iter().collect::<Vec<_>>(),
+            &vocab,
+            &catalogue,
+        );
+        assert_eq!(
+            catalog.feature_types.iter().map(|t| t.count).sum::<u32>(),
+            1
+        );
+        assert!(!catalog.default_style.unwrap().visible);
+    }
 }
