@@ -111,7 +111,6 @@ fn gyres_turn_both_ways_and_pressure_corridors_respect_islands() {
     let response = c.ocean.sample([150_000., 300_000.]).unwrap();
     assert!(response.upwelling > 0.5 && response.warm_wake > 0.6);
     assert!(c.ocean.storm([150_000., 300_000.]) > 0.6);
-    assert!(c.ocean.routes.iter().any(|r| r.deep));
     assert!(c
         .ocean
         .routes
@@ -302,6 +301,55 @@ fn winds_follow_pressure_belts_ocean_highs_and_ridges() {
         across(&range),
         across(&land)
     );
+}
+#[test]
+fn gyres_run_swift_western_currents_and_upwell_on_eastern_shores() {
+    let k = NativeGeos::new(0.1).unwrap();
+    let b = Bounds(0., 0., 6_000_000., 3_000_000.);
+    let (west, east) = (1_500_000., 4_500_000.);
+    let water = rectangle(Bounds(west, 0., east, 3_000_000.));
+    let d = ClimateDomain::fixture(b, 50_000., Some(water), |p| {
+        let coast = (west - p[0]).max(p[0] - east);
+        [if coast > 0. { 200. } else { -4000. }, coast]
+    });
+    let row = |lat| crate::scale::Geography::default().northing(b, lat);
+    let c = testing::run(&k, &d, &ClimateControls::default(), None);
+    let flow = |x: f64, lat| c.ocean.sample([x, row(lat)]).unwrap();
+    let across = |from: f64, to: f64, lat| -> Vec<f64> {
+        (0..=8)
+            .map(|n| flow(from + (to - from) * f64::from(n) / 8., lat).vector[1])
+            .collect()
+    };
+    for (lat, pole) in [(30., 1.), (-30., -1.)] {
+        // Poleward along the western shore, swift and narrow; toward the equator through
+        // the interior and along the eastern shore, slow and broad.
+        let western = across(west + 50_000., west + 450_000., lat);
+        let interior = across(2_600_000., 3_400_000., lat);
+        let eastern = across(east - 450_000., east - 50_000., lat);
+        let strongest = |v: &[f64]| v.iter().map(|x| x * pole).fold(f64::MIN, f64::max);
+        let weakest = |v: &[f64]| v.iter().map(|x| x * pole).fold(f64::MAX, f64::min);
+        let mean = |v: &[f64]| v.iter().map(|x| x * pole).sum::<f64>() / v.len() as f64;
+        assert!(strongest(&western) > 0., "western {western:?} at {lat}");
+        assert!(mean(&interior) < 0., "interior {interior:?} at {lat}");
+        assert!(
+            strongest(&western) > 2. * -weakest(&eastern),
+            "western {western:?} eastern {eastern:?} at {lat}"
+        );
+        // Warm water rides the western current; cold water rises off the eastern shore.
+        let (w, e) = (flow(west + 50_000., lat), flow(east - 50_000., lat));
+        assert!(
+            w.warm_wake > e.warm_wake + 0.2,
+            "{} vs {}",
+            w.warm_wake,
+            e.warm_wake
+        );
+        assert!(
+            e.upwelling > w.upwelling + 0.1,
+            "{} vs {}",
+            e.upwelling,
+            w.upwelling
+        );
+    }
 }
 /// Temperature on a 3000 km square, land between `west` and `east` metres, with extra
 /// relief around a station at `site`.

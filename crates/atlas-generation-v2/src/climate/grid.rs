@@ -300,23 +300,24 @@ impl ClimateDomain {
             .unwrap_or_default()
             .latitude(self.world.bounds, p[1])
     }
-    /// Heating from sunlight and height alone, as a sea-level-equivalent temperature in
-    /// °C: the uneven warming that drives wind and currents before the temperature owner,
-    /// which reads them, has run.
-    pub(super) fn heating(&self, p: Point) -> f64 {
-        const EQUATOR_C: f64 = 28.;
-        const POLE_CONTRAST_C: f64 = 52.;
-        const LAPSE_C_PER_KM: f64 = 6.2;
-        let lat = self.lat(p).to_radians();
-        EQUATOR_C
-            - POLE_CONTRAST_C * lat.sin().powi(2)
-            - LAPSE_C_PER_KM * self.topo(p)[0].max(0.) / 1000.
-    }
     /// Metres spanning `degrees` of latitude on this world, on average over its height.
     /// Planetary features scale with the planet; a small world packs its belts close.
     pub(super) fn degrees(&self, degrees: f64) -> f64 {
         let g = self.world.geography.unwrap_or_default();
         (self.world.bounds.3 - self.world.bounds.1) / (g.north - g.south) * degrees
+    }
+    /// One station step east and north at station `i`, in degrees of arc on the planet. On a
+    /// cylindrical chart a step east spans less arc toward the poles, and a step north more
+    /// or less as the projection stretches latitude; planetary gradients are taken over arc,
+    /// so the chart's stretching does not strengthen high-latitude winds and currents.
+    pub(super) fn step_degrees(&self, i: usize) -> Point {
+        let grid = &self.topo.grid;
+        let [sx, sy] = grid.steps();
+        let p = grid.point(i);
+        let north = (self.lat([p[0], p[1] + sy * 0.5]) - self.lat([p[0], p[1] - sy * 0.5])).abs();
+        let east_metres_per_degree = self.world.width().map_or(self.degrees(1.), |w| w / 360.);
+        let east = sx / east_metres_per_degree * self.lat(p).to_radians().cos();
+        [east.max(1e-6), north.max(1e-6)]
     }
     pub(super) fn step(&self) -> f64 {
         self.topo

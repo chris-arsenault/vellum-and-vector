@@ -1,8 +1,8 @@
 use super::{grid::Field, unit, ClimateAnchor, ClimateDomain, ClimateForcing, Wind};
 use crate::{
-    chance::Chance,
+    chance::{Chance, Scatter},
     geography::Upstream,
-    spatial::{mix, smooth, span, trace_paths, xy, Point},
+    spatial::{mix, smooth, trace_paths, xy, Point},
 };
 use atlas_map::{
     spatial::{Predicate, SpatialKernel},
@@ -37,9 +37,25 @@ impl Default for CurrentControls {
         }
     }
 }
-/// Typical speed of the prevailing wind at unit wind strength. Gyres the wind drives
-/// harder than this run stronger.
-const WIND_DRIVE: f64 = 0.84;
+/// Width, in degrees of latitude, of the swift current a gyre returns along its western
+/// shore: friction against the earth's turning sets how narrow it runs.
+const BOUNDARY_DEGREES: f64 = 3.;
+/// Over-relaxation and sweeps of the circulation solve.
+const RELAXATION: f64 = 1.8;
+const SWEEPS: usize = 1200;
+/// Share of the wind's push that drags surface water directly, turned 45° by the earth's
+/// rotation, against the gyre flow at unit strength.
+const WIND_DRIFT: f64 = 0.2;
+/// Reach offshore, in degrees of latitude, of water that upwells where the wind drives the
+/// surface away from a coast.
+const UPWELLING_DEGREES: f64 = 2.;
+/// Half-width, in degrees of latitude, of the band where the trades part surface water
+/// either side of the equator and cold water rises.
+const EQUATORIAL_DEGREES: f64 = 4.;
+/// Current streamline starts lie this many station steps apart.
+const CURRENT_SPACING_STEPS: f64 = 6.;
+/// Steps traced along each current streamline, each a tenth of the spacing between starts.
+const CURRENT_STEPS: usize = 30;
 /// A storm born where a pressure current ends, carried on along the wind.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct StormTrack {
@@ -132,104 +148,254 @@ fn clipped(
         .map(|p| p.into_iter().map(xy).collect())
         .collect())
 }
-fn gyres(
+/// Passages narrower than this many station steps are too narrow for the circulation
+/// solve to carry flow through; they exchange water as straits instead.
+const STRAIT_STEPS: f64 = 3.;
+
+/// Straits between the open interiors of one sea. Shrinking each sea by half a strait's
+/// width parts it wherever a passage too narrow for the circulation solve joins two
+/// broader waters; each such passage carries a two-layer exchange.
+fn straits(
     k: &dyn SpatialKernel,
     d: &ClimateDomain,
-    wind: &Wind,
-    seed: u64,
     c: &CurrentControls,
     water: &Geometry,
 ) -> Result<Vec<CurrentRoute>, String> {
     let mut routes = vec![];
     let basis = Id::from_name("V2 climate marine basin");
+    let offset = d.step() * STRAIT_STEPS * 0.5;
     for (b, rings) in crate::continents::polygons(water)?.iter().enumerate() {
         let basin_shape = Geometry::Polygon {
             coordinates: rings.clone(),
         };
         let basin = Id::v5(basis, &(b as u64).to_be_bytes());
-        let bounds = k.bounds(&basin_shape)?;
-        let center = xy(k.interior_position(&basin_shape)?);
-        let edge = k.boundary(&basin_shape)?.ok_or("Empty marine basin")?;
-        let clearance = k.distance(
-            &edge,
-            &Geometry::Point {
-                coordinates: Position::XY(center),
-            },
-        )?;
-        let reach = (k.area(&basin_shape)?.sqrt() * 0.18).min(span(bounds) * 0.29);
-        let axis = (reach.min(clearance * 0.82)).max(reach * 0.08);
-        let draw = Chance::for_seed(seed, "climate.gyre.clearance").about(&basin.to_bytes());
-        let mut surface_loops = vec![];
-        for (depth, inset) in [0.52, 1.12].iter().enumerate() {
-            let offset = axis * inset * draw.between([depth as f64, 0.], [0.75, 1.18]);
-            let Some(interior) = k.buffer(&basin_shape, -offset)? else {
-                continue;
-            };
-            for (i, poly) in crate::continents::polygons(&interior)?.iter().enumerate() {
-                for (r, ring) in poly.iter().enumerate() {
-                    let points: Vec<_> = ring.iter().copied().map(xy).collect();
-                    let length = k.length(&line(&points))?;
-                    if length < d.step() * 1.5 {
-                        continue;
-                    }
-                    let coarse =
-                        k.resample_trace(&line(&points), d.step() * 0.15, Some(d.step() * 1.4))?;
-                    let Some(trace) = k.clip_trace(&coarse, &basin_shape)? else {
-                        continue;
-                    };
-                    for (j, path) in trace_paths(&trace).into_iter().enumerate() {
-                        let mut points: Vec<_> = path.into_iter().map(xy).collect();
-                        // Signed planar area selects clockwise northern gyres. Deep
-                        // return and island-boundary routes oppose the surface gyre.
-                        let ccw = points
-                            .windows(2)
-                            .map(|w| w[0][0] * w[1][1] - w[1][0] * w[0][1])
-                            .sum::<f64>()
-                            > 0.;
-                        if ccw
-                            != ((d.lat(center) < 0.) ^ c.reverse_rotation ^ (r > 0) ^ (depth > 0))
-                        {
-                            points.reverse();
-                        }
-                        // A gyre that spans warm and cold water, and that the wind drives
-                        // hard, carries more.
-                        let heat = points
-                            .iter()
-                            .map(|&p| d.heating(p))
-                            .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| {
-                                (a.min(v), b.max(v))
-                            });
-                        let contrast = (heat.1 - heat.0).clamp(0., 45.) / 45.;
-                        let drive = points
-                            .iter()
-                            .map(|&p| {
-                                let [x, y] = wind.near(p).vector;
-                                x.hypot(y)
-                            })
-                            .sum::<f64>()
-                            / points.len().max(1) as f64
-                            / WIND_DRIVE;
-                        let id = Id::v5(basin, format!("gyre {depth}/{i}/{r}/{j}").as_bytes());
-                        if depth == 0 && r == 0 {
-                            surface_loops.push(routes.len());
-                        }
-                        routes.push(CurrentRoute {
-                            id,
-                            basin,
-                            points,
-                            width_metres: (offset * 0.7).max(d.step() * 0.48),
-                            strength: c.vigor
-                                * drive
-                                * (0.45 + contrast * 0.4)
-                                * if depth == 0 { 1. } else { 0.65 },
-                            deep: depth > 0,
-                            pressure_source: None,
-                        });
-                    }
-                }
-            }
+        let Some(interior) = k.buffer(&basin_shape, -offset)? else {
+            continue;
+        };
+        let mut loops = vec![];
+        for (i, poly) in crate::continents::polygons(&interior)?.iter().enumerate() {
+            let points: Vec<_> = poly[0].iter().copied().map(xy).collect();
+            loops.push(CurrentRoute {
+                id: Id::v5(basin, format!("interior {i}").as_bytes()),
+                basin,
+                points,
+                width_metres: (offset * 0.7).max(d.step() * 0.48),
+                strength: c.vigor * 0.6,
+                deep: false,
+                pressure_source: None,
+            });
         }
-        routes.extend(exchanges(k, d, &basin_shape, &routes, &surface_loops)?);
+        let all: Vec<usize> = (0..loops.len()).collect();
+        routes.extend(exchanges(k, d, &basin_shape, &loops, &all)?);
+    }
+    Ok(routes)
+}
+/// The wind's push at each station. It is read over land too, so its twist runs smooth
+/// across a coast rather than leaping where the push would stop.
+fn stress(d: &ClimateDomain, wind: &Wind) -> Vec<Point> {
+    let grid = &d.topo.grid;
+    (0..grid.count())
+        .map(|i| wind.near(grid.point(i)).vector)
+        .collect()
+}
+/// The streamfunction of the wind-driven circulation: the wind's push twisting across the
+/// water drives gyres, the earth's turning, stronger toward the equator in its effect on
+/// the flow, drives their returns into swift narrow currents along western shores, and
+/// friction holds them there. Land and the edges of a map that does not wrap hold none.
+fn streamfunction(d: &ClimateDomain, tau: &[Point], c: &CurrentControls) -> Vec<f64> {
+    let grid = &d.topo.grid;
+    let sea: Vec<bool> = d.topo.values.iter().map(|v| v[1] <= 0.).collect();
+    let arc: Vec<Point> = (0..grid.count()).map(|i| d.step_degrees(i)).collect();
+    // Beyond the edge of the ground the wind reads as at the station itself, so the frame
+    // twists the water no more than the open sea does.
+    let read = |values: &[Point], i: usize, dx, dy, axis: usize| {
+        grid.neighbour(i, dx, dy)
+            .map_or(values[i][axis], |j| values[j][axis])
+    };
+    let curl: Vec<f64> = (0..grid.count())
+        .map(|i| {
+            let [ax, ay] = arc[i];
+            (read(tau, i, 1, 0, 1) - read(tau, i, -1, 0, 1)) / (2. * ax)
+                - (read(tau, i, 0, 1, 0) - read(tau, i, 0, -1, 0)) / (2. * ay)
+        })
+        .collect();
+    // Over arc: friction r times the Laplacian, plus β times the eastward slope, balances
+    // the curl; r over β is the western boundary current's width in degrees. Friction never
+    // falls below what keeps the solve stable on a coarse grid.
+    let turn = if c.reverse_rotation { -1. } else { 1. };
+    let mut psi = vec![0.; grid.count()];
+    let terms: Vec<[f64; 4]> = (0..grid.count())
+        .map(|i| {
+            let [ax, ay] = arc[i];
+            let beta = turn * d.lat(grid.point(i)).to_radians().cos();
+            let r = BOUNDARY_DEGREES.max(0.55 * beta.abs() * ax);
+            let (east, west) = (
+                r / (ax * ax) + beta / (2. * ax),
+                r / (ax * ax) - beta / (2. * ax),
+            );
+            let north = r / (ay * ay);
+            [east, west, north, 2. * r / (ax * ax) + 2. * north]
+        })
+        .collect();
+    for _ in 0..SWEEPS {
+        for i in 0..grid.count() {
+            if !sea[i] {
+                continue;
+            }
+            let at = |dx, dy| grid.neighbour(i, dx, dy).map_or(0., |j| psi[j]);
+            let [east, west, north, centre] = terms[i];
+            let next = (east * at(1, 0) + west * at(-1, 0) + north * (at(0, 1) + at(0, -1))
+                - curl[i])
+                / centre;
+            psi[i] += RELAXATION * (next - psi[i]);
+        }
+    }
+    psi
+}
+/// Surface current at each station, relative to the map's typical current: the gyre flow
+/// along the streamfunction plus the wind's direct drag, turned to the right of the wind
+/// in the north and to the left in the south.
+fn surface_flow(d: &ClimateDomain, wind: &Wind, c: &CurrentControls) -> Vec<Point> {
+    let grid = &d.topo.grid;
+    let tau = stress(d, wind);
+    let psi = streamfunction(d, &tau, c);
+    let at = |i: usize, dx, dy| grid.neighbour(i, dx, dy).map_or(psi[i], |j| psi[j]);
+    let gyre: Vec<Point> = (0..grid.count())
+        .map(|i| {
+            let [ax, ay] = d.step_degrees(i);
+            [
+                -(at(i, 0, 1) - at(i, 0, -1)) / (2. * ay),
+                (at(i, 1, 0) - at(i, -1, 0)) / (2. * ax),
+            ]
+        })
+        .collect();
+    let sea: Vec<usize> = (0..grid.count())
+        .filter(|&i| d.topo.values[i][1] <= 0.)
+        .collect();
+    let typical = sea
+        .iter()
+        .map(|&i| gyre[i][0].hypot(gyre[i][1]))
+        .sum::<f64>()
+        / sea.len().max(1) as f64;
+    let typical = typical.max(f64::MIN_POSITIVE);
+    (0..grid.count())
+        .map(|i| {
+            if d.topo.values[i][1] > 0. {
+                return [0., 0.];
+            }
+            let turn = -d.lat(grid.point(i)).signum() * std::f64::consts::FRAC_PI_4;
+            let (s, co) = turn.sin_cos();
+            let [tx, ty] = tau[i];
+            let drift = [tx * co - ty * s, tx * s + ty * co];
+            [
+                c.vigor * (gyre[i][0] / typical + WIND_DRIFT * drift[0]),
+                c.vigor * (gyre[i][1] / typical + WIND_DRIFT * drift[1]),
+            ]
+        })
+        .collect()
+}
+/// Where cold water rises: along coasts the wind drives surface water away from, its
+/// transport turned to the right of the wind in the north and the left in the south, and
+/// either side of the equator where the trades part the surface water.
+fn upwelling(d: &ClimateDomain, wind: &Wind) -> Vec<f64> {
+    let grid = &d.topo.grid;
+    let [sx, sy] = grid.steps();
+    let reach = d.degrees(UPWELLING_DEGREES).max(d.step());
+    (0..grid.count())
+        .map(|i| {
+            let coast = f64::from(d.topo.values[i][1]);
+            if coast > 0. {
+                return 0.;
+            }
+            let p = grid.point(i);
+            let lat = d.lat(p);
+            let read = |dx, dy| {
+                grid.neighbour(i, dx, dy)
+                    .map_or(coast, |j| f64::from(d.topo.values[j][1]))
+            };
+            let offshore = unit([
+                -(read(1, 0) - read(-1, 0)) / (2. * sx),
+                -(read(0, 1) - read(0, -1)) / (2. * sy),
+            ]);
+            let [tx, ty] = wind.near(p).vector;
+            let side = -lat.signum();
+            let transport = [-ty * side, tx * side];
+            let away = transport[0] * offshore[0] + transport[1] * offshore[1];
+            // Offshore the coast distance is negative, so this decays out to sea.
+            let coastal = smooth(away / 0.6) * (coast / reach).exp();
+            let equatorial = smooth(1. - lat.abs() / EQUATORIAL_DEGREES) * smooth(-tx / 0.6);
+            (coastal + 0.7 * equatorial).clamp(0., 1.)
+        })
+        .collect()
+}
+/// Current streamlines traced downstream from starts scattered over the water.
+fn streamline_routes(
+    k: &dyn SpatialKernel,
+    d: &ClimateDomain,
+    flow: &[Point],
+    seed: u64,
+    water: &Geometry,
+) -> Result<Vec<CurrentRoute>, String> {
+    let grid = &d.topo.grid;
+    let b = grid.bounds;
+    let spacing = d.step() * CURRENT_SPACING_STEPS;
+    let count = ((b.2 - b.0) * (b.3 - b.1) / spacing.powi(2)).ceil() as usize;
+    let scatter = Scatter::new(
+        Chance::for_seed(seed, "climate.current.streamlines").seed(),
+        [1, 2, 3],
+    );
+    let field = Field::from_fn(grid, |i, _| flow[i]);
+    let basin = circulation_basin();
+    let mut routes = vec![];
+    for (n, start) in scatter
+        .spaced(b, count, spacing, count * 3)
+        .into_iter()
+        .enumerate()
+    {
+        if d.topo(start)[1] > 0. {
+            continue;
+        }
+        let mut points = vec![start];
+        let mut total = 0.;
+        let mut p = start;
+        let mut heading: Option<Point> = None;
+        for _ in 0..CURRENT_STEPS {
+            let [x, y] = field.clamped(p);
+            let speed = x.hypot(y);
+            if speed <= 1e-6 || heading.is_some_and(|h| h[0] * x + h[1] * y < 0.) {
+                break;
+            }
+            heading = Some([x, y]);
+            let q = [
+                p[0] + x / speed * spacing * 0.1,
+                p[1] + y / speed * spacing * 0.1,
+            ];
+            if grid.chart(q) != Some(q) || d.topo(q)[1] > 0. {
+                break;
+            }
+            total += speed;
+            points.push(q);
+            p = q;
+        }
+        if points.len() < 4 {
+            continue;
+        }
+        let strength = total / (points.len() - 1) as f64;
+        for (part, piece) in clipped(k, water, &points)?.into_iter().enumerate() {
+            if piece.len() < 2 {
+                continue;
+            }
+            routes.push(CurrentRoute {
+                id: Id::v5(basin, format!("current {n}/{part}").as_bytes()),
+                basin,
+                points: piece,
+                // Swift currents run narrow, slow drifts broad.
+                width_metres: d.step() * (0.5 + 0.8 / (0.5 + strength)),
+                strength,
+                deep: false,
+                pressure_source: None,
+            });
+        }
     }
     Ok(routes)
 }
@@ -423,19 +589,17 @@ fn pressure_routes(
     Ok(result)
 }
 
-fn world_currents(
+/// Strait exchanges of the world's seas. A sea that crosses the chart edge is joined
+/// across it, then its exchanges are published in-frame.
+fn world_straits(
     k: &dyn SpatialKernel,
     d: &ClimateDomain,
-    wind: &Wind,
-    seed: u64,
     c: &CurrentControls,
     water: &Geometry,
 ) -> Result<Vec<CurrentRoute>, String> {
     let Some(width) = d.world.width() else {
-        return gyres(k, d, wind, seed, c, water);
+        return straits(k, d, c, water);
     };
-    // An ocean that crosses longitude can circulate across the chart edge. Build
-    // the basin inset across that join, then publish its ordered pieces in-frame.
     let extended = k
         .union_all(&[
             atlas_map::regions::translate(water, -width),
@@ -444,7 +608,7 @@ fn world_currents(
         ])?
         .ok_or("Missing periodic water body")?;
     let mut routes = vec![];
-    for r in gyres(k, d, wind, seed, c, &extended)? {
+    for r in straits(k, d, c, &extended)? {
         for (i, points) in clipped(k, water, &r.points)?.into_iter().enumerate() {
             let id = if i == 0 {
                 r.id
@@ -461,6 +625,10 @@ fn world_currents(
     Ok(routes)
 }
 
+/// The basin that streamlines of the solved circulation are published under.
+fn circulation_basin() -> Id {
+    Id::from_name("V2 climate ocean circulation")
+}
 /// Storms born where pressure currents end, each carried along the wind.
 fn storm_tracks(
     d: &ClimateDomain,
@@ -532,14 +700,24 @@ pub fn ocean_circulation(
     {
         return Err("Invalid current strength, exposure or shelter zone".into());
     }
+    // A region takes its parent's circulation; a world solves its own.
+    let flow = match parent {
+        Some(old) => (0..d.topo.grid.count())
+            .map(|i| old.field.clamped(d.topo.grid.point(i)))
+            .map(|v| [v[0], v[1]])
+            .collect(),
+        None => surface_flow(d, wind, c),
+    };
+    let rising = upwelling(d, wind);
     let mut routes = vec![];
     if let Some(water) = &d.water {
         routes = if let Some(old) = parent {
             regional(k, d, old, water)?
         } else {
-            let mut basins = world_currents(k, d, wind, seed, c, water)?;
-            basins.extend(pressure_routes(k, d, water, sources)?);
-            basins
+            let mut found = streamline_routes(k, d, &flow, seed, water)?;
+            found.extend(world_straits(k, d, c, water)?);
+            found.extend(pressure_routes(k, d, water, sources)?);
+            found
         };
         for pin in &c.pinned_routes {
             if pin.points.len() < 2
@@ -561,9 +739,11 @@ pub fn ocean_circulation(
     } else if !c.pinned_routes.is_empty() {
         return Err("Pinned current has no marine support".into());
     }
+    // Routes the solved flow does not already hold, pressure currents, strait exchanges
+    // and pinned routes, add their own flow about them.
     let mut edges = vec![];
     for (r, route) in routes.iter().enumerate() {
-        if route.deep {
+        if route.deep || (route.basin == circulation_basin() && parent.is_none()) {
             continue;
         }
         for w in route.points.windows(2) {
@@ -584,19 +764,24 @@ pub fn ocean_circulation(
             .flat_map(|s| s.points.windows(2).map(move |p| (s.id, p[0], p[1]))),
     );
     let field = Field::from_fn(&d.topo.grid, |i, p| {
-        let [h, coast, fade] = d.topo(p);
+        let [_, coast, fade] = d.topo(p);
         let m = sources[i];
         let nearest = index.nearest_neighbor_iter_with_distance_2(p).next();
-        let (velocity, strength) = nearest.map_or(([0., 0.], 0.), |(s, d2)| {
+        let added = nearest.map_or([0., 0.], |(s, d2)| {
             let route = &routes[s.data];
             let dir = unit([
                 s.geom().to[0] - s.geom().from[0],
                 s.geom().to[1] - s.geom().from[1],
             ]);
-            let narrow = 1. + 0.45 * (-coast.abs() / route.width_metres).exp();
-            let speed = route.strength * narrow * (-d2.sqrt() / route.width_metres).exp();
-            ([dir[0] * speed, dir[1] * speed], speed)
+            let speed = route.strength * (-d2.sqrt() / route.width_metres).exp();
+            [dir[0] * speed, dir[1] * speed]
         });
+        let velocity = if coast > 0. {
+            [0., 0.]
+        } else {
+            [flow[i][0] + added[0], flow[i][1] + added[1]]
+        };
+        let strength = velocity[0].hypot(velocity[1]).min(1.5);
         let dir = unit(velocity);
         let reach = d.step() * 3.;
         let open = if dir == [0., 0.] {
@@ -610,16 +795,21 @@ pub fn ocean_circulation(
                 .sum::<f64>()
                 * 0.25
         };
-        let shelf = (-h.abs() / 580.).exp();
         let exposure = super::anchored(
-            (strength * 0.7 + open * 0.55 + m.pressure_upwelling * 0.35) * c.coastal_exposure,
+            (strength * 0.5 + open * 0.55 + m.pressure_upwelling * 0.35) * c.coastal_exposure,
             &c.exposure_zones,
             p,
             d.world.width(),
         )
         .clamp(0., 1.);
-        let upwell = (shelf * open * (0.25 + strength) + m.pressure_upwelling * 0.65).clamp(0., 1.);
-        let wake = (0.5 * (1. - open) * strength + m.pressure_wake * 0.8).clamp(0., 1.);
+        // Water carried poleward brings the warmth of lower latitudes with it, and its warm
+        // layer runs deep: water driven off such a shore rises from that warm layer, not
+        // from the cold water a slow equatorward current holds near the surface.
+        let poleward = velocity[1] * d.lat(p).signum();
+        let carried = smooth(poleward / 0.9);
+        let upwell =
+            (rising[i] * (1. - 0.85 * carried) + m.pressure_upwelling * 0.65).clamp(0., 1.);
+        let wake = (carried + m.pressure_wake * 0.8).clamp(0., 1.);
         let track = traces
             .nearest(p)
             .map_or(0., |(_, distance)| (-distance / (d.step() * 2.)).exp());

@@ -190,14 +190,14 @@ fn pressure(d: &ClimateDomain, seed: u64, c: &WindControls) -> Vec<f64> {
         })
         .collect()
 }
-/// The slope of a station field per metre, east and north, across the seam of a world
-/// that wraps.
-fn gradient(d: &ClimateDomain, values: &[f64]) -> Vec<Point> {
+/// The slope of a station field east and north over the given step lengths, across the
+/// seam of a world that wraps.
+fn slope_over(d: &ClimateDomain, values: &[f64], step: impl Fn(usize) -> Point) -> Vec<Point> {
     let grid = &d.topo.grid;
-    let [sx, sy] = grid.steps();
     (0..grid.count())
         .map(|i| {
             let read = |dx, dy| grid.neighbour(i, dx, dy).map_or(values[i], |j| values[j]);
+            let [sx, sy] = step(i);
             [
                 (read(1, 0) - read(-1, 0)) / (2. * sx),
                 (read(0, 1) - read(0, -1)) / (2. * sy),
@@ -205,12 +205,22 @@ fn gradient(d: &ClimateDomain, values: &[f64]) -> Vec<Point> {
         })
         .collect()
 }
+/// The slope of a station field per metre of ground, for terrain.
+fn gradient(d: &ClimateDomain, values: &[f64]) -> Vec<Point> {
+    let steps = d.topo.grid.steps();
+    slope_over(d, values, |_| steps)
+}
+/// The slope of a station field per degree of arc on the planet, for pressure and the
+/// spread of land, so the chart's stretching toward the poles does not steepen them.
+fn arc_gradient(d: &ClimateDomain, values: &[f64]) -> Vec<Point> {
+    slope_over(d, values, |i| d.step_degrees(i))
+}
 /// The prevailing wind of the planet at each station, before terrain: steered along the
 /// isobars by the earth's turning, clockwise about highs in the north and anticlockwise
 /// in the south, and drawn across them toward low pressure by friction, more over land.
 fn prevailing(d: &ClimateDomain, seed: u64, c: &WindControls) -> Vec<Point> {
     let grid = &d.topo.grid;
-    let slope = gradient(d, &pressure(d, seed, c));
+    let slope = arc_gradient(d, &pressure(d, seed, c));
     let typical = slope.iter().map(|g| g[0].hypot(g[1])).sum::<f64>() / slope.len() as f64;
     let typical = typical.max(f64::MIN_POSITIVE);
     let winds: Vec<Point> = (0..grid.count())
