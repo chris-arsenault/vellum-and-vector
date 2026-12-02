@@ -106,13 +106,12 @@ impl Landmass {
         world: WorldFrame,
     ) -> Result<Option<Geometry>, String> {
         let mut coast = k.boundary(&self.geometry)?;
-        if let Some(g) = world.geography {
+        // Land on a chart's northern or southern edge is cut there, at a pole or at the
+        // chart's latitude limit, and has no shore along it.
+        if world.geography.is_some() {
             let b = k.bounds(&self.geometry)?;
-            for (closed, y) in [
-                (g.south == -90., world.bounds.1),
-                (g.north == 90., world.bounds.3),
-            ] {
-                if !closed || y < b.1 || y > b.3 {
+            for y in [world.bounds.1, world.bounds.3] {
+                if y < b.1 || y > b.3 {
                     continue;
                 }
                 let face = Geometry::LineString {
@@ -166,6 +165,19 @@ impl Continents {
         {
             return Err("Continents need a positive count and fractional coast controls".into());
         }
+        // A chart is a band of a planet: land grows over the whole globe, pole to pole,
+        // and the chart's latitude limits cut it wherever it reaches them.
+        let chart = world;
+        let world = match world.geography {
+            Some(g) if g.south > -90. || g.north < 90. => {
+                let (bounds, geography) = g.globe(world.bounds);
+                WorldFrame {
+                    bounds,
+                    geography: Some(geography),
+                }
+            }
+            _ => world,
+        };
         let (mut result, ocean) = growth::assemble(kernel, world, scale, seed, controls, pins)?;
         if result.land.iter().any(|p| !p.pinned) {
             breakup::islands(kernel, world, seed, controls, &mut result, ocean.as_ref())?;
@@ -179,8 +191,36 @@ impl Continents {
             controls.roughness,
             ocean.as_ref(),
         )?;
+        if world.bounds != chart.bounds {
+            result.chop(kernel, chart)?;
+        }
         result.adopt_in(kernel, pins, world.width())?;
         Ok(result)
+    }
+    /// Cut grown land to the chart's latitude band; what lies beyond it is dropped.
+    fn chop(&mut self, k: &dyn SpatialKernel, chart: WorldFrame) -> Result<(), String> {
+        let b = chart.bounds;
+        let clip = chart
+            .width()
+            .map_or(b, |w| Bounds(b.0 - w, b.1, b.2 + w, b.3));
+        let mut kept = vec![];
+        for mass in &self.land {
+            if mass.pinned {
+                kept.push(mass.clone());
+                continue;
+            }
+            if let Some(geometry) = k
+                .clip_by_rect(&mass.geometry, clip)?
+                .and_then(atlas_map::regions::polygon)
+            {
+                kept.push(Arc::new(Landmass {
+                    geometry,
+                    ..(**mass).clone()
+                }));
+            }
+        }
+        self.land = kept;
+        Ok(())
     }
     pub fn adopt(&mut self, k: &dyn SpatialKernel, pins: &[Arc<Landmass>]) -> Result<(), String> {
         self.adopt_in(k, pins, None)
@@ -360,10 +400,7 @@ impl Continents {
     ) -> Result<CoastIndex, String> {
         let mut segments = vec![];
         for mass in &self.land {
-            if let Some(world) = world.filter(|w| {
-                w.geography
-                    .is_some_and(|g| g.north == 90. || g.south == -90.)
-            }) {
+            if let Some(world) = world.filter(|w| w.geography.is_some()) {
                 if let Some(coast) = mass.coastline(kernel, world)? {
                     for line in crate::spatial::trace_paths(&coast) {
                         segments.extend(line.windows(2).map(|w| (mass.id, xy(w[0]), xy(w[1]))));
@@ -630,5 +667,71 @@ mod coast_roughness {
             assert!(difference > 3., "mean radial difference {difference}");
             assert!(radii(seed, 0.).iter().all(|r| (r - 100.).abs() < 1e-8));
         }
+    }
+}
+
+#[cfg(test)]
+mod chart_band {
+    use super::*;
+    use crate::scale::{Geography, Quality};
+    use atlas_gis::geometry::NativeGeos;
+
+    /// A chart is a band of a globe: its high latitudes take land in some proportion to
+    /// their area, and its latitude limit cuts land without making a shore of the cut.
+    #[test]
+    fn land_reaches_high_latitudes_and_the_chart_limit_cuts_it() {
+        let k = NativeGeos::new(0.01).unwrap();
+        let frame = Bounds(0., 0., 4e6, 2e6);
+        let geography = Geography::default();
+        let world = WorldFrame {
+            bounds: frame,
+            geography: Some(geography),
+        };
+        let width = frame.2 - frame.0;
+        let band = |south: f64, north: f64| {
+            Bounds(
+                frame.0 - width,
+                geography.northing(frame, south),
+                frame.2 + width,
+                geography.northing(frame, north),
+            )
+        };
+        let area_in = |g: &Geometry, b| {
+            k.clip_by_rect(g, b)
+                .unwrap()
+                .map_or(0., |g| k.area(&g).unwrap())
+        };
+        let (mut poleward, mut total, mut cut) = (0., 0., 0);
+        for seed in [7, 42, 713, 2024] {
+            let land = Continents::at_scale(
+                &k,
+                world,
+                seed,
+                &CoastControls::default(),
+                &[],
+                Scale {
+                    quality: Quality::Draft,
+                    level: 0,
+                },
+            )
+            .unwrap();
+            for mass in &land.land {
+                let g = &mass.geometry;
+                total += k.area(g).unwrap();
+                poleward += area_in(g, band(50., 70.)) + area_in(g, band(-70., -50.));
+                let b = k.bounds(g).unwrap();
+                assert!(b.1 >= frame.1 - 1. && b.3 <= frame.3 + 1.);
+                if b.1 <= frame.1 + 1. || b.3 >= frame.3 - 1. {
+                    cut += 1;
+                    let shore = mass.coastline(&k, world).unwrap().unwrap();
+                    let outline = k.boundary(g).unwrap().unwrap();
+                    assert!(k.length(&shore).unwrap() < k.length(&outline).unwrap() - 1e4);
+                }
+            }
+        }
+        // Poleward of 50° is under a fifth of a ±70° equal-area chart.
+        let share = poleward / total;
+        assert!(share > 0.06, "land poleward of 50°: {share:.3}");
+        assert!(cut > 0, "no land reached the chart's latitude limits");
     }
 }

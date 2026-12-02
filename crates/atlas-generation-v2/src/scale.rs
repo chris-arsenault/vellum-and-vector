@@ -60,14 +60,35 @@ impl Geography {
         }
     }
     pub fn northing(self, world: Bounds, latitude: f64) -> f64 {
+        self.extended_northing(world, latitude.clamp(self.south, self.north))
+    }
+    /// Northing on this chart's projection, continued past its latitude limits.
+    fn extended_northing(self, world: Bounds, latitude: f64) -> f64 {
         let ordinate = |v: f64| match self.projection {
             Projection::EvenDegrees => v,
             Projection::EqualArea => v.to_radians().sin(),
         };
         world.1
-            + (world.3 - world.1)
-                * (ordinate(latitude.clamp(self.south, self.north)) - ordinate(self.south))
+            + (world.3 - world.1) * (ordinate(latitude) - ordinate(self.south))
                 / (ordinate(self.north) - ordinate(self.south))
+    }
+    /// The whole globe, pole to pole, on this chart's projection and coordinates: the
+    /// chart is the band of it between its latitude limits.
+    pub fn globe(self, world: Bounds) -> (Bounds, Self) {
+        let bounds = Bounds(
+            world.0,
+            self.extended_northing(world, -90.),
+            world.2,
+            self.extended_northing(world, 90.),
+        );
+        (
+            bounds,
+            Self {
+                south: -90.,
+                north: 90.,
+                ..self
+            },
+        )
     }
 }
 
