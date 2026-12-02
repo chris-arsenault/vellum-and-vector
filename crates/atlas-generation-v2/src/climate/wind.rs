@@ -31,6 +31,10 @@ pub struct WindSample {
     pub vector: Point,
     pub shelter: f64,
     pub seasonal_reversal: f64,
+    /// Sea-level pressure the wind answers to, in units of the planetary belts' swing
+    /// (about 5 hPa): below zero in troughs where air converges and rises, above it under
+    /// highs where air sinks.
+    pub pressure: f64,
 }
 /// A short line traced along the wind from a scattered start, for reading its direction.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -43,10 +47,11 @@ pub struct Streamline {
 }
 /// Each station holds the wind's components and, apart from them, its speed. Blending
 /// components alone between stations of opposite wind cancels them, drawing a false calm
-/// line wherever the wind turns about; the speed is blended in its own right.
+/// line wherever the wind turns about; the speed is blended in its own right. Beside them
+/// it holds shelter, seasonal reversal and the pressure the wind was drawn from.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Wind {
-    field: Field<5>,
+    field: Field<6>,
     pub streamlines: Vec<Streamline>,
 }
 impl Wind {
@@ -59,12 +64,13 @@ impl Wind {
     pub fn near(&self, p: Point) -> WindSample {
         Self::read(self.field.clamped(p))
     }
-    fn read([x, y, speed, shelter, seasonal_reversal]: [f64; 5]) -> WindSample {
+    fn read([x, y, speed, shelter, seasonal_reversal, pressure]: [f64; 6]) -> WindSample {
         let dir = unit([x, y]);
         WindSample {
             vector: [dir[0] * speed, dir[1] * speed],
             shelter,
             seasonal_reversal,
+            pressure,
         }
     }
 }
@@ -218,9 +224,9 @@ fn arc_gradient(d: &ClimateDomain, values: &[f64]) -> Vec<Point> {
 /// The prevailing wind of the planet at each station, before terrain: steered along the
 /// isobars by the earth's turning, clockwise about highs in the north and anticlockwise
 /// in the south, and drawn across them toward low pressure by friction, more over land.
-fn prevailing(d: &ClimateDomain, seed: u64, c: &WindControls) -> Vec<Point> {
+fn prevailing(d: &ClimateDomain, pressure: &[f64]) -> Vec<Point> {
     let grid = &d.topo.grid;
-    let slope = arc_gradient(d, &pressure(d, seed, c));
+    let slope = arc_gradient(d, pressure);
     let typical = slope.iter().map(|g| g[0].hypot(g[1])).sum::<f64>() / slope.len() as f64;
     let typical = typical.max(f64::MIN_POSITIVE);
     let winds: Vec<Point> = (0..grid.count())
@@ -302,9 +308,14 @@ pub fn wind(
     }
     let grid = &d.topo.grid;
     let step = d.step();
-    let planetary = match parent {
-        Some(_) => vec![],
-        None => prevailing(d, seed, c),
+    // A region keeps its parent's pressure and planetary wind.
+    let (pressure, planetary) = match parent {
+        Some(_) => (vec![], vec![]),
+        None => {
+            let pressure = pressure(d, seed, c);
+            let planetary = prevailing(d, &pressure);
+            (pressure, planetary)
+        }
     };
     let reversal = monsoons(d, c);
     let heights: Vec<f64> = d
@@ -364,6 +375,7 @@ pub fn wind(
             speed,
             shelter,
             reversal[i],
+            old.map_or_else(|| pressure[i], |w| w.pressure),
         ];
         old.map_or(local, |w| {
             let prior = [
@@ -372,6 +384,7 @@ pub fn wind(
                 w.vector[0].hypot(w.vector[1]),
                 w.shelter,
                 w.seasonal_reversal,
+                w.pressure,
             ];
             std::array::from_fn(|j| mix(prior[j], local[j], fade))
         })
@@ -381,7 +394,7 @@ pub fn wind(
     Ok(Wind { field, streamlines })
 }
 /// Short lines traced downwind from starts scattered evenly over the ground.
-fn streamlines(d: &ClimateDomain, field: &Field<5>, seed: u64) -> Vec<Streamline> {
+fn streamlines(d: &ClimateDomain, field: &Field<6>, seed: u64) -> Vec<Streamline> {
     let grid = &d.topo.grid;
     let b = grid.bounds;
     let spacing = d.step() * STREAMLINE_SPACING_STEPS;

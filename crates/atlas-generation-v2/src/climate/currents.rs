@@ -94,7 +94,7 @@ pub struct Marine {
     /// Mean surface temperature of the water, °C.
     pub temperature_c: f64,
 }
-/// Each station holds the current, exposure, upwelling, warm wake, storminess, the water's
+/// Each station holds the current, exposure, upwelling, warm wake, pressure storminess, the water's
 /// surface temperature and the signed coast distance that says whether it is sea.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Ocean {
@@ -919,10 +919,12 @@ pub fn ocean_circulation(
         let track = traces
             .nearest(p)
             .map_or(0., |(_, distance)| (-distance / (d.step() * 2.)).exp());
+        // Storms ride pressure tracks and the wakes pressure drives through the sea. The
+        // warmth of an ordinary current reaches the rain through the water's temperature.
         let storm = (track + m.pressure_storm * c.storm_frequency)
             .clamp(0., 1.)
             .max(if coast <= 0. {
-                wake * c.storm_frequency
+                m.pressure_wake * 0.8 * c.storm_frequency
             } else {
                 0.
             });

@@ -343,6 +343,10 @@ fn gyres_run_swift_western_currents_and_upwell_on_eastern_shores() {
             w.warm_wake,
             e.warm_wake
         );
+        // An ordinary warm current is no storm track: its warmth reaches the rain through
+        // the water's temperature.
+        let storm = c.ocean.storm([west + 50_000., row(lat)]);
+        assert!(storm < 0.05, "storm {storm} over a warm current at {lat}");
         assert!(
             e.upwelling > w.upwelling + 0.1,
             "{} vs {}",
@@ -371,6 +375,45 @@ fn gyres_run_swift_western_currents_and_upwell_on_eastern_shores() {
             "air {warm} over the west, {cold} over the east"
         );
     }
+}
+/// Climate over a 6000 by 3000 km world of open sea, under the given wind and source
+/// influence, with a reader of annual rain at an easting and a latitude.
+fn open_sea(
+    controls: &ClimateControls,
+    forcing: &dyn Fn(Point) -> ClimateForcing,
+) -> impl Fn(f64, f64) -> f64 {
+    let b = Bounds(0., 0., 6_000_000., 3_000_000.);
+    let d = ClimateDomain::fixture(b, 60_000., Some(rectangle(b)), |_| [-4000., -1e7]);
+    let c = run(d, controls, forcing);
+    move |x, lat| {
+        let y = crate::scale::Geography::default().northing(b, lat);
+        c.moisture.sample([x, y]).unwrap().annual_mm
+    }
+}
+#[test]
+fn rain_falls_where_air_rises_and_over_warm_water() {
+    // The subpolar low out-rains the subtropical high over colder water.
+    let rain = open_sea(&ClimateControls::default(), &quiet);
+    let (high, low) = (rain(3_000_000., 30.), rain(3_000_000., 56.));
+    assert!(low > 1.3 * high, "low {low} high {high}");
+    // Air carried poleward rises and rains; air carried toward the equator sinks and dries.
+    let mut controls = ClimateControls::default();
+    controls.wind.bearing_degrees = Some(90.);
+    let poleward = open_sea(&controls, &quiet)(3_000_000., 40.);
+    controls.wind.bearing_degrees = Some(270.);
+    let equatorward = open_sea(&controls, &quiet)(3_000_000., 40.);
+    assert!(
+        poleward > 1.5 * equatorward,
+        "poleward {poleward} equatorward {equatorward}"
+    );
+    // Water chilled by rising from the deep gives the air less to rain.
+    let chilled = |_| ClimateForcing {
+        pressure_upwelling: 1.,
+        ..Default::default()
+    };
+    let cold = open_sea(&ClimateControls::default(), &chilled)(3_000_000., 50.);
+    let warm = open_sea(&ClimateControls::default(), &quiet)(3_000_000., 50.);
+    assert!(warm > 1.2 * cold, "warm {warm} cold {cold}");
 }
 /// Temperature on a 3000 km square, land between `west` and `east` metres, with extra
 /// relief around a station at `site`.

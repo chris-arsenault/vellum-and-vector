@@ -1,5 +1,6 @@
 use super::{
-    anchored, anchors_valid, grid::Field, unit, ClimateAnchor, ClimateDomain, Ocean, Thermal, Wind,
+    anchored, anchors_valid, grid::Field, sea_equilibrium, unit, ClimateAnchor, ClimateDomain,
+    Ocean, Thermal, Wind, WindSample,
 };
 use crate::{
     chance::{Chance, Noise},
@@ -52,8 +53,109 @@ impl Moisture {
         })
     }
 }
-/// Moisture runs last in climate: it carries sea supply along the wind, over the ground
-/// and the temperatures that wind and currents have set.
+/// Moisture air reaching land from beyond any sea brings, against air off the warmest sea.
+const REMOTE_SUPPLY: f64 = 0.42;
+/// How much more water a sea gives the air for each degree it is warmer: evaporation rises
+/// some five percent a degree, a little slower than the air's capacity to hold it.
+const SEA_SUPPLY_PER_C: f64 = 0.05;
+/// Rain a rising column yields at most, against air that neither rises nor sinks.
+const ASCENT_LIMIT: f64 = 2.;
+/// How steeply the rain yield falls with pressure, per unit of the planetary belts' swing.
+const ASCENT_PER_PRESSURE: f64 = 1.;
+/// Rise of air carried poleward at the typical wind speed, in units of the planetary belts'
+/// swing in pressure: it rides up over cooler air and rains, while air carried toward the
+/// equator sinks, warms and dries. Western flanks of the subtropical highs are wet and their
+/// eastern flanks dry for this reason as much as for the warmth of the water beneath.
+const POLEWARD_ASCENT: f64 = 1.;
+/// Steps traced back along the wind, each longer than the last.
+const TRACE_STEPS: usize = 48;
+
+/// Moisture the air takes up over water of this surface temperature, one over the
+/// warmest open sea.
+fn evaporation(sea_c: f64) -> f64 {
+    (SEA_SUPPLY_PER_C * (sea_c - sea_equilibrium(0.))).exp()
+}
+/// Share of its moisture the air at `p` yields as rain, against air that neither rises nor
+/// sinks: more where it converges into low pressure or is carried poleward and rises, little
+/// where it sinks under a high or toward the equator, and never more than a rising column
+/// can wring out.
+fn ascent_yield(d: &ClimateDomain, air: &WindSample, p: Point) -> f64 {
+    let poleward = air.vector[1] * d.lat(p).signum();
+    let rising = POLEWARD_ASCENT * poleward - air.pressure;
+    ASCENT_LIMIT / (1. + (ASCENT_LIMIT - 1.) * (-ASCENT_PER_PRESSURE * rising).exp())
+}
+/// What the air reaching a site brought with it, traced back along the wind to its sea.
+struct Trajectory {
+    /// Moisture the air took up over its source sea.
+    supply: f64,
+    /// Metres travelled from the sea.
+    travelled: f64,
+    /// Metres of ground climbed on the way, before the last step to the site.
+    climbs: f64,
+    /// Metres the ground rises over the last step to the site.
+    windward: f64,
+}
+/// Walk the incoming streamline back to the sea. Every ascent upstream strips supply
+/// before it reaches the site, even after a later descent.
+fn trace(
+    d: &ClimateDomain,
+    w: &Wind,
+    t: &Thermal,
+    ocean: &Ocean,
+    parent: Option<&Moisture>,
+    p: Point,
+) -> Trajectory {
+    let step = d.step();
+    let mut path = Trajectory {
+        supply: REMOTE_SUPPLY,
+        travelled: 0.,
+        climbs: 0.,
+        windward: 0.,
+    };
+    let mut pos = p;
+    let mut downstream = d.topo(p)[0].max(0.);
+    for n in 0..TRACE_STEPS {
+        let direction = unit(w.near(pos).vector);
+        if direction == [0., 0.] {
+            break;
+        }
+        let move_by = step * (1. + 0.11 * n as f64);
+        let next = [
+            pos[0] - direction[0] * move_by,
+            pos[1] - direction[1] * move_by,
+        ];
+        let Some(next) = d.topo.grid.chart(next) else {
+            // Beyond a region's ground, the parent's rain says what the air brings,
+            // less the yield of the air it fell from.
+            if let Some(v) = parent.and_then(|v| v.sample(pos)) {
+                let yielded = ascent_yield(d, &w.near(pos), pos);
+                path.supply = (v.annual_mm / 1500. / yielded).clamp(0.08, 1.8);
+            }
+            break;
+        };
+        let [up, shore, _] = d.topo(next);
+        let ascent = (downstream - up.max(0.)).max(0.);
+        if n == 0 {
+            path.windward = ascent;
+        } else {
+            path.climbs += ascent;
+        }
+        path.travelled += move_by;
+        if shore <= 0. {
+            let sea_c = ocean
+                .sample(next)
+                .map_or_else(|| t.near(next).mean_c, |s| s.temperature_c);
+            path.supply = evaporation(sea_c);
+            break;
+        }
+        downstream = up.max(0.);
+        pos = next;
+    }
+    path
+}
+/// Moisture runs last in climate. Air takes up water over the sea as warm as currents
+/// have made it, carries it along the wind, and yields it as rain where it rises: into the
+/// low pressure the wind was drawn from and up the ground in its way.
 pub fn moisture(
     d: &ClimateDomain,
     up: &Upstream<'_>,
@@ -82,65 +184,25 @@ pub fn moisture(
         span(d.world.bounds) * 0.18,
         2,
     );
-    let step = d.step();
     let field = Field::from_fn(&d.topo.grid, |i, p| {
-        let [h, coast, fade] = d.topo(p);
+        let [_, coast, fade] = d.topo(p);
         let air = w.near(p);
         let monsoon = air.seasonal_reversal;
         let storm = ocean.storm(p);
         let axis = unit(air.vector);
         let heat = t.near(p).mean_c;
-        let mut sea_supply = 0.42;
-        let mut travelled = 0.;
-        let mut climbs = 0.;
-        let mut pos = p;
-        let mut downstream = h.max(0.);
-        let mut windward = 0.;
-        // Walk the actual incoming streamline. Every ascent upstream strips
-        // supply before it reaches the querying site, even after a later descent.
-        for n in 0..48 {
-            let direction = unit(w.near(pos).vector);
-            let move_by = step * (1. + 0.11 * n as f64);
-            if direction == [0., 0.] {
-                break;
-            }
-            let next = [
-                pos[0] - direction[0] * move_by,
-                pos[1] - direction[1] * move_by,
-            ];
-            let Some(next_chart) = d.topo.grid.chart(next) else {
-                if let Some(v) = parent.and_then(|v| v.sample(pos)) {
-                    sea_supply = (v.annual_mm / 1500.).clamp(0.08, 1.8);
-                }
-                break;
-            };
-            let [up, shore, _] = d.topo(next_chart);
-            let ascent = (downstream - up.max(0.)).max(0.);
-            if n == 0 {
-                windward = ascent;
-            } else {
-                climbs += ascent;
-            }
-            travelled += move_by;
-            if shore <= 0. {
-                let warmth = t.near(next_chart).mean_c;
-                sea_supply = 0.48
-                    + 0.91 * ((warmth + 8.) / 37.).clamp(0., 1.)
-                    + ocean.sample(next_chart).map_or(0., |s| s.warm_wake * 0.15);
-                break;
-            }
-            downstream = up.max(0.);
-            pos = next_chart;
-        }
+        let path = trace(d, w, t, ocean, parent, p);
         let fog = (-coast.abs() / 65_000.).exp()
             * (ocean.sample(p).map_or(0., |s| s.upwelling) + forcing[i].pressure_upwelling * 0.2)
                 .min(1.);
-        let attenuation =
-            (-travelled / c.drying_reach_metres - climbs * c.orographic_contrast / 1750.).exp();
-        let lift = 1. + c.orographic_contrast * (windward / 650.).min(3.);
+        let attenuation = (-path.travelled / c.drying_reach_metres
+            - path.climbs * c.orographic_contrast / 1750.)
+            .exp();
+        let lift = 1. + c.orographic_contrast * (path.windward / 650.).min(3.);
+        let yielded = path.supply * attenuation * ascent_yield(d, &air, p) * lift;
         let storms = storm * c.storm_contribution * 480. + monsoon * 190.;
         let rain = c.wetness
-            * (95. + 1500. * sea_supply * attenuation * lift + storms + fog * 120.)
+            * (95. + 1500. * yielded + storms + fog * 120.)
             * (1. + 0.07 * d.world.sample(p, |q| noise.signed(q)));
         let demand = 350. + 1050. * ((heat + 10.) / 43.).clamp(0., 1.4);
         let season = (0.18 + 0.58 * monsoon + 0.12 * storm + 0.09 * axis[1].abs()).clamp(0., 1.);
