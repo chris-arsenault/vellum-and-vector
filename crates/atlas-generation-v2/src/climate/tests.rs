@@ -239,6 +239,20 @@ fn winds_follow_pressure_belts_ocean_highs_and_ridges() {
         "{south_trade:?}"
     );
     assert!(westerly[0] > 0., "{westerly:?}");
+    // Where the trades give way to the westerlies the wind turns about, but between the
+    // stations either side its speed does not fall to a false calm line.
+    let speeds: Vec<f64> = (0..300)
+        .map(|k| {
+            let v = ocean
+                .sample([2_500_000., row(25. + 0.05 * f64::from(k))])
+                .unwrap()
+                .vector;
+            v[0].hypot(v[1])
+        })
+        .collect();
+    let mean = speeds.iter().sum::<f64>() / speeds.len() as f64;
+    let least = speeds.iter().fold(f64::INFINITY, |a, &b| a.min(b));
+    assert!(least > 0.5 * mean, "speed falls to {least} against {mean}");
     // A subtropical ocean between continents holds a high the wind turns clockwise about.
     let (basin, row) = air(1_500_000., 4_500_000., flat);
     let west_side = basin.sample([1_900_000., row(27.)]).unwrap().vector;

@@ -41,9 +41,12 @@ pub struct Streamline {
     /// Length of the arrowhead drawn at its downwind end.
     pub head_metres: f64,
 }
+/// Each station holds the wind's components and, apart from them, its speed. Blending
+/// components alone between stations of opposite wind cancels them, drawing a false calm
+/// line wherever the wind turns about; the speed is blended in its own right.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Wind {
-    field: Field<4>,
+    field: Field<5>,
     pub streamlines: Vec<Streamline>,
 }
 impl Wind {
@@ -56,9 +59,10 @@ impl Wind {
     pub fn near(&self, p: Point) -> WindSample {
         Self::read(self.field.clamped(p))
     }
-    fn read([x, y, shelter, seasonal_reversal]: [f64; 4]) -> WindSample {
+    fn read([x, y, speed, shelter, seasonal_reversal]: [f64; 5]) -> WindSample {
+        let dir = unit([x, y]);
         WindSample {
-            vector: [x, y],
+            vector: [dir[0] * speed, dir[1] * speed],
             shelter,
             seasonal_reversal,
         }
@@ -82,6 +86,13 @@ const OCEAN_CELL_SIGMA_METRES: f64 = 400_000.;
 const PRESSURE_SWELLS: f64 = 1.2;
 /// Octaves of the drawn pressure swells, broad cells down to regional bends.
 const SWELL_OCTAVES: usize = 5;
+/// How far the pressure belts and the ocean cells that ride them wander north and south
+/// along their length, at full swing of the drawn field: the equatorial trough and the
+/// subtropical ridge lie well off their mean latitude in places.
+const BELT_WANDER_DEGREES: f64 = 12.;
+/// Spread over which wind speed is read, so calm belts are broad bands of light and
+/// variable air rather than lines.
+const CALM_SIGMA_METRES: f64 = 350_000.;
 /// Latitude by which the earth's turning fully steers the wind along the isobars.
 const STEERING_ONSET_DEGREES: f64 = 15.;
 /// How far friction turns the wind across the isobars toward low pressure, over sea
@@ -148,10 +159,17 @@ fn pressure(d: &ClimateDomain, seed: u64, c: &WindControls) -> Vec<f64> {
         span(d.world.bounds) * 0.45,
         SWELL_OCTAVES,
     );
+    let wander = Noise::new(
+        Chance::for_seed(seed, "climate.wind.belts"),
+        span(d.world.bounds) * 0.5,
+        3,
+    );
     (0..grid.count())
         .map(|i| {
             let p = grid.point(i);
             let lat = d.lat(p);
+            // The belts lie along a wandering latitude, so their calm edges bend and break.
+            let lat = lat + BELT_WANDER_DEGREES * d.world.sample(p, |q| wander.signed(q));
             let band = lat.abs();
             // Equatorial low, subtropical highs, subpolar lows and polar highs.
             let belts = -(6. * lat.to_radians()).cos();
@@ -204,9 +222,17 @@ fn prevailing(d: &ClimateDomain, seed: u64, c: &WindControls) -> Vec<Point> {
         .collect();
     let typical = winds.iter().map(|v| v[0].hypot(v[1])).sum::<f64>() / winds.len() as f64;
     let typical = typical.max(f64::MIN_POSITIVE);
+    // Direction is the local flow; speed is read over a broader spread, so the air goes
+    // light across a calm belt rather than stopping on a line.
+    let speeds: Vec<f64> = winds.iter().map(|v| v[0].hypot(v[1]) / typical).collect();
+    let broad = grid.blur(&speeds, CALM_SIGMA_METRES.max(3. * d.step()));
     winds
         .into_iter()
-        .map(|v| [v[0] / typical, v[1] / typical])
+        .zip(broad)
+        .map(|(v, speed)| {
+            let dir = unit(v);
+            [dir[0] * speed, dir[1] * speed]
+        })
         .collect()
 }
 /// Where summer lows over warm land reverse the wind for a season: strong land and sea
@@ -320,9 +346,21 @@ pub fn wind(
             c.strength * (0.35 + 0.65 * v[0].hypot(v[1]).min(1.8))
         };
         let speed = base * drag * (1. - shelter) * (1. - 0.38 * barrier);
-        let local = [axis[0] * speed, axis[1] * speed, shelter, reversal[i]];
+        let local = [
+            axis[0] * speed,
+            axis[1] * speed,
+            speed,
+            shelter,
+            reversal[i],
+        ];
         old.map_or(local, |w| {
-            let prior = [w.vector[0], w.vector[1], w.shelter, w.seasonal_reversal];
+            let prior = [
+                w.vector[0],
+                w.vector[1],
+                w.vector[0].hypot(w.vector[1]),
+                w.shelter,
+                w.seasonal_reversal,
+            ];
             std::array::from_fn(|j| mix(prior[j], local[j], fade))
         })
     });
@@ -331,7 +369,7 @@ pub fn wind(
     Ok(Wind { field, streamlines })
 }
 /// Short lines traced downwind from starts scattered evenly over the ground.
-fn streamlines(d: &ClimateDomain, field: &Field<4>, seed: u64) -> Vec<Streamline> {
+fn streamlines(d: &ClimateDomain, field: &Field<5>, seed: u64) -> Vec<Streamline> {
     let grid = &d.topo.grid;
     let b = grid.bounds;
     let spacing = d.step() * STREAMLINE_SPACING_STEPS;
@@ -340,11 +378,7 @@ fn streamlines(d: &ClimateDomain, field: &Field<4>, seed: u64) -> Vec<Streamline
         Chance::for_seed(seed, "climate.wind.streamlines").seed(),
         [1, 2, 3],
     );
-    let typical = field
-        .values
-        .iter()
-        .map(|v| f64::from(v[0]).hypot(f64::from(v[1])))
-        .sum::<f64>()
+    let typical = field.values.iter().map(|v| f64::from(v[2])).sum::<f64>()
         / field.values.len().max(1) as f64;
     let mut lines = vec![];
     for start in scatter.spaced(b, count, spacing, count * 3) {
@@ -353,7 +387,7 @@ fn streamlines(d: &ClimateDomain, field: &Field<4>, seed: u64) -> Vec<Streamline
         let mut p = start;
         let mut heading: Option<Point> = None;
         for _ in 0..STREAMLINE_STEPS {
-            let [x, y, _, _] = field.clamped(p);
+            let [x, y] = Wind::read(field.clamped(p)).vector;
             let speed = x.hypot(y);
             // A line ends where winds meet head on, as at the equatorial convergence.
             if speed <= 1e-6 || heading.is_some_and(|h| h[0] * x + h[1] * y < 0.) {
