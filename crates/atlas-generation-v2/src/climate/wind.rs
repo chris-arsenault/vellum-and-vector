@@ -69,8 +69,10 @@ impl Wind {
     }
 }
 
+// Planetary spreads are in degrees of latitude: belts, cells and calms scale with the
+// planet, so a small world packs them close. Terrain spreads stay in metres.
 /// Spread of the land that sets a continent's own pressure.
-const CONTINENT_SIGMA_METRES: f64 = 900_000.;
+const CONTINENT_SIGMA_DEGREES: f64 = 10.;
 /// Strength of continental pressure cells against the planetary belts: heat lows over
 /// subtropical interiors and oceanic highs beside them, cold highs over boreal interiors
 /// and oceanic lows beside those.
@@ -81,7 +83,7 @@ const CONTINENTAL_PRESSURE: f64 = 1.;
 /// belts span as two units.
 const OCEAN_CELLS: f64 = 2.5;
 /// Spread that rounds an ocean's cell about the water farthest from land.
-const OCEAN_CELL_SIGMA_METRES: f64 = 400_000.;
+const OCEAN_CELL_SIGMA_DEGREES: f64 = 4.;
 /// Strength of the drawn pressure swells at full variability.
 const PRESSURE_SWELLS: f64 = 1.2;
 /// Octaves of the drawn pressure swells, broad cells down to regional bends.
@@ -90,9 +92,9 @@ const SWELL_OCTAVES: usize = 5;
 /// along their length, at full swing of the drawn field: the equatorial trough and the
 /// subtropical ridge lie well off their mean latitude in places.
 const BELT_WANDER_DEGREES: f64 = 12.;
-/// Spread over which wind speed is read, so calm belts are broad bands of light and
-/// variable air rather than lines.
-const CALM_SIGMA_METRES: f64 = 350_000.;
+/// Spread over which wind speed is read, so calm belts are bands of light and variable
+/// air a few degrees across rather than lines.
+const CALM_SIGMA_DEGREES: f64 = 2.;
 /// Latitude by which the earth's turning fully steers the wind along the isobars.
 const STEERING_ONSET_DEGREES: f64 = 15.;
 /// How far friction turns the wind across the isobars toward low pressure, over sea
@@ -139,7 +141,7 @@ fn openness(d: &ClimateDomain) -> Vec<f64> {
             }
         })
         .collect();
-    grid.blur(&share, OCEAN_CELL_SIGMA_METRES.max(2. * d.step()))
+    grid.blur(&share, d.degrees(OCEAN_CELL_SIGMA_DEGREES).max(d.step()))
 }
 /// The pressure the wind answers to at every station: planetary belts of low and high
 /// pressure, continental cells from the spread of land, each ocean's own cell, and
@@ -152,7 +154,7 @@ fn pressure(d: &ClimateDomain, seed: u64, c: &WindControls) -> Vec<f64> {
         .iter()
         .map(|v| f64::from(u8::from(v[1] > 0.)))
         .collect();
-    let broad = grid.blur(&land, CONTINENT_SIGMA_METRES.max(3. * d.step()));
+    let broad = grid.blur(&land, d.degrees(CONTINENT_SIGMA_DEGREES).max(d.step()));
     let open = openness(d);
     let swells = Noise::new(
         Chance::for_seed(seed, "climate.wind.pressure"),
@@ -225,7 +227,7 @@ fn prevailing(d: &ClimateDomain, seed: u64, c: &WindControls) -> Vec<Point> {
     // Direction is the local flow; speed is read over a broader spread, so the air goes
     // light across a calm belt rather than stopping on a line.
     let speeds: Vec<f64> = winds.iter().map(|v| v[0].hypot(v[1]) / typical).collect();
-    let broad = grid.blur(&speeds, CALM_SIGMA_METRES.max(3. * d.step()));
+    let broad = grid.blur(&speeds, d.degrees(CALM_SIGMA_DEGREES).max(d.step()));
     winds
         .into_iter()
         .zip(broad)
@@ -245,7 +247,7 @@ fn monsoons(d: &ClimateDomain, c: &WindControls) -> Vec<f64> {
         .iter()
         .map(|v| f64::from(u8::from(v[1] > 0.)))
         .collect();
-    let sigma = (CONTINENT_SIGMA_METRES * 0.5).max(2. * d.step());
+    let sigma = d.degrees(CONTINENT_SIGMA_DEGREES * 0.5).max(d.step());
     let contrast = gradient(d, &grid.blur(&land, sigma));
     (0..grid.count())
         .map(|i| {

@@ -239,20 +239,32 @@ fn winds_follow_pressure_belts_ocean_highs_and_ridges() {
         "{south_trade:?}"
     );
     assert!(westerly[0] > 0., "{westerly:?}");
-    // Where the trades give way to the westerlies the wind turns about, but between the
-    // stations either side its speed does not fall to a false calm line.
-    let speeds: Vec<f64> = (0..300)
-        .map(|k| {
-            let v = ocean
-                .sample([2_500_000., row(25. + 0.05 * f64::from(k))])
-                .unwrap()
-                .vector;
-            v[0].hypot(v[1])
-        })
-        .collect();
-    let mean = speeds.iter().sum::<f64>() / speeds.len() as f64;
-    let least = speeds.iter().fold(f64::INFINITY, |a, &b| a.min(b));
-    assert!(least > 0.5 * mean, "speed falls to {least} against {mean}");
+    let speed = |y: f64| {
+        let v = ocean.sample([2_500_000., y]).unwrap().vector;
+        v[0].hypot(v[1])
+    };
+    // A subtropical calm lies between the trades and the westerlies.
+    let band = |a: f64, b: f64| -> Vec<f64> {
+        (0..=100)
+            .map(|k| speed(row(a + (b - a) * f64::from(k) / 100.)))
+            .collect()
+    };
+    let calm = band(20., 40.).into_iter().fold(f64::INFINITY, f64::min);
+    let strong = band(10., 50.).into_iter().fold(0., f64::max);
+    assert!(calm < 0.5 * strong, "calm {calm} against {strong}");
+    // The wind turns about across the calm, but between two stations its speed never
+    // falls below both of theirs, as a false calm line drawn by cancelling components.
+    let rows = (row(20.) / 50_000.).floor() as i32..(row(40.) / 50_000.).ceil() as i32;
+    for r in rows {
+        let (a, b) = (f64::from(r) * 50_000., f64::from(r + 1) * 50_000.);
+        let between = speed((a + b) / 2.);
+        assert!(
+            between > 0.9 * speed(a).min(speed(b)),
+            "speed {between} between stations of {} and {}",
+            speed(a),
+            speed(b)
+        );
+    }
     // A subtropical ocean between continents holds a high the wind turns clockwise about.
     let (basin, row) = air(1_500_000., 4_500_000., flat);
     let west_side = basin.sample([1_900_000., row(27.)]).unwrap().vector;

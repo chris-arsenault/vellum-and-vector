@@ -312,6 +312,12 @@ impl ClimateDomain {
             - POLE_CONTRAST_C * lat.sin().powi(2)
             - LAPSE_C_PER_KM * self.topo(p)[0].max(0.) / 1000.
     }
+    /// Metres spanning `degrees` of latitude on this world, on average over its height.
+    /// Planetary features scale with the planet; a small world packs its belts close.
+    pub(super) fn degrees(&self, degrees: f64) -> f64 {
+        let g = self.world.geography.unwrap_or_default();
+        (self.world.bounds.3 - self.world.bounds.1) / (g.north - g.south) * degrees
+    }
     pub(super) fn step(&self) -> f64 {
         self.topo
             .grid
