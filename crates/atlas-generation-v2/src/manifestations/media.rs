@@ -263,7 +263,7 @@ fn pressure(
             )?;
         }
     }
-    for storm in i.wind.storms.iter().filter(|x| x.source == src.id) {
+    for storm in i.ocean.storms.iter().filter(|x| x.source == src.id) {
         s.push(
             out,
             Landscape::StormTrack,

@@ -34,9 +34,9 @@ fn run(
 ) -> Climate {
     let k = NativeGeos::new(0.01).unwrap();
     let sources = ClimateSources::sample(d, &|p, _| Ok(forcing(p))).unwrap();
-    let thermal = temperature(d, 2, &c.temperature, None, &sources).unwrap();
-    let ocean = ocean_circulation(&k, d, &thermal, 3, &c.currents, None, &sources).unwrap();
-    let wind = wind(d, &thermal, &ocean, 4, &c.wind, None, &sources).unwrap();
+    let wind = wind(d, 4, &c.wind, None).unwrap();
+    let ocean = ocean_circulation(&k, d, &wind, 3, &c.currents, None, &sources).unwrap();
+    let thermal = temperature(d, &wind, &ocean, 2, &c.temperature, None, &sources).unwrap();
     let moisture = moisture(d, &thermal, &ocean, &wind, 5, &c.moisture, None, &sources).unwrap();
     Climate {
         thermal,
@@ -45,12 +45,19 @@ fn run(
         moisture,
     }
 }
+/// World temperature after the wind and currents it reads, at their default controls.
+fn thermal(d: &ClimateDomain, c: &ThermalControls, sources: &ClimateSources) -> Thermal {
+    let k = NativeGeos::new(0.01).unwrap();
+    let w = wind(d, 4, &Default::default(), None).unwrap();
+    let o = ocean_circulation(&k, d, &w, 3, &Default::default(), None, sources).unwrap();
+    temperature(d, &w, &o, 14, c, None, sources).unwrap()
+}
 #[test]
 fn calibrated_heat_separates_highlands_belts_coasts_and_fire_support() {
     let d = domain();
     let mut controls = ThermalControls::default();
     let neutral = ClimateSources::sample(&d, &|p, _| Ok(quiet(p))).unwrap();
-    let temp = temperature(&d, 14, &controls, None, &neutral).unwrap();
+    let temp = thermal(&d, &controls, &neutral);
     let at = |x, y| temp.sample([x, y]).unwrap();
     assert!(at(RIDGE, 300_000.).mean_c + 11. < at(320_000., 300_000.).mean_c);
     assert!(at(310_000., 300_000.).mean_c > at(310_000., 580_000.).mean_c + 17.);
@@ -65,7 +72,7 @@ fn calibrated_heat_separates_highlands_belts_coasts_and_fire_support() {
         })
     })
     .unwrap();
-    let warmer = temperature(&d, 14, &controls, None, &sources).unwrap();
+    let warmer = thermal(&d, &controls, &sources);
     assert!(
         warmer.sample([900_000., 300_000.]).unwrap().mean_c > at(900_000., 300_000.).mean_c + 11.
     );
@@ -105,14 +112,14 @@ fn gyres_turn_both_ways_and_pressure_corridors_respect_islands() {
     let c = run(&d, &ClimateControls::default(), &forcing);
     let response = c.ocean.sample([150_000., 300_000.]).unwrap();
     assert!(response.upwelling > 0.5 && response.warm_wake > 0.6);
-    assert!(c.wind.sample([150_000., 300_000.]).unwrap().storm > 0.6);
+    assert!(c.ocean.storm([150_000., 300_000.]) > 0.6);
     assert!(c.ocean.routes.iter().any(|r| r.deep));
     assert!(c
         .ocean
         .routes
         .iter()
         .any(|r| r.pressure_source == Some(source)));
-    assert!(c.wind.storms.iter().any(|s| s.source == source));
+    assert!(c.ocean.storms.iter().any(|s| s.source == source));
     assert!(c
         .ocean
         .routes
@@ -143,24 +150,24 @@ fn regional_climate_keeps_parent_crossings_and_shared_edge_samples() {
         [if c > 0. { h + 1150. } else { h }, c]
     });
     let sources = ClimateSources::sample(&d, &|_, _| Ok(ClimateForcing::default())).unwrap();
-    let t = temperature(&d, 21, &Default::default(), Some(&world.thermal), &sources).unwrap();
+    let w = wind(&d, 23, &Default::default(), Some(&world.wind)).unwrap();
     let o = ocean_circulation(
         &k,
         &d,
-        &t,
+        &w,
         22,
         &Default::default(),
         Some(&world.ocean),
         &sources,
     )
     .unwrap();
-    let w = wind(
+    let t = temperature(
         &d,
-        &t,
+        &w,
         &o,
-        23,
+        21,
         &Default::default(),
-        Some(&world.wind),
+        Some(&world.thermal),
         &sources,
     )
     .unwrap();
@@ -213,6 +220,86 @@ fn reversing_wind_moves_the_lee_and_changes_which_side_of_a_ridge_gets_rain() {
 }
 
 #[test]
+fn temperature_follows_the_wind_and_the_warm_wake_of_currents() {
+    let d = domain();
+    let mut controls = ClimateControls::default();
+    // Sea air reaches farther inland when the wind blows onshore from the western sea.
+    let inland = [400_000., 520_000.];
+    controls.wind.bearing_degrees = Some(0.);
+    let onshore = run(&d, &controls, &quiet);
+    controls.wind.bearing_degrees = Some(180.);
+    let offshore = run(&d, &controls, &quiet);
+    let range = |c: &Climate| c.thermal.sample(inland).unwrap().seasonal_range_c;
+    assert!(range(&onshore) + 2. < range(&offshore));
+    // A warm current wake offshore warms the shore beside it.
+    let wake = |p: Point| ClimateForcing {
+        pressure_wake: if p[0] < 200_000. { 0.85 } else { 0. },
+        ..Default::default()
+    };
+    let warm = run(&d, &ClimateControls::default(), &wake);
+    let plain = run(&d, &ClimateControls::default(), &quiet);
+    let shore = [230_000., 300_000.];
+    let mean = |c: &Climate| c.thermal.sample(shore).unwrap().mean_c;
+    assert!(mean(&warm) > mean(&plain) + 1.5);
+}
+/// Temperature on a 3000 km square, land between `west` and `east` metres, with extra
+/// relief around a station at `site`.
+fn heat(west: f64, east: f64, site: Point, relief: impl Fn(f64) -> f64) -> Thermal {
+    let b = Bounds(0., 0., 3_000_000., 3_000_000.);
+    let d = ClimateDomain::fixture(b, 30_000., None, |p| {
+        let coast = (p[0] - west).min(east - p[0]);
+        let r = (p[0] - site[0]).hypot(p[1] - site[1]);
+        [if coast > 0. { 200. + relief(r) } else { -3000. }, coast]
+    });
+    let sources = ClimateSources::sample(&d, &|_, _| Ok(ClimateForcing::default())).unwrap();
+    thermal(&d, &ThermalControls::default(), &sources)
+}
+#[test]
+fn interiors_basins_plateaus_and_downwind_coasts_shape_temperature() {
+    let row = |lat| crate::scale::Geography::default().northing(Bounds(0., 0., 3e6, 3e6), lat);
+    let flat = |_| 0.;
+    let at = |t: &Thermal, p| t.sample(p).unwrap();
+    // Interiors bake in the subtropics and freeze toward the poles.
+    for (lat, sign) in [(24., 1.), (60., -1.)] {
+        let p = [1_500_000., row(lat)];
+        let wide = at(&heat(300_000., 2_700_000., p, flat), p).mean_c;
+        let thin = at(&heat(1_400_000., 1_600_000., p, flat), p).mean_c;
+        assert!(
+            sign * (wide - thin) > 2.5,
+            "interior {wide} vs coast {thin} at {lat}°"
+        );
+    }
+    // Sea air reaches farther inland downwind: westerlies at 30° carry it east.
+    let p = [1_500_000., row(30.)];
+    let sea_west = at(&heat(1_200_000., 3e9, p, flat), p).seasonal_range_c;
+    let sea_east = at(&heat(-3e9, 1_800_000., p, flat), p).seasonal_range_c;
+    assert!(
+        sea_west + 2. < sea_east,
+        "downwind {sea_west} vs upwind {sea_east}"
+    );
+    // A broad plateau warms the air above it more than an isolated peak of the same height.
+    let p = [1_500_000., row(10.)];
+    let plateau = heat(300_000., 2_700_000., p, |r| {
+        1800. * smooth((300_000. - r) / 60_000.)
+    });
+    let peak = heat(300_000., 2_700_000., p, |r| {
+        1800. * (-(r / 40_000.).powi(2)).exp()
+    });
+    assert!(at(&plateau, p).mean_c > at(&peak, p).mean_c + 1.5);
+    // A basin holds the extreme of its latitude and swings more through the year.
+    let rim = |r: f64| 800. * smooth((r - 120_000.) / 150_000.) * smooth((420_000. - r) / 80_000.);
+    for (lat, sign) in [(24., 1.), (60., -1.)] {
+        let p = [1_500_000., row(lat)];
+        let basin = at(&heat(300_000., 2_700_000., p, rim), p);
+        let plain = at(&heat(300_000., 2_700_000., p, flat), p);
+        assert!(
+            sign * (basin.mean_c - plain.mean_c) > 1.2,
+            "basin at {lat}°"
+        );
+        assert!(basin.seasonal_range_c > plain.seasonal_range_c + 2.);
+    }
+}
+#[test]
 fn a_narrow_open_strait_exchanges_water_between_return_loops() {
     let k = NativeGeos::new(0.1).unwrap();
     let left = rectangle(Bounds(20_000., 60_000., 490_000., 540_000.));
@@ -221,11 +308,11 @@ fn a_narrow_open_strait_exchanges_water_between_return_loops() {
     let sea = k.union_all(&[left, right, strait]).unwrap().unwrap();
     let d = ClimateDomain::fixture(FRAME, STEP, Some(sea.clone()), |_| [-300., -5000.]);
     let sources = ClimateSources::sample(&d, &|_, _| Ok(ClimateForcing::default())).unwrap();
-    let thermal = temperature(&d, 1, &ThermalControls::default(), None, &sources).unwrap();
+    let wind = wind(&d, 1, &WindControls::default(), None).unwrap();
     let ocean = ocean_circulation(
         &k,
         &d,
-        &thermal,
+        &wind,
         5,
         &CurrentControls::default(),
         None,

@@ -18,42 +18,33 @@ fn line(points: &[Point]) -> Geometry {
 }
 impl Ocean {
     pub fn features(&self) -> Vec<ProcessFeature> {
-        self.routes
-            .iter()
-            .map(|r| ProcessFeature {
-                id: r.id,
-                layer: "climate",
-                kind: if r.pressure_source.is_some() {
-                    "pressure-current"
-                } else if r.deep {
-                    "deep-current"
-                } else {
-                    "surface-current"
-                }
-                .into(),
-                geometry: line(&r.points),
-                attributes: json!({"basin":r.basin,"widthMetres":r.width_metres,
-                "relativeStrength":r.strength,"pressureSource":r.pressure_source,"product":OCEAN}),
-            })
-            .collect()
-    }
-}
-impl Wind {
-    pub fn features(&self) -> Vec<ProcessFeature> {
-        self.storms
-            .iter()
-            .map(|s| ProcessFeature {
-                id: s.id,
-                layer: "climate",
-                kind: "pressure-storm-track".into(),
-                geometry: line(&s.points),
-                attributes: json!({
-                    "pressureSource": s.source,
-                    "widthMetres": s.width_metres,
-                    "product": WIND
-                }),
-            })
-            .collect()
+        let routes = self.routes.iter().map(|r| ProcessFeature {
+            id: r.id,
+            layer: "climate",
+            kind: if r.pressure_source.is_some() {
+                "pressure-current"
+            } else if r.deep {
+                "deep-current"
+            } else {
+                "surface-current"
+            }
+            .into(),
+            geometry: line(&r.points),
+            attributes: json!({"basin":r.basin,"widthMetres":r.width_metres,
+            "relativeStrength":r.strength,"pressureSource":r.pressure_source,"product":OCEAN}),
+        });
+        let storms = self.storms.iter().map(|s| ProcessFeature {
+            id: s.id,
+            layer: "climate",
+            kind: "pressure-storm-track".into(),
+            geometry: line(&s.points),
+            attributes: json!({
+                "pressureSource": s.source,
+                "widthMetres": s.width_metres,
+                "product": OCEAN
+            }),
+        });
+        routes.chain(storms).collect()
     }
 }
 #[derive(Clone, Copy, Debug)]

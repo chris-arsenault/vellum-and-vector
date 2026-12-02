@@ -37,29 +37,28 @@ impl ClimateInputs {
         let f = &self.sources;
         let p = stage.parent;
         Ok(match id {
-            Thermal::ID => Outcome::Temperature(climate::temperature(
+            Wind::ID => Outcome::Wind(climate::wind(
                 d,
                 seed,
-                &stage.controls::<Thermal>()?,
-                p.and_then(Thermal::get),
-                f,
+                &stage.controls::<Wind>()?,
+                p.and_then(Wind::get),
             )?),
             Ocean::ID => Outcome::Currents(climate::ocean_circulation(
                 k,
                 d,
-                Thermal::require(g)?,
+                Wind::require(g)?,
                 seed,
                 &stage.controls::<Ocean>()?,
                 p.and_then(Ocean::get),
                 f,
             )?),
-            Wind::ID => Outcome::Wind(climate::wind(
+            Thermal::ID => Outcome::Temperature(climate::temperature(
                 d,
-                Thermal::require(g)?,
+                Wind::require(g)?,
                 Ocean::require(g)?,
                 seed,
-                &stage.controls::<Wind>()?,
-                p.and_then(Wind::get),
+                &stage.controls::<Thermal>()?,
+                p.and_then(Thermal::get),
                 f,
             )?),
             Moisture::ID => Outcome::Moisture(climate::moisture(

@@ -1,5 +1,5 @@
 use super::{
-    grid::Field, unit, ClimateAnchor, ClimateDomain, ClimateForcing, ClimateSources, Thermal,
+    grid::Field, unit, ClimateAnchor, ClimateDomain, ClimateForcing, ClimateSources, Wind,
 };
 use crate::{
     chance::Chance,
@@ -22,6 +22,7 @@ pub struct CurrentControls {
     pub vigor: f64,
     pub reverse_rotation: bool,
     pub coastal_exposure: f64,
+    pub storm_frequency: f64,
     pub pinned_routes: Vec<CurrentRoute>,
     pub exposure_zones: Vec<ClimateAnchor>,
 }
@@ -31,10 +32,22 @@ impl Default for CurrentControls {
             vigor: 1.,
             reverse_rotation: false,
             coastal_exposure: 1.,
+            storm_frequency: 1.,
             pinned_routes: vec![],
             exposure_zones: vec![],
         }
     }
+}
+/// Typical speed of the prevailing wind at unit wind strength. Gyres the wind drives
+/// harder than this run stronger.
+const WIND_DRIVE: f64 = 0.84;
+/// A storm born where a pressure current ends, carried on along the wind.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct StormTrack {
+    pub id: Id,
+    pub source: Id,
+    pub points: Vec<Point>,
+    pub width_metres: f64,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CurrentRoute {
@@ -56,14 +69,15 @@ pub struct Marine {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Ocean {
     pub routes: Vec<CurrentRoute>,
-    field: Field<6>,
+    pub storms: Vec<StormTrack>,
+    field: Field<7>,
     water: Option<Geometry>,
 }
 impl Ocean {
     /// Interpolated climate support. Exact coastal sites can query the accepted
     /// water polygon with sample_in, including narrow channels below station spacing.
     pub fn sample(&self, p: Point) -> Option<Marine> {
-        let [x, y, exposure, upwelling, warm_wake, coast] = self.field.at(p)?;
+        let [x, y, exposure, upwelling, warm_wake, _, coast] = self.field.at(p)?;
         (coast <= 0.).then_some(Marine {
             vector: [x, y],
             exposure,
@@ -87,13 +101,18 @@ impl Ocean {
         )? {
             return Ok(None);
         }
-        let [x, y, exposure, upwelling, warm_wake, _] = self.field.clamped(q);
+        let [x, y, exposure, upwelling, warm_wake, _, _] = self.field.clamped(q);
         Ok(Some(Marine {
             vector: [x, y],
             exposure,
             upwelling,
             warm_wake,
         }))
+    }
+    /// Storminess at any point of the ground, over sea and the land storms cross, from
+    /// nought to one.
+    pub fn storm(&self, p: Point) -> f64 {
+        self.field.clamped(p)[5]
     }
 }
 fn line(points: &[Point]) -> Geometry {
@@ -117,7 +136,7 @@ fn clipped(
 fn gyres(
     k: &dyn SpatialKernel,
     d: &ClimateDomain,
-    t: &Thermal,
+    wind: &Wind,
     seed: u64,
     c: &CurrentControls,
     water: &Geometry,
@@ -173,14 +192,24 @@ fn gyres(
                         {
                             points.reverse();
                         }
-                        let temps = points
+                        // A gyre that spans warm and cold water, and that the wind drives
+                        // hard, carries more.
+                        let heat = points
                             .iter()
-                            .filter_map(|&p| t.sample(p))
-                            .map(|v| v.mean_c)
+                            .map(|&p| d.heating(p))
                             .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| {
                                 (a.min(v), b.max(v))
                             });
-                        let contrast = (temps.1 - temps.0).clamp(0., 45.) / 45.;
+                        let contrast = (heat.1 - heat.0).clamp(0., 45.) / 45.;
+                        let drive = points
+                            .iter()
+                            .map(|&p| {
+                                let [x, y] = wind.vector(p);
+                                x.hypot(y)
+                            })
+                            .sum::<f64>()
+                            / points.len().max(1) as f64
+                            / WIND_DRIVE;
                         let id = Id::v5(basin, format!("gyre {depth}/{i}/{r}/{j}").as_bytes());
                         if depth == 0 && r == 0 {
                             surface_loops.push(routes.len());
@@ -191,6 +220,7 @@ fn gyres(
                             points,
                             width_metres: (offset * 0.7).max(d.step() * 0.48),
                             strength: c.vigor
+                                * drive
                                 * (0.45 + contrast * 0.4)
                                 * if depth == 0 { 1. } else { 0.65 },
                             deep: depth > 0,
@@ -397,13 +427,13 @@ fn pressure_routes(
 fn world_currents(
     k: &dyn SpatialKernel,
     d: &ClimateDomain,
-    t: &Thermal,
+    wind: &Wind,
     seed: u64,
     c: &CurrentControls,
     water: &Geometry,
 ) -> Result<Vec<CurrentRoute>, String> {
     let Some(width) = d.world.width() else {
-        return gyres(k, d, t, seed, c, water);
+        return gyres(k, d, wind, seed, c, water);
     };
     // An ocean that crosses longitude can circulate across the chart edge. Build
     // the basin inset across that join, then publish its ordered pieces in-frame.
@@ -415,7 +445,7 @@ fn world_currents(
         ])?
         .ok_or("Missing periodic water body")?;
     let mut routes = vec![];
-    for r in gyres(k, d, t, seed, c, &extended)? {
+    for r in gyres(k, d, wind, seed, c, &extended)? {
         for (i, points) in clipped(k, water, &r.points)?.into_iter().enumerate() {
             let id = if i == 0 {
                 r.id
@@ -432,14 +462,61 @@ fn world_currents(
     Ok(routes)
 }
 
+/// Storms born where pressure currents end, each carried along the wind.
+fn storm_tracks(
+    d: &ClimateDomain,
+    wind: &Wind,
+    routes: &[CurrentRoute],
+    seed: u64,
+    c: &CurrentControls,
+) -> Vec<StormTrack> {
+    let step = d.step();
+    let mut tracks = vec![];
+    for route in routes {
+        let (Some(source), Some(&start)) = (route.pressure_source, route.points.last()) else {
+            continue;
+        };
+        if Chance::for_seed(seed, "climate.pressure.storms")
+            .about(&source.to_bytes())
+            .unit(start)
+            > c.storm_frequency
+        {
+            continue;
+        }
+        let mut points = vec![start];
+        let mut p = start;
+        for _ in 0..18 {
+            let v = unit(wind.vector(p));
+            if v == [0., 0.] {
+                break;
+            }
+            p = [p[0] + v[0] * step, p[1] + v[1] * step];
+            if d.topo.grid.chart(p).is_none() {
+                break;
+            }
+            points.push(p);
+        }
+        if points.len() > 1 {
+            tracks.push(StormTrack {
+                id: Id::v5(route.id, b"pressure storm"),
+                source,
+                points,
+                width_metres: step * 2.,
+            });
+        }
+    }
+    tracks
+}
+/// Currents run after wind, which drives the gyres and carries the storms that pressure
+/// currents raise. Temperature, which reads them, runs later.
 #[expect(
     clippy::too_many_arguments,
-    reason = "The host pins the terrain, thermal and early sources to one circulation run"
+    reason = "The host pins the terrain, wind and early sources to one circulation run"
 )]
 pub fn ocean_circulation(
     k: &dyn SpatialKernel,
     d: &ClimateDomain,
-    t: &Thermal,
+    wind: &Wind,
     seed: u64,
     c: &CurrentControls,
     parent: Option<&Ocean>,
@@ -450,7 +527,7 @@ pub fn ocean_circulation(
             .cloned()
             .ok_or_else(|| "Local marine climate requires the parent ocean circulation".into());
     }
-    if ![c.vigor, c.coastal_exposure]
+    if ![c.vigor, c.coastal_exposure, c.storm_frequency]
         .iter()
         .all(|v| v.is_finite() && *v >= 0.)
         || c.exposure_zones.iter().any(|z| {
@@ -464,7 +541,7 @@ pub fn ocean_circulation(
         routes = if let Some(old) = parent {
             regional(k, d, old, water)?
         } else {
-            let mut basins = world_currents(k, d, t, seed, c, water)?;
+            let mut basins = world_currents(k, d, wind, seed, c, water)?;
             basins.extend(pressure_routes(k, d, water, sources)?);
             basins
         };
@@ -501,6 +578,15 @@ pub fn ocean_circulation(
         }
     }
     let index = RTree::bulk_load(edges);
+    let storms = match parent {
+        Some(old) => old.storms.clone(),
+        None => storm_tracks(d, wind, &routes, seed, c),
+    };
+    let traces = crate::spatial::LineIndex::new(
+        storms
+            .iter()
+            .flat_map(|s| s.points.windows(2).map(move |p| (s.id, p[0], p[1]))),
+    );
     let field = Field::from_fn(&d.topo.grid, |i, p| {
         let [h, coast, fade] = d.topo(p);
         let m = sources.values[i];
@@ -538,15 +624,34 @@ pub fn ocean_circulation(
         .clamp(0., 1.);
         let upwell = (shelf * open * (0.25 + strength) + m.pressure_upwelling * 0.65).clamp(0., 1.);
         let wake = (0.5 * (1. - open) * strength + m.pressure_wake * 0.8).clamp(0., 1.);
-        let local = [velocity[0], velocity[1], exposure, upwell, wake, coast];
+        let track = traces
+            .nearest(p)
+            .map_or(0., |(_, distance)| (-distance / (d.step() * 2.)).exp());
+        let storm = (track + m.pressure_storm * c.storm_frequency)
+            .clamp(0., 1.)
+            .max(if coast <= 0. {
+                wake * c.storm_frequency
+            } else {
+                0.
+            });
+        let local = [
+            velocity[0],
+            velocity[1],
+            exposure,
+            upwell,
+            wake,
+            storm,
+            coast,
+        ];
         parent.and_then(|v| v.field.at(p)).map_or(local, |old| {
             let mut data = std::array::from_fn(|i| mix(old[i], local[i], fade));
-            data[5] = coast;
+            data[6] = coast;
             data
         })
     });
     Ok(Ocean {
         routes,
+        storms,
         field: field.inherit(d, parent.map(|v| &v.field)),
         water: d.water.clone(),
     })

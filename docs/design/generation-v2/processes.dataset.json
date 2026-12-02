@@ -191,7 +191,7 @@
       "Inputs": "Land/sea topology, signed elevation and terrain exposure, Fire/Aurora early forcing from source records, map latitude/world climate parameters, authored thermal character/anchors. Ocean circulation is downstream; no dependence on its future output.",
       "Name": "Temperature",
       "Open design": "Choose climate calibration and seasonal summaries within thermal-character product; no extra weather fields. Baseline precedes ocean currents and ice; later current/ice/Pressure modifications provide explicit local thermal effects or downstream context when necessary, not a global climate replay.",
-      "Order": 60,
+      "Order": 80,
       "Outcome acceptance": "Cold highlands within warmer belts, maritime mild coasts and continental interiors with stronger seasonal range, basin inversions where appropriate, coherent warm/cold transition belts and Fire anomalies; changing global warmth shifts thresholds coherently rather than randomizing all geography. Regional/local detail maintains parent thermal character and shared edges.",
       "Outputs": "Thermal character as continuous mean warmth and warm/cold seasonal range or equivalent calibrated descriptors; local anomalies, thermal gradients and freezing suitability derived from same product. Not weather, heat inventory or an annual simulation.",
       "Process ID": "temperature",
@@ -205,6 +205,8 @@
       "Input product IDs": [
         "landmass-topology",
         "elevation",
+        "wind-pattern",
+        "ocean-current-pattern",
         "magic-source-records"
       ]
     },
@@ -228,7 +230,7 @@
       "Input product IDs": [
         "landmass-topology",
         "elevation",
-        "thermal-character",
+        "wind-pattern",
         "magic-source-records"
       ]
     },
@@ -238,7 +240,7 @@
       "Inputs": "Thermal character, continental and marine contrasts, signed terrain/landforms, current/exposure context, Pressure rays and wakes, authored wind requirements.",
       "Name": "Wind",
       "Open design": "Mean/seasonal regime not live weather. Direction and strength share a vector contract; later Hallowed can redirect supported local storm paths via explicit amendments without recirculating the global atmosphere.",
-      "Order": 80,
+      "Order": 60,
       "Outcome acceptance": "Recognizable prevailing belts, coastal inflow, pass/valley wind corridors, sheltered lee regions, monsoon climates where supported and Pressure storms connected to ocean wakes. Nearby vectors are coherent, barriers alter directions, and isolated tiles do not invent circulations.",
       "Outputs": "Continuous or graph-conditioned directional wind/strength pattern with prevailing belts, regional flow channels, shelter, storm corridors and optional seasonal regime descriptors.",
       "Process ID": "wind",
@@ -250,11 +252,8 @@
         "wind-pattern"
       ],
       "Input product IDs": [
-        "thermal-character",
         "landmass-topology",
-        "elevation",
-        "ocean-current-pattern",
-        "magic-source-records"
+        "elevation"
       ]
     },
     {

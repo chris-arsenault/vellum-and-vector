@@ -47,6 +47,49 @@ impl Grid {
         }
         crate::spatial::contains(self.bounds, p).then_some(p)
     }
+    /// Whether the first and last columns are the same meridian of a wrapping world.
+    pub fn full_wrap(&self) -> bool {
+        self.wrap
+            .is_some_and(|w| (self.bounds.2 - self.bounds.0 - w).abs() < 1.)
+    }
+    /// The station `dx` columns and `dy` rows from station `i`, across the seam of a
+    /// world that wraps, or none beyond the ground.
+    pub fn neighbour(&self, i: usize, dx: isize, dy: isize) -> Option<usize> {
+        let (x, y) = ((i % self.cols) as isize, (i / self.cols) as isize);
+        let (cols, rows) = (self.cols as isize, self.rows as isize);
+        let ny = y + dy;
+        let mut nx = x + dx;
+        if self.full_wrap() {
+            // The last column repeats the first, so the seam skips it.
+            nx = (nx + cols - 1).rem_euclid(cols - 1);
+        }
+        ((0..cols).contains(&nx) && (0..rows).contains(&ny)).then(|| (ny * cols + nx) as usize)
+    }
+    /// A Gaussian average of station values with `sigma` metres of spread. Weights renormalise
+    /// at the edge of the ground so the margin is not pulled toward nothing.
+    pub fn blur(&self, values: &[f64], sigma: f64) -> Vec<f64> {
+        let [sx, sy] = self.steps();
+        let pass = |values: &[f64], step: f64, along: [isize; 2]| {
+            let reach = (3. * sigma / step).ceil() as isize;
+            let weights: Vec<f64> = (-reach..=reach)
+                .map(|k| (-0.5 * (k as f64 * step / sigma).powi(2)).exp())
+                .collect();
+            (0..values.len())
+                .map(|i| {
+                    let (mut sum, mut total) = (0., 0.);
+                    for (k, w) in (-reach..=reach).zip(&weights) {
+                        if let Some(j) = self.neighbour(i, along[0] * k, along[1] * k) {
+                            sum += w * values[j];
+                            total += w;
+                        }
+                    }
+                    sum / total
+                })
+                .collect::<Vec<_>>()
+        };
+        let across = pass(values, sx, [1, 0]);
+        pass(&across, sy, [0, 1])
+    }
     fn bracket(&self, p: Point) -> (usize, f64, f64) {
         let [sx, sy] = self.steps();
         let x = ((p[0] - self.bounds.0) / sx).clamp(0., (self.cols - 1) as f64);
@@ -224,6 +267,18 @@ impl ClimateDomain {
             .geography
             .unwrap_or_default()
             .latitude(self.world.bounds, p[1])
+    }
+    /// Heating from sunlight and height alone, as a sea-level-equivalent temperature in
+    /// °C: the uneven warming that drives wind and currents before the temperature owner,
+    /// which reads them, has run.
+    pub(super) fn heating(&self, p: Point) -> f64 {
+        const EQUATOR_C: f64 = 28.;
+        const POLE_CONTRAST_C: f64 = 52.;
+        const LAPSE_C_PER_KM: f64 = 6.2;
+        let lat = self.lat(p).to_radians();
+        EQUATOR_C
+            - POLE_CONTRAST_C * lat.sin().powi(2)
+            - LAPSE_C_PER_KM * self.topo(p)[0].max(0.) / 1000.
     }
     pub(super) fn step(&self) -> f64 {
         self.topo

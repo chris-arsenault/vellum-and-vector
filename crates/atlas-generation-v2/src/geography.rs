@@ -133,9 +133,8 @@ impl Outcome {
     pub fn features(&self) -> Vec<ProcessFeature> {
         match self {
             Self::Sources(s) => s.features().collect(),
-            Self::Temperature(_) | Self::Moisture(_) => vec![],
+            Self::Temperature(_) | Self::Moisture(_) | Self::Wind(_) => vec![],
             Self::Currents(x) => x.features(),
-            Self::Wind(x) => x.features(),
             Self::Ice(x) => x.features(),
             Self::Drainage(x) => x.features(),
             Self::Manifestations(x) => x.features(),

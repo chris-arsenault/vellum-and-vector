@@ -16,7 +16,7 @@ pub use atmosphere::{
     moisture, temperature, wind, Moisture, MoistureControls, Rainfall, Temperature, Thermal,
     ThermalControls, Wind, WindControls, WindSample,
 };
-pub use currents::{ocean_circulation, CurrentControls, CurrentRoute, Marine, Ocean};
+pub use currents::{ocean_circulation, CurrentControls, CurrentRoute, Marine, Ocean, StormTrack};
 pub use grid::ClimateDomain;
 pub use publication::ClimateBand;
 use serde::{Deserialize, Serialize};
@@ -132,29 +132,23 @@ impl Climate {
     ) -> Result<Self, String> {
         let d = ClimateDomain::from_terrain(k, terrain, scale)?;
         let sources = ClimateSources::sample(&d, forcing)?;
-        let thermal = temperature(
-            &d,
-            seeds[0],
-            &controls.temperature,
-            parent.map(|p| &p.thermal),
-            &sources,
-        )?;
+        let wind = wind(&d, seeds[2], &controls.wind, parent.map(|p| &p.wind))?;
         let ocean = ocean_circulation(
             k,
             &d,
-            &thermal,
+            &wind,
             seeds[1],
             &controls.currents,
             parent.map(|p| &p.ocean),
             &sources,
         )?;
-        let wind = wind(
+        let thermal = temperature(
             &d,
-            &thermal,
+            &wind,
             &ocean,
-            seeds[2],
-            &controls.wind,
-            parent.map(|p| &p.wind),
+            seeds[0],
+            &controls.temperature,
+            parent.map(|p| &p.thermal),
             &sources,
         )?;
         let moisture = moisture(

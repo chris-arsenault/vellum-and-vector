@@ -1,9 +1,8 @@
 use super::{anchored, grid::Field, unit, ClimateAnchor, ClimateDomain, ClimateSources, Ocean};
 use crate::{
     chance::{Chance, Noise},
-    spatial::{mix, span, Point},
+    spatial::{mix, smooth, span, Point},
 };
-use atlas_map::Id;
 use serde::{Deserialize, Serialize};
 use std::{cmp::Reverse, collections::BinaryHeap};
 
@@ -44,7 +43,7 @@ impl Temperature {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Thermal {
-    // Elevation and source anomaly permit a finer terrain to add its delta once.
+    // Dry ground and local terrain and source effects let a finer terrain add its delta once.
     field: Field<4>,
     anchors: Vec<ClimateAnchor>,
 }
@@ -61,20 +60,44 @@ impl Thermal {
         })
     }
 }
-// Propagate maritime access through low passes. Mountain crossings expend reach
-// in proportion to ascent, so neighbouring valleys can have distinct seasonal ranges.
-fn maritime_cost(d: &ClimateDomain) -> Vec<f64> {
+/// Spread of the broad massif around a station. Air over a wide high plateau is heated by
+/// the plateau itself, so it is warmer than air at the same height over an isolated peak.
+const MASSIF_SIGMA_METRES: f64 = 150_000.;
+/// Share of the lapse cooling a broad massif gives back.
+const MASS_HEATING: f64 = 0.3;
+/// Spreads of the ground a basin is measured against: a valley against its walls, a wide
+/// basin against its far rim. A station takes the deeper of the two.
+const BASIN_SIGMA_METRES: [f64; 2] = [90_000., 270_000.];
+/// Depth below its surroundings at which a basin holds its air fully.
+const BASIN_DEPTH_METRES: f64 = 600.;
+/// Spread over which slopes are read for the sun they face.
+const SLOPE_SIGMA_METRES: f64 = 25_000.;
+/// Warming per unit of poleward rise, for slopes that face the equator.
+const ASPECT_C: f64 = 75.;
+/// How much the wind stretches maritime reach downwind and shortens it upwind.
+const ONSHORE: f64 = 0.55;
+/// Warming of air over and beside water a warm current carries poleward.
+const WARM_WAKE_C: f64 = 4.;
+/// Chill of air over and beside water upwelling from the deep.
+const UPWELLING_C: f64 = 4.;
+/// Spread over which the sea's own warmth or chill reaches the nearby shore.
+const SEA_AIR_SIGMA_METRES: f64 = 120_000.;
+
+// Propagate maritime access through low passes and downwind. Mountain crossings expend
+// reach in proportion to ascent, so neighbouring valleys can have distinct seasonal ranges;
+// sea air carries far inland downwind of a coast and barely past the shore upwind of one.
+fn maritime_cost(d: &ClimateDomain, wind: &Wind) -> Vec<f64> {
     let grid = &d.topo.grid;
     let [sx, sy] = grid.steps();
     let mut cost = vec![f64::INFINITY; grid.count()];
     let mut queue = BinaryHeap::new();
-    let full_wrap = grid
-        .wrap
-        .is_some_and(|w| (grid.bounds.2 - grid.bounds.0 - w).abs() < 1.);
+    let winds: Vec<Point> = (0..grid.count())
+        .map(|i| unit(wind.vector(grid.point(i))))
+        .collect();
     for (i, &[_, coast, _]) in d.topo.values.iter().enumerate() {
+        let side = i % grid.cols == 0 || i % grid.cols + 1 == grid.cols;
         if coast <= 0.
-            || i % grid.cols == 0
-            || i % grid.cols + 1 == grid.cols
+            || (side && !grid.full_wrap())
             || i < grid.cols
             || i >= grid.count() - grid.cols
         {
@@ -87,35 +110,26 @@ fn maritime_cost(d: &ClimateDomain) -> Vec<f64> {
         if distance > cost[i] {
             continue;
         }
-        let x = i % grid.cols;
-        let y = i / grid.cols;
-        let neighbours = [
-            (
-                if x > 0 {
-                    Some(i - 1)
-                } else {
-                    full_wrap.then(|| i + grid.cols - 2)
-                },
-                sx,
-            ),
-            (
-                if x + 1 < grid.cols {
-                    Some(i + 1)
-                } else {
-                    full_wrap.then(|| i + 2 - grid.cols)
-                },
-                sx,
-            ),
-            (y.checked_sub(1).map(|_| i - grid.cols), sy),
-            ((y + 1 < grid.rows).then_some(i + grid.cols), sy),
-        ];
-        for (j, step) in neighbours {
-            let Some(j) = j else {
+        for (dx, dy) in [
+            (-1, 0),
+            (1, 0),
+            (0, -1),
+            (0, 1),
+            (-1, -1),
+            (1, -1),
+            (-1, 1),
+            (1, 1),
+        ] {
+            let Some(j) = grid.neighbour(i, dx, dy) else {
                 continue;
             };
+            let along = [dx as f64 * sx, dy as f64 * sy];
+            let length = along[0].hypot(along[1]);
+            let w = winds[i];
+            let downwind = (w[0] * along[0] + w[1] * along[1]) / length;
             let ascent =
                 f64::from((d.topo.values[j][0].max(0.) - d.topo.values[i][0].max(0.)).max(0.));
-            let next = distance + step + ascent * 110.;
+            let next = distance + length * (1. - ONSHORE * downwind) + ascent * 110.;
             if next < cost[j] {
                 cost[j] = next;
                 queue.push(Reverse((next.to_bits(), j)));
@@ -123,6 +137,89 @@ fn maritime_cost(d: &ClimateDomain) -> Vec<f64> {
         }
     }
     cost
+}
+/// Station elevation read at the scales temperature answers to.
+struct Relief {
+    /// Dry ground: land height, below sea level too, and the sea surface offshore.
+    ground: Vec<f64>,
+    /// Height of the broad massif around each station.
+    massif: Vec<f64>,
+    /// How far a station lies below its surroundings, from nought to one. Basins hold
+    /// still air that bakes in summer and pools cold in winter.
+    enclosure: Vec<f64>,
+    /// Rise of the smoothed ground toward the nearer pole, per metre. Slopes that face
+    /// the equator take more sun.
+    poleward_rise: Vec<f64>,
+}
+fn relief(d: &ClimateDomain) -> Relief {
+    let grid = &d.topo.grid;
+    let step = d.step();
+    let ground: Vec<f64> = d
+        .topo
+        .values
+        .iter()
+        .map(|&[h, coast, _]| if coast > 0. { f64::from(h) } else { 0. })
+        .collect();
+    let massif = grid.blur(&ground, MASSIF_SIGMA_METRES.max(3. * step));
+    let [valley, wide] = BASIN_SIGMA_METRES.map(|sigma| grid.blur(&ground, sigma.max(1.5 * step)));
+    let around: Vec<f64> = valley.iter().zip(&wide).map(|(a, b)| a.max(*b)).collect();
+    let smoothed = grid.blur(&ground, SLOPE_SIGMA_METRES.max(step));
+    let sy = grid.steps()[1];
+    let enclosure = (0..grid.count())
+        .map(|i| {
+            if d.topo.values[i][1] > 0. {
+                crate::spatial::smooth((around[i] - ground[i]) / BASIN_DEPTH_METRES)
+            } else {
+                0.
+            }
+        })
+        .collect();
+    let poleward_rise = (0..grid.count())
+        .map(|i| {
+            let read = |dy| {
+                grid.neighbour(i, 0, dy)
+                    .map_or(smoothed[i], |j| smoothed[j])
+            };
+            (read(1) - read(-1)) / (2. * sy) * d.lat(grid.point(i)).signum()
+        })
+        .collect();
+    Relief {
+        ground,
+        massif,
+        enclosure,
+        poleward_rise,
+    }
+}
+/// The warming, positive, or chill, negative, that nearby seas give their air: warm
+/// current wakes against upwelling cold water, spread from the sea onto the shore.
+fn sea_air(d: &ClimateDomain, ocean: &Ocean) -> Vec<f64> {
+    let grid = &d.topo.grid;
+    let marine: Vec<_> = (0..grid.count())
+        .map(|i| ocean.sample(grid.point(i)))
+        .collect();
+    let sigma = SEA_AIR_SIGMA_METRES.max(d.step());
+    let sea = grid.blur(
+        &marine
+            .iter()
+            .map(|m| f64::from(u8::from(m.is_some())))
+            .collect::<Vec<_>>(),
+        sigma,
+    );
+    let heat = grid.blur(
+        &marine
+            .iter()
+            .map(|m| {
+                m.map_or(0., |m| {
+                    WARM_WAKE_C * m.warm_wake - UPWELLING_C * m.upwelling
+                })
+            })
+            .collect::<Vec<_>>(),
+        sigma,
+    );
+    heat.iter()
+        .zip(&sea)
+        .map(|(h, s)| if *s > 1e-6 { h / s } else { 0. })
+        .collect()
 }
 fn anchors_valid(anchors: &[ClimateAnchor]) -> bool {
     anchors.iter().all(|a| {
@@ -132,8 +229,16 @@ fn anchors_valid(anchors: &[ClimateAnchor]) -> bool {
             && a.radius_metres > 0.
     })
 }
+/// Temperature runs after wind and currents: sea air reaches inland as the wind carries
+/// it, and warm current wakes and upwelling seas warm or chill the air beside them.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The host pins the wind and ocean revisions, controls, captured parent and sources to one run"
+)]
 pub fn temperature(
     d: &ClimateDomain,
+    wind: &Wind,
+    ocean: &Ocean,
     seed: u64,
     c: &ThermalControls,
     parent: Option<&Thermal>,
@@ -159,48 +264,51 @@ pub fn temperature(
                 .into(),
         );
     }
-    let maritime = maritime_cost(d);
+    let maritime = maritime_cost(d, wind);
+    let relief = relief(d);
+    let sea_air = sea_air(d, ocean);
+    // Isotherms meander as planetary waves do, most widely in the middle latitudes.
     let belt = Noise::new(
         Chance::for_seed(seed, "climate.thermal.belts"),
-        span(d.world.bounds) * 0.55,
-        2,
+        span(d.world.bounds) * 0.45,
+        4,
     );
-    let step = d.step();
     let field = Field::from_fn(&d.topo.grid, |i, p| {
-        let [h, coast, fade] = d.topo(p);
+        let fade = f64::from(d.topo.values[i][2]);
         let m = sources.values[i];
-        let anomaly = m.fire_warming_c - 3. * m.aurora.clamp(0., 1.);
-        let lat = (d.lat(p) + 4. * d.world.sample(p, |q| belt.signed(q))).to_radians();
+        let geographic = d.lat(p);
+        let band = geographic.abs();
+        let swing = 1.5 + 5. * smooth(1. - (band - 50.).abs() / 25.);
+        let lat = (geographic + swing * d.world.sample(p, |q| belt.signed(q))).to_radians();
         let inland = 1. - (-maritime[i] / c.maritime_reach_metres).exp();
-        let range = (3. + lat.sin().abs() * (9. + 25. * inland)) * c.seasonality;
-        let rim = [[step, 0.], [-step, 0.], [0., step], [0., -step]]
-            .map(|v| d.topo([p[0] + v[0], p[1] + v[1]])[0])
-            .into_iter()
-            .fold(f64::INFINITY, f64::min);
-        let pool = if coast > 0. {
-            ((rim - h) / 450.).clamp(0., 1.) * 4.
-        } else {
-            0.
-        };
-        let dry_height = h.max(0.);
-        let mean = 28. + c.warmth_c
-            - c.latitude_contrast_c * lat.sin().powi(2)
-            - c.lapse_c_per_km * dry_height / 1000.
-            + anomaly
-            - pool;
+        // Interiors bake in the subtropics and freeze toward the poles; basins hold the
+        // extreme of whichever their latitude gives.
+        let continental = c.seasonality
+            * (5. * smooth(1. - (band - 24.).abs() / 18.) - 9. * smooth((band - 42.) / 24.));
+        let basin = relief.enclosure[i];
+        let range = (3. + lat.sin().abs() * (9. + 25. * inland + 10. * basin)) * c.seasonality;
+        let ground = relief.ground[i];
+        let lapse = c.lapse_c_per_km / 1000.;
+        // Effects of ground finer than a parent resolves: a finer map adds their change.
+        let local = m.fire_warming_c - 3. * m.aurora.clamp(0., 1.)
+            + MASS_HEATING * lapse * relief.massif[i].clamp(0., ground.max(0.))
+            + 0.6 * basin * continental
+            + (ASPECT_C * relief.poleward_rise[i]).clamp(-2.5, 2.5) * smooth(band / 35.);
+        let mean = 28. + c.warmth_c - c.latitude_contrast_c * lat.sin().powi(2) - lapse * ground
+            + inland * continental
+            + (1. - inland) * sea_air[i]
+            + local;
         if let Some(old) = parent.and_then(|v| v.field.at(p).zip(v.sample(p))) {
-            let ([_, _, parent_h, parent_anomaly], temp) = old;
-            let detail = -(dry_height - parent_h) * c.lapse_c_per_km / 1000. + anomaly
-                - parent_anomaly
-                - pool;
+            let ([_, _, parent_ground, parent_local], temp) = old;
+            let detail = -(ground - parent_ground) * lapse + local - parent_local;
             [
                 temp.mean_c + fade * detail,
                 mix(temp.seasonal_range_c, range, 0.18 * fade),
-                dry_height,
-                anomaly,
+                ground,
+                local,
             ]
         } else {
-            [mean, range, dry_height, anomaly]
+            [mean, range, ground, local]
         }
     });
     Ok(Thermal {
@@ -217,7 +325,6 @@ pub struct WindControls {
     pub strength: f64,
     pub variability: f64,
     pub monsoon: f64,
-    pub storm_frequency: f64,
     pub bearings: Vec<ClimateAnchor>,
 }
 impl Default for WindControls {
@@ -227,7 +334,6 @@ impl Default for WindControls {
             strength: 1.,
             variability: 0.4,
             monsoon: 0.6,
-            storm_frequency: 1.,
             bearings: vec![],
         }
     }
@@ -237,45 +343,35 @@ pub struct WindSample {
     pub vector: Point,
     pub shelter: f64,
     pub seasonal_reversal: f64,
-    pub storm: f64,
-}
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct StormTrack {
-    pub id: Id,
-    pub source: Id,
-    pub points: Vec<Point>,
-    pub width_metres: f64,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Wind {
-    field: Field<5>,
-    pub storms: Vec<StormTrack>,
+    field: Field<4>,
 }
 impl Wind {
     pub fn sample(&self, p: Point) -> Option<WindSample> {
-        let [x, y, shelter, seasonal_reversal, storm] = self.field.at(p)?;
+        let [x, y, shelter, seasonal_reversal] = self.field.at(p)?;
         Some(WindSample {
             vector: [x, y],
             shelter,
             seasonal_reversal,
-            storm,
         })
     }
+    /// The air's travel at any point of its ground, for owners that trace along it.
+    pub(super) fn vector(&self, p: Point) -> Point {
+        let [x, y, _, _] = self.field.clamped(p);
+        [x, y]
+    }
 }
-#[expect(
-    clippy::too_many_arguments,
-    reason = "The host pins these independently revisioned inputs to one wind run"
-)]
+/// Wind runs first in climate. Uneven heating by sunlight, land and height drives it,
+/// so it reads that heating directly rather than any later temperature product.
 pub fn wind(
     d: &ClimateDomain,
-    t: &Thermal,
-    ocean: &Ocean,
     seed: u64,
     c: &WindControls,
     parent: Option<&Wind>,
-    sources: &ClimateSources,
 ) -> Result<Wind, String> {
-    if ![c.strength, c.variability, c.monsoon, c.storm_frequency]
+    if ![c.strength, c.variability, c.monsoon]
         .iter()
         .all(|v| v.is_finite() && *v >= 0.)
         || c.bearing_degrees.is_some_and(|v| !v.is_finite())
@@ -289,7 +385,7 @@ pub fn wind(
         2,
     );
     let step = d.step();
-    let mut field = Field::from_fn(&d.topo.grid, |_, p| {
+    let field = Field::from_fn(&d.topo.grid, |_, p| {
         let [h, coast, fade] = d.topo(p);
         let lat = d.lat(p).to_radians();
         let noise = d.world.sample(p, |q| variation.signed(q));
@@ -298,22 +394,14 @@ pub fn wind(
             let mut b = p;
             a[axis] -= step;
             b[axis] += step;
-            let temperature = |p| {
-                t.sample(p)
-                    .map_or_else(|| t.field.clamped(p)[0], |v| v.mean_c)
-            };
-            let tgrad = temperature(b) - temperature(a);
+            let tgrad = d.heating(b) - d.heating(a);
             let cgrad = (d.topo(b)[1] - d.topo(a)[1]) / (2. * step);
             (tgrad, cgrad.clamp(-1., 1.))
         };
         let (tx, cx) = grad(0);
         let (ty, cy) = grad(1);
         let maritime = (-coast.abs() / 180_000.).exp();
-        let warm = t
-            .sample(p)
-            .map_or_else(|| t.field.clamped(p)[0], |v| v.mean_c);
-        let sea = ocean.sample(p).map_or(0., |v| v.warm_wake);
-        let monsoon = maritime * (warm / 26.).clamp(0., 1.) * c.monsoon;
+        let monsoon = maritime * (d.heating(p) / 26.).clamp(0., 1.) * c.monsoon;
         let old = parent.and_then(|v| v.sample(p));
         let mut axis = old.map_or_else(
             || {
@@ -361,80 +449,14 @@ pub fn wind(
             axis[1] * speed,
             shelter,
             monsoon.clamp(0., 1.),
-            sea * c.storm_frequency,
         ];
         old.map_or(local, |w| {
-            let base = [
-                w.vector[0],
-                w.vector[1],
-                w.shelter,
-                w.seasonal_reversal,
-                w.storm,
-            ];
+            let base = [w.vector[0], w.vector[1], w.shelter, w.seasonal_reversal];
             std::array::from_fn(|j| mix(base[j], local[j], fade))
         })
     });
-    let storms = if let Some(old) = parent {
-        old.storms.clone()
-    } else {
-        let mut tracks = vec![];
-        for route in &ocean.routes {
-            let Some(source) = route.pressure_source else {
-                continue;
-            };
-            let Some(&start) = route.points.last() else {
-                continue;
-            };
-            if Chance::for_seed(seed, "climate.pressure.storms")
-                .about(&source.to_bytes())
-                .unit(start)
-                > c.storm_frequency
-            {
-                continue;
-            }
-            let mut points = vec![start];
-            let mut p = start;
-            for _ in 0..18 {
-                let Some([x, y, _, _, _]) = field.at(p) else {
-                    break;
-                };
-                let v = unit([x, y]);
-                if v == [0., 0.] {
-                    break;
-                }
-                p = [p[0] + v[0] * step, p[1] + v[1] * step];
-                if field.grid.chart(p).is_none() {
-                    break;
-                }
-                points.push(p);
-            }
-            if points.len() > 1 {
-                tracks.push(StormTrack {
-                    id: Id::v5(route.id, b"pressure storm"),
-                    source,
-                    points,
-                    width_metres: step * 2.,
-                });
-            }
-        }
-        tracks
-    };
-    let segments = storms
-        .iter()
-        .flat_map(|s| s.points.windows(2).map(move |p| (s.id, p[0], p[1])));
-    let traces = crate::spatial::LineIndex::new(segments);
-    for (i, v) in field.values.iter_mut().enumerate() {
-        let p = d.topo.grid.point(i);
-        let storm = traces
-            .nearest(p)
-            .map_or(0., |(_, distance)| (-distance / (step * 2.)).exp());
-        v[4] = v[4].max(
-            (storm + sources.values[i].pressure_storm * c.storm_frequency).clamp(0., 1.) as f32,
-        );
-    }
     Ok(Wind {
         field: field.inherit(d, parent.map(|v| &v.field)),
-        storms,
     })
 }
 
@@ -518,7 +540,8 @@ pub fn moisture(
     let step = d.step();
     let field = Field::from_fn(&d.topo.grid, |i, p| {
         let [h, coast, fade] = d.topo(p);
-        let [vx, vy, _, monsoon, storm] = w.field.clamped(p);
+        let [vx, vy, _, monsoon] = w.field.clamped(p);
+        let storm = ocean.storm(p);
         let axis = unit([vx, vy]);
         let heat = t
             .sample(p)
@@ -532,8 +555,7 @@ pub fn moisture(
         // Walk the actual incoming streamline. Every ascent upstream strips
         // supply before it reaches the querying site, even after a later descent.
         for n in 0..48 {
-            let [x, y, _, _, _] = w.field.clamped(pos);
-            let direction = unit([x, y]);
+            let direction = unit(w.vector(pos));
             let move_by = step * (1. + 0.11 * n as f64);
             if direction == [0., 0.] {
                 break;
