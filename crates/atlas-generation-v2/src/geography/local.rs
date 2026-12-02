@@ -33,26 +33,29 @@ impl Stage<'_> {
         &self,
         k: &dyn SpatialKernel,
         g: &Geology,
-        id: &str,
+        up: &Upstream<'_>,
         seed: u64,
         lineage: Lineage,
     ) -> Result<Outcome, String> {
+        let id = up.owner();
         let terrain = g.terrain_before(k, Some(id))?;
         let eval = terrain.evaluator(k)?;
         let fidelity = terrain.sampling_metres.unwrap_or(1.);
         let height = |p| eval.height(p, fidelity);
         let selection = self.selection();
+        up.declares(Manifestations::ID)?;
+        up.declares(WaterNetwork::ID)?;
         let magic = self.settled_magic(k, g)?;
-        let opportunities = society::opportunities(g, &magic)?;
+        let opportunities = society::opportunities(up, &magic)?;
         let water = g.settled_water(k, &magic)?;
         let input = UrbanInputs {
             kernel: k,
             selection: &selection,
-            settlements: Settlements::require(g)?,
-            economy: Economy::require(g)?,
-            cultures: Cultures::require(g)?,
-            ways: RegionalWays::require(g)?,
-            places: RegionalPlaces::require(g)?,
+            settlements: up.get()?,
+            economy: up.get()?,
+            cultures: up.get()?,
+            ways: up.get()?,
+            places: up.get()?,
             water: &water,
             opportunities: &opportunities,
             height: &height,
@@ -65,15 +68,16 @@ impl Stage<'_> {
             )?)),
             CityLayout::ID => Ok(Outcome::CityLayout(CityLayout::generate(
                 &input,
-                CityProgram::require(g)?,
+                up,
                 seed,
                 &self.controls::<CityLayout>()?,
             )?)),
             _ => {
-                let soils = Soils::require(g)?.query(k)?;
+                let soils = up.get::<Soils>()?.query(k)?;
+                up.declares(Cover::ID)?;
                 let vegetation = g.effective_cover(k, Some(id))?;
                 let cover = vegetation.query(k)?;
-                let hazards = Resources::require(g)?.query(k)?;
+                let hazards = up.get::<Resources>()?.query(k)?;
                 let ground = |p| {
                     Ok(crate::street::StreetGround {
                         fertility: soils.at(p)?.map_or(0., |s| s.fertility),
@@ -84,11 +88,11 @@ impl Stage<'_> {
                 let district = self.captured_district(k)?;
                 let street = crate::street::StreetInputs {
                     urban: &input,
-                    working_land: WorkingLand::require(g)?,
+                    working_land: up.get()?,
                     lineage,
                     ground: &ground,
-                    program: CityProgram::get(g).filter(|_| district),
-                    layout: CityLayout::get(g).filter(|_| district),
+                    program: up.optional::<CityProgram>()?.filter(|_| district),
+                    layout: up.optional::<CityLayout>()?.filter(|_| district),
                 };
                 Ok(match id {
                     AccessNetwork::ID => Outcome::Streets(AccessNetwork::generate(
@@ -98,22 +102,19 @@ impl Stage<'_> {
                     )?),
                     Holdings::ID => Outcome::Holdings(Holdings::generate(
                         &street,
-                        AccessNetwork::require(g)?,
+                        up,
                         seed,
                         &self.controls::<Holdings>()?,
                     )?),
                     Premises::ID => Outcome::Premises(Premises::generate(
                         &street,
-                        AccessNetwork::require(g)?,
-                        Holdings::require(g)?,
+                        up,
                         seed,
                         &self.controls::<Premises>()?,
                     )?),
                     LocalWorks::ID => Outcome::Services(LocalWorks::generate(
                         &street,
-                        AccessNetwork::require(g)?,
-                        Holdings::require(g)?,
-                        Premises::require(g)?,
+                        up,
                         seed,
                         &self.controls::<LocalWorks>()?,
                     )?),

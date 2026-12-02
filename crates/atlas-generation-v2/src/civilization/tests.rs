@@ -1,6 +1,39 @@
 use super::*;
+use crate::geography::Owned;
 use atlas_gis::geometry::NativeGeos;
 mod works;
+
+fn run_land(
+    d: &Domain<'_>,
+    s: &Settlements,
+    seed: u64,
+    c: &LandUseControls,
+    parent: Option<&WorkingLand>,
+) -> Result<WorkingLand, String> {
+    WorkingLand::generate(d, &Upstream::of(WorkingLand::ID).with(s), seed, c, parent)
+}
+fn run_economy(
+    d: &Domain<'_>,
+    s: &Settlements,
+    land: &WorkingLand,
+    seed: u64,
+    c: &EconomyControls,
+    parent: Option<&Economy>,
+) -> Result<Economy, String> {
+    let up = Upstream::of(Economy::ID).with(s).with(land);
+    Economy::generate(d, &up, seed, c, parent)
+}
+fn run_cultures(
+    d: &Domain<'_>,
+    s: &Settlements,
+    e: &Economy,
+    seed: u64,
+    c: &CultureControls,
+    parent: Option<&Cultures>,
+) -> Result<Cultures, String> {
+    let up = Upstream::of(Cultures::ID).with(s).with(e);
+    Cultures::generate(d, &up, seed, c, parent)
+}
 
 fn domain<'a>(
     k: &'a dyn SpatialKernel,
@@ -106,7 +139,7 @@ fn lake_shores_leave_open_water_outside_inhabited_and_working_ground() {
             .unwrap()[0]
             < 1.
     );
-    let farms = WorkingLand::generate(
+    let farms = run_land(
         &d,
         &town,
         30,
@@ -225,7 +258,7 @@ fn farms_respect_open_land_and_trade_uses_local_opportunities_and_real_partners(
         protected: vec![protected.clone()],
         ..Default::default()
     };
-    let farms = WorkingLand::generate(&d, &sites, 19, &c, None).unwrap();
+    let farms = run_land(&d, &sites, 19, &c, None).unwrap();
     assert!(farms.tracts.len() > sites.centers.len());
     let shapes = farms
         .tracts
@@ -238,14 +271,14 @@ fn farms_respect_open_land_and_trade_uses_local_opportunities_and_real_partners(
         .iter()
         .all(|area| *area < 1.));
     assert!(
-        WorkingLand::generate(&d, &sites, 19, &LandUseControls { extent: 0., ..c }, None)
+        run_land(&d, &sites, 19, &LandUseControls { extent: 0., ..c }, None)
             .unwrap()
             .tracts
             .is_empty()
     );
     let mines = Id::from_name("Mines");
     let fields = Id::from_name("Fields");
-    let e = Economy::generate(
+    let e = run_economy(
         &d,
         &sites,
         &farms,
@@ -298,7 +331,7 @@ fn communities_cross_jurisdictions_and_a_required_journey_serves_an_evidenced_qu
     let s = small_network(&d);
     let mines = Id::from_name("Mines");
     let fields = Id::from_name("Fields");
-    let e = Economy::generate(
+    let e = run_economy(
         &d,
         &s,
         &Default::default(),
@@ -311,7 +344,7 @@ fn communities_cross_jurisdictions_and_a_required_journey_serves_an_evidenced_qu
     )
     .unwrap();
     let tongue = Id::from_name("river speech");
-    let cultures = Cultures::generate(
+    let cultures = run_cultures(
         &d,
         &s,
         &e,
@@ -336,9 +369,7 @@ fn communities_cross_jurisdictions_and_a_required_journey_serves_an_evidenced_qu
             .any(|(id, share)| *id == tongue && *share > 0.15)));
     let realms = Realms::generate(
         &d,
-        &s,
-        &e,
-        &cultures,
+        &Upstream::of(Realms::ID).with(&s).with(&e).with(&cultures),
         7,
         &RealmControls {
             independent: vec![mines, fields],
@@ -355,9 +386,10 @@ fn communities_cross_jurisdictions_and_a_required_journey_serves_an_evidenced_qu
     let barrier = rectangle(Bounds(5480., 4000., 6620., 7150.));
     let ways = RegionalWays::generate(
         &d,
-        &s,
-        &e,
-        &realms,
+        &Upstream::of(RegionalWays::ID)
+            .with(&s)
+            .with(&e)
+            .with(&realms),
         13,
         &WayControls {
             required: vec![(mines, fields)],
@@ -385,11 +417,12 @@ fn communities_cross_jurisdictions_and_a_required_journey_serves_an_evidenced_qu
     };
     let places = RegionalPlaces::generate(
         &d,
-        &s,
-        &e,
-        &cultures,
-        &realms,
-        &ways,
+        &Upstream::of(RegionalPlaces::ID)
+            .with(&s)
+            .with(&e)
+            .with(&cultures)
+            .with(&realms)
+            .with(&ways),
         42,
         &PlaceControls {
             requests: vec![request],

@@ -170,7 +170,7 @@ fn local_game_peat_and_springs_support_distinct_trades() {
         };
         let d = domain(&k, &env, Bounds(0., 0., 10000., 10000.), Detail::Region);
         let towns = small_network(&d);
-        let economy = Economy::generate(
+        let economy = run_economy(
             &d,
             &towns,
             &Default::default(),
@@ -344,18 +344,14 @@ fn burial_and_maintained_boundaries_bind_to_practices_and_quarries_excavate_dry_
         identities: vec![],
     };
     let ways = RegionalWays::default();
-    let mut places = RegionalPlaces::generate(
-        &d,
-        &towns,
-        &Default::default(),
-        &cultures,
-        &Default::default(),
-        &ways,
-        5,
-        &c,
-        None,
-    )
-    .unwrap();
+    let (economy, realms) = (Economy::default(), Realms::default());
+    let up = Upstream::of(RegionalPlaces::ID)
+        .with(&towns)
+        .with(&economy)
+        .with(&cultures)
+        .with(&realms)
+        .with(&ways);
+    let mut places = RegionalPlaces::generate(&d, &up, 5, &c, None).unwrap();
     let practices = places.practices(&k, &cultures).unwrap();
     assert!(practices
         .iter()

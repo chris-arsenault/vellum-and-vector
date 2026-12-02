@@ -85,12 +85,12 @@ impl Cultures {
     }
     pub fn generate(
         d: &Domain<'_>,
-        s: &Settlements,
-        e: &Economy,
+        up: &Upstream<'_>,
         seed: u64,
         c: &CultureControls,
         parent: Option<&Self>,
     ) -> Result<Self, String> {
+        let (s, e) = (up.get::<Settlements>()?, up.get::<Economy>()?);
         shares(&[c.diversity, c.cohesion, c.contact, c.faith_mixing])?;
         let mut out = Self::default();
         for identity in parent.into_iter().flat_map(|p| &p.identities) {
@@ -175,19 +175,18 @@ impl Realms {
         self.polities.iter().flat_map(|r|[feature(r.id,"realms","realm",r.territory.clone(),json!({"capital":r.capital,"seats":r.seats,"controlled":r.controlled,"contested":r.contested})),
             feature(child(r.id,"claim"),"realms","claim",r.claim.clone(),json!({"realm":r.id,"capital":r.capital}))]).collect()
     }
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "The process takes its three distinct upstream products and the common candidate inputs"
-    )]
     pub fn generate(
         d: &Domain<'_>,
-        s: &Settlements,
-        e: &Economy,
-        cultures: &Cultures,
+        up: &Upstream<'_>,
         seed: u64,
         c: &RealmControls,
         parent: Option<&Self>,
     ) -> Result<Self, String> {
+        let (s, e, cultures) = (
+            up.get::<Settlements>()?,
+            up.get::<Economy>()?,
+            up.get::<Cultures>()?,
+        );
         shares(&[c.fragmentation, c.centralization, c.frontier])?;
         let mut out = Self::default();
         let present: BTreeSet<_> = s.centers.iter().map(|s| s.id).collect();

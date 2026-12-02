@@ -1,5 +1,6 @@
 use super::mesh::Mesh;
 use super::*;
+use crate::geography::Upstream;
 use atlas_hpc::{BitSet, CellQueue, Direction, MultiKeyHeap};
 #[path = "instructions.rs"]
 mod instructions;
@@ -59,23 +60,24 @@ struct Runoff {
 impl WaterNetwork {
     pub fn generate(
         d: &Domain<'_>,
+        up: &Upstream<'_>,
         seed: u64,
         c: &WaterControls,
-        ice: &IceGeography,
         parent: Option<&Self>,
     ) -> Result<Self, String> {
-        Self::generate_with_intents(d, seed, c, ice, parent, (&[], &|_| None))
+        Self::generate_with_intents(d, up, seed, c, parent, (&[], &|_| None))
     }
     /// The stage selects current river declarations. A child captures already
     /// realized bindings from its pinned parent along with the traced reaches.
     pub fn generate_with_intents(
         d: &Domain<'_>,
+        up: &Upstream<'_>,
         seed: u64,
         c: &WaterControls,
-        ice: &IceGeography,
         parent: Option<&Self>,
         declarations: RiverDeclarations<'_>,
     ) -> Result<Self, String> {
+        let ice = up.get::<IceGeography>()?;
         if [
             c.density,
             c.permanence,

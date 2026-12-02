@@ -1,15 +1,7 @@
-use super::{Climate, Moisture, Ocean, Thermal, Wind, MOISTURE, OCEAN, THERMAL, WIND};
-use crate::{
-    spatial::{at, Point},
-    stage::ProcessFeature,
-};
+use super::{Moisture, Ocean, Thermal, Wind, MOISTURE, OCEAN, THERMAL, WIND};
+use crate::{spatial::Point, stage::ProcessFeature};
 use atlas_map::{DisplayUnit, Geometry, Position, RasterBand};
-use atlas_publication::{
-    raster::{MapRaster, RasterGrid, Resampling},
-    storage::Coverage,
-};
 use serde_json::json;
-use std::io;
 
 fn line(points: &[Point]) -> Geometry {
     Geometry::LineString {
@@ -118,9 +110,6 @@ impl ClimateBand {
             range: Some(range),
         }
     }
-    pub fn sample(self, c: &Climate, p: Point) -> Option<f64> {
-        self.sample_products(&c.thermal, &c.ocean, &c.wind, &c.moisture, p)
-    }
     pub fn sample_products(
         self,
         t: &Thermal,
@@ -138,45 +127,5 @@ impl ClimateBand {
             Self::Precipitation => m.sample(p)?.annual_mm,
             Self::Aridity => m.sample(p)?.aridity,
         })
-    }
-}
-impl Climate {
-    /// Supply the map's existing footprint coverage when publishing a selection.
-    pub fn raster(
-        &self,
-        grid: RasterGrid,
-        bands: &[ClimateBand],
-        mask: Option<&[bool]>,
-        storage: &mut Coverage,
-    ) -> io::Result<MapRaster> {
-        let count = grid.count()?;
-        if mask.is_some_and(|m| m.len() != count) {
-            return Err(io::Error::other(
-                "Climate footprint does not cover the raster grid",
-            ));
-        }
-        let defs = bands
-            .iter()
-            .map(|band| (band.definition(), Resampling::Mean))
-            .collect();
-        let mut raster = MapRaster::new(grid, defs, storage)?;
-        for i in 0..count {
-            if mask.is_some_and(|m| !m[i]) {
-                continue;
-            }
-            let p = at(
-                grid.bounds,
-                ((i % grid.width as usize) as f64 + 0.5) / f64::from(grid.width),
-                1. - ((i / grid.width as usize) as f64 + 0.5) / f64::from(grid.height),
-            );
-            let mut valid = false;
-            for (plane, band) in raster.planes.iter_mut().zip(bands) {
-                let value = band.sample(self, p);
-                valid |= value.is_some();
-                plane.values.set(i, value.unwrap_or(-9999.) as f32)?;
-            }
-            raster.coverage.set(i, f32::from(valid))?;
-        }
-        Ok(raster)
     }
 }

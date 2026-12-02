@@ -214,10 +214,11 @@ impl Holdings {
     }
     pub fn generate(
         i: &StreetInputs<'_>,
-        network: &AccessNetwork,
+        up: &Upstream<'_>,
         seed: u64,
         c: &HoldingControls,
     ) -> Result<Self, String> {
+        let network = up.get::<AccessNetwork>()?;
         positive(&[c.grain_m, c.frontage_depth_m])?;
         shares(&[c.diversity, c.commons, c.gardens])?;
         let k = i.urban.kernel;

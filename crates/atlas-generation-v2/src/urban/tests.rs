@@ -1,7 +1,17 @@
 use super::*;
 use crate::civilization::{Passage, SettlementRole, Way};
+use crate::geography::Owned;
 use atlas_gis::geometry::NativeGeos;
 use atlas_map::{regions::rectangle, Bounds};
+
+fn run_layout(
+    input: &UrbanInputs<'_>,
+    program: &CityProgram,
+    seed: u64,
+    c: &LayoutControls,
+) -> Result<CityLayout, String> {
+    CityLayout::generate(input, &Upstream::of(CityLayout::ID).with(program), seed, c)
+}
 
 struct City {
     k: NativeGeos,
@@ -74,7 +84,7 @@ fn districts_cover_inhabited_ground_and_reserve_real_gates_and_parks() {
     let city = City::new();
     let input = city.inputs();
     let program = CityProgram::generate(&input, 17, &ProgramControls::default()).unwrap();
-    let layout = CityLayout::generate(&input, &program, 17, &LayoutControls::default()).unwrap();
+    let layout = run_layout(&input, &program, 17, &LayoutControls::default()).unwrap();
     assert!(
         (6..=10).contains(&layout.districts.len()),
         "{}",
@@ -122,7 +132,7 @@ fn districts_cover_inhabited_ground_and_reserve_real_gates_and_parks() {
         enclosure: 0.,
         ..Default::default()
     };
-    let layout = CityLayout::generate(&input, &program, 17, &open).unwrap();
+    let layout = run_layout(&input, &program, 17, &open).unwrap();
     assert!(layout
         .works
         .iter()
@@ -182,7 +192,7 @@ fn empty_selection_produces_no_urban_features() {
     city.frame = rectangle(Bounds(4800., 0., 5300., 500.));
     let input = city.inputs();
     let program = CityProgram::generate(&input, 7, &Default::default()).unwrap();
-    let layout = CityLayout::generate(&input, &program, 7, &Default::default()).unwrap();
+    let layout = run_layout(&input, &program, 7, &Default::default()).unwrap();
     assert!(program.features().is_empty() && layout.features().is_empty());
 }
 
@@ -236,7 +246,7 @@ fn a_cross_river_journey_requires_a_viable_span() {
         bridge_span_m: 70.,
         ..Default::default()
     };
-    let layout = CityLayout::generate(&input, &program, 7, &open).unwrap();
+    let layout = run_layout(&input, &program, 7, &open).unwrap();
     let bridge = layout
         .works
         .iter()
@@ -248,7 +258,7 @@ fn a_cross_river_journey_requires_a_viable_span() {
         bridge_span_m: 8.,
         ..open
     };
-    let layout = CityLayout::generate(&input, &program, 7, &narrow).unwrap();
+    let layout = run_layout(&input, &program, 7, &narrow).unwrap();
     assert!(layout.works.iter().all(|w| w.kind != WorkKind::Bridge));
     let shores = input.selected_water(&s.envelope).unwrap();
     for district in &layout.districts {

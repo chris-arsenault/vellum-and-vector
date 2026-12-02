@@ -1,5 +1,18 @@
 use super::*;
+use crate::geography::{Owned, Upstream};
 use atlas_gis::geometry::NativeGeos;
+
+fn run_water(
+    d: &Domain<'_>,
+    seed: u64,
+    c: &WaterControls,
+    ice: &IceGeography,
+    parent: Option<&WaterNetwork>,
+    declarations: water::RiverDeclarations<'_>,
+) -> Result<WaterNetwork, String> {
+    let up = Upstream::of(WaterNetwork::ID).with(ice);
+    WaterNetwork::generate_with_intents(d, &up, seed, c, parent, declarations)
+}
 
 fn domain(k: &NativeGeos) -> Domain<'_> {
     let bounds = Bounds(0., 0., 1000., 800.);
@@ -87,7 +100,7 @@ fn names_bind_native_reaches_keep_confluences_and_survive_only_where_captured() 
         requirements: vec![confluence],
         ..pins()
     };
-    let water = WaterNetwork::generate_with_intents(
+    let water = run_water(
         &d,
         33,
         &c,
@@ -130,12 +143,13 @@ fn names_bind_native_reaches_keep_confluences_and_survive_only_where_captured() 
         outline: rectangle(bounds),
         ..d
     };
-    let refined = WaterNetwork::generate(
+    let refined = run_water(
         &child,
         38,
         &WaterControls::default(),
         &IceGeography::default(),
         Some(&water),
+        (&[], &|_| None),
     )
     .unwrap();
     assert_eq!(refined.bindings[&trunk.id].reach, native);
@@ -151,7 +165,7 @@ fn drawn_tributary_joins_a_real_reach_and_an_uphill_sketch_reports_its_pin_confl
             course: vec![[130., 45.], [650., 300.]],
         },
     );
-    let water = WaterNetwork::generate_with_intents(
+    let water = run_water(
         &d,
         9,
         &pins(),
@@ -169,7 +183,7 @@ fn drawn_tributary_joins_a_real_reach_and_an_uphill_sketch_reports_its_pin_confl
             course: vec![[1000., 300.], [500., 300.], [50., 300.]],
         },
     );
-    let conflict = WaterNetwork::generate_with_intents(
+    let conflict = run_water(
         &d,
         9,
         &pins(),
@@ -186,7 +200,7 @@ fn drawn_tributary_joins_a_real_reach_and_an_uphill_sketch_reports_its_pin_confl
             course: vec![[850., 50.], [130., 200.]],
         },
     );
-    let required = WaterNetwork::generate_with_intents(
+    let required = run_water(
         &d,
         9,
         &pins(),
@@ -196,7 +210,7 @@ fn drawn_tributary_joins_a_real_reach_and_an_uphill_sketch_reports_its_pin_confl
     );
     assert!(required.unwrap_err().contains("upstream stage"));
     uphill.required = false;
-    let preferred = WaterNetwork::generate_with_intents(
+    let preferred = run_water(
         &d,
         9,
         &pins(),
@@ -244,7 +258,7 @@ fn area_and_reference_placements_use_actual_reaches_and_competing_names_are_repo
     );
     duplicate.required = false;
     let intents = [between.clone(), inside.clone(), duplicate.clone()];
-    let water = WaterNetwork::generate_with_intents(
+    let water = run_water(
         &d,
         7,
         &pins(),
@@ -266,7 +280,7 @@ fn area_and_reference_placements_use_actual_reaches_and_competing_names_are_repo
     );
     let mut elsewhere = intent("Roaming Brook", Placement::At { point: [10., 792.] });
     elsewhere.prefer_location = true;
-    let moved = WaterNetwork::generate_with_intents(
+    let moved = run_water(
         &d,
         7,
         &pins(),

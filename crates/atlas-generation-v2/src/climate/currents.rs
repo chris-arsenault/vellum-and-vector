@@ -1,8 +1,7 @@
-use super::{
-    grid::Field, unit, ClimateAnchor, ClimateDomain, ClimateForcing, ClimateSources, Wind,
-};
+use super::{grid::Field, unit, ClimateAnchor, ClimateDomain, ClimateForcing, Wind};
 use crate::{
     chance::Chance,
+    geography::Upstream,
     spatial::{mix, smooth, span, trace_paths, xy, Point},
 };
 use atlas_map::{
@@ -204,7 +203,7 @@ fn gyres(
                         let drive = points
                             .iter()
                             .map(|&p| {
-                                let [x, y] = wind.vector(p);
+                                let [x, y] = wind.near(p).vector;
                                 x.hypot(y)
                             })
                             .sum::<f64>()
@@ -375,7 +374,7 @@ fn pressure_routes(
     k: &dyn SpatialKernel,
     d: &ClimateDomain,
     water: &Geometry,
-    sources: &ClimateSources,
+    sources: &[ClimateForcing],
 ) -> Result<Vec<CurrentRoute>, String> {
     // hpc-exempt: one entry per identified Pressure source, not per ocean sample.
     let mut peaks: BTreeMap<Id, (Point, ClimateForcing)> = BTreeMap::new();
@@ -384,7 +383,7 @@ fn pressure_routes(
             continue;
         }
         let p = d.topo.grid.point(i);
-        let m = sources.values[i];
+        let m = sources[i];
         if let Some(source) = m.pressure_source.filter(|_| {
             m.pressure_wake.max(m.pressure_upwelling) > 0.03
                 && unit(m.pressure_direction) != [0., 0.]
@@ -486,7 +485,7 @@ fn storm_tracks(
         let mut points = vec![start];
         let mut p = start;
         for _ in 0..18 {
-            let v = unit(wind.vector(p));
+            let v = unit(wind.near(p).vector);
             if v == [0., 0.] {
                 break;
             }
@@ -509,19 +508,16 @@ fn storm_tracks(
 }
 /// Currents run after wind, which drives the gyres and carries the storms that pressure
 /// currents raise. Temperature, which reads them, runs later.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "The host pins the terrain, wind and early sources to one circulation run"
-)]
 pub fn ocean_circulation(
     k: &dyn SpatialKernel,
     d: &ClimateDomain,
-    wind: &Wind,
+    up: &Upstream<'_>,
     seed: u64,
     c: &CurrentControls,
     parent: Option<&Ocean>,
-    sources: &ClimateSources,
 ) -> Result<Ocean, String> {
+    let wind = up.get::<Wind>()?;
+    let sources = d.forcing(up)?;
     if d.local {
         return parent
             .cloned()
@@ -589,7 +585,7 @@ pub fn ocean_circulation(
     );
     let field = Field::from_fn(&d.topo.grid, |i, p| {
         let [h, coast, fade] = d.topo(p);
-        let m = sources.values[i];
+        let m = sources[i];
         let nearest = index.nearest_neighbor_iter_with_distance_2(p).next();
         let (velocity, strength) = nearest.map_or(([0., 0.], 0.), |(s, d2)| {
             let route = &routes[s.data];

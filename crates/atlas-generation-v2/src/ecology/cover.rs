@@ -1,4 +1,5 @@
 use super::*;
+use crate::geography::Upstream;
 use atlas_map::spatial::BoundsIndex;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -107,12 +108,12 @@ impl Cover {
     }
     pub fn generate(
         d: &Domain<'_>,
-        soils: &Soils,
-        biomes: &Biomes,
+        up: &Upstream<'_>,
         seed: u64,
         c: &CoverControls,
         parent: Option<&Self>,
     ) -> Result<Self, String> {
+        let (soils, biomes) = (up.get::<Soils>()?, up.get::<Biomes>()?);
         finite_controls(&[c.abundance, c.openness, c.age, c.disturbance, c.stand_scale])?;
         let soil = soils.query(d.k)?;
         let mut stands = vec![];

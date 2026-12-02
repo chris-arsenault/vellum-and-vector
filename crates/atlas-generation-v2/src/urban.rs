@@ -4,6 +4,7 @@ use crate::{
     civilization::{
         Cultures, Economy, Opportunity, RegionalPlaces, RegionalWays, Settlement, Settlements,
     },
+    geography::Upstream,
     hydrology::WaterNetwork,
     spatial::{at, xy, Point},
     stage::ProcessFeature,

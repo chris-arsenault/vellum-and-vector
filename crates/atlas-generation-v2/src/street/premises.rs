@@ -155,11 +155,11 @@ impl Premises {
     }
     pub fn generate(
         i: &StreetInputs<'_>,
-        network: &AccessNetwork,
-        h: &Holdings,
+        up: &Upstream<'_>,
         seed: u64,
         c: &PremisesControls,
     ) -> Result<Self, String> {
+        let (network, h) = (up.get::<AccessNetwork>()?, up.get::<Holdings>()?);
         shares(&[
             c.density,
             c.coverage,

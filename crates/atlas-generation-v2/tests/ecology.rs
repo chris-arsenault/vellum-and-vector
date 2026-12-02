@@ -1,3 +1,4 @@
+use atlas_generation_v2::geography::{Owned, Upstream};
 use atlas_generation_v2::{
     continents::{Continents, Landmass},
     ecology::*,
@@ -10,6 +11,40 @@ use atlas_gis::geometry::NativeGeos;
 use atlas_map::{regions::rectangle, spatial::SpatialKernel, Bounds, Id};
 use atlas_publication::identity::Lineage;
 use std::sync::Arc;
+
+fn run_biomes(
+    d: &Domain<'_>,
+    soils: &Soils,
+    seed: u64,
+    c: &BiomeControls,
+    parent: Option<&Biomes>,
+) -> Result<Biomes, String> {
+    Biomes::generate(d, &Upstream::of(Biomes::ID).with(soils), seed, c, parent)
+}
+fn run_cover(
+    d: &Domain<'_>,
+    soils: &Soils,
+    biomes: &Biomes,
+    seed: u64,
+    c: &CoverControls,
+    parent: Option<&Cover>,
+) -> Result<Cover, String> {
+    let up = Upstream::of(Cover::ID).with(soils).with(biomes);
+    Cover::generate(d, &up, seed, c, parent)
+}
+fn run_resources(
+    d: &Domain<'_>,
+    (soils, biomes, cover): (&Soils, &Biomes, &Cover),
+    seed: u64,
+    c: &ResourceControls,
+    parent: Option<&Resources>,
+) -> Result<Resources, String> {
+    let up = Upstream::of(Resources::ID)
+        .with(soils)
+        .with(biomes)
+        .with(cover);
+    Resources::generate(d, &up, seed, c, parent)
+}
 
 fn ground() -> Terrain {
     let frame = Bounds(0., 0., 480., 360.);
@@ -90,15 +125,15 @@ fn entirely_marine_frames_support_storms_and_fisheries_without_terrestrial_ecolo
         for detail in [Detail::World, Detail::Ground] {
             let d = Domain::new(&k, &t, detail, world(), supports, &air).unwrap();
             let soil = Soils::generate(&d, 1, &Default::default(), None).unwrap();
-            let biome = Biomes::generate(&d, &soil, 2, &Default::default(), None).unwrap();
-            let cover = Cover::generate(&d, &soil, &biome, 3, &Default::default(), None).unwrap();
+            let biome = run_biomes(&d, &soil, 2, &Default::default(), None).unwrap();
+            let cover = run_cover(&d, &soil, &biome, 3, &Default::default(), None).unwrap();
             let c = ResourceControls {
                 hazards: 1.,
                 abundance: 1.,
                 fish: 1.,
                 ..Default::default()
             };
-            let resources = Resources::generate(&d, &soil, &biome, &cover, 4, &c, None).unwrap();
+            let resources = run_resources(&d, (&soil, &biome, &cover), 4, &c, None).unwrap();
             assert!(
                 soil.features().is_empty()
                     && biome.features().is_empty()
@@ -150,7 +185,7 @@ fn river_deposits_and_salt_brines_have_different_fertility_and_supported_habitat
     assert!(wet.kind == SoilKind::Alluvial && salt.kind == SoilKind::Saline);
     assert!(wet.fertility > salt.fertility + 0.2, "{wet:?} {salt:?}");
     assert!(query.at([4., 4.]).unwrap().is_none());
-    let habitats = Biomes::generate(&d, &soils, 3, &Default::default(), None).unwrap();
+    let habitats = run_biomes(&d, &soils, 3, &Default::default(), None).unwrap();
     let q = habitats.query(&k).unwrap();
     assert_eq!(
         q.at([340., 216.]).unwrap().unwrap().primary,
@@ -178,7 +213,7 @@ fn canopy_abundance_changes_metric_crowns_while_roads_and_protected_objects_hold
     )];
     let d = Domain::new(&k, &t, Detail::Street, world(), &exclusions, &air).unwrap();
     let soils = Soils::generate(&d, 1, &Default::default(), None).unwrap();
-    let habitats = Biomes::generate(&d, &soils, 2, &Default::default(), None).unwrap();
+    let habitats = run_biomes(&d, &soils, 2, &Default::default(), None).unwrap();
     let forest = Zone {
         id: Id::from_name("oak grove"),
         geometry: rectangle(Bounds(20., 20., 458., 336.)),
@@ -189,9 +224,9 @@ fn canopy_abundance_changes_metric_crowns_while_roads_and_protected_objects_hold
         zones: vec![forest],
         ..Default::default()
     };
-    let sparse = Cover::generate(&d, &soils, &habitats, 41, &c, None).unwrap();
+    let sparse = run_cover(&d, &soils, &habitats, 41, &c, None).unwrap();
     c.abundance = 0.83;
-    let dense = Cover::generate(&d, &soils, &habitats, 41, &c, None).unwrap();
+    let dense = run_cover(&d, &soils, &habitats, 41, &c, None).unwrap();
     assert!(dense.objects.len() > sparse.objects.len() * 2);
     assert!(dense
         .objects
@@ -221,8 +256,8 @@ fn pinned_parent_deposit_survives_refinement_and_flood_extent_follows_the_given_
     let supports = [flood.clone()];
     let d = Domain::new(&k, &t, Detail::World, world(), &supports, &air).unwrap();
     let soil = Soils::generate(&d, 1, &Default::default(), None).unwrap();
-    let biome = Biomes::generate(&d, &soil, 2, &Default::default(), None).unwrap();
-    let cover = Cover::generate(&d, &soil, &biome, 3, &Default::default(), None).unwrap();
+    let biome = run_biomes(&d, &soil, 2, &Default::default(), None).unwrap();
+    let cover = run_cover(&d, &soil, &biome, 3, &Default::default(), None).unwrap();
     let c = ResourceControls {
         abundance: 0.,
         diversity: 1.,
@@ -234,7 +269,7 @@ fn pinned_parent_deposit_survives_refinement_and_flood_extent_follows_the_given_
         }],
         ..Default::default()
     };
-    let world_resources = Resources::generate(&d, &soil, &biome, &cover, 4, &c, None).unwrap();
+    let world_resources = run_resources(&d, (&soil, &biome, &cover), 4, &c, None).unwrap();
     let risk = world_resources.query(&k).unwrap();
     assert!(risk.at([240., 112.]).unwrap() > 0.27);
     assert_eq!(risk.at([240., 90.]).unwrap(), 0.);
@@ -257,9 +292,9 @@ fn pinned_parent_deposit_survives_refinement_and_flood_extent_follows_the_given_
     )
     .unwrap();
     let ss = Soils::generate(&local, 9, &Default::default(), Some(&soil)).unwrap();
-    let bs = Biomes::generate(&local, &ss, 10, &Default::default(), Some(&biome)).unwrap();
-    let cs = Cover::generate(&local, &ss, &bs, 11, &Default::default(), Some(&cover)).unwrap();
-    let sites = Resources::generate(&local, &ss, &bs, &cs, 12, &c, Some(&world_resources)).unwrap();
+    let bs = run_biomes(&local, &ss, 10, &Default::default(), Some(&biome)).unwrap();
+    let cs = run_cover(&local, &ss, &bs, 11, &Default::default(), Some(&cover)).unwrap();
+    let sites = run_resources(&local, (&ss, &bs, &cs), 12, &c, Some(&world_resources)).unwrap();
     let found: Vec<_> = sites
         .sites
         .iter()

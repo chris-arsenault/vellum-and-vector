@@ -56,11 +56,12 @@ impl WorkingLand {
     }
     pub fn generate(
         d: &Domain<'_>,
-        settlements: &Settlements,
+        up: &Upstream<'_>,
         seed: u64,
         c: &LandUseControls,
         parent: Option<&Self>,
     ) -> Result<Self, String> {
+        let settlements = up.get::<Settlements>()?;
         shares(&[c.extent, c.intensity, c.pastoral, c.enclosure])?;
         let mut tracts = Vec::new();
         let mut known = BTreeSet::new();
@@ -223,12 +224,12 @@ impl Economy {
     }
     pub fn generate(
         d: &Domain<'_>,
-        s: &Settlements,
-        land: &WorkingLand,
+        up: &Upstream<'_>,
         seed: u64,
         c: &EconomyControls,
         parent: Option<&Self>,
     ) -> Result<Self, String> {
+        let (s, land) = (up.get::<Settlements>()?, up.get::<WorkingLand>()?);
         shares(&[
             c.specialization,
             c.exchange_reach,

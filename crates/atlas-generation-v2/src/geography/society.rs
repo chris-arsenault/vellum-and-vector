@@ -26,11 +26,11 @@ fn waterways(water: &WaterNetwork) -> Vec<Waterway> {
         .collect()
 }
 pub(super) fn opportunities(
-    g: &Geology,
+    up: &Upstream<'_>,
     magic: &Manifestations,
 ) -> Result<Vec<Opportunity>, String> {
     let mut sites = vec![];
-    for site in &Resources::require(g)?.sites {
+    for site in &up.get::<Resources>()?.sites {
         let kind = match site.kind {
             ResourceKind::MineralVein | ResourceKind::Placer | ResourceKind::Evaporite => {
                 OpportunityKind::Mineral
@@ -54,7 +54,7 @@ pub(super) fn opportunities(
             },
         });
     }
-    sites.extend(Soils::require(g)?.patches.iter().map(|p| Opportunity {
+    sites.extend(up.get::<Soils>()?.patches.iter().map(|p| Opportunity {
         id: p.id,
         geometry: p.geometry.clone(),
         kind: OpportunityKind::Fertile,
@@ -83,19 +83,21 @@ pub(super) fn civilization(
     k: &dyn SpatialKernel,
     stage: &Stage<'_>,
     g: &Geology,
-    owner: &str,
+    up: &Upstream<'_>,
     seed: u64,
     lineage: Lineage,
 ) -> Result<Outcome, String> {
+    let owner = up.owner();
     let terrain = g.terrain_before(k, Some(owner))?;
-    let magic = Manifestations::require(g)?;
-    let water = magic.effective_water(k, WaterNetwork::require(g)?)?;
+    let magic = up.get::<Manifestations>()?;
+    let water = magic.effective_water(k, up.get()?)?;
     let rivers = waterways(&water);
-    let sites = opportunities(g, magic)?;
-    let soils = Soils::require(g)?.query(k)?;
+    let sites = opportunities(up, magic)?;
+    let soils = up.get::<Soils>()?.query(k)?;
+    up.declares(Cover::ID)?;
     let vegetation = g.effective_cover(k, Some(owner))?;
     let cover = vegetation.query(k)?;
-    let hazards = Resources::require(g)?.query(k)?;
+    let hazards = up.get::<Resources>()?.query(k)?;
     let ground = |p| {
         Ok(Ground {
             fertility: soils.at(p)?.map_or(0., |s| s.fertility),
@@ -118,18 +120,28 @@ pub(super) fn civilization(
     };
     let d = Domain::new(k, &terrain, detail, lineage, &inputs)?;
     macro_rules! run {
-        ($variant:ident, $ty:ty $(, $input:ty)*) => {
-            Outcome::$variant(<$ty>::generate(&d, $(<$input>::require(g)?,)* seed,
-                &stage.controls::<$ty>()?, stage.parent.and_then(<$ty>::get))?)
+        ($variant:ident, $ty:ty) => {
+            Outcome::$variant(<$ty>::generate(
+                &d,
+                up,
+                seed,
+                &stage.controls::<$ty>()?,
+                stage.parent.and_then(<$ty>::get),
+            )?)
         };
     }
     Ok(match owner {
-        Settlements::ID => run!(Settlements, Settlements),
+        Settlements::ID => Outcome::Settlements(Settlements::generate(
+            &d,
+            seed,
+            &stage.controls::<Settlements>()?,
+            stage.parent.and_then(Settlements::get),
+        )?),
         WorkingLand::ID => {
             let controls = stage.controls::<WorkingLand>()?;
             let mut farms = WorkingLand::generate(
                 &d,
-                Settlements::require(g)?,
+                up,
                 seed,
                 &controls,
                 stage.parent.and_then(WorkingLand::get),
@@ -137,26 +149,20 @@ pub(super) fn civilization(
             farms.realize_clearing(k, &vegetation, &controls)?;
             Outcome::WorkingLand(farms)
         }
-        Economy::ID => run!(Economy, Economy, Settlements, WorkingLand),
-        Cultures::ID => run!(Cultures, Cultures, Settlements, Economy),
-        Realms::ID => run!(Realms, Realms, Settlements, Economy, Cultures),
-        RegionalWays::ID => run!(Ways, RegionalWays, Settlements, Economy, Realms),
+        Economy::ID => run!(Economy, Economy),
+        Cultures::ID => run!(Cultures, Cultures),
+        Realms::ID => run!(Realms, Realms),
+        RegionalWays::ID => run!(Ways, RegionalWays),
         RegionalPlaces::ID => {
             let controls = stage.controls::<RegionalPlaces>()?;
-            let towns = Settlements::require(g)?;
-            let ways = RegionalWays::require(g)?;
             let mut places = RegionalPlaces::generate(
                 &d,
-                towns,
-                Economy::require(g)?,
-                Cultures::require(g)?,
-                Realms::require(g)?,
-                ways,
+                up,
                 seed,
                 &controls,
                 stage.parent.and_then(RegionalPlaces::get),
             )?;
-            places.realize_works(&d, &water, towns, ways, &controls)?;
+            places.realize_works(&d, &water, up.get()?, up.get()?, &controls)?;
             Outcome::Places(places)
         }
         _ => return Err(format!("Unknown civilization owner {owner}")),

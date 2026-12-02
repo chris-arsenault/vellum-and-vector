@@ -1,4 +1,5 @@
 use super::*;
+use crate::geography::Upstream;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Habitat {
@@ -108,11 +109,12 @@ impl Biomes {
     }
     pub fn generate(
         d: &Domain<'_>,
-        soil: &Soils,
+        up: &Upstream<'_>,
         seed: u64,
         c: &BiomeControls,
         parent: Option<&Self>,
     ) -> Result<Self, String> {
+        let soil = up.get::<Soils>()?;
         finite_controls(&[
             c.forest,
             c.grassland,

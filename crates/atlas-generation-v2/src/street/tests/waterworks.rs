@@ -117,7 +117,7 @@ fn a_requested_mill_diverts_and_returns_part_of_a_real_stream_under_gravity() {
     urban.height = &|p| Ok(12. + p[1] * 0.06);
     let i = t.street(&urban, None);
     let (access, h, p) = works_inputs(&t, &i, HoldingUse::WorkYard);
-    let works = LocalWorks::generate(&i, &access, &h, &p, 6, &request_mill()).unwrap();
+    let works = run_works(&i, &access, &h, &p, 6, &request_mill()).unwrap();
     let race = &works.millraces[0];
     assert!(
         race.stages_m[0] > race.stages_m[1] + 0.6
@@ -158,7 +158,7 @@ fn a_millrace_requires_permission_fall_and_an_unobstructed_right_to_water() {
         u.height = &|p| Ok(12. + p[1] * 0.06);
         let i = t.street(&u, None);
         let (mut a, h, p) = works_inputs(&t, &i, HoldingUse::WorkYard);
-        assert!(LocalWorks::generate(
+        assert!(run_works(
             &i,
             &a,
             &h,
@@ -173,16 +173,16 @@ fn a_millrace_requires_permission_fall_and_an_unobstructed_right_to_water() {
         let mut uphill = c.clone();
         let race = uphill.requests[0].race.as_mut().unwrap();
         std::mem::swap(&mut race.intake, &mut race.return_to);
-        assert!(LocalWorks::generate(&i, &a, &h, &p, 6, &uphill).is_err());
+        assert!(run_works(&i, &a, &h, &p, 6, &uphill).is_err());
         a.reserved.push(rectangle(Bounds(59., 40., 62., 105.)));
-        assert!(LocalWorks::generate(&i, &a, &h, &p, 6, &c).is_err());
+        assert!(run_works(&i, &a, &h, &p, 6, &c).is_err());
     }
     t.water.reaches[0].pinned = true;
     let mut u = t.urban();
     u.height = &|p| Ok(12. + p[1] * 0.06);
     let i = t.street(&u, None);
     let (a, h, p) = works_inputs(&t, &i, HoldingUse::WorkYard);
-    assert!(LocalWorks::generate(&i, &a, &h, &p, 6, &c).is_err());
+    assert!(run_works(&i, &a, &h, &p, 6, &c).is_err());
 }
 #[test]
 fn the_race_does_not_consume_a_neighbors_holding() {
@@ -199,7 +199,7 @@ fn the_race_does_not_consume_a_neighbors_holding() {
         use_kind: HoldingUse::Garden,
         ..h.lots[0].clone()
     });
-    assert!(LocalWorks::generate(&i, &a, &h, &p, 6, &c).is_err());
+    assert!(run_works(&i, &a, &h, &p, 6, &c).is_err());
 }
 #[test]
 fn a_watchhouse_serves_an_inhabited_external_approach_and_keeps_the_road_clear() {
@@ -218,7 +218,7 @@ fn a_watchhouse_serves_an_inhabited_external_approach_and_keeps_the_road_clear()
         }],
         ..Default::default()
     };
-    let works = LocalWorks::generate(&i, &access, &h, &p, 6, &c).unwrap();
+    let works = run_works(&i, &access, &h, &p, 6, &c).unwrap();
     let watch = &works.sites[0];
     assert!(
         watch.kind == ServiceKind::Watchpost
@@ -230,7 +230,7 @@ fn a_watchhouse_serves_an_inhabited_external_approach_and_keeps_the_road_clear()
             .unwrap()
             > access.links[0].width_m * 0.5
     );
-    assert!(LocalWorks::generate(
+    assert!(run_works(
         &i,
         &access,
         &h,
@@ -243,7 +243,7 @@ fn a_watchhouse_serves_an_inhabited_external_approach_and_keeps_the_road_clear()
     )
     .is_err());
     access.links[0].inherited = false;
-    assert!(LocalWorks::generate(&i, &access, &h, &p, 6, &c).is_err());
+    assert!(run_works(&i, &access, &h, &p, 6, &c).is_err());
 }
 #[test]
 fn a_facility_on_its_existing_frontage_can_use_a_point_approach() {
@@ -262,7 +262,7 @@ fn a_facility_on_its_existing_frontage_can_use_a_point_approach() {
         }],
         ..Default::default()
     };
-    let works = LocalWorks::generate(&i, &a, &h, &p, 7, &c).unwrap();
+    let works = run_works(&i, &a, &h, &p, 7, &c).unwrap();
     let work = &works.sites[0];
     assert!(matches!(
         passage(h.lots[0].entry, work.entry),

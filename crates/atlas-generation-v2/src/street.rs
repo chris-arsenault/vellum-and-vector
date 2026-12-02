@@ -2,6 +2,7 @@
 use crate::{
     chance::Chance,
     civilization::{Affiliation, LandUse, Trade, WorkingLand},
+    geography::Upstream,
     spatial::{xy, Point},
     stage::ProcessFeature,
     urban::{CityLayout, CityProgram, Demand, UrbanInputs, WorkKind},

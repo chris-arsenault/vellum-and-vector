@@ -37,6 +37,8 @@ mod local;
 mod physical;
 mod provenance;
 mod society;
+mod upstream;
+pub use upstream::Upstream;
 
 /// A generation stage of a map, the owners it runs and whether it has been run.
 #[derive(Clone, Debug, Serialize, ts_rs::TS)]
@@ -54,7 +56,7 @@ fn order(owner: &str) -> usize {
 }
 struct CandidateInputs {
     lineage: Lineage,
-    climate: Option<physical::ClimateInputs>,
+    climate: Option<crate::climate::ClimateDomain>,
 }
 
 /// Each owner selects its own serializable representation and authoring controls.
@@ -72,6 +74,14 @@ macro_rules! outcomes {
         #[derive(Clone, Debug, Serialize, Deserialize)]
         pub enum Outcome {
             $($variant($ty)),+
+        }
+        impl Outcome {
+            /// The product itself, for a reader that names its type.
+            fn product(&self) -> &dyn std::any::Any {
+                match self {
+                    $(Self::$variant(value) => value),+
+                }
+            }
         }
         $(impl Owned for $ty {
             const ID: &'static str = $id;
@@ -464,6 +474,8 @@ impl Stage<'_> {
         run: &mut CandidateInputs,
     ) -> Result<Outcome, String> {
         let lineage = run.lineage;
+        // A process reads upstream products only as its spec declares them.
+        let up = Upstream::resolve(id, g);
         match id {
             MagicSources::ID => Ok(Outcome::Sources(MagicSources::generate(
                 k,
@@ -474,14 +486,14 @@ impl Stage<'_> {
             )?)),
             Thermal::ID | Ocean::ID | Wind::ID | Moisture::ID => {
                 if run.climate.is_none() {
-                    run.climate = Some(physical::ClimateInputs::new(k, g, self.settings.scale)?);
+                    run.climate = Some(physical::climate_domain(k, g, self.settings.scale)?);
                 }
-                run.climate.as_ref().unwrap().generate(k, self, g, id, seed)
+                self.climate(k, run.climate.as_ref().unwrap(), &up, seed)
             }
-            IceGeography::ID | WaterNetwork::ID => self.water(k, g, id, seed, lineage),
-            Manifestations::ID => living::manifestations(k, self, g, seed),
+            IceGeography::ID | WaterNetwork::ID => self.water(k, g, &up, seed, lineage),
+            Manifestations::ID => living::manifestations(k, self, g, &up, seed),
             Soils::ID | Biomes::ID | Cover::ID | Resources::ID => {
-                living::ecology(k, self, g, id, seed, lineage)
+                living::ecology(k, self, g, &up, seed, lineage)
             }
             Settlements::ID
             | WorkingLand::ID
@@ -489,13 +501,13 @@ impl Stage<'_> {
             | Cultures::ID
             | Realms::ID
             | RegionalWays::ID
-            | RegionalPlaces::ID => society::civilization(k, self, g, id, seed, lineage),
+            | RegionalPlaces::ID => society::civilization(k, self, g, &up, seed, lineage),
             CityProgram::ID
             | CityLayout::ID
             | AccessNetwork::ID
             | Holdings::ID
             | Premises::ID
-            | LocalWorks::ID => self.local_outcome(k, g, id, seed, lineage),
+            | LocalWorks::ID => self.local_outcome(k, g, &up, seed, lineage),
             _ => Err(format!("Missing owner implementation for {id}")),
         }
     }

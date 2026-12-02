@@ -105,12 +105,15 @@ impl LocalWorks {
     }
     pub fn generate(
         i: &StreetInputs<'_>,
-        a: &AccessNetwork,
-        h: &Holdings,
-        p: &Premises,
+        up: &Upstream<'_>,
         seed: u64,
         c: &ServiceControls,
     ) -> Result<Self, String> {
+        let (a, h, p) = (
+            up.get::<AccessNetwork>()?,
+            up.get::<Holdings>()?,
+            up.get::<Premises>()?,
+        );
         shares(&[c.coverage, c.civic, c.quality, c.upkeep, c.defenses])?;
         positive(&[c.walk_m])?;
         if c.requests

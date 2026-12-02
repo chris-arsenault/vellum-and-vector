@@ -1,7 +1,27 @@
-use atlas_generation_v2::{hydrology::*, spatial::xy};
+use atlas_generation_v2::{
+    geography::{Owned, Upstream},
+    hydrology::*,
+    spatial::xy,
+};
 use atlas_gis::geometry::NativeGeos;
 use atlas_map::{regions::rectangle, spatial::SpatialKernel, Bounds, Geometry, Id, Position};
 use atlas_publication::identity::Lineage;
+
+fn run_water(
+    d: &Domain<'_>,
+    seed: u64,
+    c: &WaterControls,
+    ice: &IceGeography,
+    parent: Option<&WaterNetwork>,
+) -> Result<WaterNetwork, String> {
+    WaterNetwork::generate(
+        d,
+        &Upstream::of(WaterNetwork::ID).with(ice),
+        seed,
+        c,
+        parent,
+    )
+}
 
 fn mountain<'a>(k: &'a NativeGeos, temperature: f64, rain: f64) -> Domain<'a> {
     let bounds = Bounds(0., 0., 7200., 4800.);
@@ -83,8 +103,8 @@ fn wet_basins_have_a_connected_hierarchy_and_regional_crops_keep_the_network() {
     let d = mountain(&k, 14., 1500.);
     let dry = mountain(&k, 14., 60.);
     let c = WaterControls::default();
-    let wet = WaterNetwork::generate(&d, 101, &c, &ice, None).unwrap();
-    let sparse = WaterNetwork::generate(&dry, 101, &c, &ice, None).unwrap();
+    let wet = run_water(&d, 101, &c, &ice, None).unwrap();
+    let sparse = run_water(&dry, 101, &c, &ice, None).unwrap();
     assert!(wet.reaches.len() > sparse.reaches.len() + 5);
     assert!(wet
         .reaches
@@ -120,7 +140,7 @@ fn wet_basins_have_a_connected_hierarchy_and_regional_crops_keep_the_network() {
         detail: Detail::Metric,
         ..d
     };
-    let local = WaterNetwork::generate(&city, 34, &c, &ice, Some(&wet)).unwrap();
+    let local = run_water(&city, 34, &c, &ice, Some(&wet)).unwrap();
     let part = local.reaches.iter().find(|r| r.id == trunk.id).unwrap();
     assert!(
         part.metric
@@ -166,7 +186,7 @@ fn drainage_distinguishes_inland_marine_water_from_a_closed_saline_basin() {
         }),
         ..base
     };
-    let water = WaterNetwork::generate(
+    let water = run_water(
         &domain,
         3,
         &WaterControls {
@@ -236,14 +256,12 @@ fn exact_courses_construct_confluences_and_reject_a_disconnected_instruction() {
         ],
         ..Default::default()
     };
-    let water = WaterNetwork::generate(&d, 2, &c, &IceGeography::default(), None).unwrap();
+    let water = run_water(&d, 2, &c, &IceGeography::default(), None).unwrap();
     assert_eq!(water.downstream(tributary).last().unwrap().id, trunk);
     c.courses[0].course[1][1] += 60.;
-    assert!(
-        WaterNetwork::generate(&d, 2, &c, &IceGeography::default(), None)
-            .unwrap_err()
-            .contains("confluence")
-    );
+    assert!(run_water(&d, 2, &c, &IceGeography::default(), None)
+        .unwrap_err()
+        .contains("confluence"));
 }
 
 #[test]
@@ -272,7 +290,7 @@ fn lake_shore_tracks_the_rotated_basin_at_its_water_level() {
         }),
         ..base
     };
-    let water = WaterNetwork::generate(
+    let water = run_water(
         &domain,
         413,
         &WaterControls {

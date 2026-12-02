@@ -1,31 +1,33 @@
 //! Long-term climate on the accepted geography, in the map's east/north metre frame.
-mod atmosphere;
+//! Each product keeps its stations private to its own module and is read through
+//! named accessors; the owners run wind, currents, temperature, then moisture.
 mod currents;
 mod grid;
+mod moisture;
 mod publication;
 #[cfg(test)]
+pub(crate) mod testing;
+#[cfg(test)]
 mod tests;
+mod thermal;
+mod wind;
 
-use crate::{
-    elevation::Terrain,
-    scale::Scale,
-    spatial::{smooth, Point},
-};
-use atlas_map::{spatial::SpatialKernel, Id};
-pub use atmosphere::{
-    moisture, temperature, wind, Moisture, MoistureControls, Rainfall, Temperature, Thermal,
-    ThermalControls, Wind, WindControls, WindSample,
-};
+use crate::spatial::{smooth, Point};
+use atlas_map::Id;
 pub use currents::{ocean_circulation, CurrentControls, CurrentRoute, Marine, Ocean, StormTrack};
 pub use grid::ClimateDomain;
+pub use moisture::{moisture, Moisture, MoistureControls, Rainfall};
 pub use publication::ClimateBand;
 use serde::{Deserialize, Serialize};
+pub use thermal::{temperature, Temperature, Thermal, ThermalControls};
+pub use wind::{wind, Wind, WindControls, WindSample};
 
 pub const THERMAL: &str = "thermal-character";
 pub const OCEAN: &str = "ocean-current-pattern";
 pub const WIND: &str = "wind-pattern";
 pub const MOISTURE: &str = "moisture-character";
 
+/// Magical source influence at one climate station.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ClimateForcing {
     pub fire_warming_c: f64,
@@ -36,40 +38,19 @@ pub struct ClimateForcing {
     pub pressure_direction: Point,
     pub pressure_source: Option<Id>,
 }
-/// Early source forcing evaluated once against the accepted elevation at each
-/// climate station. Sampling errors propagate before any product is installed.
-pub struct ClimateSources {
-    values: Vec<ClimateForcing>,
-}
-impl ClimateSources {
-    pub fn sample(
-        d: &ClimateDomain,
-        forcing: &dyn Fn(Point, f64) -> Result<ClimateForcing, String>,
-    ) -> Result<Self, String> {
-        let mut values = vec![];
-        atlas_hpc::try_collect_into(
-            &mut values,
-            (0..d.topo.grid.count()).map(|i| {
-                let p = d.topo.grid.point(i);
-                let v = forcing(p, f64::from(d.topo.values[i][0]))?;
-                if ![
-                    v.fire_warming_c,
-                    v.aurora,
-                    v.pressure_upwelling,
-                    v.pressure_wake,
-                    v.pressure_storm,
-                    v.pressure_direction[0],
-                    v.pressure_direction[1],
-                ]
-                .iter()
-                .all(|v| v.is_finite())
-                {
-                    return Err("A climate source returned a nonfinite influence".into());
-                }
-                Ok::<_, String>(v)
-            }),
-        )?;
-        Ok(Self { values })
+impl ClimateForcing {
+    fn finite(&self) -> bool {
+        [
+            self.fire_warming_c,
+            self.aurora,
+            self.pressure_upwelling,
+            self.pressure_wake,
+            self.pressure_storm,
+            self.pressure_direction[0],
+            self.pressure_direction[1],
+        ]
+        .iter()
+        .all(|v| v.is_finite())
     }
 }
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -93,79 +74,19 @@ fn anchored(mut value: f64, anchors: &[ClimateAnchor], p: Point, wrap: Option<f6
     }
     value
 }
+fn anchors_valid(anchors: &[ClimateAnchor]) -> bool {
+    anchors.iter().all(|a| {
+        a.center.iter().all(|c| c.is_finite())
+            && a.value.is_finite()
+            && a.radius_metres.is_finite()
+            && a.radius_metres > 0.
+    })
+}
 pub(super) fn unit([x, y]: Point) -> Point {
     let len = x.hypot(y);
     if len <= 1e-10 {
         [0., 0.]
     } else {
         [x / len, y / len]
-    }
-}
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct ClimateControls {
-    pub temperature: ThermalControls,
-    pub currents: CurrentControls,
-    pub wind: WindControls,
-    pub moisture: MoistureControls,
-}
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Climate {
-    pub thermal: Thermal,
-    pub ocean: Ocean,
-    pub wind: Wind,
-    pub moisture: Moisture,
-}
-impl Climate {
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "Expose the four seeds, controls and captured parent alongside the two sampling capabilities"
-    )]
-    pub fn generate(
-        k: &dyn SpatialKernel,
-        terrain: &Terrain,
-        scale: Scale,
-        seeds: [u64; 4],
-        controls: &ClimateControls,
-        parent: Option<&Self>,
-        forcing: &dyn Fn(Point, f64) -> Result<ClimateForcing, String>,
-    ) -> Result<Self, String> {
-        let d = ClimateDomain::from_terrain(k, terrain, scale)?;
-        let sources = ClimateSources::sample(&d, forcing)?;
-        let wind = wind(&d, seeds[2], &controls.wind, parent.map(|p| &p.wind))?;
-        let ocean = ocean_circulation(
-            k,
-            &d,
-            &wind,
-            seeds[1],
-            &controls.currents,
-            parent.map(|p| &p.ocean),
-            &sources,
-        )?;
-        let thermal = temperature(
-            &d,
-            &wind,
-            &ocean,
-            seeds[0],
-            &controls.temperature,
-            parent.map(|p| &p.thermal),
-            &sources,
-        )?;
-        let moisture = moisture(
-            &d,
-            &thermal,
-            &ocean,
-            &wind,
-            seeds[3],
-            &controls.moisture,
-            parent.map(|p| &p.moisture),
-            &sources,
-        )?;
-        Ok(Self {
-            thermal,
-            ocean,
-            wind,
-            moisture,
-        })
     }
 }

@@ -75,10 +75,11 @@ impl Default for LayoutControls {
 impl CityLayout {
     pub fn generate(
         input: &UrbanInputs<'_>,
-        program: &CityProgram,
+        up: &Upstream<'_>,
         seed: u64,
         c: &LayoutControls,
     ) -> Result<Self, String> {
+        let program = up.get::<CityProgram>()?;
         shares(&[
             c.road_density,
             c.hierarchy,

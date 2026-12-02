@@ -1,4 +1,5 @@
 //! Inhabited places, working land, affiliations and the connections between them.
+use crate::geography::Upstream;
 use crate::{
     chance::Chance,
     elevation::Terrain,

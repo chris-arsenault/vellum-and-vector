@@ -111,19 +111,18 @@ impl RegionalWays {
         }
         out
     }
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "The process takes its three distinct upstream products and the common candidate inputs"
-    )]
     pub fn generate(
         d: &Domain<'_>,
-        s: &Settlements,
-        e: &Economy,
-        r: &Realms,
+        up: &Upstream<'_>,
         seed: u64,
         c: &WayControls,
         parent: Option<&Self>,
     ) -> Result<Self, String> {
+        let (s, e, r) = (
+            up.get::<Settlements>()?,
+            up.get::<Economy>()?,
+            up.get::<Realms>()?,
+        );
         shares(&[c.density, c.terrain_adaptation, c.trade])?;
         let mut result = Self::default();
         let mut seen = BTreeSet::new();

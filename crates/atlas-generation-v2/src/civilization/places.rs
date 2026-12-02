@@ -75,18 +75,20 @@ impl RegionalPlaces {
     pub fn features(&self) -> Vec<ProcessFeature> {
         self.sites.iter().map(|p|feature(p.id,"landmarks",match p.kind{PlaceKind::Harbor=>"harbor",PlaceKind::Quarry=>"quarry",PlaceKind::Sanctuary=>"sanctuary",PlaceKind::Waystation=>"waystation",PlaceKind::MarketHall=>"market-hall",PlaceKind::FerryLanding=>"ferry-landing",PlaceKind::Observatory=>"observatory",PlaceKind::BurialGround=>"burial-ground",PlaceKind::Dam=>"dam"},p.geometry.clone(),json!({"settlement":p.settlement,"sponsor":p.sponsor,"purpose":p.purpose,"access":p.access,"evidence":p.evidence,"condition":p.condition,"name":p.name}))).collect()
     }
-    #[allow(clippy::too_many_arguments)]
     pub fn generate(
         d: &Domain<'_>,
-        s: &Settlements,
-        e: &Economy,
-        cultures: &Cultures,
-        realms: &Realms,
-        ways: &RegionalWays,
+        up: &Upstream<'_>,
         seed: u64,
         c: &PlaceControls,
         parent: Option<&Self>,
     ) -> Result<Self, String> {
+        let (s, e, cultures, realms, ways) = (
+            up.get::<Settlements>()?,
+            up.get::<Economy>()?,
+            up.get::<Cultures>()?,
+            up.get::<Realms>()?,
+            up.get::<RegionalWays>()?,
+        );
         shares(&[c.density, c.rarity, c.scale, c.condition])?;
         let mut sites = Vec::new();
         let mut seen = BTreeSet::new();

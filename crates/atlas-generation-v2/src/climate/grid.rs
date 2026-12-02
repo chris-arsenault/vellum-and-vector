@@ -1,5 +1,8 @@
+use super::ClimateForcing;
 use crate::{
     elevation::Terrain,
+    geography::{Owned, Upstream},
+    magic_foundations::MagicSources,
     scale::{Quality, Scale, WorldFrame},
     spatial::{at, edge_distance, mix, smooth, span, Point},
 };
@@ -195,6 +198,8 @@ pub struct ClimateDomain {
     pub(super) world: WorldFrame,
     pub(super) water: Option<Geometry>,
     pub(super) local: bool,
+    /// Magical source influence at each station, none until `force` samples it.
+    forcing: Vec<ClimateForcing>,
 }
 impl ClimateDomain {
     pub fn from_terrain(
@@ -252,6 +257,7 @@ impl ClimateDomain {
             .unwrap_or(&terrain.continents)
             .water(k, &mask)?;
         Ok(Self {
+            forcing: vec![ClimateForcing::default(); grid.count()],
             topo: Field {
                 grid,
                 values,
@@ -261,6 +267,32 @@ impl ClimateDomain {
             water,
             local: terrain.local,
         })
+    }
+    /// Sample magical source influence once at every station against its height.
+    /// Sampling errors propagate before any product is made.
+    pub fn force(
+        mut self,
+        forcing: &dyn Fn(Point, f64) -> Result<ClimateForcing, String>,
+    ) -> Result<Self, String> {
+        let mut values = vec![];
+        atlas_hpc::try_collect_into(
+            &mut values,
+            (0..self.topo.grid.count()).map(|i| {
+                let v = forcing(self.topo.grid.point(i), f64::from(self.topo.values[i][0]))?;
+                if v.finite() {
+                    Ok(v)
+                } else {
+                    Err("A climate source returned a nonfinite influence".to_string())
+                }
+            }),
+        )?;
+        self.forcing = values;
+        Ok(self)
+    }
+    /// Source influence at each station, for an owner that declares it reads the sources.
+    pub(super) fn forcing(&self, up: &Upstream<'_>) -> Result<&[ClimateForcing], String> {
+        up.declares(MagicSources::ID)?;
+        Ok(&self.forcing)
     }
     pub(super) fn lat(&self, p: Point) -> f64 {
         self.world
@@ -302,6 +334,7 @@ impl ClimateDomain {
     ) -> Self {
         let g = Grid::new(b, step, None);
         Self {
+            forcing: vec![ClimateForcing::default(); g.count()],
             topo: Field::from_fn(&g, |_, p| {
                 let [h, c] = f(p);
                 [h, c, smooth(edge_distance(b, p) / (span(b) * 0.13))]

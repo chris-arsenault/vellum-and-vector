@@ -1,4 +1,5 @@
 use super::*;
+use crate::geography::Owned;
 use crate::{
     civilization::{
         Cultures, Economy, Passage, RegionalPlaces, RegionalWays, Settlement, SettlementRole,
@@ -10,6 +11,34 @@ use crate::{
 use atlas_gis::geometry::NativeGeos;
 use atlas_map::regions::rectangle;
 mod waterworks;
+fn run_holdings(
+    i: &StreetInputs<'_>,
+    a: &AccessNetwork,
+    seed: u64,
+    c: &HoldingControls,
+) -> Result<Holdings, String> {
+    Holdings::generate(i, &Upstream::of(Holdings::ID).with(a), seed, c)
+}
+fn run_premises(
+    i: &StreetInputs<'_>,
+    a: &AccessNetwork,
+    h: &Holdings,
+    seed: u64,
+    c: &PremisesControls,
+) -> Result<Premises, String> {
+    Premises::generate(i, &Upstream::of(Premises::ID).with(a).with(h), seed, c)
+}
+fn run_works(
+    i: &StreetInputs<'_>,
+    a: &AccessNetwork,
+    h: &Holdings,
+    p: &Premises,
+    seed: u64,
+    c: &ServiceControls,
+) -> Result<LocalWorks, String> {
+    let up = Upstream::of(LocalWorks::ID).with(a).with(h).with(p);
+    LocalWorks::generate(i, &up, seed, c)
+}
 struct Town {
     k: NativeGeos,
     selection: Geometry,
@@ -110,11 +139,11 @@ fn standalone_refines_an_approach_into_accessible_farms_lots_buildings_and_servi
         .iter()
         .any(|l| l.inherited && l.source == Some(town.ways.segments[0].id)));
     assert!(a.links.iter().filter(|l| !l.inherited).count() > 3);
-    let h = Holdings::generate(&i, &a, 7, &Default::default()).unwrap();
+    let h = run_holdings(&i, &a, 7, &Default::default()).unwrap();
     assert!(h.lots.iter().any(|l| l.use_kind == HoldingUse::Orchard));
     assert!(h.lots.iter().all(|l| l.district.is_none()));
     assert_rights(&town, &a, &h);
-    let p = Premises::generate(&i, &a, &h, 11, &Default::default()).unwrap();
+    let p = run_premises(&i, &a, &h, 11, &Default::default()).unwrap();
     assert!(p.buildings.len() > 5);
     assert!(p.buildings.iter().all(|b| b.capacity >= b.occupants()
         && town
@@ -131,7 +160,7 @@ fn standalone_refines_an_approach_into_accessible_farms_lots_buildings_and_servi
         p.unplaced
     );
     assert_eq!(p.buildings.iter().map(Building::occupants).sum::<u64>(), 62);
-    let works = LocalWorks::generate(&i, &a, &h, &p, 21, &Default::default()).unwrap();
+    let works = run_works(&i, &a, &h, &p, 21, &Default::default()).unwrap();
     assert_supported_services(&works);
 }
 fn assert_supported_services(works: &LocalWorks) {
@@ -207,7 +236,7 @@ fn district_density_changes_grain_and_respects_fixed_reservations_and_capacity()
         AccessNetwork::generate(&town.street(&u, Some(&low)), 5, &Default::default()).unwrap();
     let local = |a: &AccessNetwork| a.links.iter().filter(|l| !l.inherited).count();
     assert!(local(&a) > local(&low));
-    let h = Holdings::generate(&i, &a, 7, &Default::default()).unwrap();
+    let h = run_holdings(&i, &a, 7, &Default::default()).unwrap();
     assert!(h
         .lots
         .iter()
@@ -217,7 +246,7 @@ fn district_density_changes_grain_and_respects_fixed_reservations_and_capacity()
                 .intersection_areas(&reserve, std::slice::from_ref(&l.geometry))
                 .unwrap()[0]
                 < 0.01));
-    let p = Premises::generate(&i, &a, &h, 9, &Default::default()).unwrap();
+    let p = run_premises(&i, &a, &h, 9, &Default::default()).unwrap();
     assert!(p.unplaced[&high.districts[0].id] > 1000);
     assert!(p
         .buildings
@@ -232,9 +261,9 @@ fn a_bare_ground_selection_has_no_settlement_fabric() {
     let u = town.urban();
     let i = town.street(&u, None);
     let a = AccessNetwork::generate(&i, 1, &Default::default()).unwrap();
-    let h = Holdings::generate(&i, &a, 2, &Default::default()).unwrap();
-    let p = Premises::generate(&i, &a, &h, 3, &Default::default()).unwrap();
-    let s = LocalWorks::generate(&i, &a, &h, &p, 4, &Default::default()).unwrap();
+    let h = run_holdings(&i, &a, 2, &Default::default()).unwrap();
+    let p = run_premises(&i, &a, &h, 3, &Default::default()).unwrap();
+    let s = run_works(&i, &a, &h, &p, 4, &Default::default()).unwrap();
     assert!(
         a.links.is_empty() && h.lots.is_empty() && p.buildings.is_empty() && s.sites.is_empty()
     );
@@ -281,7 +310,7 @@ fn a_required_journey_needs_a_feasible_crossing_between_real_banks() {
         .crossings
         .iter()
         .any(|x| x.bridge && x.water == river && town.k.length(&x.geometry).unwrap() >= 9.9));
-    let lots = Holdings::generate(&i, &streets, 7, &Default::default()).unwrap();
+    let lots = run_holdings(&i, &streets, 7, &Default::default()).unwrap();
     let shape = &streets.water[0];
     for lot in &lots.lots {
         assert!(
@@ -298,7 +327,7 @@ fn a_reserved_workshop_requires_eligible_ground_and_its_own_bounded_clearance() 
     let u = town.urban();
     let mut i = town.street(&u, None);
     let a = AccessNetwork::generate(&i, 9, &Default::default()).unwrap();
-    let h = Holdings::generate(&i, &a, 8, &Default::default()).unwrap();
+    let h = run_holdings(&i, &a, 8, &Default::default()).unwrap();
     let l = h
         .lots
         .iter()
@@ -322,9 +351,9 @@ fn a_reserved_workshop_requires_eligible_ground_and_its_own_bounded_clearance() 
             ..Default::default()
         })
     };
-    assert!(Premises::generate(&i, &a, &h, 11, &c).is_err());
+    assert!(run_premises(&i, &a, &h, 11, &c).is_err());
     c.permit_clearance = true;
-    let p = Premises::generate(&i, &a, &h, 11, &c).unwrap();
+    let p = run_premises(&i, &a, &h, 11, &c).unwrap();
     assert!(p.buildings.iter().any(|b| b.id == target && b.lot == l.id));
     let (cause, cleared) = p.cover_clearance().next().unwrap();
     assert_eq!(cause, target);

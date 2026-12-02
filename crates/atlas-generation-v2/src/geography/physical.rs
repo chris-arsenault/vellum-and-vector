@@ -1,75 +1,72 @@
 use super::*;
-use crate::climate::{self, ClimateDomain, ClimateForcing, ClimateSources};
+use crate::climate::{self, ClimateDomain, ClimateForcing};
 use crate::hydrology::{Domain, HydroClimate};
 use crate::scale::Scale;
 
-pub(super) struct ClimateInputs {
-    domain: ClimateDomain,
-    sources: ClimateSources,
+/// The climate stations of one candidate run, shared by the four climate owners. Source
+/// influence is sampled once when the sources exist; an owner reaches it only through
+/// its declared read of them.
+pub(super) fn climate_domain(
+    k: &dyn SpatialKernel,
+    g: &Geology,
+    scale: Scale,
+) -> Result<ClimateDomain, String> {
+    let domain = ClimateDomain::from_terrain(k, g.terrain()?, scale)?;
+    let Some(sources) = MagicSources::get(g) else {
+        return Ok(domain);
+    };
+    let forcing = sources.forcing(k)?;
+    domain.force(&|p, height| {
+        let source = forcing.at(p, height)?;
+        Ok(ClimateForcing {
+            fire_warming_c: source.fire_warming_c,
+            aurora: source.aurora_supply,
+            pressure_upwelling: source.pressure_upwelling,
+            pressure_wake: source.pressure_wake,
+            pressure_storm: source.pressure_storm,
+            pressure_direction: source.pressure_direction,
+            pressure_source: source.pressure_source,
+        })
+    })
 }
-impl ClimateInputs {
-    pub(super) fn new(k: &dyn SpatialKernel, g: &Geology, scale: Scale) -> Result<Self, String> {
-        let domain = ClimateDomain::from_terrain(k, g.terrain()?, scale)?;
-        let forcing = MagicSources::require(g)?.forcing(k)?;
-        let sources = ClimateSources::sample(&domain, &|p, height| {
-            let source = forcing.at(p, height)?;
-            Ok(ClimateForcing {
-                fire_warming_c: source.fire_warming_c,
-                aurora: source.aurora_supply,
-                pressure_upwelling: source.pressure_upwelling,
-                pressure_wake: source.pressure_wake,
-                pressure_storm: source.pressure_storm,
-                pressure_direction: source.pressure_direction,
-                pressure_source: source.pressure_source,
-            })
-        })?;
-        Ok(Self { domain, sources })
-    }
-    pub(super) fn generate(
+impl Stage<'_> {
+    pub(super) fn climate(
         &self,
         k: &dyn SpatialKernel,
-        stage: &Stage<'_>,
-        g: &Geology,
-        id: &str,
+        d: &ClimateDomain,
+        up: &Upstream<'_>,
         seed: u64,
     ) -> Result<Outcome, String> {
-        let d = &self.domain;
-        let f = &self.sources;
-        let p = stage.parent;
+        let p = self.parent;
+        let id = up.owner();
         Ok(match id {
             Wind::ID => Outcome::Wind(climate::wind(
                 d,
                 seed,
-                &stage.controls::<Wind>()?,
+                &self.controls::<Wind>()?,
                 p.and_then(Wind::get),
             )?),
             Ocean::ID => Outcome::Currents(climate::ocean_circulation(
                 k,
                 d,
-                Wind::require(g)?,
+                up,
                 seed,
-                &stage.controls::<Ocean>()?,
+                &self.controls::<Ocean>()?,
                 p.and_then(Ocean::get),
-                f,
             )?),
             Thermal::ID => Outcome::Temperature(climate::temperature(
                 d,
-                Wind::require(g)?,
-                Ocean::require(g)?,
+                up,
                 seed,
-                &stage.controls::<Thermal>()?,
+                &self.controls::<Thermal>()?,
                 p.and_then(Thermal::get),
-                f,
             )?),
             Moisture::ID => Outcome::Moisture(climate::moisture(
                 d,
-                Thermal::require(g)?,
-                Ocean::require(g)?,
-                Wind::require(g)?,
+                up,
                 seed,
-                &stage.controls::<Moisture>()?,
+                &self.controls::<Moisture>()?,
                 p.and_then(Moisture::get),
-                f,
             )?),
             _ => return Err(format!("Unknown climate owner {id}")),
         })
@@ -81,14 +78,15 @@ impl Stage<'_> {
         &self,
         k: &dyn SpatialKernel,
         g: &Geology,
-        id: &str,
+        up: &Upstream<'_>,
         seed: u64,
         lineage: Lineage,
     ) -> Result<Outcome, String> {
-        let thermal = Thermal::require(g)?;
-        let moisture = Moisture::require(g)?;
-        let ocean = Ocean::require(g)?;
-        let magic = MagicSources::require(g)?.forcing(k)?;
+        let id = up.owner();
+        let thermal = up.get::<Thermal>()?;
+        let moisture = up.get::<Moisture>()?;
+        let ocean = up.get::<Ocean>()?;
+        let magic = up.get::<MagicSources>()?.forcing(k)?;
         let forcing = |p, height| {
             let t = thermal.sample(p).ok_or_else(|| {
                 format!(
@@ -138,9 +136,9 @@ impl Stage<'_> {
                 };
                 let mut network = WaterNetwork::generate_with_intents(
                     &domain,
+                    up,
                     seed,
                     &self.controls::<WaterNetwork>()?,
-                    IceGeography::require(g)?,
                     self.parent.and_then(WaterNetwork::get),
                     (&rivers, &reference),
                 )?;

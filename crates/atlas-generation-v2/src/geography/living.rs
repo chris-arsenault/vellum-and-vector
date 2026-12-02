@@ -11,18 +11,19 @@ pub(super) fn manifestations(
     k: &dyn SpatialKernel,
     stage: &Stage<'_>,
     g: &Geology,
+    up: &Upstream<'_>,
     seed: u64,
 ) -> Result<Outcome, String> {
     let terrain = g.terrain_before(k, Some(Manifestations::ID))?;
     let inputs = Inputs {
         terrain: &terrain,
-        sources: MagicSources::require(g)?,
-        water: WaterNetwork::require(g)?,
-        ice: IceGeography::require(g)?,
-        thermal: Thermal::require(g)?,
-        moisture: Moisture::require(g)?,
-        wind: Wind::require(g)?,
-        ocean: Ocean::require(g)?,
+        sources: up.get()?,
+        water: up.get()?,
+        ice: up.get()?,
+        thermal: up.get()?,
+        moisture: up.get()?,
+        wind: up.get()?,
+        ocean: up.get()?,
     };
     Ok(Outcome::Manifestations(Manifestations::generate(
         k,
@@ -48,10 +49,10 @@ fn support(
         strength,
     }
 }
-fn supports(k: &dyn SpatialKernel, g: &Geology) -> Result<Vec<Support>, String> {
-    let magic = Manifestations::require(g)?;
-    let water = magic.effective_water(k, WaterNetwork::require(g)?)?;
-    let ice = magic.effective_ice(k, IceGeography::require(g)?)?;
+fn supports(k: &dyn SpatialKernel, g: &Geology, up: &Upstream<'_>) -> Result<Vec<Support>, String> {
+    let magic = up.get::<Manifestations>()?;
+    let water = magic.effective_water(k, up.get()?)?;
+    let ice = magic.effective_ice(k, up.get()?)?;
     let mut out: Vec<_> = water
         .reaches
         .iter()
@@ -125,12 +126,13 @@ pub(super) fn ecology(
     k: &dyn SpatialKernel,
     stage: &Stage<'_>,
     g: &Geology,
-    owner: &str,
+    up: &Upstream<'_>,
     seed: u64,
     lineage: Lineage,
 ) -> Result<Outcome, String> {
+    let owner = up.owner();
     let terrain = g.terrain_before(k, Some(owner))?;
-    let mut supports = supports(k, g)?;
+    let mut supports = supports(k, g, up)?;
     if owner == Cover::ID && stage.settings.local.is_some() {
         if let Some(farms) = stage.parent.and_then(WorkingLand::get) {
             for tract in &farms.tracts {
@@ -147,8 +149,8 @@ pub(super) fn ecology(
             }
         }
     }
-    let temperature = Thermal::require(g)?;
-    let rain = Moisture::require(g)?;
+    let temperature = up.get::<Thermal>()?;
+    let rain = up.get::<Moisture>()?;
     let weather = |point| {
         let t = temperature
             .sample(point)
@@ -182,24 +184,21 @@ pub(super) fn ecology(
         )?),
         Biomes::ID => Outcome::Biomes(Biomes::generate(
             &d,
-            Soils::require(g)?,
+            up,
             seed,
             &stage.controls::<Biomes>()?,
             p.and_then(Biomes::get),
         )?),
         Cover::ID => Outcome::Cover(Cover::generate(
             &d,
-            Soils::require(g)?,
-            Biomes::require(g)?,
+            up,
             seed,
             &stage.controls::<Cover>()?,
             p.and_then(Cover::get),
         )?),
         Resources::ID => Outcome::Resources(Resources::generate(
             &d,
-            Soils::require(g)?,
-            Biomes::require(g)?,
-            Cover::require(g)?,
+            up,
             seed,
             &stage.controls::<Resources>()?,
             p.and_then(Resources::get),

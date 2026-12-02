@@ -1,6 +1,9 @@
 use super::*;
 use crate::{
-    climate::{Climate, ClimateControls},
+    climate::{
+        testing::{self, Climate, ClimateControls},
+        ClimateDomain,
+    },
     continents::{Continents, Landmass},
     hydrology::{AuroraBinding, HydroFeature, Lake, Outlet, OutletKind},
     magic_foundations::SourceBody,
@@ -38,19 +41,12 @@ fn example() -> Example {
     })).unwrap();
     let mut ctl = ClimateControls::default();
     ctl.moisture.wetness = 0.05;
-    let c = Climate::generate(
-        &k,
-        &terrain,
-        Scale {
-            quality: Quality::Draft,
-            level: 0,
-        },
-        [1, 2, 3, 4],
-        &ctl,
-        None,
-        &|_, _| Ok(Default::default()),
-    )
-    .unwrap();
+    let scale = Scale {
+        quality: Quality::Draft,
+        level: 0,
+    };
+    let d = ClimateDomain::from_terrain(&k, &terrain, scale).unwrap();
+    let c = testing::run(&k, &d, &ctl, None);
     Example {
         k,
         terrain,

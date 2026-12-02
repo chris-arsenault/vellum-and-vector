@@ -1,4 +1,5 @@
 use super::*;
+use crate::geography::Upstream;
 use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -108,17 +109,14 @@ impl Resources {
     pub fn features(&self) -> Vec<ProcessFeature> {
         self.sites.iter().map(|s|ProcessFeature{id:s.id,layer:if s.kind.hazard(){"hazards"}else{"resources"},kind:class_name(s.kind),geometry:s.geometry.clone(),attributes:json!({"source":s.source,"grade":s.grade,"accessibility":s.access,"burialMetres":s.burial_m,"severity":s.severity,"pinned":s.pinned})}).collect()
     }
-    // The four process products remain independent inputs to resource formation.
-    #[allow(clippy::too_many_arguments)]
     pub fn generate(
         d: &Domain<'_>,
-        soils: &Soils,
-        biomes: &Biomes,
-        cover: &Cover,
+        up: &Upstream<'_>,
         seed: u64,
         c: &ResourceControls,
         parent: Option<&Self>,
     ) -> Result<Self, String> {
+        let (soils, biomes, cover) = (up.get::<Soils>()?, up.get::<Biomes>()?, up.get::<Cover>()?);
         finite_controls(&[
             c.abundance,
             c.diversity,
