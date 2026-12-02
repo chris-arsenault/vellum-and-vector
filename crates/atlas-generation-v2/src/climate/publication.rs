@@ -8,6 +8,42 @@ fn line(points: &[Point]) -> Geometry {
         coordinates: points.iter().copied().map(Position::XY).collect(),
     }
 }
+impl Wind {
+    /// Streamlines along the prevailing wind, each with an arrowhead at its downwind end.
+    pub fn features(&self) -> Vec<ProcessFeature> {
+        self.streamlines
+            .iter()
+            .enumerate()
+            .filter_map(|(i, s)| {
+                let (&tip, &before) = (s.points.last()?, s.points.get(s.points.len() - 2)?);
+                let heading = (tip[1] - before[1]).atan2(tip[0] - before[0]);
+                let barb = |turn: f64| {
+                    let a = heading + std::f64::consts::PI + turn;
+                    vec![
+                        Position::XY(tip),
+                        Position::XY([
+                            tip[0] + a.cos() * s.head_metres,
+                            tip[1] + a.sin() * s.head_metres,
+                        ]),
+                    ]
+                };
+                let line = s.points.iter().copied().map(Position::XY).collect();
+                Some(ProcessFeature {
+                    id: atlas_map::Id::v5(
+                        atlas_map::Id::from_name("wind streamline"),
+                        &(i as u64).to_be_bytes(),
+                    ),
+                    layer: "climate",
+                    kind: "wind-streamline".into(),
+                    geometry: Geometry::MultiLineString {
+                        coordinates: vec![line, barb(0.45), barb(-0.45)],
+                    },
+                    attributes: json!({"relativeSpeed": s.speed, "product": WIND}),
+                })
+            })
+            .collect()
+    }
+}
 impl Ocean {
     pub fn features(&self) -> Vec<ProcessFeature> {
         let routes = self.routes.iter().map(|r| ProcessFeature {
@@ -44,18 +80,16 @@ pub enum ClimateBand {
     Temperature,
     SeasonalRange,
     MarineExposure,
-    WindEast,
-    WindNorth,
+    WindSpeed,
     Precipitation,
     Aridity,
 }
 impl ClimateBand {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 6] = [
         Self::Temperature,
         Self::SeasonalRange,
         Self::MarineExposure,
-        Self::WindEast,
-        Self::WindNorth,
+        Self::WindSpeed,
         Self::Precipitation,
         Self::Aridity,
     ];
@@ -63,7 +97,7 @@ impl ClimateBand {
         match self {
             Self::Temperature | Self::SeasonalRange => THERMAL,
             Self::MarineExposure => OCEAN,
-            Self::WindEast | Self::WindNorth => WIND,
+            Self::WindSpeed => WIND,
             Self::Precipitation | Self::Aridity => MOISTURE,
         }
     }
@@ -77,18 +111,7 @@ impl ClimateBand {
                 (0., 55.),
             ),
             Self::MarineExposure => ("marine-exposure", "Marine exposure", "relative", (0., 1.)),
-            Self::WindEast => (
-                "wind-east",
-                "Prevailing wind east component",
-                "relative",
-                (-1., 1.),
-            ),
-            Self::WindNorth => (
-                "wind-north",
-                "Prevailing wind north component",
-                "relative",
-                (-1., 1.),
-            ),
+            Self::WindSpeed => ("wind-speed", "Prevailing wind speed", "relative", (0., 1.6)),
             Self::Precipitation => (
                 "precipitation",
                 "Annual precipitation",
@@ -122,8 +145,10 @@ impl ClimateBand {
             Self::Temperature => t.sample(p)?.mean_c,
             Self::SeasonalRange => t.sample(p)?.seasonal_range_c,
             Self::MarineExposure => o.sample(p)?.exposure,
-            Self::WindEast => w.sample(p)?.vector[0],
-            Self::WindNorth => w.sample(p)?.vector[1],
+            Self::WindSpeed => {
+                let [x, y] = w.sample(p)?.vector;
+                x.hypot(y)
+            }
             Self::Precipitation => m.sample(p)?.annual_mm,
             Self::Aridity => m.sample(p)?.aridity,
         })

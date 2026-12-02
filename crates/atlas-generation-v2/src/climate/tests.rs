@@ -212,6 +212,57 @@ fn temperature_follows_the_wind_and_the_warm_wake_of_currents() {
     let mean = |c: &Climate| c.thermal.sample(shore).unwrap().mean_c;
     assert!(mean(&warm) > mean(&plain) + 1.5);
 }
+/// Wind over a 6000 by 3000 km world whose land lies west of `west` and east of `east`,
+/// with `relief` metres of extra ground at each point of land.
+fn air(west: f64, east: f64, relief: impl Fn(Point) -> f64) -> (Wind, impl Fn(f64) -> f64) {
+    let b = Bounds(0., 0., 6_000_000., 3_000_000.);
+    let d = ClimateDomain::fixture(b, 50_000., None, |p| {
+        let coast = (west - p[0]).max(p[0] - east);
+        [if coast > 0. { 200. + relief(p) } else { -4000. }, coast]
+    });
+    let row = move |lat| crate::scale::Geography::default().northing(b, lat);
+    (wind(&d, 3, &WindControls::default(), None).unwrap(), row)
+}
+#[test]
+fn winds_follow_pressure_belts_ocean_highs_and_ridges() {
+    let flat = |_| 0.;
+    // Trades blow west and toward the equator; westerlies blow east.
+    let (ocean, row) = air(-1., 7e6, flat);
+    let at = |lat| ocean.sample([3_000_000., row(lat)]).unwrap().vector;
+    let (north_trade, south_trade, westerly) = (at(15.), at(-15.), at(48.));
+    assert!(
+        north_trade[0] < 0. && north_trade[1] < 0.,
+        "{north_trade:?}"
+    );
+    assert!(
+        south_trade[0] < 0. && south_trade[1] > 0.,
+        "{south_trade:?}"
+    );
+    assert!(westerly[0] > 0., "{westerly:?}");
+    // A subtropical ocean between continents holds a high the wind turns clockwise about.
+    let (basin, row) = air(1_500_000., 4_500_000., flat);
+    let west_side = basin.sample([1_900_000., row(27.)]).unwrap().vector;
+    let east_side = basin.sample([4_100_000., row(27.)]).unwrap().vector;
+    assert!(
+        west_side[1] > 0. && west_side[1] > east_side[1] + 0.3,
+        "{west_side:?} {east_side:?}"
+    );
+    // A north-south ridge turns the westerlies to run along it.
+    let ridge = |p: Point| 2500. * (-((p[0] - 3_000_000.) / 120_000.).powi(2)).exp();
+    let (land, row) = air(7e6, -1., flat);
+    let (range, _) = air(7e6, -1., ridge);
+    let foot = [2_850_000., row(48.)];
+    let across = |w: &Wind| {
+        let v = w.sample(foot).unwrap().vector;
+        v[0] / v[0].hypot(v[1])
+    };
+    assert!(
+        across(&range) < across(&land) - 0.2,
+        "{} vs {}",
+        across(&range),
+        across(&land)
+    );
+}
 /// Temperature on a 3000 km square, land between `west` and `east` metres, with extra
 /// relief around a station at `site`.
 fn heat(west: f64, east: f64, site: Point, relief: impl Fn(f64) -> f64) -> Thermal {
@@ -238,8 +289,8 @@ fn interiors_basins_plateaus_and_downwind_coasts_shape_temperature() {
             "interior {wide} vs coast {thin} at {lat}°"
         );
     }
-    // Sea air reaches farther inland downwind: westerlies at 30° carry it east.
-    let p = [1_500_000., row(30.)];
+    // Sea air reaches farther inland downwind: westerlies at 45° carry it east.
+    let p = [1_500_000., row(45.)];
     let sea_west = at(&heat(1_200_000., 3e9, p, flat), p).seasonal_range_c;
     let sea_east = at(&heat(-3e9, 1_800_000., p, flat), p).seasonal_range_c;
     assert!(
