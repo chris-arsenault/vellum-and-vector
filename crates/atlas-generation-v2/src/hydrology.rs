@@ -316,13 +316,18 @@ pub struct Shaping {
     pub protected: Vec<Geometry>,
 }
 impl Shaping {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "An earthwork is its cause, kind, axis, radius and displacement; shaping adds the permitted support on the domain"
+    )]
     fn amendment(
         &self,
         domain: &Domain<'_>,
         cause: Id,
         kind: Earthwork,
         axis: &Geometry,
-        [radius, amount]: [f64; 2],
+        radius: f64,
+        amount: f64,
     ) -> Result<Option<Amendment>, String> {
         if !self.permitted || radius <= 0. {
             return Ok(None);

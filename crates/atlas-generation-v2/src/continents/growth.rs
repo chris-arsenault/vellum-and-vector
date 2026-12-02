@@ -526,7 +526,8 @@ fn grow(
             mesh.sites[core],
             target * mesh.cell_area,
             roll,
-            (mesh.cell_area.sqrt(), c.roughness),
+            mesh.cell_area.sqrt(),
+            c.roughness,
             |p| {
                 mesh.ground(p).filter(|_| {
                     fronts
@@ -636,9 +637,14 @@ fn pass_on(fronts: &mut [Front], floor: &mut f64) -> bool {
     true
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Shore finishing needs the world frame and sampling scale, the continents, seed, roughness and the straits to keep open; none derives from another"
+)]
 pub(super) fn finish(
     k: &dyn SpatialKernel,
-    (coord, scale): (WorldFrame, Scale),
+    coord: WorldFrame,
+    scale: Scale,
     world: &mut Continents,
     seed: u64,
     roughness: f64,
@@ -902,13 +908,11 @@ mod resolution {
             };
             finish(
                 &k,
-                (
-                    WorldFrame {
-                        bounds: frame,
-                        geography: None,
-                    },
-                    Scale::default(),
-                ),
+                WorldFrame {
+                    bounds: frame,
+                    geography: None,
+                },
+                Scale::default(),
                 &mut world,
                 713,
                 0.8,

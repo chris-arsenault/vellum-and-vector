@@ -115,7 +115,7 @@ impl Raising {
         let reach = town.mesh.spacing();
         // The ground is worth most on the town's edge, and more where wall stands.
         let course = walker
-            .walk(&stride, whims, f64::from(builder), [70., reach], |at| {
+            .walk(&stride, whims, f64::from(builder), 70., reach, |at| {
                 Ok(town
                     .cell(at)
                     .map(|cell| 0.3 * wall[cell] - 8. * town.off_edge(cell).powi(2).min(4.)))
@@ -358,7 +358,8 @@ fn gallery_of_chance() {
             &stride,
             whims,
             f64::from(walker),
-            [45., mesh.spacing()],
+            45.,
+            mesh.spacing(),
             |p| Ok(mesh.cell_at(p[0], p[1]).map(|_| 0.)),
         )
         .unwrap();

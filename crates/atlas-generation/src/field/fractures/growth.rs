@@ -121,7 +121,7 @@ pub(super) fn grow(
         let open = strength(seed, branch, step, work.noise_span);
         widen(work, walker.point, fault.width, open)?;
         let reach = increment.min(length - step);
-        let went = walker.step(&stride, whims, [number, step], reach, |point| {
+        let went = walker.step(&stride, whims, number, step, reach, |point| {
             worth(work, point)
         })?;
         if !went {

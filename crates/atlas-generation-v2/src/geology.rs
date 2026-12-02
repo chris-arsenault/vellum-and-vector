@@ -424,9 +424,10 @@ impl Stage<'_> {
                 .width()
                 .map(|w| parent.in_chart(k, self.frame, w, false))
                 .transpose()?;
-            images.as_ref().unwrap_or(parent).region_at_scale(
+            images.as_ref().unwrap_or(parent).region(
                 k,
-                (self.frame, self.footprint),
+                self.frame,
+                self.footprint,
                 seed,
                 s.coasts.roughness,
                 s.scale,
@@ -478,12 +479,14 @@ impl Stage<'_> {
                         .width()
                         .map(|w| parent.in_chart(k, self.frame, w, false))
                         .transpose()?;
-                    images.as_ref().unwrap_or(parent).region_at_scale(
+                    images.as_ref().unwrap_or(parent).region(
                         k,
-                        (self.frame, edge()?.as_ref()),
+                        self.frame,
+                        edge()?.as_ref(),
                         g.land()?,
                         seed,
-                        (s.structure, s.scale),
+                        s.structure,
+                        s.scale,
                     )?
                 } else {
                     Structure::at_scale(

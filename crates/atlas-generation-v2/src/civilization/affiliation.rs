@@ -7,6 +7,13 @@ pub enum Affiliation {
     Language,
     Faith,
 }
+impl Affiliation {
+    pub const ALL: [Self; 3] = [Self::Culture, Self::Language, Self::Faith];
+    /// Position among the affiliations, which indexes their per-kind settings.
+    fn index(self) -> usize {
+        self as usize
+    }
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Identity {
     pub id: Id,
@@ -90,7 +97,7 @@ impl Cultures {
         c: &CultureControls,
         parent: Option<&Self>,
     ) -> Result<Self, String> {
-        let (s, e) = (up.get::<Settlements>()?, up.get::<Economy>()?);
+        let s = up.get::<Settlements>()?;
         shares(&[c.diversity, c.cohesion, c.contact, c.faith_mixing])?;
         let mut out = Self::default();
         for identity in parent.into_iter().flat_map(|p| &p.identities) {
@@ -111,16 +118,9 @@ impl Cultures {
                 out.identities.push(identity.clone());
             }
         }
-        for (n, kind) in [
-            Affiliation::Culture,
-            Affiliation::Language,
-            Affiliation::Faith,
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            seed_identities(d, s, c, (kind, n), seed, &mut out)?;
-            mix_communities(d, (s, e), c, (kind, n), parent, &mut out)?;
+        for kind in Affiliation::ALL {
+            seed_identities(d, s, c, kind, seed, &mut out)?;
+            mix_communities(d, up, c, kind, parent, &mut out)?;
         }
         for (site, ids) in &c.enclaves {
             if ids.iter().any(|id| {
@@ -182,16 +182,12 @@ impl Realms {
         c: &RealmControls,
         parent: Option<&Self>,
     ) -> Result<Self, String> {
-        let (s, e, cultures) = (
-            up.get::<Settlements>()?,
-            up.get::<Economy>()?,
-            up.get::<Cultures>()?,
-        );
+        let (s, e) = (up.get::<Settlements>()?, up.get::<Economy>()?);
         shares(&[c.fragmentation, c.centralization, c.frontier])?;
         let mut out = Self::default();
         let present: BTreeSet<_> = s.centers.iter().map(|s| s.id).collect();
         capture_polities(d, parent, &present, &mut out)?;
-        select_seats((s, e, cultures), seed, c, &present, &mut out)?;
+        select_seats(up, seed, c, &present, &mut out)?;
         let districts = assign_control(d, s, e, c, &mut out)?;
         let points: Vec<_> = s.centers.iter().map(|s| Position::XY(s.center)).collect();
         let cells = if points.len() > 1 {
@@ -236,10 +232,11 @@ fn seed_identities(
     d: &Domain<'_>,
     s: &Settlements,
     c: &CultureControls,
-    (kind, n): (Affiliation, usize),
+    kind: Affiliation,
     seed: u64,
     out: &mut Cultures,
 ) -> Result<(), String> {
+    let n = kind.index();
     let draw = Chance::for_seed(seed, "identity nuclei").nth(n as i32);
     let mut roots = Vec::new();
     for h in c.homelands.iter().filter(|h| h.kind == kind) {
@@ -305,12 +302,14 @@ fn seed_identities(
 }
 fn mix_communities(
     d: &Domain<'_>,
-    (s, e): (&Settlements, &Economy),
+    up: &Upstream<'_>,
     c: &CultureControls,
-    (kind, n): (Affiliation, usize),
+    kind: Affiliation,
     parent: Option<&Cultures>,
     out: &mut Cultures,
 ) -> Result<(), String> {
+    let (s, e) = (up.get::<Settlements>()?, up.get::<Economy>()?);
+    let n = kind.index();
     for site in &s.centers {
         let contacts = e
             .exchanges
@@ -374,12 +373,17 @@ fn mix_communities(
     Ok(())
 }
 fn select_seats(
-    (s, e, cultures): (&Settlements, &Economy, &Cultures),
+    up: &Upstream<'_>,
     seed: u64,
     c: &RealmControls,
     present: &BTreeSet<Id>,
     out: &mut Realms,
 ) -> Result<(), String> {
+    let (s, e, cultures) = (
+        up.get::<Settlements>()?,
+        up.get::<Economy>()?,
+        up.get::<Cultures>()?,
+    );
     let draw = Chance::for_seed(seed, "political seats");
     let mut candidates = c.independent.clone();
     for id in &c.independent {

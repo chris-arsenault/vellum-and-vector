@@ -131,7 +131,7 @@ impl RegionalPlaces {
                 .iter()
                 .filter(|w| w.from == town.id || w.to == town.id)
                 .max_by(|a, b| a.use_weight.total_cmp(&b.use_weight));
-            let choices = candidates(d, town, (market, e), faith, road)?;
+            let choices = candidates(d, town, market, e, faith, road)?;
             let site = SiteContext {
                 d,
                 town,
@@ -157,7 +157,8 @@ type SiteChoice = (PlaceKind, Point, Option<Id>, &'static str);
 fn candidates(
     d: &Domain<'_>,
     town: &Settlement,
-    (market, e): (Option<&Livelihood>, &Economy),
+    market: Option<&Livelihood>,
+    e: &Economy,
     faith: Option<Id>,
     road: Option<&Way>,
 ) -> Result<Vec<SiteChoice>, String> {

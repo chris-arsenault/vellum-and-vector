@@ -221,10 +221,9 @@ impl IceGeography {
             {
                 continue;
             }
-            let peak = *cells
-                .iter()
-                .max_by(|&&a, &&b| snow.supply[a].total_cmp(&snow.supply[b]))
-                .unwrap();
+            let Some(peak) = snow.peak(&cells) else {
+                continue;
+            };
             let mut prior = false;
             for mask in &inherited {
                 if mask.covers(&point(mesh.points[peak]))? {
@@ -235,12 +234,19 @@ impl IceGeography {
             if prior {
                 continue;
             }
-            self.icefield(domain, c, snow, (label, &cells, peak))?;
+            self.icefield(domain, c, snow, label, &cells)?;
         }
         Ok(())
     }
 }
 impl Accumulation {
+    /// The cell of a group that gathers the most snow.
+    fn peak(&self, cells: &[usize]) -> Option<usize> {
+        cells
+            .iter()
+            .copied()
+            .max_by(|&a, &b| self.supply[a].total_cmp(&self.supply[b]))
+    }
     fn new(mesh: Mesh, c: &IceControls) -> Self {
         let n = mesh.points.len();
         let mut labels = vec![0; n];
@@ -297,8 +303,12 @@ impl IceGeography {
         domain: &Domain<'_>,
         c: &IceControls,
         snow: &Accumulation,
-        (label, cells, peak): (u8, &[usize], usize),
+        label: u8,
+        cells: &[usize],
     ) -> Result<(), String> {
+        let Some(peak) = snow.peak(cells) else {
+            return Ok(());
+        };
         let mesh = &snow.mesh;
         let kind = match label {
             1 if cells.len() >= 16 => "ice-cap",
@@ -526,7 +536,7 @@ impl IceGeography {
                     outline,
                     id,
                 ));
-                if let Some(a) = c.shaping.amendment(d, id, earth, &g, [r, depth])? {
+                if let Some(a) = c.shaping.amendment(d, id, earth, &g, r, depth)? {
                     self.amendments.push(a);
                 }
             }
@@ -560,7 +570,8 @@ impl IceGeography {
                     id,
                     Earthwork::Till,
                     &g,
-                    [width * 0.14, width.sqrt() * 0.4],
+                    width * 0.14,
+                    width.sqrt() * 0.4,
                 )? {
                     self.amendments.push(a);
                 }

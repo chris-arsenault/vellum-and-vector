@@ -332,55 +332,89 @@ fn child_local(parent: Option<LocalScale>, requested: Option<LocalScale>) -> Opt
     })
 }
 
+/// The ground an estimate is for: a selection of a parent map, a map adopted whole,
+/// or a new world of the given frame.
+enum EstimateGround<'a> {
+    Selection {
+        selection: &'a RegionSelection,
+        centered_width: Option<f64>,
+    },
+    Adopted(&'a MapRef),
+    World(Option<Bounds>),
+}
+impl<'a> EstimateGround<'a> {
+    /// A selection wins over an adopted map, which wins over a world frame.
+    fn of(
+        selection: Option<&'a RegionSelection>,
+        centered_width: Option<f64>,
+        adopt: Option<&'a MapRef>,
+        frame: Option<Bounds>,
+    ) -> Self {
+        match (selection, adopt) {
+            (Some(selection), _) => Self::Selection {
+                selection,
+                centered_width,
+            },
+            (None, Some(source)) => Self::Adopted(source),
+            (None, None) => Self::World(frame),
+        }
+    }
+}
 fn sampling_estimate(
     store: &dyn MapAccess,
     root: &Path,
     quality: Option<Quality>,
-    (frame, adopt): (Option<Bounds>, Option<&MapRef>),
-    selection: Option<&RegionSelection>,
-    (local, centered_width): (Option<LocalScale>, Option<f64>),
+    ground: EstimateGround<'_>,
+    local: Option<LocalScale>,
 ) -> io::Result<Value> {
-    let (scale, area, bounds, local) = if let Some(selection) = selection {
-        let parent = store.open(&selection.parent)?;
-        let kernel = NativeGeos::new(parent.spaces[0].precision).map_err(error)?;
-        let shape = selection_chart(selection, &parent, &kernel, centered_width)?;
-        let area = kernel.area(&shape).map_err(error)?;
-        let (prior, parent_local) = storage::sampling(root, &selection.parent)?;
-        (
-            prior.child(area, selection.region_path.len(), quality),
-            area,
-            kernel.bounds(&shape).map_err(error)?,
-            child_local(parent_local, local),
-        )
-    } else if let Some(source) = adopt {
-        let map = store.open(source)?;
-        let kernel = NativeGeos::new(map.spaces[0].precision).map_err(error)?;
-        let area = kernel
-            .area(&atlas_map::regions::as_geometry(&map.footprint))
-            .map_err(error)?;
-        (
-            Scale {
-                quality: quality.unwrap_or_default(),
-                level: map.region_scale.level,
-            },
-            area,
-            map.bounds,
-            local,
-        )
-    } else {
-        let frame = frame.unwrap_or(Bounds(0., 0., 6e6, 3e6));
-        if !valid(frame) {
-            return Err(error("Invalid world bounds"));
+    let (scale, area, bounds, local) = match ground {
+        EstimateGround::Selection {
+            selection,
+            centered_width,
+        } => {
+            let parent = store.open(&selection.parent)?;
+            let kernel = NativeGeos::new(parent.spaces[0].precision).map_err(error)?;
+            let shape = selection_chart(selection, &parent, &kernel, centered_width)?;
+            let area = kernel.area(&shape).map_err(error)?;
+            let (prior, parent_local) = storage::sampling(root, &selection.parent)?;
+            (
+                prior.child(area, selection.region_path.len(), quality),
+                area,
+                kernel.bounds(&shape).map_err(error)?,
+                child_local(parent_local, local),
+            )
         }
-        (
-            Scale {
-                quality: quality.unwrap_or_default(),
-                level: 0,
-            },
-            (frame.2 - frame.0) * (frame.3 - frame.1),
-            frame,
-            local,
-        )
+        EstimateGround::Adopted(source) => {
+            let map = store.open(source)?;
+            let kernel = NativeGeos::new(map.spaces[0].precision).map_err(error)?;
+            let area = kernel
+                .area(&atlas_map::regions::as_geometry(&map.footprint))
+                .map_err(error)?;
+            (
+                Scale {
+                    quality: quality.unwrap_or_default(),
+                    level: map.region_scale.level,
+                },
+                area,
+                map.bounds,
+                local,
+            )
+        }
+        EstimateGround::World(frame) => {
+            let frame = frame.unwrap_or(Bounds(0., 0., 6e6, 3e6));
+            if !valid(frame) {
+                return Err(error("Invalid world bounds"));
+            }
+            (
+                Scale {
+                    quality: quality.unwrap_or_default(),
+                    level: 0,
+                },
+                (frame.2 - frame.0) * (frame.3 - frame.1),
+                frame,
+                local,
+            )
+        }
     };
     let measure = scale.measures(bounds, local);
     let spacing = measure.spacing;
@@ -414,9 +448,8 @@ impl Workspace {
                 store,
                 root,
                 quality,
-                (frame, adopt.as_ref()),
-                selection.as_deref(),
-                (local, centered_width),
+                EstimateGround::of(selection.as_deref(), centered_width, adopt.as_ref(), frame),
+                local,
             ),
             Action::Available { map } => Ok(json!(storage::available(root, &map))),
             Action::Start {

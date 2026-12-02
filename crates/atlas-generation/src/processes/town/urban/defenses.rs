@@ -1153,7 +1153,7 @@ impl Walk<'_> {
             }
             let from = walker.point;
             let mut step = |stride: &Stride<'_>| {
-                walker.step(stride, whims, [number, travelled], reach, |at| {
+                walker.step(stride, whims, number, travelled, reach, |at| {
                     Ok(self.worth(lying, [from, at]))
                 })
             };

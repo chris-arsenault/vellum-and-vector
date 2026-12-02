@@ -351,19 +351,23 @@ pub(crate) fn publish_terrain<S: MapAccess + ?Sized>(
         files,
         map,
         encoded,
-        (
-            crate::authored_terrain::TERRAIN_LAYER,
-            "Elevation",
-            "Terrain",
-        ),
+        crate::authored_terrain::TERRAIN_LAYER,
+        "Elevation",
+        "Terrain",
     )
 }
+#[expect(
+    clippy::too_many_arguments,
+    reason = "A raster layer is written to the map's files and store from its encoding, id, display name and catalogue group; none derives from another"
+)]
 pub(crate) fn publish_raster<S: MapAccess + ?Sized>(
     store: &mut S,
     files: &MapFiles,
     map: &MapDescriptor,
     mut encoded: atlas_publication::heightmap::Encoded,
-    (layer_id, name, group): (&str, &str, &str),
+    layer_id: &str,
+    name: &str,
+    group: &str,
 ) -> io::Result<()> {
     let reference = &map.reference;
     let id = format!("{}:{layer_id}", reference.map_id);

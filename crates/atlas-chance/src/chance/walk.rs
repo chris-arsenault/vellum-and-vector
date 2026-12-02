@@ -49,11 +49,16 @@ impl Walker {
     /// Fractures grow this way: the ground is worth more where no fault runs yet and
     /// where the crust is strained, so a fault runs on, seeks strain and avoids its
     /// fellows, and no two take the same course.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "A step is the gait, its chance, which walker this is, how far it has come, how far it reaches and what the ground is worth; reach varies step by step, so it is not part of the gait"
+    )]
     pub fn step(
         &mut self,
         stride: &Stride<'_>,
         whims: Whims,
-        [walker, travelled]: [f64; 2],
+        walker: f64,
+        travelled: f64,
         reach: f64,
         mut worth: impl FnMut([f64; 2]) -> io::Result<Option<f64>>,
     ) -> io::Result<bool> {
@@ -86,18 +91,23 @@ impl Walker {
     /// began and where each step left it. The walk ends early where the walker can go
     /// nowhere. `worth` is asked afresh at every step, so a walker that marks the ground
     /// it crosses can be kept off its own course, or drawn along another's.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "A walk is the gait, its chance, which walker this is, how many steps of what reach, and what the ground is worth; none derives from another"
+    )]
     pub fn walk(
         &mut self,
         stride: &Stride<'_>,
         whims: Whims,
         walker: f64,
-        [steps, reach]: [f64; 2],
+        steps: f64,
+        reach: f64,
         mut worth: impl FnMut([f64; 2]) -> io::Result<Option<f64>>,
     ) -> io::Result<Vec<[f64; 2]>> {
         let mut course = vec![self.point];
         let mut travelled = 0.0;
         while (course.len() as f64) <= steps {
-            if !self.step(stride, whims, [walker, travelled], reach, &mut worth)? {
+            if !self.step(stride, whims, walker, travelled, reach, &mut worth)? {
                 break;
             }
             course.push(self.point);
@@ -147,13 +157,9 @@ mod tests {
         let mut course = vec![walker.point];
         for step in 0..steps {
             let went = walker
-                .step(
-                    stride,
-                    WHIMS,
-                    [number as f64, step as f64 * 10.],
-                    10.,
-                    |p| Ok(worth(p)),
-                )
+                .step(stride, WHIMS, number as f64, step as f64 * 10., 10., |p| {
+                    Ok(worth(p))
+                })
                 .unwrap();
             if !went {
                 break;
@@ -227,7 +233,7 @@ mod tests {
         };
         let walk = |mut walker: Walker, number: f64| {
             walker
-                .walk(&stride(0.12, 0.22), WHIMS, number, [30., 10.], |_| {
+                .walk(&stride(0.12, 0.22), WHIMS, number, 30., 10., |_| {
                     Ok(Some(0.))
                 })
                 .unwrap()
@@ -248,7 +254,7 @@ mod tests {
         // A walk ends where the walker is shut in.
         let mut shut = from;
         let short = shut
-            .walk(&stride(0.12, 0.22), WHIMS, 0., [30., 10.], |[x, _]| {
+            .walk(&stride(0.12, 0.22), WHIMS, 0., 30., 10., |[x, _]| {
                 Ok((x < 55.).then_some(0.))
             })
             .unwrap();

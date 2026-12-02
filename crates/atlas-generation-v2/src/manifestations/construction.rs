@@ -72,13 +72,19 @@ impl Space<'_> {
         };
         overlay(self.k, &g, &self.outline, Overlay::Intersection)
     }
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "An influence is its kind, source, carrier, ground, reach and strength; the space clips, scales and records it"
+    )]
     pub(super) fn push(
         &self,
         out: &mut Manifestations,
         kind: Landscape,
-        (source, carrier): (Id, Id),
+        source: Id,
+        carrier: Id,
         g: Option<Geometry>,
-        [reach, strength]: [f64; 2],
+        reach: f64,
+        strength: f64,
     ) -> Result<(), String> {
         let ctrl = self.c.control(kind.domain());
         if !ctrl.enabled || strength * ctrl.strength <= 0. {

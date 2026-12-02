@@ -60,7 +60,8 @@ impl Lattice {
 pub(super) fn partition(
     k: &dyn SpatialKernel,
     rock: &Geometry,
-    (bearing, scale): (f64, f64),
+    bearing: f64,
+    scale: f64,
     count: usize,
     draw: Chance,
 ) -> Result<Vec<Terrane>, String> {
@@ -247,7 +248,8 @@ mod tests {
         let blocks = partition(
             &k,
             &rock,
-            (0., 1_500_000.),
+            0.,
+            1_500_000.,
             9,
             Chance::for_seed(8, "terranes"),
         )
@@ -270,7 +272,8 @@ mod tests {
             let blocks = partition(
                 &k,
                 &rock,
-                (bearing, 1_500_000.),
+                bearing,
+                1_500_000.,
                 9,
                 Chance::for_seed(8, "terranes"),
             )

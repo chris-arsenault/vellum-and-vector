@@ -129,7 +129,7 @@ fn fire(
         return Ok(());
     };
     let dry = s.land.cut(s.k, support, true)?;
-    s.push(out, kind, (src.id, src.evidence), dry, [r, amount])?;
+    s.push(out, kind, src.id, src.evidence, dry, r, amount)?;
     let Some(kind) = river else { return Ok(()) };
     let mut seen = std::collections::BTreeSet::new();
     for start in c.reaches.query(window(s.k, &src.geometry, r)?) {
@@ -150,9 +150,11 @@ fn fire(
             s.push(
                 out,
                 kind,
-                (src.id, reach.id),
+                src.id,
+                reach.id,
                 area(s.k, &reach.geometry, width)?,
-                [width, amount / (1. + distance / r)],
+                width,
+                amount / (1. + distance / r),
             )?;
             distance += s.k.length(&reach.geometry)?;
             next = reach
@@ -182,7 +184,7 @@ fn aurora(
             Landscape::ChargedIce
         };
         let g = area(s.k, &ice.geometry, 0.)?;
-        s.push(out, kind, (src.id, ice.id), g.clone(), [r, binding.charge])?;
+        s.push(out, kind, src.id, ice.id, g.clone(), r, binding.charge)?;
         bind(
             out,
             src,
@@ -198,9 +200,11 @@ fn aurora(
                     s.push(
                         out,
                         Landscape::ThawStrip,
-                        (src.id, ice.id),
+                        src.id,
+                        ice.id,
                         dry,
-                        [r * 0.09, binding.charge * 0.6],
+                        r * 0.09,
+                        binding.charge * 0.6,
                     )?;
                 }
             }
@@ -228,9 +232,11 @@ fn pressure(
     s.push(
         out,
         Landscape::DeepRay,
-        (src.id, src.evidence),
+        src.id,
+        src.evidence,
         s.land.cut(s.k, g, false)?,
-        [r, pressure],
+        r,
+        pressure,
     )?;
     for (n, p) in reflections.iter().enumerate() {
         let carrier = Id::v5(src.id, &n.to_le_bytes());
@@ -241,9 +247,11 @@ fn pressure(
         s.push(
             out,
             Landscape::CrushShore,
-            (src.id, carrier),
+            src.id,
+            carrier,
             s.land.cut(s.k, g, true)?,
-            [r, pressure * (0.4 + 0.6 * exposure)],
+            r,
+            pressure * (0.4 + 0.6 * exposure),
         )?;
     }
     for route in i
@@ -257,9 +265,11 @@ fn pressure(
             s.push(
                 out,
                 Landscape::ShelteredWake,
-                (src.id, route.id),
+                src.id,
+                route.id,
                 s.land.cut(s.k, g, false)?,
-                [route.width_metres, route.strength],
+                route.width_metres,
+                route.strength,
             )?;
         }
     }
@@ -267,9 +277,11 @@ fn pressure(
         s.push(
             out,
             Landscape::StormTrack,
-            (src.id, storm.id),
+            src.id,
+            storm.id,
             area(s.k, &line(&storm.points), storm.width_metres * 0.5)?,
-            [storm.width_metres, pressure],
+            storm.width_metres,
+            pressure,
         )?;
     }
     Ok(())
@@ -323,9 +335,11 @@ fn greenwood(
         s.push(
             out,
             kind,
-            (src.id, f.id),
+            src.id,
+            f.id,
             shape,
-            [width, 0.45 + 0.45 * (1. - m.aridity)],
+            width,
+            0.45 + 0.45 * (1. - m.aridity),
         )?;
         bind(
             out,
@@ -375,9 +389,11 @@ fn salt(
         s.push(
             out,
             Landscape::SaltPan,
-            (src.id, lake.id),
+            src.id,
+            lake.id,
             pan.clone(),
-            [r * 0.2, m.aridity],
+            r * 0.2,
+            m.aridity,
         )?;
         if m.aridity > 0.6 {
             if let Some(pan) = pan {
@@ -387,9 +403,11 @@ fn salt(
                 s.push(
                     out,
                     Landscape::GlassFlat,
-                    (src.id, lake.id),
+                    src.id,
+                    lake.id,
                     glass,
-                    [r * 0.1, m.aridity],
+                    r * 0.1,
+                    m.aridity,
                 )?;
             }
         }
@@ -399,9 +417,11 @@ fn salt(
             s.push(
                 out,
                 Landscape::BrineDust,
-                (src.id, lake.id),
+                src.id,
+                lake.id,
                 dust,
-                [r * 0.065, m.aridity * 0.65],
+                r * 0.065,
+                m.aridity * 0.65,
             )?;
         }
         bind(

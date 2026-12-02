@@ -266,7 +266,8 @@ impl NativeJob {
             self.parent,
         )?;
         let published = publish(
-            (map, None),
+            map,
+            None,
             &mut services,
             &workspace.features(),
             Runtime {
@@ -312,7 +313,8 @@ impl NativeJob {
         )?;
         let copied = Some(&parent);
         publish(
-            (map, copied),
+            map,
+            copied,
             &mut services,
             &workspace.source_features(),
             runtime,
@@ -328,7 +330,8 @@ struct Runtime {
 }
 /// `copied` names the parent whose published rasters a captured child crops.
 async fn publish(
-    (map, copied): (finished_map::Request, Option<&MapRef>),
+    map: finished_map::Request,
+    copied: Option<&MapRef>,
     services: &mut Services<'_>,
     records: &crate::record_store::Features,
     runtime: Runtime,

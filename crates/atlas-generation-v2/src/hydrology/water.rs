@@ -195,48 +195,33 @@ impl WaterNetwork {
             for &i in &cells {
                 member.add(i);
             }
-            self.basin(d, c, m, f, (&cells, &member, bed_height))?;
+            if let Some(fill) = Fill::of(c, m, f, &cells, &member) {
+                self.lake(d, m, f, &fill, bed_height)?;
+            }
             for &i in &cells {
                 member.clear(i);
             }
         }
         Ok(())
     }
-    fn basin(
+    /// Realize the lake a filled depression holds.
+    fn lake(
         &mut self,
         d: &Domain<'_>,
-        c: &WaterControls,
         m: &Mesh,
         f: &mut Watershed,
-        (cells, member, bed_height): (&[usize], &BitSet, &CoastDistance<'_>),
+        fill: &Fill<'_>,
+        bed_height: &CoastDistance<'_>,
     ) -> Result<(), String> {
-        let bed = *cells
-            .iter()
-            .min_by(|&&a, &&b| m.sites[a].height.total_cmp(&m.sites[b].height))
-            .unwrap();
-        let lip = cells
-            .iter()
-            .copied()
-            .filter(|&i| f.toward[i].is_some_and(|j| !member.has(j)))
-            .min_by(|&a, &b| f.spill[a].total_cmp(&f.spill[b]));
-        let Some(lip) = lip else {
-            return Ok(());
-        };
+        let &Fill {
+            member,
+            bed,
+            lip,
+            level,
+            closed,
+            ref flooded,
+        } = fill;
         let rain = m.sites[bed].climate.rainfall_mm_year;
-        let closed = rain < 150. + 650. * c.closure && c.closure > 0.;
-        let level = if closed {
-            m.sites[bed].height
-                + (f.spill[lip] - m.sites[bed].height)
-                    * (0.2 + 0.65 * c.lakes)
-                    * (rain / 400.).clamp(0.15, 1.)
-        } else {
-            f.spill[lip]
-        };
-        let flooded: Vec<_> = cells
-            .iter()
-            .copied()
-            .filter(|&i| m.sites[i].height <= level)
-            .collect();
         let id = d.id("lake", bed);
         let end = if closed {
             Outlet {
@@ -254,7 +239,7 @@ impl WaterNetwork {
             };
             drain.outlet.clone()
         };
-        if let Some(geometry) = m.lake_outline(d, &flooded, level, bed_height)? {
+        if let Some(geometry) = m.lake_outline(d, flooded, level, bed_height)? {
             let spill = if closed {
                 None
             } else {
@@ -286,6 +271,63 @@ impl WaterNetwork {
     ) -> Result<(), String> {
         let water = f.accumulate(d, m, ice)?;
         self.emit_channels(d, c, m, f, water)
+    }
+}
+/// A depression on the mesh and the level its water stands at.
+struct Fill<'a> {
+    /// The depression's cells, as a set.
+    member: &'a BitSet,
+    /// Its lowest cell.
+    bed: usize,
+    /// The rim cell it would spill from.
+    lip: usize,
+    level: f64,
+    /// Too dry to rise to its lip, so it never drains.
+    closed: bool,
+    /// The cells under water.
+    flooded: Vec<usize>,
+}
+impl<'a> Fill<'a> {
+    /// How a depression fills: to its lip where rain allows, short of it where the
+    /// climate is too dry, or not at all when nothing leads out of it.
+    fn of(
+        c: &WaterControls,
+        m: &Mesh,
+        f: &Watershed,
+        cells: &[usize],
+        member: &'a BitSet,
+    ) -> Option<Self> {
+        let bed = *cells
+            .iter()
+            .min_by(|&&a, &&b| m.sites[a].height.total_cmp(&m.sites[b].height))?;
+        let lip = cells
+            .iter()
+            .copied()
+            .filter(|&i| f.toward[i].is_some_and(|j| !member.has(j)))
+            .min_by(|&a, &b| f.spill[a].total_cmp(&f.spill[b]))?;
+        let rain = m.sites[bed].climate.rainfall_mm_year;
+        let closed = rain < 150. + 650. * c.closure && c.closure > 0.;
+        let level = if closed {
+            m.sites[bed].height
+                + (f.spill[lip] - m.sites[bed].height)
+                    * (0.2 + 0.65 * c.lakes)
+                    * (rain / 400.).clamp(0.15, 1.)
+        } else {
+            f.spill[lip]
+        };
+        let flooded = cells
+            .iter()
+            .copied()
+            .filter(|&i| m.sites[i].height <= level)
+            .collect();
+        Some(Self {
+            member,
+            bed,
+            lip,
+            level,
+            closed,
+            flooded,
+        })
     }
 }
 impl Watershed {

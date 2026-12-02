@@ -164,25 +164,20 @@ impl Structure {
         let belts = tectonics::compose(kernel, world, land, &mut provinces, seed, controls)?;
         Ok(Self { provinces, belts })
     }
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Refinement needs the child's frame and outline, its land, seed, structure controls and sampling scale; none derives from another"
+    )]
     pub fn region(
         &self,
         kernel: &dyn SpatialKernel,
-        window: (Bounds, Option<&crate::spatial::Boundary>),
+        bounds: Bounds,
+        boundary: Option<&crate::spatial::Boundary>,
         land: &Continents,
         seed: u64,
         controls: StructureControls,
+        sampling: crate::scale::Scale,
     ) -> Result<Self, String> {
-        self.region_at_scale(kernel, window, land, seed, (controls, Default::default()))
-    }
-    pub fn region_at_scale(
-        &self,
-        kernel: &dyn SpatialKernel,
-        window: (Bounds, Option<&crate::spatial::Boundary>),
-        land: &Continents,
-        seed: u64,
-        (controls, sampling): (StructureControls, crate::scale::Scale),
-    ) -> Result<Self, String> {
-        let (bounds, boundary) = window;
         let mut provinces = vec![];
         let belts = self
             .belts
@@ -270,11 +265,12 @@ impl Structure {
                     id: Id::v5(local_id, b"contact"),
                     position: p.center,
                 };
+                let mask = kernel.prepare_area(&p.geometry)?;
                 let corridors = crust::crustal_trace(
-                    kernel,
-                    &p.geometry,
+                    &*mask,
                     root,
-                    (local_bearing, length * (0.55 + controls.activity) / 12.),
+                    local_bearing,
+                    length * (0.55 + controls.activity) / 12.,
                     local_draw,
                     setting,
                 )?;

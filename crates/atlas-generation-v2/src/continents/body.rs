@@ -146,7 +146,8 @@ pub(super) fn plan(
     core: Point,
     area: f64,
     roll: Chance,
-    (cell, roughness): (f64, f64),
+    cell: f64,
+    roughness: f64,
     ground: impl Fn(Point) -> Option<f64>,
 ) -> Body {
     let absolute = |q: Point| [core[0] + q[0], core[1] + q[1]];
@@ -209,13 +210,15 @@ pub(super) fn plan(
             .into_iter()
             .enumerate()
         {
-            let half = arm(
-                (r, side as f64),
-                b.center,
+            let spine = Arm {
+                start: b.center,
                 heading,
-                [b.width, b.spine, 1., 1.],
-                near,
-            );
+                width: b.width,
+                length: b.spine,
+                root: 1.,
+                tip: 1.,
+            };
+            let half = spine.walk(r, side as f64, near);
             course.extend(half.iter().map(|l| l.b));
             limbs.extend(half);
         }
@@ -227,13 +230,15 @@ pub(super) fn plan(
                 + a as f64 * std::f64::consts::TAU / b.arms.len() as f64
                 + 0.6 * r.signed([0., 0.]);
             let start = course[r.one_of([1., 0.], course.len())];
-            limbs.extend(arm(
-                (r, a as f64),
+            let peninsula = Arm {
                 start,
-                turn,
-                [b.width, length, root, tip],
-                near,
-            ));
+                heading: turn,
+                width: b.width,
+                length,
+                root,
+                tip,
+            };
+            limbs.extend(peninsula.walk(r, a as f64, near));
         }
         courses.push(course);
     }
@@ -247,18 +252,15 @@ pub(super) fn plan(
         let r = roll.nth(400 + extra);
         let k = r.one_of([0., 0.], blocks.len());
         let root = r.between([1., 0.], [0.18, 0.38]);
-        limbs.extend(arm(
-            (r, 20. + f64::from(extra)),
-            courses[k][r.one_of([2., 0.], courses[k].len())],
-            r.angle([3., 0.]),
-            [
-                blocks[k].width,
-                r.between([4., 0.], [0.9, 2.8]),
-                root,
-                root * r.between([5., 0.], [0.2, 0.6]),
-            ],
-            near,
-        ));
+        let spur = Arm {
+            start: courses[k][r.one_of([2., 0.], courses[k].len())],
+            heading: r.angle([3., 0.]),
+            width: blocks[k].width,
+            length: r.between([4., 0.], [0.9, 2.8]),
+            root,
+            tip: root * r.between([5., 0.], [0.2, 0.6]),
+        };
+        limbs.extend(spur.walk(r, 20. + f64::from(extra), near));
     }
     let main = blocks.first().map_or(area.sqrt(), |b| b.width);
     let extent = (area / std::f64::consts::PI).sqrt();
@@ -402,47 +404,61 @@ fn bridge(roll: Chance, parent: &Block, center: Point, width: f64, cell: f64) ->
         .collect()
 }
 
-/// A peninsula walked out from `start`, tapering from its root to its tip and kept
-/// off open water and the map's edge.
-fn arm(
-    (roll, n): (Chance, f64),
+/// A peninsula laid out from `start` along `heading`: `length` widths long, its breadth
+/// tapering from `root` to `tip` times `width`.
+struct Arm {
     start: Point,
     heading: f64,
-    [width, length, root, tip]: [f64; 4],
-    ground: impl Fn(Point) -> Option<f64>,
-) -> Vec<Limb> {
-    let step = 0.25 * width;
-    let mut walker = Walker {
-        point: start,
-        heading,
-    };
-    let stride = Stride {
-        fan: &[-0.45, -0.2, 0., 0.2, 0.45],
-        whim: 0.9,
-        drift: 0.15,
-        span: width,
-    };
-    let whims = Whims {
-        turn: roll.nth(1),
-        drift: roll.nth(2),
-    };
-    let course = walker
-        .walk(&stride, whims, n, [(length / 0.25).ceil(), step], |p| {
-            Ok(ground(p).map(|room| (room / width).min(1.)))
-        })
-        .unwrap_or_else(|_| vec![start]);
-    let steps = (course.len() - 1).max(1) as f64;
-    course
-        .windows(2)
-        .enumerate()
-        .map(|(k, w)| {
-            let at = |s: f64| width * (root + (tip - root) * s / steps);
-            Limb {
-                a: w[0],
-                b: w[1],
-                wa: at(k as f64),
-                wb: at(k as f64 + 1.),
-            }
-        })
-        .collect()
+    width: f64,
+    length: f64,
+    root: f64,
+    tip: f64,
+}
+impl Arm {
+    /// Walk the peninsula out, kept off open water and the map's edge; `key` names this
+    /// walk among the others drawn from `roll`.
+    fn walk(&self, roll: Chance, key: f64, ground: impl Fn(Point) -> Option<f64>) -> Vec<Limb> {
+        let &Arm {
+            start,
+            heading,
+            width,
+            length,
+            root,
+            tip,
+        } = self;
+        let step = 0.25 * width;
+        let mut walker = Walker {
+            point: start,
+            heading,
+        };
+        let stride = Stride {
+            fan: &[-0.45, -0.2, 0., 0.2, 0.45],
+            whim: 0.9,
+            drift: 0.15,
+            span: width,
+        };
+        let whims = Whims {
+            turn: roll.nth(1),
+            drift: roll.nth(2),
+        };
+        let course = walker
+            .walk(&stride, whims, key, (length / 0.25).ceil(), step, |p| {
+                Ok(ground(p).map(|room| (room / width).min(1.)))
+            })
+            .unwrap_or_else(|_| vec![start]);
+        let steps = (course.len() - 1).max(1) as f64;
+        course
+            .windows(2)
+            .enumerate()
+            .map(|(k, w)| {
+                let at = |s: f64| width * (root + (tip - root) * s / steps);
+                Limb {
+                    a: w[0],
+                    b: w[1],
+                    wa: at(k as f64),
+                    wb: at(k as f64 + 1.),
+                }
+            })
+            .collect()
+    }
 }

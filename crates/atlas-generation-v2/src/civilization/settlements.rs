@@ -181,7 +181,7 @@ impl Settlements {
                 * (0.35 + 0.65 * c.urbanization)
                 * draw.about(&id.to_bytes()).between([0., 0.], [0.55, 1.]))
             .clamp(0.03, 1.);
-            let mut s = settlement(d, c, draw, id, p, (strength, reach))?;
+            let mut s = settlement(d, c, draw, id, p, strength, reach)?;
             s.satellite_of = result
                 .centers
                 .iter()
@@ -226,13 +226,18 @@ fn request_ok(d: &Domain<'_>, p: Point, condition: &Siting) -> Result<bool, Stri
         }
     }
 }
+#[expect(
+    clippy::too_many_arguments,
+    reason = "A settlement is founded from its identity, site, development and reach, drawn under the stage's chance and controls; none derives from another"
+)]
 fn settlement(
     d: &Domain<'_>,
     c: &SettlementControls,
     draw: Chance,
     id: Id,
     p: Point,
-    (strength, reach): (f64, f64),
+    strength: f64,
+    reach: f64,
 ) -> Result<Settlement, String> {
     let local = draw.about(&id.to_bytes());
     let radius = (90. + 4700. * strength.powf(2.5))
@@ -380,7 +385,7 @@ fn place_requests(
                 request.name
             )
         })?;
-        let mut s = settlement(d, c, draw, request.id, p, (0.85, reach))?;
+        let mut s = settlement(d, c, draw, request.id, p, 0.85, reach)?;
         s.name = Some(request.name.clone());
         s.role = request.role.unwrap_or(s.role);
         if let Some(shape) = &request.envelope {

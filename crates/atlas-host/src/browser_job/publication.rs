@@ -41,13 +41,14 @@ impl BrowserJob {
             prepared.parent,
         )
         .map_err(error)?;
-        self.publish((request, Some(parent)), cache_bytes, host, &records)
+        self.publish(request, Some(parent), cache_bytes, host, &records)
             .await
     }
     /// `copied` names the parent whose published rasters a captured child crops.
     pub(super) async fn publish(
         &mut self,
-        (request, copied): (finished_map::Request, Option<MapRef>),
+        request: finished_map::Request,
+        copied: Option<MapRef>,
         cache_bytes: usize,
         host: &BrowserGenerationHost,
         records: &Features,

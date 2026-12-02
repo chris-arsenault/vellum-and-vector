@@ -12,7 +12,6 @@ use atlas_generation::{
         regional::work::Progress,
         resolution::{Profile, Quality},
         state::{PeopleRecords, Records, Scope, Services},
-        validation::SurfaceRules,
         workflow::Generation,
         workspace::{Construction, Frame},
         world::Sources,
@@ -117,7 +116,6 @@ pub struct PreparedRequest {
     pub resolved: Resolved,
     pub configuration: Configuration,
     pub geography: crate::generation_frame::Prepared,
-    pub surface_rules: SurfaceRules,
 }
 pub struct Host {
     pub resources: Rc<dyn Store>,
@@ -172,7 +170,6 @@ impl Request {
             },
         )?;
         Ok(PreparedRequest {
-            surface_rules: crate::generation_rules::surface(&self.geography, &geography),
             request: self,
             resolved,
             configuration,
@@ -194,15 +191,8 @@ impl PreparedRequest {
             resolved,
             configuration,
             geography,
-            surface_rules,
         } = self;
-        request.prepare(
-            host,
-            resolved,
-            configuration,
-            (geography.frame, surface_rules),
-            experiment,
-        )
+        request.prepare(host, resolved, configuration, geography, experiment)
     }
 }
 impl Request {
@@ -211,9 +201,11 @@ impl Request {
         mut host: Host,
         resolved: Resolved,
         configuration: Configuration,
-        (frame, surface_rules): (MapFrame, SurfaceRules),
+        geography: crate::generation_frame::Prepared,
         experiment: Option<atlas_generation::atlas::dispatch::experiment::Experiment>,
     ) -> ExecutionResult<Generation> {
+        let surface_rules = crate::generation_rules::surface(&self.geography, &geography);
+        let frame = geography.frame;
         let context = self.geography.context();
         atlas_generation::features::mapped::validate(
             &context,

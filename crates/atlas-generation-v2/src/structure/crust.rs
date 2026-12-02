@@ -86,14 +86,13 @@ fn arc_trace(
 }
 
 pub(super) fn crustal_trace(
-    k: &dyn SpatialKernel,
-    rock: &Geometry,
+    mask: &dyn atlas_map::spatial::AreaMask,
     root: Node,
-    (bearing, reach): (f64, f64),
+    bearing: f64,
+    reach: f64,
     draw: Chance,
     kind: Corridor,
 ) -> Result<Graph<Corridor>, String> {
-    let mask = k.prepare_area(rock)?;
     let stride = Stride {
         fan: &[-0.65, -0.30, 0., 0.30, 0.65],
         whim: 0.22,
@@ -118,7 +117,7 @@ pub(super) fn crustal_trace(
         let steps = 3 + draw.one_of([arm as f64, 4.], 8);
         for i in 0..steps {
             let advanced = walker
-                .step(&stride, winds, [arm as f64, reach * i as f64], reach, |p| {
+                .step(&stride, winds, arm as f64, reach * i as f64, reach, |p| {
                     let segment = Geometry::LineString {
                         coordinates: vec![Position::XY(last.position), Position::XY(p)],
                     };
@@ -310,7 +309,8 @@ impl Crust<'_> {
                 position: center,
             };
             let reach = scale * controls.spacing.sqrt() * local.between([3., 2.], [0.045, 0.095]);
-            let graph = crustal_trace(k, rock, root, (axis, reach), local, kind)?;
+            let mask = k.prepare_area(rock)?;
+            let graph = crustal_trace(&*mask, root, axis, reach, local, kind)?;
             if graph.edges.is_empty() {
                 continue;
             }
@@ -359,7 +359,7 @@ impl Crust<'_> {
         // shield; the others take the rock their history left, as diversity allows.
         // Their contacts stay in place as material diversity or activity changes.
         let count = 3 + (4. / controls.spacing).round() as usize;
-        let terranes = terranes::partition(k, &rock, (bearing, scale), count, draw.nth(100))?;
+        let terranes = terranes::partition(k, &rock, bearing, scale, count, draw.nth(100))?;
         if terranes.is_empty() {
             provinces.push(self.province(
                 u64::MAX,

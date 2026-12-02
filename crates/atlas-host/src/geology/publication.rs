@@ -688,7 +688,7 @@ fn publish_climate(
             );
             band.sample_products(t, o, w, m, p)
         })?;
-        crate::authored_maps::publish_raster(store, files, map, encoded, (&id, &name, "Climate"))?;
+        crate::authored_maps::publish_raster(store, files, map, encoded, &id, &name, "Climate")?;
     }
     Ok(())
 }

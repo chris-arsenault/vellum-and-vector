@@ -172,7 +172,8 @@ impl Continents {
         }
         growth::finish(
             kernel,
-            (world, scale),
+            world,
+            scale,
             &mut result,
             seed,
             controls.roughness,
@@ -289,26 +290,15 @@ impl Continents {
         }
         Ok(bodies)
     }
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Refinement needs the child's frame and outline, its seed, coast roughness and sampling scale; none derives from another"
+    )]
     pub fn region(
         &self,
         kernel: &dyn SpatialKernel,
         frame: Bounds,
         footprint: Option<&atlas_map::RegionGeometry>,
-        seed: u64,
-        roughness: f64,
-    ) -> Result<Self, String> {
-        self.region_at_scale(
-            kernel,
-            (frame, footprint),
-            seed,
-            roughness,
-            Scale::default(),
-        )
-    }
-    pub fn region_at_scale(
-        &self,
-        kernel: &dyn SpatialKernel,
-        (frame, footprint): (Bounds, Option<&atlas_map::RegionGeometry>),
         seed: u64,
         roughness: f64,
         scale: Scale,

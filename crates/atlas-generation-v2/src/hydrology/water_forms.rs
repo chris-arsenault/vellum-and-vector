@@ -210,10 +210,8 @@ impl WaterNetwork {
             r.id,
             Earthwork::ChannelBed,
             &r.geometry,
-            [
-                r.width_m * (0.5 + 1.5 * c.incision),
-                -r.depth_m * (0.4 + 1.6 * c.incision),
-            ],
+            r.width_m * (0.5 + 1.5 * c.incision),
+            -r.depth_m * (0.4 + 1.6 * c.incision),
         )? {
             works.push(work);
         }
@@ -272,7 +270,8 @@ fn mouth(
                     r.id,
                     Earthwork::ShoreAccretion,
                     &g,
-                    [r.width_m * 1.4, r.depth_m * 0.4],
+                    r.width_m * 1.4,
+                    r.depth_m * 0.4,
                 )? {
                     works.push(a);
                 }
@@ -289,7 +288,8 @@ fn mouth(
                     r.id,
                     Earthwork::Alluvium,
                     &g,
-                    [r.width_m * 0.6, r.depth_m * 0.25],
+                    r.width_m * 0.6,
+                    r.depth_m * 0.25,
                 )? {
                     works.push(a);
                 }

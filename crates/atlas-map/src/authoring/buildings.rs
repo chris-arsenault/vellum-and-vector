@@ -28,12 +28,13 @@ struct Placement {
 impl Planner<'_> {
     pub(super) fn place_building(
         &self,
-        (building_id, plot_id): (crate::Id, crate::Id),
+        new_id: &mut dyn FnMut() -> crate::Id,
         use_: &str,
         [x, y]: [f64; 2],
         name: Option<&str>,
         creator: Option<crate::Id>,
     ) -> Result<Draft, String> {
+        let (building_id, plot_id) = (new_id(), new_id());
         let use_ = Use::parse(use_).ok_or_else(|| format!("{use_} is not a building use"))?;
         let yard = self.empty_yard(Position::xy(x, y))?;
         let anchor = match yard {
