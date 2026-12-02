@@ -86,12 +86,8 @@ const SLOPE_SIGMA_METRES: f64 = 25_000.;
 const ASPECT_C: f64 = 75.;
 /// How much the wind stretches maritime reach downwind and shortens it upwind.
 const ONSHORE: f64 = 0.55;
-/// Warming of air over and beside water a warm current carries poleward.
-const WARM_WAKE_C: f64 = 4.;
-/// Chill of air over and beside water upwelling from the deep.
-const UPWELLING_C: f64 = 4.;
-/// Spread over which the sea's own warmth or chill reaches the nearby shore.
-const SEA_AIR_SIGMA_METRES: f64 = 120_000.;
+/// Air over open water sits about this far below the water's own temperature.
+const SEA_AIR_OFFSET_C: f64 = 1.;
 
 // Propagate maritime access through low passes and downwind. Mountain crossings expend
 // reach in proportion to ascent, so neighbouring valleys can have distinct seasonal ranges;
@@ -200,39 +196,64 @@ fn relief(d: &ClimateDomain) -> Relief {
         poleward_rise,
     }
 }
-/// The warming, positive, or chill, negative, that nearby seas give their air: warm
-/// current wakes against upwelling cold water, spread from the sea onto the shore.
-fn sea_air(d: &ClimateDomain, ocean: &Ocean) -> Vec<f64> {
+/// Sea-level air at a latitude under the default calibration, before the sea, the
+/// interior or the ground move it; air over water departs from this as the water does.
+fn default_air(lat_degrees: f64) -> f64 {
+    let c = ThermalControls::default();
+    28. + c.warmth_c - c.latitude_contrast_c * lat_degrees.to_radians().sin().powi(2)
+}
+/// How far the air the sea gives each station departs from the default air of its
+/// latitude. Over water the air takes the water's own temperature, carried there by the
+/// currents. Land takes the departure of the sea upwind, traced back along the wind; where
+/// no sea lies within reach upwind it takes that of the sea nearest about it.
+fn marine_air(d: &ClimateDomain, ocean: &Ocean, wind: &Wind, reach: f64) -> Vec<f64> {
     let grid = &d.topo.grid;
-    let marine: Vec<_> = (0..grid.count())
-        .map(|i| ocean.sample(grid.point(i)))
+    let over_sea = |p: Point| {
+        ocean
+            .sample(p)
+            .map(|m| m.temperature_c - SEA_AIR_OFFSET_C - default_air(d.lat(p)))
+    };
+    let sea: Vec<Option<f64>> = (0..grid.count()).map(|i| over_sea(grid.point(i))).collect();
+    let weight: Vec<f64> = sea
+        .iter()
+        .map(|s| f64::from(u8::from(s.is_some())))
         .collect();
-    let sigma = SEA_AIR_SIGMA_METRES.max(d.step());
-    let sea = grid.blur(
-        &marine
-            .iter()
-            .map(|m| f64::from(u8::from(m.is_some())))
-            .collect::<Vec<_>>(),
-        sigma,
-    );
-    let heat = grid.blur(
-        &marine
-            .iter()
-            .map(|m| {
-                m.map_or(0., |m| {
-                    WARM_WAKE_C * m.warm_wake - UPWELLING_C * m.upwelling
-                })
-            })
-            .collect::<Vec<_>>(),
-        sigma,
-    );
-    heat.iter()
-        .zip(&sea)
-        .map(|(h, s)| if *s > 1e-6 { h / s } else { 0. })
+    let sum: Vec<f64> = sea.iter().map(|s| s.unwrap_or(0.)).collect();
+    let sigma = (reach * 0.5).max(d.step());
+    let (weight, sum) = (grid.blur(&weight, sigma), grid.blur(&sum, sigma));
+    let step = d.step();
+    let steps = (3. * reach / step).ceil() as usize;
+    (0..grid.count())
+        .map(|i| {
+            if let Some(s) = sea[i] {
+                return s;
+            }
+            let mut p = grid.point(i);
+            for _ in 0..steps {
+                let dir = unit(wind.near(p).vector);
+                if dir == [0., 0.] {
+                    break;
+                }
+                p = [p[0] - dir[0] * step, p[1] - dir[1] * step];
+                match grid.chart(p) {
+                    Some(q) => p = q,
+                    None => break,
+                }
+                if let Some(s) = over_sea(p) {
+                    return s;
+                }
+            }
+            if weight[i] > 1e-6 {
+                sum[i] / weight[i]
+            } else {
+                0.
+            }
+        })
         .collect()
 }
-/// Temperature runs after wind and currents: sea air reaches inland as the wind carries
-/// it, and warm current wakes and upwelling seas warm or chill the air beside them.
+/// Temperature runs after wind and currents. Air over the sea takes the water's own
+/// temperature, which the currents carried there; the wind carries that sea air inland,
+/// far downwind of a coast and barely past it upwind. Controls shift the air from there.
 pub fn temperature(
     d: &ClimateDomain,
     up: &Upstream<'_>,
@@ -263,7 +284,12 @@ pub fn temperature(
     let forcing = d.forcing(up)?;
     let maritime = maritime_cost(d, up.get::<Wind>()?);
     let relief = relief(d);
-    let sea_air = sea_air(d, up.get::<Ocean>()?);
+    let marine = marine_air(
+        d,
+        up.get::<Ocean>()?,
+        up.get::<Wind>()?,
+        c.maritime_reach_metres,
+    );
     // Isotherms meander as planetary waves do, most widely in the middle latitudes.
     let belt = Noise::new(
         Chance::for_seed(seed, "climate.thermal.belts"),
@@ -279,9 +305,10 @@ pub fn temperature(
         let lat = (geographic + swing * d.world.sample(p, |q| belt.signed(q))).to_radians();
         let inland = 1. - (-maritime[i] / c.maritime_reach_metres).exp();
         // Interiors bake in the subtropics and freeze toward the poles; basins hold the
-        // extreme of whichever their latitude gives.
+        // extreme of whichever their latitude gives. Coasts take the sea's air, so a
+        // subtropical interior's +8 over the default air stands some 5–6 °C above its coast.
         let continental = c.seasonality
-            * (5. * smooth(1. - (band - 24.).abs() / 18.) - 9. * smooth((band - 42.) / 24.));
+            * (8. * smooth(1. - (band - 24.).abs() / 18.) - 9. * smooth((band - 42.) / 24.));
         let basin = relief.enclosure[i];
         let range = (3. + lat.sin().abs() * (9. + 25. * inland + 10. * basin)) * c.seasonality;
         let ground = relief.ground[i];
@@ -293,7 +320,7 @@ pub fn temperature(
             + (ASPECT_C * relief.poleward_rise[i]).clamp(-2.5, 2.5) * smooth(band / 35.);
         let mean = 28. + c.warmth_c - c.latitude_contrast_c * lat.sin().powi(2) - lapse * ground
             + inland * continental
-            + (1. - inland) * sea_air[i]
+            + (1. - inland) * marine[i]
             + local;
         if let Some(old) = parent.and_then(|v| v.field.at(p).zip(v.sample(p))) {
             let ([_, _, parent_ground, parent_local], temp) = old;

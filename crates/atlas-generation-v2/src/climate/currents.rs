@@ -1,4 +1,6 @@
-use super::{grid::Field, unit, ClimateAnchor, ClimateDomain, ClimateForcing, Wind};
+use super::{
+    grid::Field, sea_equilibrium, unit, ClimateAnchor, ClimateDomain, ClimateForcing, Wind,
+};
 use crate::{
     chance::{Chance, Scatter},
     geography::Upstream,
@@ -52,6 +54,15 @@ const UPWELLING_DEGREES: f64 = 2.;
 /// Half-width, in degrees of latitude, of the band where the trades part surface water
 /// either side of the equator and cold water rises.
 const EQUATORIAL_DEGREES: f64 = 4.;
+/// How far, in degrees of arc, water at unit current speed carries the warmth or chill of
+/// where it came from before settling to the latitude it has reached.
+const HEAT_REACH_DEGREES: f64 = 25.;
+/// Chill of water upwelling from below, at full strength.
+const UPWELLING_CHILL_C: f64 = 7.;
+/// Warmth a magical pressure wake gives the water, at full strength.
+const PRESSURE_WARMTH_C: f64 = 6.;
+/// Spread, in degrees of latitude, over which eddies mix the water's heat sideways.
+const EDDY_MIXING_DEGREES: f64 = 2.;
 /// Current streamline starts lie this many station steps apart.
 const CURRENT_SPACING_STEPS: f64 = 6.;
 /// Steps traced along each current streamline, each a tenth of the spacing between starts.
@@ -80,25 +91,33 @@ pub struct Marine {
     pub exposure: f64,
     pub upwelling: f64,
     pub warm_wake: f64,
+    /// Mean surface temperature of the water, °C.
+    pub temperature_c: f64,
 }
+/// Each station holds the current, exposure, upwelling, warm wake, storminess, the water's
+/// surface temperature and the signed coast distance that says whether it is sea.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Ocean {
     pub routes: Vec<CurrentRoute>,
     pub storms: Vec<StormTrack>,
-    field: Field<7>,
+    field: Field<8>,
     water: Option<Geometry>,
 }
 impl Ocean {
-    /// Interpolated climate support. Exact coastal sites can query the accepted
-    /// water polygon with sample_in, including narrow channels below station spacing.
-    pub fn sample(&self, p: Point) -> Option<Marine> {
-        let [x, y, exposure, upwelling, warm_wake, _, coast] = self.field.at(p)?;
-        (coast <= 0.).then_some(Marine {
+    fn read([x, y, exposure, upwelling, warm_wake, _, temperature_c, _]: [f64; 8]) -> Marine {
+        Marine {
             vector: [x, y],
             exposure,
             upwelling,
             warm_wake,
-        })
+            temperature_c,
+        }
+    }
+    /// Interpolated climate support. Exact coastal sites can query the accepted
+    /// water polygon with sample_in, including narrow channels below station spacing.
+    pub fn sample(&self, p: Point) -> Option<Marine> {
+        let values = self.field.at(p)?;
+        (values[7] <= 0.).then(|| Self::read(values))
     }
     pub fn sample_in(&self, k: &dyn SpatialKernel, p: Point) -> Result<Option<Marine>, String> {
         let Some(q) = self.field.grid.chart(p) else {
@@ -116,13 +135,7 @@ impl Ocean {
         )? {
             return Ok(None);
         }
-        let [x, y, exposure, upwelling, warm_wake, _, _] = self.field.clamped(q);
-        Ok(Some(Marine {
-            vector: [x, y],
-            exposure,
-            upwelling,
-            warm_wake,
-        }))
+        Ok(Some(Self::read(self.field.clamped(q))))
     }
     /// Storminess at any point of the ground, over sea and the land storms cross, from
     /// nought to one.
@@ -325,6 +338,75 @@ fn upwelling(d: &ClimateDomain, wind: &Wind) -> Vec<f64> {
             let coastal = smooth(away / 0.6) * (coast / reach).exp();
             let equatorial = smooth(1. - lat.abs() / EQUATORIAL_DEGREES) * smooth(-tx / 0.6);
             (coastal + 0.7 * equatorial).clamp(0., 1.)
+        })
+        .collect()
+}
+/// The temperature of the water at each sea station before upwelling: the equilibrium of
+/// the latitudes it has come through, weighted toward the most recent, so it keeps the
+/// warmth or chill of where it came from for a reach that grows with its speed. Water
+/// whose path upstream runs off the ground or onto a shore keeps the temperature it had
+/// there. Eddies then mix the heat sideways among neighbouring water.
+fn carried_temperature(d: &ClimateDomain, flow: &[Point]) -> Vec<f64> {
+    let grid = &d.topo.grid;
+    let sea: Vec<f64> = d
+        .topo
+        .values
+        .iter()
+        .map(|v| f64::from(u8::from(v[1] <= 0.)))
+        .collect();
+    let along: Vec<f64> = advected_temperature(d, flow)
+        .iter()
+        .zip(&sea)
+        .map(|(t, s)| t * s)
+        .collect();
+    let sigma = d.degrees(EDDY_MIXING_DEGREES).max(d.step());
+    let (heat, water) = (grid.blur(&along, sigma), grid.blur(&sea, sigma));
+    (0..grid.count())
+        .map(|i| {
+            if water[i] > 1e-6 {
+                heat[i] / water[i]
+            } else {
+                sea_equilibrium(d.lat(grid.point(i)))
+            }
+        })
+        .collect()
+}
+fn advected_temperature(d: &ClimateDomain, flow: &[Point]) -> Vec<f64> {
+    let grid = &d.topo.grid;
+    let field = Field::from_fn(grid, |i, _| flow[i]);
+    let ds = d.step() * 0.5;
+    (0..grid.count())
+        .map(|i| {
+            let p = grid.point(i);
+            let here = sea_equilibrium(d.lat(p));
+            let [x, y] = flow[i];
+            let reach = d.degrees(HEAT_REACH_DEGREES * x.hypot(y).min(2.));
+            if d.topo.values[i][1] > 0. || reach < ds {
+                return here;
+            }
+            let (mut sum, mut weight, mut travelled) = (0., 0., 0.);
+            let mut pos = p;
+            let mut last = here;
+            while travelled < 3. * reach {
+                last = sea_equilibrium(d.lat(pos));
+                let w = (-travelled / reach).exp() * ds;
+                sum += w * last;
+                weight += w;
+                let [u, v] = field.clamped(pos);
+                let speed = u.hypot(v);
+                if speed <= 1e-6 {
+                    break;
+                }
+                let back = [pos[0] - u / speed * ds, pos[1] - v / speed * ds];
+                match grid.chart(back) {
+                    Some(q) if d.topo(q)[1] <= 0. => pos = q,
+                    _ => break,
+                }
+                travelled += ds;
+            }
+            // The rest of the path's weight lies beyond where the trace ended.
+            let tail = (-travelled / reach).exp() * reach;
+            (sum + tail * last) / (weight + tail)
         })
         .collect()
 }
@@ -625,6 +707,33 @@ fn world_straits(
     Ok(routes)
 }
 
+/// Authored routes replace any of the same identity, once each is shown to run through
+/// connected water.
+fn adopt_pins(
+    k: &dyn SpatialKernel,
+    water: &Geometry,
+    pins: &[CurrentRoute],
+    routes: &mut Vec<CurrentRoute>,
+) -> Result<(), String> {
+    for pin in pins {
+        if pin.points.len() < 2
+            || pin.points.iter().flatten().any(|x| !x.is_finite())
+            || !pin.width_metres.is_finite()
+            || pin.width_metres <= 0.
+            || !pin.strength.is_finite()
+            || pin.strength < 0.
+            || !k.relation(water, &line(&pin.points), Predicate::Covers)?
+        {
+            return Err(format!(
+                "Pinned current {} needs a connected marine corridor",
+                pin.id
+            ));
+        }
+        routes.retain(|r| r.id != pin.id);
+        routes.push(pin.clone());
+    }
+    Ok(())
+}
 /// The basin that streamlines of the solved circulation are published under.
 fn circulation_basin() -> Id {
     Id::from_name("V2 climate ocean circulation")
@@ -709,6 +818,13 @@ pub fn ocean_circulation(
         None => surface_flow(d, wind, c),
     };
     let rising = upwelling(d, wind);
+    // A region takes its parent's sea temperature, which already holds its upwelling.
+    let carried = match parent {
+        Some(old) => (0..d.topo.grid.count())
+            .map(|i| old.field.clamped(d.topo.grid.point(i))[6])
+            .collect(),
+        None => carried_temperature(d, &flow),
+    };
     let mut routes = vec![];
     if let Some(water) = &d.water {
         routes = if let Some(old) = parent {
@@ -719,23 +835,7 @@ pub fn ocean_circulation(
             found.extend(pressure_routes(k, d, water, sources)?);
             found
         };
-        for pin in &c.pinned_routes {
-            if pin.points.len() < 2
-                || pin.points.iter().flatten().any(|x| !x.is_finite())
-                || !pin.width_metres.is_finite()
-                || pin.width_metres <= 0.
-                || !pin.strength.is_finite()
-                || pin.strength < 0.
-                || !k.relation(water, &line(&pin.points), Predicate::Covers)?
-            {
-                return Err(format!(
-                    "Pinned current {} needs a connected marine corridor",
-                    pin.id
-                ));
-            }
-            routes.retain(|r| r.id != pin.id);
-            routes.push(pin.clone());
-        }
+        adopt_pins(k, water, &c.pinned_routes, &mut routes)?;
     } else if !c.pinned_routes.is_empty() {
         return Err("Pinned current has no marine support".into());
     }
@@ -806,10 +906,16 @@ pub fn ocean_circulation(
         // layer runs deep: water driven off such a shore rises from that warm layer, not
         // from the cold water a slow equatorward current holds near the surface.
         let poleward = velocity[1] * d.lat(p).signum();
-        let carried = smooth(poleward / 0.9);
+        let warm_layer = smooth(poleward / 0.9);
         let upwell =
-            (rising[i] * (1. - 0.85 * carried) + m.pressure_upwelling * 0.65).clamp(0., 1.);
-        let wake = (carried + m.pressure_wake * 0.8).clamp(0., 1.);
+            (rising[i] * (1. - 0.85 * warm_layer) + m.pressure_upwelling * 0.65).clamp(0., 1.);
+        let wake = (warm_layer + m.pressure_wake * 0.8).clamp(0., 1.);
+        let temperature = if parent.is_some() {
+            carried[i]
+        } else {
+            (carried[i] - UPWELLING_CHILL_C * upwell + PRESSURE_WARMTH_C * m.pressure_wake)
+                .max(sea_equilibrium(90.))
+        };
         let track = traces
             .nearest(p)
             .map_or(0., |(_, distance)| (-distance / (d.step() * 2.)).exp());
@@ -827,11 +933,12 @@ pub fn ocean_circulation(
             upwell,
             wake,
             storm,
+            temperature,
             coast,
         ];
         parent.and_then(|v| v.field.at(p)).map_or(local, |old| {
             let mut data = std::array::from_fn(|i| mix(old[i], local[i], fade));
-            data[6] = coast;
+            data[7] = coast;
             data
         })
     });

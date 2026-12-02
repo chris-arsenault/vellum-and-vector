@@ -80,15 +80,17 @@ pub enum ClimateBand {
     Temperature,
     SeasonalRange,
     MarineExposure,
+    SeaTemperature,
     WindSpeed,
     Precipitation,
     Aridity,
 }
 impl ClimateBand {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Temperature,
         Self::SeasonalRange,
         Self::MarineExposure,
+        Self::SeaTemperature,
         Self::WindSpeed,
         Self::Precipitation,
         Self::Aridity,
@@ -96,7 +98,7 @@ impl ClimateBand {
     pub fn owner(self) -> &'static str {
         match self {
             Self::Temperature | Self::SeasonalRange => THERMAL,
-            Self::MarineExposure => OCEAN,
+            Self::MarineExposure | Self::SeaTemperature => OCEAN,
             Self::WindSpeed => WIND,
             Self::Precipitation | Self::Aridity => MOISTURE,
         }
@@ -111,6 +113,12 @@ impl ClimateBand {
                 (0., 55.),
             ),
             Self::MarineExposure => ("marine-exposure", "Marine exposure", "relative", (0., 1.)),
+            Self::SeaTemperature => (
+                "sea-temperature",
+                "Sea surface temperature",
+                "°C",
+                (-2., 32.),
+            ),
             Self::WindSpeed => ("wind-speed", "Prevailing wind speed", "relative", (0., 1.6)),
             Self::Precipitation => (
                 "precipitation",
@@ -145,6 +153,7 @@ impl ClimateBand {
             Self::Temperature => t.sample(p)?.mean_c,
             Self::SeasonalRange => t.sample(p)?.seasonal_range_c,
             Self::MarineExposure => o.sample(p)?.exposure,
+            Self::SeaTemperature => o.sample(p)?.temperature_c,
             Self::WindSpeed => {
                 let [x, y] = w.sample(p)?.vector;
                 x.hypot(y)

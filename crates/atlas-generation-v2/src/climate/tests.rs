@@ -349,6 +349,27 @@ fn gyres_run_swift_western_currents_and_upwell_on_eastern_shores() {
             e.upwelling,
             w.upwelling
         );
+        // Poleward of the high, water carried up the western shore is far warmer than the
+        // water brought down the eastern shore at the same latitude.
+        let poleward = lat + 6. * pole;
+        let (w, e) = (
+            flow(west + 50_000., poleward),
+            flow(east - 50_000., poleward),
+        );
+        assert!(
+            w.temperature_c > e.temperature_c + 4.,
+            "{} vs {} at {poleward}",
+            w.temperature_c,
+            e.temperature_c
+        );
+        // The air over the sea takes the water's warmth or chill, so the ocean is not one
+        // band of temperature from shore to shore.
+        let air = |x: f64| c.thermal.sample([x, row(poleward)]).unwrap().mean_c;
+        let (warm, cold) = (air(west + 50_000.), air(east - 50_000.));
+        assert!(
+            warm > cold + 4.,
+            "air {warm} over the west, {cold} over the east"
+        );
     }
 }
 /// Temperature on a 3000 km square, land between `west` and `east` metres, with extra
@@ -367,14 +388,15 @@ fn interiors_basins_plateaus_and_downwind_coasts_shape_temperature() {
     let row = |lat| crate::scale::Geography::default().northing(Bounds(0., 0., 3e6, 3e6), lat);
     let flat = |_| 0.;
     let at = |t: &Thermal, p| t.sample(p).unwrap();
-    // Interiors bake in the subtropics and freeze toward the poles.
+    // Interiors bake in the subtropics and freeze toward the poles, against the middle of a
+    // strip of land the sea air reaches across.
     for (lat, sign) in [(24., 1.), (60., -1.)] {
         let p = [1_500_000., row(lat)];
         let wide = at(&heat(300_000., 2_700_000., p, flat), p).mean_c;
         let thin = at(&heat(1_400_000., 1_600_000., p, flat), p).mean_c;
         assert!(
-            sign * (wide - thin) > 2.5,
-            "interior {wide} vs coast {thin} at {lat}°"
+            sign * (wide - thin) > 1.5,
+            "interior {wide} vs strip {thin} at {lat}°"
         );
     }
     // Sea air reaches farther inland downwind: westerlies at 45° carry it east.

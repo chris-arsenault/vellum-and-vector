@@ -82,6 +82,15 @@ fn anchors_valid(anchors: &[ClimateAnchor]) -> bool {
             && a.radius_metres > 0.
     })
 }
+/// The temperature, °C, open water settles to at a latitude when nothing carries heat to
+/// or from it: warm near the equator, near freezing toward the poles. Ocean circulation
+/// carries water away from it; temperature reads the departure.
+pub(super) fn sea_equilibrium(lat_degrees: f64) -> f64 {
+    const EQUATOR_C: f64 = 28.;
+    const POLE_CONTRAST_C: f64 = 30.;
+    const FREEZING_C: f64 = -1.8;
+    (EQUATOR_C - POLE_CONTRAST_C * lat_degrees.to_radians().sin().powi(2)).max(FREEZING_C)
+}
 pub(super) fn unit([x, y]: Point) -> Point {
     let len = x.hypot(y);
     if len <= 1e-10 {
