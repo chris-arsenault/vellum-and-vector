@@ -1,9 +1,30 @@
-//! Runs one magical craft on the ground as everything before it left it.
+//! Runs the processes that work on the drainage station lattice of the ground as
+//! everything before them left it: the language families and the magical crafts.
 use super::*;
 use crate::{
     crafts::{self, Ground},
     hydrology::{Domain, Mesh},
 };
+
+pub(super) fn languages(
+    k: &dyn SpatialKernel,
+    stage: &Stage<'_>,
+    g: &Geology,
+    up: &Upstream<'_>,
+    seed: u64,
+    lineage: Lineage,
+) -> Result<Outcome, String> {
+    let terrain = g.terrain_before(k, Some(up.owner()))?;
+    let climate = physical::station_climate(k, up)?;
+    let d = Domain::new(k, &terrain, stage.settings, lineage, &climate)?;
+    let m = Mesh::sample(&d, seed)?;
+    let ground = Ground { d: &d, m: &m, seed };
+    Ok(Outcome::Families(LanguageFamilies::spread(
+        &ground,
+        up.get()?,
+        &stage.controls::<LanguageFamilies>()?,
+    )?))
+}
 
 pub(super) fn craft(
     k: &dyn SpatialKernel,

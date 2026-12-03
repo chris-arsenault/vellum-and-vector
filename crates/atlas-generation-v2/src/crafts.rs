@@ -17,12 +17,12 @@ mod aurora;
 mod fire;
 mod greenwood;
 mod hallowed;
-mod lattice;
+pub(crate) mod lattice;
 mod meeting;
 mod pressure;
 mod salt;
 #[cfg(test)]
-mod testing;
+pub(crate) mod testing;
 mod veil;
 mod view;
 pub use view::{GroundAlteration, Magic};

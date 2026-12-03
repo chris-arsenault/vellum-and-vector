@@ -124,6 +124,7 @@ impl Stage<'_> {
                 &domain,
                 seed,
                 &self.controls::<IceGeography>()?,
+                up.get::<crate::past::WorldPast>()?,
                 self.parent.and_then(IceGeography::get),
             )?),
             WaterNetwork::ID => {

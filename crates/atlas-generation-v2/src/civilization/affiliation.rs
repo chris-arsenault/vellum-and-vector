@@ -119,7 +119,7 @@ impl Cultures {
             }
         }
         for kind in Affiliation::ALL {
-            seed_identities(d, s, c, kind, seed, &mut out)?;
+            seed_identities(d, up, c, kind, seed, &mut out)?;
             mix_communities(d, up, c, kind, parent, &mut out)?;
         }
         for (site, ids) in &c.enclaves {
@@ -230,12 +230,22 @@ impl Realms {
 }
 fn seed_identities(
     d: &Domain<'_>,
-    s: &Settlements,
+    up: &Upstream<'_>,
     c: &CultureControls,
     kind: Affiliation,
     seed: u64,
     out: &mut Cultures,
 ) -> Result<(), String> {
+    let s = up.get::<Settlements>()?;
+    // A language descends from the family whose speech first reached its seat.
+    let families = up.optional::<crate::languages::LanguageFamilies>()?;
+    let descends = |at: Point| -> Option<Id> {
+        (kind == Affiliation::Language)
+            .then_some(families)
+            .flatten()
+            .and_then(|f| f.at(at))
+            .map(|f| f.id)
+    };
     let n = kind.index();
     let draw = Chance::for_seed(seed, "identity nuclei").nth(n as i32);
     let mut roots = Vec::new();
@@ -287,7 +297,9 @@ fn seed_identities(
         let Some(extent) = d.dry(&shape)? else {
             continue;
         };
-        let family = family.unwrap_or_else(|| *first.get_or_insert_with(|| child(id, "family")));
+        let family = family
+            .or_else(|| descends(site.center))
+            .unwrap_or_else(|| *first.get_or_insert_with(|| child(id, "family")));
         out.identities.push(Identity {
             id,
             family,

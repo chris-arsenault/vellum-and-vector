@@ -1,0 +1,108 @@
+use super::*;
+use atlas_gis::geometry::NativeGeos;
+use atlas_map::regions::rectangle;
+
+fn offer(n: u8, layer: &str, kind: &str, area: Bounds) -> Offer {
+    Offer {
+        id: Id::v5(Id::NIL, &[n]),
+        layer: layer.into(),
+        kind: kind.into(),
+        geometry: rectangle(area),
+        owner: "test".into(),
+        attributes: json!({}),
+    }
+}
+fn place(o: &Offer) -> Option<&str> {
+    o.attributes.get("place").and_then(Value::as_str)
+}
+
+/// Reference records are left out, mapped records shown as they are, and standalone
+/// places marked; land is a continent or an island by its size.
+#[test]
+fn publication_hides_reference_maps_the_rest_and_marks_places() {
+    let k = NativeGeos::new(0.01).unwrap();
+    let shown = compose(
+        &k,
+        vec![
+            offer(
+                1,
+                "magic",
+                "aurora:deposition-potential",
+                Bounds(0., 0., 1., 1.),
+            ),
+            offer(2, "soils", "alluvial", Bounds(0., 0., 1., 1.)),
+            offer(3, "lakes", "lake", Bounds(0., 0., 1_000., 1_000.)),
+            offer(4, "landmasses", "landmass", Bounds(0., 0., 2.0e6, 1.0e6)),
+            offer(
+                5,
+                "landmasses",
+                "landmass",
+                Bounds(0., 0., 10_000., 10_000.),
+            ),
+        ],
+    )
+    .unwrap();
+    let ids: Vec<Id> = shown.iter().map(|o| o.id).collect();
+    assert!(
+        !ids.contains(&Id::v5(Id::NIL, &[1])),
+        "a reference record was shown"
+    );
+    let soil = shown.iter().find(|o| o.kind == "alluvial").unwrap();
+    assert_eq!(place(soil), None);
+    let lake = shown.iter().find(|o| o.kind == "lake").unwrap();
+    assert_eq!(place(lake), Some("lake"));
+    let lands: Vec<_> = shown
+        .iter()
+        .filter(|o| o.kind == "landmass")
+        .map(place)
+        .collect();
+    assert!(lands.contains(&Some("continent")) && lands.contains(&Some("island")));
+}
+
+/// Forest patches near each other join into one named forest, a distant patch into
+/// another; each patch stays on the biome map too.
+#[test]
+fn nearby_forest_patches_join_into_one_place() {
+    let k = NativeGeos::new(0.01).unwrap();
+    let shown = compose(
+        &k,
+        vec![
+            offer(1, "biomes", "forest", Bounds(0., 0., 50_000., 50_000.)),
+            offer(
+                2,
+                "biomes",
+                "deepwood",
+                Bounds(60_000., 0., 90_000., 40_000.),
+            ),
+            offer(
+                3,
+                "biomes",
+                "forest",
+                Bounds(500_000., 0., 550_000., 50_000.),
+            ),
+        ],
+    )
+    .unwrap();
+    let forests: Vec<_> = shown
+        .iter()
+        .filter(|o| place(o) == Some("forest"))
+        .collect();
+    assert_eq!(forests.len(), 2, "two forests, the near patches joined");
+    let joined = forests
+        .iter()
+        .find(|o| o.kind == "forest-region")
+        .expect("the near patches form one forest");
+    assert_eq!(
+        joined.attributes["members"].as_array().map(Vec::len),
+        Some(2)
+    );
+    // The far patch is a forest by itself: it keeps its identity as the place.
+    assert!(forests.iter().any(|o| o.id == Id::v5(Id::NIL, &[3])));
+    assert_eq!(
+        shown
+            .iter()
+            .filter(|o| o.layer == "biomes" && o.kind != "forest-region")
+            .count(),
+        3
+    );
+}

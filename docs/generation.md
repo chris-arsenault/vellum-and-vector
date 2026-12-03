@@ -38,6 +38,51 @@ records where they meet. Veil tears where two crafts strain against each other. 
 records what its wards hold back of every earlier craft. Crafts change ice, rivers,
 coasts, rock and the air that ecology reads through those products' effective views.
 
+The world's past heads the climate stage. No history is run. The world-past process draws
+three episodes from the seed: an older warm high stand, the last great cold with its
+fallen sea, and a later wetter pluvial. Every process that keeps evidence reads the same
+episodes, so their evidence agrees:
+
+- **Ice** reaches as far as the great cold's cooling and leaves relict sheets, troughs
+  and moraines there.
+- **Lakes** fill each hollow again under the pluvial's climate. Where that lake stood
+  higher, its dry bed and old shoreline remain.
+- **Rivers** that reach the open sea ran on down the shelf at the low stand. Their
+  drowned valleys lie off today's mouths.
+- **The high stand** left raised shores on low open coasts.
+- **Vents** carry a last eruption set by what feeds them: a moving structure, a spent
+  one, or a hot spot's track, where they grow older with distance from its head. Time
+  wears a cone lower and gullied. A vent is active, dormant or extinct by that age, and
+  Fire's veins are spent where their vent is extinct.
+- **Biome refugia** hold the habitat the pluvial or glacial climate gave their ground.
+
+Language families follow hydrology and come before the crafts. Homelands are drawn where
+the land is habitable. Each family's speech spreads on a rough front: fast along rivers
+and coasts, slowed by height, drought and cold, and slowest across the sea. The first
+family to arrive owns the ground. Each family speaks with one of the five atlas naming
+cultures in `atlas-names`, each built on a corpus of real place names. Neighbouring
+families use different cultures where possible. A culture's language descends from the
+family at its seat.
+
+Publication decides what the map shows. Every product offers its records to the
+gazetteer in `atlas-generation-v2`, which gives each kind one treatment:
+
+- A **reference** record stays in its product for later processes and is not shown.
+- A **mapped** record is shown as it is.
+- A **place** is shown and named.
+
+Places of a joining class (ranges, forests, deserts, marshes) that lie within the
+class's distance of each other join into one named place. A record with none to join
+is itself the place, and it keeps its identity and any name an author gave it.
+Landmasses are continents or islands by their size.
+
+Each place is named in the language of its ground (host `geology/naming`). Rivers,
+ranges, seas and other places of the land take the culture of the family that first
+spoke over them. Settlements, realms, peoples and landmarks take the living language
+whose region holds them, which speaks with its family's culture. Each family and living
+language draws its own names from that culture. The class adds its term: River,
+Mountains, Lake and so on. An authored name comes first, and no two places share a name.
+
 City maps compose district programs, principal ways and district boundaries within
 settlement envelopes. At street scale a selection overlapping a city district uses its
 program and tracts. A street selection elsewhere, and outdoor ground, use settlement

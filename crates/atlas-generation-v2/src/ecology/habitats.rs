@@ -1,5 +1,57 @@
 use super::*;
 use crate::geography::Upstream;
+use crate::past::{EpisodeKind, WorldPast};
+
+/// Share of the great cold's summer cooling the mean air felt on ground its ice left
+/// open: the ice reached far past where the air was only a little colder.
+const GLACIAL_MEAN_COOLING: f64 = 0.3;
+/// The past climates a refuge may be left from, latest first: the pluvial's wetter air and
+/// the great cold's colder air, each as a change to today's.
+struct Eras {
+    eras: Vec<Era>,
+}
+#[derive(Clone, Copy)]
+struct Era {
+    cooling_c: f64,
+    rain: f64,
+}
+impl Eras {
+    fn of(past: Option<&WorldPast>) -> Self {
+        let era = |kind, cooling: f64| {
+            past.and_then(|p| p.episode(kind)).map(|e| Era {
+                cooling_c: e.summer_cooling_c * cooling,
+                rain: e.rain,
+            })
+        };
+        Self {
+            eras: [
+                era(EpisodeKind::Pluvial, 1.),
+                era(EpisodeKind::GlacialMaximum, GLACIAL_MEAN_COOLING),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
+        }
+    }
+    /// The habitat the latest past climate that favoured another than today's gave this
+    /// site, if one did.
+    fn habitat(&self, today: &Site, habitat: impl Fn(&Site) -> Habitat) -> Option<Habitat> {
+        let now = habitat(today);
+        self.eras
+            .iter()
+            .map(|e| {
+                habitat(&Site {
+                    air: Atmosphere {
+                        mean_c: today.air.mean_c - e.cooling_c,
+                        annual_mm: today.air.annual_mm * e.rain,
+                        aridity: today.air.aridity / e.rain.max(0.1),
+                    },
+                    ..*today
+                })
+            })
+            .find(|&h| h != now)
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Habitat {
@@ -130,6 +182,7 @@ impl Biomes {
         let mut groups = std::collections::BTreeMap::<(Habitat, Habitat), Vec<Geometry>>::new();
         let mut details = vec![];
         let draw = Chance::for_seed(seed, "ecological refugia");
+        let past = Eras::of(up.optional::<WorldPast>()?);
         for (i, g) in cells(d, seed, 3.5 + 3.5 * c.diversity)?
             .into_iter()
             .enumerate()
@@ -140,12 +193,18 @@ impl Biomes {
             let n = perturb(seed, p, spacing * 2.);
             let mix = suitability(&site, soil, n, c, spacing);
             let prior = previous.patch(p)?;
-            if prior.is_some() || draw.unit(p) < c.refugia * (1. - mix.primary_share) {
+            // A refuge holds on where a past climate favoured another habitat than
+            // today's; the more contested today's habitat, the likelier it survives.
+            let refuge = past
+                .habitat(&site, |s| suitability(s, soil, n, c, spacing).primary)
+                .filter(|_| draw.unit(p) < c.refugia * (1. - mix.primary_share));
+            if prior.is_some() || refuge.is_some() {
                 let mut v = mix;
                 if let Some(old) = prior {
                     v.secondary = old.value.primary
-                } else {
-                    std::mem::swap(&mut v.primary, &mut v.secondary)
+                } else if let Some(h) = refuge {
+                    v.secondary = v.primary;
+                    v.primary = h;
                 }
                 let radius = spacing * draw.between([p[1], p[0]], [0.19, 0.47]);
                 let shape = lobe(
@@ -448,5 +507,59 @@ fn saline_habitat(s: &Site, g: SoilSample) -> Habitat {
         Habitat::SaltPan
     } else {
         Habitat::BarrowHeath
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A dry steppe today was grassland in the wetter pluvial, and cold ground was tundra in
+    /// the great cold: refuges can hold those habitats. A world without that past, or a
+    /// site its climates left alike, leaves none.
+    #[test]
+    fn refuges_hold_the_habitats_past_climates_gave() {
+        let site = |mean_c: f64, annual_mm: f64| Site {
+            rock: crate::structure::Material::Shield,
+            z: 200.,
+            slope: 0.01,
+            air: Atmosphere {
+                mean_c,
+                annual_mm,
+                aridity: 400. / annual_mm,
+            },
+        };
+        let classify = |s: &Site| {
+            if s.air.mean_c < 0. {
+                Habitat::Tundra
+            } else if s.air.annual_mm < 300. {
+                Habitat::Desert
+            } else if s.air.annual_mm < 700. {
+                Habitat::Grassland
+            } else {
+                Habitat::Forest
+            }
+        };
+        let past = WorldPast::draw(
+            1,
+            &crate::past::PastControls {
+                pluvial: 1.,
+                glaciation: 0.5,
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap();
+        let eras = Eras::of(Some(&past));
+        assert_eq!(
+            eras.habitat(&site(18., 250.), classify),
+            Some(Habitat::Grassland)
+        );
+        assert_eq!(
+            eras.habitat(&site(4., 900.), classify),
+            Some(Habitat::Tundra)
+        );
+        assert_eq!(eras.habitat(&site(25., 2000.), classify), None);
+        assert_eq!(Eras::of(None).habitat(&site(18., 250.), classify), None);
     }
 }

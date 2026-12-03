@@ -4,6 +4,8 @@ use crate::geography::Upstream;
 use atlas_hpc::{BitSet, CellQueue, Direction, MultiKeyHeap};
 #[path = "instructions.rs"]
 mod instructions;
+#[path = "water_past.rs"]
+mod past;
 #[path = "water_reshape.rs"]
 mod reshape;
 pub type RiverDeclarations<'a> = (
@@ -163,12 +165,19 @@ impl WaterNetwork {
             // Water reaching each hollow decides whether it holds a lake, how full, and
             // what spills on; the rivers then carry what the lakes let pass.
             let inflow = net.f.accumulate(d, &net.m, ice, &[])?;
-            let losses = water.basins(c, &mut net, &inflow)?;
+            let past = up.optional::<crate::past::WorldPast>()?;
+            let pluvial = past
+                .and_then(|p| p.episode(crate::past::EpisodeKind::Pluvial))
+                .map(Era::of);
+            let losses = water.basins(c, &mut net, &inflow, pluvial)?;
             let passed = net.f.accumulate(d, &net.m, ice, &losses)?;
             let (field, forms) = reshape::reshape(&net, c, &passed, seed)?;
             water.reshaping = Some(std::sync::Arc::new(field));
             water.landforms.extend(forms);
             water.emit_channels(c, &net, passed, seed)?;
+            if let Some(past) = past {
+                water.past_shores(d, &net.m, past)?;
+            }
         }
         water.pin_courses(d, c)?;
         water.realize_rivers(d, seed, declarations)?;
@@ -230,6 +239,7 @@ impl WaterNetwork {
         c: &WaterControls,
         net: &mut Drainage<'_, '_>,
         inflow: &Runoff,
+        pluvial: Option<Era>,
     ) -> Result<Vec<f64>, String> {
         let Drainage { d, m, f, bed } = net;
         let (d, m, bed_height) = (*d, &*m, &**bed);
@@ -255,11 +265,21 @@ impl WaterNetwork {
             for &i in &cells {
                 member.add(i);
             }
-            if let Some(fill) = Fill::of(c, m, f, inflow, &cells, &member) {
+            let hollow = Hollow {
+                cells: &cells,
+                member: &member,
+            };
+            if let Some(fill) = Fill::of(c, Era::TODAY, m, f, inflow, &hollow) {
+                // The wetter past filled the hollow higher, through the same drainage the
+                // lake below then closes.
+                let wet = pluvial.and_then(|era| Fill::of(c, era, m, f, inflow, &hollow));
                 if let Some(lip) = (!fill.closed).then_some(fill.lip) {
                     losses[lip] += fill.evaporation;
                 }
                 self.lake(d, m, f, &fill, bed_height)?;
+                if let Some(wet) = wet {
+                    self.pluvial(d, m, &fill, &wet, bed_height)?;
+                }
             }
             for &i in &cells {
                 member.clear(i);
@@ -268,6 +288,49 @@ impl WaterNetwork {
         Ok(losses)
     }
     /// Realize the lake a filled depression holds.
+    /// What the pluvial left where its lake stood higher than today's: the dry bed it
+    /// covered and the shoreline it drew.
+    fn pluvial(
+        &mut self,
+        d: &Domain<'_>,
+        m: &Mesh,
+        today: &Fill<'_>,
+        wet: &Fill<'_>,
+        bed_height: &CoastDistance<'_>,
+    ) -> Result<(), String> {
+        let higher = wet.level > today.level + PLUVIAL_RISE_M || today.flooded.is_empty();
+        if wet.flooded.is_empty() || !higher {
+            return Ok(());
+        }
+        let Some(old) = m.lake_outline(d, &wet.flooded, wet.level, bed_height)? else {
+            return Ok(());
+        };
+        let k = d.kernel;
+        let lake = d.id("lake", today.bed);
+        let bed = match self.lakes.iter().find(|w| w.id == lake) {
+            Some(w) => k.overlay(&old, &w.geometry, atlas_map::spatial::Overlay::Difference)?,
+            None => Some(old.clone()),
+        };
+        if let Some(bed) = bed.and_then(atlas_map::regions::polygon) {
+            self.landforms.push(HydroFeature::new(
+                d.id("pluvial lake bed", today.bed),
+                "geology",
+                "pluvial-lake-bed",
+                bed,
+                lake,
+            ));
+        }
+        if let Some(shore) = k.boundary(&old)? {
+            self.landforms.push(HydroFeature::new(
+                d.id("old shoreline", today.bed),
+                "geology",
+                "old-shoreline",
+                shore,
+                lake,
+            ));
+        }
+        Ok(())
+    }
     fn lake(
         &mut self,
         d: &Domain<'_>,
@@ -375,10 +438,37 @@ struct Fill<'a> {
 }
 /// Water open water loses in a year, in metres: evaporation rising with warmth, less the
 /// rain falling on it, and seepage into its bed; `closure` makes basins hold or lose more.
-fn open_water_loss(s: &Site, closure: f64) -> f64 {
+/// Metres the pluvial lake must stand above today's for its shore to show.
+const PLUVIAL_RISE_M: f64 = 2.;
+/// The climate a basin fills under: today's, or a past episode's.
+#[derive(Clone, Copy)]
+pub(super) struct Era {
+    /// Rain as a share of today's.
+    rain: f64,
+    /// Degrees colder than today.
+    cooling_c: f64,
+}
+impl Era {
+    const TODAY: Self = Self {
+        rain: 1.,
+        cooling_c: 0.,
+    };
+    fn of(e: &crate::past::Episode) -> Self {
+        Self {
+            rain: e.rain,
+            cooling_c: e.summer_cooling_c,
+        }
+    }
+}
+/// A hollow's stations, as a list and as a set.
+struct Hollow<'a> {
+    cells: &'a [usize],
+    member: &'a BitSet,
+}
+fn open_water_loss(s: &Site, closure: f64, era: Era) -> f64 {
     let t = s.climate;
-    let evaporation = (t.temperature_c + 10.).max(0.) * 45.;
-    let net = (evaporation - t.rainfall_mm_year).max(0.) / 1000.;
+    let evaporation = (t.temperature_c - era.cooling_c + 10.).max(0.) * 45.;
+    let net = (evaporation - t.rainfall_mm_year * era.rain).max(0.) / 1000.;
     (net + 0.05 * s.permeability) * (0.6 + 1.2 * closure)
 }
 impl<'a> Fill<'a> {
@@ -388,12 +478,13 @@ impl<'a> Fill<'a> {
     /// arrives, it stays dry and its rivers end there.
     fn of(
         c: &WaterControls,
+        era: Era,
         m: &Mesh,
         f: &Watershed,
         inflow: &Runoff,
-        cells: &[usize],
-        member: &'a BitSet,
+        hollow: &Hollow<'a>,
     ) -> Option<Self> {
+        let (cells, member) = (hollow.cells, hollow.member);
         let bed = *cells
             .iter()
             .min_by(|&&a, &&b| m.sites[a].height.total_cmp(&m.sites[b].height))?;
@@ -402,14 +493,17 @@ impl<'a> Fill<'a> {
             .copied()
             .filter(|&i| f.toward[i].is_some_and(|j| !member.has(j)))
             .min_by(|&a, &b| f.spill[a].total_cmp(&f.spill[b]))?;
-        // All the water gathered in the hollow passes the cell it would leave by.
-        let arriving = cells.iter().map(|&i| inflow.runoff[i]).fold(0., f64::max) * SECONDS_YEAR;
+        // All the water gathered in the hollow passes the cell it would leave by; in a
+        // wetter era more of it, runoff rising faster than rain.
+        let arriving = cells.iter().map(|&i| inflow.runoff[i]).fold(0., f64::max)
+            * SECONDS_YEAR
+            * era.rain.powf(1.5);
         let mut floor: Vec<usize> = cells.to_vec();
         floor.sort_by(|&a, &b| m.sites[a].height.total_cmp(&m.sites[b].height));
         let mut lost = 0.;
         let mut flooded = vec![];
         for &i in &floor {
-            let loss = m.area() * open_water_loss(&m.sites[i], c.closure);
+            let loss = m.area() * open_water_loss(&m.sites[i], c.closure, era);
             if lost + loss > arriving {
                 break;
             }

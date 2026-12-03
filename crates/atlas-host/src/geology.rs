@@ -1,6 +1,7 @@
 //! Interactive geology candidates are private to the execution host. Accept publishes the
 //! selected checkpoint through the ordinary GIS writer. Viewing only needs that publication.
 mod edits;
+mod naming;
 mod publication;
 mod storage;
 use atlas_generation_v2::{

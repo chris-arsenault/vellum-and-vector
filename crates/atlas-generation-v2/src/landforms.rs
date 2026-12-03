@@ -46,7 +46,7 @@ mod sections_test {
 }
 mod local;
 mod skeletons;
-pub use construction::Framework;
+pub use construction::{volcanic_state, Framework};
 use skeletons::dome;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]

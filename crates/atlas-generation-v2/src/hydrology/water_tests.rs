@@ -80,6 +80,109 @@ fn a_hollow_fills_by_its_water_balance() {
     assert!(desert.landforms.iter().any(|f| f.kind == "salt-pan"));
 }
 
+/// A hollow too dry for a lake today held one in the wetter pluvial: its dry bed and old
+/// shoreline remain. Without that past, they do not.
+#[test]
+fn a_dry_hollow_keeps_the_bed_and_shore_of_its_pluvial_lake() {
+    let k = NativeGeos::new(0.01).unwrap();
+    let d = domain(&k, |p| ground(p, hollow(p), 300., 22.));
+    let ice = IceGeography::default();
+    let past = crate::past::WorldPast::draw(
+        3,
+        &crate::past::PastControls {
+            pluvial: 1.,
+            ..Default::default()
+        },
+        None,
+    )
+    .unwrap();
+    let with = |past: Option<&crate::past::WorldPast>| {
+        let up = Upstream::of(WaterNetwork::ID).with(&ice);
+        let up = match past {
+            Some(p) => up.with(p),
+            None => up,
+        };
+        WaterNetwork::generate(&d, &up, 3, &WaterControls::default(), None).unwrap()
+    };
+    let kinds =
+        |w: &WaterNetwork, kind: &str| w.landforms.iter().filter(|f| f.kind == kind).count();
+    let remembered = with(Some(&past));
+    assert!(
+        kinds(&remembered, "pluvial-lake-bed") > 0,
+        "no dry pluvial bed"
+    );
+    assert!(kinds(&remembered, "old-shoreline") > 0, "no old shoreline");
+    let forgotten = with(None);
+    assert_eq!(kinds(&forgotten, "pluvial-lake-bed"), 0);
+}
+
+/// Where the great cold lowered the sea, rivers cut on across the bared shelf: drowned
+/// valleys run from their mouths down the sea floor. Where the old warm sea stood higher,
+/// the low land along the coast keeps its raised shore. A world without that past keeps
+/// neither.
+#[test]
+fn the_seas_past_levels_leave_drowned_valleys_and_raised_shores() {
+    let k = NativeGeos::new(0.01).unwrap();
+    // A shelf falling 1 m in 100 to 200 m deep, and a plain rising gently from the shore.
+    let shelf = |p: Point| {
+        let mut s = ground(p, 2. + (p[1] - SHORE) * 0.0004, 1000., 12.);
+        if p[1] < SHORE {
+            s.height = -(SHORE - p[1]) * 0.01;
+        }
+        s
+    };
+    let d = domain(&k, shelf);
+    let ice = IceGeography::default();
+    let past = crate::past::WorldPast::typical();
+    let low = past
+        .episode(crate::past::EpisodeKind::GlacialMaximum)
+        .unwrap()
+        .sea_level_m;
+    let with = |past: Option<&crate::past::WorldPast>| {
+        let up = Upstream::of(WaterNetwork::ID).with(&ice);
+        let up = match past {
+            Some(p) => up.with(p),
+            None => up,
+        };
+        WaterNetwork::generate(&d, &up, 3, &WaterControls::default(), None).unwrap()
+    };
+    let remembered = with(Some(&past));
+    let valleys: Vec<_> = remembered
+        .landforms
+        .iter()
+        .filter(|f| f.kind == "drowned-valley")
+        .collect();
+    assert!(!valleys.is_empty(), "no drowned valleys");
+    for v in &valleys {
+        let path = crate::spatial::trace_paths(&v.geometry).concat();
+        let (start, end) = (xy(path[0]), xy(*path.last().unwrap()));
+        let (top, bottom) = (
+            (d.sample)(start).unwrap().height,
+            (d.sample)(end).unwrap().height,
+        );
+        assert!(
+            bottom < top - 50.,
+            "valley falls only {top:.0} to {bottom:.0} m"
+        );
+        assert!(
+            bottom > low - 20.,
+            "valley runs past the low shore to {bottom:.0} m"
+        );
+    }
+    assert!(
+        remembered
+            .landforms
+            .iter()
+            .any(|f| f.kind == "raised-shore"),
+        "no raised shore"
+    );
+    let forgotten = with(None);
+    assert!(!forgotten
+        .landforms
+        .iter()
+        .any(|f| f.kind == "drowned-valley" || f.kind == "raised-shore"));
+}
+
 /// A valley's trunk is one river from near its head to the sea, and its side streams
 /// end where they join it, instead of the trunk breaking at every confluence.
 #[test]
@@ -317,7 +420,14 @@ fn relict_ice_scours_hollows_that_fill_as_lakes() {
     let k = NativeGeos::new(0.01).unwrap();
     // Cool and wet, too warm for ice today but within relict glaciation's reach.
     let d = domain(&k, |p| ground(p, p[1] * 0.0008, 1200., 6.));
-    let ice = IceGeography::generate(&d, 3, &IceControls::default(), None).unwrap();
+    let ice = IceGeography::generate(
+        &d,
+        3,
+        &IceControls::default(),
+        &crate::past::WorldPast::typical(),
+        None,
+    )
+    .unwrap();
     assert!(ice.records.iter().any(|f| f.kind == "relict-icefield"));
     let reshaped = ice
         .reshaping

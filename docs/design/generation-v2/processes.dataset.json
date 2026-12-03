@@ -301,6 +301,7 @@
       ],
       "Deformation contract": "Commit glacier/ice and supported glacial terrain, substrate, coastline and actual Aurora-source changes together; preserve protected terrain, parent edge and coastal connectivity.",
       "Input product IDs": [
+        "world-past",
         "thermal-character",
         "moisture-character",
         "elevation",
@@ -329,6 +330,7 @@
       ],
       "Deformation contract": "Atomic typed local incision, valley/basin shaping, deposition and shore amendments to elevation, substrate and landmass topology; maintain water-surface stages and outlet/cross-edge connectivity against effective terrain, respect locks and retain causal feature identities.",
       "Input product IDs": [
+        "world-past",
         "elevation",
         "landmass-topology",
         "geological-provinces",
@@ -587,6 +589,7 @@
         "biome-regions"
       ],
       "Input product IDs": [
+        "world-past",
         "thermal-character",
         "moisture-character",
         "soil-material",
@@ -1115,6 +1118,52 @@
       "Stage": "Continental geology",
       "Status": "Implemented",
       "V1 outcome provenance": "atlas.landform-classification; volcanic-construction; impact-cratering; geothermal; landmark.emplace; landmark.maintain; real-scale.rock"
+    },
+    {
+      "Process ID": "world-past",
+      "Name": "World past",
+      "Stage": "Climate",
+      "Order": 55,
+      "Status": "Implemented",
+      "Input product IDs": [],
+      "Owned representation IDs": [
+        "world-past"
+      ],
+      "Responsibility": "Draw the past episodes every process reads to leave the evidence the past would have left; no history is run.",
+      "Algorithm direction": "From the seed and three controls draw a high stand, a glacial maximum and a pluvial, each with an age, summer cooling, rain share and sea level. A refined region keeps its world's past.",
+      "Authoring controls": "Glaciation, pluvial wetness and high-stand height, each nought to one.",
+      "Inputs": "Seed and controls; a region's parent past.",
+      "Outputs": "The world's past episodes.",
+      "Deformation contract": "None.",
+      "Open design": "None.",
+      "Outcome acceptance": "One past for every process: ice reaches as far as the cold the sea fell for; lakes, coasts, vents, refugia and spent veins agree with it."
+    },
+    {
+      "Process ID": "language-families",
+      "Name": "Language families",
+      "Stage": "Languages",
+      "Order": 125,
+      "Status": "Implemented",
+      "Input product IDs": [
+        "magic-source-records",
+        "elevation",
+        "landmass-topology",
+        "thermal-character",
+        "moisture-character",
+        "ocean-current-pattern",
+        "water-network"
+      ],
+      "Owned representation IDs": [
+        "language-families"
+      ],
+      "Responsibility": "Lay down the language families that first spoke over the land, the substrate the land's place names come from.",
+      "Algorithm direction": "Draw homelands by habitability in proportion to land. Spread each family's speech on a rough front, fast along rivers and coasts, slowed by height, drought and cold and slowest across the sea; the first to arrive owns the ground. Give each family one of the five atlas naming cultures (atlas-names place-name corpora) as its voice, neighbours on different cultures where possible.",
+      "Authoring controls": "Diversity: how many families the land holds.",
+      "Inputs": "Effective terrain, land and sea, temperature, moisture, ocean currents, the water network.",
+      "Outputs": "Families with homelands, extents and voices; the family of each station.",
+      "Deformation contract": "None.",
+      "Open design": "Contact zones where a later family overran an earlier one's ground are not yet kept.",
+      "Outcome acceptance": "Families hold coherent, irregular territories bounded by sea, mountains and desert; rivers carry speech far; place names change voice across family borders."
     }
   ]
 }

@@ -20,7 +20,9 @@ use crate::{
     },
     geology::{Geology, Product, Stage},
     hydrology::{IceControls, IceGeography, WaterControls, WaterNetwork},
+    languages::{LanguageControls, LanguageFamilies},
     magic_foundations::{MagicSources, SourceControls},
+    past::{PastControls, WorldPast},
     processes::{ProcessPanel, ProcessSpec, PROCESSES},
     stage::{Candidate, Change, Origin, ProcessFeature, Revision},
     street::{
@@ -117,12 +119,14 @@ macro_rules! outcomes {
 }
 outcomes! {
     Sources(MagicSources, SourceControls) => "magic-sources",
+    Past(WorldPast, PastControls) => "world-past",
     Temperature(Thermal, ThermalControls) => "temperature",
     Currents(Ocean, CurrentControls) => "ocean-circulation",
     Wind(Wind, WindControls) => "wind",
     Moisture(Moisture, MoistureControls) => "moisture",
     Ice(IceGeography, IceControls) => "ice",
     Drainage(WaterNetwork, WaterControls) => "rivers-lakes",
+    Families(LanguageFamilies, LanguageControls) => "language-families",
     Fire(FireCraft, CraftControls) => "magic-fire",
     Aurora(AuroraCraft, CraftControls) => "magic-aurora",
     Pressure(PressureCraft, CraftControls) => "magic-pressure",
@@ -154,11 +158,12 @@ impl Outcome {
     pub fn features(&self) -> Vec<ProcessFeature> {
         match self {
             Self::Sources(s) => s.features().collect(),
-            Self::Temperature(_) | Self::Moisture(_) => vec![],
+            Self::Past(_) | Self::Temperature(_) | Self::Moisture(_) => vec![],
             Self::Wind(x) => x.features(),
             Self::Currents(x) => x.features(),
             Self::Ice(x) => x.features(),
             Self::Drainage(x) => x.features(),
+            Self::Families(x) => x.features(),
             Self::Fire(x) => x.features(),
             Self::Aurora(x) => x.features(),
             Self::Pressure(x) => x.features(),
@@ -518,6 +523,11 @@ impl Stage<'_> {
         // A process reads upstream products only as its spec declares them.
         let up = Upstream::resolve(id, g);
         match id {
+            WorldPast::ID => Ok(Outcome::Past(WorldPast::draw(
+                seed,
+                &self.controls::<WorldPast>()?,
+                self.parent.and_then(WorldPast::get),
+            )?)),
             MagicSources::ID => Ok(Outcome::Sources(MagicSources::generate(
                 k,
                 g.terrain()?,
@@ -532,6 +542,7 @@ impl Stage<'_> {
                 self.climate(k, run.climate.as_ref().unwrap(), &up, seed)
             }
             IceGeography::ID | WaterNetwork::ID => self.water(k, g, &up, seed, lineage),
+            LanguageFamilies::ID => crafts::languages(k, self, g, &up, seed, lineage),
             FireCraft::ID
             | AuroraCraft::ID
             | PressureCraft::ID

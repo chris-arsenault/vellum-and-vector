@@ -4,6 +4,26 @@ All notable user-visible changes are recorded here.
 
 ## Unreleased
 
+- Every named place on a generated map now gets a real name in the language of its
+  ground. Language families spread over the land after hydrology, each speaking with
+  one of the atlas naming cultures. Rivers, ranges and seas keep the names of the
+  family that first spoke over them. Settlements, realms and peoples take the living
+  language of their region.
+  [Generation guide](docs/generation.md#stages-after-geology)
+
+- Publication now shows places rather than every working record. Records kept only
+  for later processes stay out of the map. Nearby ranges, forests, deserts and marshes
+  join into one named place, and land is a continent or an island by its size.
+  [Generation guide](docs/generation.md#stages-after-geology)
+
+- Maps now carry evidence of one shared past. A wetter pluvial leaves dry lake beds and
+  old shorelines. The glacial low sea leaves drowned valleys off river mouths, and an
+  older high sea leaves raised shores. Volcanoes are active, dormant or extinct, and
+  the old ones are worn down. Fire's veins are spent where their volcano is extinct,
+  and biome refugia hold the habitats past climates gave their ground. Ice's relict
+  reach is now the past's glaciation control. Maps saved before this change no longer
+  open. [Generation guide](docs/generation.md#stages-after-geology)
+
 - Each magical craft is now its own generation process, run where its medium and sources
   exist. Fire, Aurora, Pressure and Salt follow hydrology. Greenwood and Veil come
   before biomes. Barrow heaths and Hallowed follow regional places. Each craft's

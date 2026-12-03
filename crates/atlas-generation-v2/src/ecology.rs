@@ -220,6 +220,7 @@ impl<'a> Domain<'a> {
         (span(self.frame) / count).max(1.)
     }
 }
+#[derive(Clone, Copy)]
 struct Site {
     rock: Material,
     z: f64,

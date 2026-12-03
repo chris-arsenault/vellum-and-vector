@@ -1,0 +1,273 @@
+//! What a published map shows of everything the products made. Products keep every record
+//! later processes need; publication shows each kind as one of three things. A reference
+//! record stays in its product. A mapped record is shown as it is, unnamed: a soil patch,
+//! a stream. A named record is a place: it stands alone, like a lake or a settlement, or
+//! joins the records of its class nearby into one place, like the patches of one forest.
+use atlas_map::{
+    spatial::{BoundsIndex, SpatialKernel},
+    Bounds, Geometry, Id,
+};
+use serde_json::{json, Value};
+#[cfg(test)]
+mod tests;
+
+/// A record a product offers for publication.
+#[derive(Clone, Debug)]
+pub struct Offer {
+    pub id: Id,
+    pub layer: String,
+    pub kind: String,
+    pub geometry: Geometry,
+    pub owner: String,
+    pub attributes: Value,
+}
+
+/// The kinds of place a published map names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Class {
+    Continent,
+    Island,
+    Sea,
+    Lake,
+    River,
+    Glacier,
+    Range,
+    Peak,
+    Volcano,
+    Plateau,
+    Basin,
+    Valley,
+    Crater,
+    Waterfall,
+    Estuary,
+    Delta,
+    Forest,
+    Desert,
+    Marsh,
+    Current,
+    Settlement,
+    Realm,
+    People,
+    Landmark,
+    Door,
+    WildZone,
+    Ward,
+    BarrowHeath,
+}
+impl Class {
+    /// Metres within which records of this class join into one place; none where each
+    /// record is a place of its own.
+    fn joins_within(self) -> Option<f64> {
+        match self {
+            Self::Range => Some(40_000.),
+            Self::Forest => Some(25_000.),
+            Self::Desert => Some(40_000.),
+            Self::Marsh => Some(20_000.),
+            _ => None,
+        }
+    }
+    /// The layer and kind a joined place is published as.
+    fn published_as(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Range => ("geology", "range"),
+            Self::Forest => ("biomes", "forest-region"),
+            Self::Desert => ("biomes", "desert-region"),
+            Self::Marsh => ("biomes", "marsh-region"),
+            _ => ("places", "place"),
+        }
+    }
+    pub fn name(self) -> String {
+        format!("{self:?}").to_lowercase()
+    }
+}
+
+/// How publication shows one kind of record.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Treatment {
+    /// Kept in its product for later processes; not shown.
+    Reference,
+    /// Shown as it is, unnamed.
+    Mapped,
+    /// A place: shown as, or joined into, a named place of the class.
+    Named(Class),
+    /// Shown as it is, and also part of a named place of the class.
+    MappedAndNamed(Class),
+}
+/// How publication shows a kind of record in a layer.
+pub fn treatment(layer: &str, kind: &str) -> Treatment {
+    use Class::*;
+    use Treatment::*;
+    // A source record's kind is `system:rule`: the evidence a craft grew from.
+    if kind.contains(':') {
+        return Reference;
+    }
+    match (layer, kind) {
+        ("landmasses", "landmass") => Named(Island),
+        ("oceans", "ocean") => Named(Sea),
+        ("lakes", "lake") => Named(Lake),
+        ("rivers", "river") => Named(River),
+        ("rivers", "warm-water" | "root-bound-banks") => Reference,
+        ("geology", "emergent-shore" | "drowned-ground") => Reference,
+        ("geology", "glacier" | "ice-cap") => Named(Glacier),
+        ("geology", "range" | "fault-block-range") => MappedAndNamed(Range),
+        ("geology", "summit" | "peak" | "seamount") => Named(Peak),
+        ("geology", "volcano" | "shield-volcano" | "caldera") => Named(Volcano),
+        ("geology", "plateau") => Named(Plateau),
+        ("geology", "basin") => Named(Basin),
+        ("geology", "valley") => Named(Valley),
+        ("geology", "crater") => Named(Crater),
+        ("geology", "waterfall") => Named(Waterfall),
+        ("geology", "estuary") => Named(Estuary),
+        ("geology", "delta") => Named(Delta),
+        ("biomes", "forest" | "deepwood" | "rime-forest" | "moss-forest") => MappedAndNamed(Forest),
+        ("biomes", "desert" | "glass-flat" | "salt-pan") => MappedAndNamed(Desert),
+        ("biomes", "marsh" | "wending-fen") => MappedAndNamed(Marsh),
+        ("climate", "surface-current") => Named(Current),
+        ("climate", _) => Reference,
+        ("settlements", "settlement") => Named(Settlement),
+        ("realms", "realm") => Named(Realm),
+        (
+            "cultures",
+            "cultural-region" | "language-region" | "faith-region" | "language-family",
+        ) => Named(People),
+        ("landmarks", _) => Named(Landmark),
+        ("magic", "door") => Named(Door),
+        ("magic", "wild-zone") => Named(WildZone),
+        ("magic", "ward-interior") => Named(Ward),
+        ("magic", "barrow-heath") => Named(BarrowHeath),
+        _ => Mapped,
+    }
+}
+
+/// Land of at least this many square metres is a continent; less, an island.
+const CONTINENT_M2: f64 = 1.0e12;
+
+/// What publication shows of `offers`: reference records left out, mapped records as
+/// they are, and places marked as named, those of a joining class joined into one.
+pub fn compose(k: &dyn SpatialKernel, offers: Vec<Offer>) -> Result<Vec<Offer>, String> {
+    let mut shown = vec![];
+    let mut joining: Vec<(Class, Offer)> = vec![];
+    for mut offer in offers {
+        match treatment(&offer.layer, &offer.kind) {
+            Treatment::Reference => {}
+            Treatment::Mapped => shown.push(offer),
+            Treatment::Named(class) if class.joins_within().is_none() => {
+                let class = if class == Class::Island && k.area(&offer.geometry)? >= CONTINENT_M2 {
+                    Class::Continent
+                } else {
+                    class
+                };
+                mark(&mut offer, class, &[]);
+                shown.push(offer);
+            }
+            Treatment::Named(class) => joining.push((class, offer)),
+            Treatment::MappedAndNamed(class) => {
+                shown.push(offer.clone());
+                joining.push((class, offer));
+            }
+        }
+    }
+    // A place of one record is that record, marked where it is already shown.
+    let at: std::collections::BTreeMap<Id, usize> =
+        shown.iter().enumerate().map(|(i, o)| (o.id, i)).collect();
+    for place in join(k, joining)? {
+        match at.get(&place.id) {
+            Some(&i) => shown[i] = place,
+            None => shown.push(place),
+        }
+    }
+    Ok(shown)
+}
+fn mark(offer: &mut Offer, class: Class, members: &[Id]) {
+    if let Some(attributes) = offer.attributes.as_object_mut() {
+        attributes.insert("place".into(), json!(class.name()));
+        if !members.is_empty() {
+            attributes.insert("members".into(), json!(members));
+        }
+    } else {
+        offer.attributes = json!({ "place": class.name() });
+    }
+}
+/// Join the records of each joining class that lie within its distance of each other
+/// into one place each.
+fn join(k: &dyn SpatialKernel, joining: Vec<(Class, Offer)>) -> Result<Vec<Offer>, String> {
+    let mut out = vec![];
+    let mut classes: Vec<Class> = joining.iter().map(|(c, _)| *c).collect();
+    classes.sort();
+    classes.dedup();
+    for class in classes {
+        let members: Vec<&Offer> = joining
+            .iter()
+            .filter(|(c, _)| *c == class)
+            .map(|(_, o)| o)
+            .collect();
+        let within = class.joins_within().unwrap_or(0.);
+        for group in groups(k, &members, within)? {
+            // A record with none to join keeps its identity, and with it any name an
+            // author gave it.
+            if let [only] = group.as_slice() {
+                let mut place = members[*only].clone();
+                mark(&mut place, class, &[]);
+                out.push(place);
+                continue;
+            }
+            let parts: Vec<Geometry> = group.iter().map(|&i| members[i].geometry.clone()).collect();
+            let Some(geometry) = k.union_all(&parts)? else {
+                continue;
+            };
+            let mut ids: Vec<Id> = group.iter().map(|&i| members[i].id).collect();
+            ids.sort();
+            let (layer, kind) = class.published_as();
+            let mut place = Offer {
+                id: Id::v5(ids[0], format!("{} place", class.name()).as_bytes()),
+                layer: layer.into(),
+                kind: kind.into(),
+                geometry,
+                owner: members[group[0]].owner.clone(),
+                attributes: json!({}),
+            };
+            mark(&mut place, class, &ids);
+            out.push(place);
+        }
+    }
+    Ok(out)
+}
+/// The groups of records that chain together within `within` metres of each other.
+fn groups(
+    k: &dyn SpatialKernel,
+    members: &[&Offer],
+    within: f64,
+) -> Result<Vec<Vec<usize>>, String> {
+    let mut index = BoundsIndex::default();
+    let mut bounds = vec![];
+    for m in members {
+        let b = k.bounds(&m.geometry)?;
+        index.push(b);
+        bounds.push(b);
+    }
+    let mut parent: Vec<usize> = (0..members.len()).collect();
+    fn root(parent: &mut [usize], mut i: usize) -> usize {
+        while parent[i] != i {
+            parent[i] = parent[parent[i]];
+            i = parent[i];
+        }
+        i
+    }
+    for (i, &Bounds(w, s, e, n)) in bounds.iter().enumerate() {
+        for j in index.query(Bounds(w - within, s - within, e + within, n + within)) {
+            if j <= i || root(&mut parent, i) == root(&mut parent, j) {
+                continue;
+            }
+            if k.distance(&members[i].geometry, &members[j].geometry)? <= within {
+                let (a, b) = (root(&mut parent, i), root(&mut parent, j));
+                parent[a] = b;
+            }
+        }
+    }
+    let mut groups = std::collections::BTreeMap::<usize, Vec<usize>>::new();
+    for i in 0..members.len() {
+        let r = root(&mut parent, i);
+        groups.entry(r).or_default().push(i);
+    }
+    Ok(groups.into_values().collect())
+}

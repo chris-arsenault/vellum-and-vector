@@ -73,6 +73,20 @@ pub static PROCESSES: &[ProcessSpec] = &[
     // Climate runs in causal order: uneven heating drives the wind, the wind drives the
     // currents, and temperature takes in both before moisture reads all three.
     ProcessSpec {
+        id: "world-past",
+        stage: "Climate",
+        name: "The world's past",
+        reads: &[],
+        strategies: [
+            Some("drawn-past"),
+            Some("drawn-past"),
+            Some("drawn-past"),
+            Some("drawn-past"),
+            Some("drawn-past"),
+        ],
+        district_strategy: None,
+    },
+    ProcessSpec {
         id: "wind",
         stage: "Climate",
         name: "Wind",
@@ -146,6 +160,7 @@ pub static PROCESSES: &[ProcessSpec] = &[
         stage: "Hydrology",
         name: "Ice and glacial landscapes",
         reads: &[
+            "world-past",
             "temperature",
             "moisture",
             "elevation",
@@ -168,6 +183,7 @@ pub static PROCESSES: &[ProcessSpec] = &[
         stage: "Hydrology",
         name: "Hydrology",
         reads: &[
+            "world-past",
             "elevation",
             "landmass-topology",
             "geological-provinces",
@@ -185,6 +201,22 @@ pub static PROCESSES: &[ProcessSpec] = &[
             Some("metric-channel"),
             Some("metric-channel"),
         ],
+        district_strategy: None,
+    },
+    ProcessSpec {
+        id: "language-families",
+        stage: "Languages",
+        name: "Language families",
+        reads: &[
+            "magic-sources",
+            "elevation",
+            "landmass-topology",
+            "temperature",
+            "moisture",
+            "ocean-circulation",
+            "rivers-lakes",
+        ],
+        strategies: [Some("first-speech"), Some("first-speech"), None, None, None],
         district_strategy: None,
     },
     ProcessSpec {
@@ -374,6 +406,7 @@ pub static PROCESSES: &[ProcessSpec] = &[
         stage: "Ecology",
         name: "Biomes",
         reads: &[
+            "world-past",
             "temperature",
             "moisture",
             "soils",
@@ -544,6 +577,7 @@ pub static PROCESSES: &[ProcessSpec] = &[
         stage: "Civilization",
         name: "Cultures, faiths and languages",
         reads: &[
+            "language-families",
             "settlements",
             "elevation",
             "economy",

@@ -9,6 +9,61 @@ use atlas_map::{
     spatial::{Overlay, SpatialKernel},
 };
 
+/// What feeds a vent, which sets how long ago it last erupted: the evidence its cone keeps
+/// of the past, fresh or worn.
+enum Setting {
+    /// Over a slab still sinking or a structure still moving.
+    Live,
+    /// Where the structure that fed it has stopped.
+    Spent,
+    /// On a hot spot's track, this share of the way from its head.
+    Track { along: f64 },
+}
+/// Orders of magnitude of years since a vent over a live setting last erupted: from
+/// decades to a million years, for even a live arc has cones gone quiet.
+const LIVE_ERUPTION_DECADES: [f64; 2] = [1., 6.];
+/// Orders of magnitude for a spent vent: from tens of thousands to tens of millions.
+const SPENT_ERUPTION_DECADES: [f64; 2] = [4.3, 7.3];
+/// Years a hot spot's track spans from its head to its far end.
+const TRACK_SPAN_YEARS: f64 = 3.0e7;
+impl Setting {
+    fn last_eruption(&self, roll: Chance) -> f64 {
+        let decades = |range: [f64; 2]| 10f64.powf(roll.between([7., 1.], range));
+        match *self {
+            Self::Live => decades(LIVE_ERUPTION_DECADES),
+            Self::Spent => decades(SPENT_ERUPTION_DECADES),
+            // The head is live; down the track the age grows with distance, a little
+            // ragged from vent to vent.
+            Self::Track { along } => {
+                decades(LIVE_ERUPTION_DECADES)
+                    + TRACK_SPAN_YEARS * along * roll.between([7., 2.], [0.8, 1.2])
+            }
+        }
+    }
+}
+/// A vent's state by the years since it last erupted: active within the present warm
+/// age, dormant within the last glacial cycle, extinct before it.
+pub fn volcanic_state(last_eruption_years: f64) -> &'static str {
+    if last_eruption_years < POSTGLACIAL_YEARS {
+        "active"
+    } else if last_eruption_years < GLACIAL_CYCLE_YEARS {
+        "dormant"
+    } else {
+        "extinct"
+    }
+}
+/// Years of the present warm age, since the great cold ended.
+const POSTGLACIAL_YEARS: f64 = 11_700.;
+/// Years of one glacial cycle.
+const GLACIAL_CYCLE_YEARS: f64 = 100_000.;
+/// Orders of magnitude of years over which a quiet cone wears from fresh to stumps.
+const WEAR_DECADES: [f64; 2] = [4., 7.];
+/// How far a cone has worn since its last eruption, from nought (fresh) to one.
+fn wear(last_eruption_years: f64) -> f64 {
+    let [fresh, worn] = WEAR_DECADES;
+    ((last_eruption_years.max(1.).log10() - fresh) / (worn - fresh)).clamp(0., 1.)
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Framework {
     Crests {
@@ -31,6 +86,8 @@ pub enum Framework {
     Edifice {
         summit: f64,
         apron_bearing: f64,
+        /// Years since the vent last erupted.
+        last_eruption_years: f64,
     },
     Axis {
         system: Id,
@@ -125,9 +182,17 @@ pub(super) fn framework(
             })
         }
         Shape::Caldera | Shape::Volcano | Shape::Seamount => {
+            // A province whose structure still moves feeds its vents; elsewhere they are
+            // the relics of a setting that has passed.
+            let setting = if p.corridors.edges.is_empty() {
+                Setting::Spent
+            } else {
+                Setting::Live
+            };
             f.framework = Some(Framework::Edifice {
                 summit: roll.between([0., 0.], [0.12, 0.33]),
                 apron_bearing: p.bearing + roll.signed([1., 0.]) * 0.65,
+                last_eruption_years: setting.last_eruption(roll),
             })
         }
         _ => (),
@@ -136,6 +201,14 @@ pub(super) fn framework(
 }
 
 impl Form {
+    /// A vent that last erupted before the last glacial cycle.
+    pub fn extinct(&self) -> bool {
+        matches!(
+            self.framework,
+            Some(Framework::Edifice { last_eruption_years, .. })
+                if volcanic_state(last_eruption_years) == "extinct"
+        )
+    }
     pub(super) fn ocean_section(&self, p: Point, index: &LineIndex, grain: f64) -> f64 {
         let Some((_, distance, t)) = index.section(p) else {
             return 0.;
@@ -197,20 +270,24 @@ impl Form {
             Framework::Edifice {
                 summit,
                 apron_bearing,
+                last_eruption_years,
             } => {
+                // Time since the last eruption wears the cone: lower, rounder, cut by
+                // gullies, its crater filled.
+                let worn = wear(*last_eruption_years);
                 let apron = (direction + self.bearing - apron_bearing)
                     .cos()
                     .max(0.)
                     .powi(3);
-                let flank =
-                    (1. - r).powf(1.8) + 0.17 * apron * smooth((1. - r) * 2.) * smooth(r * 4.);
+                let flank = (1. - r).powf(1.8 - 0.7 * worn)
+                    + 0.17 * apron * smooth((1. - r) * 2.) * smooth(r * 4.);
                 let hollow = if self.kind == Shape::Caldera {
-                    0.85 * smooth((summit - r) / 0.06)
+                    0.85 * (1. - 0.6 * worn) * smooth((summit - r) / 0.06)
                 } else {
                     0.
                 };
                 let grain = sampled_band(roll, p, self.width * 0.38, fidelity);
-                Some(flank * (1. + 0.12 * r * grain) - hollow)
+                Some((1. - 0.4 * worn) * flank * (1. + (0.12 + 0.3 * worn) * r * grain) - hollow)
             }
             _ => None,
         }
@@ -275,9 +352,19 @@ fn belt_forms(b: &TectonicBelt, seed: u64, c: FormControls) -> Result<Vec<Form>,
             );
             f.length *= 1.22;
             f.bearing = heading;
+            // An arc stands over a slab still sinking. A track's vents grow older away
+            // from the hot spot at its head, which the plate has carried them off.
+            let setting = if b.kind == BeltKind::OceanicTrack {
+                Setting::Track {
+                    along: i as f64 / b.axis.len() as f64,
+                }
+            } else {
+                Setting::Live
+            };
             f.framework = Some(Framework::Edifice {
                 summit: 0.23,
                 apron_bearing: heading + local.signed([4., 0.]),
+                last_eruption_years: setting.last_eruption(local),
             });
             forms.push(f);
         }
@@ -614,5 +701,75 @@ impl Group<'_> {
             forms.push(self.form(j, kind, at, radius * size, height));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cone(last_eruption_years: f64) -> Form {
+        Form {
+            id: Id::v5(Id::NIL, b"cone"),
+            center: [0., 0.],
+            kind: Shape::Volcano,
+            width: 10_000.,
+            length: 10_000.,
+            bearing: 0.,
+            height: 1_000.,
+            ridges: Graph::default(),
+            asymmetry: 0.,
+            pinned: false,
+            framework: Some(Framework::Edifice {
+                summit: 0.2,
+                apron_bearing: 0.,
+                last_eruption_years,
+            }),
+        }
+    }
+
+    /// Live vents erupted lately and spent ones long ago; down a hot spot's track the vents
+    /// grow older; and time wears a cone: an old one stands lower on its upper flanks than
+    /// a fresh one.
+    #[test]
+    fn vents_age_with_their_setting_and_old_cones_wear_down() {
+        let rolls = |n: i32| Chance::for_seed(5, "vents").nth(n);
+        let live: Vec<f64> = (0..40)
+            .map(|n| Setting::Live.last_eruption(rolls(n)))
+            .collect();
+        let spent: Vec<f64> = (0..40)
+            .map(|n| Setting::Spent.last_eruption(rolls(n)))
+            .collect();
+        let median = |v: &[f64]| {
+            let mut v = v.to_vec();
+            v.sort_by(f64::total_cmp);
+            v[v.len() / 2]
+        };
+        assert!(median(&spent) > 100. * median(&live));
+        assert!(live.iter().any(|&y| volcanic_state(y) == "active"));
+        assert!(spent.iter().all(|&y| volcanic_state(y) != "active"));
+        let along = |a: f64| {
+            median(
+                &(0..40)
+                    .map(|n| Setting::Track { along: a }.last_eruption(rolls(n)))
+                    .collect::<Vec<_>>(),
+            )
+        };
+        assert!(along(0.9) > 3. * along(0.2) && along(0.2) > 100. * along(0.));
+        let height = |years: f64| {
+            (1..8)
+                .map(|i| {
+                    cone(years)
+                        .radial_profile([0., 0.], f64::from(i) * 0.1, 0., 1.)
+                        .unwrap()
+                })
+                .sum::<f64>()
+        };
+        assert!(
+            height(1e7) < 0.8 * height(500.),
+            "{} against {}",
+            height(1e7),
+            height(500.)
+        );
     }
 }

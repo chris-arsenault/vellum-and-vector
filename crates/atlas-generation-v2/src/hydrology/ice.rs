@@ -1,6 +1,6 @@
 use super::mesh::Mesh;
 use super::*;
-use crate::chance::Chance;
+use crate::{chance::Chance, past::WorldPast};
 use atlas_hpc::{radix_order, Direction, NumericKey};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -16,7 +16,6 @@ pub struct IceControls {
     pub persistence: f64,
     pub tongue_reach: f64,
     pub density: f64,
-    pub relict: f64,
     pub marine: f64,
     pub shaping: Shaping,
     pub pins: Vec<IcePin>,
@@ -28,7 +27,6 @@ impl Default for IceControls {
             persistence: 0.5,
             tongue_reach: 0.5,
             density: 0.5,
-            relict: 0.35,
             marine: 0.5,
             shaping: Default::default(),
             pins: vec![],
@@ -65,36 +63,35 @@ const ICE: u8 = 1;
 const RELICT: u8 = 2;
 const SEA_ICE: u8 = 3;
 const SEASONAL_SEA_ICE: u8 = 4;
-/// Degrees of summer warmth, at full relict control, by which relict glaciation reaches
-/// past the warmest ground ice holds today.
-const RELICT_REACH_C: f64 = 60.;
-/// The ice a station lies under: today's, from the snow it keeps, or relict glaciation,
-/// which reached further toward the equator and covered ground whatever its snowfall.
+/// The ice a station lies under: today's, from the snow it keeps, or relict glaciation of
+/// the world's last great cold, which reached further toward the equator and covered
+/// ground whatever its snowfall.
 #[derive(Clone, Copy)]
 struct Regime {
     freezing: f64,
     persistence: f64,
     marine: f64,
-    relict: f64,
+    /// Degrees colder the last great cold's summers were.
+    glacial_c: f64,
     /// Relict glaciation: ice spread over the ground without needing snow to fall on it.
     relict_sheet: bool,
 }
 impl Regime {
-    fn present(c: &IceControls) -> Self {
+    fn present(c: &IceControls, past: &WorldPast) -> Self {
         Self {
             freezing: -3. + c.extent * 8.,
             persistence: c.persistence,
             marine: c.marine,
-            relict: c.relict,
+            glacial_c: past.glacial_cooling_c(),
             relict_sheet: false,
         }
     }
-    /// Relict glaciation: everywhere the summer is within the relict reach of ground ice
-    /// holds today, so ice-scoured ground extends far beyond today's ice.
-    fn relict_sheet(c: &IceControls) -> Self {
-        let present = Self::present(c);
+    /// Relict glaciation: everywhere the great cold's summers were cold enough for ground
+    /// ice, so ice-scoured ground extends far beyond today's ice.
+    fn relict_sheet(c: &IceControls, past: &WorldPast) -> Self {
+        let present = Self::present(c, past);
         Self {
-            freezing: present.freezing + RELICT_REACH_C * c.relict,
+            freezing: present.freezing + present.glacial_c,
             relict_sheet: true,
             ..present
         }
@@ -132,8 +129,9 @@ impl Regime {
             ICE if !sea => {
                 (self.balance(t) - 0.06).min((self.freezing + 4. - self.summer(t)) * 0.05)
             }
-            RELICT if !sea && self.relict > 0. => ((s.height - 350.) / 1000.)
-                .min((self.freezing + 10. * self.relict - self.summer(t)) * 0.05)
+            // Mountain glaciers of the great cold, where its summers left high ground cold.
+            RELICT if !sea && self.glacial_c > 0. => ((s.height - 350.) / 1000.)
+                .min((self.freezing + self.glacial_c / 6. - self.summer(t)) * 0.05)
                 .min(self.snowfall(t) - 0.18),
             SEA_ICE if sea && self.marine > 0. => {
                 (-0.8 + 1.4 * self.marine - t.marine_exposure * 2. - self.summer(t)) * 0.05
@@ -197,10 +195,12 @@ impl IceGeography {
     pub fn features(&self) -> Vec<crate::stage::ProcessFeature> {
         self.records.iter().map(HydroFeature::published).collect()
     }
+    /// Today's ice and the evidence the world's last great cold left, as `past` records it.
     pub fn generate(
         domain: &Domain<'_>,
         seed: u64,
         controls: &IceControls,
+        past: &WorldPast,
         parent: Option<&Self>,
     ) -> Result<Self, String> {
         if [
@@ -208,7 +208,6 @@ impl IceGeography {
             controls.persistence,
             controls.tongue_reach,
             controls.density,
-            controls.relict,
             controls.marine,
         ]
         .iter()
@@ -222,7 +221,7 @@ impl IceGeography {
         }
         match domain.detail {
             Detail::Metric => ice.contacts(domain)?,
-            _ => ice.compose(domain, seed, controls)?,
+            _ => ice.compose(domain, seed, controls, past)?,
         }
         for pin in &controls.pins {
             ice.adopt(domain, pin)?;
@@ -321,20 +320,26 @@ impl IceGeography {
         ));
         Ok(())
     }
-    fn compose(&mut self, domain: &Domain<'_>, seed: u64, c: &IceControls) -> Result<(), String> {
+    fn compose(
+        &mut self,
+        domain: &Domain<'_>,
+        seed: u64,
+        c: &IceControls,
+        past: &WorldPast,
+    ) -> Result<(), String> {
         let mesh = Mesh::sample(domain, seed)?;
-        let now = Accumulation::new(&mesh, Regime::present(c));
-        let relict = Accumulation::new(&mesh, Regime::relict_sheet(c));
+        let now = Accumulation::new(&mesh, Regime::present(c, past));
+        let relict = Accumulation::new(&mesh, Regime::relict_sheet(c, past));
         self.icefields(domain, &mesh, &now)?;
         self.scoured_ground(domain, &mesh, &now, &relict)?;
         let (field, forms) = reshape(domain, &mesh, &now, &relict, &c.shaping, seed)?;
         self.reshaping = Some(std::sync::Arc::new(field));
         self.records.extend(forms);
         let draw = Chance::for_seed(seed, "glacier widths");
-        let today = IceFlow::route(&mesh, c, now)?;
+        let today = IceFlow::route(&mesh, c, Regime::present(c, past), now)?;
         self.tongues(domain, &mesh, &today, Extent::Today, draw)?;
-        let past = IceFlow::route(&mesh, c, relict)?;
-        self.tongues(domain, &mesh, &past, Extent::Relict, draw.nth(1))
+        let great_cold = IceFlow::route(&mesh, c, Regime::present(c, past), relict)?;
+        self.tongues(domain, &mesh, &great_cold, Extent::Relict, draw.nth(1))
     }
     fn icefields(
         &mut self,
@@ -899,7 +904,14 @@ struct IceFlow {
     order: Vec<usize>,
 }
 impl IceFlow {
-    fn route(mesh: &Mesh, c: &IceControls, snow: Accumulation) -> Result<Self, String> {
+    /// How `snow`'s ice flows down the stations, melting as today's climate, `present`,
+    /// melts it.
+    fn route(
+        mesh: &Mesh,
+        c: &IceControls,
+        present: Regime,
+        snow: Accumulation,
+    ) -> Result<Self, String> {
         let Accumulation {
             regime,
             mut supply,
@@ -933,7 +945,7 @@ impl IceFlow {
             }
         }
         Ok(Self {
-            present: Regime::present(c),
+            present,
             labels,
             supply,
             gathered,

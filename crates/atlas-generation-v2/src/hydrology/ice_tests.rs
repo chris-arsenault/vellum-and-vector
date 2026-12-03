@@ -1,4 +1,5 @@
 use super::*;
+use crate::past::WorldPast;
 use atlas_gis::geometry::NativeGeos;
 
 const SPACING: f64 = 10_000.;
@@ -62,14 +63,14 @@ fn ice_outlines_follow_the_ice_edge_not_the_station_grid() {
     let k = NativeGeos::new(0.01).unwrap();
     let d = domain(&k, dome);
     let c = IceControls::default();
-    let ice = IceGeography::generate(&d, 3, &c, None).unwrap();
+    let ice = IceGeography::generate(&d, 3, &c, &WorldPast::typical(), None).unwrap();
     let cap = ice
         .records
         .iter()
         .find(|f| f.kind == "ice-cap")
         .expect("the cold dome holds an ice cap");
     // The true edge: where the present regime's ice margin crosses zero, by bisection.
-    let regime = Regime::present(&c);
+    let regime = Regime::present(&c, &WorldPast::typical());
     let inside = |r: f64| regime.margin(&dome([CENTRE[0] + r, CENTRE[1]]), ICE) > 0.;
     let (mut lo, mut hi) = (0., 150_000.);
     for _ in 0..60 {
@@ -114,7 +115,8 @@ fn mountain_valley(p: Point) -> Site {
 fn mountain_ice_wears_its_valleys_and_lays_what_it_wore() {
     let k = NativeGeos::new(0.01).unwrap();
     let d = domain(&k, mountain_valley);
-    let ice = IceGeography::generate(&d, 3, &IceControls::default(), None).unwrap();
+    let ice = IceGeography::generate(&d, 3, &IceControls::default(), &WorldPast::typical(), None)
+        .unwrap();
     let r = ice.reshaping.as_deref().expect("ice reshapes the ground");
     let g = r.grid;
     let station = |p: Point| {
@@ -141,7 +143,8 @@ fn relict_ice_scours_presses_and_lays_till_on_a_lowland() {
     let k = NativeGeos::new(0.01).unwrap();
     // A low plain cooling north: the north lies deep inside relict glaciation's reach.
     let d = domain(&k, |p| land(150. + p[0] * 0.0002, 26. - p[1] / 12_000.));
-    let ice = IceGeography::generate(&d, 3, &IceControls::default(), None).unwrap();
+    let ice = IceGeography::generate(&d, 3, &IceControls::default(), &WorldPast::typical(), None)
+        .unwrap();
     let r = ice
         .reshaping
         .as_deref()
@@ -181,7 +184,8 @@ fn relict_glaciation_scars_warm_dry_ground() {
         s.climate.rainfall_mm_year = 150.;
         s
     });
-    let ice = IceGeography::generate(&d, 3, &IceControls::default(), None).unwrap();
+    let ice = IceGeography::generate(&d, 3, &IceControls::default(), &WorldPast::typical(), None)
+        .unwrap();
     let kinds: Vec<&str> = ice.records.iter().map(|f| f.kind.as_str()).collect();
     assert!(
         !kinds
@@ -199,14 +203,14 @@ fn relict_outlets_scar_ground_beyond_todays_ice() {
     let k = NativeGeos::new(0.01).unwrap();
     let d = domain(&k, peak);
     let c = IceControls::default();
-    let ice = IceGeography::generate(&d, 3, &c, None).unwrap();
+    let ice = IceGeography::generate(&d, 3, &c, &WorldPast::typical(), None).unwrap();
     let glaciers: Vec<Id> = ice
         .records
         .iter()
         .filter(|f| f.kind == "glacier")
         .map(|f| f.id)
         .collect();
-    let present = Regime::present(&c);
+    let present = Regime::present(&c, &WorldPast::typical());
     let beyond = ice
         .records
         .iter()
@@ -239,7 +243,8 @@ fn coastal_ice_wears_fjords_the_sea_floods() {
         }
         s
     });
-    let ice = IceGeography::generate(&d, 3, &IceControls::default(), None).unwrap();
+    let ice = IceGeography::generate(&d, 3, &IceControls::default(), &WorldPast::typical(), None)
+        .unwrap();
     let kinds: Vec<&str> = ice.records.iter().map(|f| f.kind.as_str()).collect();
     assert!(kinds.contains(&"drowned-ground"), "{kinds:?}");
 }

@@ -170,7 +170,14 @@ fn form_facts(
             Framework::Edifice {
                 summit,
                 apron_bearing,
-            } => json!({"summitRadiusFraction":summit,"apronBearing":apron_bearing}),
+                last_eruption_years,
+            } => {
+                facts["lastEruptionYears"] = json!(last_eruption_years.round());
+                facts["volcanicState"] = json!(atlas_generation_v2::landforms::volcanic_state(
+                    *last_eruption_years
+                ));
+                json!({"summitRadiusFraction":summit,"apronBearing":apron_bearing})
+            }
             Framework::Axis { system, .. } => json!({"system":system}),
         };
     }
@@ -256,12 +263,12 @@ fn records(
     // Every published feature has its own identity; a second one under the same identity
     // is a defect in the product that made it, named here rather than by the database.
     let mut published = BTreeMap::<Id, String>::new();
-    let mut add = |id: Id,
-                   layer: &str,
-                   kind: &str,
-                   shape: &Geometry,
-                   owner: &str,
-                   attributes: Value|
+    let mut publish = |id: Id,
+                       layer: &str,
+                       kind: &str,
+                       shape: &Geometry,
+                       owner: &str,
+                       attributes: Value|
      -> Result<(), String> {
         if let Some(earlier) = published.insert(id, format!("{owner} {layer}/{kind}")) {
             return Err(format!(
@@ -323,6 +330,26 @@ fn records(
             attributes: attributes.into_iter().collect(),
             relations: vec![],
             causes: vec![g.products[owner].id.to_string()],
+        });
+        Ok(())
+    };
+    // Every product's records are offered first; the gazetteer decides what the map shows
+    // of them: reference records stay out, places are marked and joined.
+    let mut offers = vec![];
+    let mut add = |id: Id,
+                   layer: &str,
+                   kind: &str,
+                   shape: &Geometry,
+                   owner: &str,
+                   attributes: Value|
+     -> Result<(), String> {
+        offers.push(atlas_generation_v2::gazetteer::Offer {
+            id,
+            layer: layer.into(),
+            kind: kind.into(),
+            geometry: shape.clone(),
+            owner: owner.into(),
+            attributes,
         });
         Ok(())
     };
@@ -394,6 +421,13 @@ fn records(
     record_forms(g, summits, surface, fidelity, &mut add)?;
     let magic = g.published_magic();
     record_outcomes(g, k, magic.as_ref(), &mut add)?;
+    // Places the map shows are named in the languages of their ground; an author's name
+    // for a place still comes first.
+    let mut namer = super::naming::Namer::of(k, g);
+    for mut o in atlas_generation_v2::gazetteer::compose(k, offers)? {
+        namer.name(&mut o)?;
+        publish(o.id, &o.layer, &o.kind, &o.geometry, &o.owner, o.attributes)?;
+    }
     let amendments = g.geographic_amendments(k, magic.as_ref())?;
     tag_amendments(&mut rows, &amendments);
     Ok(Records {

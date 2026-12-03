@@ -940,6 +940,38 @@
       "Status": "Implemented",
       "Storage approach": "Typed forms retain geometry, dimensions and shape parameters. Where applicable, profiles retain crest station heights, platform shoulders, tilt and fill, or impact and edifice parameters.",
       "Units and admissible domain": "Feature-specific typed geometries, physical characteristic length/width/prominence and shape parameters; coarse values are intended character, not realized summit measurements; no universal shape schema."
+    },
+    {
+      "Field ID": "world-past",
+      "Name": "World past",
+      "Owner process": "world-past",
+      "Representation": "Composite product",
+      "Status": "Implemented",
+      "Meaning": "The past episodes a world's ground records: the last great cold (summer cooling, rain, fallen sea), a later wetter pluvial, and an older warm high stand, each with its age.",
+      "Units and admissible domain": "Years before present; degrees Celsius of summer cooling; rain as a share of today's; metres of sea level relative to today's.",
+      "Applicability and realization": "Drawn once for a world; refined regions keep their world's episodes.",
+      "GIS representation": "Not published; processes publish the evidence it leaves.",
+      "Spatial access": "None: one value per world, read whole.",
+      "Persistence justification": "Small; persisted with the product so every reader sees one past.",
+      "Refinement and boundaries": "Inherited unchanged by every refinement.",
+      "Revision and deformation contract": "None.",
+      "Storage approach": "Serialized product record."
+    },
+    {
+      "Field ID": "language-families",
+      "Name": "Language families",
+      "Owner process": "language-families",
+      "Representation": "Categorical quantity",
+      "Status": "Implemented",
+      "Meaning": "Which language family's speech first reached each station of the land, with each family's homeland, extent and voice (an atlas naming culture and a seed that keeps its names its own).",
+      "Units and admissible domain": "Family index per drainage station; none at sea or where no speech arrived.",
+      "Applicability and realization": "World and region maps; regions capture their parent's families.",
+      "GIS representation": "Each family's extent published as a cultures language-family place; names on every published place are made in the voice of its ground's family or living language.",
+      "Spatial access": "Point query: the family at a point, from the nearest stations.",
+      "Persistence justification": "Station grid and family records persisted so naming at publication needs no recomputation.",
+      "Refinement and boundaries": "Captured from the parent.",
+      "Revision and deformation contract": "None.",
+      "Storage approach": "Station grid with one small index per station."
     }
   ]
 }

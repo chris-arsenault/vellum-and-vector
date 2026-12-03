@@ -71,8 +71,11 @@ fn snow_supply_feeds_downslope_ice_and_charges_only_supported_ice() {
         .shaping
         .protected
         .push(rectangle(Bounds(0., 0., 400., 4800.)));
-    let cool = IceGeography::generate(&mountain(&k, 5., 1300.), 13, &controls, None).unwrap();
-    let hot = IceGeography::generate(&mountain(&k, 34., 1300.), 13, &controls, None).unwrap();
+    let past = atlas_generation_v2::past::WorldPast::typical();
+    let cool =
+        IceGeography::generate(&mountain(&k, 5., 1300.), 13, &controls, &past, None).unwrap();
+    let hot =
+        IceGeography::generate(&mountain(&k, 34., 1300.), 13, &controls, &past, None).unwrap();
     assert!(
         cool.records.iter().any(|f| f.kind == "glacier")
             && cool.records.iter().any(|f| f.kind == "moraine")

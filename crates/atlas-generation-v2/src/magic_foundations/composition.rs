@@ -23,6 +23,8 @@ struct Site<'a> {
     axis: f64,
     suitability: f64,
     province: Option<&'a Province>,
+    /// The heat that fed it has died: its vent is extinct.
+    spent: bool,
 }
 struct Ground<'a> {
     k: &'a dyn SpatialKernel,
@@ -74,6 +76,8 @@ fn province_sites<'a>(
             axis: p.bearing,
             suitability,
             province: Some(p),
+            // Sites of a province lie on its moving corridors.
+            spent: false,
         })
     };
     if land && !p.material.marine() {
@@ -184,6 +188,7 @@ fn pressure_sites(g: &Ground<'_>, seed: u64, sites: &mut Vec<Site<'_>>) -> Resul
             axis: 0.,
             suitability,
             province: None,
+            spent: false,
         });
     }
     Ok(())
@@ -215,6 +220,7 @@ fn sites<'a>(g: &Ground<'_>, t: &'a Terrain, seed: u64) -> Result<Vec<Site<'a>>,
                 axis: f.bearing,
                 suitability,
                 province: None,
+                spent: f.extinct(),
             });
         }
         let key = Chance::for_seed(seed, "aurora deposition").about(&f.id.to_bytes());
@@ -235,6 +241,7 @@ fn sites<'a>(g: &Ground<'_>, t: &'a Terrain, seed: u64) -> Result<Vec<Site<'a>>,
                 axis: f.bearing,
                 suitability: supply.min(1.),
                 province: None,
+                spent: false,
             });
         }
     }
@@ -263,6 +270,7 @@ fn sites<'a>(g: &Ground<'_>, t: &'a Terrain, seed: u64) -> Result<Vec<Site<'a>>,
                 axis: 0.,
                 suitability: (lat / 75.).min(1.),
                 province: None,
+                spent: false,
             });
         }
     }
@@ -427,7 +435,7 @@ fn realize(
                 geom,
                 SourceBody::FracturedRock {
                     warming_c: strength * 4.,
-                    relict: draw.happens([1., 1.], 0.13),
+                    relict: site.spent,
                 },
                 site.reach * 0.35,
             )
