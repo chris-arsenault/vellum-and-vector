@@ -205,6 +205,10 @@ fn cultivating_a_wooded_tract_preserves_the_pinned_grove_and_tree() {
             woodland: 1.,
             maturity: 0.6,
             disturbance: 0.,
+            fungal: 0.,
+            canopy: None,
+            ground: None,
+            fungus: None,
         },
         scale_m: 100.,
         seed: 3,
@@ -231,10 +235,7 @@ fn cultivating_a_wooded_tract_preserves_the_pinned_grove_and_tree() {
         pinned: false,
         ..kept.clone()
     };
-    let cover = Cover {
-        stands: vec![woods, grove],
-        objects: vec![kept.clone(), other],
-    };
+    let cover = Cover::of_stands(vec![woods, grove], vec![kept.clone(), other]);
     let t = Tract {
         id: Id::from_name("working field"),
         settlement: Id::from_name("town"),

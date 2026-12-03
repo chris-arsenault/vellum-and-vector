@@ -99,13 +99,63 @@ pub fn schedule<'a>(
 pub struct Checkpoint<T> {
     pub id: Id,
     pub products: BTreeMap<String, Arc<Revision<T>>>,
+    /// Values derived from the products, made once and shared by every branch.
+    #[serde(skip)]
+    pub derived: Derived,
 }
 impl<T> Default for Checkpoint<T> {
     fn default() -> Self {
         Self {
             id: Id::NIL,
             products: BTreeMap::new(),
+            derived: Derived::default(),
         }
+    }
+}
+/// Values derived from revisions, kept under the identities of the revisions they derive
+/// from. Revisions never change, so a value found under its key is the value those
+/// revisions make; a branch shares what its base derived. A few are kept, the latest.
+#[derive(Clone, Default)]
+pub struct Derived(Arc<std::sync::Mutex<Vec<Kept>>>);
+/// A derived value and the key of the revisions it derives from.
+struct Kept {
+    key: Id,
+    value: Arc<dyn std::any::Any + Send + Sync>,
+}
+/// Derived values kept at once.
+const DERIVED_KEPT: usize = 8;
+impl std::fmt::Debug for Derived {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Derived")
+    }
+}
+impl Derived {
+    /// The value derived under `key`, made by `make` the first time it is asked for.
+    pub fn get_or<V: Send + Sync + 'static>(
+        &self,
+        key: Id,
+        make: impl FnOnce() -> Result<Arc<V>, String>,
+    ) -> Result<Arc<V>, String> {
+        let kept = self
+            .0
+            .lock()
+            .map_err(|_| "Derived values were poisoned")?
+            .iter()
+            .find(|kept| kept.key == key)
+            .and_then(|kept| kept.value.clone().downcast::<V>().ok());
+        if let Some(v) = kept {
+            return Ok(v);
+        }
+        let v = make()?;
+        let mut values = self.0.lock().map_err(|_| "Derived values were poisoned")?;
+        if values.len() >= DERIVED_KEPT {
+            values.remove(0);
+        }
+        values.push(Kept {
+            key,
+            value: v.clone(),
+        });
+        Ok(v)
     }
 }
 pub struct Candidate<T> {
@@ -167,6 +217,7 @@ impl<T> Candidate<T> {
         self.checkpoint = Checkpoint {
             id: Id::v5(self.base, &ids),
             products: next,
+            derived: self.checkpoint.derived.clone(),
         };
         Ok(())
     }

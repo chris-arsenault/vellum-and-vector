@@ -86,9 +86,12 @@ impl<'a, 'g> Lattice<'a, 'g> {
         self.g.m.step[0].min(self.g.m.step[1])
     }
     /// Rounds or steps from one station to the next that carry something `reach` metres,
-    /// so a process reaches as far on a fine map as on a coarse one.
+    /// so a process reaches as far on a fine map as on a coarse one. Nothing is carried
+    /// farther than across the map itself: beyond that it has left it.
     pub fn rounds(&self, reach: f64) -> usize {
-        (reach / self.spacing()).ceil().max(1.) as usize
+        let b = self.g.d.bounds;
+        let across = (b.2 - b.0).hypot(b.3 - b.1);
+        (reach.min(across) / self.spacing()).ceil().max(1.) as usize
     }
     /// A stock on these stations as a field later readers interpolate.
     pub fn field(&self, values: &[f64]) -> CraftField {

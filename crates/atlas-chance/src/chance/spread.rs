@@ -47,11 +47,26 @@ impl Front {
         until: f64,
         pace: impl Fn(usize, usize) -> Option<f64>,
     ) -> Vec<f64> {
+        let starts: Vec<(usize, f64)> = sources.iter().map(|&s| (s, 0.0)).collect();
+        self.arrivals_from(mesh, &starts, until, pace)
+    }
+    /// As `arrivals`, with each source setting out at its own time, nought or later: a
+    /// cell takes the earliest arrival of any of them.
+    pub fn arrivals_from(
+        &self,
+        mesh: &(impl SpreadMesh + ?Sized),
+        sources: &[(usize, f64)],
+        until: f64,
+        pace: impl Fn(usize, usize) -> Option<f64>,
+    ) -> Vec<f64> {
         let mut arrival = vec![f64::INFINITY; mesh.cell_count()];
         let mut reached = BinaryHeap::new();
-        for &source in sources {
-            arrival[source] = 0.0;
-            reached.push(Reverse((0.0_f64.to_bits(), source)));
+        for &(source, start) in sources {
+            let start = start.max(0.0);
+            if start < arrival[source] && start <= until {
+                arrival[source] = start;
+                reached.push(Reverse((start.to_bits(), source)));
+            }
         }
         while let Some(Reverse((bits, cell))) = reached.pop() {
             // Arrival times are nonnegative. Their IEEE bits preserve numerical order.

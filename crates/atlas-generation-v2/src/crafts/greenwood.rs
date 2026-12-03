@@ -194,7 +194,11 @@ impl Rooting {
             let deep = (soil.depth_m / ROOTING_DEPTH_M).clamp(0., 1.);
             self.root[n] = deep * wet * warm * (0.6 + 0.8 * grain.unit(p)).min(1.);
             self.drainage[n] = soil.drainage;
-            if matches!(soil.kind, SoilKind::Peat | SoilKind::Organic) && wet > 0.6 {
+            if matches!(
+                soil.kind,
+                SoilKind::Peat | SoilKind::Fen | SoilKind::Organic
+            ) && wet > 0.6
+            {
                 self.sources.push((n, PEAT));
             } else if self.root[n] > OLD_GROWTH_ROOTING && s.rainfall_mm_year > OLD_GROWTH_RAIN_MM {
                 self.sources.push((n, OLD_GROWTH));
@@ -207,22 +211,31 @@ impl Rooting {
 /// ground the faster the better it roots, the vitality falling with the time it takes.
 fn spread(l: &Lattice<'_, '_>, ground: &Rooting, c: &CraftControls) -> Vec<f64> {
     let reach = REACH_M * c.extent;
-    let mut vitality = vec![0f64; l.len()];
-    for (n, &(at, level)) in ground.sources.iter().enumerate() {
-        let front = Front {
-            chance: Chance::for_seed(l.g.seed, "greenwood front").nth(n as i32),
-            roughness: ROUGHNESS,
-        };
-        let arrival = front.arrivals(l, &[at], reach * 5., |_, j| {
-            (ground.root[j] > 0.).then_some(ground.root[j])
-        });
-        for (v, t) in vitality.iter_mut().zip(arrival) {
+    // Vitality falls as e^(-t/reach) from a source's level, so the strongest source at a
+    // station is the one whose front, setting out reach·ln(1/level) late, arrives first:
+    // one front from every source at once.
+    let starts: Vec<(usize, f64)> = ground
+        .sources
+        .iter()
+        .map(|&(at, level)| (at, reach * (1. / level.max(1e-9)).ln()))
+        .collect();
+    let front = Front {
+        chance: Chance::for_seed(l.g.seed, "greenwood front"),
+        roughness: ROUGHNESS,
+    };
+    let arrival = front.arrivals_from(l, &starts, reach * 5., |_, j| {
+        (ground.root[j] > 0.).then_some(ground.root[j])
+    });
+    arrival
+        .into_iter()
+        .map(|t| {
             if t.is_finite() {
-                *v = v.max(level * c.strength * (-t / reach).exp());
+                c.strength * (-t / reach).exp()
+            } else {
+                0.
             }
-        }
-    }
-    vitality
+        })
+        .collect()
 }
 
 fn landscapes(l: &Lattice<'_, '_>, living: &Living, out: &mut CraftProduct) -> Result<(), String> {

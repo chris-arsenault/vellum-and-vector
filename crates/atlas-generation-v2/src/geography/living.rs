@@ -1,27 +1,11 @@
 use super::*;
 use crate::{
     crafts::{Craft, Magic},
-    ecology::{self, Detail, Domain, Support, SupportKind},
+    ecology::{self, Biota, Detail, Domain, Support, SupportKind, Wildlife},
     geology::LocalScale,
     hydrology::Earthwork,
 };
-use atlas_map::Geometry;
 
-fn support(
-    id: atlas_map::Id,
-    kind: SupportKind,
-    geometry: &Geometry,
-    width_m: f64,
-    strength: f64,
-) -> Support {
-    Support {
-        id,
-        kind,
-        geometry: geometry.clone(),
-        width_m,
-        strength,
-    }
-}
 fn supports(k: &dyn SpatialKernel, g: &Geology, up: &Upstream<'_>) -> Result<Vec<Support>, String> {
     let magic = Magic::read(up)?;
     let water = magic.effective_water(k, up.get()?)?;
@@ -29,22 +13,23 @@ fn supports(k: &dyn SpatialKernel, g: &Geology, up: &Upstream<'_>) -> Result<Vec
     let mut out: Vec<_> = water
         .reaches
         .iter()
-        .map(|r| {
-            support(
+        .map(|r| Support {
+            level_m: Some(0.5 * (r.stages_m[0] + r.stages_m[1])),
+            downstream: r.downstream,
+            ..Support::new(
                 r.id,
                 SupportKind::River,
-                &r.geometry,
+                r.geometry.clone(),
                 r.width_m,
                 if r.perennial { 1. } else { 0.45 },
             )
         })
         .collect();
-    out.extend(
-        water
-            .lakes
-            .iter()
-            .map(|l| support(l.id, SupportKind::Lake, &l.geometry, 0., 1.)),
-    );
+    out.extend(water.lakes.iter().map(|l| Support {
+        level_m: Some(l.stage_m),
+        saline: l.saline,
+        ..Support::new(l.id, SupportKind::Lake, l.geometry.clone(), 0., 1.)
+    }));
     for f in water.landforms.iter().chain(&ice.records) {
         let kind = match f.kind.as_str() {
             "floodplain" | "delta" | "lake-flat" => SupportKind::Floodplain,
@@ -54,10 +39,10 @@ fn supports(k: &dyn SpatialKernel, g: &Geology, up: &Upstream<'_>) -> Result<Vec
             "ice-cap" | "glacier" | "snowfield" => SupportKind::Ice,
             _ => continue,
         };
-        out.push(support(
+        out.push(Support::new(
             f.id,
             kind,
-            &f.geometry,
+            f.geometry.clone(),
             f.attributes
                 .get("widthM")
                 .and_then(Value::as_f64)
@@ -72,7 +57,13 @@ fn supports(k: &dyn SpatialKernel, g: &Geology, up: &Upstream<'_>) -> Result<Vec
                 Earthwork::ShoreAccretion => SupportKind::ShoreDeposit,
                 _ => continue,
             };
-            out.push(support(op.cause, kind, &op.support, op.radius_m * 2., 1.));
+            out.push(Support::new(
+                op.cause,
+                kind,
+                op.support.clone(),
+                op.radius_m * 2.,
+                1.,
+            ));
         }
     }
     for s in magic.landscapes() {
@@ -85,14 +76,48 @@ fn supports(k: &dyn SpatialKernel, g: &Geology, up: &Upstream<'_>) -> Result<Vec
             Craft::Veil => SupportKind::Veil,
             Craft::Hallowed => SupportKind::Hallowed,
         };
-        out.push(support(s.id, kind, &s.geometry, s.reach_m * 2., s.strength));
+        out.push(Support::new(
+            s.id,
+            kind,
+            s.geometry.clone(),
+            s.reach_m * 2.,
+            s.strength,
+        ));
     }
-    out.extend(
-        magic
-            .meetings()
-            .map(|s| support(s.id, SupportKind::Confluence, &s.geometry, 0., s.strength)),
-    );
+    out.extend(magic.meetings().map(|s| {
+        Support::new(
+            s.id,
+            SupportKind::Confluence,
+            s.geometry.clone(),
+            0.,
+            s.strength,
+        )
+    }));
     Ok(out)
+}
+fn detail(stage: &Stage<'_>) -> Detail {
+    match stage.settings.local {
+        Some(LocalScale::City) => Detail::City,
+        Some(LocalScale::Street { .. }) => Detail::Street,
+        Some(LocalScale::Ground { .. }) => Detail::Ground,
+        None if stage.parent.is_some() || stage.settings.instructions.adopted_region => {
+            Detail::Region
+        }
+        None => Detail::World,
+    }
+}
+/// What water and ice laid on the ground, where soils read it.
+fn deposits<'a>(up: &Upstream<'a>) -> Result<Vec<&'a crate::hydrology::Reshaping>, String> {
+    let mut deposits = vec![];
+    if up.owner() == Soils::ID {
+        if let Some(w) = up.optional::<WaterNetwork>()? {
+            deposits.extend(w.reshaping.as_deref());
+        }
+        if let Some(ice) = up.optional::<crate::hydrology::IceGeography>()? {
+            deposits.extend(ice.reshaping.as_deref());
+        }
+    }
+    Ok(deposits)
 }
 pub(super) fn ecology(
     k: &dyn SpatialKernel,
@@ -111,10 +136,10 @@ pub(super) fn ecology(
                 if matches!(tract.use_kind, crate::civilization::LandUse::ManagedWood) {
                     continue;
                 }
-                supports.push(support(
+                supports.push(Support::new(
                     tract.id,
                     SupportKind::Exclusion,
-                    &tract.geometry,
+                    tract.geometry.clone(),
                     0.,
                     1.,
                 ));
@@ -136,20 +161,15 @@ pub(super) fn ecology(
         let annual_mm = r.annual_mm + wetting;
         Ok(ecology::Atmosphere {
             mean_c: t.mean_c + warming,
+            seasonal_range_c: t.seasonal_range_c,
             annual_mm,
-            aridity: r.aridity * r.annual_mm / annual_mm.max(1.),
+            demand_mm: r.demand_mm,
+            seasonal_contrast: r.seasonal_contrast,
+            fog: r.fog,
         })
     };
-    let detail = match stage.settings.local {
-        Some(LocalScale::City) => Detail::City,
-        Some(LocalScale::Street { .. }) => Detail::Street,
-        Some(LocalScale::Ground { .. }) => Detail::Ground,
-        None if stage.parent.is_some() || stage.settings.instructions.adopted_region => {
-            Detail::Region
-        }
-        None => Detail::World,
-    };
-    let d = Domain::new(k, &terrain, detail, lineage, &supports, &weather)?;
+    let d = Domain::new(k, &terrain, detail(stage), lineage, &supports, &weather)?
+        .with_deposits(deposits(up)?);
     let p = stage.parent;
     Ok(match owner {
         Soils::ID => Outcome::Soils(Soils::generate(
@@ -165,12 +185,25 @@ pub(super) fn ecology(
             &stage.controls::<Biomes>()?,
             p.and_then(Biomes::get),
         )?),
+        Biota::ID => Outcome::Biota(Biota::generate(
+            &d,
+            up,
+            seed,
+            &stage.controls::<Biota>()?,
+            p.and_then(Biota::get),
+        )?),
         Cover::ID => Outcome::Cover(Cover::generate(
             &d,
             up,
             seed,
             &stage.controls::<Cover>()?,
             p.and_then(Cover::get),
+        )?),
+        Wildlife::ID => Outcome::Fauna(Wildlife::generate(
+            &d,
+            up,
+            seed,
+            &stage.controls::<Wildlife>()?,
         )?),
         Resources::ID => Outcome::Resources(Resources::generate(
             &d,

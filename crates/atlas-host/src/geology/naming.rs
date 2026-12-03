@@ -27,6 +27,8 @@ pub(super) struct Namer<'a> {
     families: Option<&'a LanguageFamilies>,
     cultures: Option<&'a Cultures>,
     taken: BTreeSet<String>,
+    /// Each species' name, by its identity, so every place it lives names it alike.
+    species: std::collections::BTreeMap<String, String>,
 }
 impl<'a> Namer<'a> {
     /// A namer for the map `g`, in the languages it holds.
@@ -36,13 +38,27 @@ impl<'a> Namer<'a> {
             families: LanguageFamilies::get(g),
             cultures: Cultures::get(g),
             taken: BTreeSet::new(),
+            species: Default::default(),
         }
     }
-    /// Name `offer` if it is a place without a name; anything else is left as it is.
+    /// Name `offer` if it is a place without a name, and the species it shows; anything
+    /// else is left as it is.
     pub fn name(&mut self, offer: &mut Offer) -> Result<(), String> {
+        let kept = self.name_species(offer)?;
         let Some(class) = offer.attributes.get("place").and_then(Value::as_str) else {
             return Ok(());
         };
+        // A species' grounds and rookeries are known by the species; the first of them
+        // carries the name, the rest are shown unnamed.
+        if let (Some(species), "grounds" | "rookery") = (kept, class) {
+            let name = styled(class, &offer.kind, &species);
+            if self.taken.insert(name.clone()) {
+                if let Some(attributes) = offer.attributes.as_object_mut() {
+                    attributes.entry("name").or_insert_with(|| json!(name));
+                }
+            }
+            return Ok(());
+        }
         if offer
             .attributes
             .get("name")
@@ -88,6 +104,82 @@ impl<'a> Namer<'a> {
             attributes.insert("name".into(), json!(name));
         }
         Ok(())
+    }
+    /// Name each species `offer` shows, in the speech of the land its lineage arose in,
+    /// and give back the first one's name.
+    fn name_species(&mut self, offer: &mut Offer) -> Result<Option<String>, String> {
+        let Some(list) = offer
+            .attributes
+            .get_mut("species")
+            .and_then(Value::as_array_mut)
+        else {
+            return Ok(None);
+        };
+        let mut first = None;
+        for sp in list.iter_mut() {
+            let Some(id) = sp.get("id").and_then(Value::as_str).map(str::to_owned) else {
+                continue;
+            };
+            let name = match self.species.get(&id) {
+                Some(name) => name.clone(),
+                None => {
+                    let origin = sp
+                        .get("origin")
+                        .and_then(|o| Some([o.get(0)?.as_f64()?, o.get(1)?.as_f64()?]));
+                    let descriptor = sp.get("descriptor").and_then(Value::as_str).unwrap_or("");
+                    // A species carries the speech it arose under; one without falls to
+                    // the family of the ground at its origin.
+                    let carried = sp.get("voice").and_then(|v| {
+                        Some((
+                            v.get("culture")?.as_str()?.to_owned(),
+                            v.get("seed")?.as_u64()?,
+                        ))
+                    });
+                    let found = origin
+                        .and_then(|p| self.families.and_then(|f| f.at(p)))
+                        .map(|f| (f.voice.culture.clone(), f.voice.seed));
+                    let Some((culture_id, voice_seed)) = carried.or(found) else {
+                        continue;
+                    };
+                    let speaker = Speaker {
+                        culture: &culture_id,
+                        seed: voice_seed,
+                    };
+                    let culture = Names::atlas()
+                        .cultures
+                        .iter()
+                        .find(|c| c.id == speaker.culture)
+                        .ok_or_else(|| format!("No atlas naming culture {}", speaker.culture))?;
+                    let mut name = String::new();
+                    for attempt in 0..RETRIES {
+                        let seed = format!("{}:{id}#{attempt}", speaker.seed);
+                        let word = Names::atlas()
+                            .generate(
+                                culture,
+                                Request {
+                                    seed: &seed,
+                                    kind: "settlement",
+                                    subkind: None,
+                                    term: "",
+                                },
+                            )
+                            .map_err(|e| e.to_string())?;
+                        name = format!("{word} {}", titled(descriptor));
+                        if !self.taken.contains(&name) {
+                            break;
+                        }
+                    }
+                    self.taken.insert(name.clone());
+                    self.species.insert(id, name.clone());
+                    name
+                }
+            };
+            if let Some(o) = sp.as_object_mut() {
+                o.insert("name".into(), json!(name));
+            }
+            first.get_or_insert(name);
+        }
+        Ok(first)
     }
     /// The language a place of `class` at `at` is named in: a people's places in the
     /// living language there, the land's own places in the family that first spoke over it.
@@ -176,6 +268,9 @@ fn styled(class: &str, kind: &str, word: &str) -> String {
         "forest" => format!("{word} Forest"),
         "desert" => format!("{word} Desert"),
         "marsh" => format!("{word} Marsh"),
+        "fungal" => format!("{word} Capwood"),
+        "grounds" => format!("{word} Grounds"),
+        "rookery" => format!("{word} Rookery"),
         "current" => format!("{word} Current"),
         "door" => format!("{word} Door"),
         "wildzone" => format!("{word} Wilds"),
@@ -255,6 +350,7 @@ mod tests {
             families: Some(&families),
             cultures: None,
             taken: BTreeSet::new(),
+            species: Default::default(),
         };
         let expect = |f: &Family, o: &Offer| {
             let names = Names::atlas();

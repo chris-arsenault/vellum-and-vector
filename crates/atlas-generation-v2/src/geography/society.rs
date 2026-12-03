@@ -32,9 +32,12 @@ pub(super) fn opportunities(
     let mut sites = vec![];
     for site in &up.get::<Resources>()?.sites {
         let kind = match site.kind {
-            ResourceKind::MineralVein | ResourceKind::Placer | ResourceKind::Evaporite => {
-                OpportunityKind::Mineral
-            }
+            ResourceKind::MineralVein
+            | ResourceKind::Placer
+            | ResourceKind::Evaporite
+            | ResourceKind::Quarry
+            | ResourceKind::Clay
+            | ResourceKind::Gravel => OpportunityKind::Mineral,
             ResourceKind::Timber => OpportunityKind::Timber,
             ResourceKind::Fish => OpportunityKind::Fish,
             ResourceKind::Game => OpportunityKind::Game,
@@ -54,11 +57,11 @@ pub(super) fn opportunities(
             },
         });
     }
-    sites.extend(up.get::<Soils>()?.patches.iter().map(|p| Opportunity {
+    sites.extend(up.get::<Soils>()?.fertile.iter().map(|p| Opportunity {
         id: p.id,
         geometry: p.geometry.clone(),
         kind: OpportunityKind::Fertile,
-        strength: p.value.fertility,
+        strength: p.value,
     }));
     for s in magic.landscapes() {
         let kind = match s.craft() {

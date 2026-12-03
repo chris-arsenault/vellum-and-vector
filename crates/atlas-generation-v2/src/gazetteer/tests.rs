@@ -71,7 +71,12 @@ fn nearby_forest_patches_join_into_one_place() {
     let shown = compose(
         &k,
         vec![
-            offer(1, "biomes", "forest", Bounds(0., 0., 50_000., 50_000.)),
+            offer(
+                1,
+                "biomes",
+                "seasonal-forest",
+                Bounds(0., 0., 50_000., 50_000.),
+            ),
             offer(
                 2,
                 "biomes",
@@ -81,7 +86,7 @@ fn nearby_forest_patches_join_into_one_place() {
             offer(
                 3,
                 "biomes",
-                "forest",
+                "needleleaf-forest",
                 Bounds(500_000., 0., 550_000., 50_000.),
             ),
         ],

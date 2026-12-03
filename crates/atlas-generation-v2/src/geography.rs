@@ -15,8 +15,8 @@ use crate::{
         PressureCraft, SaltCraft, VeilCraft,
     },
     ecology::{
-        BiomeControls, Biomes, Cover, CoverControls, ResourceControls, Resources, SoilControls,
-        Soils,
+        BiomeControls, Biomes, Biota, BiotaControls, Cover, CoverControls, FaunaControls,
+        ResourceControls, Resources, SoilControls, Soils, Wildlife,
     },
     geology::{Geology, Product, Stage},
     hydrology::{IceControls, IceGeography, WaterControls, WaterNetwork},
@@ -135,7 +135,9 @@ outcomes! {
     Biomes(Biomes, BiomeControls) => "biomes",
     Greenwood(GreenwoodCraft, CraftControls) => "magic-greenwood",
     Veil(VeilCraft, CraftControls) => "magic-veil",
+    Biota(Biota, BiotaControls) => "biogeography",
     Cover(Cover, CoverControls) => "surface-cover",
+    Fauna(Wildlife, FaunaControls) => "fauna",
     Resources(Resources, ResourceControls) => "resources",
     Settlements(Settlements, SettlementControls) => "settlements",
     WorkingLand(WorkingLand, LandUseControls) => "productive-land",
@@ -175,7 +177,9 @@ impl Outcome {
             Self::Hallowed(x) => x.features(),
             Self::Soils(x) => x.features(),
             Self::Biomes(x) => x.features(),
+            Self::Biota(x) => x.features(),
             Self::Cover(x) => x.features(),
+            Self::Fauna(x) => x.features(),
             Self::Resources(x) => x.features(),
             Self::Settlements(x) => x.features(),
             Self::WorkingLand(x) => x.features(),
@@ -552,7 +556,7 @@ impl Stage<'_> {
             | VeilCraft::ID
             | BarrowCraft::ID
             | HallowedCraft::ID => crafts::craft(k, self, g, &up, seed, lineage),
-            Soils::ID | Biomes::ID | Cover::ID | Resources::ID => {
+            Soils::ID | Biomes::ID | Biota::ID | Cover::ID | Wildlife::ID | Resources::ID => {
                 living::ecology(k, self, g, &up, seed, lineage)
             }
             Settlements::ID

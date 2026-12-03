@@ -26,10 +26,18 @@ fn soil(p: Point) -> Result<Option<SoilSample>, String> {
         } else {
             SoilKind::Residual
         },
+        setting: crate::ecology::Setting::Slope,
+        water: crate::ecology::WaterSource::None,
         fertility: 0.6,
         depth_m: if rock { 0. } else { 1.5 },
         drainage: if fen { 0.15 } else { 0.6 },
         salinity: 0.,
+        texture: 0.5,
+        retention: 0.5,
+        flooding: 0.,
+        organic: 0.3,
+        decomposition: 0.5,
+        anaerobic: 0.,
     }))
 }
 const WEST_SPRING: Point = [200_000., 250_000.];

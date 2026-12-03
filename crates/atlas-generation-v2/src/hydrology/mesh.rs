@@ -13,14 +13,31 @@ pub(crate) struct Mesh {
     pub wrap: bool,
     bounds: Bounds,
 }
+/// A station no process samples: outside the map, or not yet sampled.
+const UNUSED: Site = Site {
+    height: 0.,
+    coast: 0.,
+    inland_sea: false,
+    permeability: 0.,
+    crater: false,
+    climate: crate::hydrology::HydroClimate {
+        temperature_c: 0.,
+        seasonal_range_c: 0.,
+        rainfall_mm_year: 0.,
+        marine_exposure: 0.,
+        aurora_source: None,
+        aurora_potential: 0.,
+    },
+};
 impl Mesh {
-    pub fn sample(domain: &Domain<'_>, seed: u64) -> Result<Self, String> {
-        let b = domain.bounds;
-        if !crate::spatial::valid(b) || !domain.spacing.is_finite() || domain.spacing <= 0. {
+    /// The stations of an extent at `spacing`, jittered by `seed`, none of them active
+    /// or sampled yet. The same extent, spacing and seed always lay the same stations.
+    pub fn layout(b: Bounds, spacing: f64, seed: u64, wrap: bool) -> Result<Self, String> {
+        if !crate::spatial::valid(b) || !spacing.is_finite() || spacing <= 0. {
             return Err("Invalid drainage support extent or spacing".into());
         }
-        let nx = ((b.2 - b.0) / domain.spacing).ceil().max(2.) as usize;
-        let ny = ((b.3 - b.1) / domain.spacing).ceil().max(2.) as usize;
+        let nx = ((b.2 - b.0) / spacing).ceil().max(2.) as usize;
+        let ny = ((b.3 - b.1) / spacing).ceil().max(2.) as usize;
         let n = nx
             .checked_mul(ny)
             .filter(|&n| n <= u32::MAX as usize)
@@ -36,25 +53,36 @@ impl Mesh {
                 ]
             })
             .collect();
-        let mut active = BitSet::new(n);
+        Ok(Self {
+            points,
+            sites: vec![UNUSED; n],
+            active: BitSet::new(n),
+            nx,
+            ny,
+            step,
+            wrap,
+            bounds: b,
+        })
+    }
+    pub fn sample(domain: &Domain<'_>, seed: u64) -> Result<Self, String> {
+        let mut mesh = Self::layout(
+            domain.bounds,
+            domain.spacing,
+            seed,
+            domain.wrap.is_some() && domain.detail == Detail::World,
+        )?;
+        let points = std::mem::take(&mut mesh.points);
+        let mut active = BitSet::new(points.len());
         let inside = domain.kernel.covers_points(
             &domain.outline,
             &points.iter().copied().map(Position::XY).collect::<Vec<_>>(),
         )?;
         let mut sites = Vec::new();
-        let unused = Site {
-            height: 0.,
-            coast: 0.,
-            inland_sea: false,
-            permeability: 0.,
-            crater: false,
-            climate: Default::default(),
-        };
         atlas_hpc::try_collect_into(
             &mut sites,
             points.iter().enumerate().map(|(i, &p)| {
                 if !inside[i] {
-                    return Ok(unused);
+                    return Ok(UNUSED);
                 }
                 active.add(i);
                 let s = (domain.sample)(p)?;
@@ -76,16 +104,10 @@ impl Mesh {
                 Ok(s)
             }),
         )?;
-        Ok(Self {
-            points,
-            sites,
-            active,
-            nx,
-            ny,
-            step,
-            wrap: domain.wrap.is_some() && domain.detail == Detail::World,
-            bounds: b,
-        })
+        mesh.points = points;
+        mesh.sites = sites;
+        mesh.active = active;
+        Ok(mesh)
     }
     pub fn area(&self) -> f64 {
         self.step[0] * self.step[1]

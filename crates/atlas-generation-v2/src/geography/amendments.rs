@@ -122,6 +122,29 @@ impl Geology {
         k: &dyn SpatialKernel,
         consumer: Option<&str>,
     ) -> Result<Arc<crate::continents::Continents>, String> {
+        // The land a consumer sees follows from the land and the ice, water and crafts
+        // before it: every consumer after the same of those sees the same land.
+        let precedes = |owner: &str| {
+            consumer.is_none_or(|consumer| super::order(owner) < super::order(consumer))
+        };
+        let mut key = vec![];
+        for (owner, revision) in &self.products {
+            let shaping = owner == crate::geology::LAND
+                || owner == IceGeography::ID
+                || owner == WaterNetwork::ID
+                || owner.starts_with("magic-");
+            if shaping && (owner == crate::geology::LAND || precedes(owner)) {
+                key.extend(revision.id.to_bytes());
+            }
+        }
+        let key = atlas_map::Id::v5(atlas_map::Id::from_name("land before"), &key);
+        self.derived.get_or(key, || self.shape_land(k, consumer))
+    }
+    fn shape_land(
+        &self,
+        k: &dyn SpatialKernel,
+        consumer: Option<&str>,
+    ) -> Result<Arc<crate::continents::Continents>, String> {
         use crate::continents::Landmass;
         use crate::crafts::WorldChange;
         use atlas_map::spatial::Predicate;
@@ -141,58 +164,61 @@ impl Geology {
             WorldChange::Coast { geometry, .. } if precedes(owner) => Some(geometry),
             _ => None,
         }));
-        for sea in drowned {
-            let masses = &mut Arc::make_mut(&mut land).land;
-            for mass in masses.iter_mut().filter(|m| !m.pinned) {
-                if !k.relation(&mass.geometry, sea, Predicate::Intersects)? {
-                    continue;
-                }
-                if let Some(left) = k
-                    .overlay(&mass.geometry, sea, atlas_map::spatial::Overlay::Difference)?
-                    .and_then(atlas_map::regions::polygon)
-                {
-                    Arc::make_mut(mass).geometry = left;
-                }
-            }
+        if !drowned.is_empty() {
+            drown(k, Arc::make_mut(&mut land), &drowned)?;
         }
         let Some(water) = WaterNetwork::get(self) else {
             return Ok(land);
         };
+        // Ground the water left above the sea joins the land it touches, all of it in one
+        // union per landmass, or stands as an island of its own.
+        let mut joining: std::collections::BTreeMap<usize, Vec<atlas_map::Geometry>> =
+            Default::default();
+        let mut islands = vec![];
+        let bounds: Vec<_> = land
+            .land
+            .iter()
+            .map(|m| k.bounds(&m.geometry))
+            .collect::<Result<_, _>>()?;
         for f in water
             .landforms
             .iter()
             .filter(|f| f.kind == "emergent-shore")
         {
+            let fb = k.bounds(&f.geometry)?;
             let mut contact = None;
             for (idx, mass) in land.land.iter().enumerate() {
-                if k.relation(&mass.geometry, &f.geometry, Predicate::Intersects)? {
+                if crate::spatial::intersects(bounds[idx], fb)
+                    && k.relation(&mass.geometry, &f.geometry, Predicate::Intersects)?
+                {
                     contact = Some(idx);
                     break;
                 }
             }
-            let masses = &mut Arc::make_mut(&mut land).land;
-            if let Some(idx) = contact {
-                if masses[idx].pinned {
-                    continue;
-                }
-                let merged = k
-                    .overlay(
-                        &masses[idx].geometry,
-                        &f.geometry,
-                        atlas_map::spatial::Overlay::Union,
-                    )?
-                    .and_then(atlas_map::regions::polygon)
-                    .ok_or("Accretion has no land surface")?;
-                Arc::make_mut(&mut masses[idx]).geometry = merged;
-            } else {
-                masses.push(Arc::new(Landmass {
+            match contact {
+                Some(idx) if land.land[idx].pinned => {}
+                Some(idx) => joining.entry(idx).or_default().push(f.geometry.clone()),
+                None => islands.push(Arc::new(Landmass {
                     id: atlas_map::Id::v5(f.id, b"emergent island"),
                     geometry: f.geometry.clone(),
                     pinned: false,
                     origin: Default::default(),
-                }));
+                })),
             }
         }
+        if joining.is_empty() && islands.is_empty() {
+            return Ok(land);
+        }
+        let masses = &mut Arc::make_mut(&mut land).land;
+        for (idx, mut parts) in joining {
+            parts.push(masses[idx].geometry.clone());
+            let merged = k
+                .union_all(&parts)?
+                .and_then(atlas_map::regions::polygon)
+                .ok_or("Accretion has no land surface")?;
+            Arc::make_mut(&mut masses[idx]).geometry = merged;
+        }
+        masses.extend(islands);
         Ok(land)
     }
     fn grades(&self) -> impl Iterator<Item = (&'static str, Vec<crate::street::Grade>)> {
@@ -303,4 +329,40 @@ impl Geology {
         }
         Ok(result)
     }
+}
+/// Each unpinned landmass loses, in one cut, all the drowned ground that reaches it.
+fn drown(
+    k: &dyn SpatialKernel,
+    land: &mut crate::continents::Continents,
+    drowned: &[&atlas_map::Geometry],
+) -> Result<(), String> {
+    use atlas_map::spatial::{Overlay, Predicate};
+    let bounds: Vec<_> = drowned
+        .iter()
+        .map(|g| k.bounds(g))
+        .collect::<Result<_, _>>()?;
+    for mass in land.land.iter_mut().filter(|m| !m.pinned) {
+        let b = k.bounds(&mass.geometry)?;
+        let mut seas = vec![];
+        for (sea, sb) in drowned.iter().zip(&bounds) {
+            if crate::spatial::intersects(b, *sb)
+                && k.relation(&mass.geometry, sea, Predicate::Intersects)?
+            {
+                seas.push((*sea).clone());
+            }
+        }
+        if seas.is_empty() {
+            continue;
+        }
+        let Some(sea) = k.union_all(&seas)? else {
+            continue;
+        };
+        if let Some(left) = k
+            .overlay(&mass.geometry, &sea, Overlay::Difference)?
+            .and_then(atlas_map::regions::polygon)
+        {
+            Arc::make_mut(mass).geometry = left;
+        }
+    }
+    Ok(())
 }

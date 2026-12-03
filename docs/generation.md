@@ -23,8 +23,60 @@ rows with `sulion dataset read <path>`.
 
 The candidate selects a strategy for each outcome at the map's scale. Magical sources
 provide physical forcing to temperature, ocean circulation, wind and moisture. Ice and
-drainage use that climate and terrain. Soils, biomes, cover and resources then supply
-settlement, land use, trade, affiliation, territory, routes and regional works.
+drainage use that climate and terrain. Soils, biomes, species, cover, fauna and resources
+then supply settlement, land use, trade, affiliation, territory, routes and regional
+works.
+
+Ecology works on the drainage stations. Soils sample them once into a landscape that
+every later ecology owner reads: each station's height, slope, hollowness, upslope area,
+the water its drainage reaches, how far above that water it stands, the rock under it
+and what water, ice or the sea laid on it. Routing fills hollows to their spill, so
+closed basins are known.
+
+- **Soils** derive each property on its own: depth from weathering, erosion and creep
+  gathering at the foot of a slope; texture from rock and deposit; drainage from texture,
+  slope, height above water and how much water gathers; salt in dry closed hollows and
+  around salt lakes; nutrients, organic matter and how fast fungi and microbes decay
+  what falls. Ground that stays wet is a river's gley, a groundwater fen or a rain-fed
+  bog by the water that keeps it wet. Alluvium above the flood stage is a terrace; below
+  it, floodplain. The soil kind is read from these properties.
+- **Biomes** admit, at each station, the regimes its limits allow. Each limit holds on its
+  own: summer warmth and season length, winter cold, water against demand with the soil's
+  store and a reachable water table, the dry season, flooding and airless ground, salt
+  and rooting depth. Fungal canopies are possible where organic, moist ground decays.
+  Seeded fronts of each admitted regime compete over the land. They move faster where a
+  regime suits the ground and where its region leans to it. The same terrain can
+  therefore hold closed forest or open woodland, marsh or fungal mire. Crafts give their
+  ground the lore habitats of their media. Sheltered floors and footslopes favour the
+  regimes the great cold or the pluvial favoured. Water stations hold shallows, shelf,
+  deep sea or lake water.
+- **Biogeography** divides land and sea into arenas, each a connected body of land or
+  water. Each larger arena founds lineages for the roles its regimes need that no
+  arriving lineage fills. A lineage spreads to other arenas as far as its dispersal
+  crosses water. Across a wide gap its population becomes a related species of its own.
+  A species combines independent choices: form, feeding role, dispersal, how it lives
+  with its kind, whether it moves with the seasons, and traits. Each trait has its own
+  conditions and effects. An arena's style weights giant, luminous and armoured forms
+  and the prominence of fungi. A refined map keeps its parent's species.
+- **Flora, fungi and natural cover** fill each regime's tallest growth, ground layer and
+  fungi from the species of its arena that live there. A dominant species of each layer
+  grows out on competing fronts. Fires, windthrow and floods are a finite set of dated
+  scars grown across the ground each can cross, so recovering ground stands in grass,
+  shrubs and young growth among old canopy. Street and ground maps hold trees,
+  mushrooms, shrubs, reeds and boulders sized by their species.
+- **Fauna** occupies each animal species' stations as its food there feeds it: grass for
+  grazers, woody edges for browsers, fungal growth for fungus-eaters, the shallows for
+  filter-feeders. Hunters and scavengers occupy ground by the animals they take there,
+  and one with nothing to take has no range. Herds hold broad grounds, territorial
+  animals spread over good ground, and solitary animals keep their best ground.
+  Colonies hold a few breeding grounds. Migrants have summer and winter ranges joined by
+  the easiest route for their kind.
+- **Resources and hazards** keep their source. A few mineralised fault systems yield a
+  commodity from their rock. Precious ones wash into placers down their rivers. Stone,
+  clay, gravel, salt and peat lie where the soils hold them. Timber, forage, fungal
+  harvests, game and fish come from cover and fauna. Hazards keep their cause: floods,
+  slides and avalanches down their runout, live volcanoes, storms, the tears of magic
+  and venomous species.
 
 Each magical craft is a process of its own, run where its medium and sources exist.
 Fire, Aurora, Pressure and Salt follow hydrology. Greenwood and Veil follow soils and
@@ -54,7 +106,8 @@ episodes, so their evidence agrees:
   one, or a hot spot's track, where they grow older with distance from its head. Time
   wears a cone lower and gullied. A vent is active, dormant or extinct by that age, and
   Fire's veins are spent where their vent is extinct.
-- **Biome refugia** hold the habitat the pluvial or glacial climate gave their ground.
+- **Biomes** favour, on sheltered floors and footslopes, the regimes the great cold or
+  the pluvial favoured.
 
 Language families follow hydrology and come before the crafts. Homelands are drawn where
 the land is habitable. Each family's speech spreads on a rough front: fast along rivers
@@ -74,10 +127,11 @@ gazetteer in `atlas-generation-v2`, which gives each kind one treatment:
 - A **mapped** record is shown as it is.
 - A **place** is shown and named.
 
-Places of a joining class (ranges, forests, deserts, marshes) that lie within the
-class's distance of each other join into one named place. A record with none to join
-is itself the place, and it keeps its identity and any name an author gave it.
-Landmasses are continents or islands by their size.
+Places of a joining class (ranges, forests, deserts, marshes, fungal canopies) that lie
+within the class's distance of each other join into one named place. A record with none
+to join is itself the place, and it keeps its identity and any name an author gave it.
+Landmasses are continents or islands by their size. On the wildlife layer, herd grounds
+and breeding colonies are places; other ranges and migration routes are mapped.
 
 Each place is named in the language of its ground (host `geology/naming`). Rivers,
 ranges, seas and other places of the land take the culture of the family that first
@@ -85,6 +139,9 @@ spoke over them. Settlements, realms, peoples and landmarks take the living lang
 whose region holds them, which speaks with its family's culture. Each family and living
 language draws its own names from that culture. The class adds its term: River,
 Mountains, Lake and so on. An authored name comes first, and no two places share a name.
+A species is named once, in the culture of the family whose ground its lineage arose on,
+with a word for its kind. Every place it lives in gives it that name. Herd grounds and
+rookeries take their species' name.
 
 City maps compose district programs, principal ways and district boundaries within
 settlement envelopes. At street scale a selection overlapping a city district uses its
@@ -288,9 +345,22 @@ structure built once rather than by the geometry engine per point:
   point through an index of province envelopes and each outline prepared once. Terrain
   height, drainage stations, ecology and Fire use it.
 - **The outline of a field over the lattice.** Lakes, glaciers, landforms, craft
-  landscapes and old shores trace their boundary from the lattice faces directly: edges
-  two inside faces share cancel, and the rest chain into rings, split where a ring
-  passes a vertex twice. No union of cell pieces.
+  landscapes, old shores, biome regions, stands and wildlife ranges trace their boundary
+  from the lattice faces directly: edges two inside faces share cancel, and the rest
+  chain into rings, split where a ring passes a vertex twice. A hole belongs to the
+  smallest shell holding a point of its own edge. No union of cell pieces.
+- **The land a process sees.** The land after ice, water and the crafts changed its
+  coasts is derived once per set of revisions it depends on and kept on the checkpoint
+  (`stage::Derived`), so every later process and every reply reads the same land. Each
+  landmass is cut once by all the drowned ground that reaches it and joined once with
+  all the shore that emerged beside it.
+- **How far a craft carries.** A craft's rounds stop at the width of its map: on a
+  ground map a craft's stock crosses the map in a few hundred rounds, however far its
+  reach on a world. Greenwood's vitality from many sources is one front setting out
+  from all of them, each source delayed by how much weaker it is.
+- **Ecology at a point.** Soils, biomes, cover and species arenas keep one value per
+  drainage station, so a query is a station lookup. Only authored areas and later cover
+  changes are searched as shapes.
 - **Reach of a line.** Magic forcing and terrain earthworks keep their lines as segments
   in `spatial::LineIndex`, searched at their own reach, with supports prepared once.
 - **Land as one area.** Landmasses are gathered as they are; only pieces that meet,

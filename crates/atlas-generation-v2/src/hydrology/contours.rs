@@ -115,7 +115,7 @@ impl Outline {
     }
     /// The union as polygons: counter-clockwise rings are shells, clockwise ones holes,
     /// each hole in the smallest shell that holds it.
-    fn geometry(self, k: &dyn SpatialKernel) -> Result<Option<Geometry>, String> {
+    fn geometry(self) -> Result<Option<Geometry>, String> {
         let ring = |r: &[Point]| r.iter().map(|&p| Position::XY(p)).collect::<Vec<_>>();
         let (mut shells, mut holes) = (vec![], vec![]);
         for r in self.rings()?.into_iter().flat_map(simple) {
@@ -128,20 +128,12 @@ impl Outline {
         }
         shells.sort_by(|a, b| a.0.total_cmp(&b.0));
         for hole in holes {
-            let inside = k.interior_position(&Geometry::Polygon {
-                coordinates: vec![hole.clone()],
-            })?;
-            let here = Geometry::Point {
-                coordinates: inside,
-            };
-            for (_, shell) in shells.iter_mut() {
-                let outer = Geometry::Polygon {
-                    coordinates: vec![shell[0].clone()],
-                };
-                if k.relation(&outer, &here, atlas_map::spatial::Predicate::Covers)? {
-                    shell.push(hole);
-                    break;
-                }
+            // A point on the hole's own edge: it lies inside the shell that holds the
+            // hole and never on an island inside the hole, whose edges it cannot share.
+            let [a, b] = [xy(hole[0]), xy(hole[1])];
+            let probe = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
+            if let Some((_, shell)) = shells.iter_mut().find(|(_, s)| encloses(&s[0], probe)) {
+                shell.push(hole);
             }
         }
         let mut polygons: Vec<_> = shells.into_iter().map(|(_, rings)| rings).collect();
@@ -212,6 +204,17 @@ fn turn(heading: Point, e: &Edge) -> f64 {
 fn turn_to(h: Point, d: Point) -> f64 {
     (h[0] * d[1] - h[1] * d[0]).atan2(h[0] * d[0] + h[1] * d[1])
 }
+/// Whether a closed ring holds `p`, by the crossings of a ray from it.
+fn encloses(ring: &[Position], p: Point) -> bool {
+    let mut inside = false;
+    for w in ring.windows(2) {
+        let ([x0, y0], [x1, y1]) = (xy(w[0]), xy(w[1]));
+        if (y0 > p[1]) != (y1 > p[1]) && p[0] < x0 + (p[1] - y0) / (y1 - y0) * (x1 - x0) {
+            inside = !inside;
+        }
+    }
+    inside
+}
 /// Twice-signed area of a closed ring: positive counter-clockwise.
 fn signed_area(ring: &[Point]) -> f64 {
     ring.windows(2)
@@ -247,7 +250,7 @@ impl super::mesh::Mesh {
             let vertices = self.basin_quad(d, ids, &flooded, level);
             refine_quad(vertices, level, bed, &mut outline)?;
         }
-        match outline.geometry(d.kernel)? {
+        match outline.geometry()? {
             Some(g) => d.clip(&g),
             None => Ok(None),
         }
@@ -317,7 +320,7 @@ impl super::mesh::Mesh {
                 &mut outline,
             )?;
         }
-        match outline.geometry(d.kernel)? {
+        match outline.geometry()? {
             Some(g) => d.clip(&g),
             None => Ok(None),
         }
@@ -571,7 +574,7 @@ fn emergence(
         }
         previous = upper;
     }
-    let Some(g) = outline.geometry(k)? else {
+    let Some(g) = outline.geometry()? else {
         return Ok(None);
     };
     Ok(k.overlay(&g, shore, Overlay::Intersection)?
@@ -624,7 +627,7 @@ mod tests {
     fn faces_join_into_the_outline_of_their_union() {
         let k = NativeGeos::new(0.001).unwrap();
         let row = outline(&[(0, 0), (1, 0), (2, 0)])
-            .geometry(&k)
+            .geometry()
             .unwrap()
             .unwrap();
         assert_eq!(polygons(&row).len(), 1);
@@ -634,7 +637,7 @@ mod tests {
             .flat_map(|x| (0..3).map(move |y| (x, y)))
             .filter(|&c| c != (1, 1))
             .collect();
-        let ring = outline(&around).geometry(&k).unwrap().unwrap();
+        let ring = outline(&around).geometry().unwrap().unwrap();
         assert_eq!(polygons(&ring).len(), 1);
         assert_eq!(polygons(&ring)[0].len(), 2, "the hole was lost");
         assert!((k.area(&ring).unwrap() - 8.).abs() < 1e-9);
@@ -646,7 +649,7 @@ mod tests {
     #[test]
     fn outlines_that_touch_at_a_point_stay_valid() {
         let k = NativeGeos::new(0.001).unwrap();
-        let corner = outline(&[(0, 0), (1, 1)]).geometry(&k).unwrap().unwrap();
+        let corner = outline(&[(0, 0), (1, 1)]).geometry().unwrap().unwrap();
         assert_eq!(polygons(&corner).len(), 2);
         assert!((k.area(&corner).unwrap() - 2.).abs() < 1e-9);
 
@@ -654,7 +657,7 @@ mod tests {
         let mut pinch = Outline::default();
         pinch.face(&[[0., 0.], [1., 0.5], [0.5, 1.]]);
         pinch.face(&[[0., 0.], [0.5, -1.], [1., -0.5]]);
-        let pinch = pinch.geometry(&k).unwrap().unwrap();
+        let pinch = pinch.geometry().unwrap().unwrap();
         assert_eq!(polygons(&pinch).len(), 2);
         assert!(k.canonical(&pinch).is_ok(), "invalid outline");
 
@@ -664,10 +667,28 @@ mod tests {
         notch.face(&[[0., 0.], [1.5, 0.], [1., 1.], [0., 1.]]);
         notch.face(&[[1.5, 0.], [3., 0.], [3., 1.], [2., 1.]]);
         notch.face(&[[0., 1.], [1., 1.], [2., 1.], [3., 1.], [3., 2.], [0., 2.]]);
-        let notch = notch.geometry(&k).unwrap().unwrap();
+        let notch = notch.geometry().unwrap().unwrap();
         assert_eq!(polygons(&notch).len(), 1);
         assert_eq!(polygons(&notch)[0].len(), 2, "the notch is not a hole");
         assert!(k.canonical(&notch).is_ok(), "invalid outline");
         assert!((k.area(&notch).unwrap() - 5.5).abs() < 1e-9);
+    }
+
+    /// An island of the same ground inside a hole stays an island: the hole belongs to
+    /// the shell around it, not to the island within it.
+    #[test]
+    fn an_island_inside_a_hole_leaves_the_hole_with_its_shell() {
+        let k = NativeGeos::new(0.001).unwrap();
+        let mut cells: Vec<_> = (0..5)
+            .flat_map(|x| (0..5).map(move |y| (x, y)))
+            .filter(|&(x, y)| !(1..=3).contains(&x) || !(1..=3).contains(&y))
+            .collect();
+        cells.push((2, 2));
+        let g = outline(&cells).geometry().unwrap().unwrap();
+        let parts = polygons(&g);
+        assert_eq!(parts.len(), 2);
+        assert!(parts.iter().any(|p| p.len() == 2), "the hole was lost");
+        assert!(k.canonical(&g).is_ok(), "invalid outline");
+        assert!((k.area(&g).unwrap() - 17.).abs() < 1e-9);
     }
 }

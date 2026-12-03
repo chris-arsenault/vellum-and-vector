@@ -551,51 +551,51 @@
       "Strategy ID": "hallowed-practice"
     },
     {
-      "Acceptance": "At regional scale rivers have meaningful alluvial corridors, slopes differ from basins, peat/salt/rock settings have distinct use potential; no class stripes or parent-cell boundaries.",
-      "Behavior": "Use landform/terrain and geology to derive soil settings; grow alluvial/fan belts from actual water geometry, residual/rocky soils on uplands, outwash/till and saline/peat patches in eligible basins. Vary depth, drainage and fertility within setting through correlated local evidence; preserve parent material and add smaller heterogeneous patches on regional maps. Apply actual Fire/Greenwood/Salt influences.",
-      "Inherited and boundary inputs": "Pinned parent soil/material identities where refining, effective terrain, hydrology/deposits, thermal/moisture and ice context, magical supports, regional boundary gradients and authored soil zones.",
+      "Acceptance": "World distinguishes major basins, alluvial lowlands and rocky uplands; region reveals coherent crest-to-floor profiles and distinct raised terraces, wet depressions and glacial deposits. At comparable climate, sand, peat and rock behave differently; no alluvial buffer across hillsides or identical soil patches on every site. Adjacent crops agree on deposit support and protected ground.",
+      "Behavior": "World: evaluate geomorphic position and connected drainage on existing terrain/drainage support, combine bedrock/texture, deposit provenance, climatic weathering and water balance; delineate major residual, transported, alluvial, glacial, organic and saline ground with continuous within-unit variation. Region: recover parent origin/character, refine ridge-to-valley catenas, terrace/floodplain steps, alluvial fans, outwash/till, wet depressions and actual rock contacts; distinguish saturation and drainage from nutrient potential. Preserve active river channel exclusions; evaluate actual late physical/magical effects already available. Use connected geomorphic support and contour/component boundaries, not whole jittered cells assigned by centre. Express potential functional microbial/decomposer and fungal rooting support from real organic substrate, drainage, heat and chemistry context, without species populations or reading future communities.",
+      "Inherited and boundary inputs": "Parent soil/material and deposit IDs, depth/drainage/texture character, external catchment and local stage/groundwater support, effective terrain/rock and climate, pre-soil craft effects, protected soil/ground constraints. Parent broad character is a prior, not conserved depth or fertility; no future Greenwood read.",
       "Map types": [
         "World",
         "Region"
       ],
       "Process ID": "soils",
-      "Realization": "Coherent attributed soil patches with local fertility/drainage/depth query; region-scale finer transitions and soil context.",
-      "Resolution semantics": "World maps express broad soil character and significant soil belts; Region resolves material/deposition patches at physical wavelengths, not an exact soil profile per coarse cell.",
+      "Realization": "Coherent soil landscape units with parent/depositional provenance and local rooting depth, drainage/retention, salinity and productive potential queries; represent narrow bands only at useful physical fidelity. Meaningful decomposition/organic and microbial activity context only where consumed.",
+      "Resolution semantics": "World represents major soil landscapes and productive/drainage character at meaningful support; Region resolves hillslope and depositional sequences against refined terrain. Sampling spacing does not set the characteristic size of soil units.",
       "Status": "Implemented",
       "Strategy ID": "substrate-provinces"
     },
     {
-      "Acceptance": "Local ground follows actual bank, slope and hollows; parent soil character retained, no arbitrary material switches at edges or substrate assigned from building type.",
-      "Behavior": "Resolve local alluvial shelves, wet hollows, exposed rock, thin slopes, sand/till and organic/saline ground from inherited soil and actual terrain/water geometry. Preserve fixed workings and altered ground; derive local depth/drainage/fertility for holding and vegetation eligibility, not a new macro soil draw.",
-      "Inherited and boundary inputs": "Parent soil identity and effective terrain/water, actual substrate and magic supports, altered ground and protected structures/soil author constraints; outside drainage context.",
+      "Acceptance": "Ground along actual banks and uplands differs without seam bands; rootable depth and saturation explain vegetation and working-ground constraints. Authored filled/exposed ground and known material remain, no class repaint from building use.",
+      "Behavior": "Condition parent ground on actual bank height, slope position, terraces, depressions, exposed substrate and local water/soil source. Resolve rock shelves, sand bars, saturated hollows, wet/organic pockets and rootable soil gradients where useful; retain earlier human fill, compacted or cleared ground if explicitly inherited. Use local surface and shared deposit IDs, not independent macro soil class draws; give cover/holdings queries on support needed for their geometry. Express potential functional microbial/decomposer and fungal rooting support from real organic substrate, drainage, heat and chemistry context, without species populations or reading future communities.",
+      "Inherited and boundary inputs": "Captured parent soil/deposit identity and effective terrain, external drainage, actual water boundaries and known source/path support, altered ground and authored protected soils; boundary samples or support halo as appropriate.",
       "Map types": [
         "City",
         "Street",
         "Real-scale"
       ],
       "Process ID": "soils",
-      "Realization": "Local ground/material patches and typed query for construction, cover and productive ground.",
-      "Resolution semantics": "City/Street/Ground meaningful local ground and drainage at metre-scale support; no need to estimate chemistry per hex.",
+      "Realization": "Local ground patches/queries with texture, depth, drainage and salinity adequate for planting, cultivation and local site suitability; no new separate geology authority. Meaningful decomposition/organic and microbial activity context only where consumed.",
+      "Resolution semantics": "City/Street/outdoor Ground resolve actual metre-scale ground, rootable depth and drainage context; no fine soil-chemistry simulation or estimate per building.",
       "Status": "Implemented",
       "Strategy ID": "local-substrate"
     },
     {
-      "Acceptance": "Different forest, grass, desert, tundra and wetland patterns with actual transitions; magical biomes legible from source geometry; Hallowed never replaces habitat by a new biome.",
-      "Behavior": "Site competing biome/habitat nuclei in suitable thermal/moisture/soil/ice conditions; grow coherent regions along gradients and corridors, respect barriers and vary transition width. Retain small viable refugia, coastal and floodplain corridors where expressible. Overlay lore-defined habitats only on actual domain support, preserving separate Hallowed protection and Veil alternate geography.",
-      "Inherited and boundary inputs": "World climate, substrate, water/ice, elevation and domain-specific influences; authored regions, wrap and habitat boundaries.",
+      "Acceptance": "Broad land regions have distinguishable closed forest, seasonal woodland/grass, dryland, cold/montane and wetland character where viable. Same climate can produce alternative coherent arrangements under ecological controls, not just colors. Major transitions follow environmental gradients; coherent region identities and habitat corridors persist. No mandatory biome quotas. Fungal, mixed and aquatic habitat regimes possible where supported; no mandatory mundane Earth classes or predetermined fantasy scenes.",
+      "Behavior": "Sample actual seasonal thermal and moisture regime, soil, effective terrain/water and existing craft supports. Derive ecological tolerance envelopes and distinguish cold, rooting, salinity, inundation and water/energy constraints. Use seeded competing viable regional regimes and anisotropic connected front expansion over environmentally conditioned edge costs. Alternative closed/open woody and grassy regimes possible in same marginal climate where disturbance/recruitment supports them; preserve major vegetation physiognomy (evergreen/deciduous/needleleaf, grass/scrub, wetland/alpine) and climate-adapted variations. Build riverine/coastal/altitude corridors using real geography, preserve sheltered refugia from shared past and produce separate abrupt vs gradual transition behavior. Compose lore-defined ecological regimes only with actual supported media/meetings, not arbitrary magical class overlays. Include supported aquatic habitat zonation and fungal-dominant or mixed structural opportunity. Read actual water depth/flow, light proxy, substrate and accepted magic; do not assume all canopy is woody or terrestrial. Habitat is potential, not realized species.",
+      "Inherited and boundary inputs": "Accepted global seasonal climate, soil, physical terrain and water/ice, real source/medium effects and confluences already produced; world-past and authorized regional habitat intentions, joined longitude. Hallowed and later societal effects absent here unless inherited effective context explicitly provided.",
       "Map types": [
         "World"
       ],
       "Process ID": "biomes",
-      "Realization": "Bioregion identities, ecological character and ecotone/mixture support.",
-      "Resolution semantics": "Broad ecological regions, elevational belts, transition support and relative habitat mixture, not exact coverage fraction.",
+      "Realization": "Identified major bioregions and functional habitat character, secondary habitat/transition support, disturbance susceptibility and supported refuge/lineage context for later cover. Functional structural and aquatic habitat support for species-pool/community generation.",
+      "Resolution semantics": "World establishes ecological regimes and functional mixtures with physical reach, major corridors, refugia and transition support. No exact cover fraction, tree count or full species inventory.",
       "Status": "Implemented",
       "Strategy ID": "bioregions"
     },
     {
-      "Acceptance": "Parent ecological character is recognizable with more diversity; local river/ridge/moisture gradients yield meaningful patches; no abrupt seam or ecology re-founded on every local map.",
-      "Behavior": "Use inherited habitat identities and gradients to grow finer patches on local water, substrate, exposure and terrain; add wetland strips, elevation fingers, refugia and forest/grass transition mosaics. Honor supported Greenwood habitat envelope and other magical boundary effects; use effective land/cover context only where inherited, not future surface-cover output.",
-      "Inherited and boundary inputs": "Parent region IDs, ecotone gradients and external habitat continuations, local soil/terrain/water/ice and domain support; authored habitat protection.",
+      "Acceptance": "Adjacent regions retain the same habitat continuity and boundary character; mountain belts, floodplain cross-section and shelter refuges emerge at finer detail, not parent polygons copied and decorated by random discs. A child reveals finer habitat, not arbitrary ecological reset. Fungal, mixed and aquatic habitat regimes possible where supported; no mandatory mundane Earth classes or predetermined fantasy scenes.",
+      "Behavior": "Capture parent regional regime identities and viable mixture; use refined effective site conditions to extend or split habitat support along ridge/aspect/altitude, valley water level, wetland hydroperiod proxy, substrate and exposure. Add smaller connected patches, ecotones and sheltered refugia only where real local tolerance and continuity permit. Differentiate riverine woods, reed beds, spring-fed fen, rain-fed wet ground, dry terrace and saline shore rather than all river margins marsh. Preserve actual magical medium support and alternate survey geometry, evaluate local terrain and inherited current habitat before downstream cover. At metric scales represent underlying habitat potential beneath known managed/occupied ground, not fresh forest inside buildings. Include supported aquatic habitat zonation and fungal-dominant or mixed structural opportunity. Read actual water depth/flow, light proxy, substrate and accepted magic; do not assume all canopy is woody or terrestrial. Habitat is potential, not realized species.",
+      "Inherited and boundary inputs": "Parent habitat IDs and regional mixture/connectivity, external corridor, water/flood context and protected boundaries; effective refined soil, terrain, climate, ice and supported magic; actual previously accepted human changes remain effective.",
       "Map types": [
         "Region",
         "City",
@@ -603,66 +603,66 @@
         "Real-scale"
       ],
       "Process ID": "biomes",
-      "Realization": "Finer habitat mixture and boundary geometry, same parent identities and local habitat suitability.",
-      "Resolution semantics": "Region refines habitat and ecotones within parent character; City/Street/Ground resolve habitat patches only where relevant, not reassign macro biome to every lot.",
+      "Realization": "Finer coherent habitat units, abrupt/gradual transitions and actual suitability support within retained regional identity, meaningful stand-form potential and wet/dry zonation. Functional structural and aquatic habitat support for species-pool/community generation.",
+      "Resolution semantics": "Region differentiates topographic/hydrological habitat mosaics and actual ecotones. City/Street/Ground resolve habitat potential at useful site support rather than generate a new climatic zone for each parcel.",
       "Status": "Implemented",
       "Strategy ID": "habitat-mosaic"
     },
     {
-      "Acceptance": "Forests exhibit stand diversity, clearings and graded edges, different density at same biome; regional refinement introduces new patches without arbitrary parent-average fitting or erased authored clearing.",
-      "Behavior": "Within habitat regions grow competing vegetation and exposed-ground patches along terrain, soil and water gradients. Vary abundance, crown/stand spacing and disturbance character at their own physical scales; allocate old-growth cores, regrowth, wetland reed belts and treeline gaps. Preserve inherited identities, existing clearance and magical effects; materialize only visible cover detail.",
-      "Inherited and boundary inputs": "Parent cover identities and habitat character, effective soil/terrain/water, domain extents, shared edge support, inherited human-use amendments and author forest/clearing locks.",
+      "Acceptance": "Compare same biome and abundance with connected mature canopy vs fragmented scar/recovery vs riparian mosaic; actual connected geometry and structure differ under controls, no identical stand per habitat or regular circles. Finer regions maintain stand continuity and protected openings, no broad treeless river buffers. Distinct fungal-dominant and mixed ecosystems emerge without template or species-ID branches; fungi can define visible regional structure and functional relationships. No population members.",
+      "Behavior": "Generate vegetated/woody/ground structure separately from habitat boundary. Establish viable stand nuclei and connected conditioned growth, vary canopy closure and stand size by habitat, soil/water and exposure. Construct finite age-tagged disturbance footprints from eligible spread, wind/exposure, fuel, topographic and water barriers, flood channels or actual other stress; resolve recovery mosaic using relevant cohort/age and habitat tolerance, retain mature cores and gap dynamics. Use distinct woodland/grass/shrub/reed/bare patterns and actual riparian banks; preserve inherited current clearing and protected geometry. Region refines parent stand structure with finer patch and gap support, not an unrelated new set of groves. Assemble species-keyed stationary communities from inherited viable flora/fungi pool, competition/facilitation, host and actual organic substrate support. Fungal networks spread through connected suitable host/deposit ground; distinguish fruiting canopy, mats/crusts, shelf and symbiotic/decay forms. Joint plant/fungal structure and supported aquatic producers or exceptional microbial communities contribute actual cover. Allow fungal dominance and physically grounded fantasy scale; preserve source species and stand identity.",
+      "Inherited and boundary inputs": "Parent cover identity, functional composition and disturbance/age character, habitat regime and cross-boundary stand/support, actual terrain, soil, climate, water and prior craft media; effective inherited land use and protected cover.",
       "Map types": [
         "World",
         "Region"
       ],
       "Process ID": "surface-cover",
-      "Realization": "Cover patches, stand character and density/spacing queries, natural baseline and effective cover where inherited.",
-      "Resolution semantics": "World expresses major natural cover and stand character; Region resolves woodland/grass/wetland patches and clearings, not exact tree count or conserved fractions.",
+      "Realization": "Species-linked plant/fungal communities, fungal network and fruiting support, stand/cover geometry and structural abundance/age/height character; aquatic producer and significant microbial communities when supported. Natural and effective cover remain one authority.",
+      "Resolution semantics": "World shows major forest/woodland/open and wetland structure, connected stands and significant disturbance mosaics. Region realizes individual stand/clearance patterns at physical patch reach. Stand scale and canopy coverage independent of sample density.",
       "Status": "Implemented",
       "Strategy ID": "cover-patches"
     },
     {
-      "Acceptance": "Plant spacing/crown clusters and clearings fit site geometry; no scatter through buildings, open water or roads; local cover reflects parent habitat and density character without exact world-tree count.",
-      "Behavior": "Resolve accepted cover patches to clustered individual vegetation, shrub, reed, stone and deadwood objects via variable-density and crown/spacing-aware sampling. Place along actual banks and ground, retain clearings, exclude water/roads/pinned structures and known built/reserved ground. Preserve stand structure and actual ecological context; downstream construction clears only needed support by explicit amendment.",
-      "Inherited and boundary inputs": "Parent effective cover patches and stand IDs, local terrain/soil/water, protected trees and inherited works/routes/reservations; adjacent stand support.",
+      "Acceptance": "Local map distinguishes species-linked forms, including fungal canopy/mats and mixed communities, by actual spatial structure and cover dimensions. Parent community identity and local overlap continuity preserved; no duplicate features, impossible overlaps with protected geometry or simulation/count of biological individuals.",
+      "Behavior": "Resolve inherited species/community mixtures and structure using stable coordinate-anchored support, relevant halo and physical dimension/spacing constraints. Generate geometric cover features or clusters (tree crowns, giant fungal caps, mats, reeds, shrubs, rock, deadwood) only when useful for local maps; do not model an individual organism as a species member, track it or count it toward a population. Use species trait dimensions and canopy/understory, substrate/host and actual water support; preserve fungal network and fruiting character, wetland banks, aquatic cover where visible and inherited current clearings. Respect known geometry and authored protected objects; preserve local placement semantics of existing map objects as graphical cover, not biological agents.",
+      "Inherited and boundary inputs": "Captured effective stand, species and fungal community IDs, cross-edge support, actual terrain/water/substrate, known structures/ways and accepted cover amendments, protected graphical cover objects. No individual biological inventory.",
       "Map types": [
         "City",
         "Street",
         "Real-scale"
       ],
       "Process ID": "surface-cover",
-      "Realization": "True-size plants and ground objects or stand-detail geometry appropriate to fidelity, with stable records and exclusions.",
-      "Resolution semantics": "City/Street/real-scale generate physical plant and ground objects only at expressible fidelity; City may show grove/stand geometry instead of every tree.",
+      "Realization": "Metric cover geometry and representative objects/clusters with stand/community association and actual dimensions; query local species mixture, relative abundance and functional ground/canopy character without individual biological state.",
+      "Resolution semantics": "City uses actual community/stand geometry at useful visibility; Street/Ground resolve representative physical cover objects, clusters and structure in metres. Keep species distribution at aggregate level: no individual organisms or species-member state. Never generate world-wide individuals.",
       "Status": "Implemented",
       "Strategy ID": "individual-cover"
     },
     {
-      "Acceptance": "Mineral chains, placer reaches, fish grounds and habitat resources form different patterns; hazard extent matches actual underlying mechanism, rare sites remain rare; region does not re-found a parent deposit.",
-      "Behavior": "Grow resource supports along actual fractures, strata, geothermal/impact sites, river gravels and ecological corridors; cluster site candidates with rarity, grade/exposure and accessibility variation. Distinguish visible surface deposit from buried opportunity; derive flood/landslide/ice/storm/volcanic/magic hazards from actual support and cite source identity. Regional refinement reveals smaller deposits and local hazard edges, not identical resource nodes in each cell.",
-      "Inherited and boundary inputs": "Parent resource/hazard IDs and extents when present, geology, terrain/water and cover/biome, magical sources/confluences, author pins and external support.",
+      "Acceptance": "Meaningful regional economies could later distinguish ore vs quarry/clay vs forestry/fishing opportunities on the same otherwise habitable map. Deposits not ubiquitous; source and downstream placer align, fish grounds follow actual marine/river environment, hazard extent and safe passages follow geography, not uniform circles. Biological opportunities link to actual existing species populations and supports, rather than generic resource labels or separately generated animals.",
+      "Behavior": "Select sparse source-path-trap mineral systems grounded in accepted lithology, belts and formation evidence; grow distinct deposits/lenses/veins and downstream placers, differentiate commodity/material associations and exposure. Resolve sedimentary/clay/stone/salt/peat and geothermal opportunities from actual support, not a generic ore marker. Evaluate timber/forage/game habitat connectivity and productive water/fish grounds from cover/soil/water, shelf depth, marine current/upwelling and Pressure support. Aggregate coherent systems, vary access/quality independently. Build hazard support from flood stage/terrain, slope initiation and runout, actual active formations, exposed coast/storm and earlier magical effects. Region refines source-linked occurrences and actual terrain paths, retains previous IDs, avoids duplicate per-patch sites. Derive biological opportunities and threats from actual species trait and realized community/population support (flora, fungi, fauna and significant microbial communities), including seasonal wildlife availability and usable fungal/plant forms. Aggregate these without duplicating occurrence ownership; no extraction, civilization or animal individuals.",
+      "Inherited and boundary inputs": "Parent system/deposit/hazard identities and external material/water/habitat connectivity; effective terrain and geology, climate/current, hydrology/ice, habitat/cover and actual magical origins/support; protected resource/hazard instructions. No future Hallowed product.",
       "Map types": [
         "World",
         "Region"
       ],
       "Process ID": "resources",
-      "Realization": "Identified resource provinces/sites, opportunity attributes, hazard geometry and supported exposure query.",
-      "Resolution semantics": "World identifies major resource provinces, fisheries and hazard belts; Region reveals distinct deposits, sites and usable access opportunities at physical scale.",
+      "Realization": "Identified regional resource systems/sites with material/commodity family, occurrence and independent quality, exposure/access; connected renewable opportunity regions; mechanism-specific hazard support/exposure.",
+      "Resolution semantics": "World identifies geographically significant formation systems and biological/hazard regions with relative concentration, extent and exposure. Region reveals smaller deposits and actionable sites; no precise world reserve inventory.",
       "Status": "Implemented",
       "Strategy ID": "regional-opportunities"
     },
     {
-      "Acceptance": "Resource placement has physical support, hazard limits match actual banks/slopes/media, no duplicates of known deposits or invented extraction; adjacent crops agree on affected shared features.",
-      "Behavior": "Intersect parent deposit/hazard supports with local geology/terrain and water; reveal accessible outcrops/veins, usable spring/fish/wood opportunities and actual flood/slope/magic exposure at meaningful physical scale. Place smaller eligible source-linked sites only where evidence permits; later works determines exploitation.",
-      "Inherited and boundary inputs": "Parent deposit IDs/extent, local material and effective water/cover, inherited mines/works and protected sites, cross-edge hazard support.",
+      "Acceptance": "A local settlement can identify usable stone, timber, water or exposed ore versus inaccessible/buried opportunity; a terrace and low floodplain differ, safe routes and actual source-facing hazards retain meaning. Parent resources not re-founded or duplicated and future works consume one source identity. Biological opportunities link to actual existing species populations and supports, rather than generic resource labels or separately generated animals.",
+      "Behavior": "Refine inherited formation systems into accessible outcrop/seam/placer or suitable quarry material and spring/water access, condition woodland/timber/game and fish opportunity on actual local effective habitat and external connectivity. Resolve hazard geometry from local banks/stage, initiation/runout terrain, source exposure and medium support; distinguish persistent restriction from episodic danger. Use actual local sites and retain regional identity, add smaller occurrences only where source evidence supports them. Derive biological opportunities and threats from actual species trait and realized community/population support (flora, fungi, fauna and significant microbial communities), including seasonal wildlife availability and usable fungal/plant forms. Aggregate these without duplicating occurrence ownership; no extraction, civilization or animal individuals.",
+      "Inherited and boundary inputs": "Parent formation system and site IDs, prior accepted discoveries/works, external water/rock/habitat/hazard support, actual local relief and effective cover, protected sites and existing infrastructure; access means natural site feasibility, not already constructed road.",
       "Map types": [
         "City",
         "Street",
         "Real-scale"
       ],
       "Process ID": "resources",
-      "Realization": "Local resource/hazard site geometry and typed access/exposure queries.",
-      "Resolution semantics": "City/Street/Ground reveal site-scale deposits, springs, local exposures and hazard support; not mandatory ore inventory or a new mine.",
+      "Realization": "Local resource and typed hazard queries, occurrence/availability geometry and origin references at physical fidelity; no extraction or duplicate facility.",
+      "Resolution semantics": "City/Street/Ground reveal actual source-related local outcrops, usable material/biological/water opportunities and exposure at physical site scale, not mines or a voxel ore stock.",
       "Status": "Implemented",
       "Strategy ID": "local-sites"
     },
@@ -1040,6 +1040,64 @@
       "Inherited and boundary inputs": "A region captures its parent's families.",
       "Resolution semantics": "Drainage station spacing; point queries interpolate from the nearest stations.",
       "Acceptance": "Families hold coherent irregular territories; place names change voice across their borders."
+    },
+    {
+      "Acceptance": "Isolated similar climates support distinguishable related or independent species pools, broad connected regions share species where supported, fantasy traits compose into meaningful physical/ecological capabilities. No fixed organism list or species per patch; name and identity stable.",
+      "Behavior": "Partition candidate dispersal supports by land/river/marine connectivity and actual habitat and isolation; seed related founder lineages, vary trait-compatible descendants at isolation, refuge or ecological opportunity. Draw primary axes and compatible optional traits from domain-specific weighted libraries; use regional character and physically grounded exaggeration tendencies. Generate species pool and potential occurrence via trait-specific connected support growth. Name from existing atlas-names and origin language context; retain identity independent of realized populations.",
+      "Inherited and boundary inputs": "World physical/magical and habitat geography, actual historical refuge/connectivity evidence, world seam, authored species/traits/origin, naming context. No future culture or civilization.",
+      "Map types": [
+        "World"
+      ],
+      "Process ID": "biogeography",
+      "Realization": "Generated species and lineage records, origin and dispersal support, regional candidate pool and functional relationships.",
+      "Resolution semantics": "World generates stable species/lineage identity and broad potential range; trait dimensions and characteristic movement/spread reach in meaningful physical units. No exact population counts, species member records or hidden fine-scale species generation.",
+      "Status": "Implemented",
+      "Strategy ID": "world-species-pools"
+    },
+    {
+      "Acceptance": "Refined maps retain species identity/name and compatible traits, actual local pools differ by environment while shared supports stay coherent. No duplication of parent species, no species regenerated at real scale, no member records.",
+      "Behavior": "Intersect parent origins/potential ranges and habitat corridors with captured actual support, using cross-boundary land/water/aerial/spore connectivity. Refine species eligibility and local associations; discover smaller locally supported endemic species only when regional isolation or distinct niche supports them, keyed to stable lineage and physical support rather than crop ID. At metric fidelity query inherited pool and traits; do not invent unrelated species or name each patch. Preserve species and lineage identity/author names and independent population rerolls.",
+      "Inherited and boundary inputs": "Parent species definitions, names/IDs, lineage and range support, external dispersal/host relationships, effective local habitat and magic, author species constraints. Inheritance includes potential outside support; no compulsory exact species abundance fitting.",
+      "Map types": [
+        "Region",
+        "City",
+        "Street",
+        "Real-scale"
+      ],
+      "Process ID": "biogeography",
+      "Realization": "Regional/local candidate species references and relevant finer potential range/association support; only justified region-scale new endemic definitions.",
+      "Resolution semantics": "Region selects inherited candidate species and reveals supported endemic or cryptic diversity at relevant physical reach; City/Street/Ground resolve the inherited species pool for local habitat, not generate a new taxonomy for every crop.",
+      "Status": "Implemented",
+      "Strategy ID": "regional-species-pools"
+    },
+    {
+      "Acceptance": "Maps have coherent grazing and herd areas, distinct browsers and prey-linked predators, viable colony and aquatic ranges, seasonal movement routes only where actual support exists. Similar habitat with different species pools yields different community geography; no exact individual counts or moving herd entities. Parent identity and route continuity persist.",
+      "Behavior": "Use actual species pool and cover/food/prey/host, water, seasonal climate and movement traits to assemble viable communities and allocate connected occupation at physical range reach. Form overlapping broad herd areas, dispersed territorial occupancy, colony feeding and breeding areas, and connected aquatic populations. Match compatible seasonal ranges over movement-conditioned graph/cost corridors; preserve partial migration as mixture and real barriers. Allocate primary consumers before dependent predators/parasites with bounded resource support. Region refines inherited range support and seasonal relationships without new migration history or member placements.",
+      "Inherited and boundary inputs": "Parent wildlife species and population/range IDs, external seasonal ranges and corridors, actual food/host/cover and water context, terrain/barriers, author ranges and accepted species definitions. Longitude/river/marine continuity where applicable.",
+      "Map types": [
+        "World",
+        "Region"
+      ],
+      "Process ID": "fauna",
+      "Realization": "Species-keyed population and community extent/concentration, seasonal areas and corridor/colony/foraging support, typed relative abundance and ecological association queries.",
+      "Resolution semantics": "World shows broad species populations, community character, major herd/colony areas and important seasonal routes. Region refines population concentration, breeding/foraging/refuge support and corridors. Relative abundance/availability, not exact animal count or tracked herds.",
+      "Status": "Implemented",
+      "Strategy ID": "wildlife-ranges"
+    },
+    {
+      "Acceptance": "Real-scale terrain can report what lives here, where and when it is likely present, and why given cover and water; neighboring maps share inherited population identity. No wildlife individuals, exact species-member counts, encounter spawns or re-founding migration on a small crop.",
+      "Behavior": "Intersect inherited population/range and seasonal support with refined local habitats, water, terrain and species-specific use of cover and substrate. Derive local wildlife mixture and concentration from actual resource/refuge access; identify colony/breeding/feeding area support when visible, not individual nest or den records. Keep external range context and distinguish migration corridor passage from permanent occupancy. Preserve existing authored range protections and source species names; leave actual encounters to consumers outside this pass.",
+      "Inherited and boundary inputs": "Parent wildlife range IDs, seasonal/colony/forage support, species pool and traits, outside connectivity, actual effective cover/water/terrain and authored protections.",
+      "Map types": [
+        "City",
+        "Street",
+        "Real-scale"
+      ],
+      "Process ID": "fauna",
+      "Realization": "Local wildlife character and species presence/relative-abundance/seasonal-use queries plus meaningful local aggregate support geometry where useful.",
+      "Resolution semantics": "Local maps reveal likely species presence, seasonal character, foraging/breeding suitability and relative abundance from actual inherited populations and current cover; no individual animal placement, encounter generator, exact census or new unrelated populations.",
+      "Status": "Implemented",
+      "Strategy ID": "local-wildlife-character"
     }
   ]
 }

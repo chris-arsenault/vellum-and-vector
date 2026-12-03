@@ -72,7 +72,7 @@ impl WorkingLand {
             return Ok(());
         }
         let mut stands = atlas_map::spatial::BoundsIndex::default();
-        for stand in &cover.stands {
+        for stand in cover.areas() {
             stands.push(k.bounds(&stand.geometry)?);
         }
         let mut protected = controls.protected.clone();
@@ -122,13 +122,14 @@ fn woody_cover(
     tract: &Tract,
     index: &atlas_map::spatial::BoundsIndex,
 ) -> Result<Option<Geometry>, String> {
+    let areas: Vec<_> = cover.areas().collect();
     let mut ordered = index.query(k.bounds(&tract.geometry)?);
     ordered.sort_unstable();
     let mut remainder = Some(tract.geometry.clone());
     let mut woods = vec![];
     let mut pinned = vec![];
     for i in ordered.into_iter().rev() {
-        let s = &cover.stands[i];
+        let s = areas[i];
         if s.pinned {
             pinned.push(s.geometry.clone());
         }

@@ -1,30 +1,44 @@
-//! Ecology owns substrate, habitat, living cover and natural opportunities separately.
+//! Ecology: the living landscape and what nature offers on it. Each owner works on the
+//! drainage station mesh the crafts and languages use, sampled once by soils into a
+//! landscape every later owner shares: where each station stands on its hillslope, how
+//! far above its drainage, what was laid there. Soils build the rooting ground on it,
+//! biomes the ecological regimes the ground and air admit, biogeography the world's own
+//! species, cover the plant and fungal communities and their stands, fauna the wildlife
+//! ranges, and resources the natural opportunities and hazards. Values live on stations,
+//! so a question at a point is a lookup; outlines are traced only where a map shows them
+//! or a later process needs an area.
 use crate::{
     chance::Chance,
-    continents::lobe,
     elevation::Terrain,
-    spatial::{at, span, xy, Point},
+    hydrology::{Mesh, Reshaping},
+    spatial::{span, xy, Point},
     stage::ProcessFeature,
-    structure::Material,
 };
 use atlas_map::{
-    regions::{as_geometry, polygon, rectangle},
-    spatial::{AreaMask, Overlay, Predicate, SpatialIndex, SpatialKernel},
+    regions::{as_geometry, rectangle},
+    spatial::{SpatialIndex, SpatialKernel},
     Bounds, Geometry, Id, Position,
 };
 use atlas_publication::identity::Lineage;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::rc::Rc;
 
 mod cover;
+mod fauna;
 mod habitats;
+mod landscape;
 mod resources;
 mod soils;
+mod species;
+mod stations;
 pub use cover::*;
+pub use fauna::*;
 pub use habitats::*;
+pub use landscape::*;
 pub use resources::*;
 pub use soils::*;
+pub use species::*;
+use stations::Stations;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Detail {
@@ -39,11 +53,42 @@ impl Detail {
         matches!(self, Self::Street | Self::Ground)
     }
 }
-#[derive(Clone, Copy, Default)]
+/// The air over a place as ecology reads it: mean temperature and its seasonal swing,
+/// annual rain, how far evaporation outruns it, how unevenly it falls through the year,
+/// and fog.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Atmosphere {
     pub mean_c: f64,
+    pub seasonal_range_c: f64,
     pub annual_mm: f64,
-    pub aridity: f64,
+    /// Water the air would take from wet ground over a year, in millimetres.
+    pub demand_mm: f64,
+    /// Nought where rain falls evenly through the year, toward one where it all falls in
+    /// one season.
+    pub seasonal_contrast: f64,
+    pub fog: f64,
+}
+/// Air at least this warm grows plants.
+const GROWING_C: f64 = 5.;
+impl Atmosphere {
+    pub fn winter_c(&self) -> f64 {
+        self.mean_c - self.seasonal_range_c * 0.5
+    }
+    pub fn summer_c(&self) -> f64 {
+        self.mean_c + self.seasonal_range_c * 0.5
+    }
+    /// The share of the year warm enough to grow in, from a sinusoidal year.
+    pub fn growing_season(&self) -> f64 {
+        let half = (self.seasonal_range_c * 0.5).max(0.01);
+        let x = ((GROWING_C - self.mean_c) / half).clamp(-1., 1.);
+        x.acos() / std::f64::consts::PI
+    }
+    /// Water the ground receives over what the air would take back: rain and fog drip
+    /// against demand. Above one the ground stays moist.
+    pub fn moisture(&self) -> f64 {
+        self.annual_mm * (1. + 0.35 * self.fog.clamp(0., 1.)) / self.demand_mm.max(1.)
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SupportKind {
@@ -65,6 +110,8 @@ pub enum SupportKind {
     Confluence,
     Exclusion,
 }
+/// A thing earlier processes made that ecology stands on: water, deposits, ice, a
+/// craft's landscape, or ground a later process reserved.
 #[derive(Clone)]
 pub struct Support {
     pub id: Id,
@@ -72,7 +119,29 @@ pub struct Support {
     pub geometry: Geometry,
     pub width_m: f64,
     pub strength: f64,
+    /// The height of a river's or lake's water surface, where known.
+    pub level_m: Option<f64>,
+    /// Whether a lake is salt.
+    pub saline: bool,
+    /// The reach a river's water flows on into.
+    pub downstream: Option<Id>,
 }
+impl Support {
+    pub fn new(id: Id, kind: SupportKind, geometry: Geometry, width_m: f64, strength: f64) -> Self {
+        Self {
+            id,
+            kind,
+            geometry,
+            width_m,
+            strength,
+            level_m: None,
+            saline: false,
+            downstream: None,
+        }
+    }
+}
+/// What every ecology owner of a map works from: the terrain, the earlier products it
+/// stands on, and the air.
 pub struct Domain<'a> {
     k: &'a dyn SpatialKernel,
     terrain: &'a Terrain,
@@ -80,11 +149,8 @@ pub struct Domain<'a> {
     lineage: Lineage,
     frame: Bounds,
     outline: Geometry,
-    dry: Option<Rc<dyn AreaMask>>,
     supports: &'a [Support],
-    heights: crate::elevation::Evaluator<'a>,
-    rocks: crate::structure::ProvinceLocator<'a>,
-    materials: Vec<Material>,
+    deposits: Vec<&'a Reshaping>,
     climate: &'a dyn Fn(Point) -> Result<Atmosphere, String>,
 }
 impl<'a> Domain<'a> {
@@ -102,130 +168,44 @@ impl<'a> Domain<'a> {
             .as_ref()
             .map(as_geometry)
             .unwrap_or_else(|| rectangle(frame));
-        let wrap = t.coordinates().width();
-        let land = wrap
-            .map(|w| t.continents.in_chart(k, frame, w, true))
-            .transpose()?;
-        let land = land.as_ref().unwrap_or(&t.continents);
-        // Landmasses are mostly separate pieces of land: they are dissolved only where they
-        // meet (copies across a wrapping seam), each cut to the frame, and to a footprint
-        // only where the map has one.
-        let mut pieces = Vec::new();
-        for m in &land.land {
-            if let Some(g) = k.clip_by_rect(&m.geometry, frame)?.and_then(polygon) {
-                pieces.extend(atlas_map::regions::parts(&g));
-            }
-        }
-        let mut area = crate::spatial::gather(k, pieces)?;
-        if let (Some(g), Some(_)) = (area.as_ref(), t.footprint.as_ref()) {
-            area = k
-                .overlay(g, &outline, Overlay::Intersection)?
-                .and_then(polygon);
-        }
-        let lakes: Vec<_> = supports
-            .iter()
-            .filter(|s| s.kind == SupportKind::Lake)
-            .map(|s| s.geometry.clone())
-            .collect();
-        if !lakes.is_empty() {
-            if let (Some(water), Some(g)) = (k.union_all(&lakes)?, area.as_ref()) {
-                area = k.overlay(g, &water, Overlay::Difference)?.and_then(polygon);
-            }
-        }
-        let dry = area.as_ref().map(|g| k.prepare_area(g)).transpose()?;
         Ok(Self {
             k,
             terrain: t,
-            frame,
-            outline,
-            dry,
-            supports,
             detail,
             lineage,
-            rocks: crate::structure::ProvinceLocator::new(k, &t.structure.provinces)?
-                .wrapping(t.coordinates()),
-            heights: t.evaluator(k)?,
-            materials: t.structure.provinces.iter().map(|p| p.material).collect(),
+            frame,
+            outline,
+            supports,
+            deposits: vec![],
             climate,
         })
     }
-    /// The dry part of `g`: `g` itself where dry ground holds all of it, else cut to it.
-    fn dry(&self, g: &Geometry) -> Result<Option<Geometry>, String> {
-        let Some(dry) = self.dry.as_ref() else {
-            return Ok(None);
-        };
-        if dry.covers(g)? {
-            return Ok(Some(g.clone()));
-        }
-        Ok(dry.intersection(g)?.and_then(polygon))
+    /// What water and ice laid on the ground, read station by station.
+    pub fn with_deposits(mut self, fields: Vec<&'a Reshaping>) -> Self {
+        self.deposits = fields;
+        self
     }
-    fn capture(&self, g: &Geometry) -> Result<Option<Geometry>, String> {
-        let shape = atlas_publication::features::chart::working(
-            g,
-            self.frame,
-            self.terrain.coordinates().width(),
-            self.k,
-        )?;
-        self.k.overlay(&shape, &self.outline, Overlay::Intersection)
-    }
-    fn environment(&self, p: Point) -> Result<Site, String> {
-        let resolution = self
-            .terrain
+    /// Metres between terrain samples on this map.
+    fn fidelity(&self) -> f64 {
+        self.terrain
             .sampling_metres
-            .unwrap_or(span(self.frame) * 0.005)
-            .max(0.1);
-        let z = self.heights.height(p, resolution)?;
-        let h = resolution.min(span(self.frame) * 0.08);
-        let x = self.heights.height([p[0] + h, p[1]], resolution)?;
-        let y = self.heights.height([p[0], p[1] + h], resolution)?;
-        let rock = self
-            .rocks
-            .at(p)?
-            .map(|i| self.materials[i])
-            .unwrap_or(Material::Shield);
-        let air = (self.climate)(p)?;
-        if ![air.mean_c, air.annual_mm, air.aridity]
-            .iter()
-            .all(|v| v.is_finite())
-        {
-            return Err("Ecology requires finite climate samples".into());
-        }
-        Ok(Site {
-            rock,
-            z,
-            slope: (z - x).hypot(z - y) / h,
-            air,
-        })
-    }
-    fn support_shape(&self, s: &Support, extra: f64) -> Result<Option<Geometry>, String> {
-        if matches!(
-            s.geometry,
-            Geometry::Polygon { .. } | Geometry::MultiPolygon { .. }
-        ) && extra <= 0.
-        {
-            return self.capture(&s.geometry);
-        }
-        let radius = (s.width_m * 0.5 + extra).max(0.25);
-        Ok(self
-            .k
-            .buffer(&s.geometry, radius)?
-            .map(|g| self.capture(&g))
-            .transpose()?
-            .flatten())
+            .unwrap_or(span(self.frame) * 0.002)
+            .max(0.1)
     }
     fn id(&self, role: &str, i: usize) -> Id {
         self.lineage.own(role, &i.to_string())
     }
-    fn spacing(&self, count: f64) -> f64 {
-        (span(self.frame) / count).max(1.)
+    /// The seed that lays this map's ecological stations: the map's own, so rerolling
+    /// one owner never moves the ground the others stand on.
+    fn station_seed(&self) -> u64 {
+        id_seed(self.lineage.own("ecological stations", "0"))
     }
-}
-#[derive(Clone, Copy)]
-struct Site {
-    rock: Material,
-    z: f64,
-    slope: f64,
-    air: Atmosphere,
+    fn supports(&self, kinds: &[SupportKind]) -> impl Iterator<Item = &Support> {
+        let kinds = kinds.to_vec();
+        self.supports
+            .iter()
+            .filter(move |s| kinds.contains(&s.kind) && s.strength > 0.)
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -245,6 +225,7 @@ pub struct Zone<T> {
     pub geometry: Geometry,
     pub kind: T,
 }
+/// Areas found by a point: the latest pinned area wins, else the latest.
 pub struct PatchQuery<'a, T> {
     patches: &'a [Patch<T>],
     index: Box<dyn SpatialIndex + 'a>,
@@ -257,7 +238,6 @@ impl<'a, T> PatchQuery<'a, T> {
             index: k.index(&shapes)?,
         })
     }
-    /// Later detail patches overlay their pinned parent background. Author locks win independently.
     fn patch(&self, p: Point) -> Result<Option<&'a Patch<T>>, String> {
         let [x, y] = p;
         let matches = self.index.distances(Bounds(x, y, x, y), Position::XY(p))?;
@@ -268,22 +248,33 @@ impl<'a, T> PatchQuery<'a, T> {
             .map(|(i, _)| &self.patches[i]))
     }
 }
-fn inherited<T: Clone>(d: &Domain<'_>, parent: &[Patch<T>]) -> Result<Vec<Patch<T>>, String> {
-    let mut result = vec![];
-    for patch in parent {
-        if let Some(geometry) = d
-            .capture(&patch.geometry)?
-            .map(|g| d.dry(&g))
-            .transpose()?
-            .flatten()
-        {
-            result.push(Patch {
-                geometry,
-                ..patch.clone()
-            });
-        }
+/// Authored areas found by a point, the latest first.
+struct Zones<'a, T> {
+    zones: &'a [Zone<T>],
+    index: Box<dyn SpatialIndex + 'a>,
+}
+impl<'a, T: Copy> Zones<'a, T> {
+    fn new(k: &'a dyn SpatialKernel, zones: &'a [Zone<T>]) -> Result<Self, String> {
+        let shapes: Vec<_> = zones.iter().map(|z| z.geometry.clone()).collect();
+        Ok(Self {
+            zones,
+            index: k.index(&shapes)?,
+        })
     }
-    Ok(result)
+    fn at(&self, p: Point) -> Result<Option<&'a Zone<T>>, String> {
+        if self.zones.is_empty() {
+            return Ok(None);
+        }
+        let [x, y] = p;
+        Ok(self
+            .index
+            .distances(Bounds(x, y, x, y), Position::XY(p))?
+            .into_iter()
+            .filter(|(_, d)| *d == 0.)
+            .map(|(i, _)| i)
+            .max()
+            .map(|i| &self.zones[i]))
+    }
 }
 fn finite_controls(values: &[f64]) -> Result<(), String> {
     if values.iter().all(|v| (0.0..=1.).contains(v)) {
@@ -304,49 +295,11 @@ fn feature<T: Serialize>(p: &Patch<T>, layer: &'static str, kind: &str) -> Proce
         attributes: json!({"source":p.source,"character":p.value,"scaleMetres":p.scale_m,"pinned":p.pinned}),
     }
 }
-fn cells(d: &Domain<'_>, seed: u64, count: f64) -> Result<Vec<Geometry>, String> {
-    if d.dry.is_none() {
-        return Ok(vec![]);
-    }
-    let spacing = d.spacing(count);
-    let nx = ((d.frame.2 - d.frame.0) / spacing).ceil() as usize;
-    let ny = ((d.frame.3 - d.frame.1) / spacing).ceil() as usize;
-    let dx = Chance::for_seed(seed, "soil nuclei east");
-    let dy = Chance::for_seed(seed, "soil nuclei north");
-    let sites: Vec<_> = (0..nx * ny)
-        .map(|i| {
-            let col = i % nx;
-            let row = i / nx;
-            let key = [col as f64, row as f64];
-            Position::XY(at(
-                d.frame,
-                (col as f64 + dx.between(key, [0.08, 0.92])) / nx as f64,
-                (row as f64 + dy.between(key, [0.08, 0.92])) / ny as f64,
-            ))
-        })
-        .collect();
-    let mut shapes = vec![];
-    for cell in d.k.voronoi_cells(&sites, d.frame)?.into_iter().flatten() {
-        if let Some(g) = d.dry(&cell)? {
-            shapes.push(g)
-        }
-    }
-    Ok(shapes)
-}
 fn class_name<T: Serialize>(kind: T) -> String {
     serde_json::to_value(kind)
         .ok()
         .and_then(|v| v.as_str().map(str::to_owned))
         .unwrap_or_default()
-}
-fn inside(d: &Domain<'_>, geom: &Geometry, p: Point) -> Result<bool, String> {
-    d.k.relation(
-        geom,
-        &Geometry::Point {
-            coordinates: Position::XY(p),
-        },
-        Predicate::Covers,
-    )
 }
 fn id_seed(id: Id) -> u64 {
     u64::from_le_bytes(id.to_bytes()[..8].try_into().unwrap())

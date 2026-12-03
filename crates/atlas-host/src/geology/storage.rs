@@ -241,6 +241,7 @@ fn read_products(
     let mut g = Geology {
         id: checkpoint,
         products: BTreeMap::new(),
+        derived: Default::default(),
     };
     for key in [LAND, ROCK, FORMS, HEIGHT].into_iter().chain(
         products

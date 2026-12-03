@@ -44,6 +44,9 @@ pub enum Class {
     Forest,
     Desert,
     Marsh,
+    Fungal,
+    Grounds,
+    Rookery,
     Current,
     Settlement,
     Realm,
@@ -63,6 +66,7 @@ impl Class {
             Self::Forest => Some(25_000.),
             Self::Desert => Some(40_000.),
             Self::Marsh => Some(20_000.),
+            Self::Fungal => Some(20_000.),
             _ => None,
         }
     }
@@ -73,6 +77,7 @@ impl Class {
             Self::Forest => ("biomes", "forest-region"),
             Self::Desert => ("biomes", "desert-region"),
             Self::Marsh => ("biomes", "marsh-region"),
+            Self::Fungal => ("biomes", "fungal-region"),
             _ => ("places", "place"),
         }
     }
@@ -119,9 +124,16 @@ pub fn treatment(layer: &str, kind: &str) -> Treatment {
         ("geology", "waterfall") => Named(Waterfall),
         ("geology", "estuary") => Named(Estuary),
         ("geology", "delta") => Named(Delta),
-        ("biomes", "forest" | "deepwood" | "rime-forest" | "moss-forest") => MappedAndNamed(Forest),
+        (
+            "biomes",
+            "rain-forest" | "seasonal-forest" | "needleleaf-forest" | "swamp" | "deepwood"
+            | "rime-forest" | "moss-forest" | "ember-grove",
+        ) => MappedAndNamed(Forest),
         ("biomes", "desert" | "glass-flat" | "salt-pan") => MappedAndNamed(Desert),
-        ("biomes", "marsh" | "wending-fen") => MappedAndNamed(Marsh),
+        ("biomes", "marsh" | "fen" | "bog" | "salt-marsh" | "wending-fen") => MappedAndNamed(Marsh),
+        ("biomes", "fungal-forest" | "fungal-mire") => MappedAndNamed(Fungal),
+        ("wildlife", "herd-range") => MappedAndNamed(Grounds),
+        ("wildlife", "colony") => MappedAndNamed(Rookery),
         ("climate", "surface-current") => Named(Current),
         ("climate", _) => Reference,
         ("settlements", "settlement") => Named(Settlement),
@@ -168,6 +180,11 @@ pub fn compose(k: &dyn SpatialKernel, offers: Vec<Offer>) -> Result<Vec<Offer>, 
                 shown.push(offer);
             }
             Treatment::Named(class) => joining.push((class, offer)),
+            // A place that never joins others is the record itself, shown once.
+            Treatment::MappedAndNamed(class) if class.joins_within().is_none() => {
+                mark(&mut offer, class, &[]);
+                shown.push(offer);
+            }
             Treatment::MappedAndNamed(class) => {
                 shown.push(offer.clone());
                 joining.push((class, offer));

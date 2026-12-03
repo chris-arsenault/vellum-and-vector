@@ -4,6 +4,22 @@ All notable user-visible changes are recorded here.
 
 ## Unreleased
 
+- Ecology now builds living landscapes. Soils follow the hillslope: thin on crests,
+  deep at the foot of slopes, terraces above floodplains, and bogs, fens and gleys by the
+  water that keeps them wet. Biomes are regimes each limited by its own conditions, and
+  they compete over the land, so the same terrain can hold closed forest or open
+  woodland, a marsh or a fungal mire. Each world grows its own named species of plants,
+  fungi and animals, related across the seas their lineages crossed. Plant and fungal
+  communities and recovering disturbance scars form the cover. A new wildlife layer shows
+  herd grounds, breeding colonies, seasonal ranges and migration routes. Resources and
+  hazards come from mineral systems, the soils, the living cover and the wildlife. Maps
+  saved before this change no longer open.
+  [Generation guide](docs/generation.md#stages-after-geology)
+
+- The stages after geology take about 40% of their earlier time on a world, and ground
+  maps about a tenth. Refining a region whose rivers reach the sea beyond it no longer
+  fails.
+
 - Every named place on a generated map now gets a real name in the language of its
   ground. Language families spread over the land after hydrology, each speaking with
   one of the atlas naming cultures. Rivers, ranges and seas keep the names of the

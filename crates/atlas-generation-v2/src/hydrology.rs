@@ -78,6 +78,29 @@ impl<'a> Domain<'a> {
         lineage: Lineage,
         forcing: &'a Forcing<'a>,
     ) -> Result<Self, String> {
+        let fidelity = settings
+            .scale
+            .measures(terrain.frame, settings.local)
+            .spacing;
+        Self::at_fidelity(
+            k,
+            terrain,
+            fidelity,
+            settings.local.is_some(),
+            lineage,
+            forcing,
+        )
+    }
+    /// The drainage domain of `terrain` sampled at `fidelity` metres; `metric` for a
+    /// city, street or ground map.
+    pub fn at_fidelity(
+        k: &'a dyn SpatialKernel,
+        terrain: &'a Terrain,
+        fidelity: f64,
+        metric: bool,
+        lineage: Lineage,
+        forcing: &'a Forcing<'a>,
+    ) -> Result<Self, String> {
         let evaluator = std::rc::Rc::new(terrain.evaluator(k)?);
         let bed = evaluator.clone();
         let world = terrain.coordinates();
@@ -100,10 +123,6 @@ impl<'a> Domain<'a> {
             }
         }
         protected.extend(terrain.grades.iter().map(|g| g.outline.clone()));
-        let fidelity = settings
-            .scale
-            .measures(terrain.frame, settings.local)
-            .spacing;
         let inland = inland_seas(k, terrain)?;
         let sample = move |p: Point| -> Result<Site, String> {
             let coast = coasts.distance(p)?;
@@ -140,7 +159,7 @@ impl<'a> Domain<'a> {
                 climate: forcing(p, height)?,
             })
         };
-        let detail = if settings.local.is_some() {
+        let detail = if metric {
             Detail::Metric
         } else if terrain.parent.is_some() {
             Detail::Region
@@ -174,10 +193,25 @@ impl<'a> Domain<'a> {
             None => Ok((self.sample)(p)?.coast),
         }
     }
+    /// Whether `p` lies on this map: inside its frame, or past the seam of a world map
+    /// that wraps its whole width.
+    pub(crate) fn holds(&self, p: Point) -> bool {
+        let b = self.bounds;
+        let whole = self.wrap.is_some_and(|w| b.2 - b.0 >= w - 1e-6);
+        p[1] >= b.1 && p[1] <= b.3 && (whole || p[0] >= b.0 && p[0] <= b.2)
+    }
     pub(crate) fn id(&self, kind: &str, i: usize) -> Id {
         self.lineage.own(kind, &i.to_string())
     }
     pub(crate) fn clip(&self, g: &Geometry) -> Result<Option<Geometry>, String> {
+        // A shape inside a map whose outline is its frame is already clipped.
+        let b = self.kernel.bounds(g)?;
+        if contains(self.bounds, [b.0, b.1])
+            && contains(self.bounds, [b.2, b.3])
+            && self.outline == rectangle(self.bounds)
+        {
+            return Ok(Some(g.clone()));
+        }
         let mut parts = Vec::new();
         let displacements = self.wrap.map_or(vec![0.], |w| vec![0., -w, w]);
         for dx in displacements {

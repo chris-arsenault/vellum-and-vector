@@ -38,8 +38,15 @@ impl WaterNetwork {
     /// it could not cross.
     fn drowned_valleys(&mut self, d: &Domain<'_>, low: f64) -> Result<(), String> {
         let mut valleys = vec![];
+        // A region keeps the valleys its world drew.
+        let kept: std::collections::BTreeSet<Id> = self.landforms.iter().map(|f| f.id).collect();
         for r in &self.reaches {
-            if r.downstream.is_some() || !matches!(r.outlet.kind, OutletKind::Ocean) {
+            // A river a region took from its world may reach the sea beyond the region.
+            if r.downstream.is_some()
+                || !matches!(r.outlet.kind, OutletKind::Ocean)
+                || !d.holds(r.outlet.position)
+                || kept.contains(&Id::v5(r.id, b"drowned valley"))
+            {
                 continue;
             }
             let Some(path) = crate::spatial::trace_paths(&r.geometry).into_iter().last() else {
@@ -79,6 +86,9 @@ fn seaward(d: &Domain<'_>, mouth: Point, heading: f64, low: f64) -> Result<Vec<P
         let mut best: Option<(f64, Point, f64)> = None;
         for h in TURNS.map(|turn| heading + turn) {
             let p = [at[0] + step * h.cos(), at[1] + step * h.sin()];
+            if !d.holds(p) {
+                continue;
+            }
             let s = (d.sample)(p)?;
             let open = s.coast < 0. && !s.inland_sea;
             if open && best.is_none_or(|(z, _, _)| s.height < z) {

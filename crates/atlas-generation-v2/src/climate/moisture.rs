@@ -34,6 +34,8 @@ impl Default for MoistureControls {
 #[derive(Clone, Copy, Debug)]
 pub struct Rainfall {
     pub annual_mm: f64,
+    /// Water the air would take from wet ground over a year.
+    pub demand_mm: f64,
     pub aridity: f64,
     pub seasonal_contrast: f64,
     pub fog: f64,
@@ -49,6 +51,7 @@ impl Moisture {
         let annual_mm = anchored(rain, &self.anchors, p, self.field.grid.wrap);
         Some(Rainfall {
             annual_mm,
+            demand_mm: demand.max(1.),
             aridity: (1. - annual_mm / demand.max(1.)).clamp(0., 1.),
             seasonal_contrast,
             fog,

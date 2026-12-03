@@ -41,3 +41,23 @@ fn spreading_uses_the_available_paths_and_physical_distances_of_an_irregular_net
     );
     assert_eq!(amount, [3., 3., 3., 0.]);
 }
+
+/// Sources that set out late arrive late: a cell takes the earliest arrival, so a near
+/// source that starts late can lose the cell to a far one that started early.
+#[test]
+fn a_late_source_loses_ground_to_an_early_one() {
+    // A line of five cells, one apart.
+    let graph = [
+        vec![(1, 1.)],
+        vec![(0, 1.), (2, 1.)],
+        vec![(1, 1.), (3, 1.)],
+        vec![(2, 1.), (4, 1.)],
+        vec![(3, 1.)],
+    ];
+    let front = Front {
+        chance: Chance::named(3, "late"),
+        roughness: 0.,
+    };
+    let arrival = front.arrivals_from(&graph[..], &[(0, 0.), (4, 3.)], 10., |_, _| Some(1.));
+    assert_eq!(arrival, [0., 1., 2., 3., 3.]);
+}

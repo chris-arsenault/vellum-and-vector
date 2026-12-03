@@ -9,7 +9,7 @@ import {
   magicPlacePresentations,
   type MagicPlaceSymbol,
 } from "./geographySurfaces";
-import { biomeFamilies } from "./biomePresentation";
+import { kindFamilies } from "./biomePresentation";
 import { settlementStyle } from "./settlementStyles";
 
 const wellKnownMarks: Record<MagicPlaceSymbol, WellKnownName> = {
@@ -44,7 +44,7 @@ export function defaultSymbolStyle(
 ): SymbolStyle {
   const kinds = new Set(geometries);
   const layerId = style.layerId.replace(/^vector:/, "");
-  if (["ecology", "magic"].includes(layerId)) kinds.add("Polygon");
+  if (["ecology", "biomes", "magic"].includes(layerId)) kinds.add("Polygon");
   const symbolizers: Symbolizer[] = [];
   if ([...kinds].some((kind) => kind.includes("Polygon")))
     symbolizers.push({
@@ -61,11 +61,12 @@ export function defaultSymbolStyle(
   if (style.labels)
     symbolizers.push({ kind: "Text", label: "{{name}}", color: style.color, size: 12 });
   if (layerId === "magic") return { name, rules: magicSymbolRules(symbolizers) };
-  if (layerId !== "ecology") return { name, rules: [{ name: "Default", symbolizers }] };
+  const families = kindFamilies(layerId);
+  if (!families) return { name, rules: [{ name: "Default", symbolizers }] };
   return {
     name,
     rules: [
-      ...biomeFamilies.map((biome) => ({
+      ...families.map((biome) => ({
         name: biome.name,
         filter: ["==", "kind", biome.kind] as ["==", string, string],
         symbolizers: symbolizers.map((symbol) => ({
@@ -202,8 +203,8 @@ function featureStrokeWidth(feature: RenderFeature, resolution: number) {
     : physicalStrokeWidth(feature, resolution);
 }
 function ecologicalColor(feature: RenderFeature) {
-  if (feature.layerId !== "ecology") return null;
-  return biomeFamilies.find((biome) => biome.kind === feature.kind)?.color;
+  const families: readonly { kind: string; color: string }[] | null = kindFamilies(feature.layerId);
+  return families?.find((biome) => biome.kind === feature.kind)?.color ?? null;
 }
 function profiledLineStyles(
   feature: RenderFeature,
