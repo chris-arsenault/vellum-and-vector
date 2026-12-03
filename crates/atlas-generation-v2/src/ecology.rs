@@ -23,11 +23,14 @@ use atlas_publication::identity::Lineage;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+mod bestiary;
 mod cover;
 mod fauna;
 mod habitats;
 mod landscape;
+mod lineages;
 mod resources;
+mod signatures;
 mod soils;
 mod species;
 mod stations;
@@ -90,7 +93,7 @@ impl Atmosphere {
         self.annual_mm * (1. + 0.35 * self.fog.clamp(0., 1.)) / self.demand_mm.max(1.)
     }
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SupportKind {
     River,
     Lake,

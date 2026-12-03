@@ -1,28 +1,18 @@
-//! Biogeography: the world's own living things. Land and sea divide into arenas, each a
-//! connected body of land or water. Lineages are founded in the regimes of the larger
-//! arenas, one for each ecological role a regime needs and no lineage already there
-//! fills. A lineage spreads to other arenas as far as its means of dispersal carry it
-//! across the water between them: spores and flyers far, seeds on the wind or the sea
-//! less far, walkers only over narrow straits. Where it crossed a wide gap its new
-//! population has been apart long enough to be a species of its own, related to the one
-//! it came from but different in size or habit. A species is composed from independent
-//! choices: its form, how it feeds, how it spreads, how it lives with its own kind,
-//! whether it moves with the seasons, and a few traits, each with its own conditions and
-//! effects, weighted by the style of the arena it arose in. Species are named at
+//! Biogeography: the world's own living things, kept as one tree. A lineage is a kind
+//! a reader learns once (one world's hounds, its great trees); it holds a species on
+//! each kind of ground it lives on, groups for populations long apart, and forms of a
+//! species for the climates it spans. Where the lineages arose and how far they spread
+//! is the work of [`super::lineages`]. A lineage is composed from independent choices:
+//! its body plan, how it feeds, how it spreads, how it lives with its own kind and a few
+//! traits of its body, weighted by the style of the arena it arose in; each species adds
+//! the habits and traits its own ground calls for. Living things are named at
 //! publication from the speech of the land they arose in.
+use super::lineages::{Grounding, Pool};
 use super::*;
 use crate::chance::ticket;
 use crate::geography::Upstream;
 use crate::hydrology::StationGrid;
 use std::collections::BTreeMap;
-
-/// Stations an arena needs to found lineages of its own; smaller ones are colonised.
-const FOUNDING_STATIONS: usize = 60;
-/// A regime needs this many stations in an arena to call for lineages of its own.
-const REGIME_STATIONS: usize = 12;
-/// A crossing longer than this share of a lineage's reach isolates its new population
-/// into a species of its own, before the endemism control.
-const ISOLATING: f64 = 0.3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -91,7 +81,7 @@ pub enum Dispersal {
 }
 impl Dispersal {
     /// Metres of open water a lineage crosses by this means.
-    fn reach_m(self) -> f64 {
+    pub(super) fn reach_m(self) -> f64 {
         match self {
             Self::Spores => 1_500_000.,
             Self::Flight => 600_000.,
@@ -142,6 +132,19 @@ pub enum Trait {
     Fogdrinker,
     Rootsworn,
     Brinebound,
+    /// Breathes out its element: fire, frost, acid or lightning, by its species' other
+    /// traits.
+    Breath,
+    /// Spins webs that snare what walks into them.
+    Webbing,
+    /// Screams when pulled up or disturbed, harming those who hear it.
+    Shrieking,
+    /// A plant that walks and wakes.
+    Waking,
+    /// Its horn, blood or flesh heals.
+    Healing,
+    /// Gathers treasure into its lair.
+    Hoarding,
 }
 /// The conditions a species lives under.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -187,12 +190,109 @@ impl Family {
         }
     }
 }
+/// A rank in the tree of living things. A lineage is a kind every reader learns once,
+/// such as dragons or one world's hounds; a group gathers some of its species; a
+/// species lives on its own ground; a form is a species' regional or climatic variety.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Rank {
+    Lineage,
+    Group,
+    Species,
+    Form,
+}
+/// The climate a form is suited to, by its winters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Climate {
+    Polar,
+    Cold,
+    Temperate,
+    Warm,
+    Tropical,
+}
+impl Climate {
+    pub fn of_winter(winter_c: f64) -> Self {
+        match winter_c {
+            w if w < -18. => Self::Polar,
+            w if w < -4. => Self::Cold,
+            w if w < 8. => Self::Temperate,
+            w if w < 18. => Self::Warm,
+            _ => Self::Tropical,
+        }
+    }
+}
+/// What tells a taxon apart from its kin, which its name is made from.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", tag = "kind", content = "value")]
+pub enum Epithet {
+    /// Named in the speech of the land it arose in.
+    Speech,
+    /// The species of its lineage on one kind of ground.
+    Ground(Family),
+    /// A population long apart, named in the speech of its own land.
+    Isolate,
+    /// The variety of a species suited to a climate.
+    Climate(Climate),
+    /// A name every reader knows: dragon, gold, gryphon.
+    Known(String),
+}
+/// A landscape distinctive enough to hold living things found nowhere else.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Distinct {
+    /// Land standing apart across wide water.
+    Island,
+    /// Ground a magical craft has made its own.
+    Crafted,
+    /// Country where fungi rise above everything else.
+    Fungal,
+    /// Salt marsh, pan and glass.
+    Salt,
+    /// High ground standing above the land around it.
+    Heights,
+    /// The heart of a great desert.
+    Desert,
+    /// A great wetland.
+    Wetland,
+}
+/// A lineage that belongs to one distinctive landscape.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Signature {
+    pub lineage: Id,
+    pub place: Distinct,
+    /// The landscape it belongs to, shared by the signatures of one place.
+    pub landscape: Id,
+    pub at: Point,
+}
+/// One node in the tree of living things.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Taxon {
+    pub id: Id,
+    pub parent: Option<Id>,
+    pub rank: Rank,
+    pub kingdom: Kingdom,
+    pub epithet: Epithet,
+    /// A word for its kind: hound, tree, cap.
+    pub descriptor: String,
+    /// Where it arose, for the speech it is named in.
+    pub origin: Point,
+    #[serde(default)]
+    pub voice: Option<crate::languages::Voice>,
+}
+/// A living kind placed on the land: a species, or one form of a species that has them.
+/// Its place in the tree of living things is the taxon of the same id.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Species {
     pub id: Id,
     /// The lineage it belongs to: species of one lineage are related.
     pub lineage: Id,
+    /// The winters its form keeps to, when its species has several forms.
+    #[serde(default)]
+    pub band: Option<[f64; 2]>,
     pub kingdom: Kingdom,
     pub role: Role,
     pub form: Form,
@@ -207,7 +307,10 @@ pub struct Species {
     pub families: Vec<Family>,
     /// The arenas it lives in.
     pub arenas: Vec<u16>,
-    /// Where its lineage arose, for the speech it is named in.
+    /// How common it is where it lives, from one for the everyday down toward nought
+    /// for a creature met once in a lifetime.
+    pub abundance: f64,
+    /// Where its species arose, for the speech it is named in.
     pub origin: Point,
     /// The speech of the land its lineage arose in, which names it on every map.
     #[serde(default)]
@@ -222,39 +325,47 @@ impl Species {
     pub(super) fn lives(&self, h: Habitat, air: &Atmosphere, salinity: f64, water: f64) -> bool {
         let t = &self.tolerance;
         let aquatic = h.aquatic();
+        let banded = self
+            .band
+            .is_none_or(|[low, high]| (low..high).contains(&air.winter_c()));
         self.families.contains(&Family::of(h))
             && (aquatic
-                || air.winter_c() >= t.winter_min_c
+                || banded
+                    && air.winter_c() >= t.winter_min_c
                     && air.summer_c() <= t.summer_max_c
                     && (t.water[0]..=t.water[1]).contains(&water)
                     && salinity <= t.salinity_max)
     }
     /// A word for its kind, for its name.
     pub fn descriptor(&self) -> &'static str {
-        match (self.kingdom, self.form, self.role) {
-            (Kingdom::Plant, Form::Canopy, _) => "tree",
-            (Kingdom::Plant, Form::Shrub, _) => "bush",
-            (Kingdom::Plant, Form::Grass, _) => "grass",
-            (Kingdom::Plant, Form::Herb, _) => "wort",
-            (Kingdom::Plant, Form::Mat, _) => "moss",
-            (Kingdom::Plant, Form::Emergent, _) => "reed",
-            (Kingdom::Plant, _, _) => "weed",
-            (Kingdom::Fungus, Form::Stalk, _) => "cap",
-            (Kingdom::Fungus, Form::Shelf, _) => "bracket",
-            (Kingdom::Fungus, Form::Crust | Form::Mat, _) => "lichen",
-            (Kingdom::Fungus, _, _) => "mould",
-            (Kingdom::Microbe, Form::Bloom, _) => "bloom",
-            (Kingdom::Microbe, _, _) => "crust",
-            (Kingdom::Animal, Form::Flyer, _) => "wing",
-            (Kingdom::Animal, Form::Swimmer, Role::Filter) => "shell",
-            (Kingdom::Animal, Form::Swimmer, _) => "fin",
-            (Kingdom::Animal, _, Role::Grazer) => "grazer",
-            (Kingdom::Animal, _, Role::Browser) => "browser",
-            (Kingdom::Animal, _, Role::Fungivore) => "snuffler",
-            (Kingdom::Animal, _, Role::Scavenger) => "carrion-eater",
-            (Kingdom::Animal, _, Role::Filter) => "sifter",
-            (Kingdom::Animal, _, _) => "hunter",
-        }
+        descriptor(self.kingdom, self.form, self.role)
+    }
+}
+/// A word for a kind of living thing.
+pub(super) fn descriptor(kingdom: Kingdom, form: Form, role: Role) -> &'static str {
+    match (kingdom, form, role) {
+        (Kingdom::Plant, Form::Canopy, _) => "tree",
+        (Kingdom::Plant, Form::Shrub, _) => "bush",
+        (Kingdom::Plant, Form::Grass, _) => "grass",
+        (Kingdom::Plant, Form::Herb, _) => "wort",
+        (Kingdom::Plant, Form::Mat, _) => "moss",
+        (Kingdom::Plant, Form::Emergent, _) => "reed",
+        (Kingdom::Plant, _, _) => "weed",
+        (Kingdom::Fungus, Form::Stalk, _) => "cap",
+        (Kingdom::Fungus, Form::Shelf, _) => "bracket",
+        (Kingdom::Fungus, Form::Crust | Form::Mat, _) => "lichen",
+        (Kingdom::Fungus, _, _) => "mould",
+        (Kingdom::Microbe, Form::Bloom, _) => "bloom",
+        (Kingdom::Microbe, _, _) => "crust",
+        (Kingdom::Animal, Form::Flyer, _) => "wing",
+        (Kingdom::Animal, Form::Swimmer, Role::Filter) => "shell",
+        (Kingdom::Animal, Form::Swimmer, _) => "fin",
+        (Kingdom::Animal, _, Role::Grazer) => "grazer",
+        (Kingdom::Animal, _, Role::Browser) => "browser",
+        (Kingdom::Animal, _, Role::Fungivore) => "snuffler",
+        (Kingdom::Animal, _, Role::Scavenger) => "carrion-eater",
+        (Kingdom::Animal, _, Role::Filter) => "sifter",
+        (Kingdom::Animal, _, _) => "hunter",
     }
 }
 /// How the living things of an arena lean: toward giant or ordinary forms, fungi,
@@ -284,9 +395,9 @@ pub struct Arena {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct BiotaControls {
-    /// How many lineages each arena founds.
+    /// How many lineages the world's communities hold.
     pub diversity: f64,
-    /// How readily an isolated population becomes a species of its own.
+    /// How readily a population long apart becomes species of its own.
     pub endemism: f64,
     /// How far lineages carry across water.
     pub connectivity: f64,
@@ -294,6 +405,13 @@ pub struct BiotaControls {
     pub exaggeration: f64,
     /// How prominent fungi are.
     pub fungi: f64,
+    /// How much the world holds the creatures every reader expects, from a strange
+    /// world of its own kinds at nought to the bestiary's at one.
+    pub familiar: f64,
+    /// Bestiary creatures an author wants in the world, by name.
+    pub include: Vec<String>,
+    /// Bestiary creatures an author keeps out of it.
+    pub exclude: Vec<String>,
     /// Species an author asks for near a place, with any form and traits they name.
     pub requests: Vec<SpeciesRequest>,
 }
@@ -305,6 +423,9 @@ impl Default for BiotaControls {
             connectivity: 0.5,
             exaggeration: 0.45,
             fungi: 0.5,
+            familiar: 0.6,
+            include: vec![],
+            exclude: vec![],
             requests: vec![],
         }
     }
@@ -322,13 +443,130 @@ pub struct SpeciesRequest {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Biota {
+    /// The tree of living things: lineages, groups, species and forms.
+    pub taxa: Vec<Taxon>,
+    /// The living kinds placed on the land, each a leaf of the tree.
     pub species: Vec<Species>,
+    /// The lineages that belong to one distinctive landscape.
+    #[serde(default)]
+    pub signatures: Vec<Signature>,
     pub arenas: Vec<Arena>,
     grid: Option<StationGrid>,
     /// Each station's arena, one past its index; nought where it has none.
     arena: Vec<u16>,
+    /// The stations of the living kinds whose ground is narrower than their regimes:
+    /// a dragon's high fire country, a creature of one island.
+    #[serde(default)]
+    haunts: BTreeMap<Id, Vec<u32>>,
 }
 impl Biota {
+    /// Whether station `i` lies in the ground `sp` keeps to, where it keeps to less than
+    /// its regimes.
+    pub fn holds(&self, sp: &Species, i: usize) -> bool {
+        self.haunts
+            .get(&sp.id)
+            .is_none_or(|h| h.binary_search(&(i as u32)).is_ok())
+    }
+    /// A refined map lives with its parent's living things: it reads which of the
+    /// parent's arenas and haunts each of its stations lies in. Landscapes too small for
+    /// the parent to see hold signature species of their own.
+    fn refined(parent: &Self, g: &Grounding<'_, '_>) -> Result<Self, String> {
+        let s = g.s;
+        let land = s.land;
+        let arena: Vec<u16> = (0..land.len())
+            .map(|i| {
+                if !land.active[i] {
+                    return 0;
+                }
+                parent.arena_near(s.point(i)).map_or(0, |a| a + 1)
+            })
+            .collect();
+        let mut out = Self {
+            taxa: parent.taxa.clone(),
+            species: parent.species.clone(),
+            signatures: parent.signatures.clone(),
+            arenas: parent.arenas.clone(),
+            grid: Some(land.grid),
+            arena,
+            haunts: Self::haunts_of(parent, s),
+        };
+        let marked: BTreeMap<Id, Distinct> = out
+            .signatures
+            .iter()
+            .map(|g| (g.lineage, g.place))
+            .collect();
+        let mut held = vec![0u8; land.len()];
+        for sp in &out.species {
+            let Some(&place) = marked.get(&sp.lineage) else {
+                continue;
+            };
+            for &i in out.haunts.get(&sp.id).into_iter().flatten() {
+                held[i as usize] |= 1 << place as u8;
+            }
+        }
+        let mut pool = Pool::new(g);
+        pool.arenas(None)?;
+        pool.signatures(&held);
+        // Its new living kinds live in the parent's arenas their ground lies in.
+        for mut sp in pool.species {
+            let mut arenas: Vec<u16> = pool
+                .haunts
+                .get(&sp.id)
+                .into_iter()
+                .flatten()
+                .filter_map(|&i| out.arena_at(i as usize))
+                .collect();
+            arenas.sort_unstable();
+            arenas.dedup();
+            sp.arenas = arenas;
+            out.species.push(sp);
+        }
+        out.taxa.extend(pool.taxa);
+        out.signatures.extend(pool.signatures);
+        out.haunts.extend(pool.haunts);
+        Ok(out)
+    }
+    /// Give each living thing without one the speech of the land it arose in, and each
+    /// living kind its lineage's.
+    fn voice(&mut self, families: Option<&crate::languages::LanguageFamilies>) {
+        let Some(families) = families else {
+            return;
+        };
+        for t in self.taxa.iter_mut().filter(|t| t.voice.is_none()) {
+            t.voice = families.at(t.origin).map(|f| f.voice.clone());
+        }
+        let voices: BTreeMap<Id, _> = self.taxa.iter().map(|t| (t.id, t.voice.clone())).collect();
+        for sp in self.species.iter_mut().filter(|sp| sp.voice.is_none()) {
+            sp.voice = voices.get(&sp.lineage).cloned().flatten();
+        }
+    }
+    /// The haunts of `parent` read on this map's stations: each station keeps the
+    /// haunts of the parent's station it lies nearest.
+    fn haunts_of(parent: &Self, s: &Stations<'_>) -> BTreeMap<Id, Vec<u32>> {
+        let land = s.land;
+        let near: Vec<Option<u32>> = (0..land.len())
+            .map(|i| {
+                let c = parent.grid.as_ref()?.around(s.point(i))?;
+                c.iter()
+                    .copied()
+                    .max_by(|a, b| a.1.total_cmp(&b.1))
+                    .map(|(j, _)| j as u32)
+            })
+            .collect();
+        parent
+            .haunts
+            .iter()
+            .map(|(id, cells)| {
+                let held: Vec<u32> = (0..land.len() as u32)
+                    .filter(|&i| {
+                        land.active[i as usize]
+                            && near[i as usize].is_some_and(|j| cells.binary_search(&j).is_ok())
+                    })
+                    .collect();
+                (*id, held)
+            })
+            .collect()
+    }
     /// The arena of station `i`.
     pub fn arena_at(&self, i: usize) -> Option<u16> {
         self.arena.get(i).copied().filter(|&a| a > 0).map(|a| a - 1)
@@ -341,6 +579,29 @@ impl Biota {
     }
     pub fn species_of(&self, id: Id) -> Option<&Species> {
         self.species.iter().find(|s| s.id == id)
+    }
+    /// Whether a living kind keeps to narrower ground than its regimes.
+    pub fn narrowed(&self, id: Id) -> bool {
+        self.haunts.contains_key(&id)
+    }
+    /// Whether a lineage is one of the bestiary's creatures.
+    pub fn is_known(&self, lineage: Id) -> bool {
+        self.taxon(lineage)
+            .is_some_and(|t| matches!(t.epithet, Epithet::Known(_)))
+    }
+    pub fn taxon(&self, id: Id) -> Option<&Taxon> {
+        self.taxa.iter().find(|t| t.id == id)
+    }
+    /// The taxon `id` and its ancestors, its lineage first.
+    pub fn chain(&self, id: Id) -> Vec<&Taxon> {
+        let mut out = vec![];
+        let mut at = self.taxon(id);
+        while let Some(t) = at {
+            out.push(t);
+            at = t.parent.and_then(|p| self.taxon(p));
+        }
+        out.reverse();
+        out
     }
     /// Species are not places; they appear on the map in the places they live.
     pub fn features(&self) -> Vec<ProcessFeature> {
@@ -359,443 +620,70 @@ impl Biota {
             c.connectivity,
             c.exaggeration,
             c.fungi,
+            c.familiar,
         ])?;
         let soils = up.get::<Soils>()?;
         let biomes = up.get::<Biomes>()?;
         let land = soils.landscape()?;
         let s = Stations::over(d.k, land, d.lineage, d.outline.clone())?;
-        // A refined map lives with its parent's species: it reads which of the parent's
-        // arenas each of its stations belongs to.
-        if let Some(parent) = parent {
-            let arena = (0..land.len())
-                .map(|i| {
-                    if !land.active[i] {
-                        return 0;
-                    }
-                    parent.arena_near(s.point(i)).map_or(0, |a| a + 1)
-                })
-                .collect();
-            return Ok(Self {
-                species: parent.species.clone(),
-                arenas: parent.arenas.clone(),
-                grid: Some(land.grid),
-                arena,
-            });
-        }
         let sites = super::habitats::sites(d, soils, &s)?;
-        let mut pool = Pool::new(d, &s, seed, c);
-        pool.arenas();
-        pool.found(biomes, &sites);
-        pool.request(biomes, &sites)?;
-        if let Some(families) = up.optional::<crate::languages::LanguageFamilies>()? {
-            for sp in &mut pool.species {
-                sp.voice = families.at(sp.origin).map(|f| f.voice.clone());
-            }
-        }
-        Ok(Self {
-            species: pool.species,
-            arenas: pool.arenas,
-            grid: Some(land.grid),
-            arena: pool.arena,
-        })
-    }
-}
-/// The pool while it is built.
-struct Pool<'a, 's> {
-    d: &'a Domain<'a>,
-    s: &'a Stations<'s>,
-    seed: u64,
-    c: &'a BiotaControls,
-    species: Vec<Species>,
-    arenas: Vec<Arena>,
-    arena: Vec<u16>,
-    /// Metres of water between each pair of neighbouring land arenas.
-    gaps: BTreeMap<(u16, u16), f64>,
-}
-/// The place in a community a lineage is founded to fill: a role, by a kingdom with a
-/// form, in a regime of an arena.
-#[derive(Clone, Copy)]
-struct Niche {
-    arena: u16,
-    habitat: Habitat,
-    kingdom: Kingdom,
-    role: Role,
-    form: Form,
-}
-/// The typical site of a regime in an arena.
-struct Typical {
-    air: Atmosphere,
-    water: f64,
-    salinity: f64,
-    station: usize,
-    count: usize,
-}
-impl<'a, 's> Pool<'a, 's> {
-    fn new(d: &'a Domain<'a>, s: &'a Stations<'s>, seed: u64, c: &'a BiotaControls) -> Self {
-        Self {
+        let families = up.optional::<crate::languages::LanguageFamilies>()?;
+        let g = Grounding {
             d,
-            s,
+            s: &s,
+            sites: &sites,
+            biomes,
             seed,
             c,
-            species: vec![],
-            arenas: vec![],
-            arena: vec![0; s.len()],
-            gaps: BTreeMap::new(),
-        }
-    }
-    /// Connected land and sea, each an arena with a style of its own, and the water
-    /// between neighbouring land arenas.
-    fn arenas(&mut self) {
-        let land = self.s.land;
-        let labels: Vec<u8> = (0..land.len())
-            .map(|i| {
-                if !land.active[i] {
-                    0
-                } else if land.water[i] == Water::Sea {
-                    2
-                } else {
-                    1
-                }
-            })
-            .collect();
-        let draw = Chance::for_seed(self.seed, "arena style");
-        let mut groups = self.s.m.groups(&labels);
-        groups.sort_by_key(|(_, cells)| std::cmp::Reverse(cells.len()));
-        for (n, (label, cells)) in groups.into_iter().enumerate() {
-            let first = *cells.iter().min().unwrap();
-            let id = self.d.id("biogeographic arena", first);
-            let key = [id_seed(id) as f64 % 1e6, 0.];
-            let e = self.c.exaggeration;
-            let style = Style {
-                exaggeration: (e + (draw.unit(key) - 0.5) * 0.8 * e.max(0.2)).clamp(0., 1.),
-                fungal: (self.c.fungi + (draw.unit([key[0], 1.]) - 0.5) * 0.9).clamp(0., 1.),
-                luminous: (draw.unit([key[0], 2.]) * e * 1.4).clamp(0., 1.),
-                armour: draw.unit([key[0], 3.]) * 0.7,
-            };
-            for &i in &cells {
-                self.arena[i] = n as u16 + 1;
-            }
-            self.arenas.push(Arena {
-                id,
-                kind: if label == 2 {
-                    ArenaKind::Sea
-                } else {
-                    ArenaKind::Land
-                },
-                stations: cells.len(),
-                style,
-            });
-        }
-        self.gaps = self.gaps();
-    }
-    /// The open water between land arenas that face each other across it.
-    fn gaps(&self) -> BTreeMap<(u16, u16), f64> {
-        let n = self.s.land.len();
-        let (owner, dist) = self.nearest_shores();
-        let mut gaps = BTreeMap::new();
-        for i in 0..n {
-            if owner[i] == 0 {
-                continue;
-            }
-            for &(j, step) in self.s.links(i) {
-                let (a, b) = (owner[i], owner[j]);
-                if b == 0 || a == b {
-                    continue;
-                }
-                let g = dist[i] + step + dist[j];
-                let key = (a.min(b) - 1, a.max(b) - 1);
-                let e = gaps.entry(key).or_insert(f64::INFINITY);
-                *e = f64::min(*e, g);
-            }
-        }
-        gaps
-    }
-    /// Each station's nearest land arena, one past its index, and the metres of water to
-    /// it, spreading out over the sea from every shore.
-    fn nearest_shores(&self) -> (Vec<u16>, Vec<f64>) {
-        use atlas_hpc::{Direction, MultiKeyHeap};
-        let land = self.s.land;
-        let n = land.len();
-        let mut owner = vec![0u16; n];
-        let mut dist = vec![f64::INFINITY; n];
-        let mut heap = MultiKeyHeap::new([Direction::Ascending], Direction::Ascending);
-        for i in (0..n).filter(|&i| land.land(i) && self.arena[i] > 0) {
-            owner[i] = self.arena[i];
-            dist[i] = 0.;
-            heap.push(i as u32, [0.]);
-        }
-        while let Some((q, [t])) = heap.pop() {
-            let i = q as usize;
-            if t > dist[i] {
-                continue;
-            }
-            for &(j, step) in self.s.links(i) {
-                if !land.land(j) && t + step < dist[j] {
-                    dist[j] = t + step;
-                    owner[j] = owner[i];
-                    heap.push(j as u32, [t + step]);
-                }
-            }
-        }
-        (owner, dist)
-    }
-    /// Found lineages in each regime of each arena large enough, where no lineage that
-    /// reached the arena already fills the role.
-    fn found(&mut self, biomes: &Biomes, sites: &[Option<super::habitats::Site>]) {
-        let draw = Chance::for_seed(self.seed, "lineage founding");
-        for a in 0..self.arenas.len() as u16 {
-            let founding = self.arenas[a as usize].stations >= FOUNDING_STATIONS
-                || draw.unit([f64::from(a), 0.]) < 0.25 * self.c.endemism;
-            if founding {
-                for (h, typical) in self.regimes(a, biomes, sites) {
-                    self.found_in(a, h, &typical, draw);
-                }
-            }
-        }
-    }
-    /// The lineages regime `h` of arena `a` founds: one for each role no species there
-    /// fills, the first few always and the rest as diversity allows.
-    fn found_in(&mut self, a: u16, h: Habitat, typical: &Typical, draw: Chance) {
-        let needs = roles(h, &self.arenas[a as usize].style);
-        for (n, (kingdom, role, form)) in needs.into_iter().enumerate() {
-            if self.filled(a, h, kingdom, role, form) {
-                continue;
-            }
-            let key = [f64::from(a), f64::from(h as u8) * 32. + n as f64];
-            if n > 2 && draw.unit(key) > 0.35 + 0.65 * self.c.diversity {
-                continue;
-            }
-            let niche = Niche {
-                arena: a,
-                habitat: h,
-                kingdom,
-                role,
-                form,
-            };
-            let founder = self.compose(niche, typical, &[]);
-            self.spread(founder);
-        }
-    }
-    /// Species an author asked for, founded where they asked.
-    fn request(
-        &mut self,
-        biomes: &Biomes,
-        sites: &[Option<super::habitats::Site>],
-    ) -> Result<(), String> {
-        for r in self.c.requests.clone() {
-            let land = self.s.land;
-            let i = land
-                .station(r.near)
-                .ok_or("A requested species needs a place on this map")?;
-            let h = biomes
-                .at_station(i)
-                .ok_or("A requested species needs a habitat to live in")?;
-            let a = self.arena[i]
-                .checked_sub(1)
-                .ok_or("A requested species needs land or water")?;
-            let typical = typical_of(sites, i, land);
-            let (role, form) = defaults(h, r.kingdom);
-            let niche = Niche {
-                arena: a,
-                habitat: h,
-                kingdom: r.kingdom,
-                role,
-                form: r.form.unwrap_or(form),
-            };
-            let mut founder = self.compose(niche, &typical, &r.traits);
-            founder.id = r.id;
-            founder.lineage = r.id;
-            founder.pinned = true;
-            self.spread(founder);
-        }
-        Ok(())
-    }
-    /// The regimes of an arena that call for lineages, with their typical sites.
-    fn regimes(
-        &self,
-        a: u16,
-        biomes: &Biomes,
-        sites: &[Option<super::habitats::Site>],
-    ) -> Vec<(Habitat, Typical)> {
-        let land = self.s.land;
-        let mut found: BTreeMap<Habitat, Typical> = BTreeMap::new();
-        for i in (0..land.len()).filter(|&i| self.arena[i] == a + 1) {
-            let Some(h) = biomes.at_station(i) else {
-                continue;
-            };
-            let t = typical_of(sites, i, land);
-            let e = found.entry(h).or_insert(Typical {
-                air: Atmosphere::default(),
-                water: 0.,
-                salinity: 0.,
-                station: i,
-                count: 0,
-            });
-            e.count += 1;
-            let w = 1. / e.count as f64;
-            let mix = |x: f64, y: f64| x + (y - x) * w;
-            e.air.mean_c = mix(e.air.mean_c, t.air.mean_c);
-            e.air.seasonal_range_c = mix(e.air.seasonal_range_c, t.air.seasonal_range_c);
-            e.air.annual_mm = mix(e.air.annual_mm, t.air.annual_mm);
-            e.air.demand_mm = mix(e.air.demand_mm, t.air.demand_mm);
-            e.air.seasonal_contrast = mix(e.air.seasonal_contrast, t.air.seasonal_contrast);
-            e.air.fog = mix(e.air.fog, t.air.fog);
-            e.water = mix(e.water, t.water);
-            e.salinity = mix(e.salinity, t.salinity);
-            // The station the lineage arose at: one drawn among the regime's own.
-            if Chance::for_seed(self.seed, "lineage origin").unit([i as f64, f64::from(h as u8)])
-                < w
-            {
-                e.station = i;
-            }
-        }
-        found
-            .into_iter()
-            .filter(|(_, t)| t.count >= REGIME_STATIONS)
-            .collect()
-    }
-    /// Whether a species already in arena `a` fills this role in regime `h`.
-    fn filled(&self, a: u16, h: Habitat, kingdom: Kingdom, role: Role, form: Form) -> bool {
-        let family = Family::of(h);
-        self.species.iter().any(|s| {
-            s.kingdom == kingdom
-                && s.role == role
-                && s.form == form
-                && s.families.contains(&family)
-                && s.arenas.contains(&a)
-        })
-    }
-    /// A new founding species for a niche, its choices drawn under its arena's style;
-    /// `asked` are traits an author required.
-    fn compose(&self, niche: Niche, t: &Typical, asked: &[Trait]) -> Species {
-        let arena = &self.arenas[niche.arena as usize];
-        let id = Id::v5(
-            arena.id,
-            format!(
-                "lineage {:?} {:?} {:?} {:?} {}",
-                niche.habitat,
-                niche.kingdom,
-                niche.role,
-                niche.form,
-                self.species.len()
-            )
-            .as_bytes(),
-        );
-        let choose = Choices {
-            draw: Chance::for_seed(self.seed, "species").about(&id.to_bytes()),
-            niche,
-            style: arena.style,
         };
-        let grouping = choose.grouping();
-        let traits = choose.traits(t, asked);
-        Species {
-            id,
-            lineage: id,
-            kingdom: niche.kingdom,
-            role: niche.role,
-            form: niche.form,
-            leaf: choose.leaf(t),
-            dispersal: choose.dispersal(),
-            grouping,
-            season: choose.season(grouping, t),
-            size_m: choose.size(&traits),
-            tolerance: choose.tolerance(t, &traits),
-            traits,
-            families: choose.families(),
-            arenas: vec![niche.arena],
-            origin: self.s.point(t.station),
-            voice: None,
-            pinned: false,
-        }
-    }
-    /// Carry a founding species out over the arenas its dispersal reaches; across a wide
-    /// gap the new population becomes a related species of its own.
-    fn spread(&mut self, founder: Species) {
-        let home = founder.arenas[0];
-        let reach = founder.dispersal.reach_m() * (0.4 + 1.2 * self.c.connectivity);
-        if self.arenas[home as usize].kind == ArenaKind::Sea || reach <= 0. {
-            self.species.push(founder);
-            return;
-        }
-        // Arenas the lineage reaches, nearest crossing first, each with the population
-        // it came from.
-        let mut best: BTreeMap<u16, f64> = BTreeMap::from([(home, 0.)]);
-        let mut came: BTreeMap<u16, usize> = BTreeMap::new();
-        let mut members: Vec<Species> = vec![founder];
-        came.insert(home, 0);
-        let mut frontier = vec![home];
-        let isolating = reach * ISOLATING * (1.6 - self.c.endemism);
-        while let Some(a) = frontier.pop() {
-            let from = came[&a];
-            let neighbours: Vec<(u16, f64)> = self
-                .gaps
-                .iter()
-                .filter_map(|(&(x, y), &g)| {
-                    if x == a {
-                        Some((y, g))
-                    } else if y == a {
-                        Some((x, g))
-                    } else {
-                        None
-                    }
-                })
-                .collect();
-            for (b, gap) in neighbours {
-                if gap > reach || best.get(&b).is_some_and(|&d| d <= best[&a] + gap) {
-                    continue;
+        let mut out = match parent {
+            Some(parent) => Self::refined(parent, &g)?,
+            None => {
+                let past = up.optional::<crate::past::WorldPast>()?;
+                let mut pool = Pool::new(&g);
+                pool.arenas(past)?;
+                pool.found();
+                pool.bestiary()?;
+                pool.signatures(&[]);
+                pool.request()?;
+                Self {
+                    taxa: pool.taxa,
+                    species: pool.species,
+                    signatures: pool.signatures,
+                    arenas: pool.arenas,
+                    grid: Some(land.grid),
+                    arena: pool.arena,
+                    haunts: pool.haunts,
                 }
-                best.insert(b, best[&a] + gap);
-                let index = if gap > isolating {
-                    let daughter = self.daughter(&members[from], b);
-                    members.push(daughter);
-                    members.len() - 1
-                } else {
-                    if !members[from].arenas.contains(&b) {
-                        members[from].arenas.push(b);
-                    }
-                    from
-                };
-                came.insert(b, index);
-                frontier.push(b);
             }
-        }
-        self.species.extend(members);
-    }
-    /// A population long apart: the same lineage, a new species, its size and one trait
-    /// drawn again.
-    fn daughter(&self, parent: &Species, arena: u16) -> Species {
-        let id = Id::v5(parent.id, &arena.to_le_bytes());
-        let draw = Chance::for_seed(self.seed, "speciation").about(&id.to_bytes());
-        let style = self.arenas[arena as usize].style;
-        let mut child = parent.clone();
-        child.id = id;
-        child.arenas = vec![arena];
-        // Island populations shrink or grow: dwarfs where little, giants under a style
-        // that leans to them.
-        child.size_m *=
-            0.55 + 0.9 * draw.unit([0., 0.]) + 0.6 * style.exaggeration * draw.unit([1., 0.]);
-        let swaps = [Trait::Luminous, Trait::Armoured, Trait::Giant, Trait::Toxic];
-        let t = swaps[(draw.unit([2., 0.]) * swaps.len() as f64) as usize % swaps.len()];
-        if child.traits.contains(&t) {
-            child.traits.retain(|&x| x != t);
-        } else if bodily(child.kingdom, child.role, child.form, &style)
-            .iter()
-            .any(|(e, _)| *e == t)
-        {
-            child.traits.push(t);
-            child.traits.sort();
-        }
-        child.tolerance.winter_min_c += 3. * draw.signed([3., 0.]);
-        child.tolerance.summer_max_c += 3. * draw.signed([4., 0.]);
-        child
+        };
+        out.voice(families);
+        Ok(out)
     }
 }
-/// One species' independent choices, each drawn on its own among the options its niche
-/// allows, weighted by the conditions it arose under and its arena's style.
-struct Choices {
-    draw: Chance,
-    niche: Niche,
-    style: Style,
+/// The place in a community a lineage or species fills: a role, by a kingdom with a
+/// form, on a regime.
+#[derive(Clone, Copy)]
+pub(super) struct Niche {
+    pub habitat: Habitat,
+    pub kingdom: Kingdom,
+    pub role: Role,
+    pub form: Form,
+}
+/// The typical site of some stations.
+pub(super) struct Typical {
+    pub air: Atmosphere,
+    pub water: f64,
+    pub salinity: f64,
+    pub station: usize,
+    pub count: usize,
+}
+/// Independent choices, each drawn on its own among the options a niche allows,
+/// weighted by the conditions it arose under and its arena's style.
+pub(super) struct Choices {
+    pub draw: Chance,
+    pub niche: Niche,
+    pub style: Style,
 }
 impl Choices {
     fn pick<T: Copy>(&self, key: f64, options: &[(f64, T)]) -> T {
@@ -804,7 +692,7 @@ impl Choices {
     }
     /// A woody plant's leaves: evergreen in warm winters, shed where seasons swing,
     /// needles in the cold, succulent where water is short.
-    fn leaf(&self, t: &Typical) -> Option<Leaf> {
+    pub fn leaf(&self, t: &Typical) -> Option<Leaf> {
         let n = &self.niche;
         if n.kingdom != Kingdom::Plant || !matches!(n.form, Form::Canopy | Form::Shrub) {
             return None;
@@ -821,7 +709,7 @@ impl Choices {
             ],
         ))
     }
-    fn dispersal(&self) -> Dispersal {
+    pub fn dispersal(&self) -> Dispersal {
         let n = &self.niche;
         match (n.kingdom, n.form) {
             (Kingdom::Fungus | Kingdom::Microbe, _) => Dispersal::Spores,
@@ -843,7 +731,7 @@ impl Choices {
     }
     /// How a species lives with its own kind: grazers mostly in herds, filter-feeders
     /// in colonies, flyers in colonies or territories, hunters mostly in territories.
-    fn grouping(&self) -> Grouping {
+    pub fn grouping(&self) -> Grouping {
         use Grouping::*;
         let n = &self.niche;
         match (n.kingdom, n.role, n.form) {
@@ -863,7 +751,7 @@ impl Choices {
         }
     }
     /// Herds and colonies of strongly seasonal country may move with the seasons.
-    fn season(&self, grouping: Grouping, t: &Typical) -> Season {
+    pub fn season(&self, grouping: Grouping, t: &Typical) -> Season {
         let seasonal = t.air.seasonal_range_c > 14. || t.air.seasonal_contrast > 0.45;
         let gathers = matches!(grouping, Grouping::Herd | Grouping::Colony);
         if self.niche.kingdom != Kingdom::Animal || !gathers || !seasonal {
@@ -879,33 +767,75 @@ impl Choices {
             ],
         )
     }
-    /// The traits it carries: any an author required, and each eligible one by its own
-    /// chance.
-    fn traits(&self, t: &Typical, asked: &[Trait]) -> Vec<Trait> {
-        let n = &self.niche;
+    /// Every trait it carries: any an author required, and each eligible one by its
+    /// own chance.
+    pub fn traits(&self, t: &Typical, asked: &[Trait]) -> Vec<Trait> {
         let mut traits: Vec<Trait> = asked.to_vec();
-        for (k, (tr, weight)) in eligible(n, t, &self.style).into_iter().enumerate() {
-            let key = [5. + k as f64, f64::from(tr as u8)];
-            if !traits.contains(&tr) && self.draw.unit(key) < weight {
+        for tr in self
+            .bodily_traits()
+            .into_iter()
+            .chain(self.ground_traits(t))
+        {
+            if !traits.contains(&tr) {
+                traits.push(tr);
+            }
+        }
+        if let Some((tr, weight)) = medium(self.niche.habitat) {
+            if !traits.contains(&tr) && self.draw.unit([5., f64::from(tr as u8)]) < weight {
                 traits.push(tr);
             }
         }
         traits.sort();
         traits
     }
-    fn size(&self, traits: &[Trait]) -> f64 {
+    /// The traits of its body, shared by every species of a lineage.
+    pub fn bodily_traits(&self) -> Vec<Trait> {
+        let n = &self.niche;
+        bodily(n.kingdom, n.role, n.form, &self.style)
+            .into_iter()
+            .filter(|(tr, weight)| self.draw.unit([6., f64::from(*tr as u8)]) < *weight)
+            .map(|(tr, _)| tr)
+            .collect()
+    }
+    /// The traits the ground it lives on calls for: fire, frost, salt and minerals.
+    pub fn ground_traits(&self, t: &Typical) -> Vec<Trait> {
+        grounded(&self.niche, t)
+            .into_iter()
+            .filter(|(tr, weight)| self.draw.unit([7., f64::from(*tr as u8)]) < *weight)
+            .map(|(tr, _)| tr)
+            .collect()
+    }
+    pub fn size(&self, traits: &[Trait]) -> f64 {
         let n = &self.niche;
         let (low, high) = base_size(n.kingdom, n.form, n.role);
-        let size = low * (high / low).powf(self.draw.unit([6., 0.]));
+        let size = low * (high / low).powf(self.draw.unit([8., 0.]));
         if traits.contains(&Trait::Giant) {
             size * (1.8 + 2.2 * self.style.exaggeration)
         } else {
             size
         }
     }
+    /// A population long apart: its size drawn again, dwarfs where little and giants
+    /// under a style that leans to them, and one trait of its body gained or lost. The
+    /// share its size changes by.
+    pub fn apart(&self, traits: &mut Vec<Trait>) -> f64 {
+        let n = &self.niche;
+        let swaps = [Trait::Luminous, Trait::Armoured, Trait::Giant, Trait::Toxic];
+        let t = swaps[(self.draw.unit([9., 0.]) * swaps.len() as f64) as usize % swaps.len()];
+        if traits.contains(&t) {
+            traits.retain(|&x| x != t);
+        } else if bodily(n.kingdom, n.role, n.form, &self.style)
+            .iter()
+            .any(|(e, _)| *e == t)
+        {
+            traits.push(t);
+        }
+        0.55 + 0.9 * self.draw.unit([10., 0.])
+            + 0.6 * self.style.exaggeration * self.draw.unit([10., 1.])
+    }
     /// The conditions it bears: those it arose under, with a breadth of its own.
-    fn tolerance(&self, t: &Typical, traits: &[Trait]) -> Tolerance {
-        let breadth = 6. + 8. * self.draw.unit([7., 0.]);
+    pub fn tolerance(&self, t: &Typical, traits: &[Trait]) -> Tolerance {
+        let breadth = 6. + 8. * self.draw.unit([12., 0.]);
         let frost = if traits.contains(&Trait::FrostHardy) {
             15.
         } else {
@@ -925,19 +855,12 @@ impl Choices {
             wet: h.wet() || h.aquatic(),
         }
     }
-    /// Its regime's family, and for broad lineages a neighbouring one too.
-    fn families(&self) -> Vec<Family> {
-        let own = Family::of(self.niche.habitat);
-        let mut families = vec![own];
-        if let Some(next) = neighbour_family(own, self.niche.role) {
-            if self.draw.unit([8., 0.]) < 0.45 {
-                families.push(next);
-            }
-        }
-        families
-    }
 }
-fn typical_of(sites: &[Option<super::habitats::Site>], i: usize, land: &Landscape) -> Typical {
+pub(super) fn typical_of(
+    sites: &[Option<super::habitats::Site>],
+    i: usize,
+    land: &Landscape,
+) -> Typical {
     match &sites[i] {
         Some(site) => Typical {
             air: site.air,
@@ -955,14 +878,15 @@ fn typical_of(sites: &[Option<super::habitats::Site>], i: usize, land: &Landscap
         },
     }
 }
-/// The roles a regime's community needs, each with the kingdom and form that fills it.
-fn roles(h: Habitat, style: &Style) -> Vec<(Kingdom, Role, Form)> {
+/// The members a community on ground of `family` needs, each a kingdom with the form
+/// that fills a role, the most central first.
+pub(super) fn roles(family: Family, style: &Style) -> Vec<(Kingdom, Role, Form)> {
     use Family::*;
     use Form::*;
     use Kingdom::*;
     use Role::*;
     let fungal = style.fungal > 0.55;
-    let mut out = match Family::of(h) {
+    let mut out = match family {
         Wooded => vec![
             (Plant, Producer, Canopy),
             (Fungus, Symbiont, Network),
@@ -1036,44 +960,23 @@ fn roles(h: Habitat, style: &Style) -> Vec<(Kingdom, Role, Form)> {
         ],
     };
     // Where fungi lean strong, they rise into wooded and wet ground's tallest growth too.
-    if fungal && matches!(Family::of(h), Wooded | Wet) {
+    if fungal && matches!(family, Wooded | Wet) {
         out.insert(1, (Fungus, Decomposer, Stalk));
         out.push((Animal, Fungivore, Walker));
     }
     out
 }
-fn defaults(h: Habitat, kingdom: Kingdom) -> (Role, Form) {
-    roles(
-        h,
-        &Style {
-            exaggeration: 0.,
-            fungal: 0.,
-            luminous: 0.,
-            armour: 0.,
-        },
-    )
-    .into_iter()
-    .find(|(k, _, _)| *k == kingdom)
-    .map_or((Role::Producer, Form::Herb), |(_, r, f)| (r, f))
-}
-/// The regime family a broad lineage also reaches.
-fn neighbour_family(f: Family, role: Role) -> Option<Family> {
-    use Family::*;
-    if matches!(role, Role::Producer | Role::Symbiont) && f != Open {
-        return None;
-    }
-    Some(match f {
-        Wooded => Open,
-        Open => Dry,
-        Dry => Open,
-        Cold => Open,
-        Wet => Open,
-        Fungal => Wooded,
-        Saline => Dry,
-        Shallows => Ocean,
-        Ocean => Shallows,
-        Fresh => Wet,
-    })
+pub(super) fn defaults(family: Family, kingdom: Kingdom) -> (Role, Form) {
+    let plain = Style {
+        exaggeration: 0.,
+        fungal: 0.,
+        luminous: 0.,
+        armour: 0.,
+    };
+    roles(family, &plain)
+        .into_iter()
+        .find(|(k, _, _)| *k == kingdom)
+        .map_or((Role::Producer, Form::Herb), |(_, r, f)| (r, f))
 }
 /// The range of size a form takes, metres.
 fn base_size(kingdom: Kingdom, form: Form, role: Role) -> (f64, f64) {
@@ -1096,14 +999,6 @@ fn base_size(kingdom: Kingdom, form: Form, role: Role) -> (f64, f64) {
             _ => (0.1, 2.),
         },
     }
-}
-/// The traits a species of this niche may carry, each with its chance under the style:
-/// those of its body, those of the ground it arose on, and its medium's mark.
-fn eligible(n: &Niche, t: &Typical, style: &Style) -> Vec<(Trait, f64)> {
-    let mut out = bodily(n.kingdom, n.role, n.form, style);
-    out.extend(grounded(n, t));
-    out.extend(medium(n.habitat));
-    out
 }
 /// Traits of the body alone: size, light, armour, venom and what it yields.
 fn bodily(kingdom: Kingdom, role: Role, form: Form, style: &Style) -> Vec<(Trait, f64)> {
@@ -1141,7 +1036,7 @@ fn bodily(kingdom: Kingdom, role: Role, form: Form, style: &Style) -> Vec<(Trait
     }
     out
 }
-/// Traits the ground a lineage arose on calls for: fire, frost, salt and minerals.
+/// Traits the ground a species lives on calls for: fire, frost, salt and minerals.
 fn grounded(n: &Niche, t: &Typical) -> Vec<(Trait, f64)> {
     use Trait::*;
     let mut out = vec![];
@@ -1163,7 +1058,7 @@ fn grounded(n: &Niche, t: &Typical) -> Vec<(Trait, f64)> {
     out
 }
 /// The mark a craft's medium leaves on the species of its ground.
-fn medium(h: Habitat) -> Option<(Trait, f64)> {
+pub(super) fn medium(h: Habitat) -> Option<(Trait, f64)> {
     use Habitat::*;
     Some(match h {
         EmberGrove | ThawMeadow => (Trait::Emberborn, 0.85),

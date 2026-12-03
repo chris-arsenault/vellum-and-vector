@@ -115,3 +115,60 @@ fn nearby_forest_patches_join_into_one_place() {
         3
     );
 }
+/// A biome region shows the living things its community record lists, a place joined
+/// from regions lists those of them all, the community record itself stays out, and a
+/// haven is a place of its own.
+#[test]
+fn biome_places_list_their_living_things_and_havens_are_places() {
+    let k = NativeGeos::new(0.01).unwrap();
+    let a = offer(
+        1,
+        "biomes",
+        "seasonal-forest",
+        Bounds(0., 0., 10_000., 10_000.),
+    );
+    let b = offer(
+        2,
+        "biomes",
+        "seasonal-forest",
+        Bounds(12_000., 0., 20_000., 10_000.),
+    );
+    let community = |n: u8, region: &Offer, species: &str| {
+        let mut c = offer(n, "wildlife", "community", Bounds(0., 0., 1., 1.));
+        c.attributes = json!({"region": region.id, "species": [{"id": species}]});
+        c
+    };
+    let shown = compose(
+        &k,
+        vec![
+            community(3, &a, "oak"),
+            community(4, &b, "elm"),
+            a.clone(),
+            b.clone(),
+            offer(
+                5,
+                "wildlife",
+                "haven",
+                Bounds(50_000., 0., 60_000., 10_000.),
+            ),
+        ],
+    )
+    .unwrap();
+    assert!(!shown.iter().any(|o| o.kind == "community"));
+    let listed = |o: &Offer| -> Vec<String> {
+        o.attributes["species"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .map(|s| s["id"].as_str().unwrap().to_owned())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let first = shown.iter().find(|o| o.id == a.id).unwrap();
+    assert_eq!(listed(first), ["oak"]);
+    let joined = shown.iter().find(|o| o.kind == "forest-region").unwrap();
+    assert_eq!(listed(joined), ["oak", "elm"]);
+    let haven = shown.iter().find(|o| o.kind == "haven").unwrap();
+    assert_eq!(place(haven), Some("haven"));
+}

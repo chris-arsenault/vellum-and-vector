@@ -50,14 +50,35 @@ closed basins are known.
   ground the lore habitats of their media. Sheltered floors and footslopes favour the
   regimes the great cold or the pluvial favoured. Water stations hold shallows, shelf,
   deep sea or lake water.
-- **Biogeography** divides land and sea into arenas, each a connected body of land or
-  water. Each larger arena founds lineages for the roles its regimes need that no
-  arriving lineage fills. A lineage spreads to other arenas as far as its dispersal
-  crosses water. Across a wide gap its population becomes a related species of its own.
-  A species combines independent choices: form, feeding role, dispersal, how it lives
-  with its kind, whether it moves with the seasons, and traits. Each trait has its own
-  conditions and effects. An arena's style weights giant, luminous and armoured forms
-  and the prominence of fungi. A refined map keeps its parent's species.
+- **Biogeography** keeps the world's living things as one tree: a lineage (a kind a
+  reader learns once), optional groups, a species for each kind of ground it lives on,
+  and a form of a species for each climate it spans. Land and sea divide into arenas,
+  each a connected body of land or water. Each kind of member a community needs (a
+  canopy tree, a herd grazer, a hunting flyer) arises once as a lineage in one arena.
+  It spreads as far as its dispersal carried it over the land's history: across the
+  water that stayed open when the glacial sea was low, and between blocks that rifted
+  apart. A population long apart across a wide crossing or a rift is a group of its own
+  species. A large arena no lineage of a kind reached grows its own. A lineage combines
+  independent choices: body plan, feeding role, dispersal, how it lives with its kind,
+  and traits of its body. Each species adds the habits and traits its ground calls for.
+  An arena's style weights giant, luminous and armoured forms and the prominence of
+  fungi.
+  - **The bestiary** (`ecology/bestiary.rs`) holds the creatures readers expect:
+    dragons with their chromatic and metallic species, gryphons, giant spiders, sea
+    serpents, unicorns, treants, mandrakes and glowcaps. Each entry fixes its body
+    plan, powers, rarity and, for each species, the ground it needs, such as fire
+    country, high rock, swamp, coast or deep sea. The familiar control sets how many a
+    world holds, and authors can include or exclude one by name. A world places each
+    creature where its ground is, in the arenas it could spread to, kept to that
+    ground. Rarity sets how common it is beside everyday kinds. Adding an entry is all
+    a new creature needs.
+  - **Signature species** belong to one distinctive landscape: land apart across wide
+    water, ground a craft made its own, fungal and salt country, heights, a desert's
+    heart, a great wetland. Each holds several, across the kingdoms, in number by its
+    size and the diversity control. Each signature leans further from the ordinary than
+    the staples, bears its ground's mark, and carries a trait a game can turn on.
+  - A refined map keeps its parent's tree and adds signatures for distinctive
+    landscapes too small for its parent to see.
 - **Flora, fungi and natural cover** fill each regime's tallest growth, ground layer and
   fungi from the species of its arena that live there. A dominant species of each layer
   grows out on competing fronts. Fires, windthrow and floods are a finite set of dated
@@ -70,7 +91,11 @@ closed basins are known.
   and one with nothing to take has no range. Herds hold broad grounds, territorial
   animals spread over good ground, and solitary animals keep their best ground.
   Colonies hold a few breeding grounds. Migrants have summer and winter ranges joined by
-  the easiest route for their kind.
+  the easiest route for their kind. Fauna also records what a reader meets where. Each
+  distinctive landscape is a haven listing its signature species and the bestiary
+  creatures that keep to it. The rarest bestiary creatures keep a few lairs, as many as
+  their rarity allows, instead of ranges. Each biome region has a community of its
+  dominant plants and fungi and the animals that range it.
 - **Resources and hazards** keep their source. A few mineralised fault systems yield a
   commodity from their rock. Precious ones wash into placers down their rivers. Stone,
   clay, gravel, salt and peat lie where the soils hold them. Timber, forage, fungal
@@ -126,12 +151,15 @@ gazetteer in `atlas-generation-v2`, which gives each kind one treatment:
   traces, rock provinces, magic source records, communities and economic detail.
 - A **mapped** record is shown as it is.
 - A **place** is shown and named.
+- A **describing** record is not shown; what it says is shown on the record it
+  describes. A biome region's community lists its living things on the region and on
+  the place it joins into.
 
 Places of a joining class (ranges, forests, deserts, marshes, fungal canopies) that lie
 within the class's distance of each other join into one named place. A record with none
 to join is itself the place, and it keeps its identity and any name an author gave it.
-Landmasses are continents or islands by their size. On the wildlife layer, herd grounds
-and breeding colonies are places; other ranges and migration routes are mapped.
+Landmasses are continents or islands by their size. On the wildlife layer, herd grounds,
+breeding colonies and havens are places; other ranges and migration routes are mapped.
 
 Each place is named in the language of its ground (host `geology/naming`). Rivers,
 ranges, seas and other places of the land take the culture of the family that first
@@ -139,9 +167,14 @@ spoke over them. Settlements, realms, peoples and landmarks take the living lang
 whose region holds them, which speaks with its family's culture. Each family and living
 language draws its own names from that culture. The class adds its term: River,
 Mountains, Lake and so on. An authored name comes first, and no two places share a name.
-A species is named once, in the culture of the family whose ground its lineage arose on,
-with a word for its kind. Every place it lives in gives it that name. Herd grounds and
-rookeries take their species' name.
+Living things are named from their tree. A lineage takes a word in the culture of the
+family whose ground it arose on, with a word for its kind; a bestiary creature keeps
+the name readers know. Below it, a species on one of several kinds of ground adds that
+ground (Plains, Wood, Marsh), a form adds its climate (Boreal, Tropical), a population
+long apart adds a word of its own land's speech, and a bestiary species adds its own
+name (Red Dragon). Every record that lists a living thing gives its name and its chain,
+lineage first. Herd grounds, rookeries and havens take the name of their first
+species; a second haven of the same creature is named for its ground.
 
 City maps compose district programs, principal ways and district boundaries within
 settlement envelopes. At street scale a selection overlapping a city district uses its

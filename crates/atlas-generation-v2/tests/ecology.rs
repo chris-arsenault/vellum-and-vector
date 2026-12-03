@@ -2,10 +2,11 @@
 //! resources run in order on small maps and are checked for direction, not values.
 use atlas_generation_v2::geography::{Owned, Upstream};
 use atlas_generation_v2::{
-    continents::{Continents, Landmass},
+    continents::{Continents, LandOrigin, Landmass},
     ecology::*,
     elevation::Terrain,
     landforms::Landforms,
+    past::{Episode, EpisodeKind, WorldPast},
     spatial::Graph,
     structure::{Corridor, Material, Province, Structure},
 };
@@ -232,6 +233,262 @@ fn isolated_islands_hold_related_but_distinct_species() {
         assert_eq!(s.arenas.len(), 1, "a walker crossed the strait: {s:?}");
     }
 }
+/// The living things of a map, under an optional past.
+fn biota_under(d: &Domain<'_>, past: Option<&WorldPast>) -> Biota {
+    biota_with(d, past, &Default::default())
+}
+fn biota_with(d: &Domain<'_>, past: Option<&WorldPast>, c: &BiotaControls) -> Biota {
+    let soils = Soils::generate(d, 1, &Default::default(), None).unwrap();
+    let up = Upstream::of(Biomes::ID).with(&soils);
+    let biomes = Biomes::generate(d, &up, 2, &Default::default(), None).unwrap();
+    let mut up = Upstream::of(Biota::ID).with(&soils).with(&biomes);
+    if let Some(past) = past {
+        up = up.with(past);
+    }
+    Biota::generate(d, &up, 3, c, None).unwrap()
+}
+/// Land far out across open water and ground a craft has made its own each hold
+/// several living things of their own, across the kingdoms and each with something to
+/// turn on; the two islands a strait apart hold none as islands.
+#[test]
+fn distinctive_landscapes_hold_signature_species_of_their_own() {
+    let k = NativeGeos::new(0.02).unwrap();
+    let mut t = islands();
+    t.frame = Bounds(0., 0., 1_200_000., 300_000.);
+    let far = rectangle(Bounds(1_000_000., 120_000., 1_060_000., 180_000.));
+    let mut land = t.continents.land.clone();
+    land.push(Arc::new(Landmass {
+        id: Id::from_name("far"),
+        geometry: far.clone(),
+        origin: Default::default(),
+        pinned: false,
+    }));
+    t.continents = Arc::new(Continents { land });
+    let mut provinces = t.structure.provinces.clone();
+    provinces.push(Arc::new(Province {
+        id: Id::from_name("far rock"),
+        parent: Id::from_name("far rock"),
+        geometry: far,
+        ..(*provinces[1]).clone()
+    }));
+    t.structure = Arc::new(Structure {
+        provinces,
+        belts: vec![],
+    });
+    let fire = Support::new(
+        Id::from_name("ember ground"),
+        SupportKind::Fire,
+        rectangle(Bounds(80_000., 80_000., 150_000., 150_000.)),
+        0.,
+        1.,
+    );
+    let supports = [fire];
+    let d = Domain::new(&k, &t, Detail::World, Lineage::of_world(9), &supports, &air).unwrap();
+    let b = biota_under(&d, None);
+    let of = |place: Distinct| -> Vec<&Signature> {
+        b.signatures.iter().filter(|s| s.place == place).collect()
+    };
+    let island = of(Distinct::Island);
+    assert!(island.len() >= 2, "{:?}", b.signatures);
+    assert!(island.iter().all(|s| s.at[0] > 900_000.), "{island:?}");
+    let crafted = of(Distinct::Crafted);
+    assert!(crafted.len() >= 2, "{:?}", b.signatures);
+    for s in island.iter().chain(&crafted) {
+        let sp = b.species.iter().find(|sp| sp.lineage == s.lineage).unwrap();
+        let hooks = [
+            Trait::Giant,
+            Trait::Luminous,
+            Trait::Edible,
+            Trait::Venomous,
+            Trait::Healing,
+            Trait::Toxic,
+            Trait::Medicinal,
+            Trait::Emberborn,
+        ];
+        assert!(sp.traits.iter().any(|t| hooks.contains(t)), "{sp:?}");
+    }
+    let kingdoms: std::collections::BTreeSet<Kingdom> = island
+        .iter()
+        .map(|s| b.taxon(s.lineage).unwrap().kingdom)
+        .collect();
+    assert!(kingdoms.len() >= 2, "{kingdoms:?}");
+}
+/// Creatures of the bestiary live where their ground is: red dragons by fire country,
+/// under their lineage and group. Authors can keep one out, and a strange world holds
+/// none of them.
+#[test]
+fn bestiary_creatures_live_on_their_ground_and_follow_the_familiar_control() {
+    let k = NativeGeos::new(0.02).unwrap();
+    let t = islands();
+    let fire = Support::new(
+        Id::from_name("ember ground"),
+        SupportKind::Fire,
+        rectangle(Bounds(80_000., 80_000., 150_000., 150_000.)),
+        0.,
+        1.,
+    );
+    let supports = [fire];
+    let d = Domain::new(&k, &t, Detail::World, Lineage::of_world(9), &supports, &air).unwrap();
+    let known = |b: &Biota, name: &str| {
+        b.taxa
+            .iter()
+            .find(|t| t.epithet == Epithet::Known(name.into()))
+            .cloned()
+    };
+    let familiar = BiotaControls {
+        familiar: 1.,
+        include: vec!["dragon".into()],
+        ..Default::default()
+    };
+    let b = biota_with(&d, None, &familiar);
+    let red = known(&b, "red").expect("no red dragons by the fire");
+    let chain = b.chain(red.id);
+    let names: Vec<String> = chain
+        .iter()
+        .map(|t| match &t.epithet {
+            Epithet::Known(n) => n.clone(),
+            e => format!("{e:?}"),
+        })
+        .collect();
+    assert_eq!(names, ["dragon", "chromatic", "red"]);
+    for sp in b
+        .species
+        .iter()
+        .filter(|s| b.chain(s.id).iter().any(|t| t.id == red.id))
+    {
+        let [x, y] = sp.origin;
+        assert!(
+            (40_000.0..=190_000.).contains(&x) && (40_000.0..=190_000.).contains(&y),
+            "{sp:?}"
+        );
+    }
+    let kept_out = BiotaControls {
+        exclude: vec!["dragon".into()],
+        ..familiar.clone()
+    };
+    assert!(known(&biota_with(&d, None, &kept_out), "dragon").is_none());
+    let strange = BiotaControls {
+        familiar: 0.,
+        ..Default::default()
+    };
+    let b = biota_with(&d, None, &strange);
+    assert!(
+        !b.taxa
+            .iter()
+            .any(|t| matches!(t.epithet, Epithet::Known(_))),
+        "a strange world held bestiary creatures"
+    );
+}
+/// Whether a walking lineage lives on both islands, and whether its population on the
+/// far one is a group of its own.
+fn walkers_on_both(b: &Biota) -> (bool, bool) {
+    let mut on: std::collections::BTreeMap<Id, std::collections::BTreeSet<u16>> =
+        Default::default();
+    for s in b.species.iter().filter(|s| s.dispersal == Dispersal::Land) {
+        on.entry(s.lineage)
+            .or_default()
+            .extend(s.arenas.iter().copied());
+    }
+    let both: Vec<Id> = on
+        .iter()
+        .filter(|(_, a)| a.len() > 1)
+        .map(|(l, _)| *l)
+        .collect();
+    let grouped = b
+        .taxa
+        .iter()
+        .any(|t| t.rank == Rank::Group && t.parent.is_some_and(|p| both.contains(&p)));
+    (!both.is_empty(), grouped)
+}
+/// Animals that walk reach land across ground the low glacial sea laid bare, and across
+/// a rift between blocks that were once one, where they became species of their own;
+/// open water stops them.
+#[test]
+fn walkers_cross_only_where_the_low_sea_or_a_rift_joined_the_land() {
+    let k = NativeGeos::new(0.02).unwrap();
+    let t = islands();
+    let d = Domain::new(&k, &t, Detail::World, Lineage::of_world(9), &[], &air).unwrap();
+    assert!(
+        !walkers_on_both(&biota_under(&d, None)).0,
+        "a walker crossed the strait"
+    );
+    let low = WorldPast {
+        episodes: vec![Episode {
+            kind: EpisodeKind::GlacialMaximum,
+            age_years: 20_000.,
+            summer_cooling_c: 6.,
+            rain: 0.8,
+            sea_level_m: -100_000.,
+        }],
+    };
+    assert!(
+        walkers_on_both(&biota_under(&d, Some(&low))).0,
+        "the bared strait held no walker"
+    );
+    let mut rifted = islands();
+    let axis = Geometry::LineString {
+        coordinates: vec![
+            Position::XY([315_000., 0.]),
+            Position::XY([315_000., 300_000.]),
+        ],
+    };
+    rifted.continents = Arc::new(Continents {
+        land: rifted
+            .continents
+            .land
+            .iter()
+            .map(|m| {
+                Arc::new(Landmass {
+                    origin: LandOrigin::Rifted {
+                        axis: axis.clone(),
+                        half_opening: 65_000.,
+                    },
+                    ..(**m).clone()
+                })
+            })
+            .collect(),
+    });
+    let d = Domain::new(&k, &rifted, Detail::World, Lineage::of_world(9), &[], &air).unwrap();
+    assert_eq!(walkers_on_both(&biota_under(&d, None)), (true, true));
+}
+/// A species living from cold to warm country takes a form for each climate; forms
+/// keep to their own winters, and every living kind traces up to its lineage.
+#[test]
+fn a_species_across_climates_takes_a_form_for_each_and_traces_to_its_lineage() {
+    let k = NativeGeos::new(0.02).unwrap();
+    let t = islands();
+    let graded = |p: [f64; 2]| -> Result<Atmosphere, String> {
+        Ok(Atmosphere {
+            mean_c: 30. - p[1] / 6_500.,
+            ..air(p)?
+        })
+    };
+    let d = Domain::new(&k, &t, Detail::World, Lineage::of_world(9), &[], &graded).unwrap();
+    let b = biota_under(&d, None);
+    for sp in &b.species {
+        let chain = b.chain(sp.id);
+        assert_eq!(chain[0].rank, Rank::Lineage, "{sp:?}");
+        assert_eq!(chain[0].id, sp.lineage);
+        assert_eq!(chain.last().unwrap().id, sp.id);
+    }
+    let formed: Vec<&Taxon> = b
+        .taxa
+        .iter()
+        .filter(|s| s.rank == Rank::Species)
+        .filter(|s| b.taxa.iter().filter(|f| f.parent == Some(s.id)).count() >= 2)
+        .collect();
+    assert!(!formed.is_empty(), "no species took forms");
+    for s in formed {
+        let mut bands: Vec<[f64; 2]> = b
+            .taxa
+            .iter()
+            .filter(|f| f.parent == Some(s.id))
+            .map(|f| b.species_of(f.id).unwrap().band.unwrap())
+            .collect();
+        bands.sort_by(|x, y| x[0].total_cmp(&y[0]));
+        assert!(bands.windows(2).all(|w| w[0][1] <= w[1][0]), "{bands:?}");
+    }
+}
 /// The same ground under another roll of biomes or cover is arranged differently;
 /// the species stay those of the map.
 #[test]
@@ -295,8 +552,54 @@ fn a_refined_region_keeps_its_parents_species() {
     .unwrap();
     let region = chain(&local, DEFAULT, Some(&world));
     let ids = |c: &Chain| c.biota.species.iter().map(|s| s.id).collect::<Vec<_>>();
-    assert_eq!(ids(&region), ids(&world));
+    assert_eq!(ids(&region)[..world.biota.species.len()], ids(&world)[..]);
     assert!(region.biota.arena_near([100_000., 100_000.]).is_some());
+}
+/// Ground a craft made its own, too small for the world to see, holds signature species
+/// of its own on the region refined around it; the world's living things stay.
+#[test]
+fn a_refined_region_finds_signatures_too_small_for_the_world() {
+    let k = NativeGeos::new(0.02).unwrap();
+    let t = islands();
+    let fire = Support::new(
+        Id::from_name("ember ground"),
+        SupportKind::Fire,
+        // Less than the least crafted ground the world holds signatures for.
+        rectangle(Bounds(90_000., 90_000., 134_000., 134_000.)),
+        0.,
+        1.,
+    );
+    let supports = [fire];
+    let d = Domain::new(&k, &t, Detail::World, Lineage::of_world(9), &supports, &air).unwrap();
+    let world = biota_under(&d, None);
+    let crafted = |b: &Biota| {
+        b.signatures
+            .iter()
+            .filter(|s| s.place == Distinct::Crafted)
+            .count()
+    };
+    assert_eq!(crafted(&world), 0, "the world saw the small ember ground");
+    let mut child = t.clone();
+    child.frame = Bounds(60_000., 60_000., 200_000., 200_000.);
+    child.sampling_metres = Some(1_000.);
+    let local = Domain::new(
+        &k,
+        &child,
+        Detail::Region,
+        Lineage::of_world(9).refined(b"west"),
+        &supports,
+        &air,
+    )
+    .unwrap();
+    let soils = Soils::generate(&local, 1, &Default::default(), None).unwrap();
+    let up = Upstream::of(Biomes::ID).with(&soils);
+    let biomes = Biomes::generate(&local, &up, 2, &Default::default(), None).unwrap();
+    let up = Upstream::of(Biota::ID).with(&soils).with(&biomes);
+    let region = Biota::generate(&local, &up, 3, &Default::default(), Some(&world)).unwrap();
+    assert!(crafted(&region) >= 1, "{:?}", region.signatures);
+    for sp in &world.species {
+        assert!(region.species_of(sp.id).is_some());
+    }
 }
 /// A frame of open sea has no terrestrial ecology, and no process fails on it.
 #[test]

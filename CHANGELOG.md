@@ -4,6 +4,20 @@ All notable user-visible changes are recorded here.
 
 ## Unreleased
 
+- Living things form one tree of lineages, species and forms. A world's everyday kinds
+  arise once and spread over the land's history, across ground bared when the glacial
+  sea was low and between continents that rifted apart, taking a species for each
+  kind of ground and a form for each climate. A bestiary adds the creatures readers
+  expect: dragons with their chromatic and metallic kinds, gryphons, giant spiders, sea
+  serpents, unicorns, treants, mandrakes and glowcaps, each on its own ground. A new
+  control sets how familiar a world's creatures are, and authors can ask for or exclude
+  any of them. Distinctive landscapes hold signature species of their own, shown as
+  named havens, and the rarest creatures keep named lairs. Biome regions list the
+  living things a traveller meets there, and every listed living thing carries its
+  name and its place in the tree. Refined regions keep the world's names and add
+  signatures of their own. Maps saved before this change no longer open.
+  [Generation guide](docs/generation.md#stages-after-geology)
+
 - Ecology now builds living landscapes. Soils follow the hillslope: thin on crests,
   deep at the foot of slopes, terraces above floodplains, and bogs, fens and gleys by the
   water that keeps them wet. Biomes are regimes each limited by its own conditions, and

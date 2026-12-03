@@ -47,6 +47,7 @@ pub enum Class {
     Fungal,
     Grounds,
     Rookery,
+    Haven,
     Current,
     Settlement,
     Realm,
@@ -97,6 +98,8 @@ pub enum Treatment {
     Named(Class),
     /// Shown as it is, and also part of a named place of the class.
     MappedAndNamed(Class),
+    /// Not shown itself: what it says is shown on the record it describes.
+    Describes,
 }
 /// How publication shows a kind of record in a layer.
 pub fn treatment(layer: &str, kind: &str) -> Treatment {
@@ -134,6 +137,9 @@ pub fn treatment(layer: &str, kind: &str) -> Treatment {
         ("biomes", "fungal-forest" | "fungal-mire") => MappedAndNamed(Fungal),
         ("wildlife", "herd-range") => MappedAndNamed(Grounds),
         ("wildlife", "colony") => MappedAndNamed(Rookery),
+        ("wildlife", "haven") => Named(Haven),
+        // A biome region's living things, shown on the region itself.
+        ("wildlife", "community") => Describes,
         ("climate", "surface-current") => Named(Current),
         ("climate", _) => Reference,
         ("settlements", "settlement") => Named(Settlement),
@@ -166,9 +172,12 @@ const CONTINENT_M2: f64 = 1.0e12;
 pub fn compose(k: &dyn SpatialKernel, offers: Vec<Offer>) -> Result<Vec<Offer>, String> {
     let mut shown = vec![];
     let mut joining: Vec<(Class, Offer)> = vec![];
+    let palettes = palettes(&offers);
     for mut offer in offers {
+        let id = offer.id;
+        list(&mut offer, &palettes, &[id]);
         match treatment(&offer.layer, &offer.kind) {
-            Treatment::Reference => {}
+            Treatment::Reference | Treatment::Describes => {}
             Treatment::Mapped => shown.push(offer),
             Treatment::Named(class) if class.joins_within().is_none() => {
                 let class = if class == Class::Island && k.area(&offer.geometry)? >= CONTINENT_M2 {
@@ -194,13 +203,58 @@ pub fn compose(k: &dyn SpatialKernel, offers: Vec<Offer>) -> Result<Vec<Offer>, 
     // A place of one record is that record, marked where it is already shown.
     let at: std::collections::BTreeMap<Id, usize> =
         shown.iter().enumerate().map(|(i, o)| (o.id, i)).collect();
-    for place in join(k, joining)? {
+    for mut place in join(k, joining)? {
+        // A place joined from several records lists the living things of them all.
+        let members: Vec<Id> = place
+            .attributes
+            .get("members")
+            .and_then(|m| serde_json::from_value(m.clone()).ok())
+            .unwrap_or_default();
+        list(&mut place, &palettes, &members);
         match at.get(&place.id) {
             Some(&i) => shown[i] = place,
             None => shown.push(place),
         }
     }
     Ok(shown)
+}
+/// Most living kinds a place lists.
+const PLACE_KINDS: usize = 24;
+/// List on `offer` the living things of the biome regions `regions`, each once.
+fn list(
+    offer: &mut Offer,
+    palettes: &std::collections::BTreeMap<Id, Vec<serde_json::Value>>,
+    regions: &[Id],
+) {
+    let mut species: Vec<serde_json::Value> = vec![];
+    for sp in regions
+        .iter()
+        .flat_map(|r| palettes.get(r).into_iter().flatten())
+    {
+        if !species.iter().any(|s| s.get("id") == sp.get("id")) {
+            species.push(sp.clone());
+        }
+    }
+    if species.is_empty() {
+        return;
+    }
+    species.truncate(PLACE_KINDS);
+    if let Some(attributes) = offer.attributes.as_object_mut() {
+        attributes.insert("species".into(), json!(species));
+    }
+}
+/// The living things of each biome region, from the community records that describe
+/// them, by region.
+fn palettes(offers: &[Offer]) -> std::collections::BTreeMap<Id, Vec<serde_json::Value>> {
+    offers
+        .iter()
+        .filter(|o| treatment(&o.layer, &o.kind) == Treatment::Describes)
+        .filter_map(|o| {
+            let region: Id = serde_json::from_value(o.attributes.get("region")?.clone()).ok()?;
+            let species = o.attributes.get("species")?.as_array()?.clone();
+            Some((region, species))
+        })
+        .collect()
 }
 fn mark(offer: &mut Offer, class: Class, members: &[Id]) {
     if let Some(attributes) = offer.attributes.as_object_mut() {

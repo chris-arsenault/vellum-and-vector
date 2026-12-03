@@ -434,6 +434,7 @@ pub static PROCESSES: &[ProcessSpec] = &[
         stage: "Ecology",
         name: "Biogeography and species",
         reads: &[
+            "world-past",
             "language-families",
             "soils",
             "biomes",

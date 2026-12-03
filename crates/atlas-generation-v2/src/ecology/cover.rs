@@ -542,7 +542,11 @@ impl Assembly<'_> {
             let style = biota.arenas.get(a as usize).map_or(0.5, |a| a.style.fungal);
             let water = site.water();
             let inherited = parent.and_then(|p| p.dominant(s.point(i), l));
-            for sp in biota.species.iter().filter(|sp| sp.arenas.contains(&a)) {
+            for sp in biota
+                .species
+                .iter()
+                .filter(|sp| sp.arenas.contains(&a) && biota.holds(sp, i))
+            {
                 let f = fits(sp, l, h, c.fungi, style);
                 if f <= 0. || !sp.lives(h, &site.air, site.soil.salinity, water) {
                     continue;
@@ -557,7 +561,7 @@ impl Assembly<'_> {
                     }
                     None => continue,
                 };
-                let w = f * if inherited == Some(sp.id) { 1.6 } else { 1. };
+                let w = f * sp.abundance * if inherited == Some(sp.id) { 1.6 } else { 1. };
                 options[i].push((label, w));
             }
         }

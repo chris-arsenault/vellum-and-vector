@@ -6,6 +6,7 @@
 //! language, so the same map always names a place the same way.
 use atlas_generation_v2::{
     civilization::{Affiliation, Cultures},
+    ecology::{Biota, Climate, Epithet, Family, Rank, Taxon},
     gazetteer::Offer,
     geography::Owned as _,
     geology::Geology,
@@ -13,7 +14,7 @@ use atlas_generation_v2::{
 };
 use atlas_map::{
     spatial::{Predicate, SpatialKernel},
-    Geometry, Position,
+    Geometry, Id, Position,
 };
 use atlas_names::{Names, Request};
 use serde_json::{json, Value};
@@ -26,9 +27,11 @@ pub(super) struct Namer<'a> {
     k: &'a dyn SpatialKernel,
     families: Option<&'a LanguageFamilies>,
     cultures: Option<&'a Cultures>,
+    /// The tree of living things the map's species belong to.
+    biota: Option<&'a Biota>,
     taken: BTreeSet<String>,
-    /// Each species' name, by its identity, so every place it lives names it alike.
-    species: std::collections::BTreeMap<String, String>,
+    /// Each living kind's name, by its identity, so every place it lives names it alike.
+    species: std::collections::BTreeMap<Id, String>,
 }
 impl<'a> Namer<'a> {
     /// A namer for the map `g`, in the languages it holds.
@@ -37,6 +40,7 @@ impl<'a> Namer<'a> {
             k,
             families: LanguageFamilies::get(g),
             cultures: Cultures::get(g),
+            biota: Biota::get(g),
             taken: BTreeSet::new(),
             species: Default::default(),
         }
@@ -48,16 +52,21 @@ impl<'a> Namer<'a> {
         let Some(class) = offer.attributes.get("place").and_then(Value::as_str) else {
             return Ok(());
         };
-        // A species' grounds and rookeries are known by the species; the first of them
-        // carries the name, the rest are shown unnamed.
-        if let (Some(species), "grounds" | "rookery") = (kept, class) {
+        // A species' grounds and rookeries, and a landscape's haven of its own living
+        // things, are known by the first of them; a second place it would name is shown
+        // unnamed.
+        if let (Some(species), "grounds" | "rookery" | "haven") = (kept, class) {
             let name = styled(class, &offer.kind, &species);
             if self.taken.insert(name.clone()) {
                 if let Some(attributes) = offer.attributes.as_object_mut() {
                     attributes.entry("name").or_insert_with(|| json!(name));
                 }
+                return Ok(());
             }
-            return Ok(());
+            // A second haven of the same creature is named for its own ground.
+            if class != "haven" {
+                return Ok(());
+            }
         }
         if offer
             .attributes
@@ -115,71 +124,140 @@ impl<'a> Namer<'a> {
         else {
             return Ok(None);
         };
+        let Some(biota) = self.biota else {
+            return Ok(None);
+        };
         let mut first = None;
         for sp in list.iter_mut() {
-            let Some(id) = sp.get("id").and_then(Value::as_str).map(str::to_owned) else {
+            let Some(id) = sp
+                .get("id")
+                .and_then(|v| serde_json::from_value::<Id>(v.clone()).ok())
+            else {
                 continue;
             };
-            let name = match self.species.get(&id) {
-                Some(name) => name.clone(),
-                None => {
-                    let origin = sp
-                        .get("origin")
-                        .and_then(|o| Some([o.get(0)?.as_f64()?, o.get(1)?.as_f64()?]));
-                    let descriptor = sp.get("descriptor").and_then(Value::as_str).unwrap_or("");
-                    // A species carries the speech it arose under; one without falls to
-                    // the family of the ground at its origin.
-                    let carried = sp.get("voice").and_then(|v| {
-                        Some((
-                            v.get("culture")?.as_str()?.to_owned(),
-                            v.get("seed")?.as_u64()?,
-                        ))
-                    });
-                    let found = origin
-                        .and_then(|p| self.families.and_then(|f| f.at(p)))
-                        .map(|f| (f.voice.culture.clone(), f.voice.seed));
-                    let Some((culture_id, voice_seed)) = carried.or(found) else {
-                        continue;
-                    };
-                    let speaker = Speaker {
-                        culture: &culture_id,
-                        seed: voice_seed,
-                    };
-                    let culture = Names::atlas()
-                        .cultures
-                        .iter()
-                        .find(|c| c.id == speaker.culture)
-                        .ok_or_else(|| format!("No atlas naming culture {}", speaker.culture))?;
-                    let mut name = String::new();
-                    for attempt in 0..RETRIES {
-                        let seed = format!("{}:{id}#{attempt}", speaker.seed);
-                        let word = Names::atlas()
-                            .generate(
-                                culture,
-                                Request {
-                                    seed: &seed,
-                                    kind: "settlement",
-                                    subkind: None,
-                                    term: "",
-                                },
-                            )
-                            .map_err(|e| e.to_string())?;
-                        name = format!("{word} {}", titled(descriptor));
-                        if !self.taken.contains(&name) {
-                            break;
-                        }
-                    }
-                    self.taken.insert(name.clone());
-                    self.species.insert(id, name.clone());
-                    name
-                }
+            // The living kind and its place in the tree: its lineage first, each named.
+            let mut taxa = vec![];
+            for t in biota.chain(id) {
+                let name = self.taxon_name(biota, t)?;
+                taxa.push(json!({"id": t.id, "rank": t.rank, "kingdom": t.kingdom, "name": name}));
+            }
+            let Some(name) = taxa
+                .last()
+                .and_then(|t| t["name"].as_str())
+                .map(str::to_owned)
+            else {
+                continue;
             };
+            // A place a living kind names is known by its species, whichever form of it
+            // the place holds.
+            let species = taxa
+                .iter()
+                .rev()
+                .find(|t| t["rank"] == "species")
+                .and_then(|t| t["name"].as_str())
+                .map_or_else(|| name.clone(), str::to_owned);
             if let Some(o) = sp.as_object_mut() {
                 o.insert("name".into(), json!(name));
+                o.insert("taxa".into(), json!(taxa));
             }
-            first.get_or_insert(name);
+            first.get_or_insert(species);
         }
         Ok(first)
+    }
+    /// The name of a taxon: a lineage's own, and below it the words that tell its
+    /// groups, species and forms apart, before the lineage's name.
+    fn taxon_name(&mut self, biota: &Biota, t: &Taxon) -> Result<String, String> {
+        if let Some(name) = self.species.get(&t.id) {
+            return Ok(name.clone());
+        }
+        let name = match (&t.parent, &t.epithet) {
+            (None, Epithet::Known(n)) => titled(n),
+            (None, _) => {
+                let mut name = String::new();
+                for attempt in 0..RETRIES {
+                    let word = self.word(biota, t, attempt)?;
+                    name = format!("{word} {}", titled(&t.descriptor));
+                    if !self.taken.contains(&name) {
+                        break;
+                    }
+                }
+                self.taken.insert(name.clone());
+                name
+            }
+            (Some(parent), epithet) => {
+                let above = biota
+                    .taxon(*parent)
+                    .ok_or_else(|| format!("Taxon {} has no parent in the tree", t.id))?;
+                let above_name = self.taxon_name(biota, above)?;
+                // A known group names itself; its species are named from the lineage.
+                let base = match &above.epithet {
+                    Epithet::Known(_) if above.rank == Rank::Group => biota
+                        .chain(above.id)
+                        .first()
+                        .map(|l| self.taxon_name(biota, l))
+                        .transpose()?
+                        .unwrap_or(above_name),
+                    _ => above_name,
+                };
+                let alone = biota.taxa.iter().filter(|x| x.parent == t.parent).count() == 1;
+                let lineage = biota.chain(t.id).first().map(|l| l.epithet.clone());
+                let qualifier = match epithet {
+                    Epithet::Ground(_) if alone => None,
+                    Epithet::Ground(f) => Some(ground_word(*f).to_owned()),
+                    Epithet::Climate(c) => Some(climate_word(*c).to_owned()),
+                    Epithet::Isolate => Some(self.word(biota, t, 0)?),
+                    Epithet::Known(n) if lineage == Some(Epithet::Known(n.clone())) => None,
+                    Epithet::Known(n) => Some(titled(n)),
+                    Epithet::Speech => Some(self.word(biota, t, 0)?),
+                };
+                match qualifier {
+                    Some(q) => format!("{q} {base}"),
+                    None => base,
+                }
+            }
+        };
+        self.species.insert(t.id, name.clone());
+        Ok(name)
+    }
+    /// A word in the speech a taxon arose under, or the family of the ground where it
+    /// arose.
+    fn word(&self, biota: &Biota, t: &Taxon, attempt: usize) -> Result<String, String> {
+        let carried = t
+            .voice
+            .as_ref()
+            .or_else(|| biota.chain(t.id).first().and_then(|l| l.voice.as_ref()))
+            .map(|v| (v.culture.clone(), v.seed));
+        let found = self
+            .families
+            .and_then(|f| f.at(t.origin))
+            .map(|f| (f.voice.culture.clone(), f.voice.seed));
+        // A map without languages names its living things in the atlas's first culture.
+        let cultures = &Names::atlas().cultures;
+        let (culture, voice_seed) = match carried.or(found) {
+            Some((id, seed)) => (
+                cultures
+                    .iter()
+                    .find(|c| c.id == id)
+                    .ok_or_else(|| format!("No atlas naming culture {id}"))?,
+                seed,
+            ),
+            None => (
+                cultures.first().ok_or("The atlas has no naming cultures")?,
+                0,
+            ),
+        };
+        let seed = format!("{voice_seed}:{}#{attempt}", t.id);
+        Names::atlas()
+            .generate(
+                culture,
+                Request {
+                    seed: &seed,
+                    kind: "settlement",
+                    subkind: None,
+                    term: "",
+                },
+            )
+            .map_err(|e| e.to_string())
     }
     /// The language a place of `class` at `at` is named in: a people's places in the
     /// living language there, the land's own places in the family that first spoke over it.
@@ -247,6 +325,31 @@ fn xy(p: Position) -> [f64; 2] {
 fn flat(p: Position) -> Position {
     Position::XY(xy(p))
 }
+/// The word that tells a lineage's species on one kind of ground from its others.
+fn ground_word(f: Family) -> &'static str {
+    match f {
+        Family::Wooded => "Wood",
+        Family::Open => "Plains",
+        Family::Dry => "Dust",
+        Family::Cold => "Tundra",
+        Family::Wet => "Marsh",
+        Family::Fungal => "Mould",
+        Family::Saline => "Salt",
+        Family::Shallows => "Reef",
+        Family::Ocean => "Deep",
+        Family::Fresh => "River",
+    }
+}
+/// The word that tells a species' form for a climate from its others.
+fn climate_word(c: Climate) -> &'static str {
+    match c {
+        Climate::Polar => "Polar",
+        Climate::Cold => "Boreal",
+        Climate::Temperate => "Temperate",
+        Climate::Warm => "Warm",
+        Climate::Tropical => "Tropical",
+    }
+}
 /// A place's name from its word: the word with the term its class is called by.
 fn styled(class: &str, kind: &str, word: &str) -> String {
     match class {
@@ -271,6 +374,7 @@ fn styled(class: &str, kind: &str, word: &str) -> String {
         "fungal" => format!("{word} Capwood"),
         "grounds" => format!("{word} Grounds"),
         "rookery" => format!("{word} Rookery"),
+        "haven" => format!("{word} Reach"),
         "current" => format!("{word} Current"),
         "door" => format!("{word} Door"),
         "wildzone" => format!("{word} Wilds"),
@@ -280,7 +384,7 @@ fn styled(class: &str, kind: &str, word: &str) -> String {
     }
 }
 fn titled(kind: &str) -> String {
-    kind.split('-')
+    kind.split(['-', ' '])
         .map(|part| {
             let mut letters = part.chars();
             letters
@@ -336,6 +440,102 @@ mod tests {
         o.attributes.get("name").and_then(Value::as_str)
     }
 
+    /// A living kind is named from its place in the tree: a bestiary creature by the
+    /// names every reader knows, its group left out; a world's own lineage in its speech,
+    /// its species by their ground where it has several and its forms by their climate.
+    /// Each record carries its chain, the lineage first.
+    #[test]
+    fn living_kinds_are_named_from_their_tree() {
+        use atlas_generation_v2::ecology::{Climate, Family as Ground, Kingdom};
+        let k = NativeGeos::new(0.01).unwrap();
+        let taxon = |n: u8, parent: Option<u8>, rank, epithet, descriptor: &str| Taxon {
+            id: Id::v5(Id::NIL, &[n]),
+            parent: parent.map(|p| Id::v5(Id::NIL, &[p])),
+            rank,
+            kingdom: Kingdom::Animal,
+            epithet,
+            descriptor: descriptor.into(),
+            origin: [0., 0.],
+            voice: None,
+        };
+        let known = |n: &str| Epithet::Known(n.into());
+        let mut biota = Biota::default();
+        biota.taxa = vec![
+            taxon(1, None, Rank::Lineage, known("dragon"), "dragon"),
+            taxon(2, Some(1), Rank::Group, known("chromatic"), "dragon"),
+            taxon(3, Some(2), Rank::Species, known("red"), "dragon"),
+            taxon(
+                4,
+                Some(3),
+                Rank::Form,
+                Epithet::Climate(Climate::Polar),
+                "dragon",
+            ),
+            taxon(10, None, Rank::Lineage, Epithet::Speech, "hunter"),
+            taxon(
+                11,
+                Some(10),
+                Rank::Species,
+                Epithet::Ground(Ground::Open),
+                "hunter",
+            ),
+            taxon(
+                12,
+                Some(10),
+                Rank::Species,
+                Epithet::Ground(Ground::Wooded),
+                "hunter",
+            ),
+            taxon(20, None, Rank::Lineage, Epithet::Speech, "cap"),
+            taxon(
+                21,
+                Some(20),
+                Rank::Species,
+                Epithet::Ground(Ground::Fungal),
+                "cap",
+            ),
+        ];
+        let mut namer = Namer {
+            k: &k,
+            families: None,
+            cultures: None,
+            biota: Some(&biota),
+            taken: BTreeSet::new(),
+            species: Default::default(),
+        };
+        let named = |namer: &mut Namer, n: u8| {
+            let mut o = place(n, "grounds", "herd-range", Bounds(0., 0., 1., 1.));
+            o.attributes = json!({"species": [{"id": Id::v5(Id::NIL, &[n])}]});
+            namer.name(&mut o).unwrap();
+            o.attributes["species"][0].clone()
+        };
+        let dragon = named(&mut namer, 4);
+        assert_eq!(dragon["name"], "Polar Red Dragon");
+        let chain: Vec<&str> = dragon["taxa"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            chain,
+            [
+                "Dragon",
+                "Chromatic Dragon",
+                "Red Dragon",
+                "Polar Red Dragon"
+            ]
+        );
+        let plains = named(&mut namer, 11);
+        let wood = named(&mut namer, 12);
+        let lineage = plains["taxa"][0]["name"].as_str().unwrap().to_owned();
+        assert!(lineage.ends_with(" Hunter"), "{lineage}");
+        assert_eq!(plains["name"], format!("Plains {lineage}"));
+        assert_eq!(wood["name"], format!("Wood {lineage}"));
+        let cap = named(&mut namer, 21);
+        assert_eq!(cap["name"], cap["taxa"][0]["name"]);
+    }
+
     /// A place is named in the voice of the family whose land it lies in, with its class's
     /// term; the same map names it the same way again; no two places share a name; an
     /// authored name and a record that is not a place are left alone.
@@ -349,6 +549,7 @@ mod tests {
             k: &k,
             families: Some(&families),
             cultures: None,
+            biota: None,
             taken: BTreeSet::new(),
             species: Default::default(),
         };

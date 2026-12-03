@@ -88,6 +88,8 @@
     ["summer-range", "wildlife", "Summer ranges", "Ecology", "Wildlife"],
     ["winter-range", "wildlife", "Winter ranges", "Ecology", "Wildlife"],
     ["migration-route", "wildlife", "Migration routes", "Ecology", "Wildlife"],
+    ["haven", "wildlife", "Havens of their own living things", "Ecology", "Wildlife"],
+    ["community", "wildlife", "Living communities", "Ecology", "Wildlife"],
     ["grassland", "ecology", "Grasslands", "Ecology", "Biomes"],
     ["wetland", "ecology", "Wetlands", "Ecology", "Biomes"],
     ["barren", "ecology", "Barren land", "Ecology", "Biomes"],
