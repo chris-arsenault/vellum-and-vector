@@ -56,6 +56,10 @@ impl<'a> Upstream<'a> {
     pub fn owner(&self) -> &'static str {
         self.owner
     }
+    /// Whether the owner declares `id` among its reads.
+    pub fn reads(&self, id: &str) -> bool {
+        self.reads.contains(&id)
+    }
     /// Whether the owner declares `id` among its reads, as an error when it does not.
     pub fn declares(&self, id: &str) -> Result<(), String> {
         if self.reads.contains(&id) {

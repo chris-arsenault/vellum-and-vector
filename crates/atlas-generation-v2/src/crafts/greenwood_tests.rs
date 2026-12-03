@@ -1,0 +1,185 @@
+use super::*;
+use crate::{
+    crafts::testing::{domain, record, site},
+    hydrology::{HydroClimate, HydroFeature, Mesh, Outlet, OutletKind, Reach},
+};
+use atlas_gis::geometry::NativeGeos;
+use atlas_map::{regions::rectangle, Bounds};
+
+/// Wet west of the middle, dry east of it.
+fn climate(p: Point) -> HydroClimate {
+    HydroClimate {
+        temperature_c: 14.,
+        seasonal_range_c: 12.,
+        rainfall_mm_year: if p[0] < 300_000. { 1_400. } else { 250. },
+        ..Default::default()
+    }
+}
+/// Deep, well-drained soil, a fen of poorly drained ground in the west, and bare rock
+/// along the middle.
+fn soil(p: Point) -> Result<Option<SoilSample>, String> {
+    let rock = (290_000.0..310_000.).contains(&p[0]);
+    let fen = (90_000.0..160_000.).contains(&p[0]) && (200_000.0..320_000.).contains(&p[1]);
+    Ok(Some(SoilSample {
+        kind: if rock {
+            SoilKind::Rock
+        } else {
+            SoilKind::Residual
+        },
+        fertility: 0.6,
+        depth_m: if rock { 0. } else { 1.5 },
+        drainage: if fen { 0.15 } else { 0.6 },
+        salinity: 0.,
+    }))
+}
+const WEST_SPRING: Point = [200_000., 250_000.];
+const EAST_SPRING: Point = [450_000., 250_000.];
+const CAP: Bounds = Bounds(200_000., 330_000., 260_000., 390_000.);
+fn spring(at: Point) -> HydroFeature {
+    HydroFeature {
+        kind: "spring".into(),
+        layer: "rivers".into(),
+        ..record(
+            &format!("spring {}", at[0]),
+            "spring",
+            Bounds(
+                at[0] - 2_000.,
+                at[1] - 2_000.,
+                at[0] + 2_000.,
+                at[1] + 2_000.,
+            ),
+        )
+    }
+}
+/// Springs on either side, and a perennial river running from the dry spring to the sea.
+fn water() -> WaterNetwork {
+    let id = Id::v5(Id::NIL, b"desert river");
+    WaterNetwork {
+        landforms: vec![spring(WEST_SPRING), spring(EAST_SPRING)],
+        reaches: vec![Reach {
+            id,
+            pinned: false,
+            downstream: None,
+            outlet: Outlet {
+                id,
+                kind: OutletKind::Ocean,
+                position: [560_000., 25_000.],
+            },
+            geometry: Geometry::LineString {
+                coordinates: vec![
+                    atlas_map::Position::XY(EAST_SPRING),
+                    atlas_map::Position::XY([500_000., 140_000.]),
+                    atlas_map::Position::XY([560_000., 25_000.]),
+                ],
+            },
+            contributing_area_m2: 1e10,
+            runoff_m3_s: 40.,
+            perennial: true,
+            width_m: 30.,
+            depth_m: 1.5,
+            stages_m: [400., 0.],
+            slope: 0.002,
+            metric: false,
+        }],
+        ..Default::default()
+    }
+}
+/// Salt's brine soaking the western forest.
+fn salt(m: &Mesh) -> CraftProduct {
+    let at = [150_000., 120_000.];
+    CraftProduct {
+        field: Some(CraftField {
+            grid: m.grid(None),
+            stock: m
+                .points
+                .iter()
+                .map(|p| {
+                    (0.6 * (-((p[0] - at[0]).hypot(p[1] - at[1]) / 30_000.).powi(2)).exp()) as f32
+                })
+                .collect(),
+        }),
+        landscapes: vec![Landscape {
+            id: Id::v5(Id::NIL, b"seep"),
+            source: Id::NIL,
+            carrier: Id::NIL,
+            kind: LandscapeKind::BrineSeep,
+            geometry: rectangle(Bounds(130_000., 100_000., 170_000., 140_000.)),
+            strength: 0.6,
+            reach_m: 30_000.,
+        }],
+        ..Default::default()
+    }
+}
+fn grown(k: &NativeGeos, with_salt: bool) -> CraftProduct {
+    let d = domain(k, |p| site(p, 300., climate(p)));
+    let m = Mesh::sample(&d, 3).unwrap();
+    let g = Ground {
+        d: &d,
+        m: &m,
+        seed: 3,
+    };
+    let water = water();
+    let ice = IceGeography {
+        records: vec![record("cap", "ice-cap", CAP)],
+        ..Default::default()
+    };
+    let salt = salt(&m);
+    let inputs = Inputs {
+        water: &water,
+        ice: &ice,
+        soil: &soil,
+        fire: None,
+        aurora: None,
+        pressure: None,
+        salt: with_salt.then_some(&salt),
+    };
+    grow(&g, &inputs, &CraftControls::default()).unwrap()
+}
+fn vitality(out: &CraftProduct, p: Point) -> f64 {
+    out.field.as_ref().unwrap().at(p)
+}
+
+/// Greenwood spreads through ground that roots it and stops at bare rock and ice.
+#[test]
+fn greenwood_crosses_rooting_ground_and_stops_at_rock_and_ice() {
+    let k = NativeGeos::new(0.01).unwrap();
+    let out = grown(&k, false);
+    let (west, beyond) = (
+        vitality(&out, [270_000., 250_000.]),
+        vitality(&out, [330_000., 250_000.]),
+    );
+    assert!(west > LIVING, "west of the rock {west:.3}");
+    assert!(beyond < 0.3 * west, "beyond the rock {beyond:.3}");
+    let under = vitality(&out, [230_000., 360_000.]);
+    assert!(under < 0.5 * west, "under the ice {under:.3}");
+}
+
+/// The ground decides: deep wet soil grows Deepwood, poorly drained ground fen, a spring
+/// in dry country a well meadow, and a perennial river an oasis chain.
+#[test]
+fn the_ground_decides_what_greenwood_grows() {
+    let k = NativeGeos::new(0.01).unwrap();
+    let out = grown(&k, false);
+    let has = |kind| out.landscapes.iter().any(|s| s.kind == kind);
+    assert!(has(LandscapeKind::Deepwood), "no Deepwood");
+    assert!(has(LandscapeKind::WendingFen), "no fen");
+    assert!(has(LandscapeKind::WellMeadow), "no well meadow");
+    assert!(has(LandscapeKind::OasisChain), "no oasis chain");
+    assert!(out
+        .changes
+        .iter()
+        .any(|x| matches!(x, WorldChange::RootedBanks { .. })));
+}
+
+/// Where Salt's brine soaks Greenwood's forest the trees die; without Salt they do not.
+#[test]
+fn salt_kills_greenwood_trees_from_below() {
+    let k = NativeGeos::new(0.01).unwrap();
+    let dying = |out: &CraftProduct| {
+        out.meetings
+            .iter()
+            .any(|m| m.reaction == Reaction::DyingTrees)
+    };
+    assert!(dying(&grown(&k, true)));
+    assert!(!dying(&grown(&k, false)));
+}

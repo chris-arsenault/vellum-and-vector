@@ -39,56 +39,31 @@ pub enum Texture {
     /// Ice-moulded till ridges.
     Drumlins,
 }
-/// Fields over the drainage stations of a map: one value per station centre.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Reshaping {
+/// The lattice of a map's drainage stations as a field reads it: one value per station
+/// cell, blended between cell centres and joined across the seam of a wrapping world.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct StationGrid {
     pub bounds: Bounds,
     pub cols: usize,
     pub rows: usize,
-    /// Width of a world whose longitude wraps, when this field covers it all.
+    /// Width of a world whose longitude wraps, when the grid covers it all.
     pub wrap: Option<f64>,
-    pub seed: u64,
-    /// Metres the surface moved: below zero where worn down, above where built up.
-    pub moved: Vec<f32>,
-    /// Metres of material laid down, and what it is.
-    pub laid: Vec<f32>,
-    pub deposit: Vec<Deposit>,
-    /// Metres of relief the work left below station spacing, and its kind.
-    pub relief: Vec<f32>,
-    pub texture: Vec<Texture>,
-    /// Ground an author protected from reshaping, and the footprint reshaping was
-    /// confined to, if any: the ground there stays exactly as it was.
-    #[serde(default)]
-    pub protected: Vec<Geometry>,
-    #[serde(default)]
-    pub footprint: Option<Geometry>,
 }
-impl Reshaping {
-    pub fn empty(bounds: Bounds, cols: usize, rows: usize, wrap: Option<f64>, seed: u64) -> Self {
-        let n = cols * rows;
-        Self {
-            bounds,
-            cols,
-            rows,
-            wrap,
-            seed,
-            moved: vec![0.; n],
-            laid: vec![0.; n],
-            deposit: vec![Deposit::None; n],
-            relief: vec![0.; n],
-            texture: vec![Texture::None; n],
-            protected: vec![],
-            footprint: None,
-        }
+impl StationGrid {
+    pub fn len(&self) -> usize {
+        self.cols * self.rows
     }
-    fn step(&self) -> Point {
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    pub fn step(&self) -> Point {
         [
             (self.bounds.2 - self.bounds.0) / self.cols as f64,
             (self.bounds.3 - self.bounds.1) / self.rows as f64,
         ]
     }
-    /// The four stations around `p` and their weights; none off the field.
-    fn around(&self, mut p: Point) -> Option<[(usize, f64); 4]> {
+    /// The four stations around `p` and their weights; none off the grid.
+    pub fn around(&self, mut p: Point) -> Option<[(usize, f64); 4]> {
         let [sx, sy] = self.step();
         if let Some(w) = self.wrap {
             p[0] = self.bounds.0 + (p[0] - self.bounds.0).rem_euclid(w);
@@ -117,16 +92,59 @@ impl Reshaping {
             (at(x0 + 1., y0 + 1.), tx * ty),
         ])
     }
-    fn blend(&self, values: &[f32], p: Point) -> f64 {
+    /// `values` blended at `p`; zero off the grid.
+    pub fn blend(&self, values: &[f32], p: Point) -> f64 {
         self.around(p).map_or(0., |c| {
             c.iter().map(|&(i, w)| f64::from(values[i]) * w).sum()
         })
     }
+}
+/// Fields over the drainage stations of a map: one value per station centre.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Reshaping {
+    #[serde(flatten)]
+    pub grid: StationGrid,
+    pub seed: u64,
+    /// Metres the surface moved: below zero where worn down, above where built up.
+    pub moved: Vec<f32>,
+    /// Metres of material laid down, and what it is.
+    pub laid: Vec<f32>,
+    pub deposit: Vec<Deposit>,
+    /// Metres of relief the work left below station spacing, and its kind.
+    pub relief: Vec<f32>,
+    pub texture: Vec<Texture>,
+    /// Ground an author protected from reshaping, and the footprint reshaping was
+    /// confined to, if any: the ground there stays exactly as it was.
+    #[serde(default)]
+    pub protected: Vec<Geometry>,
+    #[serde(default)]
+    pub footprint: Option<Geometry>,
+}
+impl Reshaping {
+    pub fn empty(bounds: Bounds, cols: usize, rows: usize, wrap: Option<f64>, seed: u64) -> Self {
+        let n = cols * rows;
+        Self {
+            grid: StationGrid {
+                bounds,
+                cols,
+                rows,
+                wrap,
+            },
+            seed,
+            moved: vec![0.; n],
+            laid: vec![0.; n],
+            deposit: vec![Deposit::None; n],
+            relief: vec![0.; n],
+            texture: vec![Texture::None; n],
+            protected: vec![],
+            footprint: None,
+        }
+    }
     /// What was laid down at `p`, and how thick, where anything was.
     pub fn deposit_at(&self, p: Point) -> Option<(Deposit, f64)> {
-        let c = self.around(p)?;
+        let c = self.grid.around(p)?;
         let (i, _) = *c.iter().max_by(|a, b| a.1.total_cmp(&b.1))?;
-        let thickness = self.blend(&self.laid, p);
+        let thickness = self.grid.blend(&self.laid, p);
         (self.deposit[i] != Deposit::None && thickness > 0.1)
             .then_some((self.deposit[i], thickness))
     }
@@ -142,7 +160,7 @@ pub struct Reshaped<'a> {
 }
 impl<'a> Reshaped<'a> {
     pub fn new(field: &'a Reshaping, k: &dyn SpatialKernel) -> Result<Self, String> {
-        let [sx, sy] = field.step();
+        let [sx, sy] = field.grid.step();
         let station = sx.min(sy);
         let draw = Chance::for_seed(field.seed, "reshaped ground");
         Ok(Self {
@@ -196,7 +214,7 @@ impl<'a> Reshaped<'a> {
     }
     fn unmasked(&self, p: Point, fidelity: f64) -> f64 {
         let f = self.field;
-        let Some(c) = f.around(p) else { return 0. };
+        let Some(c) = f.grid.around(p) else { return 0. };
         let moved: f64 = c.iter().map(|&(i, w)| f64::from(f.moved[i]) * w).sum();
         let mut relief = 0.;
         for &(i, w) in &c {

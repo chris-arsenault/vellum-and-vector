@@ -23,7 +23,9 @@ mod reshaping;
 mod water;
 mod water_forms;
 mod work;
+pub(crate) use contours::FieldAt;
 pub use ice::*;
+pub(crate) use mesh::Mesh;
 pub use network::*;
 pub use reshaping::*;
 pub use water::WaterControls;
@@ -171,10 +173,10 @@ impl<'a> Domain<'a> {
             sample: Box::new(sample),
         })
     }
-    fn id(&self, kind: &str, i: usize) -> Id {
+    pub(crate) fn id(&self, kind: &str, i: usize) -> Id {
         self.lineage.own(kind, &i.to_string())
     }
-    fn clip(&self, g: &Geometry) -> Result<Option<Geometry>, String> {
+    pub(crate) fn clip(&self, g: &Geometry) -> Result<Option<Geometry>, String> {
         let mut parts = Vec::new();
         let displacements = self.wrap.map_or(vec![0.], |w| vec![0., -w, w]);
         for dx in displacements {

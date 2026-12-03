@@ -253,6 +253,9 @@ fn records(
     let mask = atlas_map::regions::as_geometry(&map.footprint);
     let coords = g.terrain()?.coordinates();
     let mut rows = vec![];
+    // Every published feature has its own identity; a second one under the same identity
+    // is a defect in the product that made it, named here rather than by the database.
+    let mut published = BTreeMap::<Id, String>::new();
     let mut add = |id: Id,
                    layer: &str,
                    kind: &str,
@@ -260,6 +263,11 @@ fn records(
                    owner: &str,
                    attributes: Value|
      -> Result<(), String> {
+        if let Some(earlier) = published.insert(id, format!("{owner} {layer}/{kind}")) {
+            return Err(format!(
+                "Feature {id} is published twice: by {earlier} and by {owner} {layer}/{kind}"
+            ));
+        }
         let working = if let Some(width) = coords.width() {
             if map.spaces[0].periodic_width.is_some() {
                 atlas_publication::features::chart::Chart {
@@ -384,9 +392,9 @@ fn records(
         )?;
     }
     record_forms(g, summits, surface, fidelity, &mut add)?;
-    let magic = draft.stage().published_magic(k, g)?;
-    record_outcomes(g, k, magic.as_deref(), &mut add)?;
-    let amendments = g.geographic_amendments(k, magic.as_deref())?;
+    let magic = g.published_magic();
+    record_outcomes(g, k, magic.as_ref(), &mut add)?;
+    let amendments = g.geographic_amendments(k, magic.as_ref())?;
     tag_amendments(&mut rows, &amendments);
     Ok(Records {
         features: rows,
@@ -411,7 +419,7 @@ fn tag_amendments(
 fn record_outcomes(
     g: &Geology,
     k: &dyn SpatialKernel,
-    magic: Option<&atlas_generation_v2::manifestations::Manifestations>,
+    magic: Option<&atlas_generation_v2::crafts::Magic<'_>>,
     mut add: impl FnMut(Id, &str, &str, &Geometry, &str, Value) -> Result<(), String>,
 ) -> Result<(), String> {
     use atlas_generation_v2::geography::Outcome;
@@ -425,11 +433,6 @@ fn record_outcomes(
                 (Outcome::Ice(i), Some(magic)) => magic.effective_ice(k, i)?.features(),
                 (Outcome::Drainage(_), Some(magic)) => g.published_water(k, magic)?.features(),
                 (Outcome::Cover(_), _) => g.effective_cover(k, None)?.features(),
-                (Outcome::Manifestations(_), Some(magic)) => {
-                    let mut features = magic.features();
-                    features.extend(magic.surface_features());
-                    features
-                }
                 _ => product.features(),
             };
             for feature in features {

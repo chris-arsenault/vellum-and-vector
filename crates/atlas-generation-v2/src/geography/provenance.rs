@@ -1,10 +1,10 @@
 use super::*;
 use crate::{
+    crafts::{Magic, WorldChange},
     geology::{LAND, ROCK},
-    manifestations::PhysicalEffect,
 };
 use atlas_map::{Bounds, Geometry, Id};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 type Changes<'a> = BTreeMap<(&'static str, &'static str), Vec<(Id, &'a Geometry)>>;
 
@@ -14,41 +14,49 @@ impl Geology {
     pub fn geographic_amendments(
         &self,
         k: &dyn SpatialKernel,
-        published: Option<&Manifestations>,
+        magic: Option<&Magic<'_>>,
     ) -> Result<Vec<Revision<Vec<Id>>>, String> {
         let mut changes = Changes::new();
-        let (Some(early), Some(published)) = (Manifestations::get(self), published) else {
-            return Ok(vec![]);
-        };
-        self.physical_changes(early, &mut changes)?;
+        if let Some(magic) = magic {
+            Self::craft_changes(magic, &mut changes);
+        }
+        self.water_changes(&mut changes);
         self.construction_changes(&mut changes);
-        self.practice_changes(early, published, &mut changes);
         self.amendment_history(k, changes)
     }
-    fn physical_changes<'a>(
-        &'a self,
-        early: &'a Manifestations,
-        changes: &mut Changes<'a>,
-    ) -> Result<(), String> {
-        for b in &early.bindings {
-            changes
-                .entry((MagicSources::ID, Manifestations::ID))
-                .or_default()
-                .push((b.id, &b.geometry));
+    /// Each craft's bindings of sources to their media, and the changes it commanded of
+    /// products it does not own.
+    fn craft_changes<'a>(magic: &Magic<'a>, changes: &mut Changes<'a>) {
+        for (craft, product) in magic.crafts() {
+            for b in &product.bindings {
+                changes
+                    .entry((MagicSources::ID, craft))
+                    .or_default()
+                    .push((b.id, &b.geometry));
+            }
+            for x in &product.changes {
+                let owner = match x {
+                    WorldChange::PreserveIce { .. } | WorldChange::MeltIce { .. } => {
+                        IceGeography::ID
+                    }
+                    WorldChange::WarmWater { .. } | WorldChange::RootedBanks { .. } => {
+                        WaterNetwork::ID
+                    }
+                    WorldChange::Rock { .. } => ROCK,
+                    WorldChange::Coast { .. } => LAND,
+                };
+                changes
+                    .entry((owner, craft))
+                    .or_default()
+                    .push((x.target().unwrap_or(x.cause()), x.geometry()));
+            }
         }
-        for a in &early.amendments {
-            let owner = match a.effect {
-                PhysicalEffect::PreserveIce { .. } => IceGeography::ID,
-                PhysicalEffect::WarmReach { .. } => WaterNetwork::ID,
-                PhysicalEffect::ShoreScour { .. } => continue,
-                _ => ROCK,
-            };
-            changes
-                .entry((owner, Manifestations::ID))
-                .or_default()
-                .push((a.target.unwrap_or(a.cause), &a.geometry));
-        }
-        for w in WaterNetwork::require(self)?
+    }
+    fn water_changes<'a>(&'a self, changes: &mut Changes<'a>) {
+        let Some(water) = WaterNetwork::get(self) else {
+            return;
+        };
+        for w in water
             .landforms
             .iter()
             .filter(|w| w.kind == "emergent-shore")
@@ -58,7 +66,6 @@ impl Geology {
                 .or_default()
                 .push((w.id, &w.geometry));
         }
-        Ok(())
     }
     fn construction_changes<'a>(&'a self, changes: &mut Changes<'a>) {
         if let Some(farms) = WorkingLand::get(self) {
@@ -102,47 +109,6 @@ impl Geology {
                     ]
                     .map(|key| (Id::v5(r.mill, key.as_bytes()), &r.support)),
                 );
-            }
-        }
-    }
-    fn practice_changes<'a>(
-        &self,
-        early: &Manifestations,
-        published: &'a Manifestations,
-        changes: &mut Changes<'a>,
-    ) {
-        let early_ids: BTreeSet<_> = early.bindings.iter().map(|b| b.id).collect();
-        let shrines: BTreeSet<_> = LocalWorks::get(self)
-            .into_iter()
-            .flat_map(|s| &s.sites)
-            .map(|s| Id::v5(s.id, b"sustained magical practice"))
-            .collect();
-        for b in published
-            .bindings
-            .iter()
-            .filter(|b| !early_ids.contains(&b.id))
-        {
-            let local_tear = match b.body {
-                crate::magic_foundations::SourceBody::Tear { first, second } => published
-                    .supports
-                    .iter()
-                    .any(|s| (s.id == first || s.id == second) && shrines.contains(&s.source)),
-                _ => false,
-            };
-            let producer = if shrines.contains(&b.id) || local_tear {
-                LocalWorks::ID
-            } else {
-                RegionalPlaces::ID
-            };
-            changes
-                .entry((MagicSources::ID, producer))
-                .or_default()
-                .push((b.id, &b.geometry));
-            for s in published.supports.iter().filter(|s| s.source == b.id) {
-                changes
-                    .entry((Manifestations::ID, producer))
-                    .or_default()
-                    .push((s.id, &s.geometry));
             }
         }
     }

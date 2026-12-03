@@ -1,7 +1,9 @@
 use super::*;
 use atlas_hpc::{BitSet, CellQueue};
 
-pub(super) struct Mesh {
+/// The drainage station lattice: jittered stations on a regular grid, each with the
+/// ground and climate sampled there. Hydrology and the magical crafts run on it.
+pub(crate) struct Mesh {
     pub points: Vec<Point>,
     pub sites: Vec<Site>,
     pub active: BitSet,
@@ -87,6 +89,30 @@ impl Mesh {
     }
     pub fn area(&self) -> f64 {
         self.step[0] * self.step[1]
+    }
+    /// The grid a field over these stations reads by; `width` is the world's when its
+    /// longitude wraps.
+    pub fn grid(&self, width: Option<f64>) -> StationGrid {
+        StationGrid {
+            bounds: self.bounds,
+            cols: self.nx,
+            rows: self.ny,
+            wrap: width.filter(|_| self.wrap),
+        }
+    }
+    /// The station whose cell holds `p`, if that station is active.
+    pub fn station(&self, p: Point) -> Option<usize> {
+        let b = self.bounds;
+        let mut col = ((p[0] - b.0) / self.step[0]).floor() as isize;
+        let row = ((p[1] - b.1) / self.step[1]).floor() as isize;
+        if self.wrap {
+            col = col.rem_euclid(self.nx as isize);
+        }
+        if col < 0 || row < 0 || col >= self.nx as isize || row >= self.ny as isize {
+            return None;
+        }
+        let i = row as usize * self.nx + col as usize;
+        self.active.has(i).then_some(i)
     }
     pub fn edge(&self, i: usize) -> bool {
         i / self.nx == 0

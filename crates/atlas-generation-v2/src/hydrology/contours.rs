@@ -93,7 +93,7 @@ impl super::mesh::Mesh {
     /// there between stations, when the field can be sampled. Squares the edge crosses
     /// are resampled at terrain resolution, or interpolated between stations, so the
     /// edge follows the field instead of cells.
-    pub(super) fn field_outline(
+    pub(crate) fn field_outline(
         &self,
         d: &Domain<'_>,
         cells: &[usize],
@@ -199,7 +199,7 @@ impl super::mesh::Mesh {
 /// Resample a square the field's edge crosses at the terrain samples between stations.
 /// Without `at`, the field between stations is interpolated from the corners.
 /// A field at any point, given the value interpolated there between stations.
-pub(super) type FieldAt<'a> = dyn Fn(Point, f64) -> Result<f64, String> + 'a;
+pub(crate) type FieldAt<'a> = dyn Fn(Point, f64) -> Result<f64, String> + 'a;
 fn refine_field(
     corners: [Vertex; 4],
     at: Option<&FieldAt<'_>>,

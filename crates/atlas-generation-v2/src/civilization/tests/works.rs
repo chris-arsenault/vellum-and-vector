@@ -1,8 +1,8 @@
 use super::*;
 use crate::{
+    crafts::PracticeKind,
     ecology::{Cover, CoverKind, CoverObject, ObjectKind, Patch, StandSample},
     hydrology::{Earthworks, Outlet, OutletKind, Reach, WaterNetwork},
-    manifestations::PracticeKind,
 };
 
 fn straight_river() -> Reach {

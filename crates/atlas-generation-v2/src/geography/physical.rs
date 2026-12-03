@@ -2,6 +2,7 @@ use super::*;
 use crate::climate::{self, ClimateDomain, ClimateForcing};
 use crate::hydrology::{Domain, HydroClimate};
 use crate::scale::Scale;
+use crate::spatial::Point;
 
 /// The climate stations of one candidate run, shared by the four climate owners. Source
 /// influence is sampled once when the sources exist; an owner reaches it only through
@@ -74,6 +75,38 @@ impl Stage<'_> {
     }
 }
 
+/// The climate a drainage station sees: temperature, rain, marine exposure and the
+/// Aurora supply from the sky, from the climate products and the sources' forcing.
+pub(super) fn station_climate<'a>(
+    k: &'a dyn SpatialKernel,
+    up: &Upstream<'a>,
+) -> Result<impl Fn(Point, f64) -> Result<HydroClimate, String> + 'a, String> {
+    let thermal = up.get::<Thermal>()?;
+    let moisture = up.get::<Moisture>()?;
+    let ocean = up.get::<Ocean>()?;
+    let magic = up.get::<MagicSources>()?.forcing(k)?;
+    Ok(move |p: Point, height: f64| {
+        let t = thermal.sample(p).ok_or_else(|| {
+            format!(
+                "Missing thermal support for drainage stations at {p:?}; climate covers {:?}",
+                thermal.extent()
+            )
+        })?;
+        let rain = moisture
+            .sample(p)
+            .ok_or("Missing precipitation for drainage stations")?;
+        let supply = magic.at(p, height)?;
+        Ok(HydroClimate {
+            temperature_c: t.mean_c,
+            seasonal_range_c: t.seasonal_range_c,
+            rainfall_mm_year: rain.annual_mm,
+            marine_exposure: ocean.sample(p).map_or(0., |m| m.exposure),
+            aurora_source: supply.aurora_source,
+            aurora_potential: supply.aurora_supply,
+        })
+    })
+}
+
 impl Stage<'_> {
     pub(super) fn water(
         &self,
@@ -84,30 +117,7 @@ impl Stage<'_> {
         lineage: Lineage,
     ) -> Result<Outcome, String> {
         let id = up.owner();
-        let thermal = up.get::<Thermal>()?;
-        let moisture = up.get::<Moisture>()?;
-        let ocean = up.get::<Ocean>()?;
-        let magic = up.get::<MagicSources>()?.forcing(k)?;
-        let forcing = |p, height| {
-            let t = thermal.sample(p).ok_or_else(|| {
-                format!(
-                    "Missing thermal support for hydrology at {p:?}; climate covers {:?}",
-                    thermal.extent()
-                )
-            })?;
-            let rain = moisture
-                .sample(p)
-                .ok_or("Missing precipitation for hydrology")?;
-            let supply = magic.at(p, height)?;
-            Ok(HydroClimate {
-                temperature_c: t.mean_c,
-                seasonal_range_c: t.seasonal_range_c,
-                rainfall_mm_year: rain.annual_mm,
-                marine_exposure: ocean.sample(p).map_or(0., |m| m.exposure),
-                aurora_source: supply.aurora_source,
-                aurora_potential: supply.aurora_supply,
-            })
-        };
+        let forcing = station_climate(k, up)?;
         let domain = Domain::new(k, g.terrain()?, self.settings, lineage, &forcing)?;
         Ok(match id {
             IceGeography::ID => Outcome::Ice(IceGeography::generate(

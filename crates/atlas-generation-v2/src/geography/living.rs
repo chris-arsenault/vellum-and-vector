@@ -1,38 +1,11 @@
 use super::*;
 use crate::{
+    crafts::{Craft, Magic},
     ecology::{self, Detail, Domain, Support, SupportKind},
     geology::LocalScale,
     hydrology::Earthwork,
-    manifestations::{Domain as MagicDomain, Inputs, Manifestations},
 };
 use atlas_map::Geometry;
-
-pub(super) fn manifestations(
-    k: &dyn SpatialKernel,
-    stage: &Stage<'_>,
-    g: &Geology,
-    up: &Upstream<'_>,
-    seed: u64,
-) -> Result<Outcome, String> {
-    let terrain = g.terrain_before(k, Some(Manifestations::ID))?;
-    let inputs = Inputs {
-        terrain: &terrain,
-        sources: up.get()?,
-        water: up.get()?,
-        ice: up.get()?,
-        thermal: up.get()?,
-        moisture: up.get()?,
-        wind: up.get()?,
-        ocean: up.get()?,
-    };
-    Ok(Outcome::Manifestations(Manifestations::generate(
-        k,
-        &inputs,
-        seed,
-        &stage.controls::<Manifestations>()?,
-        stage.parent.and_then(Manifestations::get),
-    )?))
-}
 
 fn support(
     id: atlas_map::Id,
@@ -50,7 +23,7 @@ fn support(
     }
 }
 fn supports(k: &dyn SpatialKernel, g: &Geology, up: &Upstream<'_>) -> Result<Vec<Support>, String> {
-    let magic = up.get::<Manifestations>()?;
+    let magic = Magic::read(up)?;
     let water = magic.effective_water(k, up.get()?)?;
     let ice = magic.effective_ice(k, up.get()?)?;
     let mut out: Vec<_> = water
@@ -102,22 +75,21 @@ fn supports(k: &dyn SpatialKernel, g: &Geology, up: &Upstream<'_>) -> Result<Vec
             out.push(support(op.cause, kind, &op.support, op.radius_m * 2., 1.));
         }
     }
-    for s in &magic.supports {
-        let kind = match s.domain {
-            MagicDomain::Fire => SupportKind::Fire,
-            MagicDomain::Aurora => SupportKind::Aurora,
-            MagicDomain::Pressure => SupportKind::Pressure,
-            MagicDomain::Greenwood => SupportKind::Greenwood,
-            MagicDomain::Salt => SupportKind::Salt,
-            MagicDomain::Veil => SupportKind::Veil,
-            MagicDomain::Hallowed => SupportKind::Hallowed,
+    for s in magic.landscapes() {
+        let kind = match s.craft() {
+            Craft::Fire => SupportKind::Fire,
+            Craft::Aurora => SupportKind::Aurora,
+            Craft::Pressure => SupportKind::Pressure,
+            Craft::Greenwood => SupportKind::Greenwood,
+            Craft::Salt => SupportKind::Salt,
+            Craft::Veil => SupportKind::Veil,
+            Craft::Hallowed => SupportKind::Hallowed,
         };
         out.push(support(s.id, kind, &s.geometry, s.reach_m * 2., s.strength));
     }
     out.extend(
         magic
-            .meetings
-            .iter()
+            .meetings()
             .map(|s| support(s.id, SupportKind::Confluence, &s.geometry, 0., s.strength)),
     );
     Ok(out)
@@ -151,6 +123,8 @@ pub(super) fn ecology(
     }
     let temperature = up.get::<Thermal>()?;
     let rain = up.get::<Moisture>()?;
+    // The air as the crafts left it: warmer over Fire's ground, wetter under fog.
+    let magic = Magic::read(up)?;
     let weather = |point| {
         let t = temperature
             .sample(point)
@@ -158,10 +132,12 @@ pub(super) fn ecology(
         let r = rain
             .sample(point)
             .ok_or("Missing precipitation for ecology")?;
+        let (warming, wetting) = magic.air(point);
+        let annual_mm = r.annual_mm + wetting;
         Ok(ecology::Atmosphere {
-            mean_c: t.mean_c,
-            annual_mm: r.annual_mm,
-            aridity: r.aridity,
+            mean_c: t.mean_c + warming,
+            annual_mm,
+            aridity: r.aridity * r.annual_mm / annual_mm.max(1.),
         })
     };
     let detail = match stage.settings.local {

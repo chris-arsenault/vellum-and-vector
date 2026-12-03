@@ -4,6 +4,19 @@ All notable user-visible changes are recorded here.
 
 ## Unreleased
 
+- Each magical craft is now its own generation process, run where its medium and sources
+  exist. Fire, Aurora, Pressure and Salt follow hydrology. Greenwood and Veil come
+  before biomes. Barrow heaths and Hallowed follow regional places. Each craft's
+  landscapes follow how its stock moves through its medium. Veins run along faults,
+  charge gathers in thick ice, Pressure's force crushes exposed coasts and fogs shelf
+  coasts, and brine seeps downslope and blows downwind. Greenwood stops at rock and ice,
+  and Hallowed wards run along walked roads. Margins are ragged rather than circles and
+  bands. Fire melts ice and warms rivers and air, Aurora preserves ice and cools the
+  air, and Pressure wears coasts back and fogs them. Veil tears only where two crafts
+  strain against each other, and stable tears pair into doors. Maps saved with the
+  earlier single magical landscapes process no longer open.
+  [Generation guide](docs/generation.md#stages-after-geology)
+
 - Rivers now form continental systems, with main stems winding from source to sea and
   dendritic tributaries. Some rivers die out in deserts. Lakes hold water only where
   inflow beats evaporation, so each basin is open, closed and saline, or dry. Ice and

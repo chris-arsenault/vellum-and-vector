@@ -1,72 +1,15 @@
 use super::*;
-use crate::manifestations::{Practice, PracticeKind};
+use crate::crafts::Magic;
 use crate::{elevation::Terrain, geology::HEIGHT, hydrology::Amendment};
 use atlas_map::Bounds;
 use std::borrow::Cow;
 
-impl Stage<'_> {
-    /// Maintained sacred sites acquire an influence only after an actual community and
-    /// its place of worship exist. Upstream physical generation keeps its earlier revision.
-    pub fn settled_magic<'a>(
-        &self,
-        k: &dyn SpatialKernel,
-        g: &'a Geology,
-    ) -> Result<Cow<'a, Manifestations>, String> {
-        let early = Manifestations::require(g)?;
-        let Some(places) = RegionalPlaces::get(g) else {
-            return Ok(Cow::Borrowed(early));
-        };
-        let Some(cultures) = Cultures::get(g) else {
-            return Ok(Cow::Borrowed(early));
-        };
-        let practices = places.practices(k, cultures)?;
-        if practices.is_empty() {
-            return Ok(Cow::Borrowed(early));
-        }
-        let mut effective = early.clone();
-        effective.apply_practices(k, &practices, &self.controls::<Manifestations>()?)?;
-        Ok(Cow::Owned(effective))
-    }
-    /// The magic a published map shows; none before the magical landscapes stage runs.
-    pub fn published_magic<'a>(
-        &self,
-        k: &dyn SpatialKernel,
-        g: &'a Geology,
-    ) -> Result<Option<Cow<'a, Manifestations>>, String> {
-        if Manifestations::get(g).is_none() {
-            return Ok(None);
-        }
-        let mut magic = self.settled_magic(k, g)?;
-        if let Some(services) = LocalWorks::get(g) {
-            let mut practices = Vec::new();
-            for s in &services.sites {
-                if s.kind != crate::street::ServiceKind::Shrine || s.condition <= 0. {
-                    continue;
-                }
-                if let Some(community) = s.evidence {
-                    practices.push(Practice {
-                        id: atlas_map::Id::v5(s.id, b"sustained magical practice"),
-                        evidence: community,
-                        kind: PracticeKind::MaintainedBoundary,
-                        geometry: s.geometry.clone(),
-                        reach_m: k.area(&s.geometry)?.sqrt().max(1.),
-                        strength: s.condition.clamp(0., 1.),
-                    });
-                }
-            }
-            if !practices.is_empty() {
-                magic.to_mut().apply_practices(
-                    k,
-                    &practices,
-                    &self.controls::<Manifestations>()?,
-                )?;
-            }
-        }
-        Ok(Some(magic))
-    }
-}
-
 impl Geology {
+    /// The crafts a published map shows; none before any craft runs.
+    pub fn published_magic(&self) -> Option<Magic<'_>> {
+        let magic = Magic::of(self);
+        (!magic.is_empty()).then_some(magic)
+    }
     pub fn effective_cover(
         &self,
         k: &dyn SpatialKernel,
@@ -95,7 +38,7 @@ impl Geology {
     pub fn settled_water(
         &self,
         k: &dyn SpatialKernel,
-        magic: &Manifestations,
+        magic: &Magic<'_>,
     ) -> Result<WaterNetwork, String> {
         let water = magic.effective_water(k, WaterNetwork::require(self)?)?;
         match RegionalPlaces::get(self).filter(|p| !p.dams.is_empty()) {
@@ -106,7 +49,7 @@ impl Geology {
     pub fn published_water(
         &self,
         k: &dyn SpatialKernel,
-        magic: &Manifestations,
+        magic: &Magic<'_>,
     ) -> Result<WaterNetwork, String> {
         let water = self.settled_water(k, magic)?;
         match LocalWorks::get(self).filter(|s| !s.millraces.is_empty()) {
@@ -129,7 +72,7 @@ impl Geology {
             |owner| consumer.is_none_or(|consumer| super::order(owner) < super::order(consumer));
         let mut terrain = self.terrain()?.clone();
         if precedes(WaterNetwork::ID) {
-            let land = self.effective_land(k)?;
+            let land = self.land_before(k, consumer)?;
             if !Arc::ptr_eq(&land, &terrain.continents) {
                 let t = Arc::make_mut(&mut terrain);
                 t.earthworks
@@ -171,17 +114,33 @@ impl Geology {
         &self,
         k: &dyn SpatialKernel,
     ) -> Result<Arc<crate::continents::Continents>, String> {
+        self.land_before(k, None)
+    }
+    /// The land as `consumer` sees it: every coast change made before it applied.
+    fn land_before(
+        &self,
+        k: &dyn SpatialKernel,
+        consumer: Option<&str>,
+    ) -> Result<Arc<crate::continents::Continents>, String> {
         use crate::continents::Landmass;
+        use crate::crafts::WorldChange;
         use atlas_map::spatial::Predicate;
+        let precedes =
+            |owner| consumer.is_none_or(|consumer| super::order(owner) < super::order(consumer));
         let mut land = self.land()?.clone();
-        // Ground ice wore or pressed below the sea where it opens onto it: fjords and
-        // drowned lowlands.
-        let drowned: Vec<&atlas_map::Geometry> = IceGeography::get(self)
+        // Ground ice wore or pressed below the sea where it opens onto it, fjords and
+        // drowned lowlands, and coasts the crafts wore away.
+        let magic = Magic::of(self);
+        let mut drowned: Vec<&atlas_map::Geometry> = IceGeography::get(self)
             .into_iter()
             .flat_map(|ice| ice.records.iter())
             .filter(|f| f.kind == "drowned-ground")
             .map(|f| &f.geometry)
             .collect();
+        drowned.extend(magic.changes().filter_map(|(owner, x)| match x {
+            WorldChange::Coast { geometry, .. } if precedes(owner) => Some(geometry),
+            _ => None,
+        }));
         for sea in drowned {
             let masses = &mut Arc::make_mut(&mut land).land;
             for mass in masses.iter_mut().filter(|m| !m.pinned) {
@@ -290,9 +249,11 @@ impl Geology {
     pub fn terrain_operations(&self) -> impl Iterator<Item = (&'static str, &[Amendment])> {
         self.hydrological_operations()
             .chain(
-                Manifestations::get(self)
-                    .map(|m| (Manifestations::ID, m.earthworks.as_slice()))
-                    .filter(|(_, ops)| !ops.is_empty()),
+                crate::crafts::Magic::of(self)
+                    .crafts()
+                    .map(|(owner, c)| (owner, c.earthworks.as_slice()))
+                    .filter(|(_, ops)| !ops.is_empty())
+                    .collect::<Vec<_>>(),
             )
             .chain(
                 RegionalPlaces::get(self)

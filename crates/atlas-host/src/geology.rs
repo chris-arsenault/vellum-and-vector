@@ -855,13 +855,10 @@ impl Workspace {
         for revision in d.geology.terrain_revisions(&kernel).map_err(error)? {
             lineage.push(json!({"id": revision.id, "origin": revision.origin}));
         }
-        let magic = d
-            .stage()
-            .published_magic(&kernel, &d.geology)
-            .map_err(error)?;
+        let magic = d.geology.published_magic();
         for revision in d
             .geology
-            .geographic_amendments(&kernel, magic.as_deref())
+            .geographic_amendments(&kernel, magic.as_ref())
             .map_err(error)?
         {
             lineage.push(json!({"id": revision.id, "origin": revision.origin}));

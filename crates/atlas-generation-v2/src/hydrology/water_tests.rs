@@ -202,15 +202,13 @@ fn rivers_shrink_crossing_dry_permeable_ground() {
 
 /// Mean metres the ground moved over stations whose centres satisfy `within`.
 fn moved_where(r: &Reshaping, within: impl Fn(Point) -> bool) -> f64 {
-    let [sx, sy] = [
-        (r.bounds.2 - r.bounds.0) / r.cols as f64,
-        (r.bounds.3 - r.bounds.1) / r.rows as f64,
-    ];
+    let g = r.grid;
+    let [sx, sy] = g.step();
     let picked: Vec<f64> = (0..r.moved.len())
         .filter(|&i| {
             within([
-                r.bounds.0 + ((i % r.cols) as f64 + 0.5) * sx,
-                r.bounds.1 + ((i / r.cols) as f64 + 0.5) * sy,
+                g.bounds.0 + ((i % g.cols) as f64 + 0.5) * sx,
+                g.bounds.1 + ((i / g.cols) as f64 + 0.5) * sy,
             ])
         })
         .map(|i| f64::from(r.moved[i]))

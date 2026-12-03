@@ -1,10 +1,10 @@
 use super::*;
 use crate::{
     civilization::{CivilInputs, Detail, Domain, Ground, Opportunity, OpportunityKind, Waterway},
+    crafts::{Craft, Magic},
     ecology::ResourceKind,
     geology::LocalScale,
     hydrology::OutletKind,
-    manifestations::Domain as MagicDomain,
 };
 
 fn waterways(water: &WaterNetwork) -> Vec<Waterway> {
@@ -27,7 +27,7 @@ fn waterways(water: &WaterNetwork) -> Vec<Waterway> {
 }
 pub(super) fn opportunities(
     up: &Upstream<'_>,
-    magic: &Manifestations,
+    magic: &Magic<'_>,
 ) -> Result<Vec<Opportunity>, String> {
     let mut sites = vec![];
     for site in &up.get::<Resources>()?.sites {
@@ -60,15 +60,15 @@ pub(super) fn opportunities(
         kind: OpportunityKind::Fertile,
         strength: p.value.fertility,
     }));
-    for s in &magic.supports {
-        let kind = match s.domain {
-            MagicDomain::Fire => OpportunityKind::Fire,
-            MagicDomain::Pressure => OpportunityKind::Pressure,
-            MagicDomain::Aurora => OpportunityKind::Aurora,
-            MagicDomain::Greenwood => OpportunityKind::Greenwood,
-            MagicDomain::Salt => OpportunityKind::Salt,
-            MagicDomain::Veil => OpportunityKind::Veil,
-            MagicDomain::Hallowed => OpportunityKind::Hallowed,
+    for s in magic.landscapes() {
+        let kind = match s.craft() {
+            Craft::Fire => OpportunityKind::Fire,
+            Craft::Pressure => OpportunityKind::Pressure,
+            Craft::Aurora => OpportunityKind::Aurora,
+            Craft::Greenwood => OpportunityKind::Greenwood,
+            Craft::Salt => OpportunityKind::Salt,
+            Craft::Veil => OpportunityKind::Veil,
+            Craft::Hallowed => OpportunityKind::Hallowed,
         };
         sites.push(Opportunity {
             id: s.id,
@@ -89,10 +89,10 @@ pub(super) fn civilization(
 ) -> Result<Outcome, String> {
     let owner = up.owner();
     let terrain = g.terrain_before(k, Some(owner))?;
-    let magic = up.get::<Manifestations>()?;
+    let magic = Magic::read(up)?;
     let water = magic.effective_water(k, up.get()?)?;
     let rivers = waterways(&water);
-    let sites = opportunities(up, magic)?;
+    let sites = opportunities(up, &magic)?;
     let soils = up.get::<Soils>()?.query(k)?;
     up.declares(Cover::ID)?;
     let vegetation = g.effective_cover(k, Some(owner))?;

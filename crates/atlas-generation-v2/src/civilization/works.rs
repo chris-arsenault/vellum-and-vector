@@ -1,8 +1,8 @@
 use super::*;
 use crate::{
+    crafts::{Practice, PracticeKind},
     ecology::{Cover, CoverChange, CoverKind, ObjectKind},
     hydrology::{Amendment, Earthwork, Lake, Reach, WaterNetwork},
-    manifestations::{Practice, PracticeKind},
 };
 mod reservoir;
 

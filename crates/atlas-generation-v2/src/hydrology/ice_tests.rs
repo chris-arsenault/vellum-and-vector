@@ -116,10 +116,11 @@ fn mountain_ice_wears_its_valleys_and_lays_what_it_wore() {
     let d = domain(&k, mountain_valley);
     let ice = IceGeography::generate(&d, 3, &IceControls::default(), None).unwrap();
     let r = ice.reshaping.as_deref().expect("ice reshapes the ground");
+    let g = r.grid;
     let station = |p: Point| {
-        let col = ((p[0] - r.bounds.0) / (r.bounds.2 - r.bounds.0) * r.cols as f64) as usize;
-        let row = ((p[1] - r.bounds.1) / (r.bounds.3 - r.bounds.1) * r.rows as f64) as usize;
-        row * r.cols + col
+        let col = ((p[0] - g.bounds.0) / (g.bounds.2 - g.bounds.0) * g.cols as f64) as usize;
+        let row = ((p[1] - g.bounds.1) / (g.bounds.3 - g.bounds.1) * g.rows as f64) as usize;
+        row * g.cols + col
     };
     // The trunk, where the ice gathers, is worn deeper than the valley side.
     let trunk = f64::from(r.moved[station([150_000., 150_000.])]);
@@ -145,10 +146,11 @@ fn relict_ice_scours_presses_and_lays_till_on_a_lowland() {
         .reshaping
         .as_deref()
         .expect("relict ice reshapes the ground");
-    let row = |y: f64| ((y - r.bounds.1) / (r.bounds.3 - r.bounds.1) * r.rows as f64) as usize;
+    let g = r.grid;
+    let row = |y: f64| ((y - g.bounds.1) / (g.bounds.3 - g.bounds.1) * g.rows as f64) as usize;
     let mean_moved = |y: f64| {
-        let i = row(y) * r.cols;
-        (i..i + r.cols).map(|k| f64::from(r.moved[k])).sum::<f64>() / r.cols as f64
+        let i = row(y) * g.cols;
+        (i..i + g.cols).map(|k| f64::from(r.moved[k])).sum::<f64>() / g.cols as f64
     };
     assert!(r.texture.contains(&Texture::Scour));
     let kinds: Vec<&str> = ice.records.iter().map(|f| f.kind.as_str()).collect();

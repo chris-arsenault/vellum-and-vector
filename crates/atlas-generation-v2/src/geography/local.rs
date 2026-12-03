@@ -43,9 +43,8 @@ impl Stage<'_> {
         let fidelity = terrain.sampling_metres.unwrap_or(1.);
         let height = |p| eval.height(p, fidelity);
         let selection = self.selection();
-        up.declares(Manifestations::ID)?;
         up.declares(WaterNetwork::ID)?;
-        let magic = self.settled_magic(k, g)?;
+        let magic = crate::crafts::Magic::read(up)?;
         let opportunities = society::opportunities(up, &magic)?;
         let water = g.settled_water(k, &magic)?;
         let input = UrbanInputs {

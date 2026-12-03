@@ -443,7 +443,7 @@
       "Process ID": "magic-manifestations",
       "Realization": "Seven distinct effective domain products, supported meeting sites, wild-zone alternatives and paired links, localized physical modifications and source lineage.",
       "Resolution semantics": "Major domain supports and source-linked geographic regions, meeting fronts and nonlocal door connections at continental fidelity; separate domain quantity semantics.",
-      "Status": "Implemented",
+      "Status": "Retired",
       "Strategy ID": "macro-manifestations"
     },
     {
@@ -459,8 +459,96 @@
       "Process ID": "magic-manifestations",
       "Realization": "Finer domain supports and local magical features, coherent effects and lineage, alternate Veil positions at meaningful fidelity.",
       "Resolution semantics": "Region resolves local branches, confluences and habitat supports; City/Street/real-scale reveal actual vents, springs, ward edges, tears and local feature effects without generating new continental sources.",
-      "Status": "Implemented",
+      "Status": "Retired",
       "Strategy ID": "local-manifestations"
+    },
+    {
+      "Acceptance": "Warm ground follows faults with ragged margins; warm rivers cool downstream; debris lies downwind; ice over strong veins melts.",
+      "Behavior": "Grow fractures along fault strike with forks, spread warmth on a rough front through rock, carry it down rivers, melt ice, throw fallen-core debris downwind and leave gravel downstream.",
+      "Inherited and boundary inputs": "Parent landscapes clipped to the region; sources, structure, water, ice and wind of the map.",
+      "Map types": ["World", "Region", "City", "Street", "Real-scale"],
+      "Process ID": "magic-fire",
+      "Realization": "Fire landscapes, warmth field, fracture bindings and changes to ice, water, rock and air.",
+      "Resolution semantics": "Station spacing follows the map's fidelity; fractures step at a third of a station.",
+      "Status": "Implemented",
+      "Strategy ID": "fire-veins"
+    },
+    {
+      "Acceptance": "Thick ice holds more charge than thin; charge gathers toward the cold; rims only with Fire.",
+      "Behavior": "Deposit sky charge on cold ground held by ice, drain it toward colder ground with warm loss, keep relict charge, mark the melt line, crack rims against Fire.",
+      "Inherited and boundary inputs": "Parent landscapes clipped to the region; ice, sources, station climate and Fire of the map.",
+      "Map types": ["World", "Region", "City", "Street", "Real-scale"],
+      "Process ID": "magic-aurora",
+      "Realization": "Aurora landscapes, charge field, ice bindings and changes to ice, rock and air.",
+      "Resolution semantics": "Station spacing follows the map's fidelity.",
+      "Status": "Implemented",
+      "Strategy ID": "aurora-charge"
+    },
+    {
+      "Acceptance": "Deep exposed coasts crush and wear; shelf coasts fog; steam shores only with Fire.",
+      "Behavior": "Lay ray force on open water, land it whole or broken at the coast, carry fog inland on the wind, mark wakes and storms, wear crushed coasts, meet Fire and Aurora there.",
+      "Inherited and boundary inputs": "Parent landscapes clipped to the region; rays, currents, storms, wind and earlier crafts of the map.",
+      "Map types": ["World", "Region", "City", "Street", "Real-scale"],
+      "Process ID": "magic-pressure",
+      "Realization": "Pressure landscapes, force field and changes to coast, rock and air.",
+      "Resolution semantics": "Station spacing follows the map's fidelity; the worn strip follows the true coast distance between stations.",
+      "Status": "Implemented",
+      "Strategy ID": "pressure-rays"
+    },
+    {
+      "Acceptance": "Brine seeps downslope, blows downwind and flushes in rain; Fire clears it.",
+      "Behavior": "Hold brine at dried basins, seep it downslope through permeable ground, lift dust downwind, crust pans and glass, dry sabkha behind still water, meet Fire and Pressure.",
+      "Inherited and boundary inputs": "Parent landscapes clipped to the region; water network, wind and earlier crafts of the map.",
+      "Map types": ["World", "Region", "City", "Street", "Real-scale"],
+      "Process ID": "magic-salt",
+      "Realization": "Salt landscapes, brine field and rock crust.",
+      "Resolution semantics": "Station spacing follows the map's fidelity.",
+      "Status": "Implemented",
+      "Strategy ID": "salt-brine"
+    },
+    {
+      "Acceptance": "Vitality stops at rock, water and ice; the ground decides the landscape; dying trees only with Salt.",
+      "Behavior": "Root ground from soil and climate, seed springs, peat and old growth, spread vitality on rough fronts, classify by the ground, bind banks, meet four crafts.",
+      "Inherited and boundary inputs": "Parent landscapes clipped to the region; soils, water, ice and earlier crafts of the map.",
+      "Map types": ["World", "Region", "City", "Street", "Real-scale"],
+      "Process ID": "magic-greenwood",
+      "Realization": "Greenwood landscapes, vitality field and root-bound banks; biomes realize its habitats.",
+      "Resolution semantics": "Station spacing follows the map's fidelity.",
+      "Status": "Implemented",
+      "Strategy ID": "greenwood-roots"
+    },
+    {
+      "Acceptance": "No Veil with one craft; tears at sharp fronts only; doors pair mutually.",
+      "Behavior": "Measure strain where two crafts both hold and change sharply, relaxed by Greenwood and held by Salt; open tears at peaks; pair stable tears by chance; keep wild zones' alternate ground.",
+      "Inherited and boundary inputs": "Parent landscapes and tears clipped to the region; the earlier crafts of the map.",
+      "Map types": ["World", "Region", "City", "Street", "Real-scale"],
+      "Process ID": "magic-veil",
+      "Realization": "Wild zones, doors and tear sources.",
+      "Resolution semantics": "Station spacing follows the map's fidelity.",
+      "Status": "Implemented",
+      "Strategy ID": "veil-tears"
+    },
+    {
+      "Acceptance": "Heath reaches downslope from a burial; preserved dead only with Aurora.",
+      "Behavior": "Seep brine downslope from mass burials into barrow heath; meet Aurora where it holds the heath.",
+      "Inherited and boundary inputs": "Parent landscapes clipped to the region; mass burials and Aurora of the map.",
+      "Map types": ["World", "Region"],
+      "Process ID": "magic-barrows",
+      "Realization": "Barrow heath, brine field and burial sources.",
+      "Resolution semantics": "Station spacing follows the map's fidelity; local maps inherit.",
+      "Status": "Implemented",
+      "Strategy ID": "salt-of-the-dead"
+    },
+    {
+      "Acceptance": "Wards run along walked routes; inside weakens, rim concentrates, doors seal.",
+      "Behavior": "Gather sanctity at sanctuaries, old centres and borders, carry it along walked ways, outline wards and rims, record what they hold back.",
+      "Inherited and boundary inputs": "Parent landscapes clipped to the region; places, settlements, ways, realms and earlier crafts of the map.",
+      "Map types": ["World", "Region"],
+      "Process ID": "magic-hallowed",
+      "Realization": "Ward interiors and rims, held-back meetings and maintained-boundary sources.",
+      "Resolution semantics": "Station spacing follows the map's fidelity; local maps inherit.",
+      "Status": "Implemented",
+      "Strategy ID": "hallowed-practice"
     },
     {
       "Acceptance": "At regional scale rivers have meaningful alluvial corridors, slopes differ from basins, peat/salt/rock settings have distinct use potential; no class stripes or parent-cell boundaries.",

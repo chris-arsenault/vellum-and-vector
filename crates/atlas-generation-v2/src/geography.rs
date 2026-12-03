@@ -10,6 +10,10 @@ use crate::{
         CurrentControls, Moisture, MoistureControls, Ocean, Thermal, ThermalControls, Wind,
         WindControls,
     },
+    crafts::{
+        AuroraCraft, BarrowCraft, CraftControls, FireCraft, GreenwoodCraft, HallowedCraft,
+        PressureCraft, SaltCraft, VeilCraft,
+    },
     ecology::{
         BiomeControls, Biomes, Cover, CoverControls, ResourceControls, Resources, SoilControls,
         Soils,
@@ -17,7 +21,6 @@ use crate::{
     geology::{Geology, Product, Stage},
     hydrology::{IceControls, IceGeography, WaterControls, WaterNetwork},
     magic_foundations::{MagicSources, SourceControls},
-    manifestations::{ManifestationControls, Manifestations},
     processes::{ProcessPanel, ProcessSpec, PROCESSES},
     stage::{Candidate, Change, Origin, ProcessFeature, Revision},
     street::{
@@ -32,6 +35,7 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::Arc;
 mod amendments;
+mod crafts;
 mod living;
 mod local;
 mod physical;
@@ -119,9 +123,14 @@ outcomes! {
     Moisture(Moisture, MoistureControls) => "moisture",
     Ice(IceGeography, IceControls) => "ice",
     Drainage(WaterNetwork, WaterControls) => "rivers-lakes",
-    Manifestations(Manifestations, ManifestationControls) => "magic-manifestations",
+    Fire(FireCraft, CraftControls) => "magic-fire",
+    Aurora(AuroraCraft, CraftControls) => "magic-aurora",
+    Pressure(PressureCraft, CraftControls) => "magic-pressure",
+    Salt(SaltCraft, CraftControls) => "magic-salt",
     Soils(Soils, SoilControls) => "soils",
     Biomes(Biomes, BiomeControls) => "biomes",
+    Greenwood(GreenwoodCraft, CraftControls) => "magic-greenwood",
+    Veil(VeilCraft, CraftControls) => "magic-veil",
     Cover(Cover, CoverControls) => "surface-cover",
     Resources(Resources, ResourceControls) => "resources",
     Settlements(Settlements, SettlementControls) => "settlements",
@@ -131,6 +140,8 @@ outcomes! {
     Realms(Realms, RealmControls) => "realms",
     Ways(RegionalWays, WayControls) => "regional-ways",
     Places(RegionalPlaces, PlaceControls) => "regional-places",
+    Barrows(BarrowCraft, CraftControls) => "magic-barrows",
+    Hallowed(HallowedCraft, CraftControls) => "magic-hallowed",
     CityProgram(CityProgram, ProgramControls) => "city-program",
     CityLayout(CityLayout, LayoutControls) => "city-layout",
     Streets(AccessNetwork, StreetControls) => "street-layout",
@@ -148,7 +159,14 @@ impl Outcome {
             Self::Currents(x) => x.features(),
             Self::Ice(x) => x.features(),
             Self::Drainage(x) => x.features(),
-            Self::Manifestations(x) => x.features(),
+            Self::Fire(x) => x.features(),
+            Self::Aurora(x) => x.features(),
+            Self::Pressure(x) => x.features(),
+            Self::Salt(x) => x.features(),
+            Self::Greenwood(x) => x.features(),
+            Self::Veil(x) => x.features(),
+            Self::Barrows(x) => x.features(),
+            Self::Hallowed(x) => x.features(),
             Self::Soils(x) => x.features(),
             Self::Biomes(x) => x.features(),
             Self::Cover(x) => x.features(),
@@ -192,19 +210,34 @@ impl Stage<'_> {
                 },
             );
         }
-        if self
-            .settings
-            .processes
-            .get(Manifestations::ID)
-            .and_then(|s| s.controls.as_ref())
-            .is_some()
-        {
-            let inherited = ManifestationControls {
-                domains: self.controls::<Manifestations>()?.domains,
+        // A refined region keeps each craft's strength and extent, not the parent's
+        // protected ground or requests.
+        for craft in [
+            FireCraft::ID,
+            AuroraCraft::ID,
+            PressureCraft::ID,
+            SaltCraft::ID,
+            GreenwoodCraft::ID,
+            VeilCraft::ID,
+            BarrowCraft::ID,
+            HallowedCraft::ID,
+        ] {
+            let Some(value) = self
+                .settings
+                .processes
+                .get(craft)
+                .and_then(|s| s.controls.clone())
+            else {
+                continue;
+            };
+            let parent: CraftControls = serde_json::from_value(value).map_err(|e| e.to_string())?;
+            let inherited = CraftControls {
+                strength: parent.strength,
+                extent: parent.extent,
                 ..Default::default()
             };
             child.insert(
-                Manifestations::ID.into(),
+                craft.into(),
                 crate::processes::ProcessSettings {
                     roll: 0,
                     controls: Some(serde_json::to_value(inherited).map_err(|e| e.to_string())?),
@@ -424,7 +457,14 @@ impl Stage<'_> {
                     .iter()
                     .map(|n| (n.request, n.reason.clone()))
                     .collect(),
-                Outcome::Manifestations(s) => s.notices.clone(),
+                Outcome::Fire(FireCraft(s))
+                | Outcome::Aurora(AuroraCraft(s))
+                | Outcome::Pressure(PressureCraft(s))
+                | Outcome::Salt(SaltCraft(s))
+                | Outcome::Greenwood(GreenwoodCraft(s))
+                | Outcome::Veil(VeilCraft(s))
+                | Outcome::Barrows(BarrowCraft(s))
+                | Outcome::Hallowed(HallowedCraft(s)) => s.notices.clone(),
                 Outcome::Drainage(s) => s.notices.clone(),
                 Outcome::Streets(s) => s
                     .unmet
@@ -492,7 +532,14 @@ impl Stage<'_> {
                 self.climate(k, run.climate.as_ref().unwrap(), &up, seed)
             }
             IceGeography::ID | WaterNetwork::ID => self.water(k, g, &up, seed, lineage),
-            Manifestations::ID => living::manifestations(k, self, g, &up, seed),
+            FireCraft::ID
+            | AuroraCraft::ID
+            | PressureCraft::ID
+            | SaltCraft::ID
+            | GreenwoodCraft::ID
+            | VeilCraft::ID
+            | BarrowCraft::ID
+            | HallowedCraft::ID => crafts::craft(k, self, g, &up, seed, lineage),
             Soils::ID | Biomes::ID | Cover::ID | Resources::ID => {
                 living::ecology(k, self, g, &up, seed, lineage)
             }

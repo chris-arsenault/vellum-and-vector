@@ -23,9 +23,20 @@ rows with `sulion dataset read <path>`.
 
 The candidate selects a strategy for each outcome at the map's scale. Magical sources
 provide physical forcing to temperature, ocean circulation, wind and moisture. Ice and
-drainage use that climate and terrain. Magical landscapes bind sources to the resulting
-ice, water, substrate and atmospheric carriers. Soils, biomes, cover and resources then
-supply settlement, land use, trade, affiliation, territory, routes and regional works.
+drainage use that climate and terrain. Soils, biomes, cover and resources then supply
+settlement, land use, trade, affiliation, territory, routes and regional works.
+
+Each magical craft is a process of its own, run where its medium and sources exist.
+Fire, Aurora, Pressure and Salt follow hydrology. Greenwood and Veil follow soils and
+come before biomes, so biomes realize Greenwood's ground. Barrow heaths, the Salt of mass
+burials, and Hallowed follow regional places. Each craft moves a stock through its
+medium on the drainage stations: warmth through fractured rock, charge through ice,
+force through deep water, brine through permeable ground, vitality through rooting
+ground, sanctity along walked routes. Its landscapes are the outlines of where that
+stock gathered, so their margins are where the process ran out. The later of two crafts
+records where they meet. Veil tears where two crafts strain against each other. Hallowed
+records what its wards hold back of every earlier craft. Crafts change ice, rivers,
+coasts, rock and the air that ecology reads through those products' effective views.
 
 City maps compose district programs, principal ways and district boundaries within
 settlement envelopes. At street scale a selection overlapping a city district uses its
