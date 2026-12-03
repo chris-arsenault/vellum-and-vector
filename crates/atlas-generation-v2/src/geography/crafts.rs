@@ -14,6 +14,10 @@ pub(super) fn languages(
     seed: u64,
     lineage: Lineage,
 ) -> Result<Outcome, String> {
+    // A refined map speaks its parent's languages, so its places keep their names.
+    if let Some(parent) = stage.parent.and_then(LanguageFamilies::get) {
+        return Ok(Outcome::Families(parent.clone()));
+    }
     let terrain = g.terrain_before(k, Some(up.owner()))?;
     let climate = physical::station_climate(up)?;
     let d = Domain::new(k, &terrain, stage.settings, lineage, &climate)?;

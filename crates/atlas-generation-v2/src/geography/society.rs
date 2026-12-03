@@ -82,6 +82,30 @@ pub(super) fn opportunities(
     }
     Ok(sites)
 }
+/// The map's individuals: the instances of every domain that stand out from their kind
+/// around them at the map's scale, with its parent's that it holds.
+pub(super) fn notables(
+    stage: &Stage<'_>,
+    g: &Geology,
+    up: &Upstream<'_>,
+) -> Result<Outcome, String> {
+    up.declares("landform-definitions")?;
+    let mut instances = g.forms()?.summits();
+    if let Some(s) = up.optional::<Settlements>()? {
+        instances.extend(s.instances());
+    }
+    if let Some(w) = up.optional::<crate::ecology::Wildlife>()? {
+        instances.extend(w.instances());
+    }
+    let region = stage.parent.is_some() || stage.settings.instructions.adopted_region;
+    let scale = crate::prominence::reach_at(!region && stage.settings.local.is_none(), region);
+    Ok(Outcome::Notables(Notables::generate(
+        &instances,
+        scale,
+        &stage.controls::<Notables>()?,
+        stage.parent.and_then(Notables::get),
+    )?))
+}
 pub(super) fn civilization(
     k: &dyn SpatialKernel,
     stage: &Stage<'_>,

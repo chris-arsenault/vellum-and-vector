@@ -151,7 +151,7 @@ impl AccessNetwork {
         f.extend(self.crossings.iter().map(|c| {
             feature(
                 c.id,
-                "structures",
+                "roads",
                 if c.bridge { "bridge" } else { "ford" },
                 c.geometry.clone(),
                 json!({"route":c.link,"water":c.water}),

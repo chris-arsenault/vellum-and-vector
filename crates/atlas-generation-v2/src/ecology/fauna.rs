@@ -69,28 +69,38 @@ impl Default for FaunaControls {
 #[serde(rename_all = "camelCase")]
 pub struct Haven {
     pub id: Id,
-    pub place: HavenKind,
+    pub place: Distinct,
+    pub at: Point,
     pub geometry: Geometry,
+    /// Square kilometres of the landscape: its salience among havens.
+    pub area_km2: f64,
     pub species: Vec<Id>,
 }
-/// What makes a haven: a distinctive landscape with signature species of its own, or
-/// the ground a creature of legend keeps to, a dragon's country, a gryphon's crags.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case", tag = "kind", content = "landscape")]
-pub enum HavenKind {
-    Landscape(Distinct),
-    Lair,
+/// The territory one creature of rare standing holds as its own, with the lair at its
+/// heart: a dragon's country, a gryphon colony's crags.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Lair {
+    pub id: Id,
+    /// The creature's lineage, which lairs of its kind are compared within.
+    pub lineage: Id,
+    /// The living kind that holds it: the form of its species suited to its ground.
+    pub species: Id,
+    pub at: Point,
+    pub geometry: Geometry,
+    /// The holder's size, age and how much of a full territory its ground gives it.
+    pub salience: f64,
+    /// The holder's kingdom: a creature keeps a lair, a plant or fungus a grove.
+    pub holder: Kingdom,
 }
-/// A living kind this seldom met keeps lairs the map marks.
-const LAIR_ABUNDANCE: f64 = 0.15;
-/// Fewest stations a lair holds, the most ground it spans in square kilometres, and
-/// most lairs a species keeps, the largest first.
-const LAIR_STATIONS: usize = 3;
-const LAIR_KM2: f64 = 50_000.;
-/// Lairs a species keeps for each part of abundance: a legendary creature two, a rare
-/// one the most.
-const LAIRS_PER_ABUNDANCE: f64 = 50.;
-const LAIRS_PER_SPECIES: usize = 6;
+impl Lair {
+    pub fn kind(&self) -> &'static str {
+        match self.holder {
+            Kingdom::Animal => "lair",
+            _ => "grove",
+        }
+    }
+}
 /// The living kinds of one biome region a reader meets there: its dominant plants and
 /// fungi and the animals that range it, the most widespread first.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -99,7 +109,8 @@ pub struct Community {
     pub id: Id,
     /// The biome region it describes.
     pub region: Id,
-    pub geometry: Geometry,
+    /// A station of the region; the record is shown on the region, not here.
+    pub at: Point,
     pub species: Vec<Id>,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -108,6 +119,8 @@ pub struct Wildlife {
     pub ranges: Vec<WildRange>,
     #[serde(default)]
     pub havens: Vec<Haven>,
+    #[serde(default)]
+    pub lairs: Vec<Lair>,
     #[serde(default)]
     pub communities: Vec<Community>,
     /// The species each published record describes, for the names publication gives.
@@ -138,6 +151,27 @@ impl WildlifeQuery<'_> {
     }
 }
 impl Wildlife {
+    /// The havens and lairs this map holds, one by one, each with its salience.
+    pub fn instances(&self) -> Vec<crate::prominence::Instance> {
+        use crate::prominence::Instance;
+        let havens = self.havens.iter().map(|h| Instance {
+            id: h.id,
+            layer: "wildlife".into(),
+            kind: "haven".into(),
+            class: None,
+            at: h.at,
+            salience: h.area_km2,
+        });
+        let lairs = self.lairs.iter().map(|l| Instance {
+            id: l.id,
+            layer: "wildlife".into(),
+            kind: l.kind().into(),
+            class: Some(l.lineage),
+            at: l.at,
+            salience: l.salience,
+        });
+        havens.chain(lairs).collect()
+    }
     pub fn query<'a>(&'a self, k: &'a dyn SpatialKernel) -> Result<WildlifeQuery<'a>, String> {
         let shapes: Vec<_> = self.ranges.iter().map(|r| r.geometry.clone()).collect();
         Ok(WildlifeQuery {
@@ -175,22 +209,52 @@ impl Wildlife {
             layer: "wildlife",
             kind: "haven".into(),
             geometry: h.geometry.clone(),
-            attributes: json!({"landscape": h.place, "species": records(&h.species)}),
+            attributes: json!({"landscape": h.place, "salience": h.area_km2, "species": records(&h.species)}),
+        }));
+        out.extend(self.lairs.iter().map(|l| ProcessFeature {
+            id: l.id,
+            layer: "wildlife",
+            kind: l.kind().into(),
+            geometry: l.geometry.clone(),
+            attributes: json!({"salience": l.salience, "species": records(&[l.species])}),
         }));
         out.extend(self.communities.iter().map(|c| ProcessFeature {
             id: c.id,
             layer: "wildlife",
             kind: "community".into(),
-            geometry: c.geometry.clone(),
+            geometry: Geometry::Point {
+                coordinates: Position::XY(c.at),
+            },
             attributes: json!({"region": c.region, "species": records(&c.species)}),
         }));
         out
+    }
+    /// A refined map's lairs are its parent's: a territory is the ground one creature
+    /// holds, counted where the whole of its ground is seen. Each keeps its identity,
+    /// cut to this map's frame; publication cuts it to the map's footprint.
+    fn inherited_lairs(d: &Domain<'_>, parent: &Self) -> Result<Vec<Lair>, String> {
+        let mut out = vec![];
+        for l in &parent.lairs {
+            let frame = atlas_map::regions::rectangle(d.frame);
+            let cut = atlas_map::spatial::Overlay::Intersection;
+            let Some(geometry) = d.k.overlay(&l.geometry, &frame, cut)? else {
+                continue;
+            };
+            if d.k.area(&geometry)? > 0. {
+                out.push(Lair {
+                    geometry,
+                    ..l.clone()
+                });
+            }
+        }
+        Ok(out)
     }
     pub fn generate(
         d: &Domain<'_>,
         up: &Upstream<'_>,
         seed: u64,
         c: &FaunaControls,
+        parent: Option<&Self>,
     ) -> Result<Self, String> {
         finite_controls(&[c.abundance, c.concentration, c.migration])?;
         let (soils, biomes, biota, cover) = (
@@ -239,8 +303,8 @@ impl Wildlife {
         let mut ranges = vec![];
         for (n, sp) in animals.iter().enumerate() {
             let peak = occupancy[n].iter().copied().fold(0f32, f32::max);
-            // A creature of legend is shown by its lairs, not spread over ranges.
-            if peak <= 0.05 || keeps_lairs(biota, sp) {
+            // A creature counted one by one is shown by its lairs, not spread over ranges.
+            if peak <= 0.05 || sp.counted.is_some() {
                 continue;
             }
             let population = Population {
@@ -261,10 +325,15 @@ impl Wildlife {
             occupancy: &occupancy,
         };
         let havens = live.havens()?;
+        let lairs = match parent {
+            Some(parent) => Self::inherited_lairs(d, parent)?,
+            None => live.lairs()?,
+        };
         let communities = live.communities(biomes)?;
         let mut shown: std::collections::BTreeSet<Id> =
             ranges.iter().map(|r: &WildRange| r.species).collect();
         shown.extend(havens.iter().flat_map(|h| h.species.iter().copied()));
+        shown.extend(lairs.iter().map(|l| l.species));
         shown.extend(communities.iter().flat_map(|c| c.species.iter().copied()));
         let mut species: Vec<Species> = biota
             .species
@@ -276,6 +345,7 @@ impl Wildlife {
         Ok(Self {
             ranges,
             havens,
+            lairs,
             communities,
             species,
         })
@@ -319,7 +389,7 @@ impl Living<'_> {
         let creatures: Vec<&Species> = b
             .species
             .iter()
-            .filter(|sp| b.narrowed(sp.id) && b.is_known(sp.lineage) && !keeps_lairs(b, sp))
+            .filter(|sp| b.narrowed(sp.id) && b.is_known(sp.lineage) && sp.counted.is_none())
             .collect();
         let held: Vec<(Id, Vec<usize>)> =
             creatures.iter().map(|sp| (sp.id, self.kept(sp))).collect();
@@ -342,76 +412,49 @@ impl Living<'_> {
                     species.push(*id);
                 }
             }
-            let mut labels = vec![0u8; self.s.len()];
-            for &i in &cells {
-                labels[i] = 1;
-            }
-            let parts: Vec<Geometry> = self
-                .s
-                .regions(&labels)?
-                .into_iter()
-                .map(|g| g.geometry)
-                .collect();
-            let geometry = match parts.len() {
-                0 => continue,
-                1 => parts.into_iter().next().unwrap(),
-                _ => match self.d.k.union_all(&parts)? {
-                    Some(g) => g,
-                    None => continue,
-                },
+            // One outline of all its stations, its separate stretches together.
+            let Some(geometry) = self.s.outline(&cells, &|j| {
+                if cells.binary_search(&j).is_ok() {
+                    1.
+                } else {
+                    -1.
+                }
+            })?
+            else {
+                continue;
             };
             out.push(Haven {
                 id: landscape,
-                place: HavenKind::Landscape(place),
+                place,
+                at: self.s.point(cells[cells.len() / 2]),
                 geometry,
+                area_km2: cells.len() as f64 * self.km2(),
                 species,
             });
         }
-        out.extend(self.lairs()?);
         Ok(out)
     }
-    /// The lairs of the bestiary's rarest creatures: the largest stretches of the ground
-    /// each species keeps to.
-    fn lairs(&self) -> Result<Vec<Haven>, String> {
-        let b = self.biota;
-        let mut by: std::collections::BTreeMap<Id, Vec<&Species>> = Default::default();
-        for sp in b.species.iter().filter(|sp| keeps_lairs(b, sp)) {
-            // A species' forms keep one country between them.
-            let species = b
-                .chain(sp.id)
-                .iter()
-                .rev()
-                .find(|t| t.rank == Rank::Species)
-                .map_or(sp.id, |t| t.id);
-            by.entry(species).or_default().push(sp);
-        }
+    fn km2(&self) -> f64 {
+        (self.s.land.spacing() / 1_000.).powi(2)
+    }
+    /// The lairs of the creatures counted one by one. A creature's ground divides into as
+    /// many territories as it has room for, spread evenly over it; its kind holds each
+    /// as often as its rarity allows.
+    fn lairs(&self) -> Result<Vec<Lair>, String> {
         let mut out = vec![];
-        for (species, leaves) in by {
-            let mut labels = vec![0u8; self.s.len()];
-            for sp in &leaves {
-                for i in self.kept(sp) {
-                    labels[i] = 1;
+        for sp in &self.biota.species {
+            let Some(counted) = sp.counted else {
+                continue;
+            };
+            let cells = self.kept(sp);
+            let n = counted.room(cells.len() as f64 * self.km2());
+            let draw = Chance::for_seed(self.seed, "territories").about(&sp.id.to_bytes());
+            for (k, held) in self.territories(&cells, n, draw).into_iter().enumerate() {
+                if draw.unit([k as f64, 1.]) >= counted.occupancy {
+                    continue;
                 }
-            }
-            let mut parts: Vec<Vec<usize>> = self
-                .s
-                .m
-                .groups(&labels)
-                .into_iter()
-                .map(|(_, cells)| cells)
-                .filter(|cells| cells.len() >= LAIR_STATIONS)
-                .collect();
-            parts.sort_by_key(|cells| std::cmp::Reverse(cells.len()));
-            // The rarer the creature, the fewer its lairs.
-            let rarity = leaves.iter().map(|sp| sp.abundance).fold(0., f64::max);
-            parts.truncate(
-                ((rarity * LAIRS_PER_ABUNDANCE).ceil() as usize).clamp(1, LAIRS_PER_SPECIES),
-            );
-            let draw = Chance::for_seed(self.seed, "lair").about(&species.to_bytes());
-            for (n, cells) in parts.into_iter().enumerate() {
-                let core = self.core(&cells, draw.unit([n as f64, 0.]));
-                let Some(geometry) = self.s.outline(&core, &|j| {
-                    if core.binary_search(&j).is_ok() {
+                let Some(geometry) = self.s.outline(&held, &|j| {
+                    if held.binary_search(&j).is_ok() {
                         1.
                     } else {
                         -1.
@@ -420,40 +463,64 @@ impl Living<'_> {
                 else {
                     continue;
                 };
-                out.push(Haven {
-                    id: Id::v5(species, format!("lair {n}").as_bytes()),
-                    place: HavenKind::Lair,
+                // The holder's age, from young to ancient, and how full its ground is.
+                let age = 0.5 + draw.unit([k as f64, 2.]);
+                let fill = (held.len() as f64 * self.km2() / counted.territory_km2).min(1.);
+                out.push(Lair {
+                    id: Id::v5(sp.id, format!("territory {k}").as_bytes()),
+                    lineage: sp.lineage,
+                    species: sp.id,
+                    at: self.s.point(held[held.len() / 2]),
                     geometry,
-                    species: leaves.iter().map(|sp| sp.id).collect(),
+                    salience: sp.size_m * age * fill,
+                    holder: sp.kingdom,
                 });
             }
         }
         Ok(out)
     }
-    /// A lair within ground `cells`: all of it where it is no wider than a lair, or
-    /// the stretch of it around a station `pick` draws, as wide as a lair.
-    fn core(&self, cells: &[usize], pick: f64) -> Vec<usize> {
-        let km2 = (self.s.land.spacing() / 1_000.).powi(2);
-        if cells.len() as f64 * km2 <= LAIR_KM2 {
-            return cells.to_vec();
+    /// `cells` divided into `n` territories about centres spread evenly over them: the
+    /// first drawn, each next the station farthest from those already chosen. Each
+    /// territory's stations, sorted.
+    fn territories(&self, cells: &[usize], n: usize, draw: Chance) -> Vec<Vec<usize>> {
+        if n == 0 || cells.is_empty() {
+            return vec![];
         }
-        let centre = cells[(pick * cells.len() as f64) as usize % cells.len()];
-        let reach = (LAIR_KM2 / std::f64::consts::PI).sqrt() * 1_000.;
-        let mut core: Vec<usize> = cells
-            .iter()
-            .copied()
-            .filter(|&j| self.s.distance(centre, j) <= reach)
-            .collect();
-        core.sort_unstable();
-        core
+        let first = cells[(draw.unit([0., 0.]) * cells.len() as f64) as usize % cells.len()];
+        let mut centres = vec![first];
+        let mut nearest: Vec<f64> = cells.iter().map(|&c| self.s.distance(first, c)).collect();
+        while centres.len() < n {
+            let (far, _) = nearest
+                .iter()
+                .enumerate()
+                .max_by(|a, b| a.1.total_cmp(b.1))
+                .unwrap();
+            let next = cells[far];
+            centres.push(next);
+            for (d, &c) in nearest.iter_mut().zip(cells) {
+                *d = d.min(self.s.distance(next, c));
+            }
+        }
+        let mut held = vec![vec![]; centres.len()];
+        for &c in cells {
+            let owner = (0..centres.len())
+                .min_by(|&a, &b| {
+                    self.s
+                        .distance(centres[a], c)
+                        .total_cmp(&self.s.distance(centres[b], c))
+                })
+                .unwrap();
+            held[owner].push(c);
+        }
+        for h in &mut held {
+            h.sort_unstable();
+        }
+        held.retain(|h| !h.is_empty());
+        held
     }
     fn communities(&self, biomes: &Biomes) -> Result<Vec<Community>, String> {
         let mut out = vec![];
-        for region in &biomes.regions {
-            let cells = self.s.covered(&region.geometry)?;
-            if cells.is_empty() {
-                continue;
-            }
+        for (region, cells) in biomes.region_stations(self.d, self.s) {
             let mut count: std::collections::BTreeMap<Id, usize> = Default::default();
             for &i in &cells {
                 if let Some(stand) = &self.stands[i] {
@@ -463,7 +530,7 @@ impl Living<'_> {
                         .filter(|&id| {
                             self.biota
                                 .species_of(id)
-                                .is_none_or(|sp| !keeps_lairs(self.biota, sp))
+                                .is_none_or(|sp| sp.counted.is_none())
                         })
                     {
                         *count.entry(id).or_default() += 1;
@@ -472,7 +539,7 @@ impl Living<'_> {
             }
             for (n, sp) in self.animals.iter().enumerate() {
                 let peak = self.occupancy[n].iter().copied().fold(0f32, f32::max);
-                if peak <= 0.05 || keeps_lairs(self.biota, sp) {
+                if peak <= 0.05 || sp.counted.is_some() {
                     continue;
                 }
                 let held = cells
@@ -495,19 +562,14 @@ impl Living<'_> {
                 continue;
             }
             out.push(Community {
-                id: Id::v5(region.id, b"community"),
-                region: region.id,
-                geometry: region.geometry.clone(),
+                id: Id::v5(region, b"community"),
+                region,
+                at: self.s.point(cells[cells.len() / 2]),
                 species: kinds.into_iter().map(|(_, id)| id).collect(),
             });
         }
         Ok(out)
     }
-}
-/// Whether a living kind is a creature of the bestiary seldom enough met that the map
-/// marks its lairs rather than its ranges.
-fn keeps_lairs(b: &Biota, sp: &Species) -> bool {
-    b.is_known(sp.lineage) && b.narrowed(sp.id) && sp.abundance <= LAIR_ABUNDANCE
 }
 /// What publication and naming read of a species.
 pub fn species_record(sp: &Species) -> serde_json::Value {

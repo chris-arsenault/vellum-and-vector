@@ -182,7 +182,8 @@ impl Cover {
     pub fn query<'a>(&'a self, k: &'a dyn SpatialKernel) -> Result<CoverQuery<'a>, String> {
         Ok(CoverQuery {
             cover: self,
-            overrides: PatchQuery::new(k, &self.overrides)?,
+            overrides: PatchQuery::new(k, &self.overrides)
+                .map_err(|e| format!("Cover overrides: {e}"))?,
         })
     }
     fn station(&self, p: Point) -> Option<usize> {

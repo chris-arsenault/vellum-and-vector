@@ -115,6 +115,22 @@ fn nearby_forest_patches_join_into_one_place() {
         3
     );
 }
+/// An individual is shown on the instance it was raised from and never on its own;
+/// every shown record carries its tier.
+#[test]
+fn individuals_are_shown_on_their_instances() {
+    let k = NativeGeos::new(0.01).unwrap();
+    let summit = offer(1, "geology", "summit", Bounds(0., 0., 10., 10.));
+    let mut individual = offer(2, "notables", "individual", Bounds(0., 0., 10., 10.));
+    individual.attributes = json!({"instance": summit.id, "salience": 5_900.});
+    let shown = compose(&k, vec![individual, summit.clone()]).unwrap();
+    assert_eq!(shown.len(), 1);
+    let peak = &shown[0];
+    assert_eq!(peak.id, summit.id);
+    assert_eq!(peak.attributes["individual"]["salience"], 5_900.);
+    assert_eq!(peak.attributes["tier"], "everyday");
+    assert_eq!(place(peak), Some("peak"));
+}
 /// A biome region shows the living things its community record lists, a place joined
 /// from regions lists those of them all, the community record itself stays out, and a
 /// haven is a place of its own.

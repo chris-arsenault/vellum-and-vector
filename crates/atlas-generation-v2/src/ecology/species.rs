@@ -282,6 +282,26 @@ pub struct Taxon {
     #[serde(default)]
     pub voice: Option<crate::languages::Voice>,
 }
+/// How a creature of rare standing is counted: the square kilometres one of its kind
+/// holds, and the share of the territories its ground offers that its kind fills.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Counted {
+    pub territory_km2: f64,
+    pub occupancy: f64,
+}
+impl Counted {
+    /// The territories `ground_km2` of its ground has room for: one for each territory's
+    /// worth, and one where half a territory's worth is all there is.
+    pub fn room(&self, ground_km2: f64) -> usize {
+        let room = ground_km2 / self.territory_km2;
+        if room >= 0.5 {
+            room.round().max(1.) as usize
+        } else {
+            0
+        }
+    }
+}
 /// A living kind placed on the land: a species, or one form of a species that has them.
 /// Its place in the tree of living things is the taxon of the same id.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -310,6 +330,9 @@ pub struct Species {
     /// How common it is where it lives, from one for the everyday down toward nought
     /// for a creature met once in a lifetime.
     pub abundance: f64,
+    /// For a creature of rare standing, how it is counted one by one.
+    #[serde(default)]
+    pub counted: Option<Counted>,
     /// Where its species arose, for the speech it is named in.
     pub origin: Point,
     /// The speech of the land its lineage arose in, which names it on every map.

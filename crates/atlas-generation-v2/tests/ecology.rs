@@ -145,7 +145,8 @@ fn chain(d: &Domain<'_>, rolls: Rolls, parent: Option<&Chain>) -> Chain {
         .with(&biomes)
         .with(&biota)
         .with(&cover);
-    let wildlife = Wildlife::generate(d, &up, 5, &Default::default()).unwrap();
+    let wildlife =
+        Wildlife::generate(d, &up, 5, &Default::default(), parent.map(|p| &p.wildlife)).unwrap();
     let up = Upstream::of(Resources::ID)
         .with(&soils)
         .with(&biomes)
@@ -246,6 +247,62 @@ fn biota_with(d: &Domain<'_>, past: Option<&WorldPast>, c: &BiotaControls) -> Bi
         up = up.with(past);
     }
     Biota::generate(d, &up, 3, c, None).unwrap()
+}
+/// A creature counted one by one has room for as many territories as its ground holds,
+/// with no ceiling; ground less than half a territory holds none.
+#[test]
+fn rare_creatures_have_room_by_their_ground() {
+    let dragons = Counted {
+        territory_km2: 20_000.,
+        occupancy: 0.2,
+    };
+    let rooms: Vec<usize> = [5_000., 10_000., 100_000., 400_000.]
+        .map(|g| dragons.room(g))
+        .to_vec();
+    assert_eq!(rooms, [0, 1, 5, 20]);
+}
+/// Creatures of rare standing are shown by the lairs of the territories they hold,
+/// not spread over ranges, and each lair belongs to a creature counted one by one.
+#[test]
+fn rare_creatures_keep_lairs_instead_of_ranges() {
+    let k = NativeGeos::new(0.02).unwrap();
+    let t = islands();
+    let d = Domain::new(&k, &t, Detail::World, Lineage::of_world(9), &[], &air).unwrap();
+    let all = BiotaControls {
+        familiar: 1.,
+        include: ["dragon", "gryphon", "unicorn", "treant", "sea serpent"]
+            .map(str::to_owned)
+            .to_vec(),
+        ..Default::default()
+    };
+    let soils = Soils::generate(&d, 1, &Default::default(), None).unwrap();
+    let up = Upstream::of(Biomes::ID).with(&soils);
+    let biomes = Biomes::generate(&d, &up, 2, &Default::default(), None).unwrap();
+    let up = Upstream::of(Biota::ID).with(&soils).with(&biomes);
+    let biota = Biota::generate(&d, &up, 3, &all, None).unwrap();
+    let up = Upstream::of(Cover::ID)
+        .with(&soils)
+        .with(&biomes)
+        .with(&biota);
+    let cover = Cover::generate(&d, &up, 4, &Default::default(), None).unwrap();
+    let up = Upstream::of(Wildlife::ID)
+        .with(&soils)
+        .with(&biomes)
+        .with(&biota)
+        .with(&cover);
+    let w = Wildlife::generate(&d, &up, 5, &Default::default(), None).unwrap();
+    assert!(!w.lairs.is_empty(), "no rare creature held a territory");
+    for l in &w.lairs {
+        let sp = biota.species_of(l.species).unwrap();
+        assert!(sp.counted.is_some() && l.salience > 0., "{sp:?}");
+    }
+    for r in &w.ranges {
+        assert!(biota.species_of(r.species).unwrap().counted.is_none());
+    }
+    let instances = w.instances();
+    assert!(instances
+        .iter()
+        .any(|i| i.kind == "lair" && i.class.is_some()));
 }
 /// Land far out across open water and ground a craft has made its own each hold
 /// several living things of their own, across the kingdoms and each with something to

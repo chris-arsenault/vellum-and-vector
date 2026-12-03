@@ -1,58 +1,91 @@
-//! Domain layer vocabulary shared by new maps and generation publication.
+//! Domain layer vocabulary shared by new maps and generation publication. A layer is a
+//! subject a reader turns on and styles as one, and its declaration order is the order
+//! readers meet the subjects in.
 use super::catalogue::Layer;
 use crate::Profile;
 // hpc-exempt: GIS layer declarations keyed by identity, never numerical cell storage.
 use std::collections::BTreeMap;
 
-type Entry = (
-    &'static str,
-    &'static str,
-    &'static str,
-    &'static str,
-    &'static str,
-    &'static str,
-);
-const VOCABULARY: &[Entry] = &[
-    (
-        "elevation",
-        "Elevation",
-        "physical",
-        "field",
-        "#aaa183",
-        "physical",
-    ),
-    (
-        "geology",
-        "Geology and landforms",
-        "physical",
-        "field",
-        "#998477",
-        "physical",
-    ),
-    (
-        "ecology",
-        "Biomes and life",
-        "physical",
-        "field",
-        "#588860",
-        "physical",
-    ),
-    (
-        "faults",
-        "Fault traces",
+/// Which system a layer belongs to.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reach {
+    /// The delivered system: generated, authored and real-scale maps.
+    Delivered,
+    /// The historical generator only (ADR 0021), until its code leaves the tree.
+    Historical,
+}
+/// One layer's declaration.
+struct Declared {
+    id: &'static str,
+    name: &'static str,
+    /// The subject family a view preset turns on: physical, water, magic, transport,
+    /// built, political, cultural, custom.
+    family: &'static str,
+    representation: &'static str,
+    color: &'static str,
+    /// The generator subject the layer belongs to, if any.
+    generator: &'static str,
+    reach: Reach,
+}
+const fn delivered(
+    id: &'static str,
+    name: &'static str,
+    family: &'static str,
+    representation: &'static str,
+    color: &'static str,
+    generator: &'static str,
+) -> Declared {
+    Declared {
+        id,
+        name,
+        family,
+        representation,
+        color,
+        generator,
+        reach: Reach::Delivered,
+    }
+}
+const fn historical(
+    id: &'static str,
+    name: &'static str,
+    family: &'static str,
+    representation: &'static str,
+    color: &'static str,
+    generator: &'static str,
+) -> Declared {
+    Declared {
+        id,
+        name,
+        family,
+        representation,
+        color,
+        generator,
+        reach: Reach::Historical,
+    }
+}
+const VOCABULARY: &[Declared] = &[
+    delivered(
+        "landmasses",
+        "Land and coasts",
         "physical",
         "vector",
+        "#c8b88a",
+        "physical",
+    ),
+    delivered(
+        "geology",
+        "Landforms",
+        "physical",
+        "field",
         "#998477",
         "physical",
     ),
-    (
-        "climate", "Climate", "water", "field", "#80a89b", "physical",
-    ),
-    (
+    delivered(
         "rivers", "Rivers", "water", "network", "#71c4de", "physical",
     ),
-    ("lakes", "Lakes", "water", "vector", "#67aabe", "physical"),
-    (
+    delivered("lakes", "Lakes", "water", "vector", "#67aabe", "physical"),
+    delivered("ice", "Ice", "water", "vector", "#d6eaf0", "physical"),
+    delivered(
         "oceans",
         "Oceans and seas",
         "water",
@@ -60,23 +93,17 @@ const VOCABULARY: &[Entry] = &[
         "#397d99",
         "physical",
     ),
-    (
-        "magic",
-        "Magical influences",
-        "magic",
-        "field",
-        "#c199ee",
-        "magic",
+    delivered(
+        "climate", "Climate", "water", "field", "#80a89b", "physical",
     ),
-    (
-        "roads",
-        "Roads and routes",
-        "transport",
-        "network",
-        "#d9b779",
-        "built",
+    delivered(
+        "biomes", "Biomes", "physical", "vector", "#588860", "physical",
     ),
-    (
+    delivered(
+        "wildlife", "Wildlife", "physical", "vector", "#8a7a3c", "physical",
+    ),
+    delivered("magic", "Magic", "magic", "field", "#c199ee", "magic"),
+    delivered(
         "settlements",
         "Settlements",
         "built",
@@ -84,79 +111,58 @@ const VOCABULARY: &[Entry] = &[
         "#f2dab0",
         "built",
     ),
-    (
-        "ruins",
-        "Ruins and abandoned settlements",
-        "built",
-        "vector",
-        "#8e806a",
-        "built",
-    ),
-    (
-        "waterworks",
-        "Dams and irrigation",
-        "built",
-        "vector",
-        "#438f9e",
-        "built",
-    ),
-    (
-        "transportSites",
-        "Harbors and mountain passes",
+    delivered(
+        "roads",
+        "Routes",
         "transport",
-        "vector",
-        "#ac8553",
+        "network",
+        "#d9b779",
         "built",
     ),
-    (
-        "landUse",
-        "Clearance, hunting and conservation",
+    delivered(
+        "landmarks",
+        "Landmarks",
         "built",
-        "vector",
-        "#718d51",
-        "built",
-    ),
-    (
-        "magicPractices",
-        "Magical practice sites",
-        "built",
-        "vector",
-        "#9b76b5",
-        "built",
-    ),
-    (
-        "institutions",
-        "Institutions",
-        "cultural",
         "vector",
         "#be9562",
-        "cultural",
-    ),
-    (
-        "historicalEvents",
-        "Societal events and disasters",
-        "built",
-        "vector",
-        "#b56e60",
         "built",
     ),
-    (
-        "structures",
-        "Structures and spaces",
+    delivered(
+        "buildings",
+        "Buildings",
         "built",
         "vector",
         "#d7b98f",
         "built",
     ),
-    (
+    delivered(
         "plots",
-        "Plots and fields",
+        "Plots and land use",
         "built",
         "vector",
         "#c8c27a",
-        "",
+        "built",
     ),
-    (
+    delivered(
+        "structures",
+        "Structures",
+        "built",
+        "vector",
+        "#d7b98f",
+        "built",
+    ),
+    delivered(
+        "realms",
+        "Realms",
+        "political",
+        "vector",
+        "#d49f79",
+        "political",
+    ),
+    delivered(
+        "cultures", "Peoples", "cultural", "field", "#87b7a0", "cultural",
+    ),
+    delivered(
         "objects",
         "Objects and clutter",
         "physical",
@@ -164,8 +170,8 @@ const VOCABULARY: &[Entry] = &[
         "#8f7f6a",
         "",
     ),
-    ("hexes", "Hex grid", "custom", "vector", "#5b5b5b", ""),
-    (
+    delivered("hexes", "Hex grid", "custom", "vector", "#5b5b5b", ""),
+    delivered(
         "caves",
         "Caves and passages",
         "physical",
@@ -173,7 +179,7 @@ const VOCABULARY: &[Entry] = &[
         "#7a6a58",
         "",
     ),
-    (
+    delivered(
         "caveEntrances",
         "Cave entrances",
         "physical",
@@ -181,7 +187,7 @@ const VOCABULARY: &[Entry] = &[
         "#3b2f25",
         "",
     ),
-    (
+    delivered(
         "caveHexes",
         "Cave hex grid",
         "custom",
@@ -189,7 +195,7 @@ const VOCABULARY: &[Entry] = &[
         "#5b5b5b",
         "",
     ),
-    (
+    delivered(
         "caveWalls",
         "Cave walls",
         "physical",
@@ -197,7 +203,87 @@ const VOCABULARY: &[Entry] = &[
         "#4a3c30",
         "",
     ),
-    (
+    historical(
+        "elevation",
+        "Elevation",
+        "physical",
+        "field",
+        "#aaa183",
+        "physical",
+    ),
+    historical(
+        "ecology",
+        "Biomes and life",
+        "physical",
+        "field",
+        "#588860",
+        "physical",
+    ),
+    historical(
+        "faults",
+        "Fault traces",
+        "physical",
+        "vector",
+        "#998477",
+        "physical",
+    ),
+    historical(
+        "ruins",
+        "Ruins and abandoned settlements",
+        "built",
+        "vector",
+        "#8e806a",
+        "built",
+    ),
+    historical(
+        "waterworks",
+        "Dams and irrigation",
+        "built",
+        "vector",
+        "#438f9e",
+        "built",
+    ),
+    historical(
+        "transportSites",
+        "Harbors and mountain passes",
+        "transport",
+        "vector",
+        "#ac8553",
+        "built",
+    ),
+    historical(
+        "landUse",
+        "Clearance, hunting and conservation",
+        "built",
+        "vector",
+        "#718d51",
+        "built",
+    ),
+    historical(
+        "magicPractices",
+        "Magical practice sites",
+        "built",
+        "vector",
+        "#9b76b5",
+        "built",
+    ),
+    historical(
+        "institutions",
+        "Institutions",
+        "cultural",
+        "vector",
+        "#be9562",
+        "cultural",
+    ),
+    historical(
+        "historicalEvents",
+        "Societal events and disasters",
+        "built",
+        "vector",
+        "#b56e60",
+        "built",
+    ),
+    historical(
         "sovereignty",
         "Sovereignty",
         "political",
@@ -205,7 +291,7 @@ const VOCABULARY: &[Entry] = &[
         "#d49f79",
         "political",
     ),
-    (
+    historical(
         "administration",
         "Administration",
         "political",
@@ -213,7 +299,7 @@ const VOCABULARY: &[Entry] = &[
         "#b9a46d",
         "political",
     ),
-    (
+    historical(
         "claims",
         "Territorial claims",
         "political",
@@ -221,7 +307,7 @@ const VOCABULARY: &[Entry] = &[
         "#d8b36c",
         "political",
     ),
-    (
+    historical(
         "control",
         "Effective control",
         "political",
@@ -229,15 +315,7 @@ const VOCABULARY: &[Entry] = &[
         "#ac7f97",
         "political",
     ),
-    (
-        "cultures",
-        "Cultural prevalence",
-        "cultural",
-        "field",
-        "#87b7a0",
-        "cultural",
-    ),
-    (
+    historical(
         "languages",
         "Languages",
         "cultural",
@@ -245,7 +323,7 @@ const VOCABULARY: &[Entry] = &[
         "#9aa7d4",
         "cultural",
     ),
-    (
+    historical(
         "religions",
         "Religions and traditions",
         "cultural",
@@ -253,7 +331,7 @@ const VOCABULARY: &[Entry] = &[
         "#bc9bc7",
         "cultural",
     ),
-    (
+    historical(
         "pois",
         "Places of interest",
         "custom",
@@ -262,9 +340,12 @@ const VOCABULARY: &[Entry] = &[
         "",
     ),
 ];
-/// Layers that exist only where things are their real size (ADR 0016).
-const REAL_SCALE_ONLY: &[&str] = &[
+/// Layers that exist only where things are their real size (ADR 0016), or on a city
+/// and the maps within it.
+const LOCAL_ONLY: &[&str] = &[
+    "buildings",
     "plots",
+    "structures",
     "objects",
     "hexes",
     "caves",
@@ -277,6 +358,14 @@ const UNDERGROUND: &[&str] = &["caves", "caveHexes", "caveWalls"];
 pub fn underground(layer_id: &str) -> bool {
     UNDERGROUND.contains(&layer_id.strip_prefix("vector:").unwrap_or(layer_id))
 }
+/// Where a layer stands among the subjects readers meet: its place in the vocabulary.
+pub fn order(layer_id: &str) -> usize {
+    let id = layer_id.strip_prefix("vector:").unwrap_or(layer_id);
+    VOCABULARY
+        .iter()
+        .position(|d| d.id == id)
+        .unwrap_or(VOCABULARY.len())
+}
 
 /// City squares and commons occupy the plots layer on the City's regional storage profile.
 // hpc-exempt: GIS layer declarations are keyed by catalogue identity.
@@ -287,25 +376,37 @@ pub fn city_plots(layers: &mut BTreeMap<String, Layer>) {
         }
     }
 }
+/// The delivered system's layers.
 // hpc-exempt: the map layer catalogue is sparse metadata keyed by layer identity.
 pub fn builtin() -> BTreeMap<String, Layer> {
+    declared(|d| d.reach == Reach::Delivered)
+}
+/// Every layer, the historical generator's with the delivered ones, for the maps it
+/// makes.
+// hpc-exempt: the map layer catalogue is sparse metadata keyed by layer identity.
+pub fn historical_layers() -> BTreeMap<String, Layer> {
+    declared(|_| true)
+}
+// hpc-exempt: the map layer catalogue is sparse metadata keyed by layer identity.
+fn declared(keep: impl Fn(&Declared) -> bool) -> BTreeMap<String, Layer> {
     VOCABULARY
         .iter()
-        .map(|&(id, name, family, representation, color, generator)| {
-            let mut representations = vec![representation.into()];
-            if representation != "vector" {
+        .filter(|d| keep(d))
+        .map(|d| {
+            let mut representations = vec![d.representation.into()];
+            if d.representation != "vector" {
                 representations.push("vector".into());
             }
             (
-                id.into(),
+                d.id.into(),
                 Layer {
-                    id: id.into(),
-                    name: name.into(),
-                    family: family.into(),
-                    color: color.into(),
-                    representation: representation.into(),
+                    id: d.id.into(),
+                    name: d.name.into(),
+                    family: d.family.into(),
+                    color: d.color.into(),
+                    representation: d.representation.into(),
                     representations: Some(representations),
-                    profiles: if REAL_SCALE_ONLY.contains(&id) {
+                    profiles: if LOCAL_ONLY.contains(&d.id) {
                         vec![Profile::Local, Profile::Site, Profile::Interior]
                     } else {
                         vec![
@@ -316,8 +417,8 @@ pub fn builtin() -> BTreeMap<String, Layer> {
                             Profile::Interior,
                         ]
                     },
-                    generator: (!generator.is_empty()).then(|| generator.into()),
-                    facts: Some(facts(id).iter().map(|s| (*s).into()).collect()),
+                    generator: (!d.generator.is_empty()).then(|| d.generator.into()),
+                    facts: Some(facts(d.id).iter().map(|s| (*s).into()).collect()),
                     // hpc-exempt: named GIS attribute declarations for this layer.
                     schema: BTreeMap::new(),
                 },
@@ -325,9 +426,10 @@ pub fn builtin() -> BTreeMap<String, Layer> {
         })
         .collect()
 }
+/// The historical generator's publication layers.
 // hpc-exempt: publication adds presentation declarations to the named layer catalogue.
 pub fn publication() -> BTreeMap<String, Layer> {
-    let mut layers = builtin();
+    let mut layers = historical_layers();
     layers
         .get_mut("rivers")
         .unwrap()

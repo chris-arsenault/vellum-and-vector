@@ -819,6 +819,20 @@ pub static PROCESSES: &[ProcessSpec] = &[
         district_strategy: None,
     },
     ProcessSpec {
+        id: "notables",
+        stage: "Civilization",
+        name: "Notable individuals",
+        reads: &["landform-definitions", "fauna", "settlements"],
+        strategies: [
+            Some("world-notables"),
+            Some("regional-notables"),
+            None,
+            None,
+            None,
+        ],
+        district_strategy: None,
+    },
+    ProcessSpec {
         id: "city-program",
         stage: "Urban composition",
         name: "City program and district character",

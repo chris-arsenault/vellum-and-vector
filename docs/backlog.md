@@ -772,6 +772,21 @@ simulations.
 - [ ] **98. Author labels and symbols per feature.** Let a creator set one feature's
       label and symbol in the editor, beside the layer-wide styles.
 
+- [ ] **101. Show tiers, individuals and living things.** Published records carry a
+      tier, an individual's own name and lists of living things with each one's chain
+      from lineage to form ([ADR 0022](adr/0022-prominence-everyday-rare-and-individuals.md)).
+      The feature panel prints them as stored text, identifiers and all, and the map
+      draws a named dragon's lair like any wildlife polygon. Head a feature with its
+      tier and individual; list living things by name with kingdom and key traits, the
+      chain folded away; label individuals larger and let tier choose what a zoom shows
+      (entry 81).
+
+- [ ] **102. A written atlas of a world's living things.** Read the tree of lineages,
+      groups, species and forms from the published species records and present it as a
+      browsable atlas: each lineage with its species, forms, traits, where they live,
+      and the havens, lairs and individuals that hold them. Decide then whether the tree
+      needs a published table of its own.
+
 ## Documents
 
 Each entry names a durable document and what in it a later direction overrides, what

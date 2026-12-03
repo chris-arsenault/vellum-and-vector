@@ -95,6 +95,21 @@ impl Settlements {
             value + s.development / (1. + (dist(p, s.center) / (s.reach_m * 0.18)).powi(2))
         })
     }
+    /// Each settlement one by one, the reach of its interaction by its development its
+    /// salience: a census is not known on every map.
+    pub fn instances(&self) -> Vec<crate::prominence::Instance> {
+        self.centers
+            .iter()
+            .map(|s| crate::prominence::Instance {
+                id: s.id,
+                layer: "settlements".into(),
+                kind: "settlement".into(),
+                class: None,
+                at: s.center,
+                salience: s.reach_m * s.development,
+            })
+            .collect()
+    }
     pub fn features(&self) -> Vec<ProcessFeature> {
         self.centers.iter().flat_map(|s|{
             let facts=json!({"role":s.role,"census":s.census,"name":s.name,"development":s.development,"interactionMetres":s.reach_m,

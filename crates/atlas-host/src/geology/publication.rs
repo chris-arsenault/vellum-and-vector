@@ -43,23 +43,43 @@ fn layer_catalog(
     for kind in &mut catalog.feature_types {
         kind.count = features.iter().filter(|f| f.type_id == kind.id).count() as u32;
     }
+    // Types stand in the catalogue's order within their layer, so groups read as declared.
+    catalog
+        .feature_types
+        .sort_by_key(|t| atlas_publication::catalogue::rank(&layer.id, &t.kind));
     if let Some(style) = &mut catalog.default_style {
-        // Generated physical and magical structure shows; the climate's lines and the ocean
-        // and landmass areas wait to be switched on.
+        // Generated physical and magical structure shows; the ocean and landmass areas and
+        // the living layers wait to be switched on.
         style.visible = matches!(
             layer.id.as_str(),
-            "coastlines"
+            "landmasses"
                 | "geology"
-                | "faults"
                 | "magic"
                 | "rivers"
                 | "lakes"
+                | "ice"
                 | "settlements"
-                | "routes"
-                | "districts"
                 | "roads"
                 | "buildings"
         );
+        if layer.id == "landmasses" {
+            for t in catalog
+                .feature_types
+                .iter()
+                .filter(|t| t.kind == "landmass")
+            {
+                style.types.insert(
+                    t.id.clone(),
+                    atlas_map::MapFeatureTypeStyle {
+                        footprints: None,
+                        visible: Some(false),
+                        labels: None,
+                        color: None,
+                        opacity: None,
+                    },
+                );
+            }
+        }
     }
     catalog
 }
@@ -296,6 +316,12 @@ fn records(
         let Some(geometry) = published_shape(&working, footprint.as_ref())? else {
             return Ok(());
         };
+        // Every kind a generated map shows is one the catalogue places and labels.
+        if !atlas_publication::catalogue::delivers(layer, kind) {
+            return Err(format!(
+                "{owner} publishes {layer}/{kind}, which the catalogue does not hold"
+            ));
+        }
         let mut attributes = attributes.as_object().cloned().unwrap_or_default();
         let ty = catalogue.describe(layer, kind, &attributes);
         let name = names
@@ -370,7 +396,7 @@ fn records(
         if let Some(coast) = m.coastline(k, coords)? {
             add(
                 Id::v5(m.id, b"coastline"),
-                "coastlines",
+                "landmasses",
                 "coastline",
                 &coast,
                 LAND,
@@ -503,13 +529,7 @@ fn record_forms(
     for f in &g.forms()?.forms {
         let facts = form_facts(f, surface, fidelity)?;
         add(f.id, "geology", f.kind.name(), &f.geometry(), FORMS, facts)?;
-        if !matches!(
-            f.kind,
-            atlas_generation_v2::landforms::Shape::Range
-                | atlas_generation_v2::landforms::Shape::Volcano
-                | atlas_generation_v2::landforms::Shape::Outcrop
-                | atlas_generation_v2::landforms::Shape::Ledge
-        ) {
+        if !f.kind.summited() {
             continue;
         }
         let Some((point, height, prominence)) = summits.of(f) else {
@@ -608,6 +628,9 @@ pub fn publish(
     for f in &rows {
         grouped.entry(f.layer_id.clone()).or_default().push(f);
     }
+    // Layers stand in the order readers meet their subjects.
+    let mut grouped: Vec<_> = grouped.into_iter().collect();
+    grouped.sort_by_key(|(id, _)| atlas_publication::layers::order(id));
     for (id, features) in grouped {
         let key = id.trim_start_matches("vector:");
         let fallback = Layer {

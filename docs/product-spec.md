@@ -500,11 +500,11 @@ Political and cultural map content should be available at every creation level w
 
 ### 7.4 Feature types and Atlas discovery
 
-Feature controls organize terrain, water, ecology, magic, inhabited places,
-transport, works, society, politics, history, structures and custom content into
-searchable groups. Published biome and settlement-role attributes supply finer
-types; magic types follow configured systems, classification rules and their
-interactions. Parent visibility preserves individual child settings. Each type
+Feature controls list the map's layers, each one subject, then each layer's groups
+and types, searchable by name. Every kind belongs to exactly one layer, so one subject
+is never split across headings: a river's plains, mouths and falls are found with its
+rivers. No published type falls outside the catalogue. Magic types group by craft and
+by where crafts meet. Parent visibility preserves individual child settings. Each type
 has independent visibility, labels and appearance, including optional footprint
 display. Counts describe unique eligible identities in the current map. Hidden
 types are excluded from ordinary picking and snapping under both default and
@@ -532,14 +532,11 @@ space filters. Selectable columns retain numerical values, units and explicit
 unknowns; settlement residents remain distinct from community population.
 Custom attributes and separately owned authored magic sources are included.
 
-Each semantic identity has one row. A major landmark
-([ADR 0006](adr/0006-landmarks-are-injected-causes.md)) is one such identity:
-its row is the generated realization under its name, carrying target and
-measured signature, maintenance total and captured river or source strength,
-typed by its catalogue kind under Terrain and geology for a landscape kind and
-under Magic for a magic kind. A detected peak, gorge or waterfall standing on the
-landmark is not a second row, and a magic landmark's injected source is not a
-located source of its own. Discovery retains hidden
+Each semantic identity has one row. An individual
+([ADR 0022](adr/0022-prominence-everyday-rare-and-individuals.md)) is one such
+identity: its row is the instance it was raised from, under the individual's own
+name, carrying its tier and salience. A great mountain is its summit's row, a named
+dragon its lair's. Discovery retains hidden
 features and opens existing finer maps or interiors through the inspector
 without changing saved visibility or generating detail. Current-map and viewport reads respect composed
 geometry, profile eligibility and located spaces. Edits, undo and delivered
@@ -688,18 +685,14 @@ physical budget; later exposed land follows material, basin capacity and water
 exchange with grounded ice. Terrain choices preserve authored climate history.
 Geological intervals remain independent of the model years used by life and society.
 
-Major landmarks extend this generator without a second engine
-([ADR 0006](adr/0006-landmarks-are-injected-causes.md)). A world is owed a
-configured number of major landscape landmarks (great mountain, great canyon,
-great ring structure, great escarpment, great falls) and major magic landmarks
-(a great source of each material magic system). The generator sites each at the
-epoch it forms in from the terrain of that moment, injects the kind's causes,
-restores the measured signature at the end of every later epoch and at present,
-booking each correction, names it and publishes it as one feature; a rerun keeps
-the landmarks it already has. The surrounding geography responds through the
-same processes as everywhere else, water is captured rather than fabricated, and
-naturally emerging landforms and their detection are unchanged. Creators rename,
-re-measure, move or remove the result; nothing is placed before generation.
+Every kind of thing a map holds is everyday, rare or singular
+([ADR 0022](adr/0022-prominence-everyday-rare-and-individuals.md)). Everyday kinds
+fill the world; rare kinds are as many as the process that makes them allows, with
+no count set per world; singular kinds are one of a kind. An instance of any kind
+that stands far above its kind around it is a named individual: the great mountain
+of a range, the first city of a wide country, a named dragon in its lair. A refined
+map keeps its parent's individuals and names. Creators raise an instance to an
+individual or lower one.
 
 - Named geological feature extraction where supported (rivers, lakes, peaks, craters) and additional generalized GIS features in the new product.
 - Deterministic seeds and structural correctness; rendered geographic review as a complementary quality gate.

@@ -49,22 +49,31 @@ impl<'a> Namer<'a> {
     /// else is left as it is.
     pub fn name(&mut self, offer: &mut Offer) -> Result<(), String> {
         let kept = self.name_species(offer)?;
-        let Some(class) = offer.attributes.get("place").and_then(Value::as_str) else {
+        let Some(class) = offer
+            .attributes
+            .get("place")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+        else {
             return Ok(());
         };
-        // A species' grounds and rookeries, and a landscape's haven of its own living
-        // things, are known by the first of them; a second place it would name is shown
-        // unnamed.
-        if let (Some(species), "grounds" | "rookery" | "haven") = (kept, class) {
-            let name = styled(class, &offer.kind, &species);
+        if offer.attributes.get("individual").is_some() {
+            return self.name_individual(offer, &class, kept);
+        }
+        // A species' grounds, rookeries and lairs, and a landscape's haven of its own
+        // living things, are known by the first of them; a second place it would name is
+        // shown unnamed, or for a haven or lair named for its own ground.
+        if let (Some(species), "grounds" | "rookery" | "haven" | "lair" | "grove") =
+            (kept, class.as_str())
+        {
+            let name = styled(&class, &offer.kind, &species);
             if self.taken.insert(name.clone()) {
                 if let Some(attributes) = offer.attributes.as_object_mut() {
                     attributes.entry("name").or_insert_with(|| json!(name));
                 }
                 return Ok(());
             }
-            // A second haven of the same creature is named for its own ground.
-            if class != "haven" {
+            if !matches!(class.as_str(), "haven" | "lair" | "grove") {
                 return Ok(());
             }
         }
@@ -76,10 +85,80 @@ impl<'a> Namer<'a> {
         {
             return Ok(());
         }
-        let class = class.to_owned();
+        let kind = offer.kind.clone();
+        if let Some((_, name)) =
+            self.draw_name(offer, &class, &|word| styled(&class, &kind, word))?
+        {
+            if let Some(attributes) = offer.attributes.as_object_mut() {
+                attributes.insert("name".into(), json!(name));
+            }
+        }
+        Ok(())
+    }
+    /// Name an individual. A creature of legend takes a name of its own with its kind,
+    /// and its lair is named for it; a great mountain is known by its name alone; any
+    /// other individual is known by its place's name.
+    fn name_individual(
+        &mut self,
+        offer: &mut Offer,
+        class: &str,
+        species: Option<String>,
+    ) -> Result<(), String> {
+        let authored = offer
+            .attributes
+            .get("name")
+            .and_then(Value::as_str)
+            .filter(|n| !n.is_empty())
+            .map(str::to_owned);
+        let (own, place) = match (class, authored) {
+            (_, Some(name)) => (name.clone(), name),
+            ("lair" | "grove", None) => {
+                let home = if class == "lair" { "Lair" } else { "Grove" };
+                let Some((word, place)) =
+                    self.draw_name(offer, class, &|w| format!("{w}'s {home}"))?
+                else {
+                    return Ok(());
+                };
+                let own = match &species {
+                    Some(kind) => format!("{word} the {kind}"),
+                    None => word.clone(),
+                };
+                (own, place)
+            }
+            ("peak", None) => match self.draw_name(offer, class, &|w| w.to_owned())? {
+                Some((_, name)) => (name.clone(), name),
+                None => return Ok(()),
+            },
+            (_, None) => {
+                let kind = offer.kind.clone();
+                match self.draw_name(offer, class, &|w| styled(class, &kind, w))? {
+                    Some((_, name)) => (name.clone(), name),
+                    None => return Ok(()),
+                }
+            }
+        };
+        if let Some(attributes) = offer.attributes.as_object_mut() {
+            attributes.insert("name".into(), json!(place));
+            if let Some(individual) = attributes
+                .get_mut("individual")
+                .and_then(Value::as_object_mut)
+            {
+                individual.insert("name".into(), json!(own));
+            }
+        }
+        Ok(())
+    }
+    /// A word in the language of `offer`'s ground and the name `style` makes of it,
+    /// drawn again while another place has that name.
+    fn draw_name(
+        &mut self,
+        offer: &Offer,
+        class: &str,
+        style: &dyn Fn(&str) -> String,
+    ) -> Result<Option<(String, String)>, String> {
         let at = flat(self.k.interior_position(&offer.geometry)?);
-        let Some(speaker) = self.speaker(&class, at)? else {
-            return Ok(());
+        let Some(speaker) = self.speaker(class, at)? else {
+            return Ok(None);
         };
         let Some(culture) = Names::atlas()
             .cultures
@@ -88,8 +167,7 @@ impl<'a> Namer<'a> {
         else {
             return Err(format!("No atlas naming culture {}", speaker.culture));
         };
-        // A name another place already has is drawn again.
-        let mut name = String::new();
+        let mut drawn = (String::new(), String::new());
         for attempt in 0..RETRIES {
             let seed = format!("{}:{}#{attempt}", speaker.seed, offer.id);
             let word = Names::atlas()
@@ -103,16 +181,13 @@ impl<'a> Namer<'a> {
                     },
                 )
                 .map_err(|e| e.to_string())?;
-            name = styled(&class, &offer.kind, &word);
-            if !self.taken.contains(&name) {
+            drawn = (word.clone(), style(&word));
+            if !self.taken.contains(&drawn.1) {
                 break;
             }
         }
-        self.taken.insert(name.clone());
-        if let Some(attributes) = offer.attributes.as_object_mut() {
-            attributes.insert("name".into(), json!(name));
-        }
-        Ok(())
+        self.taken.insert(drawn.1.clone());
+        Ok(Some(drawn))
     }
     /// Name each species `offer` shows, in the speech of the land its lineage arose in,
     /// and give back the first one's name.
@@ -375,6 +450,8 @@ fn styled(class: &str, kind: &str, word: &str) -> String {
         "grounds" => format!("{word} Grounds"),
         "rookery" => format!("{word} Rookery"),
         "haven" => format!("{word} Reach"),
+        "lair" => format!("{word} Lair"),
+        "grove" => format!("{word} Grove"),
         "current" => format!("{word} Current"),
         "door" => format!("{word} Door"),
         "wildzone" => format!("{word} Wilds"),
@@ -438,6 +515,44 @@ mod tests {
     }
     fn name(o: &Offer) -> Option<&str> {
         o.attributes.get("name").and_then(Value::as_str)
+    }
+
+    /// An individual has a name of its own: a great mountain its word alone, a creature
+    /// of legend a name with its kind, its lair named for it; a peak that is no
+    /// individual keeps its class's term.
+    #[test]
+    fn individuals_take_names_of_their_own() {
+        let k = NativeGeos::new(0.01).unwrap();
+        let families = west_and_east(
+            family(1, "fjords", Bounds(0., 0., 1e4, 1e4)),
+            family(2, "costa", Bounds(1e5, 0., 1.1e5, 1e4)),
+        );
+        let mut namer = Namer {
+            k: &k,
+            families: Some(&families),
+            cultures: None,
+            biota: None,
+            taken: BTreeSet::new(),
+            species: Default::default(),
+        };
+        let mut great = place(1, "peak", "summit", Bounds(2e3, 2e3, 3e3, 3e3));
+        great.attributes["individual"] = json!({"salience": 5_900.});
+        namer.name(&mut great).unwrap();
+        let word = name(&great).unwrap().to_owned();
+        assert!(!word.contains(' ') || !word.starts_with("Mount"), "{word}");
+        assert_eq!(great.attributes["individual"]["name"], word);
+        let mut lesser = place(2, "peak", "summit", Bounds(4e3, 2e3, 5e3, 3e3));
+        namer.name(&mut lesser).unwrap();
+        assert!(name(&lesser).unwrap().starts_with("Mount "));
+        let mut lair = place(3, "lair", "lair", Bounds(6e3, 2e3, 7e3, 3e3));
+        lair.attributes["individual"] = json!({"salience": 30.});
+        namer
+            .name_individual(&mut lair, "lair", Some("Red Dragon".into()))
+            .unwrap();
+        let own = lair.attributes["individual"]["name"].as_str().unwrap();
+        assert!(own.ends_with(" the Red Dragon"), "{own}");
+        let holder = own.trim_end_matches(" the Red Dragon");
+        assert_eq!(name(&lair), Some(format!("{holder}'s Lair").as_str()));
     }
 
     /// A living kind is named from its place in the tree: a bestiary creature by the

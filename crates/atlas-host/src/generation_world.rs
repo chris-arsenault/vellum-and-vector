@@ -51,7 +51,7 @@ impl CreateWorld {
         }
         let footprint = rectangle(Bounds(0.0, 0.0, self.width, self.height));
         let reference = semantic_id(self.id, "reference", "world");
-        let layers = layers::builtin();
+        let layers = layers::historical_layers();
         let mut settings = self.settings.map_or_else(defaults::settings, Ok)?;
         settings.normalize()?;
         // The world's records are named from its seed, never from the identity it is

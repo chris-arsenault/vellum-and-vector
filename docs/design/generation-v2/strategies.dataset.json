@@ -696,58 +696,58 @@
       "Superseded by": "settlements/regional-footprints"
     },
     {
-      "Acceptance": "World maps show meaningful rural/urban variation, distinct functional centres and networks of clustered or sparse settlement; two valid rerolls can differ in hierarchy and occupation, not only labels. No obligatory exact World census or isolated uniform population cells.",
-      "Behavior": "Build connected habitable opportunity from water, terrain, workable soils/cover, resource and strategic access. Allocate rural support and choose competing centres across characteristic interaction reaches; differentiate functional port, crossing, market, resource, defensive or other viable roles, not census ranks alone. Grow catchments along accessible corridors and barriers; vary regional urbanization, clustering and sparse frontiers. Accept author-required centres/relations, pin population character independently where feasible; emit coarse footprint/size intent.",
-      "Inherited and boundary inputs": "World geography, resource/hazard and magic access, authored population zones and feature/site requirements; joined longitude and true external water/access barriers.",
+      "Acceptance": "Contrasting regions express distinct settlement systems and legible dependencies; no mountain-top or surplus-food definition of urbanity, fixed rank-size quota or generic points. Major and ordinary places offer a useful DM palette.",
+      "Behavior": "Construct multiple viable occupation and site-function supports and a common potential access network. Choose competing local-service and high-order nuclei, resource/strategic/religious and other rare anchors, and grow rural, mobile and urban occupation with varied density, reach and site organization. Produce coherent hierarchy or polycentric, coastal, riverine and sparse networks as supported; retain small important destinations and ordinary settlements. Functions and site rationale persist independent of census. Consider alternate sequence or shared social evidence when functional coherence requires it.",
+      "Inherited and boundary inputs": "Actual world physical/ecological geography, shared past and language context, known author origins, settlement roles, regional preferences, and supported crossings including longitude continuity.",
       "Map types": [
         "World"
       ],
       "Process ID": "settlements",
-      "Realization": "Population-character function/support and stable major settlement records with function/class, hierarchical relations and latent size/development intent.",
-      "Resolution semantics": "World describes latent occupation, functional hierarchy and characteristic settlement/catchment scale. Do not commit exact populations or building footprints where world resolution cannot express them.",
+      "Realization": "Stable settlement identities, functional portfolio and founding/site context, population character, catchment and coarse occupied-body intent; use actual census only where appropriate.",
+      "Resolution semantics": "World represents major inhabited systems, settlement functions, connected occupation and catchment relationships at meaningful physical reach. Population is latent where metric census is not useful; distinguish urban body from catchment.",
       "Status": "Implemented",
       "Strategy ID": "settlement-hierarchy"
     },
     {
-      "Acceptance": "Large cities concentrate into readable connected footprints across coarse cells, with appropriate satellites and fringes; inherited identity and real spatial relations persist, no cell-locked diffusion or exact stock fitting. Exact census where authoritative is honored; comparable regions are diverse.",
-      "Behavior": "Capture inherited centres and their influence beyond the footprint. Refine occupation and competing attraction across donor-cell boundaries, grow irregular connected built body along accessible terrain/corridors and reserve actual water, cliffs and protected ground. Allocate satellites, farms, fringes and rural support separately; fit urban character and site function rather than expanding every cell. On City maps refine a specific settlement's inhabited extent, development character and census for district programming, not refound hierarchy. If an exact census is authored/established, allocate across connected feasible support and report impossible capacity instead of silently losing people.",
-      "Inherited and boundary inputs": "Parent population character, settlement IDs/anchors/function and envelope or authoritative census, external centres/catchments, approach and terrain/water continuations, authored constraints. City frame includes countryside beyond occupied body.",
+      "Acceptance": "Region resolves a believable compact city with accessible fringe and smaller destinations; no donor-cell diffusion, mandatory coarse-count fitting or loss of existing identity. Existing City and standalone Street inputs remain meaningful.",
+      "Behavior": "Resolve parent centres and off-frame catchments across coarse donor boundaries, grow connected urban bodies with separate compactness and density, constrained by actual terrain and access. Reveal smaller supported centres, satellites, mobile routes and rural fringes; retain established role, name and any authoritative census. On City maps preserve established urban design: refine the selected settlement's inhabited extent and census context for district programs, not a new regional hierarchy; City/Street quality design is separate.",
+      "Inherited and boundary inputs": "Parent settlement, catchment and latent occupation, outside access and external provisioning, actual ecological/physical constraints, author locks and authoritative values.",
       "Map types": [
         "Region",
         "City"
       ],
       "Process ID": "settlements",
-      "Realization": "Regional/City latent character and connected settlement records/envelopes with realized census only at declared fidelity; fringe and rural support retained.",
-      "Resolution semantics": "Region resolves settlement identities, smaller centres, connected built footprint and rural distribution; City consumes/refines parent inhabited envelope and may realize authoritative population where selected scale supports it. Counts are not forced from coarse density averages.",
+      "Realization": "Regional identities/footprints and rural context, appropriate population and function evidence for existing City/Street strategies.",
+      "Resolution semantics": "Region refines settlement body, rural and seasonal occupation, actual local centres and function; City continues existing specific-settlement strategy and consumes the handoff, not an additional global hierarchy.",
       "Status": "Implemented",
       "Strategy ID": "regional-footprints"
     },
     {
-      "Acceptance": "Working ground follows workable geography and access, dense cultivated valleys and open uplands differ, protected woodland remains, food does not force population. No conflicting land-cover authority or arbitrary parcel-size detail at World.",
-      "Behavior": "Allocate cultivable and pastoral opportunity within connected settlement catchments using slope, soil/water, cover, access and actual rights. Grow irregular field/working belts along valleys and workable approaches, vary mixed use, managed woodland, fallow and grazing. Reserve protected habitats and city open space; where needed explicitly clear or drain permitted ground. City uses actual fringe and planned reserves, not an artificial urban agricultural quota.",
-      "Inherited and boundary inputs": "Parent land-use intent and working-land identities, settlement catchments and external access, effective soil/terrain/water/cover, protected rights and inherited reservations.",
+      "Acceptance": "Different productive regimes visibly differ in landscape structure and usable resources, imports and local production distinct; retained farm/seasonal land links and appropriate ecological transformation at finer scale.",
+      "Behavior": "Use actual soil, climate, water and species to allocate viable livelihood portfolios, managed land and harvest/cultivation support across accessible catchments; distinguish intensive irrigated land, extensive pasture and seasonal transhumance, managed woodland/fungi, fishing and other supported subsistence. Refine actual land-use mosaic and domesticates or crop/animal associations where justified; maintain supply/demand and external provisioning context without exact local food caps. Compose authorized physical changes with actual irrigation or clearing. At City scale retain existing fringe and reservation behavior; no parcel redesign.",
+      "Inherited and boundary inputs": "Parent managed-use and population/catchment context, external seasonal/access and supply relationships, actual species and natural opportunities, protected ground and existing use.",
       "Map types": [
         "World",
         "Region",
         "City"
       ],
       "Process ID": "productive-land",
-      "Realization": "Working-land polygons and productive character, access/irrigation intent; authorized cover/water changes; local holdings will resolve individual field boundaries.",
-      "Resolution semantics": "World describes broad working-land patterns; Region delineates use envelopes and access; City refines managed land around inhabited body, not local cadastral plots.",
+      "Realization": "Managed landscapes, production and seasonal provisioning character, species/use associations and functional access intent; explicit effective amendments as needed.",
+      "Resolution semantics": "World expresses major managed landscapes and provisioning regimes; Region differentiates tracts, seasonal access and production context. Existing City use of peri-urban ground remains.",
       "Status": "Implemented",
       "Strategy ID": "working-land"
     },
     {
-      "Acceptance": "Different settlement functions and relative prosperity emerge, including specialist mining/fishing/trade towns, complementary exchanges and actual magical craft support. No universal market at each town or imaginary trade partner at a frame edge.",
-      "Behavior": "Rank feasible economic roles against comparative resource, production, settlement function and access context; allocate complementary specialization with spatial diversity and competing markets. Match trade demand/supply classes using terrain/sea/Veil access estimates, establish directed trade relations and significant destinations. Derive prosperity and medium-supported practices from actual opportunities; refine parent role and connections rather than randomly reassign.",
-      "Inherited and boundary inputs": "Parent economic roles and exchange identities, regional settlement/catchment, external suppliers and geographic routes/access estimates, productive land, resource and magic media; authored economic anchors.",
+      "Acceptance": "Trade has reasons and directions; remote production, imports, market hubs and rare craft opportunities create distinct places. Regional links refine without all towns becoming self-sufficient or equally wealthy.",
+      "Behavior": "Assign complementary economic roles from actual production, materials/species, skill, settlement functions and accessible demand. Match approximate supply and demand through sparse mode-aware connections, including bulk vs rare goods, feasible transfer sites, distinct craft media/practice and regional market networks. Distinguish producer, broker and consumer, wealth from output, skill/practice from medium. Refine parent links and discover smaller supported roles; keep access estimates consistent with later routes. Consider separate institutional or commodity products if needed.",
+      "Inherited and boundary inputs": "Parent economic identities, external supply and demand, actual geography and known transport/door links, settlement/provisioning/resource context and author relations.",
       "Map types": [
         "World",
         "Region"
       ],
       "Process ID": "economy",
-      "Realization": "Economic roles, craft/practice support, prospective exchange and demand graph, prosperity attributes for routes/programs/places.",
-      "Resolution semantics": "World captures major livelihood/trade character and exchange reach; Region reveals smaller producers, specialist centres and local economic differentiation. Relative economic quantities, not exact goods inventory.",
+      "Realization": "Economic role and craft portfolios, commodity/service differentiation, exchange links and demand, prosperity and dependence, institutional/site intent.",
+      "Resolution semantics": "World expresses major economic regions and trade dependencies; Region reveals local producers, intermediate and specialist centres. Relative significance and plausible provisioning quantities where meaningful; not a mandatory full ledger.",
       "Status": "Implemented",
       "Strategy ID": "regional-specialization"
     },
@@ -766,16 +766,16 @@
       "Strategy ID": "urban-economic-character"
     },
     {
-      "Acceptance": "Languages and faiths have distinct extents, related families and mixed ports/frontiers are legible, parent identities survive refinement; no forced identity per realm or invented unrelated people in each crop.",
-      "Behavior": "Establish stable nuclei and related identity families from settlement/geographic context and author/lore evidence. Grow cultural, linguistic and faith distributions separately along accessible settlement corridors and isolation barriers; vary mixture by contact and exchange, including minority enclaves and second-language regions. Refine parent identity mixtures on actual occupied support, preserving named relations and contested/mixed frontiers.",
-      "Inherited and boundary inputs": "Parent cultural/faith/language identities and mixture gradients, external contact corridors, settlement/economic and geographic context, author-defined families and anchors.",
+      "Acceptance": "Related societies feel familiar yet distinct, culture crosses borders and differs from faith and political affiliation. A DM can understand meaningful institutions and local variation without an overwhelming list of unrelated labels.",
+      "Behavior": "Use existing speech families and meaningful shared human-past evidence to create related traditions with independent social, economic, religious and institutional dimensions. Grow or assign affiliations through distinct migration/contact, belief/institution and knowledge-transmission mechanisms; allow mixed ports, enclaves, diaspora, minority traditions and secondary tongues. Ground practices in actual media where relevant but do not make culture a deterministic function of environment. Region retains shared identities and reveals local variants; consider distinct peoples/ancestries or foundational social identity if useful, not wildlife taxonomy. Provide actual institutional/tenure/civic character for local use.",
+      "Inherited and boundary inputs": "Parent identity hierarchy, names, affiliation mixtures, external communities, lineage/contact and past evidence, actual economy and geography, author constraints.",
       "Map types": [
         "World",
         "Region"
       ],
       "Process ID": "cultures",
-      "Realization": "Overlapping cultural/faith/language regions and mixtures with stable identities and provenance.",
-      "Resolution semantics": "World expresses identity families and overlapping homeland/mixing patterns; Region refines boundaries and smaller enclaves without re-founding cultures.",
+      "Realization": "Cultural/faith/language and community identities, overlapping geographic support, social/institutional traditions and geographic consequences.",
+      "Resolution semantics": "World establishes recognizable broad identities and related cultural/linguistic/faith traditions, actual affiliations and overlap. Region resolves communities, local variants and institutional geography.",
       "Status": "Implemented",
       "Strategy ID": "cultural-regions"
     },
@@ -794,44 +794,44 @@
       "Strategy ID": "local-identity"
     },
     {
-      "Acceptance": "Coherent capitals/regions and contrasting realms, political and cultural boundaries need not coincide, diffuse frontiers and enclaves retain meaning. Adjacent refinements agree on shared border, no fake new capital or tiled boundaries.",
-      "Behavior": "Select plausible seats from strategic/economic/cultural roles and access; grow competing authority reach over settlement/geographic support, distinguish controlled centres and claimed land. Compose nested jurisdictions, enclaves, independent city-states, contested frontier and fragmented/relict territories; refine parent borders along actual rivers/ridges/agreements where not fixed. Retain shared control/claim identities and avoid partitioning uninhabited terrain by default.",
-      "Inherited and boundary inputs": "Parent realm/capital/jurisdiction IDs, border and outside allegiance context, settlement/cultural/economic support, barriers/water/Veil links and author borders.",
+      "Acceptance": "Distinct political forms have different actual geography and authority, not just labels. Borders do not erase culture, and sparse land can be unclaimed or weakly held. Regional maps preserve identities and relevant external relations.",
+      "Behavior": "Compose authority from actual seats, resource/transport, institutions and people. Use different authority mechanisms and geographic supports: territorial administration, city-state hinterlands, federated or league nodes, mobile/seasonal or maritime/door-connected power where supported. Generate territorial control and claims separately from membership, jurisdiction and political relations; use meaningful reach and competing interests rather than identical expanding circles. Refine boundaries along actual geography or obligations and preserve nested/overlapping authorities. Use shared historical evidence to explain former powers, disputed regions and successor relations where helpful.",
+      "Inherited and boundary inputs": "Parent polity identities, seats, claims/control and external affiliations, economic/cultural/physical context, established or authored boundaries and relationships.",
       "Map types": [
         "World",
         "Region"
       ],
       "Process ID": "realms",
-      "Realization": "Political entities, administrative hierarchy, territory/control and claim polygons or frontier supports at relevant fidelity.",
-      "Resolution semantics": "World composes political entities and broad control/claim; Region resolves boundaries and regional seats at physical geography fidelity, without founding a new realm merely because crop is isolated.",
+      "Realization": "Polity organization, hierarchy, claims/control, node/network relationships and present political/ historical context at relevant scale.",
+      "Resolution semantics": "World establishes political organization, seats, major control/claim and relations. Region differentiates actual administrative nodes, local autonomy, frontiers and dependencies.",
       "Status": "Implemented",
       "Strategy ID": "political-territories"
     },
     {
-      "Acceptance": "Routes reach real destinations, share trunk corridors, respect slope/water and connect across cropped borders; ports/bridges/ferries are supported, not arbitrary straight-line intersections. Different demand/terrain produces meaningfully different networks.",
-      "Behavior": "Select necessary journeys and trade/destination demand, connect regional centres with a sparse terrain-aware backbone plus justified alternatives, merge common segments and grade hierarchy. Search terrain and river crossing alternatives, use real port/shore access and navigable water, retain actual Veil edges. Region refines parent trunks, adds feeders and viable local connections, preserves inherited crossing/approach identity and external continuity. Apply bounded crossing/grade amendments only when authorized.",
-      "Inherited and boundary inputs": "Parent route and crossing IDs, outside approaches and actual destination anchors, effective terrain and water, economic demand/rights and known passage restrictions; authored routes and reserved areas.",
+      "Acceptance": "A traveler can trace real routes between useful destinations; different modes and demand produce different geography, actual strategic bottlenecks, routes continue across regions and no false door connection.",
+      "Behavior": "Use actual journey demand from trade, ordinary travel, administration, pilgrimage, mobility and works; choose viable modes and crossing alternatives over physical and institutional cost. Accumulate traffic along shared paths, generate meaningful trunk/feeder/alternative networks, sea and navigable rivers, transfer points and supported nonlocal Veil links with restrictions. Refine existing routes along terrain without regular jitter or missing cross-frame links. Include meaningful seasonal, historic or restricted routes when justified; coordinate explicit amendments from later works and wards.",
+      "Inherited and boundary inputs": "Parent routes and external demand/destinations, actual terrain/water, wind/current and hazards, known political/cultural rights and supported door ends, authored courses.",
       "Map types": [
         "World",
         "Region"
       ],
       "Process ID": "regional-ways",
-      "Realization": "Attributed connected multimodal route graph with coherent geometry, hierarchy and supported crossings at representable scales.",
-      "Resolution semantics": "World represents important interregional routes, shipping and crossings; Region realizes feeder roads, actual pass/crossing locations and more detailed route geometry.",
+      "Realization": "Multimodal network with route significance and mode/availability, physical approaches, crossings and meaningful journeys; preserved local approach intent.",
+      "Resolution semantics": "World shows principal corridors and long-range connections; Region resolves feeder ways, actual crossing/transfer locations and travel context. Preserve route identity, hierarchy and external destinations.",
       "Status": "Implemented",
       "Strategy ID": "intersettlement-network"
     },
     {
-      "Acceptance": "Major places have actual meaningful site relationships and effects, same kind varies in purpose/shape, rare works remain rare, parent work isn't duplicated. A dam retains viable outlet and affected route/settlement conflicts are handled explicitly.",
-      "Behavior": "Rank catalogue site opportunities using geology/resource/settlement/culture/magic and access; allocate rare works by purpose and sponsorship, bind existing destination intent and reserve constituent roles/geometry. Compose site-specific support such as protected harbor, quarry face, dam/reservoir/outlet, shrine or paired door complex. Refine inherited sites by identity, reveal smaller eligible places, explicitly amend related route/terrain/water/cover and supported magical products when needed. Generate current ruin/relict character from evidence, not elapsed history.",
-      "Inherited and boundary inputs": "Parent place/major-work IDs, existing reservations and external approach/demand, effective geographic/media and institutional support; author sites and protected geometry.",
+      "Acceptance": "Useful ordinary, rare and exceptional destinations coexist, differ in purpose and geographic consequence; notable major works and genuine ruins are distinguishable, no universal POI checklist or copied landmark templates.",
+      "Behavior": "Select purpose-driven place families by actual need, patronage, eligibility and access, using prior major-work and founding research. Compose site, constituent roles, supporting structures and real physical/institutional relationships; include rare and exceptional works with owner-defined salience for Notables. Add meaningful evidence of prior occupation, reuse or loss; preserve actual work identities and reserve later City/Street context. Implement relevant typed changes to terrain, water, cover, route or actual magic sources rather than disconnected markers; coordinate Barrows/Hallowed. Extend place vocabulary where worthwhile, preserve existing publication hierarchy.",
+      "Inherited and boundary inputs": "Parent place/works identities, external demand and approaches, actual people/institution, resources, terrain/water/magic support, author constraints.",
       "Map types": [
         "World",
         "Region"
       ],
       "Process ID": "regional-places",
-      "Realization": "Distinct place records, work geometry/role relations, reservations and associated explicit revisions for consequential works.",
-      "Resolution semantics": "World realizes major destinations and rare works at suitable extent; Region reveals smaller supported sites and actual geographic relations, without ordinary premises or local service enumeration.",
+      "Realization": "Purposeful place and institution records, major work geometry and consequences, historical remains, salience and future local site/reservation intent.",
+      "Resolution semantics": "World shows significant destinations, rare works and exceptional geographic structures; Region reveals smaller useful institutions, works and ruins. No ordinary building layout or local service enumeration.",
       "Status": "Implemented",
       "Strategy ID": "regional-site-composition"
     },
@@ -1042,21 +1042,21 @@
       "Acceptance": "Families hold coherent irregular territories; place names change voice across their borders."
     },
     {
-      "Acceptance": "Isolated similar climates support distinguishable related or independent species pools, broad connected regions share species where supported, fantasy traits compose into meaningful physical/ecological capabilities. No fixed organism list or species per patch; name and identity stable.",
-      "Behavior": "Partition candidate dispersal supports by land/river/marine connectivity and actual habitat and isolation; seed related founder lineages, vary trait-compatible descendants at isolation, refuge or ecological opportunity. Draw primary axes and compatible optional traits from domain-specific weighted libraries; use regional character and physically grounded exaggeration tendencies. Generate species pool and potential occurrence via trait-specific connected support growth. Name from existing atlas-names and origin language context; retain identity independent of realized populations.",
+      "Acceptance": "Staple lineages reach the continents their dispersal and the land's history allow, with a species per kind of ground and a form per climate; isolated land holds related but distinct species or lineages of its own; distinctive landscapes hold signature species across the kingdoms; bestiary creatures stand on their ground. Fantasy traits compose into meaningful capabilities. No species per patch; name and identity stable.",
+      "Behavior": "Divide land and sea into arenas; measure the water between land arenas as it stood at the glacial low sea, and join blocks across rifts. Found each kind of community member once as a lineage and carry it as far as its dispersal reach crosses; a crossing beyond its isolating share or a rift makes an isolate group. A lineage holds a species per kind of ground and a form per climate band its ground spans. Large arenas no lineage of a kind reached grow their own. Place bestiary entries under the familiar control where each species' ground needs hold, in arenas the creature could spread to. Found signature lineages in each distinctive landscape, kingdoms in turn, in number by its size, with their ground's mark and a hook trait. Draw primary axes and compatible optional traits from domain-specific weighted libraries; name from the tree at publication.",
       "Inherited and boundary inputs": "World physical/magical and habitat geography, actual historical refuge/connectivity evidence, world seam, authored species/traits/origin, naming context. No future culture or civilization.",
       "Map types": [
         "World"
       ],
       "Process ID": "biogeography",
-      "Realization": "Generated species and lineage records, origin and dispersal support, regional candidate pool and functional relationships.",
+      "Realization": "The tree of taxa, the living kinds placed on the land with their haunts and counting, signature records, origin and dispersal support.",
       "Resolution semantics": "World generates stable species/lineage identity and broad potential range; trait dimensions and characteristic movement/spread reach in meaningful physical units. No exact population counts, species member records or hidden fine-scale species generation.",
       "Status": "Implemented",
       "Strategy ID": "world-species-pools"
     },
     {
       "Acceptance": "Refined maps retain species identity/name and compatible traits, actual local pools differ by environment while shared supports stay coherent. No duplication of parent species, no species regenerated at real scale, no member records.",
-      "Behavior": "Intersect parent origins/potential ranges and habitat corridors with captured actual support, using cross-boundary land/water/aerial/spore connectivity. Refine species eligibility and local associations; discover smaller locally supported endemic species only when regional isolation or distinct niche supports them, keyed to stable lineage and physical support rather than crop ID. At metric fidelity query inherited pool and traits; do not invent unrelated species or name each patch. Preserve species and lineage identity/author names and independent population rerolls.",
+      "Behavior": "Keep the parent's tree, living kinds and signatures; read each station's parent arena and haunts from the parent's nearest station. Found signature species for distinctive landscapes too small for the parent to see (a tenth of the world's least landscape on regions), skipping ground where the parent gave signatures of that kind; land standing apart is judged on the world only. At metric fidelity query the inherited pool and traits; do not invent unrelated species or name each patch.",
       "Inherited and boundary inputs": "Parent species definitions, names/IDs, lineage and range support, external dispersal/host relationships, effective local habitat and magic, author species constraints. Inheritance includes potential outside support; no compulsory exact species abundance fitting.",
       "Map types": [
         "Region",
@@ -1071,15 +1071,41 @@
       "Strategy ID": "regional-species-pools"
     },
     {
+      "Acceptance": "A world holds few individuals, each far above its kind around it, across domains: great mountains, first cities, the greatest creature of a country of lairs, the greatest distinctive landscapes. Kinds without a standing yield none; authored raises and lowers hold.",
+      "Behavior": "Collect the instances of every domain with their salience; for each kind with a standing, compare each instance with its kind and class within the kind's world neighbourhood and keep those above the margin, or at least the kind's middle instance where none is near.",
+      "Inherited and boundary inputs": "Instances of the world's processes, author raises and lowers.",
+      "Map types": [
+        "World"
+      ],
+      "Process ID": "notables",
+      "Realization": "Individual records describing their instances.",
+      "Resolution semantics": "Neighbourhoods at their full world reach.",
+      "Status": "Implemented",
+      "Strategy ID": "world-notables"
+    },
+    {
+      "Acceptance": "A refined map keeps every parent individual whose instance it holds and adds individuals its finer neighbourhood reveals; no parent individual is renamed or dropped while its instance is in the frame.",
+      "Behavior": "Keep the parent's individuals whose instances the map holds; apply the rule at a quarter of each kind's world neighbourhood for the rest.",
+      "Inherited and boundary inputs": "Parent individuals, instances of the refined map's processes with ids stable across refinement, author raises and lowers.",
+      "Map types": [
+        "Region"
+      ],
+      "Process ID": "notables",
+      "Realization": "Individual records describing their instances.",
+      "Resolution semantics": "Neighbourhoods at a quarter of world reach.",
+      "Status": "Implemented",
+      "Strategy ID": "regional-notables"
+    },
+    {
       "Acceptance": "Maps have coherent grazing and herd areas, distinct browsers and prey-linked predators, viable colony and aquatic ranges, seasonal movement routes only where actual support exists. Similar habitat with different species pools yields different community geography; no exact individual counts or moving herd entities. Parent identity and route continuity persist.",
-      "Behavior": "Use actual species pool and cover/food/prey/host, water, seasonal climate and movement traits to assemble viable communities and allocate connected occupation at physical range reach. Form overlapping broad herd areas, dispersed territorial occupancy, colony feeding and breeding areas, and connected aquatic populations. Match compatible seasonal ranges over movement-conditioned graph/cost corridors; preserve partial migration as mixture and real barriers. Allocate primary consumers before dependent predators/parasites with bounded resource support. Region refines inherited range support and seasonal relationships without new migration history or member placements.",
+      "Behavior": "Use actual species pool and cover/food/prey/host, water, seasonal climate and movement traits to assemble viable communities and allocate connected occupation at physical range reach. Form overlapping broad herd areas, dispersed territorial occupancy, colony feeding and breeding areas, and connected aquatic populations. Match compatible seasonal ranges over movement-conditioned graph/cost corridors; preserve partial migration as mixture and real barriers. Allocate primary consumers before dependent predators/parasites with bounded resource support. Creatures counted one by one get territories by the room their ground holds, centres spread evenly, held by their rarity's share; a region keeps its parent's lairs cut to its outline. Record havens of distinctive landscapes and each biome region's community. Region refines inherited range support and seasonal relationships without new migration history or member placements.",
       "Inherited and boundary inputs": "Parent wildlife species and population/range IDs, external seasonal ranges and corridors, actual food/host/cover and water context, terrain/barriers, author ranges and accepted species definitions. Longitude/river/marine continuity where applicable.",
       "Map types": [
         "World",
         "Region"
       ],
       "Process ID": "fauna",
-      "Realization": "Species-keyed population and community extent/concentration, seasonal areas and corridor/colony/foraging support, typed relative abundance and ecological association queries.",
+      "Realization": "Species-keyed population and community extent/concentration, seasonal areas and corridor/colony/foraging support, havens, lairs and groves with their salience, biome-region communities, typed relative abundance and ecological association queries.",
       "Resolution semantics": "World shows broad species populations, community character, major herd/colony areas and important seasonal routes. Region refines population concentration, breeding/foraging/refuge support and corridors. Relative abundance/availability, not exact animal count or tracked herds.",
       "Status": "Implemented",
       "Strategy ID": "wildlife-ranges"

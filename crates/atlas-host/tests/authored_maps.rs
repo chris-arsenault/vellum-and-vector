@@ -247,7 +247,7 @@ fn a_drawn_landmass_raises_land_and_a_peak_can_be_placed_anywhere() {
         &files,
         &history,
         json!({"method":"edit","args":[&reference,{"command":"create","layerId":"vector:geology",
-            "kind":"peak","name":"Mount Test","geometry":{"type":"Point","coordinates":[500,250]},
+            "kind":"summit","name":"Mount Test","geometry":{"type":"Point","coordinates":[500,250]},
             "attributes":{},"creatorLayer":null}]}),
     );
 }

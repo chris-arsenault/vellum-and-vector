@@ -57,6 +57,7 @@ pub fn style(layer: &Layer) -> MapVectorStyle {
                 | "oceans"
                 | "lakes"
                 | "rivers"
+                | "ice"
                 | "geology"
                 | "biomes"
                 | "wildlife"

@@ -22,6 +22,7 @@ use crate::{
     hydrology::{IceControls, IceGeography, WaterControls, WaterNetwork},
     languages::{LanguageControls, LanguageFamilies},
     magic_foundations::{MagicSources, SourceControls},
+    notables::{NotableControls, Notables},
     past::{PastControls, WorldPast},
     processes::{ProcessPanel, ProcessSpec, PROCESSES},
     stage::{Candidate, Change, Origin, ProcessFeature, Revision},
@@ -148,6 +149,7 @@ outcomes! {
     Places(RegionalPlaces, PlaceControls) => "regional-places",
     Barrows(BarrowCraft, CraftControls) => "magic-barrows",
     Hallowed(HallowedCraft, CraftControls) => "magic-hallowed",
+    Notables(Notables, NotableControls) => "notables",
     CityProgram(CityProgram, ProgramControls) => "city-program",
     CityLayout(CityLayout, LayoutControls) => "city-layout",
     Streets(AccessNetwork, StreetControls) => "street-layout",
@@ -175,6 +177,7 @@ impl Outcome {
             Self::Veil(x) => x.features(),
             Self::Barrows(x) => x.features(),
             Self::Hallowed(x) => x.features(),
+            Self::Notables(x) => x.features(),
             Self::Soils(x) => x.features(),
             Self::Biomes(x) => x.features(),
             Self::Biota(x) => x.features(),
@@ -566,6 +569,7 @@ impl Stage<'_> {
             | Realms::ID
             | RegionalWays::ID
             | RegionalPlaces::ID => society::civilization(k, self, g, &up, seed, lineage),
+            Notables::ID => society::notables(self, g, &up),
             CityProgram::ID
             | CityLayout::ID
             | AccessNetwork::ID

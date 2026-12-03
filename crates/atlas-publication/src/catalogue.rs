@@ -7,9 +7,14 @@ use serde::Deserialize;
 use std::{collections::BTreeMap, sync::OnceLock};
 pub use styles::{presets, style, Layer};
 
+/// The kinds of feature maps hold: `[kind, layer, label, group]`. A reader finds each
+/// under its layer, then its group.
 #[derive(Deserialize)]
 struct Vocabulary {
-    features: Vec<[String; 5]>,
+    /// The delivered system's kinds: what generated, authored and real-scale maps hold.
+    features: Vec<[String; 4]>,
+    /// Kinds only the historical generator makes (ADR 0021); never offered to authors.
+    historical: Vec<[String; 4]>,
     // hpc-exempt: named feature classifications and layer presentation metadata, not numerical field storage.
     landmarks: BTreeMap<String, String>,
     /// True sizes of kinds a creator places or draws at their size, keyed `layer:kind`; the
@@ -59,24 +64,45 @@ fn text(attributes: &Attributes, key: &str) -> Option<String> {
                 .map_or_else(|| value.to_string(), String::from)
         })
 }
+fn entry(layer: &str, kind: &str) -> Option<&'static [String; 4]> {
+    let v = vocabulary();
+    v.features
+        .iter()
+        .chain(&v.historical)
+        .find(|d| d[0] == kind && d[1] == layer)
+}
+/// Where a kind stands among its layer's kinds: its place in the catalogue.
+pub fn rank(layer: &str, kind: &str) -> usize {
+    let v = vocabulary();
+    v.features
+        .iter()
+        .chain(&v.historical)
+        .filter(|d| d[1] == layer)
+        .position(|d| d[0] == kind)
+        .unwrap_or(usize::MAX)
+}
+/// Whether the delivered system holds a kind in a layer: the kinds generated, authored
+/// and real-scale maps may hold.
+pub fn delivers(layer: &str, kind: &str) -> bool {
+    vocabulary()
+        .features
+        .iter()
+        .any(|d| d[0] == kind && d[1] == layer)
+}
 impl Catalogue<'_> {
+    fn layer_name(&self, layer: &str) -> String {
+        self.layers.get(layer).map_or(layer, |l| &l.name).into()
+    }
     pub fn describe(&self, layer: &str, kind: &str, attributes: &Attributes) -> MapFeatureType {
-        let (id, path, magic_depiction) = if layer == "magic" && kind != "landmark" {
+        // A map that configures its own magic systems names its magic from them; every
+        // other map's magic is in the catalogue.
+        let configured = !self.magic.is_empty();
+        let (id, path, magic_depiction) = if configured && layer == "magic" && kind != "landmark" {
             self.magic(kind, attributes)
         } else {
-            let definition = vocabulary()
-                .features
-                .iter()
-                .find(|d| d[0] == kind && d[1] == layer);
-            let mut path = definition.map_or_else(
-                || {
-                    vec![
-                        "Custom".into(),
-                        self.layers.get(layer).map_or(layer, |l| &l.name).into(),
-                        kind.into(),
-                    ]
-                },
-                |d| vec![d[3].clone(), d[4].clone(), d[2].clone()],
+            let mut path = entry(layer, kind).map_or_else(
+                || vec![self.layer_name(layer), "Other".into(), kind.into()],
+                |d| vec![self.layer_name(layer), d[3].clone(), d[2].clone()],
             );
             let subtype = subtype(layer, kind, attributes);
             if !subtype.is_empty() {
@@ -124,7 +150,7 @@ impl Catalogue<'_> {
         };
         (
             serde_json::json!(["magic", system_id, rule_id]).to_string(),
-            vec!["Magic".into(), family.into(), label.into()],
+            vec![self.layer_name("magic"), family.into(), label.into()],
             rule.and_then(|r| r.depiction),
         )
     }
@@ -136,6 +162,8 @@ impl Catalogue<'_> {
             let value = self.describe(layer, kind, &attributes);
             types.insert(value.id.clone(), value);
         };
+        // A layer offers the delivered kinds; the historical generator's own maps list
+        // what they hold.
         for definition in &vocabulary().features {
             if definition[1] == layer && self.layers.contains_key(layer) {
                 add(&definition[0], Attributes::new());
@@ -152,8 +180,11 @@ impl Catalogue<'_> {
     }
 }
 fn subtype(layer: &str, kind: &str, attributes: &Attributes) -> String {
+    // The historical generator's settlements are typed by their role.
     if kind == "settlement" && layer == "settlements" {
-        let role = text(attributes, "settlementRole").unwrap_or_else(|| "settlement".into());
+        let Some(role) = text(attributes, "settlementRole") else {
+            return String::new();
+        };
         return match role.as_str() {
             "capital" => "Capitals",
             "regionalCapital" => "Regional capitals",
@@ -184,5 +215,67 @@ fn subtype(layer: &str, kind: &str, attributes: &Attributes) -> String {
             .into()
     } else {
         value.into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every delivered kind lives in a delivered layer and a reader finds it under that
+    /// layer's name, then its group; no kind of a delivered layer falls to Custom or
+    /// Other, and each kind has one home in its layer.
+    #[test]
+    fn delivered_kinds_sit_under_their_layer() {
+        let layers = crate::layers::builtin();
+        let catalogue = Catalogue {
+            layers: &layers,
+            magic: &[],
+        };
+        let mut seen = std::collections::BTreeSet::new();
+        for [kind, layer, label, group] in &vocabulary().features {
+            let home = layers
+                .get(layer)
+                .unwrap_or_else(|| panic!("{layer}/{kind} is in no delivered layer"));
+            assert!(seen.insert((layer, kind)), "{layer}/{kind} is listed twice");
+            let ty = catalogue.describe(layer, kind, &Attributes::new());
+            assert_eq!(ty.path, [home.name.clone(), group.clone(), label.clone()]);
+        }
+        let other = catalogue.describe("geology", "nothing-of-the-kind", &Attributes::new());
+        assert_eq!(
+            other.path[..2],
+            ["Landforms".to_string(), "Other".to_string()]
+        );
+    }
+    /// A river's plains, mouths and falls are found with its rivers.
+    #[test]
+    fn rivers_hold_their_own_landforms() {
+        for kind in [
+            "river",
+            "spring",
+            "waterfall",
+            "floodplain",
+            "alluvial-plain",
+            "delta",
+            "estuary",
+        ] {
+            assert!(delivers("rivers", kind), "{kind}");
+            assert!(!delivers("geology", kind), "{kind}");
+        }
+    }
+    /// Kinds only the historical generator makes are never offered on a new map.
+    #[test]
+    fn historical_kinds_are_not_offered() {
+        let layers = crate::layers::builtin();
+        let catalogue = Catalogue {
+            layers: &layers,
+            magic: &[],
+        };
+        let offered = catalogue.available("settlements");
+        assert!(offered
+            .values()
+            .all(|t| t.kind != "majorWork" && t.kind != "ward"));
+        assert!(!layers.contains_key("sovereignty"));
+        assert!(crate::layers::historical_layers().contains_key("sovereignty"));
     }
 }

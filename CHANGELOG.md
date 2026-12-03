@@ -4,6 +4,26 @@ All notable user-visible changes are recorded here.
 
 ## Unreleased
 
+- Layers and features follow the map's subjects. The Features panel lists Land and
+  coasts, Landforms, Rivers, Lakes, Ice, Oceans and seas, Biomes, Wildlife, Magic,
+  Settlements, Routes, Landmarks, Buildings, Plots and land use, Structures, Realms and
+  Peoples, each with its own groups and plainly labelled types. A river's plains,
+  mouths, falls and drowned valleys sit with its rivers; ice and sea ice have their own
+  layer; magic groups by craft. Nothing falls under Custom, and the old generator's
+  empty types are gone from new maps. Authored maps place the same kinds: fords,
+  bridges and passes are routes; harbors, mills, dams and battlefields are landmarks;
+  ruins are settlements. Maps saved before this change no longer open.
+
+- Every kind of thing on a map is everyday, rare or an individual. Rare things are as
+  many as their process makes: dragons, sea serpents and treants hold territories counted
+  from their ground and are shown by their lairs and groves. Across every domain, the
+  thing that stands far above its kind around it becomes a named individual: the great
+  mountain of a range known by its name alone, the first city of a wide country, the
+  greatest haven, a named dragon in its lair. Refined regions keep the world's
+  individuals and add their own, and now keep the world's place names. Maps saved
+  before this change no longer open.
+  [Generation guide](docs/generation.md#stages-after-geology)
+
 - Living things form one tree of lineages, species and forms. A world's everyday kinds
   arise once and spread over the land's history, across ground bared when the glacial
   sea was low and between continents that rifted apart, taking a species for each

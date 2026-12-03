@@ -70,8 +70,10 @@ closed basins are known.
     country, high rock, swamp, coast or deep sea. The familiar control sets how many a
     world holds, and authors can include or exclude one by name. A world places each
     creature where its ground is, in the arenas it could spread to, kept to that
-    ground. Rarity sets how common it is beside everyday kinds. Adding an entry is all
-    a new creature needs.
+    ground. Common and uncommon creatures fill their ground beside everyday kinds. Rare
+    and legendary ones are counted one by one: each entry states the territory one of
+    its kind holds, and its rarity the share of the territories its ground offers that
+    its kind fills. Adding an entry is all a new creature needs.
   - **Signature species** belong to one distinctive landscape: land apart across wide
     water, ground a craft made its own, fungal and salt country, heights, a desert's
     heart, a great wetland. Each holds several, across the kingdoms, in number by its
@@ -93,9 +95,11 @@ closed basins are known.
   Colonies hold a few breeding grounds. Migrants have summer and winter ranges joined by
   the easiest route for their kind. Fauna also records what a reader meets where. Each
   distinctive landscape is a haven listing its signature species and the bestiary
-  creatures that keep to it. The rarest bestiary creatures keep a few lairs, as many as
-  their rarity allows, instead of ranges. Each biome region has a community of its
-  dominant plants and fungi and the animals that range it.
+  creatures that keep to it. A creature counted one by one divides its ground into as
+  many territories as it has room for, spread evenly over it, and holds each as often as
+  its rarity allows; each held territory is a lair (a grove for a plant) instead of a
+  range. A refined map keeps its parent's lairs. Each biome region has a community of
+  its dominant plants and fungi and the animals that range it.
 - **Resources and hazards** keep their source. A few mineralised fault systems yield a
   commodity from their rock. Precious ones wash into placers down their rivers. Stone,
   clay, gravel, salt and peat lie where the soils hold them. Timber, forage, fungal
@@ -155,11 +159,36 @@ gazetteer in `atlas-generation-v2`, which gives each kind one treatment:
   describes. A biome region's community lists its living things on the region and on
   the place it joins into.
 
+Each product publishes a kind on its subject's layer: a river's plains, mouths, falls and
+drowned valleys on Rivers, a basin's flats and old shores on Lakes, ice and its relicts
+on Ice, coastlines and shore forms on Land and coasts, currents on Oceans and seas. The
+publication catalogue (`atlas-publication/src/catalogue.json`) gives every delivered
+kind its layer, group and label, and a reader finds it under layer, then group. A
+generated map that publishes a kind the catalogue does not deliver fails. The layer
+registry (`atlas-publication/src/layers.rs`) declares the delivered layers in the order
+readers meet them, and keeps the historical generator's own layers apart, never offered
+on a new map.
+
 Places of a joining class (ranges, forests, deserts, marshes, fungal canopies) that lie
 within the class's distance of each other join into one named place. A record with none
 to join is itself the place, and it keeps its identity and any name an author gave it.
 Landmasses are continents or islands by their size. On the wildlife layer, herd grounds,
-breeding colonies and havens are places; other ranges and migration routes are mapped.
+breeding colonies, havens, lairs and groves are places; other ranges and migration routes
+are mapped.
+
+Beside its treatment, every kind has a prominence (`prominence.rs`,
+[ADR 0022](adr/0022-prominence-everyday-rare-and-individuals.md)), and every shown record
+carries its tier. Everyday kinds fill the world: mountains, forests, towns, drakes.
+Rare kinds are instances as many as their process makes: volcanoes, craters, sanctuaries,
+observatories, havens, lairs. A kind whose instances can stand out declares a
+neighbourhood and a margin. The notables process, last of the civilization stage,
+collects the instances of every domain with the salience their processes own: a
+summit's height, a settlement's reach and development, a haven's extent, a lair's
+holder's size, age and ground. An instance is an individual when it exceeds every other
+of its kind and class within the neighbourhood by the margin, or, with none that near,
+is at least its kind's middle instance. A refined map compares at a quarter of the world
+neighbourhood, keeps its parent's individuals that it holds, and authors can raise or
+lower an instance. Publication shows an individual on its instance as a named place.
 
 Each place is named in the language of its ground (host `geology/naming`). Rivers,
 ranges, seas and other places of the land take the culture of the family that first
@@ -173,8 +202,12 @@ the name readers know. Below it, a species on one of several kinds of ground add
 ground (Plains, Wood, Marsh), a form adds its climate (Boreal, Tropical), a population
 long apart adds a word of its own land's speech, and a bestiary species adds its own
 name (Red Dragon). Every record that lists a living thing gives its name and its chain,
-lineage first. Herd grounds, rookeries and havens take the name of their first
-species; a second haven of the same creature is named for its ground.
+lineage first. Herd grounds, rookeries, havens, lairs and groves take the name of their
+first species; a second haven, lair or grove of the same kind is named for its ground.
+An individual has a name of its own: a great mountain its word alone, a creature of
+legend a name with its kind (Ystad the Gold Dragon) and its lair after it (Ystad's
+Lair); other individuals keep their place's name. A refined map speaks its parent's
+language families, so its places keep their names.
 
 City maps compose district programs, principal ways and district boundaries within
 settlement envelopes. At street scale a selection overlapping a city district uses its

@@ -6,6 +6,7 @@
 //! an entry here is all it takes for worlds to hold it.
 use super::species::*;
 use super::*;
+use crate::prominence::Tier;
 
 /// How seldom a creature is met, which sets how readily a world holds it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,6 +24,22 @@ impl Rarity {
             Self::Uncommon => 0.9,
             Self::Rare => 0.8,
             Self::Legendary => 0.75,
+        }
+    }
+    /// Its standing in the world: common and uncommon creatures fill their ground,
+    /// rare and legendary ones are counted one by one.
+    pub fn tier(self) -> Tier {
+        match self {
+            Self::Common | Self::Uncommon => Tier::Everyday,
+            Self::Rare | Self::Legendary => Tier::Rare,
+        }
+    }
+    /// The share of the territories its ground offers that one of its kind holds.
+    pub fn occupancy(self) -> f64 {
+        match self {
+            Self::Legendary => 0.2,
+            Self::Rare => 0.5,
+            _ => 1.,
         }
     }
     /// How common it is where it lives, beside the everyday kinds at one.
@@ -70,6 +87,9 @@ pub struct Entry {
     pub grouping: Grouping,
     /// Length of an animal, height of a plant or fungus, metres: smallest and largest.
     pub size_m: [f64; 2],
+    /// Square kilometres one of its kind holds as its own: a dragon's country, a
+    /// gryphon colony's crags. Creatures of rare standing are counted by it.
+    pub territory_km2: f64,
     pub rarity: Rarity,
     /// What it is known for.
     pub traits: &'static [Trait],
@@ -90,6 +110,7 @@ pub const DRAGON: Entry = Entry {
     dispersal: Dispersal::Flight,
     grouping: Grouping::Solitary,
     size_m: [12., 40.],
+    territory_km2: 20_000.,
     rarity: Rarity::Legendary,
     traits: &[Giant, Armoured, Breath, Hoarding],
     species: &[
@@ -152,6 +173,7 @@ pub const GRYPHON: Entry = Entry {
     dispersal: Dispersal::Flight,
     grouping: Grouping::Colony,
     size_m: [2.5, 4.],
+    territory_km2: 3_000.,
     rarity: Rarity::Rare,
     traits: &[Giant],
     species: &[Known {
@@ -170,6 +192,7 @@ pub const GIANT_SPIDER: Entry = Entry {
     dispersal: Dispersal::Land,
     grouping: Grouping::Territorial,
     size_m: [1.5, 4.],
+    territory_km2: 400.,
     rarity: Rarity::Uncommon,
     traits: &[Giant, Venomous, Webbing],
     species: &[
@@ -196,6 +219,7 @@ pub const SEA_SERPENT: Entry = Entry {
     dispersal: Dispersal::Swim,
     grouping: Grouping::Solitary,
     size_m: [20., 60.],
+    territory_km2: 80_000.,
     rarity: Rarity::Rare,
     traits: &[Giant],
     species: &[Known {
@@ -214,6 +238,7 @@ pub const UNICORN: Entry = Entry {
     dispersal: Dispersal::Land,
     grouping: Grouping::Solitary,
     size_m: [2., 2.6],
+    territory_km2: 1_500.,
     rarity: Rarity::Rare,
     traits: &[Healing],
     species: &[Known {
@@ -232,6 +257,8 @@ pub const TREANT: Entry = Entry {
     dispersal: Dispersal::Animal,
     grouping: Grouping::Solitary,
     size_m: [10., 30.],
+    // A treant shepherds a whole old forest.
+    territory_km2: 6_000.,
     rarity: Rarity::Rare,
     traits: &[Waking, Hardwood],
     species: &[
@@ -258,6 +285,7 @@ pub const MANDRAKE: Entry = Entry {
     dispersal: Dispersal::Animal,
     grouping: Grouping::Solitary,
     size_m: [0.2, 0.6],
+    territory_km2: 1.,
     rarity: Rarity::Common,
     traits: &[Shrieking, Medicinal, Toxic],
     species: &[Known {
@@ -276,6 +304,7 @@ pub const GLOWCAP: Entry = Entry {
     dispersal: Dispersal::Spores,
     grouping: Grouping::Clonal,
     size_m: [4., 20.],
+    territory_km2: 5.,
     rarity: Rarity::Uncommon,
     traits: &[Giant, Luminous, SporeCloud],
     species: &[Known {

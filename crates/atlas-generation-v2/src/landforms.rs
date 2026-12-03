@@ -77,6 +77,13 @@ pub enum Shape {
     LavaPlateau,
 }
 impl Shape {
+    /// Rising to a summit publication marks.
+    pub fn summited(self) -> bool {
+        matches!(
+            self,
+            Self::Range | Self::Volcano | Self::Outcrop | Self::Ledge
+        )
+    }
     /// Relief carried on a network of crests whose heights vary from station to station.
     pub fn crested(self) -> bool {
         matches!(
@@ -605,6 +612,22 @@ pub struct Landforms {
     pub forms: Vec<Arc<Form>>,
 }
 impl Landforms {
+    /// The summits of the forms that carry one, each as the summit publication marks,
+    /// its height its salience.
+    pub fn summits(&self) -> Vec<crate::prominence::Instance> {
+        self.forms
+            .iter()
+            .filter(|f| f.kind.summited())
+            .map(|f| crate::prominence::Instance {
+                id: Id::v5(f.id, b"summit"),
+                layer: "geology".into(),
+                kind: "summit".into(),
+                class: None,
+                at: f.center,
+                salience: f.height,
+            })
+            .collect()
+    }
     /// Sample each newly constructed crest along its existing course. Junctions, endpoints
     /// and crest heights remain fixed as the distance between profile stations changes.
     pub fn resolve(

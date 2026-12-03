@@ -126,24 +126,9 @@ fn random() -> atlas_map::Id {
 fn other(error: impl std::fmt::Display) -> io::Error {
     io::Error::other(error.to_string())
 }
-/// The layers an authored map offers: the profile's vector layers, plus landmasses.
+/// The layers a new map offers: the delivered system's vector layers for its profile.
 pub(crate) fn vocabulary(profile: AuthoredProfile) -> BTreeMap<String, Layer> {
     let mut all = layers::builtin();
-    all.insert(
-        "landmasses".into(),
-        Layer {
-            id: "landmasses".into(),
-            name: "Landmasses".into(),
-            family: "physical".into(),
-            color: "#c8b88a".into(),
-            representation: "vector".into(),
-            representations: Some(vec!["vector".into()]),
-            profiles: vec![Profile::World, Profile::Region, Profile::Local],
-            generator: None,
-            facts: None,
-            schema: BTreeMap::new(),
-        },
-    );
     all.retain(|id, layer| {
         layer.profiles.contains(&profile.layers())
             && layer.vector()
@@ -180,7 +165,7 @@ pub(crate) fn catalogue_of(layer: &Layer, all: &BTreeMap<String, Layer>) -> Laye
     for kind in &mut feature_types {
         kind.geometries = suggested(&layer.id, &kind.kind);
     }
-    feature_types.sort_by_key(|kind| kind.path.join(" / "));
+    feature_types.sort_by_key(|kind| atlas_publication::catalogue::rank(&layer.id, &kind.kind));
     let mut properties = BTreeMap::new();
     for key in ["name", "kind"] {
         properties.insert(

@@ -39,7 +39,8 @@ pub fn cave_hex_id(surface_hex: crate::Id) -> crate::Id {
     crate::Id::v5(surface_hex, b"cave")
 }
 
-/// One feature type as publication names it: `[layer, kind, subtype]` and its catalogue path.
+/// One feature type as publication names it: `[layer, kind, subtype]` and its catalogue
+/// path, the layer's name then the kind's group.
 pub fn feature_type(layer: &str, kind: &str, label: &str, path: [&str; 2]) -> MapFeatureType {
     MapFeatureType {
         id: serde_json::json!([layer, kind, ""]).to_string(),
@@ -59,7 +60,7 @@ pub fn cave_wall_type() -> MapFeatureType {
         "caveWalls",
         "caveWall",
         "Cave walls",
-        ["Caves and underground", "Walls"],
+        ["Cave walls", "Walls"],
     )
 }
 pub fn cave_hex_type() -> MapFeatureType {

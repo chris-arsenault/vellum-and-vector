@@ -65,6 +65,10 @@ function TypeGroups({
   context: Context;
 }) {
   const names = [...new Set(types.map((t) => t.path[path.length]))];
+  // A layer with a single group lists its types directly under the layer.
+  const lone = path.length === 1 && names.length === 1;
+  if (lone && types.every((t) => t.path.length > path.length + 1))
+    return <TypeGroups types={types} path={[...path, names[0]]} context={context} />;
   return (
     <>
       {names.map((name) => {
@@ -98,8 +102,11 @@ function TypeGroup({
   ).length;
   const count = types.reduce((sum, type) => sum + type.count, 0);
   const toggle = (enabled: boolean) => showTypes(context, types, enabled);
+  // A top-level group is a layer: its heading styles the layer.
+  const layerIds = new Set(types.map((type) => type.layerId));
+  const layer = path.length === 1 && layerIds.size === 1 ? types[0].layerId : undefined;
   return (
-    <details className="feature-type-group" open={true}>
+    <details className="feature-type-group" open={path.length > 1}>
       <summary>
         <MixedCheck
           label={`Show ${path.at(-1)}`}
@@ -109,6 +116,18 @@ function TypeGroup({
         />
         <span>{path.at(-1)}</span>
         <small>{count.toLocaleString()}</small>
+        {layer && (
+          <button
+            className="quiet"
+            aria-label={`Style ${context.layerName(layer)}`}
+            onClick={(e) => {
+              e.preventDefault();
+              context.edit(`vector:${layer}`);
+            }}
+          >
+            Style
+          </button>
+        )}
       </summary>
       <div className="feature-type-children">
         <TypeGroups types={types} path={path} context={context} />
@@ -172,16 +191,6 @@ function TypeRow({ type, context }: { type: ThemeType; context: Context }) {
           <span>{type.label}</span>
           <small>{type.count.toLocaleString()}</small>
         </label>
-        <button
-          className="quiet"
-          aria-label={`Style ${context.layerName(type.layerId)}`}
-          onClick={(e) => {
-            e.preventDefault();
-            context.edit(`vector:${type.layerId}`);
-          }}
-        >
-          Style
-        </button>
       </summary>
       <TypeAppearance
         type={type}

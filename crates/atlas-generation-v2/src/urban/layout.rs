@@ -215,7 +215,7 @@ impl CityLayout {
             .map(|(id, g)| {
                 feature(
                     child(*id, "city body"),
-                    "landUse",
+                    "plots",
                     "urbanGround",
                     g.clone(),
                     json!({"settlement":id}),
@@ -226,7 +226,7 @@ impl CityLayout {
         out.extend(self.tracts.iter().map(|d| {
             feature(
                 d.id,
-                "landUse",
+                "plots",
                 "city-tract",
                 d.geometry.clone(),
                 json!({"district":d.district,"population":d.population,"demand":d.demand,"groundUse":d.demand.ground_use()}),
@@ -235,7 +235,7 @@ impl CityLayout {
         out.extend(self.works.iter().map(|w| {
             let (layer, kind) = match w.kind {
                 WorkKind::PrincipalWay => ("roads", "thoroughfare"),
-                WorkKind::Bridge => ("structures", "bridge"),
+                WorkKind::Bridge => ("roads", "bridge"),
                 WorkKind::Wall => ("structures", "cityWall"),
                 WorkKind::Gate => ("structures", "cityGate"),
                 WorkKind::Park => ("plots", "park"),

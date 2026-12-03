@@ -204,6 +204,7 @@ pub(super) fn ecology(
             up,
             seed,
             &stage.controls::<Wildlife>()?,
+            stage.parent.and_then(Wildlife::get),
         )?),
         Resources::ID => Outcome::Resources(Resources::generate(
             &d,

@@ -11,8 +11,9 @@ export const occupiedCityGround = (type: Pick<MapFeatureType, "kind" | "count">)
  * identifies the maps that have district outlines and urban tracts to draw. */
 export function mapPresentationLevel(map: MapDescriptor) {
   if (map.realScale) return "street";
-  const urban = map.layers.find((layer) => vectorFamily(layer.id) === "landUse");
-  if (urban?.catalog.featureTypes.some(occupiedCityGround)) return "city";
+  // City ground sits with the plots and land use, or on the historical land-use layer.
+  if (map.layers.some((layer) => layer.catalog.featureTypes.some(occupiedCityGround)))
+    return "city";
   const places = map.layers.find((layer) => vectorFamily(layer.id) === "settlements");
   return places?.catalog.featureTypes.some((type) => type.kind === "district" && type.count > 0)
     ? "city"
@@ -22,8 +23,10 @@ export function mapPresentationLevel(map: MapDescriptor) {
 // The viewer's first layer is on top. Keep opaque tracts below rivers and city routes.
 const cityOrder = [
   "settlements",
+  "landmarks",
   "transportSites",
   "institutions",
+  "buildings",
   "structures",
   "roads",
   "rivers",

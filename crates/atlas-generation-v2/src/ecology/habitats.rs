@@ -339,10 +339,9 @@ impl Biomes {
         biomes.regions = biomes.outline(d, &s)?;
         Ok(biomes)
     }
-    /// The regions of each land regime, for the map and for consumers that weigh areas.
-    fn outline(&self, d: &Domain<'_>, s: &Stations<'_>) -> Result<Vec<Patch<HabitatMix>>, String> {
-        let land: Vec<u8> = self
-            .labels
+    /// Each station's land regime, nought on water and off the map.
+    fn land_labels(&self) -> Vec<u8> {
+        self.labels
             .iter()
             .map(|&l| {
                 if Habitat::of(l).is_some_and(|h| !h.aquatic()) {
@@ -351,7 +350,30 @@ impl Biomes {
                     0
                 }
             })
-            .collect();
+            .collect()
+    }
+    /// The identity of the region of `primary` whose lowest station is `first`.
+    fn region_id(d: &Domain<'_>, primary: Habitat, first: usize) -> Id {
+        d.id(&format!("{} region", class_name(primary)), first)
+    }
+    /// The stations of each region, by its identity, read on the map's own stations.
+    pub(super) fn region_stations(
+        &self,
+        d: &Domain<'_>,
+        s: &Stations<'_>,
+    ) -> Vec<(Id, Vec<usize>)> {
+        s.m.groups(&self.land_labels())
+            .into_iter()
+            .filter_map(|(label, cells)| {
+                let primary = Habitat::of(label)?;
+                let first = *cells.iter().min()?;
+                Some((Self::region_id(d, primary, first), cells))
+            })
+            .collect()
+    }
+    /// The regions of each land regime, for the map and for consumers that weigh areas.
+    fn outline(&self, d: &Domain<'_>, s: &Stations<'_>) -> Result<Vec<Patch<HabitatMix>>, String> {
+        let land = self.land_labels();
         let mut out = vec![];
         for super::stations::Group {
             label,
@@ -378,7 +400,7 @@ impl Biomes {
                 / cells.len() as f64;
             let first = *cells.iter().min().unwrap();
             let pinned = self.zones.iter().any(|z| z.kind == primary);
-            let id = d.id(&format!("{} region", class_name(primary)), first);
+            let id = Self::region_id(d, primary, first);
             out.push(Patch {
                 id,
                 source: None,

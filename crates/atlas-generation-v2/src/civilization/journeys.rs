@@ -85,7 +85,7 @@ impl RegionalWays {
         for w in &self.segments {
             out.push(feature(
                 w.id,
-                "routes",
+                "roads",
                 match w.mode {
                     Passage::Road => "road",
                     Passage::Trail => "trail",
@@ -98,7 +98,7 @@ impl RegionalWays {
             for (i, crossing) in w.crossings.iter().enumerate() {
                 out.push(feature(
                     child(w.id, &format!("crossing {i}")),
-                    "routes",
+                    "roads",
                     if crossing.ferry {
                         "ferry-crossing"
                     } else {

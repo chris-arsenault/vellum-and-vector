@@ -48,7 +48,7 @@ impl Ocean {
     pub fn features(&self) -> Vec<ProcessFeature> {
         let routes = self.routes.iter().map(|r| ProcessFeature {
             id: r.id,
-            layer: "climate",
+            layer: "oceans",
             kind: if r.pressure_source.is_some() {
                 "pressure-current"
             } else if r.deep {

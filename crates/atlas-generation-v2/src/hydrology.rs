@@ -290,14 +290,28 @@ pub struct HydroFeature {
     pub attributes: BTreeMap<String, serde_json::Value>,
 }
 impl HydroFeature {
+    /// The subject a reader finds the feature under: a river's plains, mouths and falls
+    /// with its rivers, a basin's flats with its lakes, ice with ice, the shore's forms
+    /// with the land and coasts, the rest with the landforms.
+    fn subject(&self) -> &'static str {
+        match self.kind.as_str() {
+            "river" | "stream" | "spring" | "waterfall" | "floodplain" | "alluvial-plain"
+            | "alluvial-fan" | "delta" | "estuary" | "distributary" | "drowned-valley" => "rivers",
+            "lake" | "salt-pan" | "lake-flat" | "pluvial-lake-bed" | "old-shoreline" => "lakes",
+            "glacier" | "ice-cap" | "snowfield" | "relict-icefield" | "preserved-ice"
+            | "thawed-ground" | "sea-ice" | "seasonal-sea-ice" => "ice",
+            "raised-shore" | "shore-bar" | "cliff" | "fjord" => "landmasses",
+            _ => match self.layer.as_str() {
+                "rivers" => "rivers",
+                "lakes" => "lakes",
+                "ice" => "ice",
+                "oceans" => "oceans",
+                _ => "geology",
+            },
+        }
+    }
     fn published(&self) -> crate::stage::ProcessFeature {
-        let layer = match self.layer.as_str() {
-            "rivers" => "rivers",
-            "lakes" => "lakes",
-            "ice" => "ice",
-            "oceans" => "oceans",
-            _ => "geology",
-        };
+        let layer = self.subject();
         let mut attributes = self.attributes.clone();
         attributes.insert("cause".into(), serde_json::json!(self.cause));
         crate::stage::ProcessFeature {

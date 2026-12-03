@@ -63,6 +63,7 @@ export function drawnLayerStyles(styles: LayerStyle[], faultTypeId?: string) {
       "oceans",
       "rivers",
       "lakes",
+      "ice",
       "biomes",
       "wildlife",
       "climate",

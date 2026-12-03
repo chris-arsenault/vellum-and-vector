@@ -48,6 +48,8 @@ pub enum Class {
     Grounds,
     Rookery,
     Haven,
+    Lair,
+    Grove,
     Current,
     Settlement,
     Realm,
@@ -116,7 +118,7 @@ pub fn treatment(layer: &str, kind: &str) -> Treatment {
         ("rivers", "river") => Named(River),
         ("rivers", "warm-water" | "root-bound-banks") => Reference,
         ("geology", "emergent-shore" | "drowned-ground") => Reference,
-        ("geology", "glacier" | "ice-cap") => Named(Glacier),
+        ("ice", "glacier" | "ice-cap") => Named(Glacier),
         ("geology", "range" | "fault-block-range") => MappedAndNamed(Range),
         ("geology", "summit" | "peak" | "seamount") => Named(Peak),
         ("geology", "volcano" | "shield-volcano" | "caldera") => Named(Volcano),
@@ -124,9 +126,9 @@ pub fn treatment(layer: &str, kind: &str) -> Treatment {
         ("geology", "basin") => Named(Basin),
         ("geology", "valley") => Named(Valley),
         ("geology", "crater") => Named(Crater),
-        ("geology", "waterfall") => Named(Waterfall),
-        ("geology", "estuary") => Named(Estuary),
-        ("geology", "delta") => Named(Delta),
+        ("rivers", "waterfall") => Named(Waterfall),
+        ("rivers", "estuary") => Named(Estuary),
+        ("rivers", "delta") => Named(Delta),
         (
             "biomes",
             "rain-forest" | "seasonal-forest" | "needleleaf-forest" | "swamp" | "deepwood"
@@ -138,10 +140,14 @@ pub fn treatment(layer: &str, kind: &str) -> Treatment {
         ("wildlife", "herd-range") => MappedAndNamed(Grounds),
         ("wildlife", "colony") => MappedAndNamed(Rookery),
         ("wildlife", "haven") => Named(Haven),
+        ("wildlife", "lair") => Named(Lair),
+        ("wildlife", "grove") => Named(Grove),
+        // An individual is shown on the instance it was raised from.
+        ("notables", "individual") => Describes,
         // A biome region's living things, shown on the region itself.
         ("wildlife", "community") => Describes,
-        ("climate", "surface-current") => Named(Current),
-        ("climate", _) => Reference,
+        ("oceans", "surface-current") => Named(Current),
+        ("oceans", "deep-current" | "pressure-current") | ("climate", _) => Reference,
         ("settlements", "settlement") => Named(Settlement),
         ("realms", "realm") => Named(Realm),
         ("cultures", "cultural-region" | "language-region" | "faith-region") => Named(People),
@@ -172,10 +178,9 @@ const CONTINENT_M2: f64 = 1.0e12;
 pub fn compose(k: &dyn SpatialKernel, offers: Vec<Offer>) -> Result<Vec<Offer>, String> {
     let mut shown = vec![];
     let mut joining: Vec<(Class, Offer)> = vec![];
-    let palettes = palettes(&offers);
+    let described = Descriptions::of(&offers);
     for mut offer in offers {
-        let id = offer.id;
-        list(&mut offer, &palettes, &[id]);
+        described.apply(&mut offer);
         match treatment(&offer.layer, &offer.kind) {
             Treatment::Reference | Treatment::Describes => {}
             Treatment::Mapped => shown.push(offer),
@@ -210,7 +215,7 @@ pub fn compose(k: &dyn SpatialKernel, offers: Vec<Offer>) -> Result<Vec<Offer>, 
             .get("members")
             .and_then(|m| serde_json::from_value(m.clone()).ok())
             .unwrap_or_default();
-        list(&mut place, &palettes, &members);
+        described.joined(&mut place, &members);
         match at.get(&place.id) {
             Some(&i) => shown[i] = place,
             None => shown.push(place),
@@ -220,41 +225,79 @@ pub fn compose(k: &dyn SpatialKernel, offers: Vec<Offer>) -> Result<Vec<Offer>, 
 }
 /// Most living kinds a place lists.
 const PLACE_KINDS: usize = 24;
-/// List on `offer` the living things of the biome regions `regions`, each once.
-fn list(
-    offer: &mut Offer,
-    palettes: &std::collections::BTreeMap<Id, Vec<serde_json::Value>>,
-    regions: &[Id],
-) {
-    let mut species: Vec<serde_json::Value> = vec![];
-    for sp in regions
-        .iter()
-        .flat_map(|r| palettes.get(r).into_iter().flatten())
-    {
-        if !species.iter().any(|s| s.get("id") == sp.get("id")) {
-            species.push(sp.clone());
-        }
-    }
-    if species.is_empty() {
-        return;
-    }
-    species.truncate(PLACE_KINDS);
+/// Mark `offer` with the tier of its kind.
+fn tier(offer: &mut Offer) {
+    let tier = crate::prominence::prominence(&offer.layer, &offer.kind).tier;
     if let Some(attributes) = offer.attributes.as_object_mut() {
-        attributes.insert("species".into(), json!(species));
+        attributes.insert("tier".into(), json!(tier));
     }
 }
-/// The living things of each biome region, from the community records that describe
-/// them, by region.
-fn palettes(offers: &[Offer]) -> std::collections::BTreeMap<Id, Vec<serde_json::Value>> {
-    offers
-        .iter()
-        .filter(|o| treatment(&o.layer, &o.kind) == Treatment::Describes)
-        .filter_map(|o| {
-            let region: Id = serde_json::from_value(o.attributes.get("region")?.clone()).ok()?;
-            let species = o.attributes.get("species")?.as_array()?.clone();
-            Some((region, species))
-        })
-        .collect()
+/// What describing records say of the records they describe: the living things of each
+/// biome region, and the individual each instance was raised to.
+struct Descriptions {
+    palettes: std::collections::BTreeMap<Id, Vec<serde_json::Value>>,
+    individuals: std::collections::BTreeMap<Id, serde_json::Value>,
+}
+impl Descriptions {
+    fn of(offers: &[Offer]) -> Self {
+        let describing = || {
+            offers
+                .iter()
+                .filter(|o| treatment(&o.layer, &o.kind) == Treatment::Describes)
+        };
+        let id = |o: &Offer, key: &str| -> Option<Id> {
+            serde_json::from_value(o.attributes.get(key)?.clone()).ok()
+        };
+        Self {
+            palettes: describing()
+                .filter_map(|o| {
+                    let species = o.attributes.get("species")?.as_array()?.clone();
+                    Some((id(o, "region")?, species))
+                })
+                .collect(),
+            individuals: describing()
+                .filter_map(|o| {
+                    let individual = json!({"id": o.id, "salience": o.attributes.get("salience")});
+                    Some((id(o, "instance")?, individual))
+                })
+                .collect(),
+        }
+    }
+    /// Show on `offer` its tier, its living things and the individual it was raised to.
+    fn apply(&self, offer: &mut Offer) {
+        let id = offer.id;
+        self.list(offer, &[id]);
+        tier(offer);
+        let individual = self.individuals.get(&id).cloned();
+        if let (Some(attributes), Some(individual)) = (offer.attributes.as_object_mut(), individual)
+        {
+            attributes.insert("individual".into(), individual);
+        }
+    }
+    /// Show on a place joined from `members` their living things and its tier.
+    fn joined(&self, place: &mut Offer, members: &[Id]) {
+        self.list(place, members);
+        tier(place);
+    }
+    /// List on `offer` the living things of the biome regions `regions`, each once.
+    fn list(&self, offer: &mut Offer, regions: &[Id]) {
+        let mut species: Vec<serde_json::Value> = vec![];
+        for sp in regions
+            .iter()
+            .flat_map(|r| self.palettes.get(r).into_iter().flatten())
+        {
+            if !species.iter().any(|s| s.get("id") == sp.get("id")) {
+                species.push(sp.clone());
+            }
+        }
+        if species.is_empty() {
+            return;
+        }
+        species.truncate(PLACE_KINDS);
+        if let Some(attributes) = offer.attributes.as_object_mut() {
+            attributes.insert("species".into(), json!(species));
+        }
+    }
 }
 fn mark(offer: &mut Offer, class: Class, members: &[Id]) {
     if let Some(attributes) = offer.attributes.as_object_mut() {

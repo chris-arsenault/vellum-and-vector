@@ -254,6 +254,7 @@ impl Pool<'_, '_> {
                 },
                 arenas: vec![],
                 abundance: 0.5,
+                counted: None,
                 origin: point,
                 voice: None,
                 pinned: false,
