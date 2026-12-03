@@ -126,15 +126,22 @@ pub fn treatment(layer: &str, kind: &str) -> Treatment {
         ("climate", _) => Reference,
         ("settlements", "settlement") => Named(Settlement),
         ("realms", "realm") => Named(Realm),
-        (
-            "cultures",
-            "cultural-region" | "language-region" | "faith-region" | "language-family",
-        ) => Named(People),
+        ("cultures", "cultural-region" | "language-region" | "faith-region") => Named(People),
         ("landmarks", _) => Named(Landmark),
         ("magic", "door") => Named(Door),
         ("magic", "wild-zone") => Named(WildZone),
         ("magic", "ward-interior") => Named(Ward),
         ("magic", "barrow-heath") => Named(BarrowHeath),
+        // Records later processes read and the map does not draw: the small streams of the
+        // drainage, the substrate, cover, resources and hazards ecology and settlement
+        // weigh, the tectonic structure under the relief, the sources the crafts grew
+        // from, and the working detail of societies.
+        ("rivers", "stream" | "distributary")
+        | ("geology", "province")
+        | ("magic", "source")
+        | ("cultures", "community")
+        | ("soils" | "surface-cover" | "resources" | "hazards" | "faults", _)
+        | ("economy" | "land-use", _) => Reference,
         _ => Mapped,
     }
 }
@@ -211,6 +218,7 @@ fn join(k: &dyn SpatialKernel, joining: Vec<(Class, Offer)>) -> Result<Vec<Offer
                 out.push(place);
                 continue;
             }
+            // Neighbouring members share edges, so only their union is a valid area.
             let parts: Vec<Geometry> = group.iter().map(|&i| members[i].geometry.clone()).collect();
             let Some(geometry) = k.union_all(&parts)? else {
                 continue;

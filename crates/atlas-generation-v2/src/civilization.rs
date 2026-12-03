@@ -126,25 +126,26 @@ impl<'a> Domain<'a> {
         let coasts = terrain.continents.index_for(k, world, frame)?;
         let sampler = terrain.evaluator(k)?;
         let fidelity = terrain.sampling_metres.unwrap_or(100.);
+        // Landmasses are mostly separate pieces of land: they are dissolved only where they
+        // meet (copies across a wrapping seam), each cut to the frame, and to a footprint
+        // only where the map has one.
         let mut dry = Vec::new();
         for m in &terrain.continents.land {
             let local =
                 atlas_publication::features::chart::working(&m.geometry, frame, world.width(), k)?;
-            if let Some(g) = k
-                .overlay(&local, &outline, Overlay::Intersection)?
-                .and_then(polygon)
-            {
-                dry.push(g);
-            }
+            let cut = match terrain.footprint {
+                Some(_) => k.overlay(&local, &outline, Overlay::Intersection)?,
+                None => k.clip_by_rect(&local, frame)?,
+            };
+            dry.extend(
+                cut.and_then(polygon)
+                    .iter()
+                    .flat_map(atlas_map::regions::parts),
+            );
         }
-        let land = match dry.len() {
-            0 => None,
-            1 => dry.pop(),
-            _ => k.union_all(&dry)?,
-        }
-        .as_ref()
-        .map(|g| k.prepare_area(g))
-        .transpose()?;
+        let land = crate::spatial::gather(k, dry)?
+            .map(|g| k.prepare_area(&g))
+            .transpose()?;
         Ok(Self {
             kernel: k,
             frame,

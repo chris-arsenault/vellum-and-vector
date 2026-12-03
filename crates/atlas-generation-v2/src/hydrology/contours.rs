@@ -39,17 +39,184 @@ fn clip(vertices: &[Vertex], band: usize) -> Vec<Vertex> {
     }
     result
 }
-fn face(vertices: [Vertex; 3], parts: &mut Vec<Geometry>) {
+fn face(vertices: [Vertex; 3], outline: &mut Outline) {
     let wet = clip(&vertices, 0);
     let selected = clip(&wet, 1);
-    let mut ring: Vec<_> = selected.into_iter().map(|v| Position::XY(v.p)).collect();
+    let mut ring: Vec<Point> = selected.into_iter().map(|v| v.p).collect();
     ring.dedup();
     if ring.len() > 2 {
-        ring.push(ring[0]);
-        parts.push(Geometry::Polygon {
-            coordinates: vec![ring],
-        });
+        outline.face(&ring);
     }
+}
+
+/// A point's exact coordinates as a key: neighbouring faces compute shared vertices
+/// identically, so equal keys are the same vertex.
+type Key = (u64, u64);
+fn key(p: Point) -> Key {
+    ((p[0] + 0.).to_bits(), (p[1] + 0.).to_bits())
+}
+/// The boundary of a union of faces, found without dissolving them. Every face runs
+/// counter-clockwise, its inside on the left; an edge two inside faces share appears once
+/// in each direction and cancels, and the edges left chain into the rings of the union.
+#[derive(Default)]
+struct Outline {
+    edges: std::collections::BTreeMap<(Key, Key), (Point, Point)>,
+}
+impl Outline {
+    fn face(&mut self, ring: &[Point]) {
+        for (i, &a) in ring.iter().enumerate() {
+            let b = ring[(i + 1) % ring.len()];
+            let (ka, kb) = (key(a), key(b));
+            if ka != kb && self.edges.remove(&(kb, ka)).is_none() {
+                self.edges.insert((ka, kb), (a, b));
+            }
+        }
+    }
+    /// The closed rings the remaining edges form. Where rings touch at a vertex, each
+    /// turns as far left as it can, so it closes around its own inside.
+    fn rings(self) -> Result<Vec<Vec<Point>>, String> {
+        let mut leaving = Leaving::new();
+        for ((ka, kb), (from, to)) in self.edges {
+            leaving
+                .entry(ka)
+                .or_default()
+                .push(Edge { end: kb, from, to });
+        }
+        let mut rings = vec![];
+        while let Some(start) = leaving.keys().next().copied() {
+            let Some(first) = take(&mut leaving, start, None) else {
+                break;
+            };
+            let opening = [first.to[0] - first.from[0], first.to[1] - first.from[1]];
+            let mut ring = vec![first.from];
+            let mut edge = first;
+            loop {
+                ring.push(edge.to);
+                let heading = [edge.to[0] - edge.from[0], edge.to[1] - edge.from[1]];
+                // Back at the start, the ring closes unless another edge here turns
+                // further left: then the start belongs to a ring that touches this one.
+                let closes = edge.end == start
+                    && leaving.get(&start).is_none_or(|others| {
+                        others
+                            .iter()
+                            .all(|e| turn(heading, e) <= turn_to(heading, opening))
+                    });
+                if closes {
+                    break;
+                }
+                edge = take(&mut leaving, edge.end, Some(heading))
+                    .ok_or("An outline's boundary does not close")?;
+            }
+            if ring.len() > 3 {
+                rings.push(ring);
+            }
+        }
+        Ok(rings)
+    }
+    /// The union as polygons: counter-clockwise rings are shells, clockwise ones holes,
+    /// each hole in the smallest shell that holds it.
+    fn geometry(self, k: &dyn SpatialKernel) -> Result<Option<Geometry>, String> {
+        let ring = |r: &[Point]| r.iter().map(|&p| Position::XY(p)).collect::<Vec<_>>();
+        let (mut shells, mut holes) = (vec![], vec![]);
+        for r in self.rings()?.into_iter().flat_map(simple) {
+            let area = signed_area(&r);
+            if area > 0. {
+                shells.push((area, vec![ring(&r)]));
+            } else if area < 0. {
+                holes.push(ring(&r));
+            }
+        }
+        shells.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for hole in holes {
+            let inside = k.interior_position(&Geometry::Polygon {
+                coordinates: vec![hole.clone()],
+            })?;
+            let here = Geometry::Point {
+                coordinates: inside,
+            };
+            for (_, shell) in shells.iter_mut() {
+                let outer = Geometry::Polygon {
+                    coordinates: vec![shell[0].clone()],
+                };
+                if k.relation(&outer, &here, atlas_map::spatial::Predicate::Covers)? {
+                    shell.push(hole);
+                    break;
+                }
+            }
+        }
+        let mut polygons: Vec<_> = shells.into_iter().map(|(_, rings)| rings).collect();
+        Ok(match polygons.len() {
+            0 => None,
+            1 => Some(Geometry::Polygon {
+                coordinates: polygons.remove(0),
+            }),
+            _ => Some(Geometry::MultiPolygon {
+                coordinates: polygons,
+            }),
+        })
+    }
+}
+/// An edge of the boundary: from one vertex to the next, and the key of where it ends.
+struct Edge {
+    end: Key,
+    from: Point,
+    to: Point,
+}
+/// The boundary's edges by the vertex they leave.
+type Leaving = std::collections::BTreeMap<Key, Vec<Edge>>;
+/// Take an edge leaving `at`: the one turning furthest left from `heading`, or any when
+/// there is no heading yet.
+fn take(leaving: &mut Leaving, at: Key, heading: Option<Point>) -> Option<Edge> {
+    let edges = leaving.get_mut(&at)?;
+    let turn = |e: &Edge| heading.map_or(0., |h| turn(h, e));
+    let pick = (0..edges.len()).max_by(|&i, &j| turn(&edges[i]).total_cmp(&turn(&edges[j])))?;
+    let edge = edges.swap_remove(pick);
+    if edges.is_empty() {
+        leaving.remove(&at);
+    }
+    Some(edge)
+}
+/// A closed walk split into simple rings wherever it passes a vertex twice. A region whose
+/// hole touches its outside at a point is walked as one loop through that point; the loop
+/// between the two passes is the hole, the rest the shell.
+fn simple(walk: Vec<Point>) -> Vec<Vec<Point>> {
+    let mut rings = vec![];
+    let mut path: Vec<Point> = vec![];
+    let mut seen = std::collections::BTreeMap::<Key, usize>::new();
+    for &p in &walk[..walk.len().saturating_sub(1)] {
+        if let Some(&i) = seen.get(&key(p)) {
+            let mut ring: Vec<Point> = path.drain(i..).collect();
+            for q in &ring {
+                seen.remove(&key(*q));
+            }
+            ring.push(p);
+            if ring.len() > 3 {
+                rings.push(ring);
+            }
+        }
+        seen.insert(key(p), path.len());
+        path.push(p);
+    }
+    if let Some(&first) = path.first() {
+        path.push(first);
+        if path.len() > 3 {
+            rings.push(path);
+        }
+    }
+    rings
+}
+/// How far left `e` turns from `heading`, in radians.
+fn turn(heading: Point, e: &Edge) -> f64 {
+    turn_to(heading, [e.to[0] - e.from[0], e.to[1] - e.from[1]])
+}
+fn turn_to(h: Point, d: Point) -> f64 {
+    (h[0] * d[1] - h[1] * d[0]).atan2(h[0] * d[0] + h[1] * d[1])
+}
+/// Twice-signed area of a closed ring: positive counter-clockwise.
+fn signed_area(ring: &[Point]) -> f64 {
+    ring.windows(2)
+        .map(|w| w[0][0] * w[1][1] - w[1][0] * w[0][1])
+        .sum()
 }
 
 impl super::mesh::Mesh {
@@ -72,18 +239,15 @@ impl super::mesh::Mesh {
                 }
             }
         }
-        let mut parts = vec![];
+        let mut outline = Outline::default();
         let mut next = origins.next_set(0);
         while let Some(i) = next {
             next = origins.next_set(i + 1);
             let Some(ids) = self.quad(i) else { continue };
             let vertices = self.basin_quad(d, ids, &flooded, level);
-            refine_quad(vertices, level, bed, &mut parts)?;
+            refine_quad(vertices, level, bed, &mut outline)?;
         }
-        if parts.is_empty() {
-            return Ok(None);
-        }
-        match d.kernel.union_all(&parts)? {
+        match outline.geometry(d.kernel)? {
             Some(g) => d.clip(&g),
             None => Ok(None),
         }
@@ -112,7 +276,15 @@ impl super::mesh::Mesh {
                 }
             }
         }
-        let mut parts = vec![];
+        let inside = |j: usize| member.has(j) && self.active.has(j) && node(j) > 0.;
+        // A square the field's edge crosses: some corners inside, some not.
+        let crossed = |q: Option<usize>| {
+            q.and_then(|q| self.quad(q)).is_some_and(|ids| {
+                let n = ids.iter().filter(|&&j| inside(j)).count();
+                n > 0 && n < 4
+            })
+        };
+        let mut outline = Outline::default();
         let mut next = origins.next_set(0);
         while let Some(i) = next {
             next = origins.next_set(i + 1);
@@ -128,18 +300,24 @@ impl super::mesh::Mesh {
                     level: [if member.has(j) { value } else { -value.abs() }, 1.],
                 }
             });
-            // A square wholly inside is laid on the same subdivision as a resampled
-            // neighbour without sampling it, so their shared edges meet vertex for vertex.
-            if corners.iter().all(|v| v.level[0] > 0.) {
-                refine_field(corners, None, &mut parts)?;
-            } else if corners.iter().any(|v| v.level[0] > 0.) {
-                refine_field(corners, at, &mut parts)?;
+            if !corners.iter().any(|v| v.level[0] > 0.) {
+                continue;
             }
+            // A crossed square resamples its whole subdivision. A square wholly inside
+            // resamples only the edges it shares with a crossed square, so neighbours
+            // agree on every shared vertex.
+            let own = crossed(Some(i));
+            let edges = [(0, -1), (1, 0), (0, 1), (-1, 0)]
+                .map(|(x, y)| own || crossed(self.offset(i, x, y)));
+            let sampling = Sampling { own, edges };
+            refine_field(
+                corners,
+                at.filter(|_| own || edges.contains(&true)),
+                sampling,
+                &mut outline,
+            )?;
         }
-        if parts.is_empty() {
-            return Ok(None);
-        }
-        match d.kernel.union_all(&parts)? {
+        match outline.geometry(d.kernel)? {
             Some(g) => d.clip(&g),
             None => Ok(None),
         }
@@ -200,10 +378,28 @@ impl super::mesh::Mesh {
 /// Without `at`, the field between stations is interpolated from the corners.
 /// A field at any point, given the value interpolated there between stations.
 pub(crate) type FieldAt<'a> = dyn Fn(Point, f64) -> Result<f64, String> + 'a;
+/// Which of a square's subdivision points are resampled: its interior ones, and those on
+/// each edge (bottom, right, top, left).
+#[derive(Clone, Copy)]
+struct Sampling {
+    own: bool,
+    edges: [bool; 4],
+}
+impl Sampling {
+    fn at(self, i: usize, j: usize, last: usize) -> bool {
+        let on = [j == 0, i == last, j == last, i == 0];
+        if on.contains(&true) {
+            on.iter().zip(self.edges).any(|(&o, e)| o && e)
+        } else {
+            self.own
+        }
+    }
+}
 fn refine_field(
     corners: [Vertex; 4],
     at: Option<&FieldAt<'_>>,
-    parts: &mut Vec<Geometry>,
+    sampling: Sampling,
+    outline: &mut Outline,
 ) -> Result<(), String> {
     const INTERVALS: usize = 3;
     let mut vertices = Vec::with_capacity((INTERVALS + 1).pow(2));
@@ -230,7 +426,10 @@ fn refine_field(
                     .map(|(w, c)| w * c.level[0])
                     .sum::<f64>()
             };
-            let value = at.map_or_else(|| Ok(blended()), |at| at(p, blended()))?;
+            let value = match at.filter(|_| sampling.at(i, j, INTERVALS)) {
+                Some(at) => at(p, blended())?,
+                None => blended(),
+            };
             // Only the group's own stations lend it ground; a neighbouring group's
             // field stays outside.
             let assigned = weights
@@ -249,8 +448,8 @@ fn refine_field(
             let b = a + 1;
             let c = b + INTERVALS + 1;
             let e = c - 1;
-            face([vertices[a], vertices[b], vertices[c]], parts);
-            face([vertices[a], vertices[c], vertices[e]], parts);
+            face([vertices[a], vertices[b], vertices[c]], outline);
+            face([vertices[a], vertices[c], vertices[e]], outline);
         }
     }
     Ok(())
@@ -259,7 +458,7 @@ fn refine_quad(
     corners: [Vertex; 4],
     level: f64,
     bed: &CoastDistance<'_>,
-    parts: &mut Vec<Geometry>,
+    outline: &mut Outline,
 ) -> Result<(), String> {
     // The drainage stations are spaced at three terrain samples. Recover those
     // intermediate elevations without changing the pass, basin or receiver.
@@ -295,8 +494,8 @@ fn refine_quad(
             let b = a + 1;
             let c = b + INTERVALS + 1;
             let e = c - 1;
-            face([vertices[a], vertices[b], vertices[c]], parts);
-            face([vertices[a], vertices[c], vertices[e]], parts);
+            face([vertices[a], vertices[b], vertices[c]], outline);
+            face([vertices[a], vertices[c], vertices[e]], outline);
         }
     }
     Ok(())
@@ -347,7 +546,7 @@ fn emergence(
     }
     let nx = ((b.2 - b.0) / step).ceil().max(1.) as usize;
     let ny = ((b.3 - b.1) / step).ceil().max(1.) as usize;
-    let mut parts = vec![];
+    let mut outline = Outline::default();
     let row = |j: usize| -> Result<Vec<Vertex>, String> {
         (0..=nx)
             .map(|i| {
@@ -367,15 +566,12 @@ fn emergence(
     for j in 1..=ny {
         let upper = row(j)?;
         for i in 0..nx {
-            face([previous[i], previous[i + 1], upper[i + 1]], &mut parts);
-            face([previous[i], upper[i + 1], upper[i]], &mut parts);
+            face([previous[i], previous[i + 1], upper[i + 1]], &mut outline);
+            face([previous[i], upper[i + 1], upper[i]], &mut outline);
         }
         previous = upper;
     }
-    if parts.is_empty() {
-        return Ok(None);
-    }
-    let Some(g) = k.union_all(&parts)? else {
+    let Some(g) = outline.geometry(k)? else {
         return Ok(None);
     };
     Ok(k.overlay(&g, shore, Overlay::Intersection)?
@@ -398,4 +594,80 @@ fn emergence_levels(
     })?;
     let before = base + cut + fill;
     Ok([base + cut + mouth.max(fill), -before.max(base)])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use atlas_gis::geometry::NativeGeos;
+
+    /// The unit squares at the given cells of a grid, as counter-clockwise faces.
+    fn outline(cells: &[(i32, i32)]) -> Outline {
+        let mut o = Outline::default();
+        for &(x, y) in cells {
+            let (x, y) = (f64::from(x), f64::from(y));
+            o.face(&[[x, y], [x + 1., y], [x + 1., y + 1.], [x, y + 1.]]);
+        }
+        o
+    }
+    fn polygons(g: &Geometry) -> Vec<&Vec<Vec<Position>>> {
+        match g {
+            Geometry::Polygon { coordinates } => vec![coordinates],
+            Geometry::MultiPolygon { coordinates } => coordinates.iter().collect(),
+            _ => vec![],
+        }
+    }
+
+    /// Faces that share edges become one outline, a ring of faces keeps its hole, and the
+    /// outlines cover the faces' area.
+    #[test]
+    fn faces_join_into_the_outline_of_their_union() {
+        let k = NativeGeos::new(0.001).unwrap();
+        let row = outline(&[(0, 0), (1, 0), (2, 0)])
+            .geometry(&k)
+            .unwrap()
+            .unwrap();
+        assert_eq!(polygons(&row).len(), 1);
+        assert!((k.area(&row).unwrap() - 3.).abs() < 1e-9);
+
+        let around: Vec<_> = (0..3)
+            .flat_map(|x| (0..3).map(move |y| (x, y)))
+            .filter(|&c| c != (1, 1))
+            .collect();
+        let ring = outline(&around).geometry(&k).unwrap().unwrap();
+        assert_eq!(polygons(&ring).len(), 1);
+        assert_eq!(polygons(&ring)[0].len(), 2, "the hole was lost");
+        assert!((k.area(&ring).unwrap() - 8.).abs() < 1e-9);
+    }
+
+    /// Where pieces touch at a single point the outline stays valid: faces meeting at a
+    /// corner stay apart, and an inlet of the outside reaching the edge at one point is a
+    /// hole touching the shell.
+    #[test]
+    fn outlines_that_touch_at_a_point_stay_valid() {
+        let k = NativeGeos::new(0.001).unwrap();
+        let corner = outline(&[(0, 0), (1, 1)]).geometry(&k).unwrap().unwrap();
+        assert_eq!(polygons(&corner).len(), 2);
+        assert!((k.area(&corner).unwrap() - 2.).abs() < 1e-9);
+
+        // Two pieces touching at the very vertex the chaining starts from.
+        let mut pinch = Outline::default();
+        pinch.face(&[[0., 0.], [1., 0.5], [0.5, 1.]]);
+        pinch.face(&[[0., 0.], [0.5, -1.], [1., -0.5]]);
+        let pinch = pinch.geometry(&k).unwrap().unwrap();
+        assert_eq!(polygons(&pinch).len(), 2);
+        assert!(k.canonical(&pinch).is_ok(), "invalid outline");
+
+        // A notch of the outside reaching the region's edge at a single point: a hole
+        // touching the shell there, not one ring through the point twice.
+        let mut notch = Outline::default();
+        notch.face(&[[0., 0.], [1.5, 0.], [1., 1.], [0., 1.]]);
+        notch.face(&[[1.5, 0.], [3., 0.], [3., 1.], [2., 1.]]);
+        notch.face(&[[0., 1.], [1., 1.], [2., 1.], [3., 1.], [3., 2.], [0., 2.]]);
+        let notch = notch.geometry(&k).unwrap().unwrap();
+        assert_eq!(polygons(&notch).len(), 1);
+        assert_eq!(polygons(&notch)[0].len(), 2, "the notch is not a hole");
+        assert!(k.canonical(&notch).is_ok(), "invalid outline");
+        assert!((k.area(&notch).unwrap() - 5.5).abs() < 1e-9);
+    }
 }

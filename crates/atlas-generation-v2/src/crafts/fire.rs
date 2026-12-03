@@ -63,17 +63,8 @@ pub(super) fn realize(
 ) -> Result<CraftProduct, String> {
     let k = g.d.kernel;
     let s = &terrain.structure;
-    let provinces = k.index(
-        &s.provinces
-            .iter()
-            .map(|p| p.geometry.clone())
-            .collect::<Vec<_>>(),
-    )?;
-    let material = |p: Point| {
-        Ok(provinces
-            .nearest(Position::XY(p))?
-            .map(|n| s.provinces[n].material))
-    };
+    let provinces = crate::structure::ProvinceLocator::new(k, &s.provinces)?;
+    let material = |p: Point| Ok(provinces.at(p)?.map(|n| s.provinces[n].material));
     let faults: Vec<_> = s.belts.iter().map(|b| (b.geometry(), b.width)).collect();
     let wind = up.get::<Wind>()?;
     let wind = |p: Point| wind.sample(p).map(|w| w.vector);

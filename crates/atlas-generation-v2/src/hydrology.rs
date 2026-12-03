@@ -83,14 +83,7 @@ impl<'a> Domain<'a> {
         let world = terrain.coordinates();
         let coasts = std::rc::Rc::new(terrain.continents.index_for(k, world, terrain.frame)?);
         let shore = coasts.clone();
-        let rocks = k.index(
-            &terrain
-                .structure
-                .provinces
-                .iter()
-                .map(|p| p.geometry.clone())
-                .collect::<Vec<_>>(),
-        )?;
+        let rocks = crate::structure::ProvinceLocator::new(k, &terrain.structure.provinces)?;
         let mut craters = Vec::new();
         let mut protected = Vec::new();
         for form in &terrain.forms.forms {
@@ -115,7 +108,7 @@ impl<'a> Domain<'a> {
         let sample = move |p: Point| -> Result<Site, String> {
             let coast = coasts.distance(p)?;
             let material = rocks
-                .nearest(Position::XY(p))?
+                .at(p)?
                 .map(|i| terrain.structure.provinces[i].material);
             let canonical = [
                 world.width().map_or(p[0], |w| {
@@ -172,6 +165,14 @@ impl<'a> Domain<'a> {
             bed_height: Some(Box::new(move |p| bed.height(p, fidelity))),
             sample: Box::new(sample),
         })
+    }
+    /// Signed metres to the coast at `p`, positive on land, without sampling the rest of
+    /// the site.
+    pub(crate) fn coast(&self, p: Point) -> Result<f64, String> {
+        match &self.coast_distance {
+            Some(coast) => coast(p),
+            None => Ok((self.sample)(p)?.coast),
+        }
     }
     pub(crate) fn id(&self, kind: &str, i: usize) -> Id {
         self.lineage.own(kind, &i.to_string())
@@ -377,18 +378,62 @@ impl Shaping {
 pub struct Earthworks<'a> {
     amendments: &'a [Amendment],
     kernel: &'a dyn SpatialKernel,
+    /// The works' supports by their bounds, and each support prepared.
     index: atlas_map::spatial::BoundsIndex,
+    supports: Vec<std::rc::Rc<dyn atlas_map::spatial::AreaMask>>,
+    /// The segments of works laid along lines, each named by its work's position, and
+    /// the furthest any of them reaches.
+    lines: crate::spatial::LineIndex,
+    reach: f64,
+    /// Works about a point, by their reach, and those points.
+    points: atlas_map::spatial::BoundsIndex,
+    at_points: Vec<(usize, Point)>,
+    /// Works laid over an area, measured by the kernel.
+    areal: Vec<usize>,
 }
 impl<'a> Earthworks<'a> {
     pub fn new(k: &'a dyn SpatialKernel, amendments: &'a [Amendment]) -> Result<Self, String> {
         let mut index = atlas_map::spatial::BoundsIndex::default();
-        for a in amendments {
+        let mut supports = Vec::with_capacity(amendments.len());
+        let mut segments = vec![];
+        let mut points = atlas_map::spatial::BoundsIndex::default();
+        let mut at_points = vec![];
+        let mut areal = vec![];
+        let mut reach: f64 = 0.;
+        for (i, a) in amendments.iter().enumerate() {
             index.push(k.bounds(&a.support)?);
+            supports.push(k.prepare_area(&a.support)?);
+            match &a.axis {
+                Geometry::Point { coordinates } => {
+                    let p = crate::spatial::xy(*coordinates);
+                    let r = a.radius_m;
+                    points.push(Bounds(p[0] - r, p[1] - r, p[0] + r, p[1] + r));
+                    at_points.push((i, p));
+                }
+                Geometry::Polygon { .. } | Geometry::MultiPolygon { .. } => areal.push(i),
+                axis => {
+                    reach = reach.max(a.radius_m);
+                    for path in crate::spatial::trace_paths(axis) {
+                        for w in path.windows(2) {
+                            let (s, e) = (crate::spatial::xy(w[0]), crate::spatial::xy(w[1]));
+                            if s != e {
+                                segments.push((Id(i as u128), s, e));
+                            }
+                        }
+                    }
+                }
+            }
         }
         Ok(Self {
             amendments,
             kernel: k,
             index,
+            supports,
+            lines: crate::spatial::LineIndex::new(segments),
+            reach,
+            points,
+            at_points,
+            areal,
         })
     }
     pub fn displacement(&self, p: Point) -> Result<f64, String> {
@@ -420,16 +465,39 @@ impl<'a> Earthworks<'a> {
         })?;
         Ok(base_bed_m < 0. && base_bed_m + delta >= 0.)
     }
+    /// Each work whose support holds `p` and whose axis lies within its radius, with the
+    /// displacement it makes there. A work further than its radius displaces nothing.
     fn visit(&self, p: Point, mut f: impl FnMut(&Amendment, f64)) -> Result<(), String> {
+        let mut near: Vec<(usize, f64)> = vec![];
+        let mut reach = |i: usize, d: f64| {
+            if d < self.amendments[i].radius_m {
+                match near.iter_mut().find(|n| n.0 == i) {
+                    Some(n) => n.1 = n.1.min(d),
+                    None => near.push((i, d)),
+                }
+            }
+        };
+        for (id, d, _, _) in self.lines.sections(p, self.reach) {
+            reach(id.0 as usize, d.abs());
+        }
+        for n in self.points.query(Bounds(p[0], p[1], p[0], p[1])) {
+            let (i, q) = self.at_points[n];
+            reach(i, (q[0] - p[0]).hypot(q[1] - p[1]));
+        }
         let here = point(p);
         for i in self.index.query(Bounds(p[0], p[1], p[0], p[1])) {
-            let a = &self.amendments[i];
-            if !self.kernel.relation(&a.support, &here, Predicate::Covers)? {
+            if self.areal.contains(&i) {
+                reach(i, self.kernel.distance(&self.amendments[i].axis, &here)?);
+            }
+        }
+        near.sort_by_key(|n| n.0);
+        for (i, d) in near {
+            if !self.supports[i].covers(&here)? {
                 continue;
             }
-            let r = (self.kernel.distance(&a.axis, &here)? / a.radius_m).clamp(0., 1.);
-            let v = a.displacement_m * (1. - r.powi(2)).powi(2);
-            f(a, v);
+            let a = &self.amendments[i];
+            let r = (d / a.radius_m).clamp(0., 1.);
+            f(a, a.displacement_m * (1. - r.powi(2)).powi(2));
         }
         Ok(())
     }

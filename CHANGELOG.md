@@ -8,11 +8,15 @@ All notable user-visible changes are recorded here.
   ground. Language families spread over the land after hydrology, each speaking with
   one of the atlas naming cultures. Rivers, ranges and seas keep the names of the
   family that first spoke over them. Settlements, realms and peoples take the living
-  language of their region.
+  language of their region. Layers that hold places show their names by default.
   [Generation guide](docs/generation.md#stages-after-geology)
 
+- Generating a world takes about half as long, and publishing it about a fifth.
+  Hydrology runs about eight times faster.
+
 - Publication now shows places rather than every working record. Records kept only
-  for later processes stay out of the map. Nearby ranges, forests, deserts and marshes
+  for later processes stay out of the map: small streams, soils, cover, resources,
+  hazards, fault traces and rock provinces among them. Nearby ranges, forests, deserts and marshes
   join into one named place, and land is a continent or an island by its size.
   [Generation guide](docs/generation.md#stages-after-geology)
 

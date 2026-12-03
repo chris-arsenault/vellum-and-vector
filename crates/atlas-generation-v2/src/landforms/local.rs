@@ -29,12 +29,7 @@ impl Landforms {
             .map(|w| source.in_chart(kernel, frame, w, false))
             .transpose()?;
         let structure = images.as_ref().unwrap_or(source);
-        let shapes: Vec<_> = structure
-            .provinces
-            .iter()
-            .map(|p| p.geometry.clone())
-            .collect();
-        let provinces = kernel.index(&shapes)?;
+        let provinces = crate::structure::ProvinceLocator::new(kernel, &structure.provinces)?;
         let source = parent.land()?;
         let images = width
             .map(|w| source.in_chart(kernel, frame, w, true))
@@ -47,13 +42,9 @@ impl Landforms {
         let rate = controls.density / spacing.powi(2);
         let sites = draw.poisson_points(0, frame, rate, |_| rate)?;
         for (i, center) in sites.into_iter().enumerate() {
-            let Some((index, distance)) = provinces.nearest_with_distance(Position::XY(center))?
-            else {
+            let Some(index) = provinces.containing(center)? else {
                 continue;
             };
-            if distance > 0. {
-                continue;
-            }
             let province = &structure.provinces[index];
             let chance = draw
                 .about(&province.id.to_bytes())

@@ -151,7 +151,7 @@ fn deep_rays_stay_in_water_and_land_veins_follow_a_fracture() {
         )
         .unwrap());
     let center = pressure.origin;
-    let rays = result.forcing(&k).unwrap();
+    let rays = result.forcing();
     let convergence = rays.at(center, -2100.).unwrap();
     assert!(convergence.pressure_wake > 2.);
     assert_eq!(convergence.pressure_source, Some(pressure.id));
@@ -225,7 +225,7 @@ fn region_recovers_an_exterior_ray_source_without_founding_a_new_locus() {
         .iter()
         .any(|s| s.id == source.id && s.origin == source.origin));
     let q = [x, y];
-    let f = child.forcing(&k).unwrap().at(q, -500.).unwrap();
+    let f = child.forcing().at(q, -500.).unwrap();
     assert_eq!(f.pressure_source, Some(source.id));
     assert!(f.pressure_upwelling > 0.1);
     assert!(child

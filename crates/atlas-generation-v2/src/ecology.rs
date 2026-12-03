@@ -83,7 +83,7 @@ pub struct Domain<'a> {
     dry: Option<Rc<dyn AreaMask>>,
     supports: &'a [Support],
     heights: crate::elevation::Evaluator<'a>,
-    rocks: Box<dyn SpatialIndex + 'a>,
+    rocks: crate::structure::ProvinceLocator<'a>,
     materials: Vec<Material>,
     climate: &'a dyn Fn(Point) -> Result<Atmosphere, String>,
 }
@@ -106,25 +106,20 @@ impl<'a> Domain<'a> {
         let land = wrap
             .map(|w| t.continents.in_chart(k, frame, w, true))
             .transpose()?;
-        let rock = wrap
-            .map(|w| t.structure.in_chart(k, frame, w, true))
-            .transpose()?;
         let land = land.as_ref().unwrap_or(&t.continents);
-        let rock = rock.as_ref().unwrap_or(&t.structure);
+        // Landmasses are mostly separate pieces of land: they are dissolved only where they
+        // meet (copies across a wrapping seam), each cut to the frame, and to a footprint
+        // only where the map has one.
         let mut pieces = Vec::new();
         for m in &land.land {
             if let Some(g) = k.clip_by_rect(&m.geometry, frame)?.and_then(polygon) {
-                pieces.push(g);
+                pieces.extend(atlas_map::regions::parts(&g));
             }
         }
-        let mut area = if pieces.is_empty() {
-            None
-        } else {
-            k.union_all(&pieces)?.and_then(polygon)
-        };
-        if let Some(g) = area {
+        let mut area = crate::spatial::gather(k, pieces)?;
+        if let (Some(g), Some(_)) = (area.as_ref(), t.footprint.as_ref()) {
             area = k
-                .overlay(&g, &outline, Overlay::Intersection)?
+                .overlay(g, &outline, Overlay::Intersection)?
                 .and_then(polygon);
         }
         let lakes: Vec<_> = supports
@@ -138,7 +133,6 @@ impl<'a> Domain<'a> {
             }
         }
         let dry = area.as_ref().map(|g| k.prepare_area(g)).transpose()?;
-        let shapes: Vec<_> = rock.provinces.iter().map(|p| p.geometry.clone()).collect();
         Ok(Self {
             k,
             terrain: t,
@@ -148,16 +142,22 @@ impl<'a> Domain<'a> {
             supports,
             detail,
             lineage,
-            rocks: k.index(&shapes)?,
+            rocks: crate::structure::ProvinceLocator::new(k, &t.structure.provinces)?
+                .wrapping(t.coordinates()),
             heights: t.evaluator(k)?,
-            materials: rock.provinces.iter().map(|p| p.material).collect(),
+            materials: t.structure.provinces.iter().map(|p| p.material).collect(),
             climate,
         })
     }
+    /// The dry part of `g`: `g` itself where dry ground holds all of it, else cut to it.
     fn dry(&self, g: &Geometry) -> Result<Option<Geometry>, String> {
-        self.dry
-            .as_ref()
-            .map_or(Ok(None), |dry| Ok(dry.intersection(g)?.and_then(polygon)))
+        let Some(dry) = self.dry.as_ref() else {
+            return Ok(None);
+        };
+        if dry.covers(g)? {
+            return Ok(Some(g.clone()));
+        }
+        Ok(dry.intersection(g)?.and_then(polygon))
     }
     fn capture(&self, g: &Geometry) -> Result<Option<Geometry>, String> {
         let shape = atlas_publication::features::chart::working(
@@ -180,7 +180,7 @@ impl<'a> Domain<'a> {
         let y = self.heights.height([p[0], p[1] + h], resolution)?;
         let rock = self
             .rocks
-            .nearest(Position::XY(p))?
+            .at(p)?
             .map(|i| self.materials[i])
             .unwrap_or(Material::Shield);
         let air = (self.climate)(p)?;

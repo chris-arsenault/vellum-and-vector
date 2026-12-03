@@ -1120,10 +1120,7 @@ fn shore(d: &Domain<'_>, land: Point, mut sea: Point) -> Result<Point, String> {
     let mut b = sea;
     for _ in 0..15 {
         let p = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
-        let distance = match &d.coast_distance {
-            Some(coast) => coast(p)?,
-            None => (d.sample)(p)?.coast,
-        };
+        let distance = d.coast(p)?;
         if distance >= 0. {
             a = p;
         } else {

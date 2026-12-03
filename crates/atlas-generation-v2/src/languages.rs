@@ -6,15 +6,11 @@
 //! ranges and seas come from these families.
 use crate::{
     chance::{ticket, Chance, Front},
-    crafts::{
-        lattice::{Lattice, Region},
-        Ground,
-    },
+    crafts::{lattice::Lattice, Ground},
     hydrology::{StationGrid, WaterNetwork},
     spatial::Point,
-    stage::ProcessFeature,
 };
-use atlas_map::{Geometry, Id};
+use atlas_map::Id;
 use serde::{Deserialize, Serialize};
 #[cfg(test)]
 mod tests;
@@ -56,7 +52,6 @@ pub struct Family {
     pub id: Id,
     pub homeland: Point,
     pub voice: Voice,
-    pub extent: Geometry,
 }
 /// How a family sounds: an atlas naming culture, and a seed that keeps its names apart
 /// from another family's on the same culture.
@@ -72,11 +67,14 @@ pub struct Voice {
 pub struct LanguageFamilies {
     pub families: Vec<Family>,
     pub grid: Option<StationGrid>,
-    /// Each station's family, as an index into `families`; none at sea or unreached.
+    /// Each station's family, as an index into `families`: on land the family whose
+    /// speech reached it first, at sea the family of its nearest shore; none where neither
+    /// reached.
     pub ground: Vec<Option<u16>>,
 }
 impl LanguageFamilies {
-    /// The family whose speech reached `p` first, if any did.
+    /// The family whose speech reached `p` first, or at sea the family of the nearest
+    /// shore, whose speakers named its waters.
     pub fn at(&self, p: Point) -> Option<&Family> {
         let grid = self.grid.as_ref()?;
         let c = grid.around(p)?;
@@ -86,18 +84,6 @@ impl LanguageFamilies {
             .copied()
             .flatten()
             .map(|f| &self.families[f as usize])
-    }
-    pub fn features(&self) -> Vec<ProcessFeature> {
-        self.families
-            .iter()
-            .map(|f| ProcessFeature {
-                id: f.id,
-                layer: "cultures",
-                kind: "language-family".into(),
-                geometry: f.extent.clone(),
-                attributes: serde_json::json!({"voice": f.voice.culture, "homeland": f.homeland}),
-            })
-            .collect()
     }
     /// Spread the families of a world from their homelands over its ground.
     pub(crate) fn spread(
@@ -110,31 +96,60 @@ impl LanguageFamilies {
         let homelands = homelands(&l, &rivers, c);
         let first = settle(&l, &rivers, &homelands);
         let voices = voices(&l, &first, homelands.len(), g.seed);
-        let mut families = vec![];
-        for (n, &home) in homelands.iter().enumerate() {
-            let values: Vec<f64> = (0..l.len())
-                .map(|i| if first[i] == Some(n as u16) { 1. } else { -1. })
-                .collect();
-            let parts: Vec<Geometry> = l
-                .regions(&values, true)?
-                .into_iter()
-                .map(|Region { geometry, .. }| geometry)
-                .collect();
-            let Some(extent) = g.d.kernel.union_all(&parts)? else {
-                continue;
-            };
-            families.push(Family {
+        let families = homelands
+            .iter()
+            .zip(voices)
+            .map(|(&home, voice)| Family {
                 id: g.d.id("language family", home),
                 homeland: g.m.points[home],
-                voice: voices[n].clone(),
-                extent,
-            });
-        }
+                voice,
+            })
+            .collect();
         Ok(Self {
             families,
             grid: Some(g.m.grid(g.d.wrap)),
-            ground: first,
+            ground: shores(&l, first),
         })
+    }
+}
+/// The sea's stations take the family of their nearest shore, by distance across the
+/// lattice; land keeps the family that reached it.
+fn shores(l: &Lattice<'_, '_>, mut ground: Vec<Option<u16>>) -> Vec<Option<u16>> {
+    use std::{cmp::Reverse, collections::BinaryHeap};
+    let mut best = vec![f64::INFINITY; l.len()];
+    let mut queue = BinaryHeap::new();
+    for (i, f) in ground.iter().enumerate() {
+        if f.is_some() {
+            best[i] = 0.;
+            queue.push((Reverse(Metres(0.)), i));
+        }
+    }
+    while let Some((Reverse(Metres(d)), i)) = queue.pop() {
+        if d > best[i] {
+            continue;
+        }
+        for (j, step) in l.neighbors(i) {
+            if l.sea(j) && d + step < best[j] {
+                best[j] = d + step;
+                ground[j] = ground[i];
+                queue.push((Reverse(Metres(d + step)), j));
+            }
+        }
+    }
+    ground
+}
+/// A distance ordered for the shore search.
+#[derive(PartialEq)]
+struct Metres(f64);
+impl Eq for Metres {}
+impl PartialOrd for Metres {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for Metres {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.0.total_cmp(&other.0)
     }
 }
 fn river_stations(l: &Lattice<'_, '_>, water: &WaterNetwork) -> Vec<bool> {

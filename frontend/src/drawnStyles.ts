@@ -58,8 +58,15 @@ export function drawnLayerStyles(styles: LayerStyle[], faultTypeId?: string) {
     labels: [
       "settlements",
       "sovereignty",
+      "realms",
+      "landmasses",
+      "oceans",
       "rivers",
       "lakes",
+      "biomes",
+      "climate",
+      "cultures",
+      "landmarks",
       "roads",
       "ecology",
       "pois",
@@ -101,7 +108,12 @@ function drawingVisible(f: RenderFeature, style: LayerStyle, c: DrawnStyleContex
   return !c.view.overrides[f.id]?.hidden && !hiddenFault(f, style, c);
 }
 function labelEnabled(f: RenderFeature, style: LayerStyle, c: DrawnStyleContext) {
-  return style.labels && c.view.labels && !c.view.overrides[f.id]?.labelHidden;
+  return (
+    style.labels &&
+    c.view.labels &&
+    f.attributes.nameStatus !== "label" &&
+    !c.view.overrides[f.id]?.labelHidden
+  );
 }
 const renderShapes = new WeakMap<Geometry, import("ol/geom/Geometry.js").default>();
 function applyDrawingShape(styles: Style[], shape: Geometry) {

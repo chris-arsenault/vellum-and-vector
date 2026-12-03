@@ -71,6 +71,64 @@ pub(crate) fn trace_paths(g: &Geometry) -> Vec<Vec<Position>> {
     append(g, &mut out);
     out
 }
+/// One area from polygons that mostly do not meet: those that intersect another are
+/// unioned with it, the rest gathered as they are, so the geometry engine only dissolves
+/// where pieces actually overlap.
+pub(crate) fn gather(
+    k: &dyn atlas_map::spatial::SpatialKernel,
+    polygons: Vec<Geometry>,
+) -> Result<Option<Geometry>, String> {
+    let mut index = atlas_map::spatial::BoundsIndex::default();
+    let mut bounds = vec![];
+    for g in &polygons {
+        let b = k.bounds(g)?;
+        index.push(b);
+        bounds.push(b);
+    }
+    let mut group: Vec<usize> = (0..polygons.len()).collect();
+    fn root(group: &mut [usize], mut i: usize) -> usize {
+        while group[i] != i {
+            group[i] = group[group[i]];
+            i = group[i];
+        }
+        i
+    }
+    for (i, &b) in bounds.iter().enumerate() {
+        for j in index.query(b) {
+            if j > i
+                && root(&mut group, i) != root(&mut group, j)
+                && k.relation(
+                    &polygons[i],
+                    &polygons[j],
+                    atlas_map::spatial::Predicate::Intersects,
+                )?
+            {
+                let (a, c) = (root(&mut group, i), root(&mut group, j));
+                group[c] = a;
+            }
+        }
+    }
+    let mut groups = BTreeMap::<usize, Vec<Geometry>>::new();
+    for (i, g) in polygons.into_iter().enumerate() {
+        groups.entry(root(&mut group, i)).or_default().push(g);
+    }
+    let mut parts = vec![];
+    for (_, members) in groups {
+        let merged = match members.len() {
+            1 => members.into_iter().next(),
+            _ => k.union_all(&members)?,
+        };
+        parts.extend(merged.iter().flat_map(atlas_map::regions::parts));
+    }
+    let coordinates: Vec<_> = parts
+        .into_iter()
+        .filter_map(|p| match p {
+            Geometry::Polygon { coordinates } => Some(coordinates),
+            _ => None,
+        })
+        .collect();
+    Ok((!coordinates.is_empty()).then_some(Geometry::MultiPolygon { coordinates }))
+}
 pub fn xy(p: Position) -> Point {
     let [x, y, _] = p.coordinates();
     [x, y]
@@ -253,5 +311,35 @@ impl<A> Graph<A> {
                 })
                 .collect(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use atlas_gis::geometry::NativeGeos;
+    use atlas_map::{regions::rectangle, spatial::SpatialKernel};
+
+    /// Overlapping pieces are dissolved into one and separate ones kept apart, and the
+    /// whole is a valid area of the pieces' union.
+    #[test]
+    fn gathering_dissolves_only_pieces_that_meet() {
+        let k = NativeGeos::new(0.001).unwrap();
+        let area = gather(
+            &k,
+            vec![
+                rectangle(Bounds(0., 0., 2., 2.)),
+                rectangle(Bounds(1., 1., 3., 3.)),
+                rectangle(Bounds(10., 0., 11., 1.)),
+            ],
+        )
+        .unwrap()
+        .unwrap();
+        let Geometry::MultiPolygon { coordinates } = &area else {
+            panic!("expected several polygons");
+        };
+        assert_eq!(coordinates.len(), 2);
+        assert!(k.canonical(&area).is_ok(), "invalid area");
+        assert!((k.area(&area).unwrap() - 8.).abs() < 1e-9);
     }
 }

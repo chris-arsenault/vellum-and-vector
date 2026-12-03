@@ -59,7 +59,8 @@ episodes, so their evidence agrees:
 Language families follow hydrology and come before the crafts. Homelands are drawn where
 the land is habitable. Each family's speech spreads on a rough front: fast along rivers
 and coasts, slowed by height, drought and cold, and slowest across the sea. The first
-family to arrive owns the ground. Each family speaks with one of the five atlas naming
+family to arrive owns the ground, and each sea takes the family of its nearest shore.
+Families are not published as features. Each family speaks with one of the five atlas naming
 cultures in `atlas-names`, each built on a corpus of real place names. Neighbouring
 families use different cultures where possible. A culture's language descends from the
 family at its seat.
@@ -67,7 +68,9 @@ family at its seat.
 Publication decides what the map shows. Every product offers its records to the
 gazetteer in `atlas-generation-v2`, which gives each kind one treatment:
 
-- A **reference** record stays in its product for later processes and is not shown.
+- A **reference** record stays in its product for later processes and is not shown:
+  small streams and distributaries, soils, surface cover, resources, hazards, fault
+  traces, rock provinces, magic source records, communities and economic detail.
 - A **mapped** record is shown as it is.
 - A **place** is shown and named.
 
@@ -275,6 +278,25 @@ previous mesh took 8.92 s and 7.53 s respectively. Run the
 make local-up
 time scripts/local-atlas.sh world --name Timing-42 --seed 42 --width 6000000 --height 3000000
 ```
+
+## Spatial representations
+
+Generation asks the same spatial questions millions of times, so each is answered from a
+structure built once rather than by the geometry engine per point:
+
+- **Which rock is here.** `structure::ProvinceLocator` finds the province holding a
+  point through an index of province envelopes and each outline prepared once. Terrain
+  height, drainage stations, ecology and Fire use it.
+- **The outline of a field over the lattice.** Lakes, glaciers, landforms, craft
+  landscapes and old shores trace their boundary from the lattice faces directly: edges
+  two inside faces share cancel, and the rest chain into rings, split where a ring
+  passes a vertex twice. No union of cell pieces.
+- **Reach of a line.** Magic forcing and terrain earthworks keep their lines as segments
+  in `spatial::LineIndex`, searched at their own reach, with supports prepared once.
+- **Land as one area.** Landmasses are gathered as they are; only pieces that meet,
+  such as copies across a wrapping seam, are dissolved (`spatial::gather`).
+- **Shapes inside a mask.** Charting, publication and dry-land cuts keep a shape whole
+  when its mask covers it, and cut only the shapes that cross it.
 
 ## Libraries and checks
 

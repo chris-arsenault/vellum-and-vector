@@ -74,7 +74,14 @@ in a container built from `scripts/profile/` with `CAP_PERFMON` in the host PID
 namespace, and finds the server by name. Each profile is written to
 `.artifacts/local-atlas/profiles/<time>/`: `perf.data` and `report.txt`, the share of
 samples per function. `CALL_GRAPH=dwarf` also records unwound call stacks for
-`perf report -i perf.data` inside the same image.
+`perf report -i perf.data` inside the same image; unwinding stops inside GEOS, so
+callers of geometry-engine work do not show.
+
+To attribute time to a stage, start a candidate with `{"action":"start","seed":42}`,
+which runs geology only, and send `{"action":"vary","candidate":"<id>","change":{"kind":"advance"}}`
+once per stage. Each reply's wall time is that stage, plus the fixed cost of a candidate
+reply (an advance with no stage left). Profile a single stage by starting
+`make local-profile` just before its advance.
 
 ## Historical process unit tests
 

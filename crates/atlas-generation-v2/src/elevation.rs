@@ -7,7 +7,7 @@ use crate::{
     surface::Surface,
 };
 use atlas_map::{
-    spatial::{BoundsIndex, SpatialIndex, SpatialKernel},
+    spatial::{BoundsIndex, SpatialKernel},
     Bounds, Id, Position,
 };
 use serde::{Deserialize, Serialize};
@@ -96,7 +96,7 @@ pub struct Evaluator<'a> {
     source: Terrain,
     coasts: CoastIndex,
     belts: Option<BeltRelief>,
-    provinces: Box<dyn SpatialIndex + 'a>,
+    provinces: crate::structure::ProvinceLocator<'a>,
     envelopes: BoundsIndex,
     nearby: RefCell<Vec<usize>>,
     ridges: Vec<LineIndex>,
@@ -445,13 +445,7 @@ impl Terrain {
     ) -> Result<Evaluator<'a>, String> {
         let coasts = self.continents.index_in(kernel, Some(self.coordinates()))?;
         let seafloor = Seafloor::new(kernel, &self, &coasts)?;
-        let shapes: Vec<_> = self
-            .structure
-            .provinces
-            .iter()
-            .map(|p| p.geometry.clone())
-            .collect();
-        let provinces = kernel.index(&shapes)?;
+        let provinces = crate::structure::ProvinceLocator::new(kernel, &self.structure.provinces)?;
         let relief = relief::Relief::new(self.seed)?;
         let mut envelopes = BoundsIndex::default();
         let ridges = self
@@ -623,8 +617,8 @@ impl Evaluator<'_> {
         if edge == 0. {
             return Ok(base);
         }
-        let substrate = self.provinces.nearest_with_distance(Position::XY(p))?;
-        let grain = substrate.map_or(0., |(i, _)| {
+        let substrate = self.provinces.at(p)?;
+        let grain = substrate.map_or(0., |i| {
             let province = &terrain.structure.provinces[i];
             let (s, c) = province.bearing.sin_cos();
             let (x, y) = (p[0] - province.center[0], p[1] - province.center[1]);
@@ -678,8 +672,8 @@ impl Evaluator<'_> {
             .height(terrain.coordinates(), p, fidelity, terrain.roughness, |q| {
                 Ok(self
                     .provinces
-                    .nearest_with_distance(Position::XY(q))?
-                    .map(|(i, _)| terrain.structure.provinces[i].material))
+                    .at(q)?
+                    .map(|i| terrain.structure.provinces[i].material))
             })
     }
     /// How far the shore's lowland ramp reaches inland: a cliffed coast rises within a

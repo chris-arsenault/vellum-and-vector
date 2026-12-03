@@ -87,12 +87,19 @@ export function matchesTextFilter(feature: RenderFeature, style: LayerStyle) {
       .includes(style.filter.toLowerCase())
   );
 }
+/** A record named only by its type ("Cirques 12") draws without a label. */
+function labelling(feature: RenderFeature, style: LayerStyle): LayerStyle {
+  return style.labels && feature.attributes.nameStatus === "label"
+    ? { ...style, labels: false }
+    : style;
+}
 export function featureStyle(
   feature: RenderFeature,
-  style: LayerStyle,
+  layerStyle: LayerStyle,
   resolution: number,
   realScale?: boolean
 ) {
+  const style = labelling(feature, layerStyle);
   if (!matchesTextFilter(feature, style)) return [];
   if (feature.kind === "settlement") return settlementStyle(feature, style);
   if (feature.kind === "politicalRegion")

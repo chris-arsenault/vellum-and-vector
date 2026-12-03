@@ -76,5 +76,8 @@ fn families_cover_the_land_and_answer_where_they_are_spoken() {
         families.families.len()
     );
     assert!(families.at([200_000., 200_000.]).is_some());
-    assert!(families.at([200_000., 5_000.]).is_none(), "a family at sea");
+    // The sea takes the family of its nearest shore.
+    let shore = families.at([200_000., 25_000.]).map(|f| f.id);
+    assert!(shore.is_some());
+    assert_eq!(families.at([200_000., 5_000.]).map(|f| f.id), shore);
 }

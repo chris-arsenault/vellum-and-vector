@@ -15,7 +15,7 @@ pub(super) fn languages(
     lineage: Lineage,
 ) -> Result<Outcome, String> {
     let terrain = g.terrain_before(k, Some(up.owner()))?;
-    let climate = physical::station_climate(k, up)?;
+    let climate = physical::station_climate(up)?;
     let d = Domain::new(k, &terrain, stage.settings, lineage, &climate)?;
     let m = Mesh::sample(&d, seed)?;
     let ground = Ground { d: &d, m: &m, seed };
@@ -36,7 +36,7 @@ pub(super) fn craft(
 ) -> Result<Outcome, String> {
     let id = up.owner();
     let terrain = g.terrain_before(k, Some(id))?;
-    let climate = physical::station_climate(k, up)?;
+    let climate = physical::station_climate(up)?;
     let d = Domain::new(k, &terrain, stage.settings, lineage, &climate)?;
     let m = Mesh::sample(&d, seed)?;
     let ground = Ground { d: &d, m: &m, seed };

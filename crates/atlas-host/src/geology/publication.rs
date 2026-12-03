@@ -9,9 +9,9 @@ use atlas_generation_v2::{
 };
 use atlas_gis::{map_files::MapFiles, map_store::MapAccess};
 use atlas_map::{
-    spatial::{Overlay, SpatialKernel},
-    Bounds, Geometry, Id, LayerCatalog, LayerSource, MapDescriptor, MapFeature, MapFeatureCatalog,
-    MapLayer, MapRef, Position, PublicationBatch, PublishedAsset, VectorSource,
+    spatial::SpatialKernel, Bounds, Geometry, Id, LayerCatalog, LayerSource, MapDescriptor,
+    MapFeature, MapFeatureCatalog, MapLayer, MapRef, Position, PublicationBatch, PublishedAsset,
+    VectorSource,
 };
 use atlas_publication::{
     catalogue::{Catalogue, Layer},
@@ -203,12 +203,15 @@ fn land_facts(m: &atlas_generation_v2::continents::Landmass) -> Value {
         }
     }
 }
+/// A shape as the map shows it: whole where the map's footprint holds it, else cut to it.
 fn published_shape(
-    k: &dyn SpatialKernel,
     shape: &Geometry,
-    mask: &Geometry,
+    mask: &dyn atlas_map::spatial::AreaMask,
 ) -> Result<Option<Geometry>, String> {
-    let Some(geometry) = k.overlay(shape, mask, Overlay::Intersection)? else {
+    if mask.covers(shape)? {
+        return Ok(Some(shape.clone()));
+    }
+    let Some(geometry) = mask.intersection(shape)? else {
         return Ok(None);
     };
     let geometry = match shape {
@@ -258,6 +261,7 @@ fn records(
         magic: &[],
     };
     let mask = atlas_map::regions::as_geometry(&map.footprint);
+    let footprint = k.prepare_area(&mask)?;
     let coords = g.terrain()?.coordinates();
     let mut rows = vec![];
     // Every published feature has its own identity; a second one under the same identity
@@ -289,7 +293,7 @@ fn records(
         } else {
             shape.clone()
         };
-        let Some(geometry) = published_shape(k, &working, &mask)? else {
+        let Some(geometry) = published_shape(&working, footprint.as_ref())? else {
             return Ok(());
         };
         let mut attributes = attributes.as_object().cloned().unwrap_or_default();
@@ -343,6 +347,12 @@ fn records(
                    owner: &str,
                    attributes: Value|
      -> Result<(), String> {
+        // A record kept only for later processes goes no further.
+        if atlas_generation_v2::gazetteer::treatment(layer, kind)
+            == atlas_generation_v2::gazetteer::Treatment::Reference
+        {
+            return Ok(());
+        }
         offers.push(atlas_generation_v2::gazetteer::Offer {
             id,
             layer: layer.into(),

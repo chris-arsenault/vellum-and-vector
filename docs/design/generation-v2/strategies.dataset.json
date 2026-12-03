@@ -148,7 +148,7 @@
     },
     {
       "Acceptance": "Distinct coherent landform definitions; inherited identities and boundary shapes preserved; elevation rerolls preserve accepted landforms while varying terrain detail.",
-      "Behavior": "Compose macro landform definitions from structural skeletons and provinces: branching ranges, plateau and basin envelopes, volcanic/crater shapes and scarps; assign feature-specific shape parameters and stable identities.",
+      "Behavior": "Compose macro landform definitions from structural skeletons and provinces: branching ranges, plateau and basin envelopes, volcanic/crater shapes and scarps; assign feature-specific shape parameters and stable identities. Each vent carries the years since it last erupted, from its setting: recent over a moving structure or sinking slab, long ago where the structure has stopped, and older with distance from a hot spot's head along its track; time wears the cone lower and gullied, and the vent is active, dormant or extinct by that age.",
       "Inherited and boundary inputs": "Accepted continental topology, geological provinces/structural grain and relief character, parent landform definitions/IDs and shared boundary anchors; authored geometry; no dependency on realized elevation.",
       "Map types": [
         "World"
@@ -192,7 +192,7 @@
     },
     {
       "Acceptance": "Vein versus impact distribution, deep-water rays with exposure/shielding, plausible deposition belts; changing seed or abundance yields distinct source geography while pinned sources persist. No unsupported origins or one generic influence raster.",
-      "Behavior": "Place Fire vein roots at eligible landward heat/fracture systems and fallen cores at actual impacts; cluster branches and debris according to source character. Seed Pressure in deep connected water, construct directional reflected ray support and exposed/shadowed coastal intersections. Compose Aurora deposition potential from latitude and high ground; retain candidate groundwater/Salt support without inventing actual later media. Honor explicit existing human evidence only; no natural Veil or Hallowed.",
+      "Behavior": "Place Fire vein roots at eligible landward heat/fracture systems and fallen cores at actual impacts; cluster branches and debris according to source character. A vein rooted at an extinct vent is spent. Seed Pressure in deep connected water, construct directional reflected ray support and exposed/shadowed coastal intersections. Compose Aurora deposition potential from latitude and high ground; retain candidate groundwater/Salt support without inventing actual later media. Honor explicit existing human evidence only; no natural Veil or Hallowed. Early forcing indexes vein and ray segments searched at their own reach, and sky deposition points apart.",
       "Inherited and boundary inputs": "World topology including longitude seam, land/submarine structure, impacts and terrain, authored source anchors, lore/medium enablement. Rays crossing longitude use joined geometry.",
       "Map types": [
         "World"
@@ -363,13 +363,13 @@
     },
     {
       "Acceptance": "River hierarchies connect to real outlets or closed basins, inland seas not mistaken for freshwater, lake and delta shapes fit terrain; different wet/dry settings yield different drainage density; no every-cell stream or clipping dead end.",
-      "Behavior": "Use effective surface to construct terrain-conforming watershed support and outlet/spill graph; differentiate ocean, inland marine, closed freshwater/saline and boundary outlets. Rank trunk and tributary initiation by contributing area, climatic water, melt and material, connect toward legitimate outlets; allocate lake extents from basin shape and supply. Co-compose major valleys, floodplains, deltas/estuaries and coastline effects as supported, atomically validate revised network and terrain.",
+      "Behavior": "Use effective surface to construct terrain-conforming watershed support and outlet/spill graph; differentiate ocean, inland marine, closed freshwater/saline and boundary outlets. Rank trunk and tributary initiation by contributing area, climatic water, melt and material, connect toward legitimate outlets; allocate lake extents from basin shape and supply. Co-compose major valleys, floodplains, deltas/estuaries and coastline effects as supported, atomically validate revised network and terrain. Read the world past for its evidence: each hollow fills again under the pluvial's climate and keeps the dry bed and old shoreline where that lake stood higher; rivers reaching the open sea run on down the shelf toward the glacial low stand as drowned valleys; low open coasts below the high stand keep raised shores. Outlines are traced from the drainage lattice's shared edges, not dissolved from cell pieces.",
       "Inherited and boundary inputs": "World signed terrain and basin geometry, land/sea topology, moisture/thermal/ice, substrate and marine exposure, pinned waterways/outlets; wrap world seams.",
       "Map types": [
         "World"
       ],
       "Process ID": "rivers-lakes",
-      "Realization": "Major directed river/lake/catchment graph, water-stage and significance character, major water landforms and effective geographic amendments.",
+      "Realization": "Major directed river/lake/catchment graph, water-stage and significance character, major water landforms (with pluvial lake beds, old shorelines, drowned valleys and raised shores) and effective geographic amendments.",
       "Resolution semantics": "World-scale basins, major river graph/lakes, channel significance and water-shaped relief; no precise widths/discharge for unresolvable tributaries.",
       "Status": "Implemented",
       "Strategy ID": "macro-drainage"
@@ -1009,6 +1009,37 @@
       "Resolution semantics": "True-size outcrops and ledges on the inherited substrate.",
       "Status": "Implemented",
       "Strategy ID": "local-landforms"
+    },
+    {
+      "Process ID": "world-past",
+      "Strategy ID": "drawn-past",
+      "Map types": [
+        "World",
+        "Region",
+        "City",
+        "Street",
+        "Real-scale"
+      ],
+      "Status": "Implemented",
+      "Behavior": "Draw a high stand, a glacial maximum and a pluvial from the seed and controls: ages, summer cooling, rain share and sea level. Refined maps keep their world's past.",
+      "Realization": "The world past product, read whole by every process that keeps evidence.",
+      "Inherited and boundary inputs": "A region's parent past, unchanged.",
+      "Resolution semantics": "One value per world; no spatial resolution.",
+      "Acceptance": "Ice, lakes, coasts, vents, spent veins and refugia agree with one past."
+    },
+    {
+      "Process ID": "language-families",
+      "Strategy ID": "first-speech",
+      "Map types": [
+        "World",
+        "Region"
+      ],
+      "Status": "Implemented",
+      "Behavior": "On the drainage station lattice, draw homelands by habitability in proportion to land and spread each family's speech on a rough front, fast along perennial rivers and coasts, slowed by height, drought and cold, slowest across the sea; the first family to arrive owns a station. The sea takes the family of its nearest shore by distance across the lattice. Voices are drawn from the atlas naming cultures, neighbours apart.",
+      "Realization": "Families with homelands and voices, and the family of each station; no published geometry.",
+      "Inherited and boundary inputs": "A region captures its parent's families.",
+      "Resolution semantics": "Drainage station spacing; point queries interpolate from the nearest stations.",
+      "Acceptance": "Families hold coherent irregular territories; place names change voice across their borders."
     }
   ]
 }

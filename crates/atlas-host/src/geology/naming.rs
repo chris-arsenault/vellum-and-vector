@@ -9,7 +9,7 @@ use atlas_generation_v2::{
     gazetteer::Offer,
     geography::Owned as _,
     geology::Geology,
-    languages::{Family, LanguageFamilies},
+    languages::LanguageFamilies,
 };
 use atlas_map::{
     spatial::{Predicate, SpatialKernel},
@@ -101,28 +101,15 @@ impl<'a> Namer<'a> {
                 return Ok(Some(language));
             }
         }
-        Ok(self.family(at)?.map(|f| Speaker {
-            culture: &f.voice.culture,
-            seed: f.voice.seed,
-        }))
-    }
-    /// The family whose speech reached `at` first, or the nearest family where none did.
-    fn family(&self, at: Position) -> Result<Option<&'a Family>, String> {
-        let Some(families) = self.families else {
-            return Ok(None);
-        };
-        if let Some(f) = families.at(xy(at)) {
-            return Ok(Some(f));
-        }
-        let here = Geometry::Point { coordinates: at };
-        let mut best: Option<(f64, &Family)> = None;
-        for f in &families.families {
-            let d = self.k.distance(&f.extent, &here)?;
-            if best.is_none_or(|(b, _)| d < b) {
-                best = Some((d, f));
-            }
-        }
-        Ok(best.map(|(_, f)| f))
+        // The land's places, and the sea's, are named by the family of their ground or
+        // nearest shore.
+        Ok(self
+            .families
+            .and_then(|families| families.at(xy(at)))
+            .map(|f| Speaker {
+                culture: &f.voice.culture,
+                seed: f.voice.seed,
+            }))
     }
     /// The living language whose region holds `at`, if it descends from a known family:
     /// it speaks with its family's culture, its names its own.
@@ -212,7 +199,7 @@ fn titled(kind: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use atlas_generation_v2::languages;
+    use atlas_generation_v2::languages::{self, Family};
     use atlas_gis::geometry::NativeGeos;
     use atlas_map::{regions::rectangle, Bounds, Id};
 
@@ -224,7 +211,20 @@ mod tests {
                 culture: culture.into(),
                 seed: u64::from(n),
             },
-            extent: rectangle(area),
+        }
+    }
+    /// Two families on a row of eleven 10 km stations: the west speaks the first, the
+    /// east the second.
+    fn west_and_east(west: Family, east: Family) -> LanguageFamilies {
+        LanguageFamilies {
+            families: vec![west, east],
+            grid: Some(atlas_generation_v2::hydrology::StationGrid {
+                bounds: Bounds(0., 0., 1.1e5, 1e4),
+                cols: 11,
+                rows: 1,
+                wrap: None,
+            }),
+            ground: (0..11).map(|c| Some(u16::from(c > 5))).collect(),
         }
     }
     fn place(n: u8, class: &str, kind: &str, area: Bounds) -> Offer {
@@ -249,10 +249,7 @@ mod tests {
         let k = NativeGeos::new(0.01).unwrap();
         let north = family(1, "fjords", Bounds(0., 0., 1e4, 1e4));
         let south = family(2, "costa", Bounds(1e5, 0., 1.1e5, 1e4));
-        let families = LanguageFamilies {
-            families: vec![north.clone(), south.clone()],
-            ..Default::default()
-        };
+        let families = west_and_east(north.clone(), south.clone());
         let namer = || Namer {
             k: &k,
             families: Some(&families),

@@ -133,7 +133,6 @@
     ["institution", "institutions", "Institutions", "Society and culture", "Communities"],
     ["culturalOrigin", "cultures", "Cultural communities", "Society and culture", "Communities"],
     ["languageCenter", "languages", "Language centers", "Society and culture", "Communities"],
-    ["language-family", "cultures", "Language families", "Society and culture", "Communities"],
     ["religiousCenter", "religions", "Religious centers", "Society and culture", "Communities"],
     ["sovereignty", "sovereignty", "Sovereignty", "Politics", "Territories"],
     ["politicalRegion", "sovereignty", "Geographic provinces", "Politics", "Territories"],

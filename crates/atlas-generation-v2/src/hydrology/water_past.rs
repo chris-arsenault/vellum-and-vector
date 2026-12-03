@@ -105,7 +105,7 @@ impl WaterNetwork {
             .map(|(i, s)| u8::from(m.active.has(i) && s.coast >= 0. && s.height <= high))
             .collect();
         let ashore = |p: Point, value: f64| -> Result<f64, String> {
-            Ok(if (d.sample)(p)?.coast < 0. {
+            Ok(if d.coast(p)? < 0. {
                 -value.abs().max(1.)
             } else {
                 value

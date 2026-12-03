@@ -274,7 +274,7 @@ fn landscapes(
 ) -> Result<(), String> {
     let d = l.g.d;
     let at_sea = |p: Point, value: f64| -> Result<f64, String> {
-        Ok(if (d.sample)(p)?.coast >= 0. {
+        Ok(if d.coast(p)? >= 0. {
             -value.abs().max(1.)
         } else {
             value
@@ -344,9 +344,8 @@ fn wear(
             }
         })
         .collect();
-    let at = |p: Point, value: f64| -> Result<f64, String> {
-        Ok(value - (d.sample)(p)?.coast.max(0.) / reach)
-    };
+    let at =
+        |p: Point, value: f64| -> Result<f64, String> { Ok(value - d.coast(p)?.max(0.) / reach) };
     for Region { cells, geometry } in l.regions_with(&worn, Some(&at))? {
         out.changes.push(WorldChange::Coast {
             cause: Id::v5(l.g.d.id("pressure worn coast", cells[0]), b"coast"),

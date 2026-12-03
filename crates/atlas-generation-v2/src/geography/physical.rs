@@ -16,7 +16,7 @@ pub(super) fn climate_domain(
     let Some(sources) = MagicSources::get(g) else {
         return Ok(domain);
     };
-    let forcing = sources.forcing(k)?;
+    let forcing = sources.forcing();
     domain.force(&|p, height| {
         let source = forcing.at(p, height)?;
         Ok(ClimateForcing {
@@ -78,13 +78,12 @@ impl Stage<'_> {
 /// The climate a drainage station sees: temperature, rain, marine exposure and the
 /// Aurora supply from the sky, from the climate products and the sources' forcing.
 pub(super) fn station_climate<'a>(
-    k: &'a dyn SpatialKernel,
     up: &Upstream<'a>,
 ) -> Result<impl Fn(Point, f64) -> Result<HydroClimate, String> + 'a, String> {
     let thermal = up.get::<Thermal>()?;
     let moisture = up.get::<Moisture>()?;
     let ocean = up.get::<Ocean>()?;
-    let magic = up.get::<MagicSources>()?.forcing(k)?;
+    let magic = up.get::<MagicSources>()?.forcing();
     Ok(move |p: Point, height: f64| {
         let t = thermal.sample(p).ok_or_else(|| {
             format!(
@@ -117,7 +116,7 @@ impl Stage<'_> {
         lineage: Lineage,
     ) -> Result<Outcome, String> {
         let id = up.owner();
-        let forcing = station_climate(k, up)?;
+        let forcing = station_climate(up)?;
         let domain = Domain::new(k, g.terrain()?, self.settings, lineage, &forcing)?;
         Ok(match id {
             IceGeography::ID => Outcome::Ice(IceGeography::generate(

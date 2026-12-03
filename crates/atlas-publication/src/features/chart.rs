@@ -85,7 +85,11 @@ impl Chart<'_> {
         geometry: &Geometry,
         spatial: &dyn SpatialKernel,
     ) -> SpatialResult<Geometry> {
+        // Most shapes lie inside a rectangular chart: nothing to wrap or cut, and no need
+        // to read them into the geometry engine to find that out.
+        let within = |d: Bounds| extent(geometry).is_some_and(|g| contains(d, g));
         if !self.cylindrical
+            || rectangle(self.domain).is_some_and(within)
             || spatial.canonical(geometry).is_err()
             || spatial.relation(self.domain, geometry, Predicate::Covers)?
         {
@@ -121,6 +125,57 @@ impl Chart<'_> {
         }
         combine(shapes, dimension, geometry, spatial)
     }
+}
+/// The bounds of a shape's coordinates, read directly.
+fn extent(geometry: &Geometry) -> Option<Bounds> {
+    let mut b: Option<Bounds> = None;
+    let mut add = |p: &Position| {
+        let [x, y] = match *p {
+            Position::XY([x, y]) | Position::XYZ([x, y, _]) => [x, y],
+        };
+        b = Some(b.map_or(Bounds(x, y, x, y), |Bounds(w, s, e, n)| {
+            Bounds(w.min(x), s.min(y), e.max(x), n.max(y))
+        }));
+    };
+    fn visit(g: &Geometry, add: &mut impl FnMut(&Position)) {
+        match g {
+            Geometry::Point { coordinates } => add(coordinates),
+            Geometry::MultiPoint { coordinates } | Geometry::LineString { coordinates } => {
+                coordinates.iter().for_each(add)
+            }
+            Geometry::MultiLineString { coordinates } | Geometry::Polygon { coordinates } => {
+                coordinates.iter().flatten().for_each(add)
+            }
+            Geometry::MultiPolygon { coordinates } => {
+                coordinates.iter().flatten().flatten().for_each(add)
+            }
+            Geometry::GeometryCollection { geometries } => {
+                geometries.iter().for_each(|g| visit(g, add))
+            }
+        }
+    }
+    visit(geometry, &mut add);
+    b
+}
+/// The bounds of a domain that is an axis-aligned rectangle.
+fn rectangle(domain: &Geometry) -> Option<Bounds> {
+    let Geometry::Polygon { coordinates } = domain else {
+        return None;
+    };
+    let [ring] = coordinates.as_slice() else {
+        return None;
+    };
+    let b = extent(domain)?;
+    let corner = |p: &Position| {
+        let [x, y] = match *p {
+            Position::XY([x, y]) | Position::XYZ([x, y, _]) => [x, y],
+        };
+        (x == b.0 || x == b.2) && (y == b.1 || y == b.3)
+    };
+    (ring.len() == 5 && ring.iter().all(corner)).then_some(b)
+}
+fn contains(outer: Bounds, inner: Bounds) -> bool {
+    inner.0 >= outer.0 && inner.1 >= outer.1 && inner.2 <= outer.2 && inner.3 <= outer.3
 }
 fn dimension(geometry: &Geometry) -> Dimension {
     match geometry {

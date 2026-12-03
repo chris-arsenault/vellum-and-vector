@@ -48,7 +48,23 @@ pub fn style(layer: &Layer) -> MapVectorStyle {
             _ => &layer.color,
         }
         .into(),
-        labels: matches!(layer.id.as_str(), "settlements" | "pois"),
+        // Layers that hold named places show their names.
+        labels: matches!(
+            layer.id.as_str(),
+            "settlements"
+                | "pois"
+                | "landmasses"
+                | "oceans"
+                | "lakes"
+                | "rivers"
+                | "geology"
+                | "biomes"
+                | "climate"
+                | "cultures"
+                | "realms"
+                | "landmarks"
+                | "magic"
+        ),
         min_scale: 0.0,
         // hpc-exempt: named feature classifications and layer presentation metadata, not numerical field storage.
         types: BTreeMap::new(),

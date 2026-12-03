@@ -99,6 +99,68 @@ mod crust;
 mod ragged;
 mod terranes;
 
+/// Which province holds a point. Each outline is prepared once and found through an index
+/// of the provinces' envelopes, so a lookup is a few indexed containment tests rather than
+/// exact distances to every long ring nearby. A point no outline holds, in a gap between
+/// them, takes the nearest province.
+pub struct ProvinceLocator<'a> {
+    envelopes: atlas_map::spatial::BoundsIndex,
+    areas: Vec<std::rc::Rc<dyn atlas_map::spatial::AreaMask>>,
+    nearest: Box<dyn atlas_map::spatial::SpatialIndex + 'a>,
+    /// A wrapping world's west edge and width: points beyond it are brought round into it.
+    wrap: Option<(f64, f64)>,
+}
+impl<'a> ProvinceLocator<'a> {
+    pub fn new(k: &'a dyn SpatialKernel, provinces: &[Arc<Province>]) -> Result<Self, String> {
+        let mut envelopes = atlas_map::spatial::BoundsIndex::default();
+        let mut areas = Vec::with_capacity(provinces.len());
+        for p in provinces {
+            envelopes.push(k.bounds(&p.geometry)?);
+            areas.push(k.prepare_area(&p.geometry)?);
+        }
+        let shapes: Vec<Geometry> = provinces.iter().map(|p| p.geometry.clone()).collect();
+        Ok(Self {
+            envelopes,
+            areas,
+            nearest: k.index(&shapes)?,
+            wrap: None,
+        })
+    }
+    /// Look up points of any chart of a wrapping world in its provinces, which lie in the
+    /// world's own longitudes.
+    pub fn wrapping(self, world: crate::scale::WorldFrame) -> Self {
+        Self {
+            wrap: world.width().map(|w| (world.bounds.0, w)),
+            ..self
+        }
+    }
+    /// The province whose outline holds `p`.
+    pub fn containing(&self, mut p: Point) -> Result<Option<usize>, String> {
+        if let Some((west, width)) = self.wrap {
+            p[0] = west + (p[0] - west).rem_euclid(width);
+        }
+        let here = Geometry::Point {
+            coordinates: Position::XY(p),
+        };
+        for i in self.envelopes.query(Bounds(p[0], p[1], p[0], p[1])) {
+            if self.areas[i].covers(&here)? {
+                return Ok(Some(i));
+            }
+        }
+        Ok(None)
+    }
+    /// The province holding `p`, or the nearest where none does.
+    pub fn at(&self, mut p: Point) -> Result<Option<usize>, String> {
+        if let Some((west, width)) = self.wrap {
+            p[0] = west + (p[0] - west).rem_euclid(width);
+        }
+        match self.containing(p)? {
+            Some(i) => Ok(Some(i)),
+            None => self.nearest.nearest(Position::XY(p)),
+        }
+    }
+}
+
 impl Structure {
     /// Refinement ordinarily reuses the parent's rock partition. A newly declared island
     /// introduces dry ground where that parent has only marine substrate.

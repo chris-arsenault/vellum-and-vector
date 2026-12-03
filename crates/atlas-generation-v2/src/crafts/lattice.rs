@@ -112,7 +112,7 @@ impl<'a, 'g> Lattice<'a, 'g> {
     pub fn regions(&self, values: &[f64], ashore: bool) -> Result<Vec<Region>, String> {
         let d = self.g.d;
         let coast = |p: Point, value: f64| -> Result<f64, String> {
-            Ok(if (d.sample)(p)?.coast < 0. {
+            Ok(if d.coast(p)? < 0. {
                 -value.abs().max(1.)
             } else {
                 value

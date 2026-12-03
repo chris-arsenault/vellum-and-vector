@@ -31,6 +31,8 @@ fn publication_hides_reference_maps_the_rest_and_marks_places() {
                 Bounds(0., 0., 1., 1.),
             ),
             offer(2, "soils", "alluvial", Bounds(0., 0., 1., 1.)),
+            offer(6, "rivers", "stream", Bounds(0., 0., 1., 1.)),
+            offer(7, "coastlines", "coastline", Bounds(0., 0., 1., 1.)),
             offer(3, "lakes", "lake", Bounds(0., 0., 1_000., 1_000.)),
             offer(4, "landmasses", "landmass", Bounds(0., 0., 2.0e6, 1.0e6)),
             offer(
@@ -43,12 +45,14 @@ fn publication_hides_reference_maps_the_rest_and_marks_places() {
     )
     .unwrap();
     let ids: Vec<Id> = shown.iter().map(|o| o.id).collect();
-    assert!(
-        !ids.contains(&Id::v5(Id::NIL, &[1])),
-        "a reference record was shown"
-    );
-    let soil = shown.iter().find(|o| o.kind == "alluvial").unwrap();
-    assert_eq!(place(soil), None);
+    for reference in [1, 2, 6] {
+        assert!(
+            !ids.contains(&Id::v5(Id::NIL, &[reference])),
+            "reference record {reference} was shown"
+        );
+    }
+    let coast = shown.iter().find(|o| o.kind == "coastline").unwrap();
+    assert_eq!(place(coast), None);
     let lake = shown.iter().find(|o| o.kind == "lake").unwrap();
     assert_eq!(place(lake), Some("lake"));
     let lands: Vec<_> = shown
