@@ -430,10 +430,15 @@ fn holding_use(
     use HoldingUse::*;
     if let Some(f) = farm {
         return match f {
-            LandUse::Arable | LandUse::Irrigated => Field,
-            LandUse::Pasture => Pasture,
+            LandUse::Arable
+            | LandUse::Irrigated
+            | LandUse::Terraced
+            | LandUse::FloodRecession
+            | LandUse::WetFields
+            | LandUse::FungalBeds => Field,
+            LandUse::Pasture | LandUse::Transhumance | LandUse::Range => Pasture,
             LandUse::Orchard => Orchard,
-            LandUse::Common | LandUse::ManagedWood => Common,
+            LandUse::ManagedWood | LandUse::Foraging => Common,
         };
     }
     let uses = [

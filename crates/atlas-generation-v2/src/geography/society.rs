@@ -1,6 +1,9 @@
 use super::*;
 use crate::{
-    civilization::{CivilInputs, Detail, Domain, Ground, Opportunity, OpportunityKind, Waterway},
+    civilization::{
+        country::{Country, CountryInputs},
+        CivilInputs, Detail, Domain, Opportunity, OpportunityKind, Waterway,
+    },
     crafts::{Craft, Magic},
     ecology::ResourceKind,
     geology::LocalScale,
@@ -93,6 +96,9 @@ pub(super) fn notables(
     let mut instances = g.forms()?.summits();
     if let Some(s) = up.optional::<Settlements>()? {
         instances.extend(s.instances());
+        if let Some(p) = up.optional::<RegionalPlaces>()? {
+            instances.extend(p.instances(s));
+        }
     }
     if let Some(w) = up.optional::<crate::ecology::Wildlife>()? {
         instances.extend(w.instances());
@@ -120,22 +126,11 @@ pub(super) fn civilization(
     let water = magic.effective_water(k, up.get()?)?;
     let rivers = waterways(&water);
     let sites = opportunities(up, &magic)?;
-    let soils = up.get::<Soils>()?.query(k)?;
     up.declares(Cover::ID)?;
     let vegetation = g.effective_cover(k, Some(owner))?;
-    let cover = vegetation.query(k)?;
-    let hazards = up.get::<Resources>()?.query(k)?;
-    let ground = |p| {
-        Ok(Ground {
-            fertility: soils.at(p)?.map_or(0., |s| s.fertility),
-            woodland: cover.at(p)?.map_or(0., |s| s.woodland),
-            hazard: hazards.at(p)?,
-        })
-    };
     let inputs = CivilInputs {
         rivers: &rivers,
         opportunities: &sites,
-        sample: &ground,
     };
     let detail = match stage.settings.local {
         Some(LocalScale::City) => Detail::City,
@@ -146,44 +141,76 @@ pub(super) fn civilization(
         None => Detail::World,
     };
     let d = Domain::new(k, &terrain, detail, lineage, &inputs)?;
-    macro_rules! run {
-        ($variant:ident, $ty:ty) => {
-            Outcome::$variant(<$ty>::generate(
-                &d,
-                up,
-                seed,
-                &stage.controls::<$ty>()?,
-                stage.parent.and_then(<$ty>::get),
-            )?)
-        };
-    }
+    let ice = match up.optional::<crate::hydrology::IceGeography>()? {
+        Some(i) => Some(magic.effective_ice(k, i)?),
+        None => None,
+    };
+    let air = super::living::weather(up, &magic)?;
+    let country = Country::survey(
+        k,
+        lineage,
+        d.outline().clone(),
+        &CountryInputs {
+            soils: up.get()?,
+            biomes: up.get()?,
+            cover: &vegetation,
+            water: &water,
+            ice: ice.as_ref(),
+            resources: up.get()?,
+            magic: &magic,
+            climate: &air,
+        },
+    )?;
     Ok(match owner {
+        Cultures::ID => Outcome::Cultures(Cultures::generate(
+            &country,
+            lineage,
+            up,
+            seed,
+            &stage.controls::<Cultures>()?,
+            stage.parent.and_then(Cultures::get),
+        )?),
         Settlements::ID => Outcome::Settlements(Settlements::generate(
             &d,
+            &country,
+            up.get::<Cultures>()?,
             seed,
             &stage.controls::<Settlements>()?,
             stage.parent.and_then(Settlements::get),
         )?),
-        WorkingLand::ID => {
-            let controls = stage.controls::<WorkingLand>()?;
-            let mut farms = WorkingLand::generate(
-                &d,
-                up,
-                seed,
-                &controls,
-                stage.parent.and_then(WorkingLand::get),
-            )?;
-            farms.realize_clearing(k, &vegetation, &controls)?;
-            Outcome::WorkingLand(farms)
-        }
-        Economy::ID => run!(Economy, Economy),
-        Cultures::ID => run!(Cultures, Cultures),
-        Realms::ID => run!(Realms, Realms),
-        RegionalWays::ID => run!(Ways, RegionalWays),
+        WorkingLand::ID => Outcome::WorkingLand(WorkingLand::generate(
+            &country,
+            up,
+            seed,
+            &stage.controls::<WorkingLand>()?,
+            stage.parent.and_then(WorkingLand::get),
+        )?),
+        Economy::ID => Outcome::Economy(Economy::generate(
+            &country,
+            up,
+            seed,
+            &stage.controls::<Economy>()?,
+            stage.parent.and_then(Economy::get),
+        )?),
+        Realms::ID => Outcome::Realms(Realms::generate(
+            &country,
+            up,
+            seed,
+            &stage.controls::<Realms>()?,
+            stage.parent.and_then(Realms::get),
+        )?),
+        RegionalWays::ID => Outcome::Ways(RegionalWays::generate(
+            &d,
+            &country,
+            up,
+            &stage.controls::<RegionalWays>()?,
+            stage.parent.and_then(RegionalWays::get),
+        )?),
         RegionalPlaces::ID => {
             let controls = stage.controls::<RegionalPlaces>()?;
             let mut places = RegionalPlaces::generate(
                 &d,
+                &country,
                 up,
                 seed,
                 &controls,

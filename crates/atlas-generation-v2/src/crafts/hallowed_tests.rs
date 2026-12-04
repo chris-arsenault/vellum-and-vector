@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    civilization::{Passage, Settlement, SettlementRole, Way},
+    civilization::{Passage, Settlement, Way},
     crafts::testing::{domain, site},
     hydrology::{HydroClimate, Mesh},
 };
@@ -10,16 +10,14 @@ use atlas_map::{regions::rectangle, spatial::SpatialKernel, Bounds, Position};
 const TOWN: Point = [200_000., 200_000.];
 fn town() -> Settlement {
     Settlement {
-        id: Id::v5(Id::NIL, b"town"),
-        name: None,
-        center: TOWN,
-        envelope: rectangle(Bounds(190_000., 190_000., 210_000., 210_000.)),
-        role: SettlementRole::Market,
         reach_m: 20_000.,
         development: 1.,
         census: Some(40_000),
-        satellite_of: None,
-        evidence: vec![],
+        ..Settlement::new(
+            Id::v5(Id::NIL, b"town"),
+            TOWN,
+            rectangle(Bounds(190_000., 190_000., 210_000., 210_000.)),
+        )
     }
 }
 fn sanctuary() -> Practice {

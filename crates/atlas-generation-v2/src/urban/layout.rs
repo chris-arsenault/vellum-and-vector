@@ -314,10 +314,7 @@ fn reservation_exclusions(
         )
         .collect();
     for w in &input.ways.segments {
-        if matches!(
-            w.mode,
-            crate::civilization::Passage::Road | crate::civilization::Passage::Trail
-        ) {
+        if w.mode.overland() {
             if let Some(trace) = k.clip_trace(&w.geometry, body)? {
                 if let Some(bed) = k.buffer(&trace, (5. + w.use_weight.min(8.)) * 0.5)? {
                     excluded.push(bed);

@@ -275,74 +275,16 @@ the viewer, storage, publication and CI).
       generated people, how it relates to tongue, faith and custom, how it
       travels and what a map shows because of it. No taxonomy, audio or playback
       is chosen.
-- [ ] **29. Exchange beyond food.** Goods and materials move between places as food
-      does. On the one world reviewed, trade meets about a hundredth of all wants, few
-      towns trade and one town carries most of it. Decide whether exchange should
-      weigh more on the map, and strengthen it through its own process if so.
+- [ ] **103. Name the tamed kinds.** Each language family tames a grain, a pulse, a
+      fruit tree, a cap, herd and draught beasts and fowl from its homeland's wild
+      species, and working land lists them by identity. Name each from its wild
+      species and the people that tamed it, and show them on the land and in a
+      people's description.
 
-- [ ] **46. Let places reorder the towns.** Seats, harbours, passes and river nodes pull
-      people, and the pull reaches the food supply. At world scale it changes a town's
-      size a little and leaves the order of towns as it was: capitals keep their rank.
-      Strengthen the draw through the processes that carry it, until a seat or a
-      harbour can lift a town above its neighbours. The pull strengths in use are first
-      values that were never looked at against maps.
-
-- [ ] **47. Finish the questions people ask of ground and places.** Check each offer of
-      food or water that a place makes against what the land there yields. Count thick
-      ice as ground nobody lives on; today only its shrunken harvests keep people off
-      it. Give harm its kinds when a reader needs to tell them apart; it has one.
-
-- [ ] **48. Let sieges and failing realms leave lasting marks.** A siege wears down what
-      stands on its ground and damages no named work: the catalogue's event is not
-      raised for it. Let a siege damage the works at the place it strikes. A realm's
-      health settles to its target well inside one era-long step, so a successor's
-      weak start is gone by the next era. Let a weak start last long enough to show in
-      the realm's reach.
-
-- [ ] **49. Let clearing act on soil water and Greenwood within the human eras.**
-      Cleared land once returned groundwater to the soil and drew on Greenwood sap by
-      the cleared share; neither is rebuilt. No water step runs during the human eras,
-      so soil water answers clearing only in the next geological epoch. Run the water
-      response inside the eras, and let clearing draw on Greenwood through Greenwood's
-      own processes. Hunting and fishing lower their stocks once an era and do not
-      enter regrowth; decide whether they should.
-
-- [ ] **50. Look for the outcomes the people's processes were built to give.** Each
-      mechanism below is built and was checked by unit tests or traces. The outcome it
-      was built for was never looked for on a map. Follow named places on one world
-      and look for each:
-  - A seat that moves takes people with it over the following eras, and an abandoned
-    town is resettled on its ruins when its country recovers.
-  - An emptied island is resettled across water, and places facing each other across
-    a strait share more traditions than places joined overland.
-  - Forest returns on an abandoned field, a long-farmed country holds less game than
-    an untouched one, and people respond to both in later eras.
-  - A realm whose land fails loses reach in the next era, and a realm that falls
-    below its own reach breaks into successors.
-  - A realm reaches further through people who share its tongue.
-  - Crafts cluster where their medium lies and move with it, and a pass that people
-    cut changes the roads and towns on both sides.
-
-- [ ] **51. Decide whether peoples carry traits of their own.** Traits per people are
-      set aside with no design. Decide what a trait is, which process gives a people
-      one and what a map shows because of it.
-
-- [ ] **52. Show towns on the map and let them level their ground.** A town is visible
-      on a World or Region map and flattens the ground it stands on. Towns had
-      footprints, graded seats and marks before people moved onto the land's layers.
-      A search for what that move removed was begun and recorded nothing. Restore the
-      three through the processes that build.
-
-- [ ] **53. Check the suspected causes of straight roads and hidden ways.** Remedies
-      for towns clustered on mountain tops and for roads that came out as disconnected
-      fragments are written and were never seen on a generated map. Four suspected
-      causes were never checked. A straight road along a ridge may come from Fire's
-      hearth-keeping craft removing the cost of the climb. Coastal pairs of places may
-      be joined by straight sea lanes, because a sea cell costs a traveller the same
-      as a river cell. A land way that follows a river may be drawn under the river's
-      line. A place a region takes from its parent may not count as the end of a way,
-      so the way is dropped. Check each and repair those that hold. On one world the
-      eastern lands have few roads; no cause is recorded.
+- [ ] **104. Provinces and local rule on refined maps.** A refined region reads its
+      parent's powers station by station and keeps their seats. Give large realms
+      provinces with their own seats, and let a region's market towns show which lord
+      or council they answer to.
 
 ## Magic
 

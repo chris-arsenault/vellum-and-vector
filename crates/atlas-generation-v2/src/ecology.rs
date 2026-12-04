@@ -41,7 +41,7 @@ pub use landscape::*;
 pub use resources::*;
 pub use soils::*;
 pub use species::*;
-use stations::Stations;
+pub(crate) use stations::Stations;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Detail {

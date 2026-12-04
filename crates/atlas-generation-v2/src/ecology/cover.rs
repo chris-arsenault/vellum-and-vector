@@ -186,6 +186,10 @@ impl Cover {
                 .map_err(|e| format!("Cover overrides: {e}"))?,
         })
     }
+    /// The natural cover of station `i`, on the soils' stations.
+    pub fn at_station(&self, i: usize) -> Option<StandSample> {
+        self.samples.get(i).copied().flatten()
+    }
     fn station(&self, p: Point) -> Option<usize> {
         let c = self.grid.as_ref()?.around(p)?;
         let (i, _) = c.iter().copied().max_by(|a, b| a.1.total_cmp(&b.1))?;

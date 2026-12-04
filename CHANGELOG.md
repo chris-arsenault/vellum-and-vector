@@ -4,6 +4,36 @@ All notable user-visible changes are recorded here.
 
 ## Unreleased
 
+- Language families have a history. A few families expanded over older speech, so a
+  world's languages are uneven: some large, most where they began. Older speech
+  survives as pockets in highlands, deserts, cold country and on islands where an
+  expansion stalled, and every family parts into dialects set apart by straits, ranges,
+  refuges or distance. The Peoples layer shows dialects with what set each apart, and a
+  language region shows its family's homeland, expansion and how much of its first land
+  it still holds. Rivers, ranges and seas keep the names of the oldest speech of their
+  ground even where an expansion's towns speak another. An expansions setting controls
+  how many families expanded.
+  [Generation guide](docs/generation.md#stages-after-geology)
+
+- Civilization is rebuilt on the land every earlier stage made. Peoples come first:
+  each language family's folk belong to an ancestry (humans, and dwarves, elves,
+  halflings, orcs, gnomes and goblins where the land is plainly theirs) and part into
+  peoples and regional traditions with their own ways of living, settling, governing,
+  building, burying and practising the crafts. Faiths spread across peoples, and
+  peoples that once overran their neighbours left minorities, claims and ruins.
+  Worlds hold hundreds of cities and towns where people live and sites offer something:
+  harbours, river crossings, passes, mines, holy places and the crafts' media. Working
+  land shows fields, irrigated and terraced fields, orchards, fungal beds, pasture and
+  herding range, with crops and herds tamed from each homeland's own species. Towns
+  make, need and trade goods along real roads, rivers, sea lanes and Veil doors, and
+  show what they send and bring in. Realms are kingdoms, confederacies, city-states and
+  leagues, temple domains, khanates and chiefdoms, with claims, contested places,
+  rivals, allies and tributaries. Routes run from busy highways to trails, with
+  bridges, fords, ferries and passes, and regional places include temples, academies,
+  the crafts' halls, palaces, fortresses, battlefields, ruins and great works.
+  Maps saved before this change no longer open.
+  [Generation guide](docs/generation.md#civilization)
+
 - Layers and features follow the map's subjects. The Features panel lists Land and
   coasts, Landforms, Rivers, Lakes, Ice, Oceans and seas, Biomes, Wildlife, Magic,
   Settlements, Routes, Landmarks, Buildings, Plots and land use, Structures, Realms and

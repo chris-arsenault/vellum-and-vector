@@ -233,13 +233,12 @@ pub(super) fn character(
         let d = input.kernel.distance(&point(p), &way.geometry)?;
         arrivals = arrivals.max(1. / (1. + (d / reach).powi(2)));
     }
-    let contact = input
-        .cultures
-        .communities
-        .iter()
-        .filter(|a| a.settlement == s.id)
-        .map(|a| 1. - a.members.iter().map(|(_, share)| *share).fold(0., f64::max))
-        .fold(0., f64::max);
+    let contact = 1.
+        - s.community
+            .peoples
+            .iter()
+            .map(|(_, share)| *share)
+            .fold(0., f64::max);
     let penalty = |n: usize| 1. + n as f64 * (0.4 + 5. * c.diversity);
     use EconomicRole::*;
     let roles = [

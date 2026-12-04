@@ -1,39 +1,9 @@
+use super::country::{Country, Living, Mode};
+use super::network::Network;
 use super::*;
-use crate::geography::Owned;
+use crate::ecology::{Landscape, Soils, Water};
 use atlas_gis::geometry::NativeGeos;
 mod works;
-
-fn run_land(
-    d: &Domain<'_>,
-    s: &Settlements,
-    seed: u64,
-    c: &LandUseControls,
-    parent: Option<&WorkingLand>,
-) -> Result<WorkingLand, String> {
-    WorkingLand::generate(d, &Upstream::of(WorkingLand::ID).with(s), seed, c, parent)
-}
-fn run_economy(
-    d: &Domain<'_>,
-    s: &Settlements,
-    land: &WorkingLand,
-    seed: u64,
-    c: &EconomyControls,
-    parent: Option<&Economy>,
-) -> Result<Economy, String> {
-    let up = Upstream::of(Economy::ID).with(s).with(land);
-    Economy::generate(d, &up, seed, c, parent)
-}
-fn run_cultures(
-    d: &Domain<'_>,
-    s: &Settlements,
-    e: &Economy,
-    seed: u64,
-    c: &CultureControls,
-    parent: Option<&Cultures>,
-) -> Result<Cultures, String> {
-    let up = Upstream::of(Cultures::ID).with(s).with(e);
-    Cultures::generate(d, &up, seed, c, parent)
-}
 
 fn domain<'a>(
     k: &'a dyn SpatialKernel,
@@ -59,382 +29,104 @@ fn domain<'a>(
                     .collect::<Vec<_>>(),
             )
             .unwrap(),
-        evidence: k
-            .index(
-                &inputs
-                    .opportunities
-                    .iter()
-                    .map(|r| r.geometry.clone())
-                    .collect::<Vec<_>>(),
-            )
-            .unwrap(),
         height: Box::new(|_| Ok(100.)),
-        shore: Box::new(|p| Ok(p[1] + 3000.)),
         wrap: None,
     }
 }
-fn farm(_: Point) -> Result<Ground, String> {
-    Ok(Ground {
-        fertility: 0.91,
-        woodland: 0.13,
-        hazard: 0.,
-    })
+/// Four towns of a region, each with a small built ground.
+fn small_network() -> Settlements {
+    let town = |name: &str, p: Point| Settlement {
+        name: Some(name.into()),
+        census: Some(4_000),
+        ..Settlement::new(
+            Id::from_name(name),
+            p,
+            rectangle(Bounds(p[0] - 60., p[1] - 60., p[0] + 60., p[1] + 60.)),
+        )
+    };
+    Settlements::of(vec![
+        town("Estuary", [2000., 4200.]),
+        town("Mines", [7600., 3800.]),
+        town("Fields", [4500., 8000.]),
+        town("Landing", [8500., 8500.]),
+    ])
 }
-fn fixed(name: &str, p: Point) -> SettlementRequest {
-    SettlementRequest {
-        id: Id::from_name(name),
-        name: name.into(),
-        center: p,
-        radius_m: 0.,
-        role: None,
-        census: None,
-        envelope: None,
-        siting: Siting::Anywhere,
+
+/// A strip of `cols` by `rows` stations two kilometres apart.
+fn strip(cols: usize, rows: usize) -> Landscape {
+    Landscape::flat(cols, rows, 2_000.)
+}
+
+/// Boats carry a load down a navigable river for a fraction of what carts cost on the
+/// bank beside it, and upstream for more than downstream; a steep ridge costs walkers
+/// far more than level ground.
+#[test]
+fn travel_costs_follow_the_way_of_travelling_and_the_grade() {
+    let k = NativeGeos::new(0.001).unwrap();
+    let mut land = strip(30, 3);
+    for x in 0..30 {
+        land.water[30 + x] = Water::Channel;
+        for y in 0..3 {
+            land.height[y * 30 + x] = 400. - 10. * x as f32;
+        }
     }
-}
-fn small_network(d: &Domain<'_>) -> Settlements {
-    Settlements::generate(
-        d,
-        1,
-        &SettlementControls {
-            abundance: 0.,
-            requests: vec![
-                fixed("Estuary", [2000., 4200.]),
-                fixed("Mines", [7600., 3800.]),
-                fixed("Fields", [4500., 8000.]),
-                fixed("Landing", [8500., 8500.]),
-            ],
-            ..Default::default()
-        },
-        None,
-    )
-    .unwrap()
-}
-
-#[test]
-fn lake_shores_leave_open_water_outside_inhabited_and_working_ground() {
-    let k = NativeGeos::new(0.001).unwrap();
-    let lake = rectangle(Bounds(5000., 3500., 5900., 6000.));
-    let waters = [Waterway {
-        id: Id::from_name("lake"),
-        geometry: lake.clone(),
-        outlet: None,
-        discharge: 0.,
-    }];
-    let env = CivilInputs {
-        rivers: &waters,
-        opportunities: &[],
-        sample: &farm,
-    };
-    let d = domain(&k, &env, Bounds(0., 0., 10000., 10000.), Detail::Region);
-    let controls = SettlementControls {
-        abundance: 0.,
-        requests: vec![fixed("Lakeside", [4980., 4500.])],
-        ..Default::default()
-    };
-    let town = Settlements::generate(&d, 4, &controls, None).unwrap();
-    assert!(k.area(&town.centers[0].envelope).unwrap() > 10000.);
+    let soils = Soils::default();
+    let mut c = Country::laid(&k, &land, &soils).unwrap();
+    for x in 0..30 {
+        c.discharge[30 + x] = 800.;
+    }
+    c.relink();
+    let (west, east) = (30, 59);
+    let by_boat = c.reach(&[(west, 0.)], f64::INFINITY, &|_| true).cost[east];
+    let by_cart = c
+        .reach(&[(0, 0.)], f64::INFINITY, &|l| l.mode == Mode::Land)
+        .cost[29];
     assert!(
-        k.intersection_areas(&lake, &[town.centers[0].envelope.clone()])
-            .unwrap()[0]
-            < 1.
+        by_boat * 4. < by_cart,
+        "downstream {by_boat:.0} against the bank {by_cart:.0}"
     );
-    let farms = run_land(
-        &d,
-        &town,
-        30,
-        &LandUseControls {
-            extent: 1.,
-            ..Default::default()
-        },
-        None,
-    )
-    .unwrap();
-    let shapes = farms
-        .tracts
-        .iter()
-        .map(|t| t.geometry.clone())
-        .collect::<Vec<_>>();
-    assert!(shapes.len() >= 2);
-    assert!(k
-        .intersection_areas(&lake, &shapes)
-        .unwrap()
-        .iter()
-        .all(|area| *area < 1.));
-    let on_water = SettlementControls {
-        requests: vec![fixed("Submerged centre", [5400., 4500.])],
-        ..Default::default()
-    };
-    assert!(Settlements::generate(&d, 4, &on_water, None).is_err());
-}
-
-#[test]
-fn occupation_retains_rural_support_and_places_required_city_between_two_actual_reaches() {
-    let k = NativeGeos::new(0.001).unwrap();
-    let rivers = [3400., 6600.].map(|x| Waterway {
-        id: Id::from_name(&format!("{x}")),
-        geometry: line(&[[x, 0.], [x, 10000.]]),
-        outlet: None,
-        discharge: 35.,
-    });
-    let env = CivilInputs {
-        rivers: &rivers,
-        opportunities: &[],
-        sample: &farm,
-    };
-    let d = domain(&k, &env, Bounds(0., 0., 10000., 10000.), Detail::World);
-    let requirement = Siting::BetweenRivers {
-        first: rivers[0].id,
-        second: rivers[1].id,
-        radius_m: 1800.,
-    };
-    let mut site = fixed("Between Waters", [5000., 4500.]);
-    site.siting = requirement;
-    site.census = Some(5000);
-    let c = SettlementControls {
-        requests: vec![site.clone()],
-        ..Default::default()
-    };
-    let inhabited = Settlements::generate(&d, 7, &c, None).unwrap();
-    let sparse = Settlements::generate(
-        &d,
-        7,
-        &SettlementControls {
-            abundance: 0.08,
-            ..c.clone()
-        },
-        None,
-    )
-    .unwrap();
-    assert!(inhabited.centers.len() > sparse.centers.len() * 2);
-    let city = inhabited.centers.iter().find(|s| s.id == site.id).unwrap();
-    assert_eq!(city.census, Some(5000));
-    assert!(inhabited.intensity(city.center) > 0.5);
-    let child = domain(&k, &env, Bounds(4000., 3500., 6000., 5500.), Detail::City);
-    let child = Settlements::generate(&child, 29, &Default::default(), Some(&inhabited)).unwrap();
-    assert!(child
-        .centers
-        .iter()
-        .any(|s| s.id == site.id && s.census == Some(5000)));
-    site.center = [1000., 4400.];
-    assert!(Settlements::generate(
-        &d,
-        7,
-        &SettlementControls {
-            requests: vec![site],
-            ..Default::default()
-        },
-        None
-    )
-    .is_err());
-}
-
-#[test]
-fn farms_respect_open_land_and_trade_uses_local_opportunities_and_real_partners() {
-    let k = NativeGeos::new(0.001).unwrap();
-    let ore = Opportunity {
-        id: Id::from_name("iron seam"),
-        geometry: point([7500., 3790.]),
-        kind: OpportunityKind::Mineral,
-        strength: 1.,
-    };
-    let forest = Opportunity {
-        id: Id::from_name("silvan spring"),
-        geometry: point([7540., 3800.]),
-        kind: OpportunityKind::Greenwood,
-        strength: 1.,
-    };
-    let sources = [ore, forest];
-    let env = CivilInputs {
-        rivers: &[],
-        opportunities: &sources,
-        sample: &farm,
-    };
-    let d = domain(&k, &env, Bounds(0., 0., 10000., 10000.), Detail::Region);
-    let sites = small_network(&d);
-    let protected = rectangle(Bounds(4550., 0., 5240., 10000.));
-    let c = LandUseControls {
-        extent: 1.,
-        protected: vec![protected.clone()],
-        ..Default::default()
-    };
-    let farms = run_land(&d, &sites, 19, &c, None).unwrap();
-    assert!(farms.tracts.len() > sites.centers.len());
-    let shapes = farms
-        .tracts
-        .iter()
-        .map(|t| t.geometry.clone())
-        .collect::<Vec<_>>();
-    assert!(k
-        .intersection_areas(&protected, &shapes)
-        .unwrap()
-        .iter()
-        .all(|area| *area < 1.));
+    let upstream = c.reach(&[(east, 0.)], f64::INFINITY, &|_| true).cost[west];
     assert!(
-        run_land(&d, &sites, 19, &LandUseControls { extent: 0., ..c }, None)
-            .unwrap()
-            .tracts
-            .is_empty()
+        upstream > by_boat * 1.5,
+        "upstream {upstream:.0} against downstream {by_boat:.0}"
     );
-    let mines = Id::from_name("Mines");
-    let fields = Id::from_name("Fields");
-    let e = run_economy(
-        &d,
-        &sites,
-        &farms,
-        311,
-        &EconomyControls {
-            roles: BTreeMap::from([(mines, Trade::Ore), (fields, Trade::Grain)]),
-            partners: vec![(mines, fields)],
-            ..Default::default()
-        },
-        None,
-    )
-    .unwrap();
-    assert!(e
-        .exchanges
-        .iter()
-        .any(|x| x.from == mines && x.to == fields && x.cargo == Trade::Ore));
-    let mine = e
-        .livelihoods
-        .iter()
-        .find(|m| m.settlement == mines)
-        .unwrap();
-    assert!(mine
-        .practices
-        .contains(&(OpportunityKind::Greenwood, sources[1].id)));
-    assert!(e
-        .livelihoods
-        .iter()
-        .find(|m| m.settlement == fields)
-        .unwrap()
-        .practices
-        .is_empty());
+
+    let mut ridge = strip(30, 1);
+    for (x, h) in ridge.height.iter_mut().enumerate() {
+        *h = if x % 2 == 0 { 100. } else { 700. };
+    }
+    let flat = strip(30, 1);
+    let rough = Country::laid(&k, &ridge, &soils).unwrap();
+    let level = Country::laid(&k, &flat, &soils).unwrap();
+    let over = rough.reach(&[(0, 0.)], f64::INFINITY, &|_| true).cost[29];
+    let across = level.reach(&[(0, 0.)], f64::INFINITY, &|_| true).cost[29];
+    assert!(
+        over > 2. * across,
+        "ridge {over:.0} against level {across:.0}"
+    );
 }
 
+/// Neighbouring places are joined directly; a journey between places further apart
+/// runs through the ones between.
 #[test]
-fn communities_cross_jurisdictions_and_a_required_journey_serves_an_evidenced_quarry() {
+fn journeys_run_through_the_places_between() {
     let k = NativeGeos::new(0.001).unwrap();
-    let ore = Opportunity {
-        id: Id::from_name("granite face"),
-        geometry: point([7610., 3800.]),
-        kind: OpportunityKind::Mineral,
-        strength: 0.9,
-    };
-    let sources = [ore];
-    let env = CivilInputs {
-        opportunities: &sources,
-        rivers: &[],
-        sample: &farm,
-    };
-    let d = domain(&k, &env, Bounds(0., 0., 10000., 10000.), Detail::World);
-    let s = small_network(&d);
-    let mines = Id::from_name("Mines");
-    let fields = Id::from_name("Fields");
-    let e = run_economy(
-        &d,
-        &s,
-        &Default::default(),
-        44,
-        &EconomyControls {
-            partners: vec![(mines, fields)],
-            ..Default::default()
-        },
-        None,
-    )
-    .unwrap();
-    let tongue = Id::from_name("river speech");
-    let cultures = run_cultures(
-        &d,
-        &s,
-        &e,
-        4,
-        &CultureControls {
-            homelands: vec![Homeland {
-                id: tongue,
-                kind: Affiliation::Language,
-                name: "River speech".into(),
-                seat: mines,
-                family: None,
-            }],
-            enclaves: BTreeMap::from([(fields, vec![tongue])]),
-            ..Default::default()
-        },
-        None,
-    )
-    .unwrap();
-    assert!(cultures.communities.iter().any(|c| c.settlement == fields
-        && c.members
-            .iter()
-            .any(|(id, share)| *id == tongue && *share > 0.15)));
-    let realms = Realms::generate(
-        &d,
-        &Upstream::of(Realms::ID).with(&s).with(&e).with(&cultures),
-        7,
-        &RealmControls {
-            independent: vec![mines, fields],
-            ..Default::default()
-        },
-        None,
-    )
-    .unwrap();
-    assert!(realms
-        .polities
-        .iter()
-        .filter(|r| r.capital == mines || r.capital == fields)
-        .all(|r| r.controlled.contains(&r.capital)));
-    let barrier = rectangle(Bounds(5480., 4000., 6620., 7150.));
-    let ways = RegionalWays::generate(
-        &d,
-        &Upstream::of(RegionalWays::ID)
-            .with(&s)
-            .with(&e)
-            .with(&realms),
-        13,
-        &WayControls {
-            required: vec![(mines, fields)],
-            protected: vec![barrier.clone()],
-            ..Default::default()
-        },
-        None,
-    )
-    .unwrap();
-    let route = ways
-        .journeys
-        .iter()
-        .find(|j| (j.from == mines && j.to == fields) || (j.to == mines && j.from == fields))
-        .unwrap();
-    assert!(route.segments.len() >= 2);
-    assert!(ways.segments.iter().all(|w| !k
-        .relation(&w.geometry, &barrier, Predicate::Intersects)
-        .unwrap()));
-    let request = PlaceRequest {
-        settlement: mines,
-        kind: PlaceKind::Quarry,
-        name: "North face".into(),
-        near: Some([7610., 3800.]),
-        within_m: 50.,
-    };
-    let places = RegionalPlaces::generate(
-        &d,
-        &Upstream::of(RegionalPlaces::ID)
-            .with(&s)
-            .with(&e)
-            .with(&cultures)
-            .with(&realms)
-            .with(&ways),
-        42,
-        &PlaceControls {
-            requests: vec![request],
-            ..Default::default()
-        },
-        None,
-    )
-    .unwrap();
-    let face = places
-        .sites
-        .iter()
-        .find(|p| p.name.as_deref() == Some("North face"))
-        .unwrap();
-    assert!(face.evidence.contains(&sources[0].id) && face.access.is_some());
+    let land = strip(40, 3);
+    let soils = Soils::default();
+    let c = Country::laid(&k, &land, &soils).unwrap();
+    let net = Network::build(&c, vec![40 + 2, 40 + 20, 40 + 37], &|_| true);
+    let joined = |a: usize, b: usize| net.edges.iter().any(|e| (e.a, e.b) == (a.min(b), a.max(b)));
+    assert!(joined(0, 1) && joined(1, 2), "neighbours are joined");
+    assert!(
+        !joined(0, 2),
+        "the far places are not joined past the middle one"
+    );
+    let trip = net.journeys(0, &|_| true);
+    assert_eq!(
+        trip.route(&net, 2).len(),
+        2,
+        "the journey passes the middle place"
+    );
+    assert!(net.edges.iter().all(|e| e.mode() == Mode::Land));
+    let _ = Living::Cultivation;
 }

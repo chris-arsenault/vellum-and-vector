@@ -87,8 +87,9 @@ The toolbar has three groups. **View** holds **Pan** and **Inspect**. With **Ins
 click the map and a menu lists every feature at that point plus **Numerical
 substrate**; choosing one shows only that item in the right-hand pane. A feature shows
 its properties, origin and relationships; settlements also show their residents and the
-peoples among them, their country and its use, their realm, their history through the
-eras and where their ways lead. The numerical substrate explains the place: the map
+peoples, tongues and faiths among them, why they stand where they do, the realm they
+hold with and whether they are its capital, what they do, send out and bring in and
+with whom they trade, and where their ways lead. The numerical substrate explains the place: the map
 colour and its class, the biome and any magic system behind it, with the stored values
 of each cell size folded underneath. **Registry** searches the open map's published
 geography.
@@ -164,7 +165,9 @@ Settlements, Routes, Landmarks, Buildings, Plots and land use, Structures, Realm
 Peoples, with Objects, Hex grid and Caves on real-scale maps. Open a layer for its
 groups and feature types with counts: Rivers holds its rivers, springs, falls, river
 plains, mouths and drowned valleys together; Magic groups its landscapes by craft and
-where crafts meet. Filter by name, or show empty types when preparing to author them.
+where crafts meet; Peoples holds peoples, traditions, faiths, language families and
+their dialects, each dialect saying what set it apart (a strait, a range, a refuge or
+distance). Filter by name, or show empty types when preparing to author them.
 
 Each layer's **Style** button opens contextual appearance controls. Vector
 styles include common color, width and label settings; **Advanced symbol rules** opens

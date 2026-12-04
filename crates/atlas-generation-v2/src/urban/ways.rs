@@ -1,5 +1,4 @@
 use super::*;
-use crate::civilization::Passage;
 use atlas_hpc::{Direction, KeyedHeap};
 
 struct Station {
@@ -71,12 +70,7 @@ impl WaySurvey<'_, '_> {
             .iter()
             .map(|d| (d.center, d.demand.access + d.demand.civic, d.id))
             .collect();
-        for w in input
-            .ways
-            .segments
-            .iter()
-            .filter(|w| matches!(w.mode, Passage::Road | Passage::Trail))
-        {
+        for w in input.ways.segments.iter().filter(|w| w.mode.overland()) {
             let Some(inside) = k.clip_trace(&w.geometry, body)? else {
                 continue;
             };

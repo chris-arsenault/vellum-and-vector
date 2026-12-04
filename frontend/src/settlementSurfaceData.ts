@@ -122,7 +122,16 @@ export function settlementEntityIds(feature: RenderFeature): string[] {
       if (id) ids.add(id);
   }
   for (const id of landEntityIds(feature.attributes.peoples)) ids.add(id);
+  for (const id of partnerIds(feature)) ids.add(id);
   return [...ids];
+}
+/** The places a settlement trades with. */
+function partnerIds(feature: RenderFeature) {
+  return [feature.attributes.buyers, feature.attributes.suppliers].flatMap((list) =>
+    Array.isArray(list)
+      ? list.flatMap((p: { place?: unknown }) => (typeof p?.place === "string" ? [p.place] : []))
+      : []
+  );
 }
 function landEntityIds(peoples: unknown) {
   const ids: string[] = [];
@@ -140,7 +149,11 @@ export function practiceLabel(id: string) {
 export const roleLabels: Record<string, string> = {
   capital: "Capital",
   regionalCapital: "Regional centre",
+  city: "City",
+  town: "Town",
   marketTown: "Market town",
+  village: "Village",
+  camp: "Camp",
 };
 export function namingUseSegments(names: EntityNames, groups: PopulationGroup[]): Segment[] {
   return shareSegments(languageUse(groups), (id) => entityName(names, id));

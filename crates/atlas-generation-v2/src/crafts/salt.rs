@@ -132,9 +132,9 @@ pub(super) fn barrows(
     c: &CraftControls,
 ) -> Result<CraftProduct, String> {
     let places = up.get::<crate::civilization::RegionalPlaces>()?;
-    let cultures = up.get::<crate::civilization::Cultures>()?;
+    let settlements = up.get::<crate::civilization::Settlements>()?;
     let deaths: Vec<Practice> = places
-        .practices(g.d.kernel, cultures)?
+        .practices(g.d.kernel, settlements, up.get()?)?
         .into_iter()
         .filter(|p| p.kind == PracticeKind::DeathSite)
         .collect();

@@ -66,11 +66,13 @@ impl StreetInputs<'_> {
             let market = u.economy.livelihoods.iter().find(|m| m.settlement == s.id);
             let wealth = market.map_or(s.development, |m| m.prosperity);
             let affiliation = |kind| {
-                u.cultures
-                    .communities
+                let members = match kind {
+                    Affiliation::Faith => &s.community.faiths,
+                    _ => &s.community.peoples,
+                };
+                members
                     .iter()
-                    .find(|c| c.settlement == s.id && c.affiliation == kind)
-                    .and_then(|c| c.members.iter().max_by(|a, b| a.1.total_cmp(&b.1)))
+                    .max_by(|a, b| a.1.total_cmp(&b.1))
                     .map(|x| x.0)
             };
             let mut add = |id: Id,

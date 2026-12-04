@@ -1,21 +1,19 @@
 //! Names for the places a published map shows, in the languages of their ground. Rivers,
-//! ranges, seas and the other places of the land keep the names of the language family
-//! whose speech first reached them; settlements, realms and peoples take the living
+//! ranges, seas and the other places of the land keep the names of the old language
+//! family whose speech first reached them, even where a later expansion overran it;
+//! settlements, realms and peoples take the living
 //! language whose region holds them, a descendant of its family. Each language speaks
 //! with one of the atlas naming cultures. A name follows from the place's identity and its
 //! language, so the same map always names a place the same way.
 use atlas_generation_v2::{
-    civilization::{Affiliation, Cultures},
+    civilization::Cultures,
     ecology::{Biota, Climate, Epithet, Family, Rank, Taxon},
     gazetteer::Offer,
     geography::Owned as _,
     geology::Geology,
     languages::LanguageFamilies,
 };
-use atlas_map::{
-    spatial::{Predicate, SpatialKernel},
-    Geometry, Id, Position,
-};
+use atlas_map::{spatial::SpatialKernel, Id, Position};
 use atlas_names::{Names, Request};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -85,7 +83,13 @@ impl<'a> Namer<'a> {
         {
             return Ok(());
         }
-        let kind = offer.kind.clone();
+        // A place that says what it is by a title of its own is called by it: the Ice
+        // Library, the Fleet Cradle.
+        let kind = offer
+            .attributes
+            .get("title")
+            .and_then(Value::as_str)
+            .map_or_else(|| offer.kind.clone(), str::to_owned);
         if let Some((_, name)) =
             self.draw_name(offer, &class, &|word| styled(&class, &kind, word))?
         {
@@ -304,7 +308,7 @@ impl<'a> Namer<'a> {
             .map(|v| (v.culture.clone(), v.seed));
         let found = self
             .families
-            .and_then(|f| f.at(t.origin))
+            .and_then(|f| f.first_at(t.origin))
             .map(|f| (f.voice.culture.clone(), f.voice.seed));
         // A map without languages names its living things in the atlas's first culture.
         let cultures = &Names::atlas().cultures;
@@ -346,11 +350,11 @@ impl<'a> Namer<'a> {
                 return Ok(Some(language));
             }
         }
-        // The land's places, and the sea's, are named by the family of their ground or
-        // nearest shore.
+        // The land's places, and the sea's, are named by the old family that first spoke
+        // over their ground or nearest shore.
         Ok(self
             .families
-            .and_then(|families| families.at(xy(at)))
+            .and_then(|families| families.first_at(xy(at)))
             .map(|f| Speaker {
                 culture: &f.voice.culture,
                 seed: f.voice.seed,
@@ -359,30 +363,12 @@ impl<'a> Namer<'a> {
     /// The living language whose region holds `at`, if it descends from a known family:
     /// it speaks with its family's culture, its names its own.
     fn living(&self, at: Position) -> Result<Option<Speaker<'a>>, String> {
-        let (Some(cultures), Some(families)) = (self.cultures, self.families) else {
+        let Some(cultures) = self.cultures else {
             return Ok(None);
         };
-        let here = Geometry::Point { coordinates: at };
-        for language in cultures
-            .identities
-            .iter()
-            .filter(|i| i.kind == Affiliation::Language)
-        {
-            if !self
-                .k
-                .relation(&language.extent, &here, Predicate::Covers)?
-            {
-                continue;
-            }
-            if let Some(family) = families.families.iter().find(|f| f.id == language.family) {
-                return Ok(Some(Speaker {
-                    culture: &family.voice.culture,
-                    // The language's identity follows from the map's lineage.
-                    seed: (language.id.0 >> 64) as u64,
-                }));
-            }
-        }
-        Ok(None)
+        Ok(cultures
+            .speech_at(xy(at))
+            .map(|(culture, seed)| Speaker { culture, seed }))
     }
 }
 /// A language that names places: the atlas naming culture it speaks with, and a seed
@@ -487,11 +473,20 @@ mod tests {
                 culture: culture.into(),
                 seed: u64::from(n),
             },
+            homeground: languages::Homeground {
+                temperature_c: 12.,
+                rainfall_mm: 800.,
+                height_m: 100.,
+                river: false,
+            },
+            expansion: None,
+            kept: 1.,
         }
     }
     /// Two families on a row of eleven 10 km stations: the west speaks the first, the
     /// east the second.
     fn west_and_east(west: Family, east: Family) -> LanguageFamilies {
+        let ground: Vec<Option<u16>> = (0..11).map(|c| Some(u16::from(c > 5))).collect();
         LanguageFamilies {
             families: vec![west, east],
             grid: Some(atlas_generation_v2::hydrology::StationGrid {
@@ -500,7 +495,9 @@ mod tests {
                 rows: 1,
                 wrap: None,
             }),
-            ground: (0..11).map(|c| Some(u16::from(c > 5))).collect(),
+            oldest: ground.clone(),
+            ground,
+            ..Default::default()
         }
     }
     fn place(n: u8, class: &str, kind: &str, area: Bounds) -> Offer {

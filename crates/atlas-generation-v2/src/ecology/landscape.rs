@@ -364,7 +364,7 @@ impl Landscape {
     /// Level dry ground of `cols` by `rows` stations `spacing` metres apart, for tests to
     /// shape.
     #[cfg(test)]
-    pub(super) fn flat(cols: usize, rows: usize, spacing: f64) -> Self {
+    pub(crate) fn flat(cols: usize, rows: usize, spacing: f64) -> Self {
         let n = cols * rows;
         Self {
             grid: StationGrid {

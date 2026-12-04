@@ -40,25 +40,46 @@ pub(super) fn realize(
 ) -> Result<CraftProduct, String> {
     let k = g.d.kernel;
     let places = up.get::<RegionalPlaces>()?;
+    let cultures = up.get::<Cultures>()?;
+    let settlements = up.get::<Settlements>()?;
     let practices: Vec<Practice> = places
-        .practices(k, up.get::<Cultures>()?)?
+        .practices(k, settlements, cultures)?
         .into_iter()
         .filter(|p| p.kind == PracticeKind::MaintainedBoundary)
         .collect();
     let magic = Magic::read(up)?;
     let earlier: Vec<&CraftProduct> = magic.crafts().map(|(_, c)| c).collect();
     let ways = up.get::<RegionalWays>()?;
+    // Only the faithful of a vowed faith walk ground holy: their towns, and the bounds
+    // of a domain ruled from their temple.
+    let vowed = |s: &crate::civilization::Settlement| {
+        s.community
+            .faiths
+            .first()
+            .and_then(|f| cultures.get_faith(f.0))
+            .is_some_and(|f| f.vow)
+    };
+    let keepers: Vec<crate::civilization::Settlement> = settlements
+        .centers
+        .iter()
+        .filter(|s| vowed(s))
+        .cloned()
+        .collect();
     let borders: Vec<Geometry> = up
         .get::<Realms>()?
         .polities
         .iter()
+        .filter(|p| {
+            p.form == crate::civilization::Form::TempleDomain
+                && keepers.iter().any(|s| s.id == p.capital)
+        })
         .filter_map(|p| k.boundary(&p.territory).ok().flatten())
         .collect();
     keep(
         g,
         &Inputs {
             practices: &practices,
-            settlements: &up.get::<Settlements>()?.centers,
+            settlements: &keepers,
             ways: &ways.segments,
             borders: &borders,
             earlier: &earlier,

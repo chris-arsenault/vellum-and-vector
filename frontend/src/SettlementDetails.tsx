@@ -15,6 +15,7 @@ import {
 import { TrendChart } from "./TrendChart";
 import { SettlementPeoples } from "./SettlementPeople";
 import { SettlementTies } from "./SettlementTies";
+import { SettlementTrade } from "./SettlementTrade";
 
 /**
  * The settlement's surface: who lives here and on what country, how it came to be, whose
@@ -50,6 +51,7 @@ export function SettlementDetails({
         select={select}
         character={realm}
       />
+      <SettlementTrade names={names} feature={feature} select={select} />
       <SettlementTies feature={feature} related={related} select={select} />
     </>
   );

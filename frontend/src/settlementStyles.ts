@@ -3,21 +3,26 @@ import type { LayerStyle } from "./types";
 import type { RenderFeature } from "./renderFeature";
 
 export function settlementPriority(feature: RenderFeature) {
-  const role = feature.attributes.settlementRole;
-  const rank =
-    role === "capital" ? 4 : role === "regionalCapital" ? 3 : role === "marketTown" ? 2 : 1;
-  return rank * 1e9 + Math.max(0, Number(feature.attributes.population ?? 0));
+  const role = String(feature.attributes.settlementRole);
+  return (roleRank[role] ?? 1) * 1e9 + Math.max(0, Number(feature.attributes.population ?? 0));
 }
+const roleRank: Record<string, number> = {
+  capital: 5,
+  regionalCapital: 4,
+  city: 3,
+  town: 2,
+  marketTown: 2,
+};
 /** Creation-profile publication owns feature eligibility; zoom never reveals latent towns. */
 export function settlementStyle(feature: RenderFeature, layer: LayerStyle) {
   const role = feature.attributes.settlementRole;
   const capital = role === "capital",
     regional = role === "regionalCapital";
-  const center = regional || role === "marketTown";
+  const center = regional || role === "city";
   const people = Number(feature.attributes.population ?? 0);
   const deserted = ["abandoned", "ruined"].includes(String(feature.attributes.status));
   const color = deserted ? "#786f61" : layer.color;
-  const radius = capital ? 8 : center ? 6 : Math.min(6, 2.5 + Math.log10(1 + people) * 0.6);
+  const radius = capital ? 8 : center ? 6 : Math.min(5.5, 2.5 + Math.log10(1 + people) * 0.6);
   const symbol = {
     radius,
     fill: new Fill({ color: deserted ? "#ede6d0" : color }),
@@ -40,7 +45,7 @@ export function settlementStyle(feature: RenderFeature, layer: LayerStyle) {
 }
 function settlementFont(role: unknown) {
   if (role === "capital") return "600 14px system-ui";
-  return ["regionalCapital", "marketTown"].includes(String(role))
+  return ["regionalCapital", "city"].includes(String(role))
     ? "600 12px system-ui"
     : "12px system-ui";
 }

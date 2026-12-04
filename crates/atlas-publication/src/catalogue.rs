@@ -180,7 +180,7 @@ impl Catalogue<'_> {
     }
 }
 fn subtype(layer: &str, kind: &str, attributes: &Attributes) -> String {
-    // The historical generator's settlements are typed by their role.
+    // Settlements are typed by their standing: capitals, cities, towns, camps.
     if kind == "settlement" && layer == "settlements" {
         let Some(role) = text(attributes, "settlementRole") else {
             return String::new();
@@ -188,7 +188,11 @@ fn subtype(layer: &str, kind: &str, attributes: &Attributes) -> String {
         return match role.as_str() {
             "capital" => "Capitals",
             "regionalCapital" => "Regional capitals",
+            "city" => "Cities",
+            "town" => "Towns",
             "marketTown" => "Market towns",
+            "village" => "Villages",
+            "camp" => "Camps",
             "settlement" => "Other settlements",
             _ => &role,
         }

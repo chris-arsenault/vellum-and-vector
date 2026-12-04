@@ -549,14 +549,14 @@ impl Biota {
         out.haunts.extend(pool.haunts);
         Ok(out)
     }
-    /// Give each living thing without one the speech of the land it arose in, and each
-    /// living kind its lineage's.
+    /// Give each living thing without one the speech of the old family that first spoke
+    /// over the land it arose in, and each living kind its lineage's.
     fn voice(&mut self, families: Option<&crate::languages::LanguageFamilies>) {
         let Some(families) = families else {
             return;
         };
         for t in self.taxa.iter_mut().filter(|t| t.voice.is_none()) {
-            t.voice = families.at(t.origin).map(|f| f.voice.clone());
+            t.voice = families.first_at(t.origin).map(|f| f.voice.clone());
         }
         let voices: BTreeMap<Id, _> = self.taxa.iter().map(|t| (t.id, t.voice.clone())).collect();
         for sp in self.species.iter_mut().filter(|sp| sp.voice.is_none()) {

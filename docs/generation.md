@@ -138,26 +138,128 @@ episodes, so their evidence agrees:
 - **Biomes** favour, on sheltered floors and footslopes, the regimes the great cold or
   the pluvial favoured.
 
-Language families follow hydrology and come before the crafts. Homelands are drawn where
-the land is habitable. Each family's speech spreads on a rough front: fast along rivers
-and coasts, slowed by height, drought and cold, and slowest across the sea. The first
-family to arrive owns the ground, and each sea takes the family of its nearest shore.
-Families are not published as features. Each family speaks with one of the five atlas naming
-cultures in `atlas-names`, each built on a corpus of real place names. Neighbouring
-families use different cultures where possible. A culture's language descends from the
-family at its seat.
+Language families follow hydrology and come before the crafts (`languages.rs`). They
+are a short history of the ground in three layers:
+
+- **Old families.** A world has about one for every 700,000 km² of land, more as the
+  diversity control rises; when homelands find no room apart, fewer are made and the
+  count asked for is kept beside them. Homelands are drawn on livable ground (mild,
+  watered, low, best by a river) and keep that ground. Each family's speech spreads on a
+  rough front: fastest along rivers and over lowland, slowed by height, drought and cold,
+  slowest across the sea. The first family to arrive owns the ground.
+- **Expansions.** As many families as the expansions control asks (two by default)
+  later overran older speech, where families can reach one another's ground. Before
+  each, the family with the most livable ground of other families within its reach is
+  likeliest to expand next. An expansion carries its speech about one and a half
+  homeland-widths over easy ground from all the ground it holds. Heights, drylands, cold
+  and sea slow it far more than they slowed the first spread. Each expansion keeps its
+  order, its age, and the share of each family's ground it overran; each family keeps
+  the share of its first land it still holds. Most families never expand, so a few grow
+  large while the rest stay where they began.
+- **Pockets and branches.** Where an expansion stalled, the older family survives as a
+  relict, kept by its refuge: highland, desert, cold, an island, or only the end of the
+  expansion's reach. A pocket smaller than 15,000 km² is absorbed into the speech
+  around it. Each family parts into about one branch (dialect) for every 210,000 km²
+  of its ground at diversity one, more as diversity rises, and one more for each piece
+  of its ground cut off from the rest. Branches part where travel between them is
+  longest, across water and heights. Each branch keeps what set it apart: the homeland's core, a strait, a
+  range, a refuge, or distance alone (on ground an expansion took, the speech it
+  replaced).
+
+Each sea takes the family and branch of its nearest shore. Each family speaks with one
+of the five atlas naming cultures in `atlas-names`, each built on a corpus of real place
+names, and neighbouring families use different cultures where possible. The ground keeps
+the old family that first spoke there beside the one that speaks there now, so rivers,
+ranges, seas and living things keep their oldest names under an expansion while its
+towns take the newer speech.
+
+### Civilization
+
+Civilization stands on ecology's stations ([ADR 0023](adr/0023-civilization-on-the-country.md)).
+The country (`civilization/country.rs`) reads each station's soil, air, biome, cover,
+river, ice, resources and craft landscapes, and what its ground supports for each way of
+living: fields, herds, fish, foraging and fungal beds. Its travel graph costs each link
+in metres of level road: slope (Tobler), marsh, deep forest, desert, ice and the Veil's
+shifting ground slow walkers; a river too large to wade adds a crossing; navigable rivers
+carry boats at a tenth of a road's cost downstream and a fifth upstream; the sea costs a
+twentieth once a cargo is aboard a harbour; a Veil door joins its pair for the keepers'
+toll. Every civilization owner measures nearness on this graph.
+
+- **Peoples** (the cultures process) run first. Each language family holding land is
+  the trunk of a tree, and each people's language descends from the branch spoken
+  where it arose: its folk belong to an ancestry (`ancestries.rs`: humans and the
+  familiar dwarves, elves, halflings, orcs, gnomes and goblins, each claiming the family
+  whose land is plainly its own; a familiarity control and author requests decide which
+  appear). As the family spread it parted into peoples, seeds spaced by travel over its
+  land, each holding what its front reaches first; where a people's land offers another
+  living, the folk there form a regional tradition. A people's ways come from its
+  ground and ancestry on separate axes: its livings by how most of its land is lived on,
+  settlement pattern, urbanism, governance, kinship, building, rite of the dead, and the
+  crafts it practises where their media lie on its land. Each family keeps an ancestral
+  faith turned to what its homeland holds, some peoples break from it, and a few faiths
+  carried from holy places spread over the peoples they reach. One past is kept: the
+  strongest peoples overran their neighbours as far as their reach held, and the
+  overrun stay beneath them as minorities with their old land; along every border
+  neighbours live among each other.
+- **Settlements** spread country folk over every station by the people's livings and
+  the ground. Central places are founded order by order, metropolis to market town,
+  each in proportion to the folk within a day's reach and what its site offers
+  (harbour, navigable river, crossing, col, worked vein, fishing grounds, a craft's
+  medium, a holy place, a defensible height over a mixed frontier), where no place of
+  its order stands within its spacing and enough folk live within reach. A world founds
+  cities and towns; a region adds market towns and the camps of moving peoples. A place
+  draws people from the reach of every order it serves, so a few cities stand far above
+  the towns around them; its built ground grows as its people to about the
+  three-quarter power. A place keeps every function its site offers, its peoples and
+  faiths, and why it stands there.
+- **Working land** gives each station a use by the people's ways and the travel to
+  market (von Thünen): orchards and the best fields close in, wide fields and managed
+  woods beyond, pasture, summer grazing and herding range further, foraging grounds
+  past that. Led water, flood-sown and flooded fields and terraces need the people
+  that makes them. Each family tamed a grain, a pulse, a fruit tree, a cap, herd and
+  draught beasts and fowl from the wild species of its homeland. Each place's country
+  grows a surplus or falls short against its people.
+- **Economy** joins neighbouring places into a network (`network.rs`): one search from
+  every place divides the country, and places whose shares touch are joined by the
+  cheapest way through. Each place makes staples, bulk goods, ore and stone, wares and
+  its crafts' goods (cores, crystals, brine, sap, charges) and wants what it lacks; goods
+  go to buyers in proportion to supply and falling with journey cost, each kind its own
+  reach. Pressure's charges cannot pass a door. Exchanges, transit and prosperity follow,
+  and a town's trade is shown on the town.
+- **Realms** take the form the people's governance gives them: kingdoms and temple
+  domains hold the ground their seat reaches, confederacies share it among seats,
+  merchant cities hold close hinterlands and join leagues along their sea trade,
+  khanates hold herding range and not the fields, chiefdoms are many and small. Held
+  ground, claimed ground and contested places are separate; overrun peoples' powers claim
+  their old land; rivals, allies, tributaries and league members are recorded, and a
+  place shows its realm and whether it is its capital.
+- **Routes** lay every journey (trade, rule from capital to seats, pilgrims to the
+  sanctuaries of their faith, country folk to market) on the links of the ground its way
+  crosses. Links many journeys share become highways and roads, the rest tracks and
+  trails; river routes, sea lanes, ferries and Veil passages keep their mode. Crossings
+  are fords, ferries or bridges on busy roads, and passes where a road tops a col.
+- **Regional places** are kept for a purpose: market halls, harbours, mines and
+  quarries, waystations a day apart on roads, burial grounds by each people's rite,
+  temples at a faith's greatest seat, sanctuaries pilgrims go to, academies, the crafts'
+  halls at their media (forge-halls, ice archives, sounding stations, oath courts,
+  healing springs, door houses), seats of power, fortresses, battlefields where rivals'
+  claims meet, ruins of overrun peoples' towns, and great works whose ground and people
+  allow them. A world shows the everyday places of cities, a region those of towns.
+  Battlefields and Salt rites' barrows feed Salt's barrow heaths; Hallowed grows only
+  where a faith keeps the vow.
 
 Publication decides what the map shows. Every product offers its records to the
 gazetteer in `atlas-generation-v2`, which gives each kind one treatment:
 
 - A **reference** record stays in its product for later processes and is not shown:
   small streams and distributaries, soils, surface cover, resources, hazards, fault
-  traces, rock provinces, magic source records, communities and economic detail.
+  traces, rock provinces and magic source records.
 - A **mapped** record is shown as it is.
 - A **place** is shown and named.
 - A **describing** record is not shown; what it says is shown on the record it
   describes. A biome region's community lists its living things on the region and on
-  the place it joins into.
+  the place it joins into; a town's trade and the realm it holds with are shown on the
+  town.
 
 Each product publishes a kind on its subject's layer: a river's plains, mouths, falls and
 drowned valleys on Rivers, a basin's flats and old shores on Lakes, ice and its relicts
@@ -183,8 +285,8 @@ Rare kinds are instances as many as their process makes: volcanoes, craters, san
 observatories, havens, lairs. A kind whose instances can stand out declares a
 neighbourhood and a margin. The notables process, last of the civilization stage,
 collects the instances of every domain with the salience their processes own: a
-summit's height, a settlement's reach and development, a haven's extent, a lair's
-holder's size, age and ground. An instance is an individual when it exceeds every other
+summit's height, a settlement's people, a temple's, palace's or great work's town, a
+haven's extent, a lair's holder's size, age and ground. An instance is an individual when it exceeds every other
 of its kind and class within the neighbourhood by the margin, or, with none that near,
 is at least its kind's middle instance. A refined map compares at a quarter of the world
 neighbourhood, keeps its parent's individuals that it holds, and authors can raise or
@@ -192,8 +294,10 @@ lower an instance. Publication shows an individual on its instance as a named pl
 
 Each place is named in the language of its ground (host `geology/naming`). Rivers,
 ranges, seas and other places of the land take the culture of the family that first
-spoke over them. Settlements, realms, peoples and landmarks take the living language
-whose region holds them, which speaks with its family's culture. Each family and living
+spoke over them. Settlements, realms, peoples and landmarks take the language of the
+people living there, a daughter of its family's speaking with its family's culture. A
+great work, a seat of power or a burial ground is called by what it is (the Ice Library,
+the Council Hall, the Burning Ground). Each family and living
 language draws its own names from that culture. The class adds its term: River,
 Mountains, Lake and so on. An authored name comes first, and no two places share a name.
 Living things are named from their tree. A lineage takes a word in the culture of the

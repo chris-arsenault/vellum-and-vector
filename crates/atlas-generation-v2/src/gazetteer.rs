@@ -144,14 +144,19 @@ pub fn treatment(layer: &str, kind: &str) -> Treatment {
         ("wildlife", "grove") => Named(Grove),
         // An individual is shown on the instance it was raised from.
         ("notables", "individual") => Describes,
-        // A biome region's living things, shown on the region itself.
-        ("wildlife", "community") => Describes,
+        // A biome region's living things, shown on the region itself; a town's trade, on
+        // the town.
+        ("wildlife", "community") | ("economy", "specialization") | ("realms", "hold") => Describes,
         ("oceans", "surface-current") => Named(Current),
         ("oceans", "deep-current" | "pressure-current") | ("climate", _) => Reference,
         ("settlements", "settlement") => Named(Settlement),
         ("realms", "realm") => Named(Realm),
-        ("cultures", "cultural-region" | "language-region" | "faith-region") => Named(People),
-        ("landmarks", _) => Named(Landmark),
+        (
+            "cultures",
+            "cultural-region" | "regional-tradition" | "language-region" | "language-branch"
+            | "faith-region",
+        ) => Named(People),
+        ("landmarks", _) | ("settlements", "ruin") => Named(Landmark),
         ("magic", "door") => Named(Door),
         ("magic", "wild-zone") => Named(WildZone),
         ("magic", "ward-interior") => Named(Ward),
@@ -237,6 +242,8 @@ fn tier(offer: &mut Offer) {
 struct Descriptions {
     palettes: std::collections::BTreeMap<Id, Vec<serde_json::Value>>,
     individuals: std::collections::BTreeMap<Id, serde_json::Value>,
+    /// Facts a describing record keeps of the record it describes: a town's trade.
+    facts: std::collections::BTreeMap<Id, serde_json::Map<String, serde_json::Value>>,
 }
 impl Descriptions {
     fn of(offers: &[Offer]) -> Self {
@@ -261,13 +268,32 @@ impl Descriptions {
                     Some((id(o, "instance")?, individual))
                 })
                 .collect(),
+            facts: describing().fold(std::collections::BTreeMap::new(), |mut all, o| {
+                if let (Some(target), Some(facts)) = (
+                    id(o, "describes"),
+                    o.attributes.get("facts").and_then(|f| f.as_object()),
+                ) {
+                    let entry: &mut serde_json::Map<String, serde_json::Value> =
+                        all.entry(target).or_default();
+                    entry.extend(facts.clone());
+                }
+                all
+            }),
         }
     }
-    /// Show on `offer` its tier, its living things and the individual it was raised to.
+    /// Show on `offer` its tier, its living things, the facts others record of it and
+    /// the individual it was raised to.
     fn apply(&self, offer: &mut Offer) {
         let id = offer.id;
         self.list(offer, &[id]);
         tier(offer);
+        if let (Some(attributes), Some(facts)) =
+            (offer.attributes.as_object_mut(), self.facts.get(&id))
+        {
+            for (k, v) in facts {
+                attributes.insert(k.clone(), v.clone());
+            }
+        }
         let individual = self.individuals.get(&id).cloned();
         if let (Some(attributes), Some(individual)) = (offer.attributes.as_object_mut(), individual)
         {

@@ -3,7 +3,7 @@ use crate::geography::Upstream;
 use crate::{
     chance::Chance,
     elevation::Terrain,
-    spatial::{at, span, xy, Point},
+    spatial::{span, xy, Point},
     stage::ProcessFeature,
 };
 use atlas_map::{
@@ -20,15 +20,22 @@ use std::{
 };
 
 mod affiliation;
+pub mod ancestries;
+pub mod country;
 mod journeys;
 mod livelihood;
+pub mod network;
+mod peoples;
 mod places;
+mod provisioning;
 mod settlements;
 mod works;
 pub use affiliation::*;
 pub use journeys::*;
 pub use livelihood::*;
+pub use peoples::*;
 pub use places::*;
+pub use provisioning::*;
 pub use settlements::*;
 pub use works::*;
 
@@ -38,12 +45,6 @@ pub enum Detail {
     Region,
     City,
     Street,
-}
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Ground {
-    pub fertility: f64,
-    pub woodland: f64,
-    pub hazard: f64,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -91,7 +92,6 @@ impl Waterway {
 pub struct CivilInputs<'a> {
     pub rivers: &'a [Waterway],
     pub opportunities: &'a [Opportunity],
-    pub sample: &'a dyn Fn(Point) -> Result<Ground, String>,
 }
 /// Spatial indexes and terrain queries shared by the processes of one candidate.
 pub struct Domain<'a> {
@@ -103,9 +103,7 @@ pub struct Domain<'a> {
     outline: Geometry,
     land: Option<Rc<dyn AreaMask>>,
     water: Box<dyn SpatialIndex + 'a>,
-    evidence: Box<dyn SpatialIndex + 'a>,
     height: Box<dyn Fn(Point) -> Result<f64, String> + 'a>,
-    shore: Box<dyn Fn(Point) -> Result<f64, String> + 'a>,
     wrap: Option<f64>,
 }
 impl<'a> Domain<'a> {
@@ -123,7 +121,6 @@ impl<'a> Domain<'a> {
             .map(as_geometry)
             .unwrap_or_else(|| rectangle(frame));
         let world = terrain.coordinates();
-        let coasts = terrain.continents.index_for(k, world, frame)?;
         let sampler = terrain.evaluator(k)?;
         let fidelity = terrain.sampling_metres.unwrap_or(100.);
         // Landmasses are mostly separate pieces of land: they are dissolved only where they
@@ -161,17 +158,13 @@ impl<'a> Domain<'a> {
                     .map(|r| r.geometry.clone())
                     .collect::<Vec<_>>(),
             )?,
-            evidence: k.index(
-                &inputs
-                    .opportunities
-                    .iter()
-                    .map(|r| r.geometry.clone())
-                    .collect::<Vec<_>>(),
-            )?,
             height: Box::new(move |p| sampler.height(p, fidelity)),
-            shore: Box::new(move |p| coasts.distance(p)),
             wrap: world.width(),
         })
+    }
+    /// The ground this map covers: its footprint, or its frame.
+    pub fn outline(&self) -> &Geometry {
+        &self.outline
     }
     fn contains(&self, p: Point) -> Result<bool, String> {
         self.land
@@ -240,24 +233,6 @@ impl<'a> Domain<'a> {
         }
         p
     }
-    fn near(&self, p: Point, r: f64) -> Result<Vec<(&Opportunity, f64)>, String> {
-        Ok(self
-            .evidence
-            .distances(
-                Bounds(p[0] - r, p[1] - r, p[0] + r, p[1] + r),
-                Position::XY(p),
-            )?
-            .into_iter()
-            .filter(|(_, d)| *d <= r)
-            .map(|(i, d)| (&self.inputs.opportunities[i], d))
-            .collect())
-    }
-    fn water_distance(&self, p: Point) -> Result<f64, String> {
-        Ok(self
-            .water
-            .nearest_with_distance(Position::XY(p))?
-            .map_or(f64::INFINITY, |(_, d)| d))
-    }
     fn clip_area(&self, g: &Geometry) -> Result<Option<Geometry>, String> {
         Ok(self.capture(g)?.and_then(polygon))
     }
@@ -288,9 +263,6 @@ fn offset(p: Point, bearing: f64, distance: f64) -> Point {
         p[1] + distance * bearing.sin(),
     ]
 }
-fn midpoint(a: Point, b: Point) -> Point {
-    [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5]
-}
 fn child(id: Id, key: &str) -> Id {
     Id::v5(id, key.as_bytes())
 }
@@ -315,10 +287,6 @@ fn shares(controls: &[f64]) -> Result<(), String> {
     } else {
         Err("Civilization proportions must be between zero and one".into())
     }
-}
-fn ordered(scores: &[f64], direction: atlas_hpc::Direction) -> Result<Vec<usize>, String> {
-    atlas_hpc::radix_order(&[atlas_hpc::NumericKey::Float(scores)], direction)
-        .map_err(str::to_owned)
 }
 fn choose_piece(d: &Domain<'_>, g: Geometry, p: Point) -> Result<Option<Geometry>, String> {
     if let Geometry::MultiPolygon { coordinates } = g {

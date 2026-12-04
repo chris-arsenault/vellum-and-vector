@@ -95,6 +95,32 @@ fn supports(k: &dyn SpatialKernel, g: &Geology, up: &Upstream<'_>) -> Result<Vec
     }));
     Ok(out)
 }
+/// The air as the crafts left it: warmer over Fire's ground, wetter under fog. Ecology
+/// and civilization read the same air.
+pub(super) fn weather<'a>(
+    up: &Upstream<'a>,
+    magic: &'a Magic<'a>,
+) -> Result<impl Fn(crate::spatial::Point) -> Result<ecology::Atmosphere, String> + 'a, String> {
+    let temperature = up.get::<Thermal>()?;
+    let rain = up.get::<Moisture>()?;
+    Ok(move |point| {
+        let t = temperature
+            .sample(point)
+            .ok_or("Missing thermal support for the air")?;
+        let r = rain
+            .sample(point)
+            .ok_or("Missing precipitation for the air")?;
+        let (warming, wetting) = magic.air(point);
+        Ok(ecology::Atmosphere {
+            mean_c: t.mean_c + warming,
+            seasonal_range_c: t.seasonal_range_c,
+            annual_mm: r.annual_mm + wetting,
+            demand_mm: r.demand_mm,
+            seasonal_contrast: r.seasonal_contrast,
+            fog: r.fog,
+        })
+    })
+}
 fn detail(stage: &Stage<'_>) -> Detail {
     match stage.settings.local {
         Some(LocalScale::City) => Detail::City,
@@ -146,28 +172,8 @@ pub(super) fn ecology(
             }
         }
     }
-    let temperature = up.get::<Thermal>()?;
-    let rain = up.get::<Moisture>()?;
-    // The air as the crafts left it: warmer over Fire's ground, wetter under fog.
     let magic = Magic::read(up)?;
-    let weather = |point| {
-        let t = temperature
-            .sample(point)
-            .ok_or("Missing thermal support for ecology")?;
-        let r = rain
-            .sample(point)
-            .ok_or("Missing precipitation for ecology")?;
-        let (warming, wetting) = magic.air(point);
-        let annual_mm = r.annual_mm + wetting;
-        Ok(ecology::Atmosphere {
-            mean_c: t.mean_c + warming,
-            seasonal_range_c: t.seasonal_range_c,
-            annual_mm,
-            demand_mm: r.demand_mm,
-            seasonal_contrast: r.seasonal_contrast,
-            fog: r.fog,
-        })
-    };
+    let weather = weather(up, &magic)?;
     let d = Domain::new(k, &terrain, detail(stage), lineage, &supports, &weather)?
         .with_deposits(deposits(up)?);
     let p = stage.parent;

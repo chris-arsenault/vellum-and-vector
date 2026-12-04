@@ -1,7 +1,6 @@
 use super::*;
 use crate::{
     crafts::{Practice, PracticeKind},
-    ecology::{Cover, CoverChange, CoverKind, ObjectKind},
     hydrology::{Amendment, Earthwork, Lake, Reach, WaterNetwork},
 };
 mod reservoir;
@@ -51,129 +50,14 @@ pub struct WorksControls {
 impl Default for WorksControls {
     fn default() -> Self {
         Self {
-            permit_dams: false,
-            permit_excavation: false,
+            permit_dams: true,
+            permit_excavation: true,
             excavation_m: 3.,
             dams: vec![],
             footprint: None,
             protected: vec![],
         }
     }
-}
-
-impl WorkingLand {
-    pub fn realize_clearing(
-        &mut self,
-        k: &dyn SpatialKernel,
-        cover: &Cover,
-        controls: &LandUseControls,
-    ) -> Result<(), String> {
-        if !controls.permit_clearing {
-            return Ok(());
-        }
-        let mut stands = atlas_map::spatial::BoundsIndex::default();
-        for stand in cover.areas() {
-            stands.push(k.bounds(&stand.geometry)?);
-        }
-        let mut protected = controls.protected.clone();
-        for obj in cover
-            .objects
-            .iter()
-            .filter(|o| o.pinned || matches!(o.kind, ObjectKind::Boulder))
-        {
-            if let Some(g) = k.buffer(&point(obj.point), obj.crown_m.max(1.))? {
-                protected.push(g);
-            }
-        }
-        let mut locks = atlas_map::spatial::BoundsIndex::default();
-        for shape in &protected {
-            locks.push(k.bounds(shape)?);
-        }
-        let mut changes = self.clearings.clone();
-        for tract in &self.tracts {
-            if changes.iter().any(|c| c.cause == tract.id) {
-                continue;
-            }
-            let kind = match tract.use_kind {
-                LandUse::Arable | LandUse::Irrigated | LandUse::Orchard => CoverKind::Clearing,
-                LandUse::Pasture => CoverKind::Grass,
-                _ => continue,
-            };
-            let Some(g) = woody_cover(k, cover, tract, &stands)? else {
-                continue;
-            };
-            if let Some(footprint) = subtract_masks(k, g, &protected, &locks)? {
-                changes.push(CoverChange {
-                    cause: tract.id,
-                    footprint,
-                    kind,
-                });
-            }
-        }
-        self.clearings = changes;
-        Ok(())
-    }
-}
-
-/// Later habitat patches are the effective cover at overlaps, as in Cover::query.
-fn woody_cover(
-    k: &dyn SpatialKernel,
-    cover: &Cover,
-    tract: &Tract,
-    index: &atlas_map::spatial::BoundsIndex,
-) -> Result<Option<Geometry>, String> {
-    let areas: Vec<_> = cover.areas().collect();
-    let mut ordered = index.query(k.bounds(&tract.geometry)?);
-    ordered.sort_unstable();
-    let mut remainder = Some(tract.geometry.clone());
-    let mut woods = vec![];
-    let mut pinned = vec![];
-    for i in ordered.into_iter().rev() {
-        let s = areas[i];
-        if s.pinned {
-            pinned.push(s.geometry.clone());
-        }
-        let Some(g) = &remainder else { continue };
-        if let Some(part) = k
-            .overlay(g, &s.geometry, Overlay::Intersection)?
-            .and_then(polygon)
-        {
-            if !s.pinned && matches!(s.value.kind, CoverKind::Woodland | CoverKind::Shrub) {
-                woods.push(part);
-            }
-            remainder = k
-                .overlay(g, &s.geometry, Overlay::Difference)?
-                .and_then(polygon);
-        }
-    }
-    if woods.is_empty() {
-        return Ok(None);
-    }
-    let mut result = k.union_all(&woods)?.and_then(polygon);
-    for lock in pinned {
-        if let Some(g) = result {
-            result = k.overlay(&g, &lock, Overlay::Difference)?.and_then(polygon);
-        }
-    }
-    Ok(result)
-}
-
-fn subtract_masks(
-    k: &dyn SpatialKernel,
-    mut g: Geometry,
-    masks: &[Geometry],
-    index: &atlas_map::spatial::BoundsIndex,
-) -> Result<Option<Geometry>, String> {
-    for i in index.query(k.bounds(&g)?) {
-        let Some(part) = k
-            .overlay(&g, &masks[i], Overlay::Difference)?
-            .and_then(polygon)
-        else {
-            return Ok(None);
-        };
-        g = part;
-    }
-    Ok(Some(g))
 }
 
 impl RegionalPlaces {
@@ -348,9 +232,12 @@ impl RegionalPlaces {
         }
         Ok(())
     }
+    /// What people do at places that crafts grow from: the dead laid in numbers, and
+    /// holy ground walked by the faithful of a vowed faith.
     pub fn practices(
         &self,
         k: &dyn SpatialKernel,
+        settlements: &Settlements,
         cultures: &Cultures,
     ) -> Result<Vec<Practice>, String> {
         let mut result = vec![];
@@ -372,13 +259,18 @@ impl RegionalPlaces {
                 }
                 continue;
             }
-            if site.kind != PlaceKind::Sanctuary || site.condition <= 0. {
+            if !matches!(site.kind, PlaceKind::Sanctuary | PlaceKind::Temple)
+                || site.condition <= 0.
+            {
                 continue;
             }
-            let community = cultures.communities.iter().find(|c| {
-                c.settlement == site.settlement
-                    && c.affiliation == Affiliation::Faith
-                    && c.members
+            if !cultures.get_faith(site.sponsor).is_some_and(|f| f.vow) {
+                continue;
+            }
+            let community = settlements.centers.iter().find(|c| {
+                c.id == site.settlement
+                    && c.community
+                        .faiths
                         .iter()
                         .any(|(id, share)| *id == site.sponsor && *share > 0.)
             });

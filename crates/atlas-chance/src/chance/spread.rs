@@ -30,6 +30,20 @@ impl SpreadMesh for [Vec<(usize, f64)>] {
 /// taking each round the cells it has reached by then: settlement over farmland, forest
 /// over a burn, a quarter over open ground. The arrivals do not depend on the order
 /// cells are visited in, and a later round's front contains an earlier one's.
+/// When fronts from several sources reached each cell, and which source reached it
+/// first: its position among the sources, or `u32::MAX` where none did.
+#[derive(Clone, Debug)]
+pub struct Claims {
+    pub arrival: Vec<f64>,
+    pub origin: Vec<u32>,
+}
+impl Claims {
+    /// The source that holds `cell`, if any reached it.
+    pub fn holder(&self, cell: usize) -> Option<usize> {
+        let o = self.origin[cell];
+        (o != u32::MAX).then_some(o as usize)
+    }
+}
 #[derive(Clone, Copy, Debug)]
 pub struct Front {
     pub chance: Chance,
@@ -59,12 +73,28 @@ impl Front {
         until: f64,
         pace: impl Fn(usize, usize) -> Option<f64>,
     ) -> Vec<f64> {
+        self.claims(mesh, sources, until, |_, a, b| pace(a, b))
+            .arrival
+    }
+    /// As `arrivals_from`, keeping which source's front reached each cell first, so
+    /// spreading peoples, faiths or markets divide the land between them. `pace` is
+    /// asked for the source whose front is crossing, so one can cross ground another
+    /// cannot.
+    pub fn claims(
+        &self,
+        mesh: &(impl SpreadMesh + ?Sized),
+        sources: &[(usize, f64)],
+        until: f64,
+        pace: impl Fn(usize, usize, usize) -> Option<f64>,
+    ) -> Claims {
         let mut arrival = vec![f64::INFINITY; mesh.cell_count()];
+        let mut origin = vec![u32::MAX; mesh.cell_count()];
         let mut reached = BinaryHeap::new();
-        for &(source, start) in sources {
+        for (n, &(source, start)) in sources.iter().enumerate() {
             let start = start.max(0.0);
             if start < arrival[source] && start <= until {
                 arrival[source] = start;
+                origin[source] = n as u32;
                 reached.push(Reverse((start.to_bits(), source)));
             }
         }
@@ -74,18 +104,20 @@ impl Front {
             if at > arrival[cell] || at > until {
                 continue;
             }
+            let from = origin[cell];
             for (next, distance) in (0..mesh.slots(cell)).filter_map(|slot| mesh.edge(cell, slot)) {
-                let Some(pace) = pace(cell, next).filter(|pace| *pace > 0.0) else {
+                let Some(pace) = pace(from as usize, cell, next).filter(|pace| *pace > 0.0) else {
                     continue;
                 };
                 let then = at + distance / pace * self.stretch(next);
                 if then < arrival[next] && then <= until {
                     arrival[next] = then;
+                    origin[next] = from;
                     reached.push(Reverse((then.to_bits(), next)));
                 }
             }
         }
-        arrival
+        Claims { arrival, origin }
     }
     /// How much longer or shorter than its distance calls for the front takes to enter
     /// a cell: one on average.

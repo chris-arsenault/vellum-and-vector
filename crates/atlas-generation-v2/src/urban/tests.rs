@@ -1,5 +1,5 @@
 use super::*;
-use crate::civilization::{Passage, SettlementRole, Way};
+use crate::civilization::{Passage, Way};
 use crate::geography::Owned;
 use atlas_gis::geometry::NativeGeos;
 use atlas_map::{regions::rectangle, Bounds};
@@ -27,16 +27,10 @@ impl City {
     fn new() -> Self {
         let id = Id::from_name("market seat");
         let s = Settlement {
-            id,
-            name: None,
-            center: [2000., 2000.],
-            envelope: rectangle(Bounds(0., 0., 4000., 4000.)),
-            role: SettlementRole::Market,
             reach_m: 8000.,
             development: 0.8,
             census: Some(200_000),
-            satellite_of: None,
-            evidence: vec![],
+            ..Settlement::new(id, [2000., 2000.], rectangle(Bounds(0., 0., 4000., 4000.)))
         };
         let road = Way {
             id: Id::from_name("west approach"),
@@ -50,15 +44,12 @@ impl City {
         Self {
             k: NativeGeos::new(0.001).unwrap(),
             frame: rectangle(Bounds(-500., -500., 4500., 4500.)),
-            settlements: Settlements {
-                centers: vec![s],
-                population: vec![],
-            },
+            settlements: Settlements::of(vec![s]),
             economy: Economy::default(),
             cultures: Cultures::default(),
             ways: RegionalWays {
                 segments: vec![road],
-                journeys: vec![],
+                ..Default::default()
             },
             places: RegionalPlaces::default(),
             water: WaterNetwork::default(),

@@ -344,7 +344,6 @@ const VOCABULARY: &[Declared] = &[
 /// and the maps within it.
 const LOCAL_ONLY: &[&str] = &[
     "buildings",
-    "plots",
     "structures",
     "objects",
     "hexes",

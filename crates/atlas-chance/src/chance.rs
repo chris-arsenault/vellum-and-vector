@@ -79,7 +79,7 @@ pub use field::{ridged, Corridors, Noise, Patches, Warp};
 pub use line::wandering;
 pub use sampling::Draws;
 pub use scatter::Scatter;
-pub use spread::{seep, Front, SpreadMesh};
+pub use spread::{seep, Claims, Front, SpreadMesh};
 pub use walk::{Stride, Walker, Whims};
 
 use crate::noise::{hash_signed, hash_unit};

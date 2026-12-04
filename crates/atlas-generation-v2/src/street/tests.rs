@@ -2,8 +2,8 @@ use super::*;
 use crate::geography::Owned;
 use crate::{
     civilization::{
-        Cultures, Economy, Passage, RegionalPlaces, RegionalWays, Settlement, SettlementRole,
-        Settlements, Tract, Way,
+        Cultures, Economy, Passage, RegionalPlaces, RegionalWays, Settlement, Settlements, Tract,
+        Way,
     },
     hydrology::WaterNetwork,
     urban::{CityWork, District},
@@ -61,25 +61,17 @@ impl Town {
             use_kind: LandUse::Orchard,
             intensity: 0.6,
             access: [202., 76.],
+            crops: vec![],
         });
         Self {
             k: NativeGeos::new(0.001).unwrap(),
             selection: rectangle(Bounds(0., 0., 220., 160.)),
-            population: Settlements {
-                centers: vec![Settlement {
-                    id,
-                    name: None,
-                    center: [80., 75.],
-                    envelope: rectangle(Bounds(0., 0., 170., 160.)),
-                    role: SettlementRole::Market,
-                    reach_m: 400.,
-                    development: 0.82,
-                    census: Some(62),
-                    satellite_of: None,
-                    evidence: vec![],
-                }],
-                population: vec![],
-            },
+            population: Settlements::of(vec![Settlement {
+                reach_m: 400.,
+                development: 0.82,
+                census: Some(62),
+                ..Settlement::new(id, [80., 75.], rectangle(Bounds(0., 0., 170., 160.)))
+            }]),
             ways: RegionalWays {
                 segments: vec![Way {
                     id: Id::from_name("market road"),
@@ -90,7 +82,7 @@ impl Town {
                     use_weight: 0.8,
                     crossings: vec![],
                 }],
-                journeys: vec![],
+                ..Default::default()
             },
             farms,
             economy: Default::default(),
