@@ -92,9 +92,11 @@ fn is_area(geometry: &Geometry) -> bool {
     }
 }
 
+/// A colour from `#rrggbb`, or `#rrggbbaa` with its opacity.
 pub fn colour(hex: &str) -> Color {
     let channel = |at: usize| u8::from_str_radix(&hex[at..at + 2], 16).unwrap_or(0);
-    Color::from_rgba8(channel(1), channel(3), channel(5), 255)
+    let alpha = if hex.len() >= 9 { channel(7) } else { 255 };
+    Color::from_rgba8(channel(1), channel(3), channel(5), alpha)
 }
 
 pub struct Canvas {

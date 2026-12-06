@@ -59,11 +59,11 @@ fn key(p: Point) -> Key {
 /// counter-clockwise, its inside on the left; an edge two inside faces share appears once
 /// in each direction and cancels, and the edges left chain into the rings of the union.
 #[derive(Default)]
-struct Outline {
+pub(crate) struct Outline {
     edges: std::collections::BTreeMap<(Key, Key), (Point, Point)>,
 }
 impl Outline {
-    fn face(&mut self, ring: &[Point]) {
+    pub(crate) fn face(&mut self, ring: &[Point]) {
         for (i, &a) in ring.iter().enumerate() {
             let b = ring[(i + 1) % ring.len()];
             let (ka, kb) = (key(a), key(b));
@@ -74,7 +74,7 @@ impl Outline {
     }
     /// The closed rings the remaining edges form. Where rings touch at a vertex, each
     /// turns as far left as it can, so it closes around its own inside.
-    fn rings(self) -> Result<Vec<Vec<Point>>, String> {
+    pub(crate) fn rings(self) -> Result<Vec<Vec<Point>>, String> {
         let mut leaving = Leaving::new();
         for ((ka, kb), (from, to)) in self.edges {
             leaving
@@ -116,36 +116,41 @@ impl Outline {
     /// The union as polygons: counter-clockwise rings are shells, clockwise ones holes,
     /// each hole in the smallest shell that holds it.
     fn geometry(self) -> Result<Option<Geometry>, String> {
-        let ring = |r: &[Point]| r.iter().map(|&p| Position::XY(p)).collect::<Vec<_>>();
-        let (mut shells, mut holes) = (vec![], vec![]);
-        for r in self.rings()?.into_iter().flat_map(simple) {
-            let area = signed_area(&r);
-            if area > 0. {
-                shells.push((area, vec![ring(&r)]));
-            } else if area < 0. {
-                holes.push(ring(&r));
-            }
+        Ok(polygons_of(self.rings()?))
+    }
+}
+/// Rings as polygons: counter-clockwise rings are shells, clockwise ones holes, each hole
+/// in the smallest shell that holds it.
+pub(crate) fn polygons_of(rings: Vec<Vec<Point>>) -> Option<Geometry> {
+    let ring = |r: &[Point]| r.iter().map(|&p| Position::XY(p)).collect::<Vec<_>>();
+    let (mut shells, mut holes) = (vec![], vec![]);
+    for r in rings.into_iter().flat_map(simple) {
+        let area = signed_area(&r);
+        if area > 0. {
+            shells.push((area, vec![ring(&r)]));
+        } else if area < 0. {
+            holes.push(ring(&r));
         }
-        shells.sort_by(|a, b| a.0.total_cmp(&b.0));
-        for hole in holes {
-            // A point on the hole's own edge: it lies inside the shell that holds the
-            // hole and never on an island inside the hole, whose edges it cannot share.
-            let [a, b] = [xy(hole[0]), xy(hole[1])];
-            let probe = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
-            if let Some((_, shell)) = shells.iter_mut().find(|(_, s)| encloses(&s[0], probe)) {
-                shell.push(hole);
-            }
+    }
+    shells.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for hole in holes {
+        // A point on the hole's own edge: it lies inside the shell that holds the
+        // hole and never on an island inside the hole, whose edges it cannot share.
+        let [a, b] = [xy(hole[0]), xy(hole[1])];
+        let probe = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
+        if let Some((_, shell)) = shells.iter_mut().find(|(_, s)| encloses(&s[0], probe)) {
+            shell.push(hole);
         }
-        let mut polygons: Vec<_> = shells.into_iter().map(|(_, rings)| rings).collect();
-        Ok(match polygons.len() {
-            0 => None,
-            1 => Some(Geometry::Polygon {
-                coordinates: polygons.remove(0),
-            }),
-            _ => Some(Geometry::MultiPolygon {
-                coordinates: polygons,
-            }),
-        })
+    }
+    let mut polygons: Vec<_> = shells.into_iter().map(|(_, rings)| rings).collect();
+    match polygons.len() {
+        0 => None,
+        1 => Some(Geometry::Polygon {
+            coordinates: polygons.remove(0),
+        }),
+        _ => Some(Geometry::MultiPolygon {
+            coordinates: polygons,
+        }),
     }
 }
 /// An edge of the boundary: from one vertex to the next, and the key of where it ends.

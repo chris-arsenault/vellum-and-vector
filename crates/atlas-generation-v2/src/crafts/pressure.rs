@@ -3,39 +3,45 @@
 //! water before it takes the force whole and is crushed; shelves, reefs and islands break
 //! it, and the broken force drives cold water up, fogging the facing coast. Fronts leave
 //! warm still wakes behind them, and storms carry the force inland.
+//!
+//! A ray's force is a beam: a corridor at sea along the ray, as wide as the force stays
+//! above a mark across it, narrowing as the force fades along the ray; where two beams
+//! cross, each counts from half the mark. Where a beam reaches the water off a coast, the
+//! coast takes it: crushed and worn back as far as the excess carries where the water is
+//! deep, fogged by a plume carried inland on the wind where a shelf lies before it.
 use super::{
-    lattice::{Lattice, Region},
-    meeting::meet,
+    meeting::{meet, of_kinds},
     *,
 };
 use crate::{
-    chance::{Chance, Noise},
     climate::{CurrentRoute, Ocean, StormTrack, Wind},
+    forming::{around, corridor, level, plume, shore, Carry, Contour},
     geography::Upstream,
     magic_foundations::{MagicSources, SourceBody},
 };
+use atlas_map::spatial::Overlay;
 #[cfg(test)]
 #[path = "pressure_tests.rs"]
 mod tests;
 
 /// Metres a ray carries its force before it falls to a third.
 const RAY_REACH_M: f64 = 900_000.;
-/// Metres from its ray at which a beam's force falls to a third, on average: rays are
-/// swathes of sea, not lines.
+/// Metres from its ray at which a beam's force falls to a third of its height, by the
+/// square: rays are swathes of sea, not lines.
 const SWATHE_M: f64 = 50_000.;
-/// Depth of water, in metres, below which a coast stands open to the deep; shallower
+/// Depth of water, in metres, past which a coast stands open to the deep; shallower
 /// water before it is shelf that breaks the force.
 const OPEN_DEPTH_M: f64 = 600.;
-/// Metres of open water across which force reaches a coast.
-const ARRIVAL_REACH_M: f64 = 120_000.;
+/// Metres off a coast from which the water before it decides how it takes the force.
+const OFFSHORE_M: f64 = 30_000.;
 /// Force a coast must take whole to be a crush shore, and force broken into upwelling
 /// that fogs the shore.
 const CRUSH: f64 = 0.25;
 const UPWELLING: f64 = 0.12;
-/// Metres of coast worn back per unit of force beyond the crush threshold.
+/// Metres of coast worn back per unit of force beyond the crush mark.
 const WORN_M_PER_FORCE: f64 = 9_000.;
 /// Metres the wind carries fog inland at most, the metres over which it thins to a third,
-/// and the metres of rise that stop it.
+/// and the height of ground that stops it.
 const FOG_REACH_M: f64 = 200_000.;
 const FOG_FADE_M: f64 = 60_000.;
 const FOG_RISE_M: f64 = 600.;
@@ -47,9 +53,15 @@ const FOG_COOLING_C: f64 = 1.5;
 /// Wake and storm strength that mark their ground.
 const WAKE: f64 = 0.15;
 const STORM: f64 = 0.15;
-/// Fire's warmth and Aurora's charge that turn a pressed coast to steam or breach it.
-const STEAM_WARMTH_C: f64 = 0.5;
-const BREACH_CHARGE: f64 = 0.08;
+
+/// Degrees warmer and millimetres wetter a Pressure landscape makes the air over it: fog
+/// cools it and wets it.
+pub(super) fn air(kind: LandscapeKind, strength: f64) -> (f64, f64) {
+    match kind {
+        LandscapeKind::FogCoast => (-FOG_COOLING_C * strength, FOG_MM * strength),
+        _ => (0., 0.),
+    }
+}
 
 pub(super) fn realize(
     g: &Ground<'_>,
@@ -87,316 +99,345 @@ pub(super) fn press(
     i: &Inputs<'_>,
     c: &CraftControls,
 ) -> Result<CraftProduct, String> {
-    let l = Lattice::new(g);
-    let mut force = vec![0.; l.len()];
-    let mut wake = vec![0.; l.len()];
-    let mut storm = vec![0.; l.len()];
+    let mut out = CraftProduct::default();
+    let Some(land) = g.land() else {
+        return Ok(out);
+    };
+    let sea = Sea::of(g, land)?;
     for src in i.sources {
         let SourceBody::DeepWater { pressure, .. } = src.body else {
             continue;
         };
         let pressure = pressure * c.strength;
-        for ray in crate::spatial::trace_paths(&src.geometry) {
-            let course: Vec<Point> = ray.into_iter().map(crate::spatial::xy).collect();
-            carry(&l, &course, pressure, c.extent, &mut force);
-        }
+        let rays: Vec<Course> = crate::spatial::trace_paths(&src.geometry)
+            .into_iter()
+            .map(|r| Course {
+                line: Geometry::LineString { coordinates: r },
+                force: pressure,
+                fade_m: RAY_REACH_M * c.extent,
+            })
+            .collect();
+        coasts(g, &sea, src.id, &rays, i.wind, &mut out)?;
         for route in i
             .routes
             .iter()
             .filter(|r| r.pressure_source == Some(src.id))
         {
-            carry(
-                &l,
-                &route.points,
-                route.strength * c.strength,
-                1.,
-                &mut wake,
-            );
+            let wake = Course::along(&route.points, route.strength * c.strength);
+            if let Some(ground) = wake
+                .beam(g, WAKE)?
+                .map(|b| g.at_sea(&b))
+                .transpose()?
+                .flatten()
+            {
+                push(
+                    &mut out,
+                    route.id,
+                    LandscapeKind::ShelteredWake,
+                    ground,
+                    route.strength,
+                );
+            }
         }
         for track in i.storms.iter().filter(|s| s.source == src.id) {
-            carry(&l, &track.points, pressure, 1., &mut storm);
+            if let Some(ground) = Course::along(&track.points, pressure).beam(g, STORM)? {
+                push(
+                    &mut out,
+                    track.id,
+                    LandscapeKind::StormTrack,
+                    ground,
+                    pressure,
+                );
+            }
         }
     }
-    let grain = Noise::new(
-        Chance::for_seed(g.seed, "pressure swathes"),
-        l.spacing() * 2.,
-        4,
-    );
-    force = swathe(&l, &force, &grain);
-    wake = swathe(&l, &wake, &grain);
-    let shore = Shore::land(&l, &force);
-    let fog = fog(&l, &shore.upwelling, i.wind);
-    let mut out = CraftProduct::default();
-    landscapes(&l, &wake, &storm, &shore, &fog, &mut out)?;
-    let excess: Vec<f64> = shore.crush.iter().map(|c| c - CRUSH).collect();
-    wear(&l, &excess, 1., &mut out)?;
     if let Some(fire) = i.fire {
-        meet_coast(&l, &shore, fire, Reaction::SteamShore, &mut out)?;
+        use LandscapeKind::*;
+        let warm = of_kinds(&fire.landscapes, &[ActiveVein, EmberGround, ThawBelt]);
+        meet_coast(g, land, &warm, Reaction::SteamShore, &mut out)?;
     }
     if let Some(aurora) = i.aurora {
-        meet_coast(&l, &shore, aurora, Reaction::BreachedCoast, &mut out)?;
+        use LandscapeKind::*;
+        let cold = of_kinds(
+            &aurora.landscapes,
+            &[ChargedIce, RimeGround, RelictColdValley, MeltLine],
+        );
+        meet_coast(g, land, &cold, Reaction::BreachedCoast, &mut out)?;
     }
-    let cooling: Vec<f64> = fog.iter().map(|f| -FOG_COOLING_C * f.min(1.)).collect();
-    let wetting: Vec<f64> = fog.iter().map(|f| FOG_MM * f.min(1.)).collect();
-    out.air = Some(l.air(&cooling, &wetting));
-    out.field = Some(l.field(&force));
     Ok(out)
 }
-
-/// Lay a course's force onto the open-water stations it crosses, weakening with distance.
-fn carry(l: &Lattice<'_, '_>, course: &[Point], level: f64, extent: f64, into: &mut [f64]) {
-    let step = l.spacing() / 3.;
-    let mut travelled = 0.;
-    for w in course.windows(2) {
-        let length = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
-        let n = (length / step).ceil().max(1.);
-        for s in 0..n as usize {
-            let t = s as f64 / n;
-            let p = [
-                w[0][0] + t * (w[1][0] - w[0][0]),
-                w[0][1] + t * (w[1][1] - w[0][1]),
-            ];
-            let left = level * (-(travelled + t * length) / (RAY_REACH_M * extent)).exp();
-            if let Some(i) = l.station(p).filter(|&i| l.sea(i)) {
-                into[i] += left * (length / n) / l.spacing();
-            }
-        }
-        travelled += length;
-    }
+/// A landscape of `kind` caused by `cause`, as strong as `force`.
+fn push(out: &mut CraftProduct, cause: Id, kind: LandscapeKind, geometry: Geometry, force: f64) {
+    let id = Id::v5(cause, format!("{kind:?}").as_bytes());
+    out.landscapes.push(Landscape {
+        id,
+        source: id,
+        carrier: cause,
+        kind,
+        geometry,
+        strength: force.clamp(0.05, 1.),
+        reach_m: SWATHE_M,
+    });
 }
 
-/// How the force lands on each coastal station: whole where deep water lies before it,
-/// broken into upwelling where a shelf does.
-struct Shore {
-    crush: Vec<f64>,
-    upwelling: Vec<f64>,
+/// A course force travels along: its line, its force where it sets out, and the metres
+/// over which it fades to a third.
+struct Course {
+    line: Geometry,
+    force: f64,
+    fade_m: f64,
 }
-impl Shore {
-    fn land(l: &Lattice<'_, '_>, force: &[f64]) -> Self {
-        let n = l.len();
-        let (mut crush, mut upwelling) = (vec![0.; n], vec![0.; n]);
-        for i in (0..n).filter(|&i| l.land(i)) {
-            // The water right off the coast decides whether it stands open to the deep.
-            let deepest = l
-                .neighbors(i)
-                .filter(|&(j, _)| l.sea(j))
-                .map(|(j, _)| -l.g.m.sites[j].height)
-                .fold(0f64, f64::max);
-            if deepest <= 0. {
-                continue;
-            }
-            let arriving = arriving(l, force, i);
-            let open = (deepest / OPEN_DEPTH_M).clamp(0., 1.);
-            crush[i] = arriving * open;
-            upwelling[i] = arriving * (1. - open);
-        }
-        Self { crush, upwelling }
-    }
-}
-/// A ray's force is a beam: strongest along the ray and weaker away from it across the
-/// open water, not shared out. The sea's grain makes the beam's edge uneven.
-fn swathe(l: &Lattice<'_, '_>, along: &[f64], grain: &Noise) -> Vec<f64> {
-    let mut out = along.to_vec();
-    for start in (0..l.len()).filter(|&i| along[i] > 0.) {
-        let mut seen = std::collections::BTreeSet::from([start]);
-        let mut queue = std::collections::VecDeque::from([(start, 0f64)]);
-        while let Some((i, d)) = queue.pop_front() {
-            for (j, step) in l.neighbors(i) {
-                let d = d + step;
-                if !l.sea(j) || d > 2. * SWATHE_M || !seen.insert(j) {
-                    continue;
-                }
-                let edge = SWATHE_M * (0.5 + grain.unit(l.g.m.points[j]));
-                out[j] = out[j].max(along[start] * (-(d / edge).powi(2)).exp());
-                queue.push_back((j, d));
-            }
+impl Course {
+    fn along(points: &[Point], force: f64) -> Self {
+        Self {
+            line: Geometry::LineString {
+                coordinates: points
+                    .iter()
+                    .copied()
+                    .map(atlas_map::Position::XY)
+                    .collect(),
+            },
+            force,
+            fade_m: RAY_REACH_M,
         }
     }
-    out
-}
-/// The force reaching a coastal station across the water before it: the strongest force
-/// on the sea within `ARRIVAL_REACH_M`, weakening with the distance it crosses. Rays turn
-/// back at the shelf edge, so a coast behind a shelf takes what reaches the edge offshore.
-fn arriving(l: &Lattice<'_, '_>, force: &[f64], coast: usize) -> f64 {
-    let mut best = 0f64;
-    let mut seen = std::collections::BTreeSet::from([coast]);
-    let mut queue = std::collections::VecDeque::from([(coast, 0f64)]);
-    while let Some((i, d)) = queue.pop_front() {
-        for (j, step) in l.neighbors(i) {
-            let d = d + step;
-            if !l.sea(j) || d > ARRIVAL_REACH_M || !seen.insert(j) {
-                continue;
-            }
-            best = best.max(force[j] * (-d / ARRIVAL_REACH_M).exp());
-            queue.push_back((j, d));
-        }
+    /// The force `along` metres out.
+    fn at(&self, along: f64) -> f64 {
+        self.force * (-along / self.fade_m).exp()
     }
-    best
-}
-/// Fog off upwelling water, carried inland by the wind until rising ground stops it.
-fn fog(l: &Lattice<'_, '_>, upwelling: &[f64], wind: &dyn Fn(Point) -> Option<Point>) -> Vec<f64> {
-    let mut fog = vec![0.; l.len()];
-    for start in (0..l.len()).filter(|&i| upwelling[i] > UPWELLING) {
-        let mut p = l.g.m.points[start];
-        let base = l.g.m.sites[start].height;
-        let mut left = upwelling[start];
-        fog[start] += left;
-        let kept = (-l.spacing() / FOG_FADE_M).exp();
-        for _ in 0..l.rounds(FOG_REACH_M) {
-            let Some(w) = wind(p) else { break };
-            let speed = w[0].hypot(w[1]);
-            if speed <= 0. {
-                break;
+    /// The sea and land where the course's force stands at least `mark`: at each point
+    /// along it, out to where the beam's force across it falls to the mark.
+    fn beam(&self, g: &Ground<'_>, mark: f64) -> Result<Option<Geometry>, String> {
+        let width = |_: Point, along: f64| {
+            let here = self.at(along);
+            if here <= mark {
+                0.
+            } else {
+                SWATHE_M * (here / mark).ln().sqrt()
             }
-            p = [
-                p[0] + w[0] / speed * l.spacing(),
-                p[1] + w[1] / speed * l.spacing(),
-            ];
-            let Some(i) = l.station(p).filter(|&i| l.land(i)) else {
-                break;
-            };
-            let rise = (l.g.m.sites[i].height - base).max(0.);
-            left *= kept * (1. - rise / FOG_RISE_M).max(0.);
-            fog[i] += left;
-        }
+        };
+        corridor(g.k(), &self.line, &width, &g.edge("pressure beams"))
     }
-    fog
+    /// The force where the course passes nearest `g`.
+    fn reaching(
+        &self,
+        k: &dyn atlas_map::spatial::SpatialKernel,
+        g: &Geometry,
+    ) -> Result<f64, String> {
+        let [on, _] = k.nearest_points(&self.line, g)?;
+        let along = k.line_fraction(&self.line, on)? * k.length(&self.line)?;
+        Ok(self.at(along))
+    }
 }
-
-/// The ground Pressure marks: crush shores, fog coasts, wakes at sea and storm tracks.
-fn landscapes(
-    l: &Lattice<'_, '_>,
-    wake: &[f64],
-    storm: &[f64],
-    shore: &Shore,
-    fog: &[f64],
+/// The sea a coast faces: the water within `OFFSHORE_M` of the land, split where it
+/// stands open to the deep and where a shelf lies before the coast.
+struct Sea {
+    open: Option<Geometry>,
+    shelf: Option<Geometry>,
+}
+impl Sea {
+    fn of(g: &Ground<'_>, land: &Geometry) -> Result<Self, String> {
+        let k = g.k();
+        let edge = g.edge("offshore water");
+        // The water off the coast the map holds: the land meets the map's own edge too.
+        let off = shore(k, land, &|_, _| OFFSHORE_M, false, &edge)?;
+        let on_map = off.map(|o| g.d.clip(&o)).transpose()?.flatten();
+        let Some(offshore) = on_map.and_then(atlas_map::regions::polygon) else {
+            return Ok(Self {
+                open: None,
+                shelf: None,
+            });
+        };
+        let height = |p: Point| Ok(g.site(p)?.height);
+        let deep = Contour {
+            level: -OPEN_DEPTH_M,
+            above: false,
+            mesh_m: g.mesh_m(),
+        };
+        let open = level(k, &offshore, &height, deep, &edge)?;
+        let shelf = match &open {
+            Some(open) => areal(k.overlay(&offshore, open, Overlay::Difference)?)?,
+            None => Some(offshore),
+        };
+        Ok(Self { open, shelf })
+    }
+}
+/// The coasts the rays of a source reach: crushed and worn back where deep water lies
+/// before them, fogged where a shelf breaks the force.
+fn coasts(
+    g: &Ground<'_>,
+    sea: &Sea,
+    source: Id,
+    rays: &[Course],
+    wind: &dyn Fn(Point) -> Option<Point>,
     out: &mut CraftProduct,
 ) -> Result<(), String> {
-    let d = l.g.d;
-    let at_sea = |p: Point, value: f64| -> Result<f64, String> {
-        Ok(if d.coast(p)? >= 0. {
-            -value.abs().max(1.)
-        } else {
-            value
-        })
+    let k = g.k();
+    let Some(land) = g.land() else {
+        return Ok(());
     };
-    let less = |v: &[f64], least: f64| -> Vec<f64> { v.iter().map(|x| x - least).collect() };
-    let kinds: [(LandscapeKind, &[f64], f64); 4] = [
-        (LandscapeKind::CrushShore, &shore.crush, CRUSH),
-        (LandscapeKind::FogCoast, fog, FOG),
-        (LandscapeKind::ShelteredWake, wake, WAKE),
-        (LandscapeKind::StormTrack, storm, STORM),
-    ];
-    for (kind, values, floor) in kinds {
-        let regions = match kind {
-            LandscapeKind::ShelteredWake => l.regions_with(&less(values, floor), Some(&at_sea))?,
-            LandscapeKind::StormTrack => l.regions(&less(values, floor), false)?,
-            _ => l.regions(&less(values, floor), true)?,
-        };
-        for Region { cells, geometry } in regions {
-            let mean = cells.iter().map(|&i| values[i]).sum::<f64>() / cells.len() as f64;
-            let id = Id::v5(
-                l.g.d.id("pressure", cells[0]),
-                format!("{kind:?}").as_bytes(),
-            );
+    if let Some(open) = &sea.open {
+        for (n, landing) in landings(g, rays, open, CRUSH)?.into_iter().enumerate() {
+            let force = strongest(k, rays, &landing)?;
+            let worn_m = WORN_M_PER_FORCE * (force - CRUSH).max(0.) + g.mesh_m();
+            let Some(crushed) = reached(g, land, &landing, worn_m)? else {
+                continue;
+            };
+            let id = Id::v5(source, format!("crush shore {n}").as_bytes());
+            out.changes.push(WorldChange::Coast {
+                cause: id,
+                geometry: crushed.clone(),
+            });
             out.landscapes.push(Landscape {
                 id,
-                source: id,
-                carrier: id,
-                kind,
-                geometry,
-                strength: (mean / (4. * floor)).clamp(0.05, 1.),
-                reach_m: l.spacing(),
+                source,
+                carrier: source,
+                kind: LandscapeKind::CrushShore,
+                geometry: crushed,
+                strength: force.clamp(0.05, 1.),
+                reach_m: worn_m,
+            });
+        }
+    }
+    if let Some(shelf) = &sea.shelf {
+        for (n, landing) in landings(g, rays, shelf, UPWELLING)?.into_iter().enumerate() {
+            let welling = strongest(k, rays, &landing)?;
+            let Some(fogged) = fog(g, land, &landing, welling, wind)? else {
+                continue;
+            };
+            let id = Id::v5(source, format!("fog coast {n}").as_bytes());
+            out.landscapes.push(Landscape {
+                id,
+                source,
+                carrier: source,
+                kind: LandscapeKind::FogCoast,
+                geometry: fogged,
+                strength: welling.min(1.),
+                reach_m: FOG_FADE_M,
             });
         }
     }
     Ok(())
 }
-
-/// Coast worn back by `excess`, the force a shore takes beyond what it withstands: a
-/// strip that reaches inland as far as the excess carries, `depth` times as far where
-/// another craft weakened the coast.
-fn wear(
-    l: &Lattice<'_, '_>,
-    excess: &[f64],
-    depth: f64,
-    out: &mut CraftProduct,
-) -> Result<(), String> {
-    let d = l.g.d;
-    let reach = WORN_M_PER_FORCE * depth;
-    // The strip is narrower than the stations are apart, so a coastal station stands for
-    // the force at its coast, and the sea before it for the land it faces; between them
-    // the edge follows the true distance from the coast.
-    let worn: Vec<f64> = (0..l.len())
-        .map(|i| {
-            let facing = || {
-                l.neighbors(i)
-                    .filter(|&(j, _)| l.land(j))
-                    .map(|(j, _)| excess[j])
-                    .reduce(f64::max)
-            };
-            if l.sea(i) {
-                facing().unwrap_or(-1.)
-            } else if l.neighbors(i).any(|(j, _)| l.sea(j)) {
-                excess[i]
-            } else {
-                -1.
-            }
-        })
-        .collect();
-    let at =
-        |p: Point, value: f64| -> Result<f64, String> { Ok(value - d.coast(p)?.max(0.) / reach) };
-    for Region { cells, geometry } in l.regions_with(&worn, Some(&at))? {
-        out.changes.push(WorldChange::Coast {
-            cause: Id::v5(l.g.d.id("pressure worn coast", cells[0]), b"coast"),
-            geometry,
-        });
+/// The pieces of `water` the rays' beams reach with at least `mark` of force: each beam
+/// above the mark, and where two cross, the ground both hold above half of it.
+fn landings(
+    g: &Ground<'_>,
+    rays: &[Course],
+    water: &Geometry,
+    mark: f64,
+) -> Result<Vec<Geometry>, String> {
+    let k = g.k();
+    let mut shapes: Vec<Geometry> = vec![];
+    let mut halves = vec![];
+    for ray in rays {
+        shapes.extend(ray.beam(g, mark)?);
+        halves.extend(ray.beam(g, 0.5 * mark)?);
     }
-    Ok(())
+    for (a, first) in halves.iter().enumerate() {
+        for second in &halves[a + 1..] {
+            shapes.extend(areal(k.overlay(first, second, Overlay::Intersection)?)?);
+        }
+    }
+    let Some(all) = union(k, &shapes)? else {
+        return Ok(vec![]);
+    };
+    Ok(areal(k.overlay(&all, water, Overlay::Intersection)?)?
+        .map(pieces)
+        .unwrap_or_default())
+}
+/// The strongest force any ray brings to `landing`.
+fn strongest(
+    k: &dyn atlas_map::spatial::SpatialKernel,
+    rays: &[Course],
+    landing: &Geometry,
+) -> Result<f64, String> {
+    let mut best: f64 = 0.;
+    for ray in rays {
+        best = best.max(ray.reaching(k, landing)?);
+    }
+    Ok(best)
+}
+/// The land within `inland_m` of where force lands off its coast.
+fn reached(
+    g: &Ground<'_>,
+    land: &Geometry,
+    landing: &Geometry,
+    inland_m: f64,
+) -> Result<Option<Geometry>, String> {
+    let k = g.k();
+    let reach = OFFSHORE_M + inland_m;
+    let Some(near) = around(k, landing, &|_, _| reach, &g.edge("worn coast"))? else {
+        return Ok(None);
+    };
+    let Some(coast) = shore(k, land, &|_, _| inland_m, true, &g.edge("worn coast"))? else {
+        return Ok(None);
+    };
+    areal(k.overlay(&near, &coast, Overlay::Intersection)?)
+}
+/// Fog off the cold water welling up where a shelf breaks the force, carried inland on
+/// the wind, thinning as it goes, until the ground rises out of it.
+fn fog(
+    g: &Ground<'_>,
+    land: &Geometry,
+    landing: &Geometry,
+    welling: f64,
+    wind: &dyn Fn(Point) -> Option<Point>,
+) -> Result<Option<Geometry>, String> {
+    if welling <= FOG {
+        return Ok(None);
+    }
+    let k = g.k();
+    let starts = g.rim(landing)?;
+    let downwind = |p: Point| Ok(downwind(wind, p));
+    let carry = Carry {
+        reach_m: (OFFSHORE_M + FOG_FADE_M * (welling / FOG).ln()).min(FOG_REACH_M),
+        step_m: g.mesh_m() / 2.,
+        width_m: 2. * g.mesh_m(),
+        spread: 0.3,
+    };
+    let Some(carried) = plume(k, &starts, &downwind, carry, &g.edge("fog"))? else {
+        return Ok(None);
+    };
+    let Some(ashore) = areal(k.overlay(&carried, land, Overlay::Intersection)?)? else {
+        return Ok(None);
+    };
+    let height = |p: Point| Ok(g.site(p)?.height);
+    let low = Contour {
+        level: FOG_RISE_M,
+        above: false,
+        mesh_m: g.mesh_m(),
+    };
+    level(k, &ashore, &height, low, &g.edge("fog"))
 }
 /// Where a pressed coast meets ground another craft holds: Fire boils it into a steam
-/// shore, Aurora's charge holds against it until it breaches. Both wear the coast deeper.
+/// shore, Aurora's charge holds against it until it breaches. The weakened coast gives
+/// way to all the force it takes, worn twice as far inland.
 fn meet_coast(
-    l: &Lattice<'_, '_>,
-    shore: &Shore,
-    other: &CraftProduct,
+    g: &Ground<'_>,
+    land: &Geometry,
+    other: &[&Landscape],
     reaction: Reaction,
     out: &mut CraftProduct,
 ) -> Result<(), String> {
-    let Some(field) = &other.field else {
-        return Ok(());
-    };
-    let least = match reaction {
-        Reaction::SteamShore => STEAM_WARMTH_C,
-        _ => BREACH_CHARGE,
-    };
-    let strain: Vec<f64> = (0..l.len())
-        .map(|i| {
-            let landed = shore.crush[i] + shore.upwelling[i];
-            if !l.land(i) || landed <= 0. {
-                return -1.;
-            }
-            (field.at(l.g.m.points[i]) / least).min(landed / CRUSH) - 1.
-        })
-        .collect();
-    for (cause, geometry) in meet(l, &strain, &other.landscapes, reaction, out)? {
+    use LandscapeKind::*;
+    let own = out.landscapes.clone();
+    let pressed = of_kinds(&own, &[CrushShore, FogCoast]);
+    for (cause, geometry) in meet(g, other, &pressed, reaction, out)? {
         if reaction == Reaction::SteamShore {
             out.changes.push(WorldChange::Rock {
                 cause,
-                geometry,
+                geometry: geometry.clone(),
                 alteration: GroundAlteration::SteamFractures,
             });
         }
+        let deeper = 2. * WORN_M_PER_FORCE;
+        if let Some(worn) = reached(g, land, &geometry, deeper)? {
+            out.changes.push(WorldChange::Coast {
+                cause,
+                geometry: worn,
+            });
+        }
     }
-    // The weakened coast gives way to all the force it takes, and further inland.
-    let excess: Vec<f64> = (0..l.len())
-        .map(|i| {
-            if strain[i] > 0. {
-                shore.crush[i] + shore.upwelling[i]
-            } else {
-                -1.
-            }
-        })
-        .collect();
-    wear(l, &excess, 2., out)
+    Ok(())
 }

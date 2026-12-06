@@ -1,262 +1,385 @@
-//! The branches a family's speech parted into: dialects set apart by distance, water,
-//! heights or the refuge that kept them.
+//! Dialect branches formed per connected surviving polygon component of each language
+//! family, with explicit [`BranchCause`] and deterministic 1-step [`VoiceDrift`].
 use super::*;
 
-/// The share of an old family's land one branch speaks over: a family parts into about
-/// one branch for this much of its ground.
+/// The share of a family's area one dialect branch spans.
 pub(super) const SHARE: f64 = 0.3;
-/// A relict's refuge is the hardship of its ground: where the mean going of one kind
-/// falls below this, height, drought or cold kept the expansion out.
 const REFUGE_GOING: f64 = 0.6;
 
-/// Each family's branches and the branch each land station speaks. A family has about
-/// one branch for every `per_branch_m2` of its land, and one more for each piece of its
-/// ground its speech cannot reach overland or by sea from the rest. Centres are taken one
-/// at a time: the homeland first, then the ground farthest in travel from every centre
-/// so far, so branches part where travel is longest, across water and heights; ground
-/// goes to the centre whose speech reaches it first. A centre left holding less than a
-/// speech needs gives its ground to its neighbours.
+/// Partition each family's surviving connected polygon components into dialect branches.
 pub(super) fn part(
-    l: &Lattice<'_, '_>,
-    rivers: &[bool],
-    ground: &[Option<u16>],
-    oldest: &[Option<u16>],
+    env: &LangEnv<'_>,
+    current: &[FamilyExtent],
+    oldest: &[FamilyExtent],
     families: &[Family],
     per_branch_m2: f64,
-) -> (Vec<Branch>, Vec<Option<u16>>) {
-    let landmass = landmasses(l);
-    let expanders: Vec<bool> = families.iter().map(|f| f.expansion.is_some()).collect();
+) -> Result<(Vec<Branch>, Vec<BranchExtent>), String> {
+    let k = env.inputs.kernel;
+    let old_geoms: Vec<Geometry> = oldest.iter().map(|e| e.geometry.clone()).collect();
+    let old_index = (!old_geoms.is_empty())
+        .then(|| k.index(&old_geoms))
+        .transpose()?;
+    let per_branch_km2 = (per_branch_m2 / 1e6).max(history::SPEECH_KM2);
     let mut branches = vec![];
-    let mut speech = vec![None; l.len()];
-    for f in 0..families.len() {
-        let own = |i: usize| ground[i] == Some(f as u16);
-        let land: Vec<usize> = (0..l.len()).filter(|&i| l.land(i) && own(i)).collect();
-        // The homeland, while the family still holds it.
-        let home = l.station(families[f].homeland).filter(|&h| own(h));
-        let Some(seed) = home.or_else(|| {
-            land.iter()
-                .copied()
-                .max_by(|a, b| habitable(l, rivers, *a).total_cmp(&habitable(l, rivers, *b)))
-        }) else {
-            continue;
-        };
-        let part = Part {
-            l,
-            rivers,
-            ground,
-            f: f as u16,
-            chance: Chance::for_seed(l.g.seed, "language branches").nth(f as i32),
-        };
-        let wanted = ((land.len() as f64 * l.g.m.area() / per_branch_m2).round() as usize).max(1);
-        let (centres, holder) = part.centres(seed, &land, wanted);
-        let pieces = components(l, own);
-        let piece_of = |i: usize| pieces.iter().position(|p| p.contains(&i));
-        // Ground joined to a homeland the family still holds is its own; any other ground
-        // it holds is what an expansion left it.
-        let core_piece = home.and_then(piece_of);
-        for (k, &c) in centres.iter().enumerate() {
-            let members: Vec<usize> = land
+    let mut extents = vec![];
+
+    for ext in current {
+        let f = ext.family as usize;
+        let fam = &families[f];
+        let components = poly_parts(&ext.geometry);
+        let home_comp = find_home_component(k, &components, fam.homeland)?;
+        let start = branches.len();
+        let mut major = vec![];
+        let mut islets = vec![];
+        for (ci, comp) in components.into_iter().enumerate() {
+            let km2 = k.area(&comp)? / 1e6;
+            if km2 >= history::SPEECH_KM2 || home_comp == Some(ci) {
+                major.push((ci, comp));
+            } else if km2 > 0. {
+                islets.push(comp);
+            }
+        }
+        if major.is_empty() && !islets.is_empty() {
+            major.push((0, islets.remove(0)));
+        }
+        for (ci, comp) in major {
+            let is_home_comp = home_comp == Some(ci);
+            part_component(
+                env,
+                fam,
+                f as u16,
+                &comp,
+                is_home_comp,
+                old_index.as_deref(),
+                oldest,
+                families,
+                per_branch_km2,
+                &mut branches,
+                &mut extents,
+            )?;
+        }
+        attach_islets(k, env, &islets, &branches[start..], &mut extents[start..])?;
+    }
+    Ok((branches, extents))
+}
+
+fn attach_islets(
+    k: &dyn SpatialKernel,
+    env: &LangEnv<'_>,
+    islets: &[Geometry],
+    branches: &[Branch],
+    extents: &mut [BranchExtent],
+) -> Result<(), String> {
+    if islets.is_empty() || branches.is_empty() {
+        return Ok(());
+    }
+    let mut grouped: BTreeMap<usize, Vec<Geometry>> = BTreeMap::new();
+    for islet in islets {
+        let pt = xy(k.interior_position(islet)?);
+        let nearest = (0..branches.len())
+            .min_by(|&a, &b| {
+                env.dist(pt, branches[a].centre)
+                    .total_cmp(&env.dist(pt, branches[b].centre))
+            })
+            .unwrap_or(0);
+        grouped.entry(nearest).or_default().push(islet.clone());
+    }
+    for (bi, mut gs) in grouped {
+        gs.push(extents[bi].geometry.clone());
+        if let Some(u) = union_polygonal(k, &gs)? {
+            extents[bi].area_km2 = k.area(&u)? / 1e6;
+            extents[bi].geometry = u;
+        }
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn part_component(
+    env: &LangEnv<'_>,
+    fam: &Family,
+    family_idx: u16,
+    comp: &Geometry,
+    is_home_comp: bool,
+    old_index: Option<&dyn SpatialIndex>,
+    oldest: &[FamilyExtent],
+    families: &[Family],
+    per_branch_km2: f64,
+    branches: &mut Vec<Branch>,
+    extents: &mut Vec<BranchExtent>,
+) -> Result<(), String> {
+    let k = env.inputs.kernel;
+    let area_km2 = k.area(comp)? / 1e6;
+    if area_km2 <= 0. {
+        return Ok(());
+    }
+    let wanted = ((area_km2 / per_branch_km2).round() as usize).max(1);
+    let seeds = component_seeds(env, fam, comp, is_home_comp, wanted)?;
+    let places = if seeds.len() <= 1 {
+        vec![(seeds[0].at, comp.clone(), area_km2)]
+    } else {
+        partition_component(env, comp, &seeds, family_idx)?
+    };
+    for (bi, (centre, geom, km2)) in places.into_iter().enumerate() {
+        let is_core = is_home_comp && bi == 0;
+        let cause = classify_cause(
+            env,
+            fam,
+            family_idx,
+            centre,
+            &geom,
+            is_core,
+            is_home_comp,
+            old_index,
+            oldest,
+            families,
+        )?;
+        let id = env.inputs.lineage.own(
+            "language branch",
+            &format!("{}:{:.0}:{:.0}", fam.id, centre[0], centre[1]),
+        );
+        let voice = fam.voice.drifted(id, &cause);
+        let branch_idx = branches.len() as u16;
+        branches.push(Branch {
+            id,
+            family: family_idx,
+            centre,
+            voice,
+            cause,
+        });
+        extents.push(BranchExtent {
+            branch: branch_idx,
+            geometry: geom,
+            area_km2: km2,
+        });
+    }
+    Ok(())
+}
+
+fn find_home_component(
+    k: &dyn SpatialKernel,
+    components: &[Geometry],
+    homeland: Point,
+) -> Result<Option<usize>, String> {
+    let pt = Geometry::Point {
+        coordinates: Position::XY(homeland),
+    };
+    for (i, c) in components.iter().enumerate() {
+        if k.distance(c, &pt)? <= 1. {
+            return Ok(Some(i));
+        }
+    }
+    Ok(None)
+}
+
+fn component_seeds(
+    env: &LangEnv<'_>,
+    fam: &Family,
+    comp: &Geometry,
+    is_home_comp: bool,
+    wanted: usize,
+) -> Result<Vec<Seed>, String> {
+    let k = env.inputs.kernel;
+    let first = if is_home_comp {
+        fam.homeland
+    } else {
+        xy(k.interior_position(comp)?)
+    };
+    let mut pts = vec![first];
+    if wanted > 1 {
+        let candidates = interior_samples(k, comp, env.mesh_m)?;
+        while pts.len() < wanted {
+            let far = candidates
                 .iter()
                 .copied()
-                .filter(|&i| holder[i] == Some(k))
-                .collect();
-            let cause = Cause {
-                l,
-                ground,
-                f: f as u16,
-                members: &members,
-                expanders: &expanders,
-                overran: families[f].kept < 1. - 1e-9,
+                .max_by(|&a, &b| min_dist(env, a, &pts).total_cmp(&min_dist(env, b, &pts)));
+            let Some(p) = far.filter(|&p| min_dist(env, p, &pts) > env.mesh_m) else {
+                break;
             };
-            let cause = if Some(c) == home {
-                BranchCause::Core
-            } else if cause.overran && piece_of(c) != core_piece && cause.enclosed() {
-                BranchCause::Relict {
-                    refuge: cause.refuge(),
-                }
-            } else if landmass[c] != landmass[seed] {
-                BranchCause::AcrossSea
-            } else if let Some(height_m) = cause.range(&holder, k) {
-                BranchCause::Range { height_m }
-            } else {
-                BranchCause::Frontier {
-                    over: oldest[c]
-                        .filter(|&o| o as usize != f)
-                        .map(|o| families[o as usize].id),
-                }
+            pts.push(p);
+        }
+    }
+    Ok(pts
+        .into_iter()
+        .enumerate()
+        .map(|(i, at)| Seed {
+            at,
+            cause: Some(
+                env.inputs
+                    .lineage
+                    .own("lang-br-seed", &format!("{}:{i}:{:.0}", fam.id, at[0])),
+            ),
+            km2: f64::INFINITY,
+            reach_m: f64::INFINITY,
+        })
+        .collect())
+}
+
+fn interior_samples(
+    k: &dyn SpatialKernel,
+    comp: &Geometry,
+    mesh_m: f64,
+) -> Result<Vec<Point>, String> {
+    let b = k.bounds(comp)?;
+    let step = ((b.2 - b.0).max(b.3 - b.1) / 10.).max(mesh_m);
+    let mask = k.prepare_area(comp)?;
+    let mut out = vec![];
+    let mut y = b.1 + step * 0.5;
+    while y < b.3 {
+        let mut x = b.0 + step * 0.5;
+        while x < b.2 {
+            let pt = Geometry::Point {
+                coordinates: Position::XY([x, y]),
             };
-            let id = l.g.d.id("language branch", c);
-            let index = branches.len() as u16;
-            for &i in &members {
-                speech[i] = Some(index);
+            if mask.covers(&pt)? {
+                out.push([x, y]);
             }
-            branches.push(Branch {
-                id,
-                family: f as u16,
-                centre: l.g.m.points[c],
-                voice: Voice {
-                    culture: families[f].voice.culture.clone(),
-                    seed: (id.0 >> 64) as u64,
-                },
-                cause,
+            x += step;
+        }
+        y += step;
+    }
+    Ok(out)
+}
+
+fn min_dist(env: &LangEnv<'_>, p: Point, pts: &[Point]) -> f64 {
+    pts.iter()
+        .map(|&q| env.dist(p, q))
+        .fold(f64::INFINITY, f64::min)
+}
+
+fn partition_component(
+    env: &LangEnv<'_>,
+    comp: &Geometry,
+    seeds: &[Seed],
+    family_idx: u16,
+) -> Result<Vec<(Point, Geometry, f64)>, String> {
+    let ground = FormGround {
+        area: comp,
+        parts: &[],
+    };
+    let style = Style {
+        purpose: "language branches",
+        seed: env.inputs.seed ^ ((family_idx as u64 + 1) * 0x9e37_79b9),
+        mesh_m: env.mesh_m,
+        sample: &|p| {
+            let s = (env.inputs.sample)(p)?;
+            Ok((s, env.near_river(p)))
+        },
+        favour: &|&(s, r)| (raw_pace(&s, r) / ALONG_RIVERS).clamp(0.02, 1.0),
+        toll: &|_, _| 0.,
+        drag: None,
+        seeds: seeds.to_vec(),
+        scattered: None,
+        extent: Extent::Partition {
+            least_km2: history::SPEECH_KM2,
+        },
+        pace: env.pace_swell(),
+        warp: env.warp_swell(),
+    };
+    let places = forming::form(env.inputs.kernel, &ground, &style)?;
+    let mut out = Vec::with_capacity(places.len());
+    for p in places {
+        if let Some(g) = polygonal_only(p.geometry) {
+            let km2 = env.inputs.kernel.area(&g)? / 1e6;
+            out.push((p.seed, g, km2));
+        }
+    }
+    Ok(out)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn classify_cause(
+    env: &LangEnv<'_>,
+    fam: &Family,
+    family_idx: u16,
+    centre: Point,
+    geom: &Geometry,
+    is_core: bool,
+    is_home_comp: bool,
+    old_index: Option<&dyn SpatialIndex>,
+    oldest: &[FamilyExtent],
+    families: &[Family],
+) -> Result<BranchCause, String> {
+    if is_core {
+        return Ok(BranchCause::Core);
+    }
+    let overran = fam.kept < 1. - 1e-6;
+    if overran && !is_home_comp {
+        let site = (env.inputs.sample)(centre)?;
+        return Ok(BranchCause::Relict {
+            refuge: classify_refuge(env, geom, &site)?,
+        });
+    }
+    if !is_home_comp && separated_by_sea(env, fam.homeland, centre)? {
+        return Ok(BranchCause::AcrossSea);
+    }
+    if let Some(h) = highest_between(env, fam.homeland, centre)? {
+        if h >= HIGH_GROUND_M {
+            return Ok(BranchCause::Range {
+                height_m: h.round(),
             });
         }
     }
-    (branches, speech)
+    let over = old_index
+        .and_then(|ix| {
+            ix.distances(
+                Bounds(centre[0], centre[1], centre[0], centre[1]),
+                Position::XY(centre),
+            )
+            .ok()
+        })
+        .and_then(|hits| hits.into_iter().find(|&(_, d)| d <= 1.))
+        .map(|(i, _)| oldest[i].family)
+        .filter(|&of| of != family_idx)
+        .and_then(|of| families.get(of as usize).map(|f| f.id));
+    Ok(BranchCause::Frontier { over })
 }
-/// One family's ground as its speech parts.
-struct Part<'a, 'l, 'g> {
-    l: &'a Lattice<'l, 'g>,
-    rivers: &'a [bool],
-    ground: &'a [Option<u16>],
-    f: u16,
-    chance: Chance,
-}
-impl Part<'_, '_, '_> {
-    /// Which centre's speech reaches each station of the family first, over its own
-    /// ground and across the sea, and when.
-    fn claim(&self, centres: &[usize]) -> (Vec<Option<usize>>, Vec<f64>) {
-        let front = Front {
-            chance: self.chance,
-            roughness: ROUGHNESS,
-        };
-        let sources: Vec<(usize, f64)> = centres.iter().map(|&c| (c, 0.)).collect();
-        let claims = front.claims(self.l, &sources, f64::INFINITY, |_, _, j| {
-            if self.l.sea(j) || self.ground[j] == Some(self.f) {
-                pace(self.l, self.rivers, j)
-            } else {
-                None
+
+fn classify_refuge(env: &LangEnv<'_>, geom: &Geometry, site: &Site) -> Result<Refuge, String> {
+    let k = env.inputs.kernel;
+    if let Some(buf) = k.buffer(geom, env.mesh_m)? {
+        if let Some(outside) = k.overlay(&buf, geom, Overlay::Difference)? {
+            let land_touch = k
+                .overlay(&outside, &env.land_union, Overlay::Intersection)?
+                .map(|g| k.area(&g))
+                .transpose()?
+                .unwrap_or(0.);
+            if land_touch <= 1. {
+                return Ok(Refuge::Island);
             }
-        });
-        let holder = (0..self.l.len()).map(|i| claims.holder(i)).collect();
-        (holder, claims.arrival)
+        }
     }
-    /// The branch centres, `wanted` of them and one for each piece no centre's speech
-    /// can reach, and each station's centre.
-    fn centres(
-        &self,
-        seed: usize,
-        land: &[usize],
-        wanted: usize,
-    ) -> (Vec<usize>, Vec<Option<usize>>) {
-        let mut centres = vec![seed];
-        loop {
-            let (_, arrival) = self.claim(&centres);
-            let far = land
-                .iter()
-                .copied()
-                .max_by(|a, b| arrival[*a].total_cmp(&arrival[*b]).then(b.cmp(a)));
-            match far {
-                Some(i) if centres.len() < wanted || arrival[i].is_infinite() => centres.push(i),
-                _ => break,
-            }
-        }
-        let least = least_stations(self.l);
-        let mut kept = vec![false; centres.len()];
-        kept[0] = true;
-        loop {
-            let (holder, _) = self.claim(&centres);
-            let mut size = vec![0usize; centres.len()];
-            for &i in land {
-                if let Some(k) = holder[i] {
-                    size[k] += 1;
-                }
-            }
-            let small = (1..centres.len())
-                .filter(|&k| !kept[k] && size[k] < least)
-                .min_by_key(|&k| (size[k], k));
-            let Some(k) = small else {
-                return (centres, holder);
-            };
-            // A small branch gives its ground to its neighbours, unless none can reach it.
-            let mut without = centres.clone();
-            without.remove(k);
-            let (after, _) = self.claim(&without);
-            if land.iter().all(|&i| after[i].is_some()) {
-                centres = without;
-                kept.remove(k);
-            } else {
-                kept[k] = true;
-            }
-        }
+    let g = Going::of(site);
+    let hardest = [
+        (g.high, Refuge::Highland),
+        (g.dry, Refuge::Desert),
+        (g.cold, Refuge::Cold),
+    ]
+    .into_iter()
+    .min_by(|a, b| a.0.total_cmp(&b.0));
+    match hardest {
+        Some((going, r)) if going < REFUGE_GOING => Ok(r),
+        _ => Ok(Refuge::Holdout),
     }
 }
-/// What set one branch apart.
-struct Cause<'a, 'l, 'g> {
-    l: &'a Lattice<'l, 'g>,
-    ground: &'a [Option<u16>],
-    f: u16,
-    members: &'a [usize],
-    expanders: &'a [bool],
-    /// Whether an expansion took some of the family's ground.
-    overran: bool,
+
+fn separated_by_sea(env: &LangEnv<'_>, a: Point, b: Point) -> Result<bool, String> {
+    for step in 1..8 {
+        let t = step as f64 / 8.;
+        let p = [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
+        if (env.inputs.sample)(p)?.height < 0. {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
-impl Cause<'_, '_, '_> {
-    /// Families holding the land just outside the branch.
-    fn outside(&self) -> Vec<u16> {
-        let mut out = vec![];
-        for &i in self.members {
-            for (j, _) in self.l.neighbors(i) {
-                if let Some(g) = self.ground[j].filter(|&g| g != self.f && self.l.land(j)) {
-                    out.push(g);
-                }
-            }
-        }
-        out
+
+fn highest_between(env: &LangEnv<'_>, a: Point, b: Point) -> Result<Option<f64>, String> {
+    let mut peak = 0.0_f64;
+    for step in 1..8 {
+        let t = step as f64 / 8.;
+        let p = [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
+        peak = peak.max((env.inputs.sample)(p)?.height);
     }
-    /// Whether only expanding speech surrounds it by land.
-    fn enclosed(&self) -> bool {
-        self.outside().iter().all(|&g| self.expanders[g as usize])
-    }
-    /// What kept the expansion out: water all round, or the hardship of the ground.
-    fn refuge(&self) -> Refuge {
-        if self.outside().is_empty() {
-            return Refuge::Island;
-        }
-        let n = self.members.len().max(1) as f64;
-        let mean = |pick: fn(&Going) -> f64| {
-            self.members
-                .iter()
-                .map(|&i| pick(&Going::of(&self.l.g.m.sites[i])))
-                .sum::<f64>()
-                / n
-        };
-        let hardest = [
-            (mean(|g| g.high), Refuge::Highland),
-            (mean(|g| g.dry), Refuge::Desert),
-            (mean(|g| g.cold), Refuge::Cold),
-        ]
-        .into_iter()
-        .min_by(|a, b| a.0.total_cmp(&b.0));
-        match hardest {
-            Some((going, refuge)) if going < REFUGE_GOING => refuge,
-            _ => Refuge::Holdout,
-        }
-    }
-    /// The mean height along the branch's border with the rest of its family, where
-    /// that is high ground.
-    fn range(&self, holder: &[Option<usize>], k: usize) -> Option<f64> {
-        let mut heights = vec![];
-        for &i in self.members {
-            let border = self
-                .l
-                .neighbors(i)
-                .any(|(j, _)| self.ground[j] == Some(self.f) && holder[j].is_some_and(|h| h != k));
-            if border {
-                heights.push(self.l.g.m.sites[i].height.max(0.));
-            }
-        }
-        let mean = heights.iter().sum::<f64>() / heights.len().max(1) as f64;
-        (!heights.is_empty() && mean >= HIGH_GROUND_M).then_some(mean.round())
-    }
-}
-/// Each land station's landmass, an index shared by stations joined over land.
-fn landmasses(l: &Lattice<'_, '_>) -> Vec<usize> {
-    let mut out = vec![usize::MAX; l.len()];
-    for (k, group) in components(l, |_| true).into_iter().enumerate() {
-        for i in group {
-            out[i] = k;
-        }
-    }
-    out
+    Ok((peak > 0.).then_some(peak))
 }

@@ -1,7 +1,7 @@
 use crate::chance::{sampled_band, Chance, Walker};
 use crate::{
     spatial::{edge_distance, intersects, Graph, LineIndex, Node, Point},
-    structure::{Corridor, Material, Province, Structure},
+    structure::{Corridor, Crust, Province, Structure},
 };
 use atlas_map::{Bounds, Geometry, Id, Position};
 use serde::{Deserialize, Serialize};
@@ -424,7 +424,7 @@ impl Form {
                 continue;
             }
             let kind = match edge.attribute {
-                Corridor::Margin if province.material == Material::Volcanic => {
+                Corridor::Margin if province.crust == Crust::Volcanic => {
                     if site.unit([2., 0.]) < c.rarity {
                         Shape::Caldera
                     } else {
@@ -456,33 +456,33 @@ impl Form {
     /// in bedded rock, fold belts; extension makes rift valleys or fault blocks; quiet
     /// interiors make domes, plateaus, basins with cuestas, and volcanic provinces
     /// shields, cones and lava plateaus.
-    fn shape(material: Material, corridor: Option<Corridor>, seed: u64, rarity: f64) -> Shape {
+    fn shape(crust: Crust, corridor: Option<Corridor>, seed: u64, rarity: f64) -> Shape {
         use Shape::*;
         let draw = Chance::for_seed(seed, "landform.kind");
         let roll = draw.indexed(0);
-        let options: &[(Shape, f64)] = match (corridor, material) {
+        let options: &[(Shape, f64)] = match (corridor, crust) {
             (Some(Corridor::Margin), _) => &[(Range, 1.)],
-            (Some(Corridor::Suture), Material::Sedimentary) => &[(FoldBelt, 0.7), (Range, 0.3)],
+            (Some(Corridor::Suture), Crust::Sedimentary) => &[(FoldBelt, 0.7), (Range, 0.3)],
             (Some(Corridor::Suture), _) => &[(Range, 0.65), (FoldBelt, 0.35)],
             (Some(Corridor::Rift), _) => &[(Valley, 0.45), (FaultBlocks, 0.55)],
             (Some(Corridor::Fault), _) => &[(Escarpment, 0.45), (FaultBlocks, 0.35), (Range, 0.2)],
             (None, _) if draw.indexed(1) < rarity * 0.2 => &[(Crater, 1.)],
-            (None, Material::Volcanic) => &[
+            (None, Crust::Volcanic) => &[
                 (Caldera, 0.12 + 0.5 * rarity),
                 (Volcano, 0.35),
                 (ShieldVolcano, 0.25),
                 (LavaPlateau, 0.3),
             ],
-            (None, Material::Sedimentary) => {
+            (None, Crust::Sedimentary) => {
                 &[(Basin, 0.4), (Cuesta, 0.3), (Valley, 0.15), (Plateau, 0.15)]
             }
-            (None, Material::Shield) => &[
+            (None, Crust::Shield) => &[
                 (Plateau, 0.45),
                 (StructuralDome, 0.3),
                 (Basin, 0.15),
                 (Escarpment, 0.1),
             ],
-            (None, Material::Metamorphic) => {
+            (None, Crust::Metamorphic) => {
                 &[(StructuralDome, 0.35), (Range, 0.35), (Escarpment, 0.3)]
             }
             (None, _) => &[(Range, 1.)],
@@ -499,7 +499,7 @@ impl Form {
     }
     fn new(p: &Province, seed: u64, c: FormControls) -> Self {
         let corridor = p.corridors.edges.first().map(|e| e.attribute);
-        let kind = Self::shape(p.material, corridor, seed, c.rarity);
+        let kind = Self::shape(p.crust, corridor, seed, c.rarity);
         let id = Id::v5(p.id, b"primary landform");
         Self::compose(p, seed, c, kind, id)
     }
@@ -711,7 +711,7 @@ impl Landforms {
         let mut candidates = construction::systems(kernel, structure, seed, c)?;
         for p in &structure.provinces {
             let key = seed ^ (p.id.0 as u64 >> 2);
-            if p.material.marine() {
+            if p.crust.marine() {
                 continue;
             }
             let occupancy = if p.corridors.edges.is_empty() {

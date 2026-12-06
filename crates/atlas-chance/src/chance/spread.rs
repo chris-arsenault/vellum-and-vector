@@ -119,6 +119,43 @@ impl Front {
         }
         Claims { arrival, origin }
     }
+    /// The first `cells` cells a front from `source` takes, in the order it reaches them,
+    /// visiting no more of `mesh` than it takes and its edge: a patch of a given size
+    /// grown out over the ground `pace` lets it cross, for many small spreads over a
+    /// large mesh. Fewer where it runs out of ground it can cross.
+    pub fn patch(
+        &self,
+        mesh: &(impl SpreadMesh + ?Sized),
+        source: usize,
+        cells: usize,
+        pace: impl Fn(usize, usize) -> Option<f64>,
+    ) -> Vec<usize> {
+        let mut arrival = std::collections::BTreeMap::from([(source, 0.0f64)]);
+        let mut reached = BinaryHeap::from([Reverse((0.0f64.to_bits(), source))]);
+        let mut taken = vec![];
+        let mut done = std::collections::BTreeSet::new();
+        while let Some(Reverse((bits, cell))) = reached.pop() {
+            if taken.len() >= cells {
+                break;
+            }
+            let at = f64::from_bits(bits);
+            if arrival.get(&cell).is_some_and(|&a| at > a) || !done.insert(cell) {
+                continue;
+            }
+            taken.push(cell);
+            for (next, distance) in (0..mesh.slots(cell)).filter_map(|slot| mesh.edge(cell, slot)) {
+                let Some(pace) = pace(cell, next).filter(|pace| *pace > 0.0) else {
+                    continue;
+                };
+                let then = at + distance / pace * self.stretch(next);
+                if arrival.get(&next).is_none_or(|&a| then < a) {
+                    arrival.insert(next, then);
+                    reached.push(Reverse((then.to_bits(), next)));
+                }
+            }
+        }
+        taken
+    }
     /// How much longer or shorter than its distance calls for the front takes to enter
     /// a cell: one on average.
     fn stretch(&self, cell: usize) -> f64 {

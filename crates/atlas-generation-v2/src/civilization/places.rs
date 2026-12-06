@@ -329,12 +329,14 @@ impl RegionalPlaces {
                 return Err("A regional work needs an existing sponsoring settlement".into());
             }
         }
+        let cultures: &Cultures = up.get()?;
+        let cultures_ix = cultures.lookup(d.kernel)?;
         let mut b = Founding {
             d,
             c,
             s: up.get()?,
             e: up.get()?,
-            cultures: up.get()?,
+            cultures_ix,
             realms: up.get()?,
             ways: up.get()?,
             controls,
@@ -388,7 +390,7 @@ struct Founding<'a, 'b> {
     c: &'a Country<'b>,
     s: &'a Settlements,
     e: &'a Economy,
-    cultures: &'a Cultures,
+    cultures_ix: super::peoples::CultureLookup<'a>,
     realms: &'a Realms,
     ways: &'a RegionalWays,
     controls: &'a PlaceControls,
@@ -628,7 +630,7 @@ impl Founding<'_, '_> {
         if town.order < Order::MarketTown {
             return Ok(());
         }
-        let Some(here) = self.cultures.at(town.center) else {
+        let Some(here) = self.cultures_ix.at(town.center)? else {
             return Ok(());
         };
         let rite = here.people.ways.rite;
@@ -787,12 +789,17 @@ impl Founding<'_, '_> {
     fn works_for(&self, town: &Settlement, i: usize) -> Vec<(&'static str, f64)> {
         let c = self.c;
         let capital = self.realms.polities.iter().any(|r| r.capital == town.id);
-        let stone = self.cultures.at(town.center).is_some_and(|h| {
-            matches!(
-                h.people.ways.building,
-                super::peoples::Building::Stone | super::peoples::Building::Earth
-            )
-        });
+        let stone = self
+            .cultures_ix
+            .at(town.center)
+            .ok()
+            .flatten()
+            .is_some_and(|h| {
+                matches!(
+                    h.people.ways.building,
+                    super::peoples::Building::Stone | super::peoples::Building::Earth
+                )
+            });
         let relief = c
             .links(i)
             .iter()
@@ -838,8 +845,8 @@ impl Founding<'_, '_> {
             for (end, id) in pair.ends.into_iter().zip(pair.ids) {
                 let p = c.point(end);
                 let keepers = self
-                    .cultures
-                    .at(p)
+                    .cultures_ix
+                    .at(p)?
                     .is_some_and(|h| h.people.ways.practises(crate::crafts::Craft::Veil) > 0.);
                 let Some(town) = self.s.market_at(p).cloned() else {
                     continue;
@@ -1003,7 +1010,7 @@ impl Founding<'_, '_> {
         for i in 0..c.len() {
             if let Some(f) = c
                 .land(i)
-                .then(|| self.cultures.at(c.point(i)))
+                .then(|| self.cultures_ix.at(c.point(i)).ok().flatten())
                 .flatten()
                 .and_then(|h| h.former)
             {

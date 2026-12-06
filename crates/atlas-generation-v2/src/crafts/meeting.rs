@@ -1,55 +1,50 @@
-//! Where two crafts meet: the ground where both hold enough to strain against each other,
-//! outlined from the strain itself, and named by the landscape of each craft nearest it.
-use super::{
-    lattice::{Lattice, Region},
-    *,
-};
-use atlas_map::Position;
+//! Where two crafts meet: the ground one craft's landscape shares with another's, each
+//! such ground a meeting of the two landscapes. Which landscapes meet is the meeting
+//! craft's to say: the ones that hold enough of each craft to strain against the other.
+use super::*;
 
-/// The fronts where `strain` is positive, each recorded as a meeting of the earlier
-/// craft's landscape and this craft's nearest it. Returns each front's outline so the
-/// meeting's own changes to the world can follow it.
+/// The ground each of `earlier`'s landscapes shares with each of `own`, recorded as a
+/// meeting of the two and returned with its ground so the meeting's changes to the world
+/// can follow it.
 pub(super) fn meet(
-    l: &Lattice<'_, '_>,
-    strain: &[f64],
-    earlier: &[Landscape],
+    g: &Ground<'_>,
+    earlier: &[&Landscape],
+    own: &[&Landscape],
     reaction: Reaction,
     out: &mut CraftProduct,
 ) -> Result<Vec<(Id, Geometry)>, String> {
-    let k = l.g.d.kernel;
+    let k = g.k();
     let mut fronts = vec![];
-    for Region { cells, geometry } in l.regions(strain, true)? {
-        let at = Geometry::Point {
-            coordinates: Position::XY(l.g.m.points[cells[0]]),
-        };
-        let nearest = |of: &[Landscape]| -> Result<Option<Id>, String> {
-            let mut best: Option<(f64, Id)> = None;
-            for s in of {
-                let d = k.distance(&s.geometry, &at)?;
-                if best.is_none_or(|(b, _)| d < b) {
-                    best = Some((d, s.id));
-                }
+    for a in earlier {
+        for b in own {
+            if !k.relation(
+                &a.geometry,
+                &b.geometry,
+                atlas_map::spatial::Predicate::Intersects,
+            )? {
+                continue;
             }
-            Ok(best.map(|(_, id)| id))
-        };
-        let (Some(first), Some(second)) = (nearest(earlier)?, nearest(&out.landscapes)?) else {
-            continue;
-        };
-        let mean = cells.iter().map(|&i| strain[i] + 1.).sum::<f64>() / cells.len() as f64;
-        // Two fronts can lie between the same pair of landscapes; each is its own meeting.
-        let id = Id::v5(
-            first,
-            format!("{reaction:?} {second} {}", cells[0]).as_bytes(),
-        );
-        out.meetings.push(Meeting {
-            id,
-            first,
-            second,
-            reaction,
-            geometry: geometry.clone(),
-            strength: (mean / 3.).clamp(0.05, 1.),
-        });
-        fronts.push((id, geometry));
+            let shared = areal(k.overlay(
+                &a.geometry,
+                &b.geometry,
+                atlas_map::spatial::Overlay::Intersection,
+            )?)?;
+            let Some(geometry) = shared else { continue };
+            let id = Id::v5(a.id, format!("{reaction:?} {}", b.id).as_bytes());
+            out.meetings.push(Meeting {
+                id,
+                first: a.id,
+                second: b.id,
+                reaction,
+                geometry: geometry.clone(),
+                strength: a.strength.min(b.strength),
+            });
+            fronts.push((id, geometry));
+        }
     }
     Ok(fronts)
+}
+/// The landscapes of `of` whose kind is one of `kinds`.
+pub(super) fn of_kinds<'a>(of: &'a [Landscape], kinds: &[LandscapeKind]) -> Vec<&'a Landscape> {
+    of.iter().filter(|s| kinds.contains(&s.kind)).collect()
 }

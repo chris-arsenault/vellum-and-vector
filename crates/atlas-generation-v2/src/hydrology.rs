@@ -4,13 +4,13 @@ use crate::{
     geology::Settings,
     landforms::Shape,
     spatial::{contains, xy, Point},
-    structure::Material,
 };
 use atlas_map::{
     regions::{as_geometry, rectangle},
     spatial::{Overlay, Predicate, SpatialKernel},
     Bounds, Geometry, Id, Position,
 };
+use atlas_materials::Rock;
 use atlas_publication::identity::Lineage;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -23,7 +23,7 @@ mod reshaping;
 mod water;
 mod water_forms;
 mod work;
-pub(crate) use contours::FieldAt;
+pub(crate) use contours::{polygons_of, Outline};
 pub use ice::*;
 pub(crate) use mesh::Mesh;
 pub use network::*;
@@ -106,7 +106,7 @@ impl<'a> Domain<'a> {
         let world = terrain.coordinates();
         let coasts = std::rc::Rc::new(terrain.continents.index_for(k, world, terrain.frame)?);
         let shore = coasts.clone();
-        let rocks = crate::structure::ProvinceLocator::new(k, &terrain.structure.provinces)?;
+        let rocks = crate::structure::Lithology::new(k, &terrain.structure, terrain.seed, world)?;
         let mut craters = Vec::new();
         let mut protected = Vec::new();
         for form in &terrain.forms.forms {
@@ -126,9 +126,8 @@ impl<'a> Domain<'a> {
         let inland = inland_seas(k, terrain)?;
         let sample = move |p: Point| -> Result<Site, String> {
             let coast = coasts.distance(p)?;
-            let material = rocks
-                .at(p)?
-                .map(|i| terrain.structure.provinces[i].material);
+            // Ground no province holds passes water as ordinary bedded rock does.
+            let rock = rocks.at(p)?.map_or(Rock::Strata, |(_, rock)| rock);
             let canonical = [
                 world.width().map_or(p[0], |w| {
                     world.bounds.0 + (p[0] - world.bounds.0).rem_euclid(w)
@@ -149,12 +148,7 @@ impl<'a> Domain<'a> {
                 height,
                 coast,
                 inland_sea,
-                permeability: match material {
-                    Some(Material::Sedimentary) => 0.82,
-                    Some(Material::Volcanic) => 0.64,
-                    Some(Material::Shield) => 0.16,
-                    _ => 0.35,
-                },
+                permeability: rock.permeability(),
                 crater: craters.iter().any(|&b| contains(b, p)),
                 climate: forcing(p, height)?,
             })

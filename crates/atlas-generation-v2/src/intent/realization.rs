@@ -5,7 +5,7 @@ use crate::{
     geology::{Geology, Product, Stage},
     landforms::{Form, Shape},
     spatial::Graph,
-    structure::{Corridor, Material, Province},
+    structure::{Corridor, Crust, Province},
 };
 use atlas_map::spatial::{Overlay, Predicate};
 use std::sync::Arc;
@@ -278,7 +278,7 @@ impl Realization<'_, '_> {
                     .provinces
                     .iter()
                     .find(|p| {
-                        !p.material.marine()
+                        !p.crust.marine()
                             && k.relation(&p.geometry, &point, Predicate::Covers)
                                 .unwrap_or(false)
                     })
@@ -314,7 +314,7 @@ impl Realization<'_, '_> {
                     parent: province.id,
                     geometry,
                     center,
-                    material: province.material,
+                    crust: province.crust,
                     bearing,
                     length: reach,
                     corridors: Graph::default(),
@@ -328,10 +328,10 @@ impl Realization<'_, '_> {
                 }
                 match product {
                     Product::Rock(rock) => {
-                        setting.material = if d.outcome == GeographicOutcome::Shield {
-                            Material::Shield
+                        setting.crust = if d.outcome == GeographicOutcome::Shield {
+                            Crust::Shield
                         } else {
-                            Material::Volcanic
+                            Crust::Volcanic
                         };
                         self.check_province(&setting, rock)?;
                         Arc::make_mut(rock).adopt(k, &[Arc::new(setting)], g.land()?)?;
@@ -401,7 +401,7 @@ impl Realization<'_, '_> {
     ) -> Result<(), String> {
         let k = self.k;
         let pins = &self.stage.settings.instructions;
-        for province in pins.provinces.iter().filter(|p| p.material.marine()) {
+        for province in pins.provinces.iter().filter(|p| p.crust.marine()) {
             if k.relation(&patch, &province.geometry, Predicate::Intersects)? {
                 return Err("The island would cover a kept marine province".into());
             }

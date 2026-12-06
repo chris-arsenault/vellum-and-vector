@@ -27,7 +27,7 @@ export interface PlaceFacts {
   peak: number;
   founded: string | null;
   abandoned: string | null;
-  status: "inhabited" | "abandoned" | "ruined";
+  status: "inhabited" | "contested" | "abandoned" | "ruined";
   /** The country that reaches it most cheaply and feeds it, in square kilometres. */
   countryKm2: number;
 }
@@ -42,7 +42,10 @@ export function placeFacts(feature: RenderFeature): PlaceFacts {
     peak: Math.max(townsfolk, count(feature, "peakPopulation")),
     founded: text(feature, "founded"),
     abandoned: text(feature, "abandoned"),
-    status: status === "abandoned" || status === "ruined" ? status : "inhabited",
+    status:
+      status === "abandoned" || status === "ruined" || status === "contested"
+        ? status
+        : "inhabited",
     countryKm2: count(feature, "hinterlandKm2"),
   };
 }
@@ -66,6 +69,35 @@ export function placeEras(feature: RenderFeature): PlaceEra[] {
             ]
           : []
       )
+    : [];
+}
+export interface ChronicleBeat {
+  era: string;
+  yearsAgo: number;
+  summary: string;
+}
+/** Ordered chronicle beats recorded for a world-chronicle place. */
+export function placeChronicle(feature: RenderFeature): ChronicleBeat[] {
+  const list = feature.attributes.chronicle;
+  return Array.isArray(list)
+    ? list.flatMap((step: Partial<ChronicleBeat>) =>
+        typeof step?.summary === "string"
+          ? [
+              {
+                era: typeof step.era === "string" ? practiceLabel(step.era) : "",
+                yearsAgo: Number(step.yearsAgo) || 0,
+                summary: step.summary,
+              },
+            ]
+          : []
+      )
+    : [];
+}
+/** Geometric site qualities observed when siting this place. */
+export function placeSiteQualities(feature: RenderFeature): string[] {
+  const list = feature.attributes.siteQualities;
+  return Array.isArray(list)
+    ? list.filter((q): q is string => typeof q === "string").map(practiceLabel)
     : [];
 }
 /** The place's people over its eras; x is the era's position in its history. */

@@ -120,6 +120,7 @@ mechanisms live in the documents below.
 | `crates/atlas-gis`                       | SQLite and PostGIS storage, GIS queries, map files                       |
 | `crates/atlas-host`                      | Job lifecycle, native and browser composition, MCP server                |
 | `crates/atlas-names`                     | Name generation (PolyForm Noncommercial license)                         |
+| `crates/atlas-materials`                 | Rock, crust, deposit and soil catalogues, read by any generator          |
 | `crates/atlas-generation`                | Historical generator                                                     |
 | `infrastructure/terraform`               | Frontend hosting                                                         |
 

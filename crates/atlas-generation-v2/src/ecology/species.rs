@@ -11,7 +11,6 @@ use super::lineages::{Grounding, Pool};
 use super::*;
 use crate::chance::ticket;
 use crate::geography::Upstream;
-use crate::hydrology::StationGrid;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -91,6 +90,12 @@ impl Dispersal {
             Self::Land => 20_000.,
             Self::Swim => 0.,
         }
+    }
+    /// Whether it carries a lineage over high, cold ground as one population: what flies
+    /// or drifts on the wind does; what walks, rides an animal or floats on water does
+    /// not.
+    pub(super) fn over_ranges(self) -> bool {
+        matches!(self, Self::Spores | Self::Wind | Self::Flight)
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -339,10 +344,128 @@ pub struct Species {
     #[serde(default)]
     pub voice: Option<crate::languages::Voice>,
     pub pinned: bool,
+    /// Whether an author favoured this creature over ground it holds: fauna gives it the
+    /// room its favour asks for.
+    #[serde(default)]
+    pub favoured: bool,
 }
+/// How dangerous a living kind is to people who meet it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Peril {
+    /// It wounds or sickens: a wolf, a viper, a web across the path.
+    Harms,
+    /// It kills a grown person outright: a great bear, a breath of fire.
+    Kills,
+}
+/// What people take from a living kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Yield {
+    /// Meat from game and fish.
+    Meat,
+    /// Hides and furs from game that walks.
+    Hide,
+    /// Plates and scales from armoured kinds.
+    Scale,
+    /// Venom milked or cut from venomous kinds.
+    Venom,
+    /// Remedies from kinds whose horn, blood, flesh or leaf heals.
+    Remedy,
+    /// The treasure a hoarding creature gathers into its lair.
+    Hoard,
+}
+/// How people keep a living kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Tame {
+    /// Ridden, packed and yoked.
+    Mount,
+    /// Herded for meat, milk and hides.
+    Stock,
+}
+/// Length in metres from which a hunter is a danger to people: a wolf's.
+const PERILOUS_M: f64 = 1.2;
+/// Length from which a hunter kills a grown person outright: a tiger's or a great bear's.
+const DEADLY_M: f64 = 2.5;
+/// Length from which a plant-eater is worth a hunter's day: a hare's and up.
+const GAME_M: f64 = 0.4;
+/// Length from which a herding plant-eater can be ridden or packed: a pony's and up.
+const MOUNT_M: f64 = 2.;
 impl Species {
     pub fn has(&self, t: Trait) -> bool {
         self.traits.contains(&t)
+    }
+    /// How dangerous it is to people. A hunter of a wolf's size or more harms them, and
+    /// of a great bear's kills; anything venomous, webbing or shrieking harms; anything
+    /// that breathes its element kills.
+    pub fn peril(&self) -> Option<Peril> {
+        use Trait::*;
+        let hunter = self.kingdom == Kingdom::Animal && self.role == Role::Predator;
+        if self.has(Breath) || (hunter && self.size_m >= DEADLY_M) {
+            Some(Peril::Kills)
+        } else if (hunter && self.size_m >= PERILOUS_M)
+            || self.has(Venomous)
+            || self.has(Webbing)
+            || self.has(Shrieking)
+        {
+            Some(Peril::Harms)
+        } else {
+            None
+        }
+    }
+    /// Whether people hunt it for meat and hides: a land plant-eater a hare's size or
+    /// more that is not poison to eat.
+    pub fn game(&self) -> bool {
+        self.kingdom == Kingdom::Animal
+            && matches!(self.role, Role::Grazer | Role::Browser | Role::Fungivore)
+            && !matches!(self.form, Form::Swimmer)
+            && self.size_m >= GAME_M
+            && !self.has(Trait::Toxic)
+    }
+    /// Whether people can ride it or load it: a herding plant-eater that walks, a pony's
+    /// size or more, and not a creature of rare standing.
+    pub fn mount(&self) -> bool {
+        self.kingdom == Kingdom::Animal
+            && matches!(self.role, Role::Grazer | Role::Browser)
+            && self.form == Form::Walker
+            && self.grouping == Grouping::Herd
+            && self.size_m >= MOUNT_M
+            && self.counted.is_none()
+    }
+    /// What people take from it: game its meat and, where it walks, its hide; a fish not
+    /// poison to eat its meat; an armoured kind its scale, a venomous one its venom, a
+    /// healing or medicinal one remedies, a hoarding one its hoard.
+    pub fn yields(&self) -> Vec<Yield> {
+        use Trait::*;
+        let fish = self.kingdom == Kingdom::Animal
+            && self.form == Form::Swimmer
+            && self.size_m >= GAME_M
+            && !self.has(Toxic);
+        [
+            (self.game() || fish, Yield::Meat),
+            (self.game() && self.form == Form::Walker, Yield::Hide),
+            (
+                self.kingdom == Kingdom::Animal && self.has(Armoured),
+                Yield::Scale,
+            ),
+            (self.has(Venomous), Yield::Venom),
+            (self.has(Healing) || self.has(Medicinal), Yield::Remedy),
+            (self.has(Hoarding), Yield::Hoard),
+        ]
+        .into_iter()
+        .filter_map(|(holds, y)| holds.then_some(y))
+        .collect()
+    }
+    /// How people can keep it: a kind fit to ride as a mount, other herding game as stock.
+    pub fn tame(&self) -> Option<Tame> {
+        if self.mount() {
+            Some(Tame::Mount)
+        } else if self.game() && self.grouping == Grouping::Herd && self.counted.is_none() {
+            Some(Tame::Stock)
+        } else {
+            None
+        }
     }
     /// Whether the species can live on a site of regime `h`.
     pub(super) fn lives(&self, h: Habitat, air: &Atmosphere, salinity: f64, water: f64) -> bool {
@@ -412,7 +535,9 @@ pub enum ArenaKind {
 pub struct Arena {
     pub id: Id,
     pub kind: ArenaKind,
-    pub stations: usize,
+    /// The ground it holds, in square kilometres.
+    #[serde(default)]
+    pub km2: f64,
     pub style: Style,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -426,7 +551,10 @@ pub struct BiotaControls {
     pub connectivity: f64,
     /// How far forms lean from the ordinary: giants, light, armour.
     pub exaggeration: f64,
-    /// How prominent fungi are.
+    /// How fungal each land's communities lean, about which each land draws its own and
+    /// leans further where its ground is fungal: the fungal kinds a community calls
+    /// for. Biomes' fungi sets how much ground fungal regimes win, cover's how readily
+    /// fungi take a stand's canopy.
     pub fungi: f64,
     /// How much the world holds the creatures every reader expects, from a strange
     /// world of its own kinds at nought to the bestiary's at one.
@@ -437,6 +565,11 @@ pub struct BiotaControls {
     pub exclude: Vec<String>,
     /// Species an author asks for near a place, with any form and traits they name.
     pub requests: Vec<SpeciesRequest>,
+    /// Bestiary creatures an author favours over an area, by name — a dragon-infested
+    /// continent. Inside, the creature is present, every kind of it whose ground holds
+    /// there lives there, and it is at home there; chance still places it, and it never
+    /// lives where its ground's needs fail.
+    pub favoured: Vec<Zone<String>>,
 }
 impl Default for BiotaControls {
     fn default() -> Self {
@@ -450,6 +583,7 @@ impl Default for BiotaControls {
             include: vec![],
             exclude: vec![],
             requests: vec![],
+            favoured: vec![],
         }
     }
 }
@@ -474,34 +608,65 @@ pub struct Biota {
     #[serde(default)]
     pub signatures: Vec<Signature>,
     pub arenas: Vec<Arena>,
-    grid: Option<StationGrid>,
-    /// Each station's arena, one past its index; nought where it has none.
+    /// Each place's arena, one past its index; nought where it has none.
+    #[serde(default)]
     arena: Vec<u16>,
-    /// The stations of the living kinds whose ground is narrower than their regimes:
-    /// a dragon's high fire country, a creature of one island.
+    /// The places of the living kinds whose ground is narrower than their regimes: a
+    /// dragon's high fire country, a creature of one island.
     #[serde(default)]
     haunts: BTreeMap<Id, Vec<u32>>,
+    /// The author's areas favouring a creature the world holds, each by the creature's
+    /// lineage: fauna holds more of its territories there.
+    #[serde(default)]
+    pub favoured: Vec<Zone<Id>>,
 }
 impl Biota {
-    /// Whether station `i` lies in the ground `sp` keeps to, where it keeps to less than
-    /// its regimes.
-    pub fn holds(&self, sp: &Species, i: usize) -> bool {
+    /// Whether place `i` lies in the ground `sp` keeps to, where it keeps to less than its
+    /// regimes.
+    pub fn holds_place(&self, sp: &Species, i: usize) -> bool {
         self.haunts
             .get(&sp.id)
             .is_none_or(|h| h.binary_search(&(i as u32)).is_ok())
     }
-    /// A refined map lives with its parent's living things: it reads which of the
-    /// parent's arenas and haunts each of its stations lies in. Landscapes too small for
-    /// the parent to see hold signature species of their own.
-    fn refined(parent: &Self, g: &Grounding<'_, '_>) -> Result<Self, String> {
-        let s = g.s;
-        let land = s.land;
-        let arena: Vec<u16> = (0..land.len())
-            .map(|i| {
-                if !land.active[i] {
-                    return 0;
-                }
-                parent.arena_near(s.point(i)).map_or(0, |a| a + 1)
+    /// The arena of place `i`.
+    pub fn arena_of(&self, i: usize) -> Option<u16> {
+        self.arena.get(i).copied().filter(|&a| a > 0).map(|a| a - 1)
+    }
+    /// A refined map lives with its parent's living things: each of its places is in the
+    /// arena and haunts of the parent's place holding its middle. Landscapes too small
+    /// for the parent to see hold signature species of their own.
+    fn refined(
+        parent: &Self,
+        parent_natural: &NaturalRegions,
+        g: &Grounding<'_>,
+    ) -> Result<Self, String> {
+        let k = g.d.k;
+        let mut pool = Pool::new(g)?;
+        let found = parent_natural.places(k)?;
+        let of: Vec<Option<usize>> = pool
+            .points
+            .iter()
+            .map(|&p| {
+                Ok(found.at(p)?.map(|place| match place {
+                    Place::Region(r) => r,
+                    Place::Body(b) => parent_natural.regions.len() + b,
+                }))
+            })
+            .collect::<Result<_, String>>()?;
+        let arena: Vec<u16> = of
+            .iter()
+            .map(|p| p.and_then(|p| parent.arena_of(p)).map_or(0, |a| a + 1))
+            .collect();
+        let haunts: BTreeMap<Id, Vec<u32>> = parent
+            .haunts
+            .iter()
+            .map(|(id, held)| {
+                let mine: Vec<u32> = (0..of.len() as u32)
+                    .filter(|&i| {
+                        of[i as usize].is_some_and(|p| held.binary_search(&(p as u32)).is_ok())
+                    })
+                    .collect();
+                (*id, mine)
             })
             .collect();
         let mut out = Self {
@@ -509,16 +674,16 @@ impl Biota {
             species: parent.species.clone(),
             signatures: parent.signatures.clone(),
             arenas: parent.arenas.clone(),
-            grid: Some(land.grid),
             arena,
-            haunts: Self::haunts_of(parent, s),
+            haunts,
+            favoured: parent.favoured.clone(),
         };
         let marked: BTreeMap<Id, Distinct> = out
             .signatures
             .iter()
             .map(|g| (g.lineage, g.place))
             .collect();
-        let mut held = vec![0u8; land.len()];
+        let mut held = vec![0u8; of.len()];
         for sp in &out.species {
             let Some(&place) = marked.get(&sp.lineage) else {
                 continue;
@@ -527,7 +692,6 @@ impl Biota {
                 held[i as usize] |= 1 << place as u8;
             }
         }
-        let mut pool = Pool::new(g);
         pool.arenas(None)?;
         pool.signatures(&held);
         // Its new living kinds live in the parent's arenas their ground lies in.
@@ -537,7 +701,7 @@ impl Biota {
                 .get(&sp.id)
                 .into_iter()
                 .flatten()
-                .filter_map(|&i| out.arena_at(i as usize))
+                .filter_map(|&i| out.arena_of(i as usize))
                 .collect();
             arenas.sort_unstable();
             arenas.dedup();
@@ -551,54 +715,37 @@ impl Biota {
     }
     /// Give each living thing without one the speech of the old family that first spoke
     /// over the land it arose in, and each living kind its lineage's.
-    fn voice(&mut self, families: Option<&crate::languages::LanguageFamilies>) {
+    fn voice(
+        &mut self,
+        k: &dyn SpatialKernel,
+        families: Option<&crate::languages::LanguageFamilies>,
+    ) -> Result<(), String> {
         let Some(families) = families else {
-            return;
+            return Ok(());
         };
+        let lookup = families.lookup(k)?;
         for t in self.taxa.iter_mut().filter(|t| t.voice.is_none()) {
-            t.voice = families.first_at(t.origin).map(|f| f.voice.clone());
+            t.voice = lookup.first_at(t.origin).map(|f| f.voice.clone());
         }
         let voices: BTreeMap<Id, _> = self.taxa.iter().map(|t| (t.id, t.voice.clone())).collect();
         for sp in self.species.iter_mut().filter(|sp| sp.voice.is_none()) {
             sp.voice = voices.get(&sp.lineage).cloned().flatten();
         }
+        Ok(())
     }
-    /// The haunts of `parent` read on this map's stations: each station keeps the
-    /// haunts of the parent's station it lies nearest.
-    fn haunts_of(parent: &Self, s: &Stations<'_>) -> BTreeMap<Id, Vec<u32>> {
-        let land = s.land;
-        let near: Vec<Option<u32>> = (0..land.len())
-            .map(|i| {
-                let c = parent.grid.as_ref()?.around(s.point(i))?;
-                c.iter()
-                    .copied()
-                    .max_by(|a, b| a.1.total_cmp(&b.1))
-                    .map(|(j, _)| j as u32)
+    /// The arena of the place holding `p`.
+    pub fn arena_near(
+        &self,
+        k: &dyn SpatialKernel,
+        natural: &NaturalRegions,
+        p: Point,
+    ) -> Result<Option<u16>, String> {
+        Ok(natural.places(k)?.at(p)?.and_then(|place| {
+            self.arena_of(match place {
+                Place::Region(r) => r,
+                Place::Body(b) => natural.regions.len() + b,
             })
-            .collect();
-        parent
-            .haunts
-            .iter()
-            .map(|(id, cells)| {
-                let held: Vec<u32> = (0..land.len() as u32)
-                    .filter(|&i| {
-                        land.active[i as usize]
-                            && near[i as usize].is_some_and(|j| cells.binary_search(&j).is_ok())
-                    })
-                    .collect();
-                (*id, held)
-            })
-            .collect()
-    }
-    /// The arena of station `i`.
-    pub fn arena_at(&self, i: usize) -> Option<u16> {
-        self.arena.get(i).copied().filter(|&a| a > 0).map(|a| a - 1)
-    }
-    /// The arena at `p`, read on this pool's own stations.
-    pub fn arena_near(&self, p: Point) -> Option<u16> {
-        let c = self.grid.as_ref()?.around(p)?;
-        let (i, _) = c.iter().copied().max_by(|a, b| a.1.total_cmp(&b.1))?;
-        self.arena_at(i)
+        }))
     }
     pub fn species_of(&self, id: Id) -> Option<&Species> {
         self.species.iter().find(|s| s.id == id)
@@ -635,7 +782,7 @@ impl Biota {
         up: &Upstream<'_>,
         seed: u64,
         c: &BiotaControls,
-        parent: Option<&Self>,
+        parent: Option<(&Self, &NaturalRegions)>,
     ) -> Result<Self, String> {
         finite_controls(&[
             c.diversity,
@@ -647,23 +794,25 @@ impl Biota {
         ])?;
         let soils = up.get::<Soils>()?;
         let biomes = up.get::<Biomes>()?;
-        let land = soils.landscape()?;
-        let s = Stations::over(d.k, land, d.lineage, d.outline.clone())?;
-        let sites = super::habitats::sites(d, soils, &s)?;
+        let natural = up.get::<NaturalRegions>()?;
+        let sites: Vec<Option<super::habitats::Site>> = natural
+            .every_place()
+            .map(|p| super::habitats::site(natural, soils, p))
+            .collect();
         let families = up.optional::<crate::languages::LanguageFamilies>()?;
         let g = Grounding {
             d,
-            s: &s,
+            natural,
             sites: &sites,
-            biomes,
+            habitat: biomes.places.clone(),
             seed,
             c,
         };
         let mut out = match parent {
-            Some(parent) => Self::refined(parent, &g)?,
+            Some((parent, parent_natural)) => Self::refined(parent, parent_natural, &g)?,
             None => {
                 let past = up.optional::<crate::past::WorldPast>()?;
-                let mut pool = Pool::new(&g);
+                let mut pool = Pool::new(&g)?;
                 pool.arenas(past)?;
                 pool.found();
                 pool.bestiary()?;
@@ -674,13 +823,13 @@ impl Biota {
                     species: pool.species,
                     signatures: pool.signatures,
                     arenas: pool.arenas,
-                    grid: Some(land.grid),
                     arena: pool.arena,
                     haunts: pool.haunts,
+                    favoured: pool.favoured,
                 }
             }
         };
-        out.voice(families);
+        out.voice(d.k, families)?;
         Ok(out)
     }
 }
@@ -693,13 +842,12 @@ pub(super) struct Niche {
     pub role: Role,
     pub form: Form,
 }
-/// The typical site of some stations.
+/// The typical site of some places, and one of them drawn by its ground.
 pub(super) struct Typical {
     pub air: Atmosphere,
     pub water: f64,
     pub salinity: f64,
-    pub station: usize,
-    pub count: usize,
+    pub place: usize,
 }
 /// Independent choices, each drawn on its own among the options a niche allows,
 /// weighted by the conditions it arose under and its arena's style.
@@ -879,26 +1027,30 @@ impl Choices {
         }
     }
 }
+/// The typical site of place `i`: its own, or water's — the sea's salt, a lake's fresh
+/// water — where it has no ground.
 pub(super) fn typical_of(
     sites: &[Option<super::habitats::Site>],
+    natural: &NaturalRegions,
     i: usize,
-    land: &Landscape,
 ) -> Typical {
     match &sites[i] {
         Some(site) => Typical {
             air: site.air,
             water: site.water(),
             salinity: site.soil.salinity,
-            station: i,
-            count: 1,
+            place: i,
         },
-        None => Typical {
-            air: Atmosphere::default(),
-            water: 1.,
-            salinity: if land.water[i] == Water::Sea { 1. } else { 0. },
-            station: i,
-            count: 1,
-        },
+        None => {
+            let place = natural.every_place().nth(i);
+            let sea = matches!(place, Some(Place::Body(b)) if natural.bodies[b].kind.sea());
+            Typical {
+                air: place.map_or(Atmosphere::default(), |p| natural.conditions(p).air),
+                water: 1.,
+                salinity: if sea { 1. } else { 0. },
+                place: i,
+            }
+        }
     }
 }
 /// The members a community on ground of `family` needs, each a kingdom with the form

@@ -1,50 +1,44 @@
 use super::*;
 use crate::{
     crafts::testing::{domain, site},
-    hydrology::{HydroClimate, Mesh},
+    hydrology::HydroClimate,
 };
 use atlas_gis::geometry::NativeGeos;
 use atlas_map::{regions::rectangle, Bounds};
 
-/// Four places where Fire's warmth meets Aurora's charge across a narrow front.
+/// Four places where Fire's ground meets Aurora's across a narrow front.
 const FRONTS: [Point; 4] = [
     [120_000., 120_000.],
     [450_000., 120_000.],
     [120_000., 320_000.],
     [450_000., 320_000.],
 ];
-/// A craft's stock: a bell of `peak` about each place, offset by `shift` along x.
-fn craft(m: &Mesh, peak: f64, shift: f64) -> CraftProduct {
-    let stock = m
-        .points
-        .iter()
-        .map(|p| {
-            FRONTS
-                .iter()
-                .map(|c| {
-                    peak * (-((p[0] - c[0] - shift).hypot(p[1] - c[1]) / 25_000.).powi(2)).exp()
-                })
-                .fold(0., f64::max) as f32
-        })
-        .collect();
+/// A craft's landscapes of `kind` and `strength`: a square 50 km across about each place,
+/// offset by `shift` along x.
+fn craft(kind: LandscapeKind, strength: f64, shift: f64) -> CraftProduct {
     CraftProduct {
-        field: Some(CraftField {
-            grid: m.grid(None),
-            stock,
-        }),
-        landscapes: vec![Landscape {
-            id: Id::v5(Id::NIL, &peak.to_le_bytes()),
-            source: Id::NIL,
-            carrier: Id::NIL,
-            kind: LandscapeKind::ActiveVein,
-            geometry: rectangle(Bounds(0., 0., 10_000., 10_000.)),
-            strength: 1.,
-            reach_m: 25_000.,
-        }],
+        landscapes: FRONTS
+            .iter()
+            .enumerate()
+            .map(|(n, c)| Landscape {
+                id: Id::v5(Id::NIL, format!("{kind:?} {n}").as_bytes()),
+                source: Id::NIL,
+                carrier: Id::NIL,
+                kind,
+                geometry: rectangle(Bounds(
+                    c[0] + shift - 25_000.,
+                    c[1] - 25_000.,
+                    c[0] + shift + 25_000.,
+                    c[1] + 25_000.,
+                )),
+                strength,
+                reach_m: 25_000.,
+            })
+            .collect(),
         ..Default::default()
     }
 }
-fn torn(k: &NativeGeos, crafts: &dyn Fn(&Mesh) -> [Option<CraftProduct>; 3]) -> CraftProduct {
+fn torn(k: &NativeGeos, crafts: [Option<CraftProduct>; 3]) -> CraftProduct {
     let d = domain(k, |p| {
         site(
             p,
@@ -56,13 +50,8 @@ fn torn(k: &NativeGeos, crafts: &dyn Fn(&Mesh) -> [Option<CraftProduct>; 3]) -> 
             },
         )
     });
-    let m = Mesh::sample(&d, 3).unwrap();
-    let g = Ground {
-        d: &d,
-        m: &m,
-        seed: 3,
-    };
-    let [fire, aurora, greenwood] = crafts(&m);
+    let g = Ground::new(&d, 3, d.spacing).unwrap();
+    let [fire, aurora, greenwood] = crafts;
     let inputs = Inputs {
         fire: fire.as_ref(),
         aurora: aurora.as_ref(),
@@ -72,23 +61,24 @@ fn torn(k: &NativeGeos, crafts: &dyn Fn(&Mesh) -> [Option<CraftProduct>; 3]) -> 
     };
     tear(&g, &inputs, &CraftControls::default()).unwrap()
 }
+fn fire() -> CraftProduct {
+    craft(LandscapeKind::ActiveVein, 1., -20_000.)
+}
+fn aurora() -> CraftProduct {
+    craft(LandscapeKind::ChargedIce, 1., 20_000.)
+}
 
-/// No Veil with one craft; where Fire meets Aurora sharply, space tears, and stable tears
-/// pair into doors.
+/// No Veil with one craft; where Fire meets Aurora, space tears at each front, and
+/// stable tears pair into doors.
 #[test]
 fn space_tears_only_where_two_crafts_meet_and_stable_tears_pair_into_doors() {
     let k = NativeGeos::new(0.01).unwrap();
-    let alone = torn(&k, &|m| [Some(craft(m, 3., -20_000.)), None, None]);
+    let alone = torn(&k, [Some(fire()), None, None]);
     assert!(alone.tears.is_empty(), "Veil with a single craft");
-    let met = torn(&k, &|m| {
-        [
-            Some(craft(m, 3., -20_000.)),
-            Some(craft(m, 0.5, 20_000.)),
-            None,
-        ]
-    });
-    assert!(
-        met.tears.len() >= 4,
+    let met = torn(&k, [Some(fire()), Some(aurora()), None]);
+    assert_eq!(
+        met.tears.len(),
+        4,
         "{} tears at four fronts",
         met.tears.len()
     );
@@ -106,24 +96,39 @@ fn space_tears_only_where_two_crafts_meet_and_stable_tears_pair_into_doors() {
         .all(|t| t.alternate.is_some()));
 }
 
+/// Weaker crafts strain their front less: below a door's strain, a tear is a wild zone
+/// with another survey's ground.
+#[test]
+fn weak_crafts_tear_wild_zones_not_doors() {
+    let k = NativeGeos::new(0.01).unwrap();
+    let weak = torn(
+        &k,
+        [
+            Some(craft(LandscapeKind::ActiveVein, 0.4, -20_000.)),
+            Some(craft(LandscapeKind::ChargedIce, 0.4, 20_000.)),
+            None,
+        ],
+    );
+    assert!(!weak.tears.is_empty());
+    assert!(weak
+        .tears
+        .iter()
+        .all(|t| t.partner.is_none() && t.alternate.is_some()));
+}
+
 /// Living Greenwood ground relaxes the strain that tears space.
 #[test]
 fn living_ground_relaxes_the_strain() {
     let k = NativeGeos::new(0.01).unwrap();
     let total = |out: &CraftProduct| out.landscapes.iter().map(|s| s.strength).sum::<f64>();
-    let bare = torn(&k, &|m| {
+    let bare = torn(&k, [Some(fire()), Some(aurora()), None]);
+    let living = torn(
+        &k,
         [
-            Some(craft(m, 3., -20_000.)),
-            Some(craft(m, 0.5, 20_000.)),
-            None,
-        ]
-    });
-    let living = torn(&k, &|m| {
-        [
-            Some(craft(m, 3., -20_000.)),
-            Some(craft(m, 0.5, 20_000.)),
-            Some(craft(m, 1., 0.)),
-        ]
-    });
+            Some(fire()),
+            Some(aurora()),
+            Some(craft(LandscapeKind::Deepwood, 1., 0.)),
+        ],
+    );
     assert!(total(&living) < 0.8 * total(&bare));
 }

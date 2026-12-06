@@ -1,4 +1,5 @@
-//! The country as people use it. Civilization stands on ecology's stations: each
+//! The country as people use it. Civilization surveys its ground on stations of its own
+//! and reads at each what ecology's places hold there — its soil, regime and woods: each
 //! station knows what its ground offers each way of living (fields, herds, fish,
 //! foraging, fungal beds), which crafts reach it, the river that runs through it, and
 //! the resources and hazards on it. One travel graph joins the stations, each link
@@ -11,8 +12,8 @@ use crate::{
     chance::SpreadMesh,
     crafts::{Craft, LandscapeKind, Magic},
     ecology::{
-        Atmosphere, Biomes, Cover, Habitat, Landscape, ResourceKind, Resources, Soils, Stations,
-        Water,
+        Atmosphere, Biomes, Cover, Habitat, Landscape, NaturalRegions, ResourceKind, Resources,
+        Soil, Soils, Stations, Water,
     },
     hydrology::{IceGeography, WaterNetwork},
 };
@@ -121,6 +122,9 @@ pub struct DoorPair {
 }
 /// What the country is built from.
 pub struct CountryInputs<'a> {
+    /// The country's own survey of the ground: where each station stands, how it drains.
+    pub land: std::sync::Arc<Landscape>,
+    pub natural: &'a NaturalRegions,
     pub soils: &'a Soils,
     pub biomes: &'a Biomes,
     pub cover: &'a Cover,
@@ -133,7 +137,8 @@ pub struct CountryInputs<'a> {
 pub struct Country<'a> {
     pub(crate) s: Stations<'a>,
     pub air: Vec<Atmosphere>,
-    pub soils: &'a Soils,
+    /// The soil at each station, as ecology holds it there.
+    pub soil: Vec<Option<Soil>>,
     pub habitat: Vec<Option<Habitat>>,
     pub woodland: Vec<f32>,
     /// Each craft's strength at each station, in the order of `CRAFTS`.
@@ -194,17 +199,31 @@ impl<'a> Country<'a> {
         k: &'a dyn SpatialKernel,
         lineage: Lineage,
         outline: Geometry,
-        i: &CountryInputs<'a>,
+        i: &CountryInputs<'_>,
     ) -> Result<Self, String> {
-        let land: &'a Landscape = i.soils.landscape()?;
-        let s = Stations::over(k, land, lineage, outline)?;
+        let land = i.land.clone();
+        let s = Stations::over(k, land.clone(), lineage, outline)?;
         let air = s.air(i.climate)?;
         let n = land.len();
+        // What ecology holds at each station: the soil of the place holding it at its
+        // height, the place's regime, and the woods standing there.
+        let (soils, biomes, cover) = (
+            i.soils.query(k, i.natural)?,
+            i.biomes.query(k, i.natural)?,
+            i.cover.query(k)?,
+        );
+        let mut soil = vec![None; n];
+        let mut habitat = vec![None; n];
+        let mut woodland = vec![0f32; n];
+        for j in (0..n).filter(|&j| land.land(j)) {
+            let p = s.point(j);
+            soil[j] = soils.at_height(p, f64::from(land.height[j]))?;
+            habitat[j] = biomes.at(p)?;
+            woodland[j] = cover.at(p)?.map_or(0., |v| v.woodland as f32);
+        }
         let mut c = Self {
-            habitat: (0..n).map(|j| i.biomes.at_station(j)).collect(),
-            woodland: (0..n)
-                .map(|j| i.cover.at_station(j).map_or(0., |s| s.woodland as f32))
-                .collect(),
+            habitat,
+            woodland,
             craft: vec![[0.; 7]; n],
             landscape: vec![[None; 7]; n],
             discharge: vec![0.; n],
@@ -217,7 +236,7 @@ impl<'a> Country<'a> {
             links: vec![],
             s,
             air,
-            soils: i.soils,
+            soil,
         };
         c.lay_crafts(i.magic)?;
         c.lay_water(i.water, i.ice)?;
@@ -226,6 +245,20 @@ impl<'a> Country<'a> {
         c.links = (0..n).map(|j| c.links_from(j)).collect();
         c.join_doors();
         Ok(c)
+    }
+    /// Refresh woodland, carrying capacity and travel links after `WorkingLand` clears
+    /// cover, keeping the rest of the country survey intact.
+    pub fn reapply_cover(&mut self, k: &dyn SpatialKernel, cover: &Cover) -> Result<(), String> {
+        let query = cover.query(k)?;
+        let n = self.len();
+        for j in (0..n).filter(|&j| self.s.land.land(j)) {
+            let p = self.s.point(j);
+            self.woodland[j] = query.at(p)?.map_or(0., |v| v.woodland as f32);
+        }
+        self.capacity = (0..n).map(|j| self.supports(j)).collect();
+        self.links = (0..n).map(|j| self.links_from(j)).collect();
+        self.join_doors();
+        Ok(())
     }
     fn lay_crafts(&mut self, magic: &Magic<'_>) -> Result<(), String> {
         for l in magic.landscapes() {
@@ -392,7 +425,9 @@ impl<'a> Country<'a> {
         }
     }
     fn cultivation(&self, i: usize, season: f64, moist: f64) -> f64 {
-        let soil = self.soils.sample(i);
+        let Some(soil) = self.soil[i] else {
+            return 0.;
+        };
         let land = &self.s.land;
         let watered = land.floodplain[i]
             || (f64::from(land.to_water[i]) < 2. * self.spacing()
@@ -650,13 +685,14 @@ impl<'a> Country<'a> {
 impl<'a> Country<'a> {
     /// A country on `land` for a test to shape: mild, watered air everywhere, no
     /// crafts, rivers or resources; set what the test needs, then `relink`.
-    pub(crate) fn laid(
-        k: &'a dyn SpatialKernel,
-        land: &'a Landscape,
-        soils: &'a Soils,
-    ) -> Result<Self, String> {
+    pub(crate) fn laid(k: &'a dyn SpatialKernel, land: &'a Landscape) -> Result<Self, String> {
         let outline = atlas_map::regions::rectangle(land.grid.bounds);
-        let s = Stations::over(k, land, Lineage::of_world(42), outline)?;
+        let s = Stations::over(
+            k,
+            std::sync::Arc::new(land.clone()),
+            Lineage::of_world(42),
+            outline,
+        )?;
         let n = land.len();
         let mut c = Self {
             air: vec![
@@ -666,7 +702,7 @@ impl<'a> Country<'a> {
                     annual_mm: 800.,
                     demand_mm: 700.,
                     seasonal_contrast: 0.2,
-                    fog: 0.,
+                    ..Default::default()
                 };
                 n
             ],
@@ -683,7 +719,7 @@ impl<'a> Country<'a> {
             capacity: vec![[0.; 5]; n],
             links: vec![],
             s,
-            soils,
+            soil: vec![None; n],
         };
         c.relink();
         Ok(c)

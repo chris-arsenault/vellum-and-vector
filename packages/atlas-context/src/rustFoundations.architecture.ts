@@ -252,6 +252,8 @@ describe("Rust crate dependency boundary", () => {
       "atlas-hpc": [],
       "atlas-map": ["serde", "serde_json", "ts-rs", "rstar"], // rstar: in-memory bounds index; no host capability.
       "atlas-names": ["serde", "serde_json"],
+      // Rock, deposit and soil catalogues: facts only, read by any generator.
+      "atlas-materials": ["serde"],
       "atlas-publication": publication,
       "atlas-chance": ["atlas-map", "rustfft"], // Spatial power spectra on the execution host.
       "atlas-generation-v2": [
@@ -259,6 +261,7 @@ describe("Rust crate dependency boundary", () => {
         "atlas-hpc",
         "atlas-chance",
         "atlas-map",
+        "atlas-materials",
         "atlas-publication",
         "rstar",
         "serde",

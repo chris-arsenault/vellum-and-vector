@@ -42,6 +42,28 @@ fn spreading_uses_the_available_paths_and_physical_distances_of_an_irregular_net
     assert_eq!(amount, [3., 3., 3., 0.]);
 }
 
+/// A patch takes the cells nearest its source first, as many as asked, and only ground it
+/// can cross; it stops short where that ground runs out.
+#[test]
+fn a_patch_grows_nearest_first_to_its_size_over_ground_it_can_cross() {
+    let graph = [
+        vec![(1, 1.)],
+        vec![(0, 1.), (2, 1.)],
+        vec![(1, 1.), (3, 1.)],
+        vec![(2, 1.), (4, 1.)],
+        vec![(3, 1.)],
+    ];
+    let front = Front {
+        chance: Chance::named(4, "patch"),
+        roughness: 0.,
+    };
+    let mut three = front.patch(&graph[..], 2, 3, |_, _| Some(1.));
+    assert_eq!(three[0], 2);
+    three.sort_unstable();
+    assert_eq!(three, [1, 2, 3]);
+    let walled = front.patch(&graph[..], 2, 5, |_, to| (to != 3).then_some(1.));
+    assert_eq!(walled, [2, 1, 0]);
+}
 /// Sources that set out late arrive late: a cell takes the earliest arrival, so a near
 /// source that starts late can lose the cell to a far one that started early.
 #[test]

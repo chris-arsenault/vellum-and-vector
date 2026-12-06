@@ -2,9 +2,9 @@
 use crate::{
     chance::Chance,
     civilization::{
-        CultureControls, Cultures, Economy, EconomyControls, LandUseControls, PlaceControls,
-        RealmControls, Realms, RegionalPlaces, RegionalWays, SettlementControls, Settlements,
-        WayControls, WorkingLand,
+        ChronicleControls, CultureControls, Cultures, Economy, EconomyControls, LandUseControls,
+        PlaceControls, RealmControls, Realms, RegionalPlaces, RegionalWays, SettlementControls,
+        Settlements, WayControls, WorkingLand, WorldChronicle,
     },
     climate::{
         CurrentControls, Moisture, MoistureControls, Ocean, Thermal, ThermalControls, Wind,
@@ -16,7 +16,7 @@ use crate::{
     },
     ecology::{
         BiomeControls, Biomes, Biota, BiotaControls, Cover, CoverControls, FaunaControls,
-        ResourceControls, Resources, SoilControls, Soils, Wildlife,
+        NaturalRegions, RegionControls, ResourceControls, Resources, SoilControls, Soils, Wildlife,
     },
     geology::{Geology, Product, Stage},
     hydrology::{IceControls, IceGeography, WaterControls, WaterNetwork},
@@ -61,9 +61,19 @@ fn order(owner: &str) -> usize {
         .position(|p| p.id == owner)
         .expect("registered outcome owner")
 }
-struct CandidateInputs {
+/// Whether `prod_owner` runs before process index `cutoff`: geology products (not in
+/// `PROCESSES`) always precede every post-geology process.
+fn precedes(prod_owner: &str, cutoff: usize) -> bool {
+    PROCESSES
+        .iter()
+        .position(|p| p.id == prod_owner)
+        .is_none_or(|pos| pos < cutoff)
+}
+struct CandidateInputs<'k> {
     lineage: Lineage,
     climate: Option<crate::climate::ClimateDomain>,
+    ecology: Option<living::EcologyCache>,
+    civil: Option<society::CivilCache<'k>>,
 }
 
 /// Each owner selects its own serializable representation and authoring controls.
@@ -132,6 +142,7 @@ outcomes! {
     Aurora(AuroraCraft, CraftControls) => "magic-aurora",
     Pressure(PressureCraft, CraftControls) => "magic-pressure",
     Salt(SaltCraft, CraftControls) => "magic-salt",
+    Regions(NaturalRegions, RegionControls) => "natural-regions",
     Soils(Soils, SoilControls) => "soils",
     Biomes(Biomes, BiomeControls) => "biomes",
     Greenwood(GreenwoodCraft, CraftControls) => "magic-greenwood",
@@ -140,6 +151,7 @@ outcomes! {
     Cover(Cover, CoverControls) => "surface-cover",
     Fauna(Wildlife, FaunaControls) => "fauna",
     Resources(Resources, ResourceControls) => "resources",
+    Chronicle(WorldChronicle, ChronicleControls) => "world-chronicle",
     Settlements(Settlements, SettlementControls) => "settlements",
     WorkingLand(WorkingLand, LandUseControls) => "productive-land",
     Economy(Economy, EconomyControls) => "economy",
@@ -162,7 +174,11 @@ impl Outcome {
     pub fn features(&self) -> Vec<ProcessFeature> {
         match self {
             Self::Sources(s) => s.features().collect(),
-            Self::Past(_) | Self::Families(_) | Self::Temperature(_) | Self::Moisture(_) => {
+            Self::Past(_)
+            | Self::Families(_)
+            | Self::Chronicle(_)
+            | Self::Temperature(_)
+            | Self::Moisture(_) => {
                 vec![]
             }
             Self::Wind(x) => x.features(),
@@ -178,6 +194,7 @@ impl Outcome {
             Self::Barrows(x) => x.features(),
             Self::Hallowed(x) => x.features(),
             Self::Notables(x) => x.features(),
+            Self::Regions(x) => x.features(),
             Self::Soils(x) => x.features(),
             Self::Biomes(x) => x.features(),
             Self::Biota(x) => x.features(),
@@ -374,6 +391,8 @@ impl Stage<'_> {
         let mut run = CandidateInputs {
             lineage,
             climate: None,
+            ecology: None,
+            civil: None,
         };
         let mut effective_height = None;
         let district = self.captured_district(k)?;
@@ -479,6 +498,7 @@ impl Stage<'_> {
                 | Outcome::Barrows(BarrowCraft(s))
                 | Outcome::Hallowed(HallowedCraft(s)) => s.notices.clone(),
                 Outcome::Drainage(s) => s.notices.clone(),
+                Outcome::Chronicle(s) => s.notices.clone(),
                 Outcome::Streets(s) => s
                     .unmet
                     .iter()
@@ -519,13 +539,13 @@ impl Stage<'_> {
         }
         Ok(())
     }
-    fn produce_outcome(
+    fn produce_outcome<'k>(
         &self,
-        k: &dyn SpatialKernel,
+        k: &'k dyn SpatialKernel,
         g: &Geology,
         id: &str,
         seed: u64,
-        run: &mut CandidateInputs,
+        run: &mut CandidateInputs<'k>,
     ) -> Result<Outcome, String> {
         let lineage = run.lineage;
         // A process reads upstream products only as its spec declares them.
@@ -559,16 +579,21 @@ impl Stage<'_> {
             | VeilCraft::ID
             | BarrowCraft::ID
             | HallowedCraft::ID => crafts::craft(k, self, g, &up, seed, lineage),
-            Soils::ID | Biomes::ID | Biota::ID | Cover::ID | Wildlife::ID | Resources::ID => {
-                living::ecology(k, self, g, &up, seed, lineage)
-            }
+            NaturalRegions::ID
+            | Soils::ID
+            | Biomes::ID
+            | Biota::ID
+            | Cover::ID
+            | Wildlife::ID
+            | Resources::ID => living::ecology(k, self, g, &up, seed, run),
+            WorldChronicle::ID => society::chronicle(k, self, g, &up, seed, lineage),
+            Cultures::ID => society::cultures(k, self, g, &up, seed, lineage),
             Settlements::ID
             | WorkingLand::ID
             | Economy::ID
-            | Cultures::ID
             | Realms::ID
             | RegionalWays::ID
-            | RegionalPlaces::ID => society::civilization(k, self, g, &up, seed, lineage),
+            | RegionalPlaces::ID => society::civilization(k, self, g, &up, seed, run),
             Notables::ID => society::notables(self, g, &up),
             CityProgram::ID
             | CityLayout::ID
@@ -630,5 +655,14 @@ mod staging {
             ..Default::default()
         };
         assert_eq!(stage(&early).reach_after_change(Biomes::ID), 1);
+    }
+
+    #[test]
+    fn geology_products_precede_all_post_geology_processes() {
+        assert!(precedes(crate::geology::LAND, 0));
+        assert!(precedes(crate::geology::HEIGHT, 0));
+        let eco = order(NaturalRegions::ID);
+        assert!(precedes(WaterNetwork::ID, eco));
+        assert!(!precedes(Soils::ID, eco));
     }
 }

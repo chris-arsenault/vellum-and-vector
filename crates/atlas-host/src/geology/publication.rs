@@ -425,7 +425,7 @@ fn records(
             "province",
             &p.geometry,
             ROCK,
-            json!({"material":p.material,"bearing":p.bearing}),
+            json!({"crust":p.crust,"bearing":p.bearing}),
         )?;
         for e in &p.corridors.edges {
             let line = Geometry::LineString {
@@ -459,7 +459,7 @@ fn records(
     record_outcomes(g, k, magic.as_ref(), &mut add)?;
     // Places the map shows are named in the languages of their ground; an author's name
     // for a place still comes first.
-    let mut namer = super::naming::Namer::of(k, g);
+    let mut namer = super::naming::Namer::of(k, g)?;
     for mut o in atlas_generation_v2::gazetteer::compose(k, offers)? {
         namer.name(&mut o)?;
         publish(o.id, &o.layer, &o.kind, &o.geometry, &o.owner, o.attributes)?;

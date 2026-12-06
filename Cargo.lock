@@ -147,6 +147,7 @@ dependencies = [
  "atlas-gis",
  "atlas-hpc",
  "atlas-map",
+ "atlas-materials",
  "atlas-publication",
  "rstar",
  "serde",
@@ -224,6 +225,13 @@ dependencies = [
  "serde",
  "serde_json",
  "ts-rs",
+]
+
+[[package]]
+name = "atlas-materials"
+version = "0.1.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]

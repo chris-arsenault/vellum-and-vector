@@ -1,10 +1,10 @@
 use super::*;
 use crate::{
     crafts::testing::{domain, record, site},
-    hydrology::{HydroClimate, HydroFeature, Mesh, Outlet, OutletKind, Reach},
+    hydrology::{HydroClimate, HydroFeature, Outlet, OutletKind, Reach},
 };
 use atlas_gis::geometry::NativeGeos;
-use atlas_map::{regions::rectangle, Bounds};
+use atlas_map::{regions::rectangle, spatial::SpatialKernel, Bounds};
 
 /// Wet west of the middle, dry east of it.
 fn climate(p: Point) -> HydroClimate {
@@ -17,16 +17,16 @@ fn climate(p: Point) -> HydroClimate {
 }
 /// Deep, well-drained soil, a fen of poorly drained ground in the west, and bare rock
 /// along the middle.
-fn soil(p: Point) -> Result<Option<SoilSample>, String> {
+fn soil(p: Point) -> Result<Option<Soil>, String> {
     let rock = (290_000.0..310_000.).contains(&p[0]);
     let fen = (90_000.0..160_000.).contains(&p[0]) && (200_000.0..320_000.).contains(&p[1]);
-    Ok(Some(SoilSample {
+    Ok(Some(Soil {
         kind: if rock {
-            SoilKind::Rock
+            SoilKind::Bare
         } else {
             SoilKind::Residual
         },
-        setting: crate::ecology::Setting::Slope,
+        position: crate::ecology::SlopePosition::Slope,
         water: crate::ecology::WaterSource::None,
         fertility: 0.6,
         depth_m: if rock { 0. } else { 1.5 },
@@ -38,6 +38,7 @@ fn soil(p: Point) -> Result<Option<SoilSample>, String> {
         organic: 0.3,
         decomposition: 0.5,
         anaerobic: 0.,
+        leached: 0.,
     }))
 }
 const WEST_SPRING: Point = [200_000., 250_000.];
@@ -93,19 +94,8 @@ fn water() -> WaterNetwork {
     }
 }
 /// Salt's brine soaking the western forest.
-fn salt(m: &Mesh) -> CraftProduct {
-    let at = [150_000., 120_000.];
+fn salt() -> CraftProduct {
     CraftProduct {
-        field: Some(CraftField {
-            grid: m.grid(None),
-            stock: m
-                .points
-                .iter()
-                .map(|p| {
-                    (0.6 * (-((p[0] - at[0]).hypot(p[1] - at[1]) / 30_000.).powi(2)).exp()) as f32
-                })
-                .collect(),
-        }),
         landscapes: vec![Landscape {
             id: Id::v5(Id::NIL, b"seep"),
             source: Id::NIL,
@@ -120,22 +110,26 @@ fn salt(m: &Mesh) -> CraftProduct {
 }
 fn grown(k: &NativeGeos, with_salt: bool) -> CraftProduct {
     let d = domain(k, |p| site(p, 300., climate(p)));
-    let m = Mesh::sample(&d, 3).unwrap();
-    let g = Ground {
-        d: &d,
-        m: &m,
-        seed: 3,
-    };
+    let g = Ground::new(&d, 3, d.spacing).unwrap();
     let water = water();
     let ice = IceGeography {
         records: vec![record("cap", "ice-cap", CAP)],
         ..Default::default()
     };
-    let salt = salt(&m);
+    let salt = salt();
+    // The land in four places: the wet forest, its fen, the rock and the dry east.
+    let place = |name: &str, b: Bounds| (Id::v5(Id::NIL, name.as_bytes()), rectangle(b));
+    let grounds = [
+        place("forest", Bounds(0., 20_000., 290_000., 200_000.)),
+        place("fen", Bounds(90_000., 200_000., 160_000., 320_000.)),
+        place("rock", Bounds(290_000., 20_000., 310_000., 400_000.)),
+        place("desert", Bounds(310_000., 20_000., 600_000., 400_000.)),
+    ];
     let inputs = Inputs {
         water: &water,
         ice: &ice,
         soil: &soil,
+        grounds: &grounds,
         fire: None,
         aurora: None,
         pressure: None,
@@ -143,8 +137,11 @@ fn grown(k: &NativeGeos, with_salt: bool) -> CraftProduct {
     };
     grow(&g, &inputs, &CraftControls::default()).unwrap()
 }
-fn vitality(out: &CraftProduct, p: Point) -> f64 {
-    out.field.as_ref().unwrap().at(p)
+fn living(k: &NativeGeos, out: &CraftProduct, p: Point) -> bool {
+    out.landscapes.iter().any(|s| {
+        k.covers_points(&s.geometry, &[atlas_map::Position::XY(p)])
+            .unwrap()[0]
+    })
 }
 
 /// Greenwood spreads through ground that roots it and stops at bare rock and ice.
@@ -152,14 +149,18 @@ fn vitality(out: &CraftProduct, p: Point) -> f64 {
 fn greenwood_crosses_rooting_ground_and_stops_at_rock_and_ice() {
     let k = NativeGeos::new(0.01).unwrap();
     let out = grown(&k, false);
-    let (west, beyond) = (
-        vitality(&out, [270_000., 250_000.]),
-        vitality(&out, [330_000., 250_000.]),
+    assert!(
+        living(&k, &out, [270_000., 250_000.]),
+        "nothing lives west of the rock"
     );
-    assert!(west > LIVING, "west of the rock {west:.3}");
-    assert!(beyond < 0.3 * west, "beyond the rock {beyond:.3}");
-    let under = vitality(&out, [230_000., 360_000.]);
-    assert!(under < 0.5 * west, "under the ice {under:.3}");
+    assert!(
+        !living(&k, &out, [330_000., 250_000.]),
+        "it crossed the rock"
+    );
+    assert!(
+        !living(&k, &out, [230_000., 360_000.]),
+        "it lives under the ice"
+    );
 }
 
 /// The ground decides: deep wet soil grows Deepwood, poorly drained ground fen, a spring

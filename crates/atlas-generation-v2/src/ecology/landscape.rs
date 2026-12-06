@@ -1,12 +1,14 @@
-//! The ground every ecology owner of a map stands on: the drainage stations sampled once
-//! on the terrain, each with where it lies on its hillslope and how it drains. Water
-//! is routed over the stations as over the ground, filling hollows to their spill, so
-//! each station knows the drainage it reaches, how far below it that water stands and
-//! how much ground drains through it.
+//! Civilization's survey of the ground: drainage stations sampled on the terrain, each
+//! with where it lies on its hillslope and how it drains. Water is routed over the
+//! stations as over the ground, filling hollows to their spill, so each station knows
+//! the drainage it reaches, how far below it that water stands and how much ground
+//! drains through it. No ecology process reads it; civilization's country stands on it
+//! and reads ecology's places at its stations.
 use super::*;
-use crate::hydrology::{Deposit, HydroClimate, StationGrid};
-use crate::structure::Material;
+use crate::hydrology::{HydroClimate, StationGrid};
+use crate::structure::{Crust, Lithology};
 use atlas_hpc::{BitSet, Direction, MultiKeyHeap};
+use atlas_materials::{Deposit, Rock};
 
 /// What a station is: dry ground, ground a river runs through, a lake or the sea.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -26,27 +28,6 @@ pub enum Outlet {
     River,
     /// The edge of the map: the drainage continues beyond it.
     Edge,
-}
-/// What was laid on the ground at a station.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Laid {
-    None,
-    Alluvium,
-    Fan,
-    LakeBed,
-    Till,
-    Outwash,
-    Shore,
-}
-fn laid(kind: Deposit) -> Laid {
-    match kind {
-        Deposit::None => Laid::None,
-        Deposit::Alluvium => Laid::Alluvium,
-        Deposit::Fan => Laid::Fan,
-        Deposit::LakeBed => Laid::LakeBed,
-        Deposit::Till => Laid::Till,
-        Deposit::Outwash => Laid::Outwash,
-    }
 }
 /// Water spreading inward from every outlet over the stations, lowest first: where each
 /// station drains to, the level its hollow fills to, and the order the flood reached it.
@@ -101,8 +82,11 @@ pub struct Landscape {
     pub outlet: Vec<Outlet>,
     /// Metres a closed hollow holds below its spill.
     pub closed: Vec<f32>,
-    pub rock: Vec<Material>,
-    pub laid: Vec<Laid>,
+    /// The crust each station stands on and the rock it lays there.
+    pub crust: Vec<Crust>,
+    pub rock: Vec<Rock>,
+    /// What water, ice, wind or the sea laid over the rock, and how thick.
+    pub laid: Vec<Option<Deposit>>,
     pub laid_m: Vec<f32>,
     /// Ground a river floods.
     pub floodplain: Vec<bool>,
@@ -128,7 +112,7 @@ impl Landscape {
         self.active[i].then_some(i)
     }
     /// The stations of `d`'s map with the shape of its ground.
-    pub(super) fn survey(d: &Domain<'_>) -> Result<Self, String> {
+    pub fn survey(d: &Domain<'_>) -> Result<Self, String> {
         let still = |_: Point, _: f64| Ok(HydroClimate::default());
         let hd = crate::hydrology::Domain::at_fidelity(
             d.k,
@@ -166,13 +150,14 @@ impl Landscape {
             to_water: vec![0.; n],
             outlet: vec![Outlet::Edge; n],
             closed: vec![0.; n],
-            rock: vec![Material::Shield; n],
-            laid: vec![Laid::None; n],
+            crust: vec![Crust::Shield; n],
+            rock: vec![Rock::Gneiss; n],
+            laid: vec![None; n],
             laid_m: vec![0.; n],
             floodplain: vec![false; n],
         };
-        let frozen = land.clone();
-        let s = Stations::over(d.k, &frozen, d.lineage, d.outline.clone())?;
+        let frozen = std::sync::Arc::new(land.clone());
+        let s = Stations::over(d.k, frozen, d.lineage, d.outline.clone())?;
         let mut level = vec![f64::NAN; n];
         for sup in d.supports(&[SupportKind::Lake]) {
             for i in s.covered(&sup.geometry)? {
@@ -196,7 +181,7 @@ impl Landscape {
         }
         land.route(&s, &level);
         land.shape(&s);
-        land.ground(d, &s, &m.points)?;
+        land.ground(d, &s, &m)?;
         Ok(land)
     }
     /// Route water over the stations from every outlet inward, lowest spill first: each
@@ -283,22 +268,21 @@ impl Landscape {
             };
         }
     }
-    /// The rock under each station, and what water, ice and the sea laid on it.
-    fn ground(&mut self, d: &Domain<'_>, s: &Stations<'_>, points: &[Point]) -> Result<(), String> {
-        let rocks = crate::structure::ProvinceLocator::new(d.k, &d.terrain.structure.provinces)?
-            .wrapping(d.terrain.coordinates());
-        let materials: Vec<_> = d
-            .terrain
-            .structure
-            .provinces
-            .iter()
-            .map(|p| p.material)
-            .collect();
+    /// The rock under each station, the lithology's read at the station, and what water,
+    /// ice and the sea laid on it.
+    fn ground(&mut self, d: &Domain<'_>, s: &Stations<'_>, m: &Mesh) -> Result<(), String> {
+        let lithology = Lithology::new(
+            d.k,
+            &d.terrain.structure,
+            d.terrain.seed,
+            d.terrain.coordinates(),
+        )?;
         let ground: Vec<usize> = (0..self.len()).filter(|&i| self.land(i)).collect();
         for i in ground {
-            let p = points[i];
-            if let Some(r) = rocks.at(p)? {
-                self.rock[i] = materials[r];
+            let p = m.points[i];
+            if let Some((crust, rock)) = lithology.at(p)? {
+                self.crust[i] = crust;
+                self.rock[i] = rock;
             }
             // The thickest of what water and ice laid here.
             if let Some((kind, metres)) = d
@@ -308,7 +292,7 @@ impl Landscape {
                 .max_by(|a, b| a.1.total_cmp(&b.1))
             {
                 self.laid_m[i] = metres as f32;
-                self.laid[i] = laid(kind);
+                self.laid[i] = Some(kind);
             }
         }
         self.laid_by_supports(d, s)
@@ -321,10 +305,8 @@ impl Landscape {
             SupportKind::GlacialTill,
             SupportKind::ShoreDeposit,
         ]) {
-            let laid = match sup.kind {
-                SupportKind::GlacialTill => Laid::Till,
-                SupportKind::ShoreDeposit => Laid::Shore,
-                _ => Laid::Alluvium,
+            let Some(laid) = sup.kind.laid() else {
+                continue;
             };
             for i in s.covered(&sup.geometry)? {
                 if !self.land(i) {
@@ -333,8 +315,8 @@ impl Landscape {
                 if sup.kind == SupportKind::Floodplain {
                     self.floodplain[i] = true;
                 }
-                if self.laid[i] == Laid::None {
-                    self.laid[i] = laid;
+                if self.laid[i].is_none() {
+                    self.laid[i] = Some(laid);
                     self.laid_m[i] = self.laid_m[i].max(2.);
                 }
             }
@@ -387,8 +369,9 @@ impl Landscape {
             to_water: vec![1_000.; n],
             outlet: vec![Outlet::River; n],
             closed: vec![0.; n],
-            rock: vec![Material::Sedimentary; n],
-            laid: vec![Laid::None; n],
+            crust: vec![Crust::Sedimentary; n],
+            rock: vec![Rock::Shale; n],
+            laid: vec![None; n],
             laid_m: vec![0.; n],
             floodplain: vec![false; n],
         }

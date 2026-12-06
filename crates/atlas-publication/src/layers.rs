@@ -97,10 +97,32 @@ const VOCABULARY: &[Declared] = &[
         "climate", "Climate", "water", "field", "#80a89b", "physical",
     ),
     delivered(
+        "natural-regions",
+        "Natural regions",
+        "physical",
+        "vector",
+        "#9a9078",
+        "physical",
+    ),
+    delivered(
         "biomes", "Biomes", "physical", "vector", "#588860", "physical",
     ),
     delivered(
+        "soils", "Soils", "physical", "vector", "#8c6d46", "physical",
+    ),
+    delivered(
         "wildlife", "Wildlife", "physical", "vector", "#8a7a3c", "physical",
+    ),
+    delivered(
+        "resources",
+        "Resources",
+        "physical",
+        "vector",
+        "#a8743a",
+        "physical",
+    ),
+    delivered(
+        "hazards", "Hazards", "physical", "vector", "#b8483a", "physical",
     ),
     delivered("magic", "Magic", "magic", "field", "#c199ee", "magic"),
     delivered(

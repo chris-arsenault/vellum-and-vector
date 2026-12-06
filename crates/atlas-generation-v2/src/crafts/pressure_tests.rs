@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     crafts::testing::domain,
-    hydrology::{HydroClimate, Mesh, Site},
+    hydrology::{HydroClimate, Site},
     magic_foundations::Source,
 };
 use atlas_gis::geometry::NativeGeos;
@@ -52,19 +52,9 @@ fn source() -> Source {
         pinned: false,
     }
 }
-/// Fire's warmth on the deep western coast.
-fn fire(m: &Mesh) -> CraftProduct {
-    let at = [150_000., 160_000.];
-    let warmth: Vec<f32> = m
-        .points
-        .iter()
-        .map(|p| (2. * (-((p[0] - at[0]).hypot(p[1] - at[1]) / 30_000.).powi(2)).exp()) as f32)
-        .collect();
+/// Fire's warm ground on the deep western coast.
+fn fire() -> CraftProduct {
     CraftProduct {
-        field: Some(CraftField {
-            grid: m.grid(None),
-            stock: warmth,
-        }),
         landscapes: vec![Landscape {
             id: Id::v5(Id::NIL, b"vein"),
             source: Id::NIL,
@@ -79,13 +69,8 @@ fn fire(m: &Mesh) -> CraftProduct {
 }
 fn pressed(k: &NativeGeos, with_fire: bool) -> CraftProduct {
     let d = domain(k, site);
-    let m = Mesh::sample(&d, 3).unwrap();
-    let g = Ground {
-        d: &d,
-        m: &m,
-        seed: 3,
-    };
-    let fire = fire(&m);
+    let g = Ground::new(&d, 3, d.spacing).unwrap();
+    let fire = fire();
     let inputs = Inputs {
         sources: &[source()],
         routes: &[],
@@ -128,21 +113,28 @@ fn deep_water_crushes_a_coast_and_a_shelf_fogs_one() {
     );
 }
 
-/// The wind carries fog inland off the shelf, thinning as it goes.
+/// The wind carries fog inland off the shelf, wetting and cooling the coast, and it thins
+/// away before the rising ground: the fog coast holds the shore, not the heights.
 #[test]
-fn fog_thins_inland() {
+fn fog_lies_inland_off_the_shelf_and_thins_away() {
     let k = NativeGeos::new(0.01).unwrap();
     let out = pressed(&k, false);
-    let air = out.air.as_ref().unwrap();
-    let wet = |y: f64| air.grid.blend(&air.wetting_mm, [450_000., y]);
+    let fogged: Vec<&Landscape> = out
+        .landscapes
+        .iter()
+        .filter(|s| s.kind == LandscapeKind::FogCoast)
+        .collect();
+    let covers = |p: Point| {
+        fogged
+            .iter()
+            .any(|s| k.covers_points(&s.geometry, &[Position::XY(p)]).unwrap()[0])
+    };
+    assert!(covers([450_000., 160_000.]), "no fog on the shelf coast");
+    assert!(!covers([450_000., 380_000.]), "fog reaches the heights");
+    let (cooling, wetting) = fogged[0].air();
     assert!(
-        wet(160_000.) > 20.,
-        "fog at the coast adds {:.0} mm",
-        wet(160_000.)
-    );
-    assert!(
-        wet(160_000.) > 1.5 * wet(200_000.),
-        "fog does not thin inland"
+        cooling < 0. && wetting > 20.,
+        "fog cools {cooling:.1} °C, wets {wetting:.0} mm"
     );
 }
 

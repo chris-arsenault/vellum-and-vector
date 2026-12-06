@@ -303,14 +303,17 @@ impl Realms {
     /// Claims for overrun peoples: where a people was overrun and still has a power of
     /// its own, that power claims its old land.
     fn past_claims(&mut self, c: &Country<'_>, cultures: &Cultures) -> Result<(), String> {
+        let lookup = cultures.lookup(c.s.d.kernel)?;
         for k in 0..self.polities.len() {
             let Some(people) = self.polities[k].people else {
                 continue;
             };
             let lost: Vec<usize> = (0..c.len())
                 .filter(|&i| {
-                    cultures
+                    lookup
                         .at(c.point(i))
+                        .ok()
+                        .flatten()
                         .and_then(|h| h.former)
                         .is_some_and(|f| f.id == people)
                 })
@@ -577,6 +580,7 @@ fn seat(
     controls: &RealmControls,
     draw: Chance,
 ) -> Result<Vec<Seat>, String> {
+    let lookup = cultures.lookup(c.s.d.kernel)?;
     let mut out = vec![];
     for people in cultures.folk.iter().filter(|f| f.rank == FolkRank::People) {
         let form = form_of(&people.ways);
@@ -585,7 +589,7 @@ fn seat(
             .iter()
             .filter_map(|s| {
                 let i = c.station(s.center)?;
-                let here = cultures.at(s.center)?;
+                let here = lookup.at(s.center).ok().flatten()?;
                 (cultures.people_of(here.people).id == people.id).then_some((s, i))
             })
             .collect();
@@ -731,7 +735,7 @@ fn spread(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ecology::{Landscape, Soils};
+    use crate::ecology::Landscape;
     use atlas_gis::geometry::NativeGeos;
 
     /// A khanate seated between fields and herding range holds far more of the range
@@ -740,8 +744,7 @@ mod tests {
     fn a_khanate_holds_the_range_and_not_the_fields() {
         let k = NativeGeos::new(0.001).unwrap();
         let land = Landscape::flat(120, 5, 4_000.);
-        let soils = Soils::default();
-        let mut c = Country::laid(&k, &land, &soils).unwrap();
+        let mut c = Country::laid(&k, &land).unwrap();
         for (i, cap) in c.capacity.iter_mut().enumerate() {
             *cap = if i % 120 < 60 {
                 [0.9, 0.3, 0., 0.2, 0.]

@@ -442,8 +442,12 @@ fn ledgers(
             &mut supply[k],
         );
     }
+    let lookup = cultures.lookup(c.s.d.kernel).ok();
     for (k, (i, s)) in places.iter().enumerate() {
-        let ways = cultures.at(s.center).map(|h| h.people.ways.clone());
+        let ways = lookup
+            .as_ref()
+            .and_then(|lk| lk.at(s.center).ok().flatten())
+            .map(|h| h.people.ways.clone());
         let town = Town {
             people: s.census.unwrap_or(0) as f64,
             wealth: s.development,

@@ -3,18 +3,21 @@
 //! through permeable ground and lasts where the ground stays dry; rain flushes it out.
 //! In the basins it crusts, and the wind carries the crust on as dust. The driest flats
 //! turn to glass. Behind a still Pressure shore a closed lagoon dries to a sabkha.
+//!
+//! The pans are the dried basins themselves and the fringe of closed saline lakes; the
+//! seep is a plume carried downhill from them as far as the rain lets the brine last; the
+//! dust a plume downwind. Fire's warm ground is burnt clean of salt as the salt forms.
 use super::{
-    lattice::{Lattice, Region},
-    meeting::meet,
+    meeting::{meet, of_kinds},
     *,
 };
 use crate::{
-    chance::{seep, Chance},
     climate::Wind,
+    forming::{around, halo, level, plume, shore, Carry, Contour},
     geography::Upstream,
     hydrology::{OutletKind, WaterNetwork},
 };
-use atlas_map::Position;
+use atlas_map::spatial::Overlay;
 #[cfg(test)]
 #[path = "salt_tests.rs"]
 mod tests;
@@ -24,33 +27,37 @@ mod tests;
 const PAN_BRINE: f64 = 1.;
 const SALINE_SHORE_BRINE: f64 = 0.8;
 const DRY_END_BRINE: f64 = 0.6;
-/// Metres the brine can seep, a station a round, the share of what permeable ground
-/// passes downslope in a round, and the rain in millimetres a year that flushes away all
-/// the brine that seeps `FLUSH_REACH_M` metres.
+/// Metres about a closed saline lake its shore dries salt.
+const SALINE_SHORE_M: f64 = 8_000.;
+/// Rain in millimetres a year at which a basin's crust no longer holds: its brine stands
+/// at its full level only where none falls, and none where this much does.
+const DISSOLVING_RAIN_MM: f64 = 1_000.;
+/// Metres the brine can seep at most; the metres it seeps before rain of
+/// `FLUSHING_RAIN_MM` a year flushes it to a third; and the permeability through which
+/// it seeps that far.
 const SEEP_REACH_M: f64 = 150_000.;
-const SEEP_DOWNSLOPE: f64 = 0.35;
-const FLUSHING_RAIN_MM: f64 = 2_500.;
 const FLUSH_REACH_M: f64 = 10_000.;
+const FLUSHING_RAIN_MM: f64 = 2_500.;
+const PERMEABLE: f64 = 0.35;
 /// Brine that makes a salt pan, glass at the driest core, and seeped ground.
 const PAN: f64 = 0.5;
 const GLASS: f64 = 0.7;
 const GLASS_RAIN_MM: f64 = 250.;
 const SEEP: f64 = 0.12;
-/// Dust grains thrown from each pan station, the metres the wind carries them at most
-/// and over which their load thins to a third, and the dust that marks a dust field.
-const DUST_GRAINS: usize = 12;
+/// Dust a crust's brine lifts, as a multiple of it, at rain short of `DUSTING_RAIN_MM`;
+/// the metres the wind carries it at most and over which its load thins to a third; how
+/// it spreads as it goes; and the dust that marks a dust field.
+const DUST_LIFT: f64 = 4.;
+const DUSTING_RAIN_MM: f64 = 600.;
 const DUST_REACH_M: f64 = 300_000.;
 const DUST_FADE_M: f64 = 90_000.;
+const DUST_SPREAD: f64 = 0.4;
 const DUST: f64 = 0.25;
-/// A dry coast low enough to be a sabkha behind still water, in metres, and the rain
-/// below which it dries.
+/// A dry coast low enough to be a sabkha behind still water, in metres; the rain below
+/// which it dries; and the metres off the still water it lies within.
 const SABKHA_HEIGHT_M: f64 = 40.;
 const SABKHA_RAIN_MM: f64 = 350.;
-/// Fire warmth that burns salt ground clean, fog that turns a brine shore to sabkha, and
-/// Aurora charge that keeps a barrow heath's dead from decaying.
-const BURN_WARMTH_C: f64 = 0.8;
-const FOGGED: f64 = 0.15;
-const PRESERVING_CHARGE: f64 = 0.08;
+const SABKHA_REACH_M: f64 = 20_000.;
 
 pub(super) fn realize(
     g: &Ground<'_>,
@@ -78,49 +85,285 @@ pub(super) struct Inputs<'a> {
     pub fire: Option<&'a CraftProduct>,
     pub pressure: Option<&'a CraftProduct>,
 }
+/// A place brine starts from: its cause, its ground, and the brine it holds there.
+struct Basin {
+    cause: Id,
+    ground: Geometry,
+    brine: f64,
+}
 pub(super) fn crust(
     g: &Ground<'_>,
     i: &Inputs<'_>,
     c: &CraftControls,
 ) -> Result<CraftProduct, String> {
-    let l = Lattice::new(g);
-    let mut brine = sources(&l, i.water, c)?;
-    let pans: Vec<bool> = brine.iter().map(|&b| b >= PAN).collect();
-    flow(&l, &mut brine, c);
-    if let Some(fire) = i.fire.and_then(|f| f.field.as_ref()) {
-        // Fire burns salt ground clean.
-        for (n, b) in brine.iter_mut().enumerate() {
-            if fire.at(l.g.m.points[n]) > BURN_WARMTH_C {
-                *b *= 0.2;
-            }
+    let mut formed = vec![];
+    for basin in basins(g, i.water, c)? {
+        formed.extend(salted(g, &basin, i.wind, c)?);
+    }
+    let mut out = CraftProduct::default();
+    burn(g, i.fire, formed, &mut out)?;
+    sabkha(g, i.pressure, &mut out)?;
+    if let Some(pressure) = i.pressure {
+        use LandscapeKind::*;
+        let fogged = of_kinds(&pressure.landscapes, &[FogCoast]);
+        let own = out.landscapes.clone();
+        let salted = of_kinds(&own, &[SaltPan, BrineSeep, GlassFlat]);
+        meet(g, &fogged, &salted, Reaction::FogSabkha, &mut out)?;
+    }
+    Ok(out)
+}
+/// What a basin's brine makes of the ground under the climate there: a pan while the
+/// crust holds, glass where the driest rain falls, dust blown off it, and the seep below.
+fn salted(
+    g: &Ground<'_>,
+    basin: &Basin,
+    wind: &dyn Fn(Point) -> Option<Point>,
+    c: &CraftControls,
+) -> Result<Vec<Landscape>, String> {
+    let mut formed = vec![];
+    let rain = rain_at(g, &basin.ground)?;
+    let held = basin.brine * dry(rain, DISSOLVING_RAIN_MM);
+    if held >= PAN {
+        formed.push(salt(
+            basin,
+            LandscapeKind::SaltPan,
+            basin.ground.clone(),
+            held,
+        ));
+        if held >= GLASS && rain < GLASS_RAIN_MM {
+            formed.push(salt(
+                basin,
+                LandscapeKind::GlassFlat,
+                basin.ground.clone(),
+                held,
+            ));
+        }
+        let lift = DUST_LIFT * held * dry(rain, DUSTING_RAIN_MM);
+        if let Some(dust) = dust(g, &basin.ground, lift, wind)? {
+            formed.push(salt(basin, LandscapeKind::BrineDust, dust, lift.min(1.)));
         }
     }
-    let dust = dust(&l, &brine, &pans, i.wind);
-    let mut out = CraftProduct::default();
-    landscapes(&l, &brine, &dust, &mut out)?;
-    sabkha(&l, i.pressure, &mut out)?;
-    if let Some(fire) = i.fire {
-        let strain = against(&l, &brine, fire, BURN_WARMTH_C);
-        meet(
-            &l,
-            &strain,
-            &fire.landscapes,
-            Reaction::BurntClean,
-            &mut out,
-        )?;
+    if let Some(seeped) = seep(g, &basin.ground, held, rain, c)? {
+        let seeped = areal(g.k().overlay(&seeped, &basin.ground, Overlay::Difference)?)?;
+        formed.extend(seeped.map(|s| salt(basin, LandscapeKind::BrineSeep, s, held)));
     }
-    if let Some(pressure) = i.pressure {
-        let strain = against(&l, &brine, pressure, FOGGED);
-        meet(
-            &l,
-            &strain,
-            &pressure.landscapes,
-            Reaction::FogSabkha,
-            &mut out,
-        )?;
+    Ok(formed)
+}
+/// Fire's warm ground burns the salt out of the ground it holds: each salt landscape
+/// forms on the ground Fire leaves it, and the burning is a meeting where it happened.
+fn burn(
+    g: &Ground<'_>,
+    fire: Option<&CraftProduct>,
+    formed: Vec<Landscape>,
+    out: &mut CraftProduct,
+) -> Result<(), String> {
+    let warm: Vec<&Landscape> = fire.map_or(vec![], |f| {
+        use LandscapeKind::*;
+        of_kinds(&f.landscapes, &[ActiveVein, EmberGround])
+    });
+    if !warm.is_empty() {
+        let salted: Vec<&Landscape> = formed.iter().collect();
+        meet(g, &warm, &salted, Reaction::BurntClean, out)?;
     }
-    out.field = Some(l.field(&brine));
+    let burnt: Vec<Geometry> = warm.iter().map(|s| s.geometry.clone()).collect();
+    let burnt = union(g.k(), &burnt)?;
+    for mut s in formed {
+        if let Some(burnt) = &burnt {
+            let Some(kept) = areal(g.k().overlay(&s.geometry, burnt, Overlay::Difference)?)? else {
+                continue;
+            };
+            s.geometry = kept;
+        }
+        if matches!(s.kind, LandscapeKind::SaltPan | LandscapeKind::GlassFlat) {
+            out.changes.push(WorldChange::Rock {
+                cause: s.id,
+                geometry: s.geometry.clone(),
+                alteration: GroundAlteration::BrineCrust,
+            });
+        }
+        out.landscapes.push(s);
+    }
+    Ok(())
+}
+/// A Salt landscape of `kind` from `basin`, on `ground`, holding `brine`.
+fn salt(basin: &Basin, kind: LandscapeKind, ground: Geometry, brine: f64) -> Landscape {
+    let id = Id::v5(basin.cause, format!("{kind:?}").as_bytes());
+    Landscape {
+        id,
+        source: Id::v5(basin.cause, b"brine"),
+        carrier: basin.cause,
+        kind,
+        geometry: ground,
+        strength: brine.clamp(0.05, 1.),
+        reach_m: FLUSH_REACH_M,
+    }
+}
+/// The share of its brine ground keeps under `rain`, nought where `dissolving` falls.
+fn dry(rain: f64, dissolving: f64) -> f64 {
+    (1. - rain / dissolving).clamp(0., 1.)
+}
+/// The rain over the heart of `ground`.
+fn rain_at(g: &Ground<'_>, ground: &Geometry) -> Result<f64, String> {
+    let heart = crate::spatial::xy(g.k().interior_position(ground)?);
+    Ok(g.site(heart)?.climate.rainfall_mm_year)
+}
+
+/// Brine where the water left a basin dry: the pans, the margins of closed saline
+/// lakes, and the ends of rivers that withered on the way.
+fn basins(g: &Ground<'_>, water: &WaterNetwork, c: &CraftControls) -> Result<Vec<Basin>, String> {
+    let k = g.k();
+    let mut out = vec![];
+    for f in water.landforms.iter().filter(|f| f.kind == "salt-pan") {
+        out.push(Basin {
+            cause: f.id,
+            ground: f.geometry.clone(),
+            brine: PAN_BRINE * c.strength,
+        });
+    }
+    for lake in water
+        .lakes
+        .iter()
+        .filter(|w| w.saline && w.outlet.kind == OutletKind::ClosedBasin)
+    {
+        let fringe = shore(
+            k,
+            &lake.geometry,
+            &|_, _| SALINE_SHORE_M,
+            false,
+            &g.edge("saline shores"),
+        )?;
+        if let Some(ground) = fringe.map(|f| g.ashore(&f)).transpose()?.flatten() {
+            out.push(Basin {
+                cause: lake.id,
+                ground,
+                brine: SALINE_SHORE_BRINE * c.strength,
+            });
+        }
+    }
+    let lakes: std::collections::BTreeSet<Id> = water.lakes.iter().map(|w| w.outlet.id).collect();
+    for r in water
+        .reaches
+        .iter()
+        .filter(|r| r.outlet.kind == OutletKind::ClosedBasin && !lakes.contains(&r.outlet.id))
+    {
+        // A river that withers leaves its salt where its water last stood.
+        let end = r.outlet.position;
+        let reach = g.mesh_m();
+        if let Some(ground) = halo(k, end, &|_| reach, &g.edge("dry river ends"))? {
+            out.push(Basin {
+                cause: r.id,
+                ground,
+                brine: DRY_END_BRINE * c.strength,
+            });
+        }
+    }
     Ok(out)
+}
+/// Brine seeping downhill from `from`, holding `brine` there under `rain`: carried as far
+/// as rain lets it last before it falls to the seep mark, further through permeable
+/// ground, on land.
+fn seep(
+    g: &Ground<'_>,
+    from: &Geometry,
+    brine: f64,
+    rain: f64,
+    c: &CraftControls,
+) -> Result<Option<Geometry>, String> {
+    if brine <= SEEP {
+        return Ok(None);
+    }
+    let fade_m = FLUSH_REACH_M * FLUSHING_RAIN_MM / rain.max(1.);
+    let heart = crate::spatial::xy(g.k().interior_position(from)?);
+    let permeable = (g.site(heart)?.permeability / PERMEABLE).min(2.);
+    let reach_m = (fade_m * (brine / SEEP).ln()).min(SEEP_REACH_M) * permeable * c.extent;
+    if reach_m <= 0. {
+        return Ok(None);
+    }
+    let carry = Carry {
+        reach_m,
+        step_m: g.mesh_m() / 2.,
+        width_m: 2. * g.mesh_m(),
+        spread: 0.3,
+    };
+    let starts = g.rim(from)?;
+    let downhill = |p: Point| g.downhill(p);
+    let seeped = plume(g.k(), &starts, &downhill, carry, &g.edge("brine seep"))?;
+    Ok(seeped.map(|s| g.ashore(&s)).transpose()?.flatten())
+}
+/// Crust dust lifted off `from` and carried downwind, spreading as the grains wander off
+/// the wind, as far as `lift` stays above the dust mark.
+fn dust(
+    g: &Ground<'_>,
+    from: &Geometry,
+    lift: f64,
+    wind: &dyn Fn(Point) -> Option<Point>,
+) -> Result<Option<Geometry>, String> {
+    if lift <= DUST {
+        return Ok(None);
+    }
+    let carry = Carry {
+        reach_m: (DUST_FADE_M * (lift / DUST).ln()).min(DUST_REACH_M),
+        step_m: g.mesh_m() / 2.,
+        width_m: 2. * g.mesh_m(),
+        spread: DUST_SPREAD,
+    };
+    let starts = g.rim(from)?;
+    let blown = |p: Point| Ok(downwind(wind, p));
+    let carried = plume(g.k(), &starts, &blown, carry, &g.edge("salt dust"))?;
+    let Some(carried) = carried.map(|s| g.ashore(&s)).transpose()?.flatten() else {
+        return Ok(None);
+    };
+    areal(g.k().overlay(&carried, from, Overlay::Difference)?)
+}
+/// Low dry coast behind Pressure's still water dries to a sabkha: a dead lagoon, and so a
+/// pan of its own.
+fn sabkha(
+    g: &Ground<'_>,
+    pressure: Option<&CraftProduct>,
+    out: &mut CraftProduct,
+) -> Result<(), String> {
+    let Some(pressure) = pressure else {
+        return Ok(());
+    };
+    let k = g.k();
+    for wake in of_kinds(&pressure.landscapes, &[LandscapeKind::ShelteredWake]) {
+        let near = around(k, &wake.geometry, &|_, _| SABKHA_REACH_M, &g.edge("sabkha"))?;
+        let Some(coast) = near.map(|n| g.ashore(&n)).transpose()?.flatten() else {
+            continue;
+        };
+        let height = |p: Point| Ok(g.site(p)?.height);
+        let rain = |p: Point| Ok(g.site(p)?.climate.rainfall_mm_year);
+        let below = |at: f64| Contour {
+            level: at,
+            above: false,
+            mesh_m: g.mesh_m(),
+        };
+        let Some(low) = level(
+            k,
+            &coast,
+            &height,
+            below(SABKHA_HEIGHT_M),
+            &g.edge("sabkha"),
+        )?
+        else {
+            continue;
+        };
+        let Some(geometry) = level(k, &low, &rain, below(SABKHA_RAIN_MM), &g.edge("sabkha"))?
+        else {
+            continue;
+        };
+        let id = Id::v5(wake.id, b"sabkha");
+        out.landscapes.push(Landscape {
+            id,
+            source: id,
+            carrier: wake.id,
+            kind: LandscapeKind::Sabkha,
+            geometry,
+            strength: 0.6,
+            reach_m: SABKHA_REACH_M,
+        });
+    }
+    Ok(())
 }
 
 /// Salt of the dead: where many lives ended, brine seeps out of the ground and down the
@@ -134,30 +377,29 @@ pub(super) fn barrows(
     let places = up.get::<crate::civilization::RegionalPlaces>()?;
     let settlements = up.get::<crate::civilization::Settlements>()?;
     let deaths: Vec<Practice> = places
-        .practices(g.d.kernel, settlements, up.get()?)?
+        .practices(g.k(), settlements, up.get()?)?
         .into_iter()
         .filter(|p| p.kind == PracticeKind::DeathSite)
         .collect();
     let aurora = up.optional::<AuroraCraft>()?.map(|a| &a.0);
     heath(g, &deaths, aurora, c)
 }
-/// Barrow heath from `deaths`, met by `aurora` where it holds the same ground.
+/// Barrow heath from `deaths`: the killing ground as far about it as its dead lie, and
+/// the ground its brine seeps into below; met by `aurora` where it holds the same ground.
 pub(super) fn heath(
     g: &Ground<'_>,
     deaths: &[Practice],
     aurora: Option<&CraftProduct>,
     c: &CraftControls,
 ) -> Result<CraftProduct, String> {
-    let l = Lattice::new(g);
-    let k = g.d.kernel;
-    let mut brine = vec![0f64; l.len()];
+    let k = g.k();
     let mut out = CraftProduct::default();
     for death in deaths {
-        lay(&l, &death.geometry, death.strength * c.strength, &mut brine)?;
+        let origin = crate::spatial::xy(k.interior_position(&death.geometry)?);
         out.bindings.push(crate::magic_foundations::Source {
             id: death.id,
             evidence: death.evidence,
-            origin: crate::spatial::xy(k.interior_position(&death.geometry)?),
+            origin,
             geometry: death.geometry.clone(),
             radius_m: death.reach_m,
             body: crate::magic_foundations::SourceBody::BrineDeposit {
@@ -165,304 +407,51 @@ pub(super) fn heath(
             },
             pinned: true,
         });
-    }
-    flow(&l, &mut brine, c);
-    let values: Vec<f64> = (0..l.len())
-        .map(|i| if l.land(i) { brine[i] - SEEP } else { -1. })
-        .collect();
-    for Region { cells, geometry } in l.regions(&values, true)? {
-        let mean = cells.iter().map(|&i| brine[i]).sum::<f64>() / cells.len() as f64;
-        let id = Id::v5(l.g.d.id("barrow heath", cells[0]), b"heath");
+        let rain = rain_at(g, &death.geometry)?;
+        let brine = death.strength * c.strength * dry(rain, DISSOLVING_RAIN_MM);
+        if brine < SEEP {
+            continue;
+        }
+        let edge = g.edge("barrow heath");
+        let about = match &death.geometry {
+            Geometry::Point { .. } | Geometry::MultiPoint { .. } => {
+                halo(k, origin, &|_| death.reach_m, &edge)?
+            }
+            area => around(k, area, &|_, _| death.reach_m, &edge)?,
+        };
+        let Some(ground) = about else {
+            continue;
+        };
+        let mut shapes = vec![ground.clone()];
+        shapes.extend(seep(g, &ground, brine, rain, c)?);
+        let Some(heath) = k
+            .union_all(&shapes)?
+            .map(|h| g.ashore(&h))
+            .transpose()?
+            .flatten()
+        else {
+            continue;
+        };
+        let id = Id::v5(death.id, b"barrow heath");
         out.landscapes.push(Landscape {
             id,
-            source: id,
-            carrier: id,
+            source: death.id,
+            carrier: death.evidence,
             kind: LandscapeKind::BarrowHeath,
-            geometry,
-            strength: (mean / (2. * SEEP)).clamp(0.05, 1.),
-            reach_m: l.spacing(),
+            geometry: heath,
+            strength: brine.clamp(0.05, 1.),
+            reach_m: death.reach_m,
         });
     }
     if let Some(aurora) = aurora {
-        let strain = against(&l, &brine, aurora, PRESERVING_CHARGE);
-        meet(
-            &l,
-            &strain,
+        use LandscapeKind::*;
+        let cold = of_kinds(
             &aurora.landscapes,
-            Reaction::PreservedDead,
-            &mut out,
-        )?;
+            &[ChargedIce, RimeGround, RelictColdValley],
+        );
+        let own = out.landscapes.clone();
+        let heaths = of_kinds(&own, &[BarrowHeath]);
+        meet(g, &cold, &heaths, Reaction::PreservedDead, &mut out)?;
     }
-    out.field = Some(l.field(&brine));
     Ok(out)
-}
-/// Brine where the water left a basin dry: the pans, the margins of closed saline
-/// lakes, and the ends of rivers that withered on the way.
-fn sources(
-    l: &Lattice<'_, '_>,
-    water: &WaterNetwork,
-    c: &CraftControls,
-) -> Result<Vec<f64>, String> {
-    let mut brine = vec![0f64; l.len()];
-    for f in water.landforms.iter().filter(|f| f.kind == "salt-pan") {
-        lay(l, &f.geometry, PAN_BRINE * c.strength, &mut brine)?;
-    }
-    for lake in water
-        .lakes
-        .iter()
-        .filter(|w| w.saline && w.outlet.kind == OutletKind::ClosedBasin)
-    {
-        lay(
-            l,
-            &lake.geometry,
-            SALINE_SHORE_BRINE * c.strength,
-            &mut brine,
-        )?;
-    }
-    let lakes: std::collections::BTreeSet<Id> = water.lakes.iter().map(|w| w.outlet.id).collect();
-    for r in water
-        .reaches
-        .iter()
-        .filter(|r| r.outlet.kind == OutletKind::ClosedBasin && !lakes.contains(&r.outlet.id))
-    {
-        if let Some(n) = l.station(r.outlet.position) {
-            brine[n] = brine[n].max(DRY_END_BRINE * c.strength);
-        }
-    }
-    Ok(brine)
-}
-/// Salt the stations of `area` to `level`; an area smaller than a station still salts
-/// the station that holds it.
-fn lay(l: &Lattice<'_, '_>, area: &Geometry, level: f64, brine: &mut [f64]) -> Result<(), String> {
-    let k = l.g.d.kernel;
-    let shape = match area {
-        Geometry::Point { .. } | Geometry::MultiPoint { .. } => None,
-        _ => k.buffer(area, 0.)?.and_then(atlas_map::regions::polygon),
-    };
-    let mut any = false;
-    if let Some(shape) = &shape {
-        let points: Vec<_> = l.g.m.points.iter().copied().map(Position::XY).collect();
-        for (n, inside) in k.covers_points(shape, &points)?.into_iter().enumerate() {
-            if inside && l.g.m.active.has(n) {
-                brine[n] = brine[n].max(level);
-                any = true;
-            }
-        }
-    }
-    if !any {
-        if let Some(n) = l.station(crate::spatial::xy(k.interior_position(area)?)) {
-            brine[n] = brine[n].max(level);
-        }
-    }
-    Ok(())
-}
-/// Brine seeps round by round: down to the lowest neighbour through permeable ground,
-/// evening out through dry ground, and flushed away where rain falls.
-fn flow(l: &Lattice<'_, '_>, brine: &mut Vec<f64>, c: &CraftControls) {
-    let sites = &l.g.m.sites;
-    let lower: Vec<Option<usize>> = (0..l.len())
-        .map(|i| {
-            l.neighbors(i)
-                .filter(|&(j, _)| l.land(j) && sites[j].height < sites[i].height)
-                .min_by(|a, b| sites[a.0].height.total_cmp(&sites[b.0].height))
-                .map(|(j, _)| j)
-        })
-        .collect();
-    let dry = |i: usize| (1. - sites[i].climate.rainfall_mm_year / 1_000.).clamp(0., 1.);
-    // A dried basin's crust holds far more salt than seeps from it in a round: the
-    // basins stay salted at their own level while their brine runs out from them.
-    let reservoir = brine.clone();
-    // A round carries the brine a station's spacing, and the rain flushes it accordingly.
-    let flushed_per_round = l.spacing() / FLUSH_REACH_M;
-    for _ in 0..l.rounds(SEEP_REACH_M) {
-        let mut next = brine.clone();
-        for i in (0..l.len()).filter(|&i| l.land(i)) {
-            let flush = sites[i].climate.rainfall_mm_year / FLUSHING_RAIN_MM * flushed_per_round;
-            next[i] -= brine[i] * flush.min(1.);
-            if let Some(j) = lower[i] {
-                let moving = brine[i] * SEEP_DOWNSLOPE * sites[i].permeability;
-                next[i] -= moving;
-                next[j] += moving;
-            }
-        }
-        *brine = next;
-        seep(l, brine, 0.3 * c.extent.min(2.), |i| {
-            if l.land(i) {
-                sites[i].permeability * dry(i)
-            } else {
-                0.
-            }
-        });
-        for (i, b) in brine.iter_mut().enumerate() {
-            *b = b.max(reservoir[i] * dry(i));
-        }
-    }
-    for b in brine.iter_mut() {
-        *b = b.max(0.);
-    }
-}
-/// Crust dust lifted from the pans and carried downwind, each grain wandering off the
-/// wind as it goes, so the dust lies in lobes rather than a band.
-fn dust(
-    l: &Lattice<'_, '_>,
-    brine: &[f64],
-    pans: &[bool],
-    wind: &dyn Fn(Point) -> Option<Point>,
-) -> Vec<f64> {
-    let draw = Chance::for_seed(l.g.seed, "salt dust");
-    let sites = &l.g.m.sites;
-    let mut dust = vec![0.; l.len()];
-    for start in (0..l.len()).filter(|&i| pans[i]) {
-        let dry = (1. - sites[start].climate.rainfall_mm_year / 600.).clamp(0., 1.);
-        for grain in 0..DUST_GRAINS {
-            let key = |s: usize| [start as f64 + grain as f64 * 0.37, s as f64];
-            let mut p = l.g.m.points[start];
-            let mut veer = 0.;
-            let mut load = brine[start] * dry / DUST_GRAINS as f64 * 4.;
-            let mut travelled = 0.;
-            let mut s = 0;
-            while travelled < DUST_REACH_M {
-                let Some(w) = wind(p) else { break };
-                veer += draw.signed(key(s)) * 0.4;
-                let heading = w[1].atan2(w[0]) + veer.clamp(-1.1, 1.1);
-                let step = l.spacing() * draw.between(key(s), [0.5, 1.2]);
-                p = [p[0] + heading.cos() * step, p[1] + heading.sin() * step];
-                travelled += step;
-                s += 1;
-                let Some(i) = l.station(p).filter(|&i| l.land(i)) else {
-                    break;
-                };
-                dust[i] += load;
-                load *= (-step / DUST_FADE_M).exp();
-            }
-        }
-    }
-    dust
-}
-
-fn landscapes(
-    l: &Lattice<'_, '_>,
-    brine: &[f64],
-    dust: &[f64],
-    out: &mut CraftProduct,
-) -> Result<(), String> {
-    let sites = &l.g.m.sites;
-    let glass: Vec<f64> = (0..l.len())
-        .map(|i| {
-            if l.land(i) && sites[i].climate.rainfall_mm_year < GLASS_RAIN_MM {
-                brine[i] - GLASS
-            } else {
-                -1.
-            }
-        })
-        .collect();
-    let less = |v: &[f64], least: f64| -> Vec<f64> {
-        (0..l.len())
-            .map(|i| if l.land(i) { v[i] - least } else { -1. })
-            .collect()
-    };
-    // Seeped ground is brine beyond the pans: below the pan level, above the seep level.
-    let seeped: Vec<f64> = (0..l.len())
-        .map(|i| {
-            if l.land(i) && brine[i] < PAN {
-                brine[i] - SEEP
-            } else {
-                -1.
-            }
-        })
-        .collect();
-    let kinds: [(LandscapeKind, Vec<f64>, f64); 4] = [
-        (LandscapeKind::SaltPan, less(brine, PAN), PAN),
-        (LandscapeKind::GlassFlat, glass, GLASS),
-        (LandscapeKind::BrineSeep, seeped, SEEP),
-        (LandscapeKind::BrineDust, less(dust, DUST), DUST),
-    ];
-    for (kind, values, floor) in kinds {
-        for Region { cells, geometry } in l.regions(&values, true)? {
-            let mean = cells.iter().map(|&i| values[i] + floor).sum::<f64>() / cells.len() as f64;
-            let id = Id::v5(l.g.d.id("salt", cells[0]), format!("{kind:?}").as_bytes());
-            if matches!(kind, LandscapeKind::SaltPan | LandscapeKind::GlassFlat) {
-                out.changes.push(WorldChange::Rock {
-                    cause: id,
-                    geometry: geometry.clone(),
-                    alteration: GroundAlteration::BrineCrust,
-                });
-            }
-            out.landscapes.push(Landscape {
-                id,
-                source: id,
-                carrier: id,
-                kind,
-                geometry,
-                strength: (mean / (2. * floor)).clamp(0.05, 1.),
-                reach_m: l.spacing(),
-            });
-        }
-    }
-    Ok(())
-}
-/// Low dry coast behind Pressure's still water dries to a sabkha: a dead lagoon, and so a
-/// pan of its own.
-fn sabkha(
-    l: &Lattice<'_, '_>,
-    pressure: Option<&CraftProduct>,
-    out: &mut CraftProduct,
-) -> Result<(), String> {
-    let Some(pressure) = pressure else {
-        return Ok(());
-    };
-    let k = l.g.d.kernel;
-    let still: Vec<&Geometry> = pressure
-        .landscapes
-        .iter()
-        .filter(|s| s.kind == LandscapeKind::ShelteredWake)
-        .map(|s| &s.geometry)
-        .collect();
-    if still.is_empty() {
-        return Ok(());
-    }
-    let sites = &l.g.m.sites;
-    let mut values = vec![-1.; l.len()];
-    for i in (0..l.len()).filter(|&i| l.land(i) && l.neighbors(i).any(|(j, _)| l.sea(j))) {
-        let s = sites[i];
-        if s.height > SABKHA_HEIGHT_M || s.climate.rainfall_mm_year > SABKHA_RAIN_MM {
-            continue;
-        }
-        let here = Geometry::Point {
-            coordinates: Position::XY(l.g.m.points[i]),
-        };
-        for w in &still {
-            if k.distance(w, &here)? < 2. * l.spacing() {
-                values[i] = 1. - s.climate.rainfall_mm_year / SABKHA_RAIN_MM;
-                break;
-            }
-        }
-    }
-    for Region { cells, geometry } in l.regions(&values, true)? {
-        let id = Id::v5(l.g.d.id("salt", cells[0]), b"sabkha");
-        out.landscapes.push(Landscape {
-            id,
-            source: id,
-            carrier: id,
-            kind: LandscapeKind::Sabkha,
-            geometry,
-            strength: 0.6,
-            reach_m: l.spacing(),
-        });
-    }
-    Ok(())
-}
-/// Where brine and another craft's stock both hold ground.
-fn against(l: &Lattice<'_, '_>, brine: &[f64], other: &CraftProduct, least: f64) -> Vec<f64> {
-    let Some(field) = &other.field else {
-        return vec![-1.; l.len()];
-    };
-    (0..l.len())
-        .map(|i| {
-            if !l.land(i) {
-                return -1.;
-            }
-            (field.at(l.g.m.points[i]) / least).min(brine[i] / SEEP) - 1.
-        })
-        .collect()
 }

@@ -47,7 +47,6 @@ pub enum Class {
     Fungal,
     Grounds,
     Rookery,
-    Haven,
     Lair,
     Grove,
     Current,
@@ -59,6 +58,8 @@ pub enum Class {
     WildZone,
     Ward,
     BarrowHeath,
+    /// Broad ground of a soil that matters: black earth, a moor, a salt flat.
+    SoilLand,
 }
 impl Class {
     /// Metres within which records of this class join into one place; none where each
@@ -139,7 +140,8 @@ pub fn treatment(layer: &str, kind: &str) -> Treatment {
         ("biomes", "fungal-forest" | "fungal-mire") => MappedAndNamed(Fungal),
         ("wildlife", "herd-range") => MappedAndNamed(Grounds),
         ("wildlife", "colony") => MappedAndNamed(Rookery),
-        ("wildlife", "haven") => Named(Haven),
+        ("soils", "soil-landscape") => Mapped,
+        ("soils", _) => MappedAndNamed(SoilLand),
         ("wildlife", "lair") => Named(Lair),
         ("wildlife", "grove") => Named(Grove),
         // An individual is shown on the instance it was raised from.
@@ -156,20 +158,21 @@ pub fn treatment(layer: &str, kind: &str) -> Treatment {
             "cultural-region" | "regional-tradition" | "language-region" | "language-branch"
             | "faith-region",
         ) => Named(People),
+        ("cultures", "cultural-heartland" | "cultural-range" | "common-tongue") => Mapped,
         ("landmarks", _) | ("settlements", "ruin") => Named(Landmark),
         ("magic", "door") => Named(Door),
         ("magic", "wild-zone") => Named(WildZone),
         ("magic", "ward-interior") => Named(Ward),
         ("magic", "barrow-heath") => Named(BarrowHeath),
         // Records later processes read and the map does not draw: the small streams of the
-        // drainage, the substrate, cover, resources and hazards ecology and settlement
-        // weigh, the tectonic structure under the relief, the sources the crafts grew
-        // from, and the working detail of societies.
+        // drainage, the substrate and cover ecology and settlement weigh, the tectonic
+        // structure under the relief, the sources the crafts grew from, and the working
+        // detail of societies. Resources and hazards publish only what a map draws.
         ("rivers", "stream" | "distributary")
         | ("geology", "province")
         | ("magic", "source")
         | ("cultures", "community")
-        | ("soils" | "surface-cover" | "resources" | "hazards" | "faults", _)
+        | ("surface-cover" | "faults", _)
         | ("economy" | "land-use", _) => Reference,
         _ => Mapped,
     }

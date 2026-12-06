@@ -1,6 +1,7 @@
 use super::*;
 use crate::chance::{Stride, Walker, Whims};
 use crate::continents::{polygons, Landmass};
+use atlas_materials as materials;
 
 // Cut a belt from the still-unassigned rock, retaining both sides of the contact.
 fn carve(
@@ -35,7 +36,7 @@ impl Crust<'_> {
         &self,
         slot: u64,
         geometry: Geometry,
-        material: Material,
+        crust: materials::Crust,
         corridors: Graph<Corridor>,
         bearing: f64,
     ) -> Result<Arc<Province>, String> {
@@ -47,7 +48,7 @@ impl Crust<'_> {
             pinned: false,
             geometry,
             center,
-            material,
+            crust,
             bearing,
             length,
             corridors,
@@ -175,9 +176,9 @@ pub(super) fn compose(
             mass.origin,
             crate::continents::LandOrigin::OceanicIsland { .. }
         ) {
-            Material::Volcanic
+            materials::Crust::Volcanic
         } else {
-            Material::Shield
+            materials::Crust::Shield
         };
         provinces.push(crust.province(
             0,
@@ -252,9 +253,9 @@ impl Crust<'_> {
                             i as u64,
                             shape,
                             if active {
-                                Material::Volcanic
+                                materials::Crust::Volcanic
                             } else {
-                                Material::Sedimentary
+                                materials::Crust::Sedimentary
                             },
                             if active { graph } else { Graph::default() },
                             bearing,
@@ -267,7 +268,7 @@ impl Crust<'_> {
             provinces.push(self.province(
                 2,
                 shape,
-                Material::Sedimentary,
+                materials::Crust::Sedimentary,
                 Graph::default(),
                 bearing,
             )?);
@@ -297,11 +298,11 @@ impl Crust<'_> {
             let center = interior_site(k, rock, bounds, local)?;
             let strain = draw.noise(scale * 0.65, 2).signed(center) + local.signed([0., 3.]) * 0.65;
             let (kind, material) = if strain > 0.15 {
-                (Corridor::Suture, Material::Metamorphic)
+                (Corridor::Suture, materials::Crust::Metamorphic)
             } else if strain < -0.12 {
-                (Corridor::Rift, Material::Sedimentary)
+                (Corridor::Rift, materials::Crust::Sedimentary)
             } else {
-                (Corridor::Fault, Material::Shield)
+                (Corridor::Fault, materials::Crust::Shield)
             };
             let axis = bearing + 1.8 * strain;
             let root = Node {
@@ -324,7 +325,7 @@ impl Crust<'_> {
                     let rock = if local.indexed(19) < controls.diversity {
                         material
                     } else {
-                        Material::Shield
+                        materials::Crust::Shield
                     };
                     let active = local.indexed(21) < controls.activity;
                     provinces.push(self.province(
@@ -364,7 +365,7 @@ impl Crust<'_> {
             provinces.push(self.province(
                 u64::MAX,
                 rock,
-                Material::Shield,
+                materials::Crust::Shield,
                 Graph::default(),
                 bearing,
             )?);
@@ -373,11 +374,11 @@ impl Crust<'_> {
         for (i, t) in terranes.into_iter().enumerate() {
             let roll = draw.nth(i as i32 + 100);
             let material = if t.share > 0.2 || roll.indexed(3) > controls.diversity {
-                Material::Shield
+                materials::Crust::Shield
             } else if roll.indexed(4) < 0.55 {
-                Material::Sedimentary
+                materials::Crust::Sedimentary
             } else {
-                Material::Metamorphic
+                materials::Crust::Metamorphic
             };
             provinces.push(self.province(
                 i as u64 + 1000,

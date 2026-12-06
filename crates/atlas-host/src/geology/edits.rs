@@ -136,10 +136,10 @@ pub(super) fn apply(d: &mut Draft, edit: Edit, previous_settings: &Settings) -> 
             }
             province.center = points[0];
             if points.len() == 1 {
-                province.material = if province.material.marine() {
-                    atlas_generation_v2::structure::Material::OceanBasalt
+                province.crust = if province.crust.marine() {
+                    atlas_generation_v2::structure::Crust::OceanBasalt
                 } else {
-                    atlas_generation_v2::structure::Material::Volcanic
+                    atlas_generation_v2::structure::Crust::Volcanic
                 };
             } else {
                 province.corridors = atlas_generation_v2::spatial::Graph::drawn(

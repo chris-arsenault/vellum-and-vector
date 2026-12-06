@@ -7,6 +7,7 @@ pub mod continents;
 pub mod crafts;
 pub mod ecology;
 pub mod elevation;
+pub mod forming;
 pub mod gazetteer;
 pub mod geography;
 pub mod geology;

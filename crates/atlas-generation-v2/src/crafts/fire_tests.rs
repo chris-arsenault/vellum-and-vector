@@ -1,8 +1,6 @@
 use super::*;
 use crate::{
-    hydrology::{
-        Detail, Domain, HydroClimate, HydroFeature, Mesh, Outlet, OutletKind, Reach, Site,
-    },
+    hydrology::{Detail, Domain, HydroClimate, HydroFeature, Outlet, OutletKind, Reach, Site},
     magic_foundations::Source,
 };
 use atlas_gis::geometry::NativeGeos;
@@ -122,12 +120,7 @@ fn ice_cap() -> IceGeography {
 
 fn burned(k: &NativeGeos) -> CraftProduct {
     let d = domain(k);
-    let m = Mesh::sample(&d, 3).unwrap();
-    let g = Ground {
-        d: &d,
-        m: &m,
-        seed: 3,
-    };
+    let g = Ground::new(&d, 3, d.spacing).unwrap();
     let sources = [
         source(
             1,
@@ -153,7 +146,7 @@ fn burned(k: &NativeGeos) -> CraftProduct {
         water: &water,
         ice: &ice,
         wind: &|_| Some([1., 0.]),
-        material: &|_| Ok(Some(Material::Volcanic)),
+        rock: &|_| Ok(Some(atlas_materials::Rock::Basalt)),
         faults: &fault,
     };
     burn(&g, &inputs, &CraftControls::default()).unwrap()

@@ -113,6 +113,13 @@ impl Ocean {
             temperature_c,
         }
     }
+    /// Approximate grid spacing of the ocean circulation field in metres.
+    pub fn spacing_m(&self) -> f64 {
+        let b = self.field.grid.bounds;
+        let dx = (b.2 - b.0) / self.field.grid.cols.saturating_sub(1).max(1) as f64;
+        let dy = (b.3 - b.1) / self.field.grid.rows.saturating_sub(1).max(1) as f64;
+        dx.max(dy).max(1.)
+    }
     /// Interpolated climate support. Exact coastal sites can query the accepted
     /// water polygon with sample_in, including narrow channels below station spacing.
     pub fn sample(&self, p: Point) -> Option<Marine> {

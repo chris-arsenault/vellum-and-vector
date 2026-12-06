@@ -332,6 +332,40 @@ struct Town {
     extent: Extent,
     sum: [f64; 2],
 }
+/// An occupied building counted into its town.
+fn count_building(towns: &mut Vec<(String, Town)>, feature: &MapFeature) {
+    let attribute = |name: &str| feature.attributes.get(name);
+    let (true, Some(settlement), true) = (
+        feature.kind == "building",
+        attribute("settlement").and_then(Value::as_str),
+        attribute("occupation")
+            .and_then(Value::as_f64)
+            .is_some_and(|o| o > 0.),
+    ) else {
+        return;
+    };
+    let index = match towns.iter().position(|(name, _)| name == settlement) {
+        Some(index) => index,
+        None => {
+            towns.push((settlement.to_owned(), Town::default()));
+            towns.len() - 1
+        }
+    };
+    let town = &mut towns[index].1;
+    town.buildings += 1;
+    if attribute("address").is_some_and(|a| !a.is_null())
+        && atlas_map::authoring::street_of(feature).is_some()
+    {
+        town.addressed += 1;
+    }
+    let mut extent = Extent::default();
+    extent.include_geometry(&feature.geometry);
+    let [w, s, e, n] = extent.0;
+    town.extent.include([w, s]);
+    town.extent.include([e, n]);
+    town.sum[0] += (w + e) / 2.;
+    town.sum[1] += (s + n) / 2.;
+}
 
 /// Writes `map.json`, `summary.txt` and the map pictures into `directory`.
 /// A realm or an event the people suffered, as one line for reading a world's history at a
@@ -394,6 +428,8 @@ pub fn report(server: &Server, reference: &MapRef, directory: &Path) -> io::Resu
     let mut annals = Vec::new();
     // A city map's blocks and districts, for a picture framed on the city.
     let mut city: Option<Extent> = None;
+    // hpc-exempt: the area features of each layer drawn on its own over the relief.
+    let mut layered = BTreeMap::<String, Vec<(String, Geometry)>>::new();
     for space in &spaces {
         let id = text(&space["id"]);
         features(server, reference, &id, None, |feature| {
@@ -411,37 +447,10 @@ pub fn report(server: &Server, reference: &MapRef, directory: &Path) -> io::Resu
                 city.get_or_insert_with(Extent::default)
                     .include_geometry(&feature.geometry);
             }
-            let attribute = |name: &str| feature.attributes.get(name);
             annals.extend(annal(&feature));
-            if let (true, Some(settlement), true) = (
-                feature.kind == "building",
-                attribute("settlement").and_then(Value::as_str),
-                attribute("occupation")
-                    .and_then(Value::as_f64)
-                    .is_some_and(|o| o > 0.),
-            ) {
-                let index = match towns.iter().position(|(name, _)| name == settlement) {
-                    Some(index) => index,
-                    None => {
-                        towns.push((settlement.to_owned(), Town::default()));
-                        towns.len() - 1
-                    }
-                };
-                let town = &mut towns[index].1;
-                town.buildings += 1;
-                if attribute("address").is_some_and(|a| !a.is_null())
-                    && atlas_map::authoring::street_of(&feature).is_some()
-                {
-                    town.addressed += 1;
-                }
-                let mut extent = Extent::default();
-                extent.include_geometry(&feature.geometry);
-                let [w, s, e, n] = extent.0;
-                town.extent.include([w, s]);
-                town.extent.include([e, n]);
-                town.sum[0] += (w + e) / 2.;
-                town.sum[1] += (s + n) / 2.;
-            }
+            count_building(&mut towns, &feature);
+            let layer = feature.layer_id.trim_start_matches("vector:");
+            record_layer_feature(&feature, layer, &mut layered);
             things.extend(drawn(&feature, real_scale));
             if matches!(feature.kind.as_str(), "outcrop" | "ledge") {
                 exposures.push((feature.kind, feature.geometry));
@@ -471,26 +480,30 @@ pub fn report(server: &Server, reference: &MapRef, directory: &Path) -> io::Resu
                 .any(|v| v == "Continental geology V2" || v == "Local geology V2")
         })
     });
+    let mut written = vec![];
     let overview = if let Some(layer) = layers.iter().find(|l| geology && l["id"] == "terrain") {
         let layer = serde_json::from_value::<atlas_map::MapLayer>(layer.clone())?;
-        let mut canvas = Canvas::new(
-            PICTURE,
-            Frame::around(bounds, (e - w) / (n - s), 0., 0.),
-            BACKGROUND,
-        )?;
-        canvas.surface(
-            &surface_image(server, reference, &layer, map["profile"] == "local")?,
-            layer.bounds,
-            &serde_json::from_value(map["footprint"].clone())?,
-        );
+        let relief = surface_image(server, reference, &layer, map["profile"] == "local")?;
+        let footprint: Geometry = serde_json::from_value(map["footprint"].clone())?;
+        let base = || -> io::Result<Canvas> {
+            let mut canvas = Canvas::new(
+                PICTURE,
+                Frame::around(bounds, (e - w) / (n - s), 0., 0.),
+                BACKGROUND,
+            )?;
+            canvas.surface(&relief, layer.bounds, &footprint);
+            Ok(canvas)
+        };
+        let mut canvas = base()?;
         draw_exposures(&mut canvas, &exposures);
         let path = directory.join("map.png");
         canvas.save(&path)?;
+        written.extend(layer_pictures(&base, &layered, directory)?);
         path.display().to_string()
     } else {
         picture(&things, frame, directory, "map.png")?
     };
-    let mut written = vec![overview];
+    written.insert(0, overview);
     if let Some(city) = city {
         written.extend(city_pictures(
             server, reference, &map, city, &things, directory,
@@ -520,6 +533,95 @@ pub fn report(server: &Server, reference: &MapRef, directory: &Path) -> io::Resu
         println!("picture {path}");
     }
     Ok(())
+}
+fn record_layer_feature(
+    feature: &MapFeature,
+    layer: &str,
+    layered: &mut BTreeMap<String, Vec<(String, Geometry)>>,
+) {
+    if layer == "cultures" {
+        let (bucket, tag) = match feature.kind.as_str() {
+            "language-region" | "language-branch" | "common-tongue" => {
+                let voice = feature
+                    .attributes
+                    .get("voice")
+                    .and_then(Value::as_str)
+                    .unwrap_or(&feature.kind);
+                (
+                    "languages",
+                    format!("{}:{voice}:{}", feature.kind, feature.id),
+                )
+            }
+            "faith-region" => {
+                let dev = feature
+                    .attributes
+                    .get("devotion")
+                    .and_then(Value::as_str)
+                    .unwrap_or("faith");
+                ("faiths", format!("{dev}:{}", feature.id))
+            }
+            _ => ("cultures", format!("{}:{}", feature.kind, feature.id)),
+        };
+        layered
+            .entry(bucket.to_owned())
+            .or_default()
+            .push((tag, feature.geometry.clone()));
+    } else if LAYER_PICTURES.contains(&layer) {
+        let tag = if layer == "settlements" {
+            let status = feature
+                .attributes
+                .get("status")
+                .and_then(Value::as_str)
+                .unwrap_or("inhabited");
+            let order = feature
+                .attributes
+                .get("order")
+                .and_then(Value::as_str)
+                .unwrap_or(&feature.kind);
+            format!("{status}:{order}")
+        } else {
+            feature.kind.clone()
+        };
+        layered
+            .entry(layer.to_owned())
+            .or_default()
+            .push((tag, feature.geometry.clone()));
+    }
+}
+
+/// Each layer's area features drawn on their own over the relief `base`, one picture a
+/// layer, coloured by kind.
+fn layer_pictures(
+    base: &dyn Fn() -> io::Result<Canvas>,
+    layered: &BTreeMap<String, Vec<(String, Geometry)>>,
+    directory: &Path,
+) -> io::Result<Vec<String>> {
+    let mut written = vec![];
+    for (id, features) in layered {
+        let mut canvas = base()?;
+        for (kind, geometry) in features {
+            if matches!(geometry, Geometry::Point { .. }) {
+                let (size, hex) = settlement_mark(kind);
+                canvas.mark(geometry, size, hex);
+            } else if kind.starts_with("cultural-range:") {
+                canvas.fill(geometry, &kind_colour_alpha(kind, 0x44), None);
+                canvas.outline(geometry, 0., 0.8, "#5a4a3a");
+            } else if kind.starts_with("cultural-heartland:") {
+                canvas.fill(geometry, &kind_colour_alpha(kind, 0xaa), None);
+                canvas.outline(geometry, 0., 2.0, "#1c1917");
+            } else if kind.starts_with("common-tongue:") {
+                canvas.fill(geometry, &kind_colour_alpha(kind, 0x55), None);
+                canvas.outline(geometry, 0., 1.8, "#1e4d6b");
+            } else {
+                canvas.fill(geometry, &kind_colour(kind), None);
+                canvas.outline(geometry, 0., 1., "#2b2b2b");
+            }
+        }
+        let path = directory.join(format!("layer-{id}.png"));
+        canvas.save(&path)?;
+        written.push(path.display().to_string());
+    }
+    Ok(written)
 }
 fn list_layers(map: &Value, spaces: &[Value], counts: &KindCounts, lines: &mut Vec<String>) {
     let layers = map["layers"].as_array().cloned().unwrap_or_default();
@@ -611,6 +713,56 @@ fn city_pictures(
     Ok(written)
 }
 
+/// The layers whose features a world or region report draws each on its own over
+/// the relief, to judge their shapes against the ground.
+const LAYER_PICTURES: [&str; 11] = [
+    "geology",
+    "magic",
+    "natural-regions",
+    "biomes",
+    "soils",
+    "wildlife",
+    "resources",
+    "hazards",
+    "surface-cover",
+    "realms",
+    "settlements",
+];
+fn settlement_mark(tag: &str) -> (f64, &'static str) {
+    let (status, order) = tag.split_once(':').unwrap_or(("inhabited", tag));
+    let hex = match status {
+        "ruined" => "#5b5550",
+        "contested" => "#c83e3b",
+        _ => match order {
+            "capital" | "city" => "#e8b339",
+            "town" => "#d97a38",
+            _ => "#4d8fa8",
+        },
+    };
+    let size = match order {
+        "capital" | "city" => 14.,
+        "town" => 10.,
+        _ => 8.,
+    };
+    (size, hex)
+}
+/// A see-through colour of its own for each kind, so neighbouring kinds stand apart.
+fn kind_colour(kind: &str) -> String {
+    kind_colour_alpha(kind, 0x99)
+}
+fn kind_colour_alpha(kind: &str, alpha: u8) -> String {
+    let hash = kind.bytes().fold(0x811c_9dc5u32, |h, b| {
+        (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
+    });
+    let [r, g, b, _] = hash.to_le_bytes();
+    format!(
+        "#{:02x}{:02x}{:02x}{:02x}",
+        r / 2 + 64,
+        g / 2 + 64,
+        b / 2 + 64,
+        alpha
+    )
+}
 fn picture(things: &[Drawn], frame: Frame, directory: &Path, file: &str) -> io::Result<String> {
     let mut canvas = Canvas::new(PICTURE, frame, BACKGROUND)?;
     draw(&mut canvas, things);

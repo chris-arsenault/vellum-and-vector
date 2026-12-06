@@ -312,7 +312,7 @@ pub(super) fn compose(
     for body in chart_land.waters_in(k, world)? {
         let parent = body.id;
         let zones = marine_domains(k, body, bank.as_ref())?;
-        for (material, shape) in zones {
+        for (crust, shape) in zones {
             for (i, part) in crate::continents::polygons(&shape)?.iter().enumerate() {
                 let geometry = Geometry::Polygon {
                     coordinates: part.clone(),
@@ -321,7 +321,7 @@ pub(super) fn compose(
                 if area <= 0. {
                     continue;
                 }
-                let id = Id::v5(Id::v5(parent, &[material as u8]), &(i as u64).to_be_bytes());
+                let id = Id::v5(Id::v5(parent, &[crust as u8]), &(i as u64).to_be_bytes());
                 let local = roll.about(&id.to_bytes());
                 let p = Province {
                     id,
@@ -332,9 +332,9 @@ pub(super) fn compose(
                     length: area.sqrt() * 0.4,
                     geometry,
                     corridors: Graph::default(),
-                    material,
+                    crust,
                 };
-                if material == Material::OceanBasalt
+                if crust == Crust::OceanBasalt
                     && area > span(frame).powi(2) * 0.045
                     && local.indexed(2) < c.activity * 1.8
                 {
@@ -423,21 +423,21 @@ fn marine_domains(
     k: &dyn SpatialKernel,
     body: crate::continents::WaterBody,
     bank: Option<&Geometry>,
-) -> Result<Vec<(Material, Geometry)>, String> {
+) -> Result<Vec<(Crust, Geometry)>, String> {
     let mut zones = vec![];
     if !body.open {
-        zones.push((Material::MarineSediment, body.geometry));
+        zones.push((Crust::MarineSediment, body.geometry));
     } else if let Some(bank) = bank {
-        for (op, material) in [
-            (Overlay::Intersection, Material::ShelfSediment),
-            (Overlay::Difference, Material::OceanBasalt),
+        for (op, crust) in [
+            (Overlay::Intersection, Crust::ShelfSediment),
+            (Overlay::Difference, Crust::OceanBasalt),
         ] {
             if let Some(g) = k.overlay(&body.geometry, bank, op)?.and_then(polygon) {
-                zones.push((material, g));
+                zones.push((crust, g));
             }
         }
     } else {
-        zones.push((Material::OceanBasalt, body.geometry));
+        zones.push((Crust::OceanBasalt, body.geometry));
     }
     Ok(zones)
 }

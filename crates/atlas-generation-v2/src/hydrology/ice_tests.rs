@@ -132,8 +132,8 @@ fn mountain_ice_wears_its_valleys_and_lays_what_it_wore() {
         "trunk moved {trunk:.0} m, side {side:.0} m"
     );
     assert!(r.texture.contains(&Texture::Dissection));
-    assert!(r.deposit.contains(&Deposit::Till));
-    assert!(r.deposit.contains(&Deposit::Outwash));
+    assert!(r.deposit.contains(&Some(Deposit::Till)));
+    assert!(r.deposit.contains(&Some(Deposit::Outwash)));
 }
 
 /// Relict ice on a lowland scours knobs and basins under its thick core, presses the
@@ -161,7 +161,7 @@ fn relict_ice_scours_presses_and_lays_till_on_a_lowland() {
         kinds.contains(&"scoured-lowland") && kinds.contains(&"till-plain"),
         "{kinds:?}"
     );
-    assert!(r.deposit.contains(&Deposit::Till));
+    assert!(r.deposit.contains(&Some(Deposit::Till)));
     // The core, under the thickest ice, stands lower than the ground near the margin.
     assert!(
         mean_moved(280_000.) < mean_moved(120_000.) - 20.,

@@ -8,24 +8,10 @@ use atlas_map::{
     spatial::{AreaMask, SpatialKernel},
     Bounds, Geometry, Position,
 };
+pub use atlas_materials::Deposit;
 use serde::{Deserialize, Serialize};
 use std::rc::Rc;
 
-/// What ice or water laid down on the ground.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Deposit {
-    None,
-    /// River-laid silt and sand of floodplains and plains.
-    Alluvium,
-    /// Coarse gravel of fans at mountain fronts.
-    Fan,
-    /// Fine lake and playa clay of filled basins.
-    LakeBed,
-    /// Ice-laid till of moraines and till plains.
-    Till,
-    /// Meltwater gravel spread beyond an ice margin.
-    Outwash,
-}
 /// The kind of relief the work left below the spacing of the stations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Texture {
@@ -109,7 +95,7 @@ pub struct Reshaping {
     pub moved: Vec<f32>,
     /// Metres of material laid down, and what it is.
     pub laid: Vec<f32>,
-    pub deposit: Vec<Deposit>,
+    pub deposit: Vec<Option<Deposit>>,
     /// Metres of relief the work left below station spacing, and its kind.
     pub relief: Vec<f32>,
     pub texture: Vec<Texture>,
@@ -133,7 +119,7 @@ impl Reshaping {
             seed,
             moved: vec![0.; n],
             laid: vec![0.; n],
-            deposit: vec![Deposit::None; n],
+            deposit: vec![None; n],
             relief: vec![0.; n],
             texture: vec![Texture::None; n],
             protected: vec![],
@@ -145,8 +131,9 @@ impl Reshaping {
         let c = self.grid.around(p)?;
         let (i, _) = *c.iter().max_by(|a, b| a.1.total_cmp(&b.1))?;
         let thickness = self.grid.blend(&self.laid, p);
-        (self.deposit[i] != Deposit::None && thickness > 0.1)
-            .then_some((self.deposit[i], thickness))
+        self.deposit[i]
+            .filter(|_| thickness > 0.1)
+            .map(|d| (d, thickness))
     }
 }
 /// Reads a reshaping at any point, with its textures drawn down to the asking resolution.

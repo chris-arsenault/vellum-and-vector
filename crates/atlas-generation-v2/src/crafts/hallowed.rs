@@ -3,16 +3,18 @@
 //! boundaries they keep, and travels along the routes they walk. Within its ground the
 //! other crafts weaken; what is held back gathers along the outer edge, so the land just
 //! outside a great sanctuary is the more dangerous for it. Doors within it seal.
-use super::{
-    lattice::{Lattice, Region},
-    *,
-};
+//!
+//! A ward is a halo about each sanctuary and old centre as far as its sanctity holds, a
+//! corridor along each walked route out from a centre — the busier the route the further
+//! it carries — and a corridor along each kept border. Its rim is the shore outside it
+//! where the sanctity falls away.
+use super::*;
 use crate::{
-    chance::{Chance, Front},
     civilization::{Cultures, Realms, RegionalPlaces, RegionalWays, Settlements},
+    forming::{corridor, halo, shore},
     geography::Upstream,
 };
-use atlas_map::spatial::Overlay;
+use atlas_map::spatial::{Overlay, Predicate};
 #[cfg(test)]
 #[path = "hallowed_tests.rs"]
 mod tests;
@@ -22,13 +24,11 @@ mod tests;
 const SANCTUARY: f64 = 1.;
 const OLD_CENTRE: f64 = 1.;
 const BORDER: f64 = 0.35;
-/// How much faster sanctity travels along a walked route than across open country, at
+/// How much further sanctity travels along a walked route than across open country, at
 /// the busiest route's use.
 const WALKED: f64 = 5.;
-/// Metres sanctity carries across open country before falling to a third, and how
-/// unevenly its front advances.
+/// Metres sanctity carries across open country before falling to a third.
 const REACH_M: f64 = 30_000.;
-const ROUGHNESS: f64 = 0.45;
 /// Sanctity that holds a ward, and the share of it at which the rim outside ends.
 const WARD: f64 = 0.35;
 const RIM_END: f64 = 0.3;
@@ -38,7 +38,7 @@ pub(super) fn realize(
     up: &Upstream<'_>,
     c: &CraftControls,
 ) -> Result<CraftProduct, String> {
-    let k = g.d.kernel;
+    let k = g.k();
     let places = up.get::<RegionalPlaces>()?;
     let cultures = up.get::<Cultures>()?;
     let settlements = up.get::<Settlements>()?;
@@ -101,16 +101,14 @@ pub(super) fn keep(
     i: &Inputs<'_>,
     c: &CraftControls,
 ) -> Result<CraftProduct, String> {
-    let l = Lattice::new(g);
-    let sanctity = spread(&l, &gather(&l, i)?, c);
     let mut out = CraftProduct::default();
-    let wards = wards(&l, &sanctity, &mut out)?;
-    hold_back(&l, i.earlier, &wards, &mut out)?;
+    let wards = wards(g, i, c, &mut out)?;
+    hold_back(g, i.earlier, &wards, &mut out)?;
     for p in i.practices {
         out.bindings.push(crate::magic_foundations::Source {
             id: p.id,
             evidence: p.evidence,
-            origin: crate::spatial::xy(g.d.kernel.interior_position(&p.geometry)?),
+            origin: crate::spatial::xy(g.k().interior_position(&p.geometry)?),
             geometry: p.geometry.clone(),
             radius_m: p.reach_m,
             body: crate::magic_foundations::SourceBody::Maintained {
@@ -119,38 +117,88 @@ pub(super) fn keep(
             pinned: true,
         });
     }
-    out.field = Some(l.field(&sanctity));
     Ok(out)
 }
 
-/// The practice sanctity grows from: the stations it gathers at with their levels, and
-/// how much walking each station's routes see, from nought to the busiest route's.
-struct Practised {
-    sources: Vec<(usize, f64)>,
-    walked: Vec<f64>,
+/// Metres from where it is kept at `level` that sanctity carries before falling to the
+/// ward mark, `pace` times as far as across open country.
+fn holds(level: f64, pace: f64) -> f64 {
+    if level <= WARD {
+        0.
+    } else {
+        REACH_M * pace * (level / WARD).ln()
+    }
 }
-/// Where sanctity gathers, at what level, and how much walking each station's routes see.
-fn gather(l: &Lattice<'_, '_>, i: &Inputs<'_>) -> Result<Practised, String> {
-    let k = l.g.d.kernel;
-    let mut sources = vec![];
-    for p in i.practices {
-        if let Some(n) = l.station(crate::spatial::xy(k.interior_position(&p.geometry)?)) {
-            sources.push((n, SANCTUARY * p.strength.clamp(0., 1.)));
+/// A centre of sanctity: its cause, where it stands, and its level.
+struct Centre {
+    cause: Id,
+    at: Point,
+    ground: Option<Geometry>,
+    level: f64,
+}
+/// Ground held above the ward mark: what keeps it, at what level, and the ground.
+struct Held {
+    cause: Id,
+    level: f64,
+    ground: Geometry,
+}
+/// A ward: its identity, its ground, and the rim outside it where sanctity falls away.
+struct Ward {
+    id: Id,
+    ground: Geometry,
+    rim: Option<Geometry>,
+}
+/// The ground each centre and kept border holds above the ward mark.
+fn hallowed(g: &Ground<'_>, i: &Inputs<'_>, c: &CraftControls) -> Result<Vec<Held>, String> {
+    let mut out = vec![];
+    for centre in centres(g, i, c)? {
+        if let Some(ground) = centre_ground(g, i, c, &centre)? {
+            out.push(Held {
+                cause: centre.cause,
+                level: centre.level,
+                ground,
+            });
         }
+    }
+    out.extend(borders(g, i, c)?);
+    Ok(out)
+}
+/// The sanctuaries and old centres sanctity gathers at.
+fn centres(g: &Ground<'_>, i: &Inputs<'_>, c: &CraftControls) -> Result<Vec<Centre>, String> {
+    let k = g.k();
+    let mut centres = vec![];
+    for p in i.practices {
+        centres.push(Centre {
+            cause: p.id,
+            at: crate::spatial::xy(k.interior_position(&p.geometry)?),
+            ground: Some(p.geometry.clone()),
+            level: SANCTUARY * p.strength.clamp(0., 1.) * c.strength,
+        });
     }
     for s in i.settlements {
-        if let Some(n) = l.station(s.center) {
-            sources.push((n, OLD_CENTRE * s.development.clamp(0., 1.)));
-        }
+        centres.push(Centre {
+            cause: s.id,
+            at: s.center,
+            ground: None,
+            level: OLD_CENTRE * s.development.clamp(0., 1.) * c.strength,
+        });
     }
-    let mut on_border = vec![false; l.len()];
-    for b in i.borders {
-        for n in l.along(b) {
-            if !on_border[n] {
-                on_border[n] = true;
-                sources.push((n, BORDER));
-            }
-        }
+    Ok(centres)
+}
+/// The land a centre holds: about it across open country, and out along each route walked
+/// from it, further the busier the route, spreading from the route across the country
+/// beside.
+fn centre_ground(
+    g: &Ground<'_>,
+    i: &Inputs<'_>,
+    c: &CraftControls,
+    centre: &Centre,
+) -> Result<Option<Geometry>, String> {
+    let k = g.k();
+    let edge = g.edge("hallowed ground");
+    let across = holds(centre.level, c.extent);
+    if across <= 0. {
+        return Ok(None);
     }
     let busiest = i
         .ways
@@ -158,101 +206,110 @@ fn gather(l: &Lattice<'_, '_>, i: &Inputs<'_>) -> Result<Practised, String> {
         .map(|w| w.use_weight)
         .fold(0., f64::max)
         .max(1e-9);
-    let mut walked = vec![0f64; l.len()];
+    let mut shapes: Vec<Geometry> = centre.ground.iter().cloned().collect();
+    shapes.extend(halo(k, centre.at, &|_| across, &edge)?);
+    let here = Geometry::Point {
+        coordinates: atlas_map::Position::XY(centre.at),
+    };
     for w in i.ways {
-        for n in l.along(&w.geometry) {
-            walked[n] = walked[n].max(w.use_weight / busiest);
-        }
-    }
-    Ok(Practised { sources, walked })
-}
-/// Sanctity from each source on a rough front that runs along the walked routes and
-/// creeps across open country, falling with the time it takes.
-fn spread(l: &Lattice<'_, '_>, practised: &Practised, c: &CraftControls) -> Vec<f64> {
-    let walked = &practised.walked;
-    let reach = REACH_M * c.extent;
-    let mut sanctity = vec![0f64; l.len()];
-    for (n, &(at, level)) in practised.sources.iter().enumerate() {
-        if level <= 0. {
+        if k.distance(&w.geometry, &here)? > across {
             continue;
         }
-        let front = Front {
-            chance: Chance::for_seed(l.g.seed, "hallowed front").nth(n as i32),
-            roughness: ROUGHNESS,
+        let pace = c.extent * (1. + WALKED * w.use_weight / busiest);
+        let length = k.length(&w.geometry)?;
+        let from = k.line_fraction(&w.geometry, atlas_map::Position::XY(centre.at))? * length;
+        let width = |_: Point, along: f64| {
+            let left = centre.level * (-(along - from).abs() / (REACH_M * pace)).exp();
+            holds(left, c.extent)
         };
-        let arrival = front.arrivals(l, &[at], reach * 6., |_, j| {
-            l.land(j).then(|| 1. + WALKED * walked[j])
-        });
-        for (s, t) in sanctity.iter_mut().zip(arrival) {
-            if t.is_finite() {
-                *s = s.max(level * c.strength * (-t / reach).exp());
-            }
+        shapes.extend(corridor(k, &w.geometry, &width, &edge)?);
+    }
+    Ok(union(k, &shapes)?
+        .map(|s| g.ashore(&s))
+        .transpose()?
+        .flatten())
+}
+/// A kept border holds as thin as the map reads it, wider where it is kept above the ward
+/// mark.
+fn borders(g: &Ground<'_>, i: &Inputs<'_>, c: &CraftControls) -> Result<Vec<Held>, String> {
+    let level = BORDER * c.strength;
+    if level < WARD {
+        return Ok(vec![]);
+    }
+    let width = holds(level, c.extent).max(g.mesh_m());
+    let mut out = vec![];
+    for (n, b) in i.borders.iter().enumerate() {
+        let kept = corridor(g.k(), b, &|_, _| width, &g.edge("hallowed ground"))?;
+        if let Some(ground) = kept.map(|s| g.ashore(&s)).transpose()?.flatten() {
+            out.push(Held {
+                cause: Id::v5(Id::NIL, format!("kept border {n}").as_bytes()),
+                level,
+                ground,
+            });
         }
     }
-    sanctity
+    Ok(out)
 }
-/// The wards where sanctity holds, and the rim outside each where it falls away.
+/// The wards where sanctity holds, each with the rim outside it where it falls away.
 fn wards(
-    l: &Lattice<'_, '_>,
-    sanctity: &[f64],
+    g: &Ground<'_>,
+    i: &Inputs<'_>,
+    c: &CraftControls,
     out: &mut CraftProduct,
-) -> Result<Vec<(Geometry, Geometry)>, String> {
-    let inside: Vec<f64> = (0..l.len())
-        .map(|n| if l.land(n) { sanctity[n] - WARD } else { -1. })
-        .collect();
-    let held = |n: usize| sanctity[n] >= WARD;
-    let rim: Vec<f64> = (0..l.len())
-        .map(|n| {
-            if l.land(n) && !held(n) && l.neighbors(n).any(|(j, _)| held(j)) {
-                sanctity[n] - WARD * RIM_END
-            } else {
-                -1.
-            }
-        })
-        .collect();
-    let rims = l.regions(&rim, true)?;
-    let k = l.g.d.kernel;
+) -> Result<Vec<Ward>, String> {
+    let k = g.k();
+    let held = hallowed(g, i, c)?;
+    let Some(all) = union(
+        k,
+        &held.iter().map(|h| h.ground.clone()).collect::<Vec<_>>(),
+    )?
+    else {
+        return Ok(vec![]);
+    };
     let mut wards = vec![];
-    for Region { cells, geometry } in l.regions(&inside, true)? {
-        let mean = cells.iter().map(|&n| sanctity[n]).sum::<f64>() / cells.len() as f64;
-        let id = Id::v5(l.g.d.id("hallowed", cells[0]), b"ward");
-        // The rim of this ward is the rim ground beside it.
-        let edge = rims
-            .iter()
-            .filter(|r| {
-                r.cells
-                    .iter()
-                    .any(|&n| l.neighbors(n).any(|(j, _)| cells.contains(&j)))
-            })
-            .map(|r| r.geometry.clone())
-            .collect::<Vec<_>>();
-        // A ward that fills its ground to the coast has no rim.
-        let edge = if edge.is_empty() {
-            None
-        } else {
-            k.union_all(&edge)?
+    for (n, ward) in pieces(all).into_iter().enumerate() {
+        let mut strongest: Option<(Id, f64)> = None;
+        for h in &held {
+            if k.relation(&h.ground, &ward, Predicate::Intersects)?
+                && strongest.is_none_or(|s| h.level > s.1)
+            {
+                strongest = Some((h.cause, h.level));
+            }
+        }
+        let Some((cause, level)) = strongest else {
+            continue;
         };
+        // One centre's ground can lie in pieces across water: each is a ward.
+        let id = Id::v5(cause, format!("ward {n}").as_bytes());
         out.landscapes.push(Landscape {
             id,
-            source: id,
-            carrier: id,
+            source: cause,
+            carrier: cause,
             kind: LandscapeKind::WardInterior,
-            geometry: geometry.clone(),
-            strength: mean.clamp(0.05, 1.),
+            geometry: ward.clone(),
+            strength: level.clamp(0.05, 1.),
             reach_m: REACH_M,
         });
-        if let Some(edge) = edge {
+        // Outside the ward sanctity falls from the ward mark to the rim's end.
+        let fall_m = REACH_M * c.extent * (1. / RIM_END).ln();
+        let beside = shore(k, &ward, &|_, _| fall_m, false, &g.edge("ward rims"))?;
+        let rim = beside.map(|r| g.ashore(&r)).transpose()?.flatten();
+        if let Some(rim) = &rim {
             out.landscapes.push(Landscape {
                 id: Id::v5(id, b"rim"),
-                source: id,
-                carrier: id,
+                source: cause,
+                carrier: cause,
                 kind: LandscapeKind::WardRim,
-                geometry: edge.clone(),
-                strength: mean.clamp(0.05, 1.),
-                reach_m: REACH_M,
+                geometry: rim.clone(),
+                strength: level.clamp(0.05, 1.),
+                reach_m: fall_m,
             });
-            wards.push((geometry, edge));
         }
+        wards.push(Ward {
+            id,
+            ground: ward,
+            rim,
+        });
     }
     Ok(wards)
 }
@@ -260,47 +317,38 @@ fn wards(
 /// back gathers on the same craft's ground at the rim; a door inside a ward is sealed.
 /// Nothing is taken away: each is a meeting on the ground where it happens.
 fn hold_back(
-    l: &Lattice<'_, '_>,
+    g: &Ground<'_>,
     earlier: &[&CraftProduct],
-    wards: &[(Geometry, Geometry)],
+    wards: &[Ward],
     out: &mut CraftProduct,
 ) -> Result<(), String> {
-    let k = l.g.d.kernel;
+    let k = g.k();
     let mut meetings = vec![];
-    for (ward, rim) in wards {
-        let ward_id = out
-            .landscapes
-            .iter()
-            .find(|s| s.kind == LandscapeKind::WardInterior && &s.geometry == ward)
-            .map_or(Id::NIL, |s| s.id);
+    for ward in wards {
+        let ward_id = &ward.id;
         for other in earlier.iter().flat_map(|c| &c.landscapes) {
             let door = matches!(other.kind, LandscapeKind::Door);
-            for (area, reaction) in [
-                (
-                    ward,
-                    if door {
-                        Reaction::SealedDoor
-                    } else {
-                        Reaction::Warded
-                    },
-                ),
-                (rim, Reaction::WardEdge),
-            ] {
-                if door && reaction == Reaction::WardEdge {
-                    continue;
-                }
-                let Some(g) = k
-                    .overlay(&other.geometry, area, Overlay::Intersection)?
-                    .and_then(atlas_map::regions::polygon)
+            let inside = if door {
+                Reaction::SealedDoor
+            } else {
+                Reaction::Warded
+            };
+            let mut areas = vec![(&ward.ground, inside)];
+            if let (Some(rim), false) = (&ward.rim, door) {
+                areas.push((rim, Reaction::WardEdge));
+            }
+            for (area, reaction) in areas {
+                let Some(shared) =
+                    areal(k.overlay(&other.geometry, area, Overlay::Intersection)?)?
                 else {
                     continue;
                 };
                 meetings.push(Meeting {
                     id: Id::v5(other.id, format!("{reaction:?} {ward_id}").as_bytes()),
                     first: other.id,
-                    second: ward_id,
+                    second: *ward_id,
                     reaction,
-                    geometry: g,
+                    geometry: shared,
                     strength: other.strength,
                 });
             }

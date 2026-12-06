@@ -1,0 +1,489 @@
+//! The place-forming library on constructed ground: each stated behaviour with its
+//! margin, over many seeds where chance decides.
+use atlas_generation_v2::forming::{
+    form, statistics, Extent, Favour, Ground, Place, Sample, Scattered, Seed, Style, Swell, Toll,
+};
+use atlas_gis::geometry::NativeGeos;
+use atlas_map::{regions::rectangle, spatial::SpatialKernel, Bounds, Geometry, Position};
+
+const KM: f64 = 1_000.;
+const MESH: f64 = 10. * KM;
+
+fn square(km: f64) -> Geometry {
+    rectangle(Bounds(0., 0., km * KM, km * KM))
+}
+/// A style tolled as `toll` says, every argument else plain.
+fn style<'a>(
+    seed: u64,
+    sample: Sample<'a, [f64; 2]>,
+    favour: Favour<'a, [f64; 2]>,
+    toll: Toll<'a, [f64; 2]>,
+) -> Style<'a, [f64; 2]> {
+    Style {
+        purpose: "test places",
+        seed,
+        mesh_m: MESH,
+        sample,
+        favour,
+        toll,
+        drag: None,
+        seeds: vec![],
+        scattered: None,
+        extent: Extent::Budget,
+        pace: Swell {
+            strength: 0.3,
+            scale_m: 300. * KM,
+        },
+        warp: Swell {
+            strength: 12. * KM,
+            scale_m: 200. * KM,
+        },
+    }
+}
+fn at(p: [f64; 2]) -> Result<[f64; 2], String> {
+    Ok(p)
+}
+fn even(_: &[f64; 2]) -> f64 {
+    1.
+}
+fn open(_: &[f64; 2], _: &[f64; 2]) -> f64 {
+    0.
+}
+fn partition(seed: u64, km2: f64) -> Style<'static, [f64; 2]> {
+    Style {
+        scattered: Some(Scattered { km2 }),
+        extent: Extent::Partition {
+            least_km2: km2 / 8.,
+        },
+        ..style(seed, &at, &even, &open)
+    }
+}
+fn the_place_at(k: &NativeGeos, places: &[Place], p: [f64; 2]) -> Option<usize> {
+    places
+        .iter()
+        .position(|pl| k.covers_points(&pl.geometry, &[Position::XY(p)]).unwrap()[0])
+}
+
+/// A partition of even ground into places of a stated size covers its ground, without
+/// overlap, in about as many places as the size says, none below the least.
+#[test]
+fn a_partition_covers_its_ground_in_places_of_the_stated_size() {
+    let k = NativeGeos::new(0.02).unwrap();
+    let ground = square(1000.);
+    for seed in 0..8 {
+        let places = form(
+            &k,
+            &Ground {
+                area: &ground,
+                parts: &[],
+            },
+            &partition(seed, 40_000.),
+        )
+        .unwrap();
+        let s = statistics(&k, &places, &ground, None, 4. * MESH).unwrap();
+        assert!(
+            (20..=27).contains(&s.count),
+            "seed {seed}: {} places for 25",
+            s.count
+        );
+        assert!(s.covered >= 0.99, "seed {seed}: covers {:.3}", s.covered);
+        assert!(
+            s.overlap_km2 <= 0.005 * 1e6,
+            "seed {seed}: {:.0} km2 overlap",
+            s.overlap_km2
+        );
+        assert!(
+            s.km2[0] >= 5_000. * 0.9,
+            "seed {seed}: least {:.0}",
+            s.km2[0]
+        );
+    }
+}
+
+/// Edges settle on a boundary tolled more than the seeds stand from it: with seeds about
+/// 200 km apart and a 300 km toll across x = 500 km, a place edge runs along nearly all
+/// of it; untolled, much less of it.
+#[test]
+fn edges_settle_on_a_tolled_boundary() {
+    let k = NativeGeos::new(0.02).unwrap();
+    let ground = square(1000.);
+    let line = Geometry::LineString {
+        coordinates: vec![
+            Position::XY([500. * KM, 0.]),
+            Position::XY([500. * KM, 1000. * KM]),
+        ],
+    };
+    let dear = |a: &[f64; 2], b: &[f64; 2]| {
+        if (a[0] < 500. * KM) != (b[0] < 500. * KM) {
+            300. * KM
+        } else {
+            0.
+        }
+    };
+    let follows = |toll: Toll<'_, [f64; 2]>| {
+        let mut total = 0.;
+        for seed in 0..6 {
+            let style = Style {
+                scattered: Some(Scattered { km2: 40_000. }),
+                extent: Extent::Partition { least_km2: 5_000. },
+                ..style(seed, &at, &even, toll)
+            };
+            let places = form(
+                &k,
+                &Ground {
+                    area: &ground,
+                    parts: &[],
+                },
+                &style,
+            )
+            .unwrap();
+            let s = statistics(
+                &k,
+                &places,
+                &ground,
+                Some((&line, MESH + 12. * KM)),
+                4. * MESH,
+            )
+            .unwrap();
+            total += s.follows.unwrap();
+        }
+        total / 6.
+    };
+    let (with, without) = (follows(&dear), follows(&open));
+    assert!(with >= 0.85, "a dear line is followed over {with:.2} of it");
+    assert!(
+        with > without + 0.25,
+        "followed {with:.2} dear, {without:.2} open"
+    );
+}
+
+/// A budgeted place grows to its area where the ground allows; it never takes ground of
+/// no favour, and behind a barrier it stops short.
+#[test]
+fn a_budgeted_place_grows_to_its_area_and_stops_where_the_ground_does() {
+    let k = NativeGeos::new(0.02).unwrap();
+    let ground = square(1000.);
+    let seed = |x: f64, y: f64, km2: f64| Seed {
+        at: [x * KM, y * KM],
+        cause: None,
+        km2,
+        reach_m: f64::INFINITY,
+    };
+    let one = |favour: &dyn Fn(&[f64; 2]) -> f64, s: Seed| {
+        let style = Style {
+            seeds: vec![s],
+            ..style(3, &at, favour, &open)
+        };
+        form(
+            &k,
+            &Ground {
+                area: &ground,
+                parts: &[],
+            },
+            &style,
+        )
+        .unwrap()
+    };
+    let free = one(&even, seed(500., 500., 50_000.));
+    assert_eq!(free.len(), 1);
+    assert!(
+        (free[0].km2 - 50_000.).abs() <= 0.15 * 50_000.,
+        "grew to {:.0} of 50000",
+        free[0].km2
+    );
+    // No favour east of 600 km: nothing past it beyond the warp's pull and a step.
+    let west = |s: &[f64; 2]| if s[0] < 600. * KM { 1. } else { 0. };
+    let held = one(&west, seed(550., 500., 50_000.));
+    let east = rectangle(Bounds((600. + 25.) * KM, 0., 1000. * KM, 1000. * KM));
+    let beyond = k
+        .overlay(
+            &held[0].geometry,
+            &east,
+            atlas_map::spatial::Overlay::Intersection,
+        )
+        .unwrap()
+        .map_or(0., |g| k.area(&g).unwrap() / 1e6);
+    assert!(beyond < 1., "{beyond:.0} km2 taken on ground of no favour");
+    // A pocket of 100 by 100 km: the place stops at its edge however large its budget.
+    let pocket = |s: &[f64; 2]| {
+        let inside =
+            (450. * KM..550. * KM).contains(&s[0]) && (450. * KM..550. * KM).contains(&s[1]);
+        if inside {
+            1.
+        } else {
+            0.
+        }
+    };
+    let short = one(&pocket, seed(500., 500., 50_000.));
+    assert!(
+        short[0].km2 <= 1.3 * 10_000.,
+        "a pocketed place grew to {:.0}",
+        short[0].km2
+    );
+    // With no budget, a reach of 150 km takes about the circle within it.
+    let reached = one(
+        &even,
+        Seed {
+            reach_m: 150. * KM,
+            ..seed(500., 500., f64::INFINITY)
+        },
+    );
+    let circle = std::f64::consts::PI * 150. * 150.;
+    assert!(
+        (reached[0].km2 - circle).abs() <= 0.25 * circle,
+        "a reach of 150 km took {:.0} km2 of {circle:.0}",
+        reached[0].km2
+    );
+}
+
+/// Crossing that costs twice as much across the wind as along it draws places out along
+/// the wind.
+#[test]
+fn a_crossing_that_depends_on_direction_draws_places_out_along_it() {
+    let k = NativeGeos::new(0.02).unwrap();
+    let ground = square(1000.);
+    // Twice as long straight across a wind blowing east, more the further across.
+    let windward = |_: &[f64; 2], step: [f64; 2]| 1. + step[1].abs() / step[0].hypot(step[1]);
+    let style = Style {
+        seeds: vec![Seed {
+            at: [500. * KM, 500. * KM],
+            cause: None,
+            km2: 40_000.,
+            reach_m: f64::INFINITY,
+        }],
+        drag: Some(&windward),
+        ..style(5, &at, &even, &open)
+    };
+    let places = form(
+        &k,
+        &Ground {
+            area: &ground,
+            parts: &[],
+        },
+        &style,
+    )
+    .unwrap();
+    let Bounds(w, s, e, n) = k.bounds(&places[0].geometry).unwrap();
+    let ratio = (e - w) / (n - s);
+    // Twice in a smooth metric; the world's pace noise blurs it.
+    assert!(ratio >= 1.5, "along the wind {ratio:.2} times across it");
+}
+
+/// The warp moves edges — on average by a fair share of its pull, never further than its
+/// pull — and folds none: the warped places still cover their ground without overlap.
+#[test]
+fn the_warp_moves_edges_within_its_pull_and_folds_none() {
+    let k = NativeGeos::new(0.02).unwrap();
+    let ground = square(1000.);
+    let pull = 8. * KM;
+    let run = |strength: f64| {
+        let mut s = noisy(partition(7, 40_000.));
+        s.warp = Swell {
+            strength,
+            scale_m: 80. * KM,
+        };
+        form(
+            &k,
+            &Ground {
+                area: &ground,
+                parts: &[],
+            },
+            &s,
+        )
+        .unwrap()
+    };
+    let (still, warped) = (run(0.), run(pull));
+    assert_eq!(still.len(), warped.len());
+    let mut moved = 0.;
+    for (a, b) in still.iter().zip(&warped) {
+        let both = k
+            .overlay(
+                &a.geometry,
+                &b.geometry,
+                atlas_map::spatial::Overlay::Intersection,
+            )
+            .unwrap()
+            .map_or(0., |g| k.area(&g).unwrap());
+        moved += k.area(&a.geometry).unwrap() + k.area(&b.geometry).unwrap() - 2. * both;
+    }
+    let s = statistics(&k, &warped, &ground, None, 2. * MESH).unwrap();
+    // Each edge is two places' and its ground moved counts in each.
+    let mean = moved / 2. / (s.edge_m / 2.);
+    assert!(
+        mean > 0.05 * pull && mean < pull,
+        "edges moved {:.1} km on average for a pull of {:.0} km",
+        mean / KM,
+        pull / KM
+    );
+    assert!(s.covered >= 0.99 && s.overlap_km2 <= 0.005 * 1e6, "{s:?}");
+}
+
+/// Different seeds give different places; the same seed the same; moving the ground's
+/// bounds by half a step moves no place inside it by more than a step.
+#[test]
+fn chance_varies_the_places_and_repeats_with_its_seed() {
+    let k = NativeGeos::new(0.02).unwrap();
+    let ground = square(1000.);
+    let run = |seed: u64, ground: &Geometry| {
+        form(
+            &k,
+            &Ground {
+                area: ground,
+                parts: &[],
+            },
+            &partition(seed, 40_000.),
+        )
+        .unwrap()
+    };
+    let (a, b, again) = (run(1, &ground), run(2, &ground), run(1, &ground));
+    // At points across the ground, how much the places holding them share.
+    let mut shared = 0.;
+    let mut n = 0.;
+    for x in (100..1000).step_by(200) {
+        for y in (100..1000).step_by(200) {
+            let p = [x as f64 * KM, y as f64 * KM];
+            let (Some(i), Some(j)) = (the_place_at(&k, &a, p), the_place_at(&k, &b, p)) else {
+                continue;
+            };
+            let both = k
+                .overlay(
+                    &a[i].geometry,
+                    &b[j].geometry,
+                    atlas_map::spatial::Overlay::Intersection,
+                )
+                .unwrap()
+                .map_or(0., |g| k.area(&g).unwrap() / 1e6);
+            shared += both / a[i].km2.max(b[j].km2);
+            n += 1.;
+        }
+    }
+    assert!(
+        shared / n <= 0.7,
+        "two seeds share {:.2} of their places",
+        shared / n
+    );
+    assert_eq!(a.len(), again.len());
+    for (x, y) in a.iter().zip(&again) {
+        assert_eq!(x.km2, y.km2);
+    }
+    let shifted = rectangle(Bounds(-5. * KM, 0., 1000. * KM, 1000. * KM));
+    let moved = run(1, &shifted);
+    for p in a.iter().filter(|p| p.seed[0] > 200. * KM) {
+        let c = k.interior_position(&p.geometry).unwrap();
+        let Some(j) = the_place_at(&k, &moved, atlas_generation_v2::spatial::xy(c)) else {
+            panic!("no place where one stood");
+        };
+        assert!(
+            (moved[j].km2 - p.km2).abs() <= 0.1 * p.km2,
+            "a place of {:.0} became {:.0} when the bounds moved",
+            p.km2,
+            moved[j].km2
+        );
+    }
+}
+
+/// Fixed parts are edges exactly: no place crosses from one into the other, and the
+/// parts are covered.
+#[test]
+fn no_place_crosses_a_fixed_part() {
+    let k = NativeGeos::new(0.02).unwrap();
+    let ground = square(1000.);
+    let parts = [
+        rectangle(Bounds(0., 0., 430. * KM, 1000. * KM)),
+        rectangle(Bounds(430. * KM, 0., 1000. * KM, 1000. * KM)),
+    ];
+    let places = form(
+        &k,
+        &Ground {
+            area: &ground,
+            parts: &parts,
+        },
+        &partition(4, 40_000.),
+    )
+    .unwrap();
+    for p in &places {
+        let shares: Vec<f64> = parts
+            .iter()
+            .map(|part| {
+                k.overlay(&p.geometry, part, atlas_map::spatial::Overlay::Intersection)
+                    .unwrap()
+                    .map_or(0., |g| k.area(&g).unwrap() / 1e6)
+            })
+            .collect();
+        assert!(
+            shares.iter().filter(|&&s| s > 0.01).count() == 1,
+            "a place in both parts: {shares:?}"
+        );
+    }
+    let s = statistics(&k, &places, &ground, None, 4. * MESH).unwrap();
+    assert!(s.covered >= 0.99, "parts covered {:.3}", s.covered);
+}
+
+/// `s` with pace swinging ±60% over swells the size of the places and edges warped 20 km
+/// over 80 km swells.
+fn noisy(s: Style<'_, [f64; 2]>) -> Style<'_, [f64; 2]> {
+    Style {
+        pace: Swell {
+            strength: 0.6,
+            scale_m: 200. * KM,
+        },
+        warp: Swell {
+            strength: 20. * KM,
+            scale_m: 80. * KM,
+        },
+        ..s
+    }
+}
+/// For looking at: the places of a partition with a tolled boundary, and budgeted
+/// places drawn out by the wind, written as GeoJSON to `.artifacts/forming/` at the
+/// workspace root. Run with `--ignored`.
+#[test]
+#[ignore]
+fn write_places_to_look_at() {
+    let k = NativeGeos::new(0.02).unwrap();
+    let ground = square(1000.);
+    let dear = |a: &[f64; 2], b: &[f64; 2]| {
+        if (a[0] < 500. * KM) != (b[0] < 500. * KM) {
+            300. * KM
+        } else {
+            0.
+        }
+    };
+    let regions = noisy(Style {
+        scattered: Some(Scattered { km2: 40_000. }),
+        extent: Extent::Partition { least_km2: 5_000. },
+        ..style(1, &at, &even, &dear)
+    });
+    let windward = |_: &[f64; 2], step: [f64; 2]| 1. + step[1].abs() / step[0].hypot(step[1]);
+    let sheets = noisy(Style {
+        seeds: (0..5)
+            .map(|i| Seed {
+                at: [(150. + 170. * i as f64) * KM, (200. + 130. * i as f64) * KM],
+                cause: None,
+                km2: 8_000. * (1 + i) as f64,
+                reach_m: f64::INFINITY,
+            })
+            .collect(),
+        drag: Some(&windward),
+        ..style(2, &at, &even, &open)
+    });
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.artifacts/forming");
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, style) in [("partition", regions), ("budget", sheets)] {
+        let places = form(
+            &k,
+            &Ground {
+                area: &ground,
+                parts: &[],
+            },
+            &style,
+        )
+        .unwrap();
+        let shapes: Vec<&Geometry> = places.iter().map(|p| &p.geometry).collect();
+        std::fs::write(
+            dir.join(format!("{name}.json")),
+            serde_json::to_string(&shapes).unwrap(),
+        )
+        .unwrap();
+    }
+}

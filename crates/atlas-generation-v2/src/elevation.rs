@@ -3,7 +3,7 @@ use crate::{
     continents::{CoastIndex, Continents},
     landforms::{Framework, Landforms, Shape},
     spatial::{edge_distance, mix, smooth, span, LineIndex, Point},
-    structure::{Corridor, Material, Structure},
+    structure::{Corridor, Crust, Structure},
     surface::Surface,
 };
 use atlas_map::{
@@ -124,20 +124,15 @@ impl Seafloor {
         terrain: &Terrain,
         coast: &CoastIndex,
     ) -> Result<Option<Self>, String> {
-        if !terrain
-            .structure
-            .provinces
-            .iter()
-            .any(|p| p.material.marine())
-        {
+        if !terrain.structure.provinces.iter().any(|p| p.crust.marine()) {
             return Ok(None);
         }
-        let collect = |material| -> Result<Option<atlas_map::Geometry>, String> {
+        let collect = |crust| -> Result<Option<atlas_map::Geometry>, String> {
             let shapes: Vec<_> = terrain
                 .structure
                 .provinces
                 .iter()
-                .filter(|p| p.material == material)
+                .filter(|p| p.crust == crust)
                 .map(|p| p.geometry.clone())
                 .collect();
             if shapes.is_empty() {
@@ -146,7 +141,7 @@ impl Seafloor {
                 k.union_all(&shapes)
             }
         };
-        let shelf = collect(Material::ShelfSediment)?;
+        let shelf = collect(Crust::ShelfSediment)?;
         let mut segments = vec![];
         if let Some(area) = &shelf {
             for ring in crate::continents::polygons(area)?.iter().flatten() {
@@ -165,7 +160,7 @@ impl Seafloor {
         let draw = Chance::for_seed(terrain.seed, "seafloor relief");
         Ok(Some(Self {
             shelf: shelf.map(|g| k.prepare_area(&g)).transpose()?,
-            inland: collect(Material::MarineSediment)?
+            inland: collect(Crust::MarineSediment)?
                 .map(|g| k.prepare_area(&g))
                 .transpose()?,
             shelf_break: LineIndex::new(segments),
@@ -333,7 +328,7 @@ impl BeltRelief {
                     .iter()
                     .filter(move |e| {
                         e.attribute == kind
-                            && (kind != Corridor::Margin || p.material == Material::Volcanic)
+                            && (kind != Corridor::Margin || p.crust == Crust::Volcanic)
                     })
                     .map(|e| (e.id, p.corridors.nodes[&e.from], p.corridors.nodes[&e.to]))
             }))
@@ -395,6 +390,13 @@ impl Terrain {
     fn band(&self, seed: u64, p: Point, wavelength: f64, fidelity: f64) -> f64 {
         self.coordinates()
             .sample(p, |q| sampled_band(seed, q, wavelength, fidelity))
+    }
+    /// Metres between the terrain's readings: what the processes that place features on
+    /// this map form them at, so a feature is as fine as the ground it lies on.
+    pub fn reading_m(&self) -> f64 {
+        self.sampling_metres
+            .unwrap_or(crate::spatial::span(self.frame) * 0.002)
+            .max(0.1)
     }
     pub fn evaluator<'a>(&'a self, kernel: &'a dyn SpatialKernel) -> Result<Evaluator<'a>, String> {
         let parent = self
@@ -623,14 +625,7 @@ impl Evaluator<'_> {
             let (s, c) = province.bearing.sin_cos();
             let (x, y) = (p[0] - province.center[0], p[1] - province.center[1]);
             let q = [(c * x + s * y) * 0.48, -s * x + c * y];
-            let scale = match province.material {
-                Material::Sedimentary => 3.,
-                Material::Shield => 8.,
-                Material::Metamorphic => 6.,
-                Material::ShelfSediment | Material::MarineSediment => 2.,
-                Material::OceanBasalt => 6.,
-                Material::Volcanic => 11.,
-            };
+            let scale = province.crust.facts().grain;
             terrain.roughness
                 * scale
                 * (0.22 * sampled_band(terrain.seed, q, scale * 4., fidelity)
@@ -673,7 +668,7 @@ impl Evaluator<'_> {
                 Ok(self
                     .provinces
                     .at(q)?
-                    .map(|i| terrain.structure.provinces[i].material))
+                    .map(|i| terrain.structure.provinces[i].crust))
             })
     }
     /// How far the shore's lowland ramp reaches inland: a cliffed coast rises within a

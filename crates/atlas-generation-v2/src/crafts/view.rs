@@ -27,6 +27,35 @@ pub enum GroundAlteration {
 pub struct Magic<'a> {
     crafts: Vec<(&'static str, &'a CraftProduct)>,
 }
+/// How the crafts' landscapes change the air at points: within one craft the landscape
+/// that changes it most, nested landscapes reading their innermost; the crafts together.
+pub struct AirReader<'a> {
+    changing: Vec<&'a Landscape>,
+    index: Box<dyn atlas_map::spatial::SpatialIndex + 'a>,
+}
+impl AirReader<'_> {
+    /// Degrees warmer and millimetres a year wetter the crafts make the air at `p`.
+    pub fn at(&self, p: Point) -> Result<(f64, f64), String> {
+        let here = self
+            .index
+            .distances(atlas_map::Bounds(p[0], p[1], p[0], p[1]), Position::XY(p))?;
+        let mut each: BTreeMap<Craft, (f64, f64)> = BTreeMap::new();
+        for (i, d) in here {
+            if d > 0. {
+                continue;
+            }
+            let (warming, wetting) = self.changing[i].air();
+            let held = each.entry(self.changing[i].craft()).or_default();
+            if warming.abs() > held.0.abs() {
+                held.0 = warming;
+            }
+            held.1 = held.1.max(wetting);
+        }
+        Ok(each
+            .values()
+            .fold((0., 0.), |(t, w), (a, b)| (t + a, w + b)))
+    }
+}
 macro_rules! each_craft {
     ($f:ident) => {
         [
@@ -74,6 +103,10 @@ impl<'a> Magic<'a> {
                 .collect(),
         }
     }
+    #[cfg(test)]
+    pub(crate) fn from_products(crafts: Vec<(&'static str, &'a CraftProduct)>) -> Self {
+        Self { crafts }
+    }
     pub fn is_empty(&self) -> bool {
         self.crafts.is_empty()
     }
@@ -92,17 +125,15 @@ impl<'a> Magic<'a> {
             .iter()
             .flat_map(|(owner, c)| c.changes.iter().map(move |x| (*owner, x)))
     }
-    /// Degrees warmer and millimetres a year wetter the crafts make the air at `p`.
-    pub fn air(&self, p: Point) -> (f64, f64) {
-        self.crafts
-            .iter()
-            .filter_map(|(_, c)| c.air.as_ref())
-            .fold((0., 0.), |(t, w), a| {
-                (
-                    t + a.grid.blend(&a.warming_c, p),
-                    w + a.grid.blend(&a.wetting_mm, p),
-                )
-            })
+    /// A reader of how the crafts' landscapes change the air.
+    pub fn air(&self, k: &'a dyn SpatialKernel) -> Result<AirReader<'a>, String> {
+        let changing: Vec<&'a Landscape> =
+            self.landscapes().filter(|s| s.air() != (0., 0.)).collect();
+        let shapes: Vec<Geometry> = changing.iter().map(|s| s.geometry.clone()).collect();
+        Ok(AirReader {
+            index: k.index(&shapes)?,
+            changing,
+        })
     }
     /// Early source records with the crafts' bindings read in place of the same origin.
     pub fn effective_sources(&self, early: &MagicSources) -> MagicSources {

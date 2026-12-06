@@ -34,6 +34,17 @@ impl Rarity {
             Self::Rare | Self::Legendary => Tier::Rare,
         }
     }
+    /// How many of its own territories a world's ground must hold for the creature to
+    /// live there: a legend may be a single beast, so a legendary creature holds out
+    /// where one territory fits; a rare one needs room for a few, three; others live as
+    /// populations, room for a dozen.
+    pub fn least_territories(self) -> f64 {
+        match self {
+            Self::Legendary => 1.,
+            Self::Rare => 3.,
+            _ => 12.,
+        }
+    }
     /// The share of the territories its ground offers that one of its kind holds.
     pub fn occupancy(self) -> f64 {
         match self {

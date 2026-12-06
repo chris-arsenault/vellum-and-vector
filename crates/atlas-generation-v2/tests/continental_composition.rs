@@ -3,7 +3,7 @@ use atlas_generation_v2::{
     elevation::Terrain,
     landforms::{FormControls, Landforms, Shape},
     spatial::{at, Graph},
-    structure::{Corridor, Material, Province, Structure, StructureControls},
+    structure::{Corridor, Crust, Province, Structure, StructureControls},
 };
 use atlas_gis::geometry::NativeGeos;
 use atlas_map::{regions::rectangle, spatial::SpatialKernel, Bounds, Id, Position};
@@ -104,10 +104,7 @@ fn active_crust_places_arcs_near_the_shore_and_deformation_inside() {
     let quiet = crust(0.);
     let active = crust(1.);
     same_blocks(&k, &quiet, &active);
-    assert!(quiet
-        .provinces
-        .iter()
-        .any(|p| p.material == Material::Shield));
+    assert!(quiet.provinces.iter().any(|p| p.crust == Crust::Shield));
     assert!(quiet.provinces.iter().all(|p| p.corridors.edges.is_empty()));
     let mut arc = Vec::new();
     let mut interior = Vec::new();
@@ -115,7 +112,7 @@ fn active_crust_places_arcs_near_the_shore_and_deformation_inside() {
         for e in &p.corridors.edges {
             let depth = coast.distance(p.corridors.nodes[&e.to]).unwrap();
             if e.attribute == Corridor::Margin {
-                assert_eq!(p.material, Material::Volcanic);
+                assert_eq!(p.crust, Crust::Volcanic);
                 arc.push(depth);
             } else {
                 interior.push(depth);
@@ -206,7 +203,7 @@ fn a_platform_and_an_impact_have_distinct_interior_sections() {
         geometry: outline,
         pinned: false,
         center: [500_000., 500_000.],
-        material: Material::Shield,
+        crust: Crust::Shield,
         bearing: 0.,
         length: 300_000.,
         corridors: Graph::default(),
@@ -321,7 +318,7 @@ fn the_same_bent_trace_produces_a_range_or_a_rift_floor_and_changes_offshore_dep
             center: [500_000., 500_000.],
             bearing: 0.,
             length: 90_000.,
-            material: Material::Volcanic,
+            crust: Crust::Volcanic,
             corridors: Graph::drawn(Id::from_name("axis"), &path, kind).unwrap(),
         };
         let rock = Arc::new(Structure {
@@ -457,7 +454,7 @@ fn shelf_fragments_share_shallow_ground_while_an_oceanic_track_crosses_deep_wate
             .iter()
             .find(|r| k.covers_points(&r.geometry, &[Position::XY(p)]).unwrap()[0])
             .unwrap()
-            .material
+            .crust
     };
     // Sample on the line between the sections closest to one another.
     let (a, b) = (
@@ -470,9 +467,9 @@ fn shelf_fragments_share_shallow_ground_while_an_oceanic_track_crosses_deep_wate
     let [bx, by, _] = b.coordinates();
     assert_eq!(
         material([(ax + bx) / 2., (ay + by) / 2.]),
-        Material::ShelfSediment
+        Crust::ShelfSediment
     );
-    assert_eq!(material([1_150_000., 500_000.]), Material::OceanBasalt);
+    assert_eq!(material([1_150_000., 500_000.]), Crust::OceanBasalt);
     let continuation = rock
         .belts
         .iter()

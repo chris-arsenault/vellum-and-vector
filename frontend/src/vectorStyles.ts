@@ -44,7 +44,8 @@ export function defaultSymbolStyle(
 ): SymbolStyle {
   const kinds = new Set(geometries);
   const layerId = style.layerId.replace(/^vector:/, "");
-  if (["ecology", "biomes", "magic", "ice", "wildlife"].includes(layerId)) kinds.add("Polygon");
+  const areas = ["ecology", "biomes", "soils", "magic", "ice", "wildlife", "resources", "hazards"];
+  if (areas.includes(layerId)) kinds.add("Polygon");
   const symbolizers: Symbolizer[] = [];
   if ([...kinds].some((kind) => kind.includes("Polygon")))
     symbolizers.push({

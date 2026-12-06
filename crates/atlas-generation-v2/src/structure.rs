@@ -11,24 +11,7 @@ use atlas_map::{
 use serde::{Deserialize, Serialize};
 use std::{f64::consts::PI, sync::Arc};
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub enum Material {
-    Shield,
-    Sedimentary,
-    Volcanic,
-    Metamorphic,
-    ShelfSediment,
-    OceanBasalt,
-    MarineSediment,
-}
-impl Material {
-    pub fn marine(self) -> bool {
-        matches!(
-            self,
-            Self::ShelfSediment | Self::OceanBasalt | Self::MarineSediment
-        )
-    }
-}
+pub use atlas_materials::Crust;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Corridor {
     Fault,
@@ -44,7 +27,7 @@ pub struct Province {
     pub parent: Id,
     pub geometry: Geometry,
     pub center: Point,
-    pub material: Material,
+    pub crust: Crust,
     pub bearing: f64,
     pub length: f64,
     pub corridors: Graph<Corridor>,
@@ -77,25 +60,22 @@ impl Default for StructureControls {
 }
 
 impl Province {
-    fn terrane_material(
-        &self,
-        setting: Corridor,
-        controls: StructureControls,
-        draw: Chance,
-    ) -> Material {
+    fn terrane_crust(&self, setting: Corridor, controls: StructureControls, draw: Chance) -> Crust {
         if draw.unit([1., 0.]) >= controls.diversity {
-            return self.material;
+            return self.crust;
         }
         match setting {
-            Corridor::Suture => Material::Metamorphic,
-            Corridor::Rift if draw.unit([2., 0.]) < controls.activity => Material::Volcanic,
-            Corridor::Rift => Material::Sedimentary,
-            _ => self.material,
+            Corridor::Suture => Crust::Metamorphic,
+            Corridor::Rift if draw.unit([2., 0.]) < controls.activity => Crust::Volcanic,
+            Corridor::Rift => Crust::Sedimentary,
+            _ => self.crust,
         }
     }
 }
 
 mod crust;
+mod lithology;
+pub use lithology::Lithology;
 mod ragged;
 mod terranes;
 
@@ -247,7 +227,7 @@ impl Structure {
             .filter(|b| crate::spatial::intersects(b.support(), bounds))
             .cloned()
             .collect();
-        for p in self.provinces.iter().filter(|p| p.material.marine()) {
+        for p in self.provinces.iter().filter(|p| p.crust.marine()) {
             if crate::spatial::intersects(kernel.bounds(&p.geometry)?, bounds) {
                 provinces.push(p.clone());
             }
@@ -275,7 +255,7 @@ impl Structure {
         } else {
             domain
         };
-        for province in self.provinces.iter().filter(|p| !p.material.marine()) {
+        for province in self.provinces.iter().filter(|p| !p.crust.marine()) {
             if province.pinned {
                 provinces.push(province.clone());
                 continue;
@@ -345,14 +325,14 @@ impl Structure {
                     ragged::split_about(kernel, &p.geometry, &corridors, reach)?
                 {
                     let center = xy(kernel.interior_position(&geometry)?);
-                    let material = p.terrane_material(setting, controls, local_draw);
+                    let crust = p.terrane_crust(setting, controls, local_draw);
                     let local = Province {
                         pinned: false,
                         id: local_id,
                         parent: p.id,
                         geometry,
                         center,
-                        material,
+                        crust,
                         bearing: local_bearing,
                         length,
                         corridors,
@@ -385,7 +365,7 @@ impl Structure {
             k.union_all(&shapes)?
         };
         for pin in pins {
-            let fits = match (&domain, pin.material.marine()) {
+            let fits = match (&domain, pin.crust.marine()) {
                 (None, marine) => marine,
                 (Some(land), true) => k
                     .overlay(&pin.geometry, land, Overlay::Intersection)?

@@ -49,14 +49,8 @@ impl Landforms {
             let chance = draw
                 .about(&province.id.to_bytes())
                 .about(&(i as u64).to_le_bytes());
-            let exposure = match province.material {
-                Material::Sedimentary => 0.32,
-                Material::Shield => 0.72,
-                Material::Volcanic => 0.85,
-                Material::Metamorphic => 0.65,
-                Material::ShelfSediment | Material::MarineSediment | Material::OceanBasalt => {
-                    continue
-                }
+            let Some(exposure) = province.crust.exposure() else {
+                continue;
             };
             if chance.indexed(0) > exposure {
                 continue;

@@ -57,13 +57,7 @@
         "type": "string"
       },
       "Status": {
-        "allowed": [
-          "In development",
-          "Ready to work",
-          "Implemented",
-          "Accepted",
-          "Retired"
-        ],
+        "allowed": ["In development", "Ready to work", "Implemented", "Accepted", "Retired"],
         "type": "string"
       },
       "Superseded by": {
@@ -75,9 +69,7 @@
         "type": "string"
       }
     },
-    "keys": [
-      "Process ID"
-    ]
+    "keys": ["Process ID"]
   },
   "items": [
     {
@@ -94,9 +86,7 @@
       "Stage": "Continental geology",
       "Status": "Implemented",
       "V1 outcome provenance": "atlas.tectonic-provinces; atlas.landmasses-and-shelf-groups; atlas.ocean-connectivity; atlas.coastal-detail",
-      "Owned representation IDs": [
-        "landmass-topology"
-      ],
+      "Owned representation IDs": ["landmass-topology"],
       "Input product IDs": []
     },
     {
@@ -113,12 +103,8 @@
       "Stage": "Continental geology",
       "Status": "Implemented",
       "V1 outcome provenance": "atlas.crustal-support; crustal-relaxation; lithospheric-flexure; continental-margin-evolution; fracture-network; geothermal; continental-sutures; tectonic-margins; continental-domains; tectonic-uplift; tectonic-provinces; landscape-initialization; mantle-plume-roots; tectonic-epoch-activity; lithification; rock-metamorphism",
-      "Owned representation IDs": [
-        "geological-provinces"
-      ],
-      "Input product IDs": [
-        "landmass-topology"
-      ]
+      "Owned representation IDs": ["geological-provinces"],
+      "Input product IDs": ["landmass-topology"]
     },
     {
       "Algorithm direction": "Set coastal and offshore grades. Grade platform interiors and shoulders, combine overlapping crest flanks, apply excavations and basin fills, and honor authored heights. Sample the signed surface at the requested fidelity and measure summit height and prominence.",
@@ -134,14 +120,8 @@
       "Stage": "Continental geology",
       "Status": "Implemented",
       "V1 outcome provenance": "atlas.orogenic-construction; tectonic-uplift; crustal-relaxation; lithospheric-flexure; mass-wasting; marine-sedimentation; bathymetry; coastal-detail; volcanic-construction; impact-cratering; ancestral-fluvial-erosion",
-      "Owned representation IDs": [
-        "elevation"
-      ],
-      "Input product IDs": [
-        "landmass-topology",
-        "geological-provinces",
-        "landform-definitions"
-      ]
+      "Owned representation IDs": ["elevation"],
+      "Input product IDs": ["landmass-topology", "geological-provinces", "landform-definitions"]
     },
     {
       "Algorithm direction": "Compose feature-specific shape models from structural grain and geological eligibility; grow branching ridges and mountain fronts, shape basin and plateau envelopes, locate volcanic/crater forms by suitable context, vary size, asymmetry and morphology; define overlap/transition constraints rather than scatter records on existing relief.",
@@ -175,9 +155,7 @@
       "Stage": "Magic foundations",
       "Status": "Implemented",
       "V1 outcome provenance": "atlas.magic-initialize; magic-history; mantle-plume-roots",
-      "Owned representation IDs": [
-        "magic-source-records"
-      ],
+      "Owned representation IDs": ["magic-source-records"],
       "Input product IDs": [
         "landmass-topology",
         "geological-provinces",
@@ -199,9 +177,7 @@
       "Stage": "Climate",
       "Status": "Implemented",
       "V1 outcome provenance": "atlas.atmospheric-climate; warmth-sources; ocean-distance; magic-climate",
-      "Owned representation IDs": [
-        "thermal-character"
-      ],
+      "Owned representation IDs": ["thermal-character"],
       "Input product IDs": [
         "landmass-topology",
         "elevation",
@@ -224,9 +200,7 @@
       "Stage": "Climate",
       "Status": "Implemented",
       "V1 outcome provenance": "atlas.ocean-currents; external-coastal-forcing; magic-coast",
-      "Owned representation IDs": [
-        "ocean-current-pattern"
-      ],
+      "Owned representation IDs": ["ocean-current-pattern"],
       "Input product IDs": [
         "landmass-topology",
         "elevation",
@@ -248,13 +222,8 @@
       "Stage": "Climate",
       "Status": "Implemented",
       "V1 outcome provenance": "atlas.atmospheric-climate; magic-climate",
-      "Owned representation IDs": [
-        "wind-pattern"
-      ],
-      "Input product IDs": [
-        "landmass-topology",
-        "elevation"
-      ]
+      "Owned representation IDs": ["wind-pattern"],
+      "Input product IDs": ["landmass-topology", "elevation"]
     },
     {
       "Algorithm direction": "Seed evaporative supply over connected water surfaces according to warmth/current/exposure and ocean reach. Trace incoming prevailing wind trajectories and storm corridors across the landscape, carrying supply along their physical direction; accumulate moisture loss with distance, ascent and precipitation on windward slopes, reduce supply past ridge crests, allow replenishment on later marine passages. Spread moisture across neighboring trajectories with bounded lateral mixing at regional scale; differentiate broad continental interiors, coastal fog/upwelling belts, mountain rain shadows, convergent wet belts and monsoon seasonal pulses. Add coherent residual variation within these regimes; distinguish temperature-driven aridity demand from delivered precipitation so cold deserts, hot deserts and wet-cold climates differ. Calibrate useful climate availability for runoff without simulating vapor stocks over time.",
@@ -270,9 +239,7 @@
       "Stage": "Climate",
       "Status": "Implemented",
       "V1 outcome provenance": "atlas.atmospheric-climate; runoff; magic-climate",
-      "Owned representation IDs": [
-        "moisture-character"
-      ],
+      "Owned representation IDs": ["moisture-character"],
       "Input product IDs": [
         "thermal-character",
         "wind-pattern",
@@ -296,9 +263,7 @@
       "Stage": "Hydrology",
       "Status": "Implemented",
       "V1 outcome provenance": "atlas.land-ice-mass-balance; ice-flow; glacial-erosion; glacial-deposition; glacial-meltwater; glacial-landforms; sea-ice",
-      "Owned representation IDs": [
-        "ice-geography"
-      ],
+      "Owned representation IDs": ["ice-geography"],
       "Deformation contract": "Commit glacier/ice and supported glacial terrain, substrate, coastline and actual Aurora-source changes together; preserve protected terrain, parent edge and coastal connectivity.",
       "Input product IDs": [
         "world-past",
@@ -325,9 +290,7 @@
       "Stage": "Hydrology",
       "Status": "Implemented",
       "V1 outcome provenance": "atlas.groundwater; runoff; current-water; drainage-conditioning; lake-basins; drainage-guidance; flow-routing; river-network; river-channel-geometry; glacial-meltwater; ocean-connectivity; atlas.river-floodplains; river-delta-formation; sediment-transport; coastal-erosion-and-deposition; external-coastal-forcing; groundwater; real-scale.pools; landmark.emplace",
-      "Owned representation IDs": [
-        "water-network"
-      ],
+      "Owned representation IDs": ["water-network"],
       "Deformation contract": "Atomic typed local incision, valley/basin shaping, deposition and shore amendments to elevation, substrate and landmass topology; maintain water-surface stages and outlet/cross-edge connectivity against effective terrain, respect locks and retain causal feature identities.",
       "Input product IDs": [
         "world-past",
@@ -413,7 +376,16 @@
       "Open design": "Fallen cores bind to the impact craters geology made; Fire makes no crater of its own.",
       "Deformation contract": "Melts ice (effective ice), warms reaches (effective water), bakes rock, warms the air ecology reads.",
       "Owned representation IDs": ["fire-influence"],
-      "Input product IDs": ["magic-source-records", "geological-provinces", "elevation", "thermal-character", "moisture-character", "wind-pattern", "water-network", "ice-geography"],
+      "Input product IDs": [
+        "magic-source-records",
+        "geological-provinces",
+        "elevation",
+        "thermal-character",
+        "moisture-character",
+        "wind-pattern",
+        "water-network",
+        "ice-geography"
+      ],
       "V1 outcome provenance": "atlas.magic-rocks; magic-classify"
     },
     {
@@ -431,7 +403,12 @@
       "Open design": "",
       "Deformation contract": "Preserves ice beyond its climate, cools the air, weakens rock; the cracked rim steam-fractures rock.",
       "Owned representation IDs": ["aurora-influence"],
-      "Input product IDs": ["magic-source-records", "thermal-character", "ice-geography", "fire-influence"],
+      "Input product IDs": [
+        "magic-source-records",
+        "thermal-character",
+        "ice-geography",
+        "fire-influence"
+      ],
       "V1 outcome provenance": "magic-post-glacial"
     },
     {
@@ -449,7 +426,14 @@
       "Open design": "",
       "Deformation contract": "Wears coast back (coast change applied in effective land for readers after Pressure), wets and cools the air under fog, steam-fractures rock.",
       "Owned representation IDs": ["pressure-influence"],
-      "Input product IDs": ["magic-source-records", "ocean-current-pattern", "wind-pattern", "elevation", "fire-influence", "aurora-influence"],
+      "Input product IDs": [
+        "magic-source-records",
+        "ocean-current-pattern",
+        "wind-pattern",
+        "elevation",
+        "fire-influence",
+        "aurora-influence"
+      ],
       "V1 outcome provenance": "magic-coast"
     },
     {
@@ -467,7 +451,12 @@
       "Open design": "",
       "Deformation contract": "Crusts rock with brine; soils and cover read its ground.",
       "Owned representation IDs": ["salt-influence"],
-      "Input product IDs": ["water-network", "wind-pattern", "fire-influence", "pressure-influence"],
+      "Input product IDs": [
+        "water-network",
+        "wind-pattern",
+        "fire-influence",
+        "pressure-influence"
+      ],
       "V1 outcome provenance": "magic-classify"
     },
     {
@@ -485,7 +474,14 @@
       "Open design": "",
       "Deformation contract": "Root-binds river banks (effective water); steam-fractures rock at scalded springs; biomes and cover realize its ground.",
       "Owned representation IDs": ["greenwood-influence"],
-      "Input product IDs": ["water-network", "ice-geography", "fire-influence", "aurora-influence", "pressure-influence", "salt-influence"],
+      "Input product IDs": [
+        "water-network",
+        "ice-geography",
+        "fire-influence",
+        "aurora-influence",
+        "pressure-influence",
+        "salt-influence"
+      ],
       "V1 outcome provenance": "magic-classify"
     },
     {
@@ -503,7 +499,13 @@
       "Open design": "Regional ways do not yet use door pairs as links.",
       "Deformation contract": "None beyond its landscapes.",
       "Owned representation IDs": ["veil-influence"],
-      "Input product IDs": ["fire-influence", "aurora-influence", "pressure-influence", "salt-influence", "greenwood-influence"],
+      "Input product IDs": [
+        "fire-influence",
+        "aurora-influence",
+        "pressure-influence",
+        "salt-influence",
+        "greenwood-influence"
+      ],
       "V1 outcome provenance": "magic-classify"
     },
     {
@@ -539,7 +541,14 @@
       "Open design": "Street-scale shrines from local works do not yet make wards.",
       "Deformation contract": "None beyond its landscapes and meetings.",
       "Owned representation IDs": ["hallowed-influence", "magic-confluences"],
-      "Input product IDs": ["fire-influence", "aurora-influence", "pressure-influence", "salt-influence", "greenwood-influence", "veil-influence"],
+      "Input product IDs": [
+        "fire-influence",
+        "aurora-influence",
+        "pressure-influence",
+        "salt-influence",
+        "greenwood-influence",
+        "veil-influence"
+      ],
       "V1 outcome provenance": "magic-history; magic-project"
     },
     {
@@ -549,8 +558,8 @@
       "Order": 257,
       "Status": "Implemented",
       "Responsibility": "Own the map's individuals across every domain: the instances that stand out from their kind around them, as ADR 0022 sets out.",
-      "Algorithm direction": "Every process that makes discrete things states them as instances with a salience it owns: summits by height, settlements by census, havens by extent, a rare creature's lair by its holder's size, age and ground. The kind registry declares each kind's tier and, where its instances can stand out, a neighbourhood and margin. An instance is an individual when it exceeds every other of its kind and class within the neighbourhood by the margin, or, with none that near, is at least its kind's middle instance. The neighbourhood scales with the map.",
-      "Inputs": "Landform definitions (summits), fauna (havens, lairs), settlements; authors' raised and lowered instances; the parent map's individuals.",
+      "Algorithm direction": "Every process that makes discrete things states them as instances with a salience it owns: summits by height, settlements by census, a rare creature's lair by its holder's size, age and ground. The kind registry declares each kind's tier and, where its instances can stand out, a neighbourhood and margin. An instance is an individual when it exceeds every other of its kind and class within the neighbourhood by the margin, or, with none that near, is at least its kind's middle instance. The neighbourhood scales with the map.",
+      "Inputs": "Landform definitions (summits), fauna (lairs), settlements; authors' raised and lowered instances; the parent map's individuals.",
       "Outputs": "Individual records, each describing its instance; publication shows the instance as a named place under the individual's own name.",
       "Outcome acceptance": "Few individuals, each far above its kind around it: the great mountain of a range, the first city of a wide country, the greatest creature of a country of lairs. A refined map keeps its parent's individuals and adds its own.",
       "Authoring controls": "Raise an instance to an individual; lower one.",
@@ -565,18 +574,16 @@
       "Authoring controls": "Regional material/soil character, depth, drainage/retention, fertility tendency, salinity and geomorphic patch contrast; required or preferred soil/ground area, rough boundary or protected local ground. Distinguish a productive terrace, saturated fen, sandy poor soil or saline flat even in similar climate. Exact geometry/material remains possible; unsupported requested soil conditions report conflict or require explicit upstream amendment, not geology reroll.",
       "Inputs": "Bedrock and effective terrain; hydrology's channels, water levels, floodplain, sediment/deposit and closed-basin evidence; ice/relict deposits; climate mean and seasonal thermal range, annual water supply, aridity and seasonal contrast; prior Fire, Aurora, Pressure and Salt effects. Greenwood executes after soils and reads rooting conditions; do not read a future Greenwood product.",
       "Name": "Soils and productive substrate",
-      "Open design": "Implemented on the drainage stations: soils survey the stations once into a landscape (slope, hollowness, upslope area, height above the drainage reached by routing that fills hollows to their spill, rock, deposits) every later ecology owner reads. Each property is its own function of hillslope position, deposit, rock, climate and crafts; slope and wetness index are ranked among the map's land so world and street maps read alike. Kind is read from properties; authored kinds set their defining properties. Soils publish nothing (reference). Microbial and fungal context is decomposition, organic matter and anaerobic share. Limitation: hillslope position below station spacing is not resolved on world maps. References: doi:10.1029/2021JF006198; EPA hydrogeomorphic approach.",
+      "Open design": "Implemented on the drainage stations: soils survey the stations once into a landscape (slope, hollowness, upslope area, height above the drainage reached by routing that fills hollows to their spill, crust and rock from structure::Lithology, deposits including wind-laid loess) every later ecology owner reads. Rock, deposit and soil facts are catalogue properties and functions in atlas-materials (rock catalogue ported from the historical generator). One soil per land station; each property is its own function of position, parent, climate and crafts. Stations closer than 1 km show their own hillslope position; coarser stations stand for their typical ground: an open slope on rock in hill country, the floor and its deposit on a water- or ice-built plain or in a closed basin. Kind is read from properties, then parent; authored kinds set their defining properties. Stations are samples; soils draw no edges between them. A soil land is placed on the body that made its soil: black earth on a loess sheet (the smooth contour of the wind's loess thickness, across rock and other deposits), salt flats on dry basin floors and old lake beds, ashlands on volcano footprints, bottomlands on river-plain natural regions, and moor, heath and red earth on whole natural regions; a land is drawn where it is at least the map's least natural region and its soil holds at least half its ground, and a refined map keeps its parent's lands. Microbial and fungal context is decomposition, organic matter and anaerobic share. Hillslope sequences appear only where stations resolve hillslopes. References: doi:10.1029/2021JF006198; EPA hydrogeomorphic approach.",
       "Order": 140,
       "Outcome acceptance": "On a single watershed follow coherent ridge-slope-footslope-valley sequences; identify raised terrace vs active floodplain, glacial till vs outwash, dry sand vs wet peat, and saline basin vs adjacent dry non-saline ground. High rainfall alone must not turn entire flat terrain to peat; rivers must not produce uniformly fertile buffers. Related soils differ by actual drainage and substrate at the same climate. Soil and habitat maps remain legible across resolutions and adjacent regions; authored/altered soils retained. Changing soil fertility does not move deposit geometry or overwrite other soil constraints.",
-      "Outputs": "A spatially coherent soil landscape, with parent/depositional origin, material/texture character, effective rooting depth, permeability/drainage, moisture-retention and salinity context, relative productive potential; surface rock and genuinely waterlogged ground distinct. Attributes/functions within soil-material, not separate global stock fields.",
+      "Outputs": "A spatially coherent soil landscape, with parent/depositional origin, material/texture character, effective rooting depth, permeability/drainage, moisture-retention, leaching and salinity context, relative productive potential; surface rock and genuinely waterlogged ground distinct. One soil per station. Named soil lands on the Soils layer, placed on their cause. Attributes/functions within soil-material, not separate global stock fields.",
       "Process ID": "soils",
       "Responsibility": "Generate the landscape's rooting medium and surficial ground character from the accepted effective geology, depositional history and drainage. Soil is an ecological and productive constraint, not a biome label or a generic fertility map.",
       "Stage": "Ecology",
       "Status": "Implemented",
       "V1 outcome provenance": "atlas.lithification; marine-sedimentation; ecology-burial; groundwater; real-scale.rock",
-      "Owned representation IDs": [
-        "soil-material"
-      ],
+      "Owned representation IDs": ["soil-material"],
       "Input product IDs": [
         "geological-provinces",
         "elevation",
@@ -587,7 +594,32 @@
         "fire-influence",
         "aurora-influence",
         "pressure-influence",
-        "salt-influence"
+        "salt-influence",
+        "natural-regions"
+      ]
+    },
+    {
+      "Algorithm direction": "Divide the land into the few large natural regions every later ecology process works on, by polygon overlay of geographic bodies rather than classification of samples. Cut each landmass where its crust changes; cut again by landform bodies (a range's body is the ground within its reach above its foot - the lower quarter of the surrounding lowland plus 300 m - edged by the terrain's contour at that height; a plateau's or basin's footprint), ice caps and great river plains; on a world cut the rest by smooth climate contours (treeline, coldest-month lines, dryness lines) traced on the climate, which stop at a range's foot except the treeline, which also cuts a range's summits. Join slivers below the map's least area or width to the neighbour across their weakest edge, climate before rock before landform. Measure each region and each body earlier processes placed (river plains, lakes, salt pans, old lake beds, volcanoes, craft landscapes, the sea over the shelf and beyond it) by integrating earlier products over its shape: span, slope, a five-level catena with its own air, rock, deposit, water, coast and crafts. Link regions that meet, with the lowest point of the shared edge. A refined map keeps its parent's regions and divides them only by lesser bodies.",
+      "Authoring controls": "None of its own; authored landforms, coasts and climate reach it through their products.",
+      "Inputs": "Geological provinces and their crust, landform definitions, ice caps, the water network's floodplains and alluvial plains, and the climate fields; the parent map's regions.",
+      "Name": "Natural regions",
+      "Open design": "Implemented in ecology/regions.rs. Least region 20,000 km² and least width 60 km on a world, 500 km² and 8 km on a region, 5 km² and 0.8 km finer. Each region records relief (plain, basin, upland, mountain, ice), landform, crust, warmth, wetness and whether it is a river's plain. Published on the natural-regions layer. Soils, biomes, fauna and resources read it.",
+      "Order": 138,
+      "Outcome acceptance": "On a world, each continent shows a few large regions whose edges are a rock contact, a range's foot, a coast, an ice edge or a smooth climate line, never a station-scale outline; ranges and plateaus are regions of their own; a uniform plain on one rock under one climate is one region. A refined map keeps the world's regions with their identities.",
+      "Outputs": "Natural regions: polygons that partition the land, each with its character and identity.",
+      "Process ID": "natural-regions",
+      "Responsibility": "Own the large geographic divisions of the land that biomes, soil lands, wildlife ranges and dangerous country are placed on, so their features are large, contiguous and edged by geography.",
+      "Stage": "Ecology",
+      "Status": "Implemented",
+      "V1 outcome provenance": "",
+      "Owned representation IDs": [],
+      "Input product IDs": [
+        "geological-provinces",
+        "landform-definitions",
+        "ice-geography",
+        "water-network",
+        "thermal-character",
+        "moisture-character"
       ]
     },
     {
@@ -595,18 +627,16 @@
       "Authoring controls": "Prevalence and regional ecological character, growth-form/forest openness tendency, transition sharpness, disturbance-maintained open-land propensity, refuge persistence, habitat diversity and patch connectivity; declare a forest, grassland, heath, wetland or magical habitat with approximate region/relationship, require or prefer continuous corridor or isolated refuge, pin identity or boundary. Controls alter ecological regime selection and spatial construction, not merely painted labels. Free structure and finer stands remain rerollable.",
       "Inputs": "Effective thermal mean and seasonal range, precipitation, aridity, seasonal contrast and fog; soil/rooting medium, water source and flood/shore/ice geometry, relief/exposure, world-past episodes, actual Fire/Aurora/Pressure/Salt/Greenwood/Veil media and meeting evidence from already produced domains; authored/inherited habitat intent. No Hallowed or late Barrow dependency on this stage. Include aquatic habitat support from marine and freshwater environment; read accepted ocean currents, water depth, flow, temperature, light/exposure proxies and substrate as appropriate.",
       "Name": "Biomes",
-      "Open design": "Implemented: each station admits regimes by separate limits (summer warmth, season length, winter cold, rain against evaporative demand with soil store and water table, dry season, wet soil by water source, salt, rooting depth); seeded fronts of admitted regimes compete (stations::compete) under a per-regime regional lean, parent identity and past episode values on sheltered ground. Fungal forest and fungal mire are regimes where litter and decay feed them. Craft habitats hold their media's ground. Specks are given to a neighbouring regime that can hold them. Water stations hold aquatic zones (not published). References: doi:10.1038/s41586-022-05318-4; doi:10.1890/10-1684.1; doi:10.1146/annurev.ecolsys.36.102003.152614.",
+      "Open design": "Implemented: each station admits regimes by separate limits (summer warmth, season length, winter cold, rain against evaporative demand with soil store and water table, dry season, wet soil by water source, salt, rooting depth); past episode values favour regimes on sheltered ground. Fungal forest and fungal mire are regimes where litter and decay feed them. Each natural region holds one regime: its parent's on a refined map; a craft's habitat where one craft (at least a quarter strong) remade at least half its ground; else drawn by the mean over its stations of each admitted regime's share of the station's weights raised to 1 + 4 × (1 − diversity), so a regime at r of a rival's weight wins about r³/(1+r³) of regions at diversity one half; an author's favoured area doubles a regime's weight. These relations are unit-tested. Regions of one regime that meet are one biome region edged by natural-region edges; a station whose ground does not admit its region's regime keeps its own as an undrawn inclusion. The map draws regions held by a world-wide cause (a limit, standing water, a craft, an author), the alpine belt, and forest or open regions chance drew only from five least regions up; an author's required area is drawn as given. Each published region records its regime's cause (trees grow; too cold, short season, too dry, salt or thin soil for trees; open ground held against trees; waterlogged; craft) and its mean summer and winter warmth, rain, water against demand and dry season. Every number in the admission rules is a named constant with its reason (ecology/habitats/admit.rs). Water stations hold aquatic zones (not published). References: doi:10.1038/s41586-022-05318-4; doi:10.1890/10-1684.1; doi:10.1146/annurev.ecolsys.36.102003.152614.",
       "Order": 150,
       "Outcome acceptance": "Compare controlled cases with the same accepted physical geography and similar annual climate: closed forest versus seasonal open woodland/grass mosaic where both are viable; cold conifer or mixed/deciduous belts versus tropical wet forest; dry shrub/steppe versus barren desert; wetland cross-section with riverine woods, saturated marsh and drier terrace, bog/fen and saline fringe distinct; sheltered climate refugia retained in appropriate terrain. Major ecological regions follow actual geography, have continuity, plausible ecotones and connected narrow supports rather than patch-centre class coloring. Magical habitats express distinct ecological regimes, not normal forest plus a magic label. No requirement that all outcomes appear on every seed. Functional environments support non-tree canopy and fungal-dominant or mixed wetlands, aquatic life and distinctive microhabitats; geographic style is visible rather than an additional painted fantasy class.",
-      "Outputs": "Identified ecological regions with dominant and secondary functional habitat character and meaningful transition/mixture support; growth-form potential, water/seasonal regime, disturbance susceptibility, regional continuity and supported past/magic refugia. Distinguish warm wet evergreen, seasonal deciduous, cold needleleaf/mixed, open woodland/savanna, steppe/grassland, dry scrub/desert, montane/alpine/tundra and distinct wetland/coastal regimes where conditions support them; names are derived recognizable outcomes of composition, not mandatory presets. Keep lore-specific habitat identities. Include viable aquatic, fungal-dominant and plant/fungal mixed structural regimes where supported. Functional regime is environmental context for species and community assembly, not a claim about which named species exist.",
+      "Outputs": "Identified ecological regions, each with its regime, the cause it holds its ground and its mean climate; growth-form potential, water/seasonal regime, disturbance susceptibility, regional continuity and supported past/magic refugia. Distinguish warm wet evergreen, seasonal deciduous, cold needleleaf/mixed, open woodland/savanna, steppe/grassland, dry scrub/desert, montane/alpine/tundra and distinct wetland/coastal regimes where conditions support them; names are derived recognizable outcomes of composition, not mandatory presets. Keep lore-specific habitat identities. Include viable aquatic, fungal-dominant and plant/fungal mixed structural regimes where supported. Functional regime is environmental context for species and community assembly, not a claim about which named species exist.",
       "Process ID": "biomes",
       "Responsibility": "Compose ecological regions as functional habitat regimes with geographic identity, connectivity, ecotones and refugia. Explain why the same climate can support different landscapes; define ecological potential and characteristic vegetation structure, not actual stand density, individual organisms or a set of color classes.",
       "Stage": "Ecology",
       "Status": "Implemented",
       "V1 outcome provenance": "atlas.ecology-initialize; ecology-evolve; ecology-respond; ecology-present; magic-classify",
-      "Owned representation IDs": [
-        "biome-regions"
-      ],
+      "Owned representation IDs": ["biome-regions"],
       "Input product IDs": [
         "world-past",
         "thermal-character",
@@ -624,7 +654,8 @@
         "salt-influence",
         "veil-influence",
         "ocean-current-pattern",
-        "geological-provinces"
+        "geological-provinces",
+        "natural-regions"
       ]
     },
     {
@@ -632,7 +663,7 @@
       "Authoring controls": "Natural abundance, canopy closure/openness, stand continuity and physical patch scale, growth-form mixture/height character, age and disturbance extent/recency, clearing frequency, local wetland or grove, required or preferred forest corridor/open glade; pin existing stand/individual tree or exact clearing; reroll finer objects or stand fabric without changing biome/geology. Prefer natural spatial effects over class toggles. Independently control fungal abundance, structural dominance, network/fruiting character and compatible plant/fungal species mixture; require/prefer species presence or community dominance/extent, protect species-associated stands or fungal grounds, reroll community fabric without altering species definitions. Allow fantastic canopy height and morphology through traits and physical support.",
       "Inputs": "Accepted habitat regimes, soil/rooting and hydrologic context, effective terrain and climate (thermal seasonality, dryness, wind/fog), ice, prior magical effects/meeting support, inherited effective cover and existing reservations or exclusions; authored cover/stand/object instructions. Biomes supplies establishment/disturbance potential, not fixed cover outlines. Read actual regional species pool and its trait/host/resource associations. Aquatic producers and fungi read actual compatible water/substrate context.",
       "Name": "Flora, fungi and natural surface cover",
-      "Open design": "Implemented: canopy, ground and fungal layers per station from the arena's living species, the dominant of each grown by competing fronts; finite dated fire, windthrow and flood scars grown across eligible ground set recovery stages; stands traced from stations by kind and age; authored cover, opened corridors and later changes are overrides; metric maps place trees, mushrooms, shrubs, reeds and boulders sized by species. Surface cover stays reference. Limitation: microbial mats and aquatic producers are species in the pool but not separate cover patches.",
+      "Open design": "Implemented: canopy, ground and fungal layers per station from the arena's living species, the dominant of each grown by competing fronts (lands compete in batches, so every species competes). Disturbance history: each wooded or fungal station has a return interval per cause (fire from dry-season weather, storm from coastal and slope exposure, flood from floodplain soils, scaled by the disturbance control); scars set out at the rate those intervals give over a 300-year history, each dated evenly and sized long-tailed, and grow over ground their cause crosses, so time since the last reset is spread about each interval. A world fixes its great scars (2,000 km2 and up) and a refined map keeps them. Stands are stretches of one kind reset by one scar or never reset, so their edges are scar edges. Scars and stands are history the cover reads; neither is drawn. The age control is gone: the land's age follows from disturbance. Authored cover, opened corridors and later changes are overrides; metric maps place trees, mushrooms, shrubs, reeds and boulders sized by species. Limitation: microbial mats and aquatic producers are species in the pool but not separate cover patches.",
       "Order": 160,
       "Outcome acceptance": "With the same forest biome and similar mean abundance, produce distinguishable contiguous old forest with gaps, fragmented disturbance/recovery mosaic, riverine/gallery woodland and open wooded grass mosaic where ecologically viable. Age and height variation have spatial cause, no giant homogeneous polygon, equal-sized grove circles or all banks stripped by river buffers. Regional view reveals stand connectivity and irregular boundaries; actual local maps show coherent cover size/spacing with deliberate fantasy exaggeration, understory and clearings, no overlap with protected water/works/roads and no duplicated inherited objects. Two rerolls differ in structure, not just point scatter, while protected stands and ecological regime survive. Settlement/land use reads actual effective cover and access, not a new independent vegetation authority.\n\nDemonstrate plant-dominated, fungus-dominated and mixed communities on supported terrain, including a distinctive giant-fungal wetland generated from traits and actual environmental support, not a preset. Fungal presence has functional and structural consequences; species distribution follows host, substrate, moisture and dispersal rather than arbitrary label scatter. Local queries identify species, cover form and relative abundance; no individual species members. Aquatic communities follow water habitat, exceptional microbial landscapes require support.",
       "Outputs": "Retain natural/effective cover product with species-keyed plant and fungal community extents, mixture and relative population/abundance character, stand/canopy/ground structure and significant fungal network/fruiting supports; visible fungal mats/canopies, aquatic producer patches and exceptional microbial mats/blooms where supported. Local maps use representative geometric cover objects or clusters, not biological individual records. Existing ordinary vegetation and rock cover retained. Actual wildlife belongs to Fauna.",
@@ -641,10 +672,9 @@
       "Stage": "Ecology",
       "Status": "Implemented",
       "V1 outcome provenance": "atlas.ecology-evolve; ecology-respond; ecology-present; real-scale.cover; real-scale.rock",
-      "Owned representation IDs": [
-        "cover-geometry"
-      ],
+      "Owned representation IDs": ["cover-geometry"],
       "Input product IDs": [
+        "natural-regions",
         "biome-regions",
         "soil-material",
         "water-network",
@@ -678,9 +708,7 @@
       "Stage": "Ecology",
       "Status": "Implemented",
       "V1 outcome provenance": "atlas.ecology-burial; ecology-evolve; atlas.geothermal; human.land.meet; human.place-offers",
-      "Owned representation IDs": [
-        "resource-hazard-sites"
-      ],
+      "Owned representation IDs": ["resource-hazard-sites"],
       "Input product IDs": [
         "landmass-topology",
         "geological-provinces",
@@ -703,7 +731,8 @@
         "salt-influence",
         "veil-influence",
         "species-pool",
-        "fauna-geography"
+        "fauna-geography",
+        "natural-regions"
       ]
     },
     {
@@ -738,10 +767,7 @@
       "Stage": "Civilization",
       "Status": "Implemented",
       "V1 outcome provenance": "human.land.found; land.grow; land.gather; land.meet; human.city.growth; human.places.record; land.gather; land.harden; town.initialize; town.maintenance; human.city.growth",
-      "Owned representation IDs": [
-        "population-character",
-        "settlement-records"
-      ],
+      "Owned representation IDs": ["population-character", "settlement-records"],
       "Input product IDs": [
         "landmass-topology",
         "elevation",
@@ -779,9 +805,7 @@
       "Stage": "Civilization",
       "Status": "Implemented",
       "V1 outcome provenance": "human.land.feed; town.cultivation; ecology.human-time",
-      "Owned representation IDs": [
-        "productive-land-geometry"
-      ],
+      "Owned representation IDs": ["productive-land-geometry"],
       "Deformation contract": "Own agricultural use and working-land geometry, not effective surface cover. May explicitly revise effective cover for clearing/cultivation, water for drainage/irrigation geometry, and terrain or soil for bounded terracing/ground preparation where permitted. Preserve natural baseline, author protections, network continuity and affected prior outcomes.",
       "Input product IDs": [
         "settlement-records",
@@ -819,9 +843,7 @@
       "Stage": "Civilization",
       "Status": "Implemented",
       "V1 outcome provenance": "human.land.trade; human.crafts.learn; town.livelihood; human.place-offers",
-      "Owned representation IDs": [
-        "economic-records"
-      ],
+      "Owned representation IDs": ["economic-records"],
       "Input product IDs": [
         "settlement-records",
         "population-character",
@@ -859,9 +881,7 @@
       "Stage": "Civilization",
       "Status": "Implemented",
       "V1 outcome provenance": "human.identity.found; identity.contact; identity.sunder; human.cultures",
-      "Owned representation IDs": [
-        "cultural-regions"
-      ],
+      "Owned representation IDs": ["cultural-regions"],
       "Input product IDs": [
         "settlement-records",
         "population-character",
@@ -897,9 +917,7 @@
       "Stage": "Civilization",
       "Status": "Implemented",
       "V1 outcome provenance": "human.realms.found; realms.spread; human.politics",
-      "Owned representation IDs": [
-        "political-territory"
-      ],
+      "Owned representation IDs": ["political-territory"],
       "Input product IDs": [
         "settlement-records",
         "population-character",
@@ -932,9 +950,7 @@
       "Stage": "Civilization",
       "Status": "Implemented",
       "V1 outcome provenance": "human.land.trade; built.layout; town.movement; real-scale.crossings; real-scale.trails",
-      "Owned representation IDs": [
-        "regional-route-network"
-      ],
+      "Owned representation IDs": ["regional-route-network"],
       "Input product IDs": [
         "settlement-records",
         "economic-records",
@@ -970,9 +986,7 @@
       "Stage": "Civilization",
       "Status": "Implemented",
       "V1 outcome provenance": "human.places; human.events; human.waterworks; human.dam-constraints; town.collective-investment; landmark.maintain",
-      "Owned representation IDs": [
-        "regional-place-records"
-      ],
+      "Owned representation IDs": ["regional-place-records"],
       "Deformation contract": "Commit major work and coherent terrain, material, water, coast, cover, route, hazard and supported magical-source/manifestation amendments when necessary. E.g. dam structure, reservoir and outlets are one result; Hallowed wards require maintained human practice, mass-death Salt requires evidenced origin. Reconcile or flag affected earlier geography, protect authored values.",
       "Input product IDs": [
         "settlement-records",
@@ -1014,9 +1028,7 @@
       "Stage": "Urban composition",
       "Status": "Implemented",
       "V1 outcome provenance": "town.districts/district-programs; town.initialize; town.signals; town.land-competition",
-      "Owned representation IDs": [
-        "district-programs"
-      ],
+      "Owned representation IDs": ["district-programs"],
       "Input product IDs": [
         "settlement-records",
         "population-character",
@@ -1048,9 +1060,7 @@
       "Stage": "Urban composition",
       "Status": "Implemented",
       "V1 outcome provenance": "town.movement/principal-routes; town.districts/district-partition; town.construction/district-ground; town.collective-investment/defensive-enclosures; town.land-competition",
-      "Owned representation IDs": [
-        "city-layout-geometry"
-      ],
+      "Owned representation IDs": ["city-layout-geometry"],
       "Deformation contract": "Where walls, grading, bridges or other works require earthworks or hydrological adjustments, declare and validate bounded amendments to terrain/water and associated feature geometry. Never overwrite fixed approaches without explicit conflict handling.",
       "Input product IDs": [
         "district-programs",
@@ -1075,9 +1085,7 @@
       "Stage": "Street composition",
       "Status": "Implemented",
       "V1 outcome provenance": "town.movement/local-circulation; real-scale.trails; real-scale.crossings; town.signals",
-      "Owned representation IDs": [
-        "local-access-network"
-      ],
+      "Owned representation IDs": ["local-access-network"],
       "Deformation contract": "Local grades and crossings may require bounded terrain/water modifications with declared operations and preservation of parent geometry and protected rights; reconcile affected geometry or flag conflicts.",
       "Input product IDs": [
         "district-programs",
@@ -1107,9 +1115,7 @@
       "Stage": "Street composition",
       "Status": "Implemented",
       "V1 outcome provenance": "town.land-competition/parcel-claims; town.cultivation/local-holdings; town.collective-investment/local-commons-and-works",
-      "Owned representation IDs": [
-        "holding-geometry"
-      ],
+      "Owned representation IDs": ["holding-geometry"],
       "Input product IDs": [
         "local-access-network",
         "district-programs",
@@ -1137,9 +1143,7 @@
       "Stage": "Street composition",
       "Status": "Implemented",
       "V1 outcome provenance": "town.construction/premises; town.livelihood; town.premises-upkeep; town.maintenance; real-scale.settlement",
-      "Owned representation IDs": [
-        "premises-records"
-      ],
+      "Owned representation IDs": ["premises-records"],
       "Deformation contract": "Localized foundations, grading or clearance may amend terrain/cover through declared operations if required; preserve parcel/route constraints and report conflicts.",
       "Input product IDs": [
         "holding-geometry",
@@ -1171,9 +1175,7 @@
       "Stage": "Street composition",
       "Status": "Implemented",
       "V1 outcome provenance": "town.collective-investment; town.sanitation; town.livelihood; town.premises-upkeep; human.place-offers",
-      "Owned representation IDs": [
-        "local-work-records"
-      ],
+      "Owned representation IDs": ["local-work-records"],
       "Deformation contract": "Explicit bounded amendments to related terrain, water, cover, access, holding/premises geometry or supported magical source/manifestation products when needed by a work; preserve protected parent boundaries and existing identities. Commit related revisions together, reconcile or flag incompatible earlier outcomes.",
       "Input product IDs": [
         "local-access-network",
@@ -1199,19 +1201,14 @@
     {
       "Algorithm direction": "Allocate formation sites on accepted rock and structural traces. Build branching crests and saddles, connected plateau and basin interiors, one-sided scarps, vent clusters and impact bowls. Give marine ridges, trenches, transforms and rifts cross-sections along their structural axes.",
       "Authoring controls": "Distribution, prominence, width, branching, shape character and rarity. Keep or redraw a formation, keep its height independently, or request a range, plateau or valley using an anchor, area, rough course or relationship to other geography.",
-      "Input product IDs": [
-        "landmass-topology",
-        "geological-provinces"
-      ],
+      "Input product IDs": ["landmass-topology", "geological-provinces"],
       "Inputs": "Continental topology, geological provinces, structural skeletons, latent relief character, authored landform anchors",
       "Name": "Landforms",
       "Open design": "Define feature-specific shape and overlap rules. Geological structure provides setting; Landforms owns actual terrain-defining morphology, elevation derives measured geometry. No classification process or legacy runtime alias.",
       "Order": 30,
       "Outcome acceptance": "Distinct landform shapes and stable identities produce visibly coherent terrain when elevation realizes them. Reroll elevation without losing selected range, crater or plateau identity and authored geometry.",
       "Outputs": "Identified ranges, plateaus, valleys, basins, scarps, volcanic and impact forms, seamounts and seafloor relief profiles. Local maps retain overlapping parent forms and add outcrops and ledges.",
-      "Owned representation IDs": [
-        "landform-definitions"
-      ],
+      "Owned representation IDs": ["landform-definitions"],
       "Process ID": "landforms",
       "Responsibility": "Generate distinctive terrain-defining landform identities and shape definitions before elevation.",
       "Stage": "Continental geology",
@@ -1225,9 +1222,7 @@
       "Order": 55,
       "Status": "Implemented",
       "Input product IDs": [],
-      "Owned representation IDs": [
-        "world-past"
-      ],
+      "Owned representation IDs": ["world-past"],
       "Responsibility": "Draw the past episodes every process reads to leave the evidence the past would have left; no history is run.",
       "Algorithm direction": "From the seed and three controls draw a high stand, a glacial maximum and a pluvial, each with an age, summer cooling, rain share and sea level. A refined region keeps its world's past.",
       "Authoring controls": "Glaciation, pluvial wetness and high-stand height, each nought to one.",
@@ -1252,9 +1247,7 @@
         "ocean-current-pattern",
         "water-network"
       ],
-      "Owned representation IDs": [
-        "language-families"
-      ],
+      "Owned representation IDs": ["language-families"],
       "Responsibility": "Lay down the language families of the land as a short history: the old families that first spoke over it, the few that later expanded, the pockets of older speech that survived, and the branches each family parted into. The oldest layer is the substrate the land's place names come from; the present layer and its branches are what peoples descend from.",
       "Algorithm direction": "Old layer: homelands by livability in proportion to land (one per 700,000 km² at diversity one), rough-front spread fastest along rivers and lowland, slowed by height, drought and cold, slowest across the sea; first arrival owns the ground. Expansions: as many as the control asks where families can reach one another, before each the family with the most livable ground of others within its reach likeliest; each carries its speech a set reach over easy ground from all its ground, with rough ground and sea far harder for it than for the first spread, and records whom it overran. Pockets: older speech survives where an expansion stalls, keeping its refuge; pockets under 15,000 km² join the speech around them. Branches: each family parts into about one branch per set share of a family's land, plus one per piece of its ground cut off from the rest, parting where travel is longest; each keeps what set it apart. Each family has one of the five atlas naming cultures as its voice, neighbours on different cultures where possible.",
       "Authoring controls": "Diversity: how many families and branches the land holds. Expansions: how many families expanded.",
@@ -1268,6 +1261,7 @@
       "Algorithm direction": "Build biogeographic arenas from connected land, watersheds and marine basins, climate/habitat corridors, isolating barriers and the existing world's evidence of past connection/refugia. Use domain-appropriate dispersal reach: land routes, airborne spores/seeds, migratory flyers, river connectivity, marine current pathways; do not partition every organism by the same mainland boundaries. Establish related founder lineages in viable environments and draw daughter variations where geographic isolation, contrasting ecological opportunities or magical media support them; allow broad lineages and overlapping ranges, not a forced species per habitat or per patch. Choose a limited set of independent primary axes, modeled after V1 district programs: functional nourishment/resource role, morphology/physical scale, movement/dispersal strategy and spatial organization, with an environmental tolerance envelope and a small set of additional weighted eligible traits. Use kingdom-appropriate axis domains rather than imposing identical options on plants, fungi and animals. Plant morphology includes canopy, shrub, herb/grass, mat, aquatic forms; fungi includes subterranean spreading network, fruiting canopy/stalk, shelf, mat/crust and mixed forms; animal morphology/locomotion and social grouping are independent from nutrition and seasonal mobility. For each axis choose among compatible options by seeded weighted draws, not highest score; allow correlated dimensions and valid multiple nutritional strategies without a separate universal species DSL. Traits own their eligibility, conditional functional responses and compatibility (e.g. shade tolerance, coloniality, fire resilience, host specificity, spore spread, giant fruiting bodies, luminous tissues, insulating structures, mineral accumulation); consumers query meaningful traits/capabilities and quantitative parameters rather than branch on species ID or example type. Size, persistence, energy/substrate and physical medium constraints must jointly make the combination viable. Use independent regional ecological style and exaggeration tendencies to weight rare morphology and unusual associations coherently; fantastical features can arise without a magical source when physical interpretation is viable. Magic adaptations/effects must use the established seven domains and their actual medium, never arbitrary new magic bonuses. A fungus can dominate a canopy if its energy supply, moisture, structure and suitable substrate/host or supported amplification make it viable; do not require ordinary tree dominance. Define potential relationships among species through compatible resource roles, host specificity and ecological overlap; actual communities resolve these against co-occurrence. Construct bounded origins and potential range support, not millions of years of evolution or every genome. Use atlas-names for stable names keyed to species identity and origin linguistic context; preserve name/identity on refinement, author names win. No hardcoded bestiary, species preset, literal Earth species list, individual organisms or exhaustive taxonomy.",
       "Authoring controls": "Biological diversity and endemism, geographic turnover, dispersal/connectivity character, prominence of fungi, regional ecological style and degree of physically grounded exaggeration; how familiar the world's creatures are, from a strange world of its own kinds to the bestiary's, and bestiary creatures included or excluded by name; declare or edit a species using axes/traits and desired range or origin, require/prefer ecological association, pin named lineage/species while rerolling communities. Prefer independent controls rather than forcing rare/exotic traits onto every species. Required trait combinations that cannot coexist report conflict.",
       "Input product IDs": [
+        "natural-regions",
         "biome-regions",
         "soil-material",
         "landmass-topology",
@@ -1289,13 +1283,11 @@
       ],
       "Inputs": "Accepted habitat regimes including aquatic support, world past, geographic isolation and former connections, effective physical and magical environments, authored species/lineage/biological character. Naming uses the existing name engine and geographic linguistic context at publication, not a dependency on future civilization.",
       "Name": "Biogeography and species",
-      "Open design": "Implemented: one tree of taxa (lineage, isolate group, species by kind of ground, form by climate). Each kind of member a community needs arises once as a world lineage and spreads by dispersal across water open at the glacial low sea and across rifts; isolated large arenas grow their own. The bestiary (ecology/bestiary.rs, eight entries) places folklore creatures on the ground each species needs under the familiar control; rare and legendary entries are counted by territory (ADR 0022). Signature species belong to distinctive landscapes (land apart, crafted, fungal, salt, heights, desert hearts, great wetlands). Refined maps keep the parent tree and add signatures for landscapes too small for the parent. Names come from the host namer from the tree; every published species record carries its chain. Limitations: microbes appear only in fungal and salt communities; the tree is published as chains on records, not as a table of its own.",
+      "Open design": "Implemented: one tree of taxa (lineage, isolate group, species by kind of ground, form by climate). Each kind of member a community needs arises once as a world lineage and spreads by dispersal across water open at the glacial low sea, across rifts, and across the land's own ranges (ground of 2,000 m and more parts land into arenas; walkers and animal- or water-carried kinds are species apart across a range, flyers and wind-borne kinds cross as one); land with 150,000 km² of a kind's ground that no lineage reached grows its own. Founding, rival and isolation rules are stated constants and unit-tested across seeds. The bestiary (ecology/bestiary.rs, eight entries) places folklore creatures on the ground each species needs under the familiar control; an author can favour a creature over an area, which makes it present and at home there and marks its species favoured; rare and legendary entries are counted by territory (ADR 0022). Signature species belong to distinctive landscapes (land apart, crafted, fungal, salt, heights, desert hearts, great wetlands), their number by the square root of area with no floor or ceiling. Refined maps keep the parent tree and add signatures for landscapes too small for the parent. Names come from the host namer from the tree; every published species record carries its chain. Limitations: microbes appear only in fungal and salt communities; the tree is published as chains on records, not as a table of its own.",
       "Order": 155,
       "Outcome acceptance": "A DM finds in any area of play the world's staple lineages in local forms and a broad choice of signature species tied to their places; staples reach most continents their dispersal and the land's history allow; isolated land holds related but distinct species. Bestiary creatures appear where their ground is and readers recognise them; composed lineages combine axes and traits into distinctive forms, not renamed Earth animals. Names and trait identity survive refinement. A fungal-dominated wetland, unusual canopy or exceptional microbial landscape can arise from real compatible conditions and species traits without a hardcoded scene. Same biological identity supplies plant/fungal cover and fauna relationships. No individual population tracking.",
       "Outputs": "A tree of taxa and the living kinds placed on the land (species, or forms of species), for flora, fungi, fauna and microbes: trait composition, size, environmental envelope, roles, dispersal, haunts narrower than their regimes, and for rare creatures how they are counted. Signature records tying lineages to distinctive landscapes. Potential ranges are not actual populations. Composed lineages are named by the atlas naming engine; bestiary creatures keep the names readers know.",
-      "Owned representation IDs": [
-        "species-pool"
-      ],
+      "Owned representation IDs": ["species-pool"],
       "Process ID": "biogeography",
       "Responsibility": "Create a world-specific biological identity tree and its geographic origins, related lineages and viable dispersal supports. Compose the world's own lineages from independently composable functional axes and eligible traits, and place the bestiary's expected creatures where their ground is. Own species identity and potential occurrence, not actual occupied population density or cover.",
       "Stage": "Ecology",
@@ -1322,17 +1314,16 @@
         "pressure-influence",
         "greenwood-influence",
         "salt-influence",
-        "veil-influence"
+        "veil-influence",
+        "natural-regions"
       ],
       "Inputs": "Species pool and its functional traits/potential dispersal, realized plant/fungal/ground cover and biological community character, habitat regimes, effective terrain/water/ice, climate seasonal contrast, marine currents and actual magic; inherited/author population ranges and protected wildlife.",
       "Name": "Fauna and wildlife geography",
-      "Open design": "Implemented: occupancy per animal species from food (cover, fungi, water) or prey occupancy for hunters and scavengers; ranges by grouping (herd, territory, haunt, colony with breeding grounds, waters); migrants get summer and winter ranges joined by a least-cost route. Creatures counted one by one (ADR 0022) divide their ground into territories by the room it holds, spread evenly, held by their rarity's share; each held territory is a lair or grove instead of ranges, and a refined map keeps its parent's lairs. Havens list each distinctive landscape's signature species; communities describe each biome region's dominant plants, fungi and ranging animals and are shown on the region. Wildlife publishes on its own layer; herd grounds, rookeries, havens, lairs and groves are named places. Limitation: the viewer shows species lists and chains only as raw attributes.",
+      "Open design": "Implemented: one food web in order. Plant and fungus eaters' density is an absolute share of what the richest ground feeds their kind (cover food x species abundance x control), the same on every map; creatures counted one by one (ADR 0022) have room for the territories their ground's food, prey or growth adds up to over their stated territory, spread evenly and held by their rarity's share or 0.8 in an author's favoured area; held hunters' lairs halve their prey's density in the territory; lesser hunters then live on the prey left. Ranges are whole natural regions: a kind holds a region where it is met (0.1 density or more) over at least half its ground, at a standing of its mean density; in each region only the kind of greatest standing for each way of living (herd, territory, haunt, foraging) draws, and one kind's held regions that meet are one range; fish hold waters undrawn. The world draws herd ranges only; a refined map keeps its parent's ranges and lairs with their identities and draws every way of living on the regions they leave. Migrants summer on regions whose coldest month falls below −3 °C and winter on the rest, joined by a least-cost route; a colony's foraging range holds one breeding ground drawn as a point. Every holding is recorded for resources. Each held territory is a lair or grove (a point) recording its prey and favour. Danger: each station's chance of meeting harm (harmful kinds a quarter of their density, deadly kinds all of it, lair holders surely at the lair falling to the territory's edge, combined as independent meetings) and the kind most to fear; dangerous country is the natural regions where harm is more likely than not over half the ground under one kind, joined by kind. Species records carry peril, yields and how a kind can be kept, for later processes. The world's species and fixed wildlife places are named first, world-wide, so their names hold on every map. Communities describe each shown biome region's dominant plants, fungi and ranging animals and are shown on the region. Wildlife publishes on its own layer; herd grounds, rookeries, lairs and groves are named places. Limitation: the viewer shows species lists and chains only as raw attributes.",
       "Order": 165,
       "Outcome acceptance": "Real World/Region maps show recognizable wildlife areas: open grazing/herd ranges, woodland browsers, predators tied to prey, wetland or coastal colonies, connected river/marine populations, sparse refugial/rare species, and coherent seasonal ranges/corridors where supported. Two valid rerolls vary population organization while preserving trait identity and physical geography. Local map queries identify actual likely wildlife and cover context, with distinct seasonal presence and abundance, without animal individuals, exact counts or unrelated new species. A fungal-dominant landscape hosts viable associated animals and specific feeders/symbionts rather than generic forest fauna.",
-      "Outputs": "Species-keyed community/range regions, relative local abundance and group concentration, habitat/foraging/breeding/refuge areas, linked seasonal range and broad migration corridors, herd and colony support, aquatic population reaches and predator/prey/host relationship evidence; havens of distinctive landscapes, lairs and groves of creatures counted one by one with their salience, and each biome region's community. Not exact numbers of animals, individual herd entities with members, encounter spawns or daily tracks; a named creature is an individual owned by notables.",
-      "Owned representation IDs": [
-        "fauna-geography"
-      ],
+      "Outputs": "Species-keyed community/range regions, relative local abundance and group concentration, habitat/foraging/breeding/refuge areas, linked seasonal range and broad migration corridors, herd and colony support, aquatic population reaches and predator/prey/host relationship evidence; lairs and groves of creatures counted one by one with their salience, and each biome region's community. Not exact numbers of animals, individual herd entities with members, encounter spawns or daily tracks; a named creature is an individual owned by notables.",
+      "Owned representation IDs": ["fauna-geography"],
       "Process ID": "fauna",
       "Responsibility": "Realize animal species populations as geographic communities, herd/range areas, seasonal movement, colonies and habitat associations. Own wildlife occurrence and relative population character, not animal individuals, agents, encounters, hunting or civilization.",
       "Stage": "Ecology",

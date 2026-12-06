@@ -5,7 +5,8 @@
 //! crafts through [`Magic`], and the world's own products through the changes the crafts
 //! command of them.
 use crate::{
-    hydrology::{Amendment, StationGrid},
+    forming::{level, Contour, Edge},
+    hydrology::Amendment,
     magic_foundations::Source,
     spatial::Point,
     stage::ProcessFeature,
@@ -17,7 +18,6 @@ mod aurora;
 mod fire;
 mod greenwood;
 mod hallowed;
-pub(crate) mod lattice;
 mod meeting;
 mod pressure;
 mod salt;
@@ -25,14 +25,183 @@ mod salt;
 pub(crate) mod testing;
 mod veil;
 mod view;
-pub use view::{GroundAlteration, Magic};
+pub use view::{AirReader, GroundAlteration, Magic};
 
-/// The ground a craft runs on: the drainage station lattice sampled on the terrain as
-/// ice, water and every earlier owner left it.
+/// The ground a craft runs on: the terrain as ice, water and every earlier owner left it,
+/// read at points, and the map's land.
 pub(crate) struct Ground<'a> {
     pub d: &'a crate::hydrology::Domain<'a>,
-    pub m: &'a crate::hydrology::Mesh,
     pub seed: u64,
+    /// Metres between the terrain's readings, which the crafts form their ground at.
+    reading_m: f64,
+    land: Option<Geometry>,
+}
+impl<'a> Ground<'a> {
+    pub fn new(
+        d: &'a crate::hydrology::Domain<'a>,
+        seed: u64,
+        reading_m: f64,
+    ) -> Result<Self, String> {
+        // The land is where the ground stands above the sea: the coast as it is, unmoved
+        // by noise.
+        let coast = |p: Point| d.coast(onto(d, p));
+        let still = Edge {
+            seed,
+            purpose: "craft land",
+            pull_m: 0.,
+            scale_m: 0.,
+            mesh_m: reading_m,
+        };
+        let contour = Contour {
+            level: 0.,
+            above: true,
+            mesh_m: reading_m,
+        };
+        let land = level(d.kernel, &d.outline, &coast, contour, &still)?;
+        Ok(Self {
+            d,
+            seed,
+            reading_m,
+            land,
+        })
+    }
+    pub fn k(&self) -> &'a dyn atlas_map::spatial::SpatialKernel {
+        self.d.kernel
+    }
+    /// The map's land, if it has any.
+    pub fn land(&self) -> Option<&Geometry> {
+        self.land.as_ref()
+    }
+    /// The ground and climate at a point, read as `onto` places it.
+    pub fn site(&self, p: Point) -> Result<crate::hydrology::Site, String> {
+        (self.d.sample)(onto(self.d, p))
+    }
+    pub fn on_land(&self, p: Point) -> Result<bool, String> {
+        Ok(self.d.coast(onto(self.d, p))? >= 0.)
+    }
+    /// The terrain reading the crafts form their ground at.
+    pub fn mesh_m(&self) -> f64 {
+        self.reading_m
+    }
+    /// The world's edge noise for `purpose`.
+    pub fn edge(&self, purpose: &'a str) -> Edge<'a> {
+        Edge::of_map(self.seed, purpose, self.mesh_m())
+    }
+    /// `g`'s land, if any: a craft of the land keeps to it.
+    pub fn ashore(&self, g: &Geometry) -> Result<Option<Geometry>, String> {
+        let Some(land) = &self.land else {
+            return Ok(None);
+        };
+        areal(
+            self.k()
+                .overlay(g, land, atlas_map::spatial::Overlay::Intersection)?,
+        )
+    }
+    /// Points along the edge of `area`, two terrain readings apart: where something
+    /// carried off it sets out.
+    pub fn rim(&self, area: &Geometry) -> Result<Vec<Point>, String> {
+        let k = self.k();
+        let rim = match area {
+            Geometry::Point { .. } | Geometry::MultiPoint { .. } => {
+                return Ok(vec![crate::spatial::xy(k.interior_position(area)?)])
+            }
+            _ => match atlas_map::regions::polygon(area.clone()) {
+                Some(area) => k.boundary(&area)?,
+                None => None,
+            },
+        };
+        let Some(rim) = rim else {
+            return Ok(vec![]);
+        };
+        let n = (k.length(&rim)? / (2. * self.mesh_m())).ceil().max(1.) as usize;
+        (0..n)
+            .map(|s| Ok(crate::spatial::xy(k.line_at(&rim, s as f64 / n as f64)?)))
+            .collect()
+    }
+    /// The way the ground falls at `p`, as a unit heading; none where it is level.
+    pub fn downhill(&self, p: Point) -> Result<Option<Point>, String> {
+        self.falling(p, &|s| s.height)
+    }
+    /// The way `of` the ground's site falls at `p`, as a unit heading; none where it is
+    /// level, or where reading it would leave the map.
+    pub fn falling(
+        &self,
+        p: Point,
+        of: &dyn Fn(&crate::hydrology::Site) -> f64,
+    ) -> Result<Option<Point>, String> {
+        let h = self.mesh_m();
+        let around = [
+            [p[0] + h, p[1]],
+            [p[0] - h, p[1]],
+            [p[0], p[1] + h],
+            [p[0], p[1] - h],
+        ];
+        if !around.iter().all(|&q| self.d.holds(q)) {
+            return Ok(None);
+        }
+        let mut v = [0.; 4];
+        for (slot, &q) in v.iter_mut().zip(&around) {
+            *slot = of(&self.site(q)?);
+        }
+        Ok(unit([v[1] - v[0], v[3] - v[2]]))
+    }
+    /// `g`'s sea, if any.
+    pub fn at_sea(&self, g: &Geometry) -> Result<Option<Geometry>, String> {
+        match &self.land {
+            Some(land) => areal(self.k().overlay(
+                g,
+                land,
+                atlas_map::spatial::Overlay::Difference,
+            )?),
+            None => Ok(Some(g.clone())),
+        }
+    }
+}
+/// Where the ground at `p` is read: past the map's frame, at the nearest point of it,
+/// across the seam of a world that wraps. A form's working lattice reaches a step past
+/// its area, and the ground carries on past the frame as it stands at its edge.
+fn onto(d: &crate::hydrology::Domain<'_>, p: Point) -> Point {
+    let b = d.bounds;
+    let x = match d.wrap {
+        Some(w) if b.2 - b.0 >= w - 1e-6 => b.0 + (p[0] - b.0).rem_euclid(w),
+        _ => p[0].clamp(b.0, b.2),
+    };
+    [x, p[1].clamp(b.1, b.3)]
+}
+/// `v` as a unit heading; none where it has no length.
+fn unit(v: Point) -> Option<Point> {
+    let n = v[0].hypot(v[1]);
+    (n > 1e-12).then(|| [v[0] / n, v[1] / n])
+}
+/// The way the wind blows at `p`, from a wind reader, as a unit heading.
+fn downwind(wind: &dyn Fn(Point) -> Option<Point>, p: Point) -> Option<Point> {
+    wind(p).and_then(unit)
+}
+/// The union of `shapes`, none where there are none.
+fn union(
+    k: &dyn atlas_map::spatial::SpatialKernel,
+    shapes: &[Geometry],
+) -> Result<Option<Geometry>, String> {
+    if shapes.is_empty() {
+        Ok(None)
+    } else {
+        k.union_all(shapes)
+    }
+}
+/// The areal part of an overlay's result, if it has one.
+fn areal(g: Option<Geometry>) -> Result<Option<Geometry>, String> {
+    Ok(g.and_then(atlas_map::regions::polygon))
+}
+/// The separate pieces of an area.
+fn pieces(g: Geometry) -> Vec<Geometry> {
+    match g {
+        Geometry::MultiPolygon { coordinates } => coordinates
+            .into_iter()
+            .map(|coordinates| Geometry::Polygon { coordinates })
+            .collect(),
+        Geometry::Polygon { .. } => vec![g],
+        _ => vec![],
+    }
 }
 /// Realize one craft process on its ground from the terrain and the products it declares
 /// among its reads.
@@ -308,6 +477,16 @@ impl Landscape {
     pub fn craft(&self) -> Craft {
         self.kind.craft()
     }
+    /// Degrees warmer (below nought, cooler) and millimetres a year wetter the landscape
+    /// makes the air over it.
+    pub fn air(&self) -> (f64, f64) {
+        match self.craft() {
+            Craft::Fire => fire::air(self.kind, self.strength),
+            Craft::Aurora => aurora::air(self.kind, self.strength),
+            Craft::Pressure => pressure::air(self.kind, self.strength),
+            _ => (0., 0.),
+        }
+    }
 }
 /// What happens where two crafts meet: a process of its own, never a net of the two.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -432,32 +611,10 @@ impl WorldChange {
         }
     }
 }
-/// A craft's stock on the drainage stations, read anywhere by interpolation.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct CraftField {
-    pub grid: StationGrid,
-    pub stock: Vec<f32>,
-}
-impl CraftField {
-    pub fn at(&self, p: Point) -> f64 {
-        self.grid.blend(&self.stock, p)
-    }
-}
-/// How a craft changes the air over the ground it holds, station by station: degrees
-/// warmer (below nought, cooler) and millimetres more water a year.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AirChange {
-    pub grid: StationGrid,
-    pub warming_c: Vec<f32>,
-    pub wetting_mm: Vec<f32>,
-}
 /// What one craft made of a map.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CraftProduct {
-    pub field: Option<CraftField>,
-    pub air: Option<AirChange>,
     pub landscapes: Vec<Landscape>,
     pub meetings: Vec<Meeting>,
     /// Sources this craft bound to the medium it realized them in.

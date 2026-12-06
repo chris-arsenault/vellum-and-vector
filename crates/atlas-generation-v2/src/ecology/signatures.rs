@@ -5,7 +5,7 @@
 //! Each grows out of its place: it bears the mark of its ground and leans further from
 //! the ordinary than the world's staples, and each carries something a game can turn
 //! on, a danger, a value or a spectacle.
-use super::lineages::{Kind, Pool};
+use super::lineages::{Crossing, Kind, Pool};
 use super::species::*;
 use super::*;
 
@@ -27,7 +27,10 @@ const APART_M: f64 = 150_000.;
 /// Metres above the sea that make heights.
 const HEIGHTS_M: f64 = 2_200.;
 /// Square kilometres of landscape for each signature it holds, before the diversity
-/// control: the number grows with the square root of its size.
+/// control: the number grows with the square root of its size, as species counts grow
+/// with area. At the default diversity a landscape of about 1,000 km² holds one, 16,000
+/// km² two, 64,000 km² four; one too small to round to one holds none of its own and
+/// keeps only what reached it.
 const KM2_PER_SIGNATURE: f64 = 4_000.;
 
 /// A distinctive landscape.
@@ -35,7 +38,7 @@ struct Place {
     kind: Distinct,
     cells: Vec<usize>,
 }
-impl Pool<'_, '_> {
+impl Pool<'_> {
     /// Found the signature species of every distinctive landscape, leaving out those a
     /// parent map already gave signatures of their kind: `held` marks each station with
     /// the kinds of landscape whose signatures it holds, a bit for each.
@@ -61,13 +64,11 @@ impl Pool<'_, '_> {
             _ => 0.01,
         }
     }
-    fn km2(&self) -> f64 {
-        (self.s.land.spacing() / 1_000.).powi(2)
-    }
-    /// The distinctive landscapes of the map.
+    /// The distinctive landscapes of the map: each land arena standing apart, and each
+    /// group of neighbouring places of one distinctive kind — a body joining the region
+    /// that holds it.
     fn distinct(&self) -> Vec<Place> {
-        let land = self.s.land;
-        let km2 = self.km2();
+        let n = self.km2.len();
         let mut places = vec![];
         // Whether land stands apart is a question of the whole world; a refined map
         // does not see the land beyond its frame.
@@ -75,12 +76,11 @@ impl Pool<'_, '_> {
         for (a, arena) in self.arenas.iter().enumerate().filter(|_| world) {
             let a = a as u16;
             let mut near = self.links.iter().filter(|l| l.a == a || l.b == a);
-            let apart = near.all(|l| !l.rift && l.water_m >= APART_M);
-            let area = arena.stations as f64 * km2;
-            if arena.kind != ArenaKind::Land || !apart || area > ISLAND_KM2 {
+            let apart = near.all(|l| l.crossing == Crossing::Sea && l.metres >= APART_M);
+            if arena.kind != ArenaKind::Land || !apart || arena.km2 > ISLAND_KM2 {
                 continue;
             }
-            let cells: Vec<usize> = (0..land.len())
+            let cells: Vec<usize> = (0..n)
                 .filter(|&i| self.arena[i] == a + 1 && self.habitat[i].is_some())
                 .collect();
             if !cells.is_empty() {
@@ -90,9 +90,36 @@ impl Pool<'_, '_> {
                 });
             }
         }
-        let labels: Vec<u8> = (0..land.len()).map(|i| self.label(i)).collect();
-        for (label, cells) in self.s.m.groups(&labels) {
-            let kind = match label {
+        places.extend(self.landscapes());
+        places
+    }
+    /// Groups of neighbouring places of one distinctive kind — regions across their
+    /// links, a body with the region holding it — each large enough for its kind.
+    fn landscapes(&self) -> Vec<Place> {
+        let n = self.km2.len();
+        let labels: Vec<u8> = (0..n).map(|i| self.label(i)).collect();
+        let regions = self.natural.regions.len();
+        let mut joins = Joins::new(n);
+        let pairs = self
+            .natural
+            .links
+            .iter()
+            .map(|l| (l.a as usize, l.b as usize))
+            .chain(
+                self.natural
+                    .bodies
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(b, body)| Some((regions + b, body.region? as usize))),
+            );
+        for (a, b) in pairs {
+            if labels[a] != 0 && labels[a] == labels[b] {
+                joins.join(a, b);
+            }
+        }
+        let mut places = vec![];
+        for cells in joins.groups(|i| labels[i] != 0) {
+            let kind = match labels[cells[0]] {
                 1 => Distinct::Fungal,
                 2 => Distinct::Salt,
                 3 => Distinct::Heights,
@@ -100,26 +127,26 @@ impl Pool<'_, '_> {
                 5 => Distinct::Wetland,
                 _ => Distinct::Crafted,
             };
-            if cells.len() as f64 * km2 >= (least_km2(kind) * self.scale()).max(km2) {
+            if self.area(&cells) >= least_km2(kind) * self.scale() {
                 places.push(Place { kind, cells });
             }
         }
         places
     }
-    /// The kind of distinctive landscape station `i` belongs to: one label for each, and
+    /// The kind of distinctive landscape place `i` belongs to: one label for each, and
     /// one for each craft's ground.
     fn label(&self, i: usize) -> u8 {
-        let land = self.s.land;
-        let Some(h) = self.habitat[i].filter(|_| land.land(i)) else {
+        let Some(h) = self.habitat[i].filter(|_| !self.water(i)) else {
             return 0;
         };
         if medium(h).is_some() {
             return 10 + h as u8;
         }
+        let height = self.natural.conditions(self.place(i)).height_m;
         match Family::of(h) {
             Family::Fungal => 1,
             Family::Saline => 2,
-            _ if f64::from(land.height[i]) >= HEIGHTS_M => 3,
+            _ if height >= HEIGHTS_M => 3,
             _ if h == Habitat::Desert => 4,
             Family::Wet => 5,
             _ => 0,
@@ -128,12 +155,14 @@ impl Pool<'_, '_> {
     /// The signature species of one landscape, the kingdoms taking turns.
     fn signify(&mut self, place: &Place) {
         let first = *place.cells.iter().min().unwrap();
-        let landscape = self.d.id("distinct landscape", first);
+        let landscape = Id::v5(
+            self.natural.shape(self.place(first)).2,
+            format!("distinct landscape {:?}", place.kind).as_bytes(),
+        );
         let draw = Chance::for_seed(self.seed, "signature species").about(&landscape.to_bytes());
-        let area = place.cells.len() as f64 * self.km2();
-        let n = ((area / KM2_PER_SIGNATURE).sqrt() * (0.6 + 0.8 * self.c.diversity))
-            .round()
-            .clamp(2., 8.) as usize;
+        let area = self.area(&place.cells);
+        let n =
+            ((area / KM2_PER_SIGNATURE).sqrt() * (0.6 + 0.8 * self.c.diversity)).round() as usize;
         let habitat = self.common_habitat(&place.cells);
         let family = Family::of(habitat);
         let arena = self.arena[first].saturating_sub(1);
@@ -204,7 +233,7 @@ impl Pool<'_, '_> {
             }
             traits.sort();
             traits.dedup();
-            let point = self.s.point(t.station);
+            let point = self.points[t.place];
             let word = descriptor(kind.0, kind.2, kind.1);
             let species = Id::v5(id, b"species");
             self.taxa.push(Taxon {
@@ -258,8 +287,9 @@ impl Pool<'_, '_> {
                 origin: point,
                 voice: None,
                 pinned: false,
+                favoured: false,
             };
-            self.place(base, &place.cells, true);
+            self.place_species(base, &place.cells, true);
             self.signatures.push(Signature {
                 lineage: id,
                 place: place.kind,

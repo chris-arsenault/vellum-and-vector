@@ -1,10 +1,13 @@
-//! Runs the processes that work on the drainage station lattice of the ground as
-//! everything before them left it: the language families and the magical crafts.
+//! Runs the processes that work on the ground as everything before them left it: the
+//! language families and the magical crafts, both on the ground read at points via
+//! `forming` (zero drainage station lattice).
 use super::*;
 use crate::{
     crafts::{self, Ground},
-    hydrology::{Domain, Mesh},
+    hydrology::Domain,
+    languages::LanguageInputs,
 };
+use atlas_map::Geometry;
 
 pub(super) fn languages(
     k: &dyn SpatialKernel,
@@ -21,11 +24,31 @@ pub(super) fn languages(
     let terrain = g.terrain_before(k, Some(up.owner()))?;
     let climate = physical::station_climate(up)?;
     let d = Domain::new(k, &terrain, stage.settings, lineage, &climate)?;
-    let m = Mesh::sample(&d, seed)?;
-    let ground = Ground { d: &d, m: &m, seed };
+    let land_geoms: Vec<Geometry> = terrain
+        .continents
+        .land
+        .iter()
+        .map(|m| m.geometry.clone())
+        .collect();
+    let land_union = if land_geoms.is_empty() {
+        None
+    } else {
+        k.union_all(&land_geoms)?
+    };
+    let inputs = LanguageInputs {
+        kernel: k,
+        frame: terrain.frame,
+        wrap: terrain.coordinates().width(),
+        outline: &d.outline,
+        land: land_union.as_ref(),
+        mesh_m: terrain.reading_m(),
+        lineage,
+        seed,
+        sample: &|p| (d.sample)(p),
+        water: up.get()?,
+    };
     Ok(Outcome::Families(LanguageFamilies::spread(
-        &ground,
-        up.get()?,
+        &inputs,
         &stage.controls::<LanguageFamilies>()?,
     )?))
 }
@@ -42,8 +65,7 @@ pub(super) fn craft(
     let terrain = g.terrain_before(k, Some(id))?;
     let climate = physical::station_climate(up)?;
     let d = Domain::new(k, &terrain, stage.settings, lineage, &climate)?;
-    let m = Mesh::sample(&d, seed)?;
-    let ground = Ground { d: &d, m: &m, seed };
+    let ground = Ground::new(&d, seed, terrain.reading_m())?;
     macro_rules! run {
         ($variant:ident, $ty:ty) => {{
             let c = stage.controls::<$ty>()?;

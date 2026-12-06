@@ -166,7 +166,7 @@ pub(super) fn framework(
                     // Stacked flows of a lava plateau end in a stair of terraces.
                     steps: if f.kind == Shape::LavaPlateau {
                         4. + roll.one_of([6., 0.], 4) as f64
-                    } else if p.material == Material::Volcanic {
+                    } else if p.crust == Crust::Volcanic {
                         3.
                     } else {
                         1.
@@ -177,7 +177,7 @@ pub(super) fn framework(
         Shape::Crater => {
             f.framework = Some(Framework::Impact {
                 fill: roll.between([0., 0.], [0.06, 0.81]),
-                complex: f.width > 9_000. && p.material != Material::ShelfSediment,
+                complex: f.width > 9_000. && p.crust != Crust::ShelfSediment,
                 preservation: roll.between([1., 0.], [0.45, 1.]),
             })
         }
@@ -419,7 +419,7 @@ fn platforms(
     for p in rock
         .provinces
         .iter()
-        .filter(|p| !p.material.marine() && p.corridors.edges.is_empty())
+        .filter(|p| !p.crust.marine() && p.corridors.edges.is_empty())
     {
         continents.entry(p.parent).or_default().push(p);
     }
@@ -550,7 +550,7 @@ fn discrete_sites(
         };
         let radius =
             (area.sqrt() * site.between([2., 2.], [0.018, 0.075])).min(220_000.) * (0.7 + c.width);
-        let volcanic = matches!(p.material, Material::Volcanic)
+        let volcanic = matches!(p.crust, Crust::Volcanic)
             || p.corridors
                 .edges
                 .first()
@@ -570,10 +570,10 @@ fn discrete_sites(
             group.field(&mut forms, center, radius, site, Shape::CinderCone)?;
         } else if volcanic {
             group.vents(&mut forms, center, radius, site)?;
-        } else if p.material.marine() || site.indexed(8) < c.rarity * 0.5 {
+        } else if p.crust.marine() || site.indexed(8) < c.rarity * 0.5 {
             // An impact lands on any rock; elsewhere the rock decides what stands out.
             group.field(&mut forms, center, radius, site, Shape::Crater)?;
-        } else if p.material == Material::Sedimentary {
+        } else if p.crust == Crust::Sedimentary {
             group.field(&mut forms, center, radius, site, Shape::Mesa)?;
         } else {
             group.field(&mut forms, center, radius, site, Shape::Inselberg)?;

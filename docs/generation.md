@@ -21,48 +21,202 @@ rows with `sulion dataset read <path>`.
 
 ## Stages after geology
 
-The candidate selects a strategy for each outcome at the map's scale. Magical sources
-provide physical forcing to temperature, ocean circulation, wind and moisture. Ice and
-drainage use that climate and terrain. Soils, biomes, species, cover, fauna and resources
-then supply settlement, land use, trade, affiliation, territory, routes and regional
-works.
+The candidate selects a strategy for each outcome at the map's scale.
+`ProcessSpec.reads` supplies the later stages' dependency order, revision lineage
+and allowed upstream reads. An undeclared read returns an error.
 
-Ecology works on the drainage stations. Soils sample them once into a landscape that
-every later ecology owner reads: each station's height, slope, hollowness, upslope area,
-the water its drainage reaches, how far above that water it stands, the rock under it
-and what water, ice or the sea laid on it. Routing fills hollows to their spill, so
-closed basins are known.
+Climate runs wind, ocean circulation, temperature and moisture in that order. Wind
+responds to pressure and terrain. Its published overlays show speed and arrowed
+streamlines. Wind stress drives ocean circulation, with streamlines showing the
+resulting currents. Temperature reads wind and currents, and moisture reads all
+three. Magical sources provide physical forcing to the climate processes.
 
-- **Soils** derive each property on its own: depth from weathering, erosion and creep
-  gathering at the foot of a slope; texture from rock and deposit; drainage from texture,
-  slope, height above water and how much water gathers; salt in dry closed hollows and
-  around salt lakes; nutrients, organic matter and how fast fungi and microbes decay
-  what falls. Ground that stays wet is a river's gley, a groundwater fen or a rain-fed
-  bog by the water that keeps it wet. Alluvium above the flood stage is a terrace; below
-  it, floodplain. The soil kind is read from these properties.
-- **Biomes** admit, at each station, the regimes its limits allow. Each limit holds on its
-  own: summer warmth and season length, winter cold, water against demand with the soil's
-  store and a reachable water table, the dry season, flooding and airless ground, salt
-  and rooting depth. Fungal canopies are possible where organic, moist ground decays.
-  Seeded fronts of each admitted regime compete over the land. They move faster where a
-  regime suits the ground and where its region leans to it. The same terrain can
-  therefore hold closed forest or open woodland, marsh or fungal mire. Crafts give their
-  ground the lore habitats of their media. Sheltered floors and footslopes favour the
-  regimes the great cold or the pluvial favoured. Water stations hold shallows, shelf,
-  deep sea or lake water.
+Ice and drainage use the climate and terrain. Soils, biomes, species, cover, fauna
+and resources then supply settlement, land use, trade, affiliation, territory, routes
+and regional works.
+
+Ecology works on places and keeps no lattice of its own. A place is a natural region,
+or a body an earlier process placed within or across them: a river's plain, a lake, a
+salt pan or old lake bed, a volcano, a craft's landscape, the sea over the shelf and
+beyond it. Each place carries what it holds, the earlier products integrated over its
+shape: the terrain read at its own sampling inside the polygon gives the place's span,
+mean slope, lowest ground and its catena — the share of its ground in each fifth of its
+height, floor to crest, each with the air over it; the lithology gives its rock, the
+water's and ice's fields its deposit, and exact overlays its lakes, floodplains, coast,
+closed hollows and craft landscapes. Regions are linked where they meet, each link
+with the lowest point of the shared edge, its pass. A question at a point finds the
+place holding it. Rock, deposit and soil facts come from the catalogues in
+`atlas-materials`.
+
+- **Rock** is the lithology's (`structure::Lithology`): each province lays its crust's
+  suite of rocks, each its share of the ground — bands repeating every 90 km across a
+  fold belt's strike (slate, schist, marble, quartzite, gneiss), and bodies elsewhere:
+  sandstone, limestone, shale and mixed beds in a basin, gneiss with granite plutons in
+  a shield, basalt and tuff in a lava field. The fields are fixed to the world and keyed
+  to each province, so a region reads the same rock. Drainage reads how readily the
+  rock at each point passes water (its pores, cracks and solution channels), Fire how
+  fast its warmth runs along the rock's cracks, local outcrops how hard the province's
+  rocks are, and soils how the rock weathers. Relief and grain are the crust's own:
+  they come from its tectonic setting, not its rocks.
+- **Places take the form their cause gives them** (`forming`). A process names the form
+  and its measures: a **corridor** about a line as wide as asked along it (a river's
+  plain, an ore belt, placer gravels); **around** an area's edge or a **shore** inside
+  or outside it (a volcanic field, a storm coast); a **halo** about a point as far as
+  asked in each direction (a territory); a **level** of a field within an area (a
+  basin's floor, a range above its hard winters, an upwelling bank); a **reach** down or
+  up a line network (the rivers below a goldfield); a **plume** carried along a field
+  and widening (loess downwind); and **growth** from seeds where spread decides. Each
+  builds its ground from the earlier feature's own geometry, its edge moved by the
+  world's noise, so places that meet read the same noise.
+- **Growth** (`forming::form`) forms places the way continents are. A process gives the
+  library its style of place: seeds an earlier feature set or chance scattered, what a front
+  favours (a density), the toll in metres it pays to cross a boundary, how its
+  direction drags it (against the wind), and either a partition of the ground or each
+  place's own area or reach. Fronts from every seed advance at once by least travel
+  time over a working mesh laid for the call alone, sped and slowed by a noise field
+  fixed to the world (knight's moves keep its distances round). In a partition each
+  point goes to the front that reaches it first, so on even ground the edge between two
+  seeds is their bisector and a boundary tolled T metres holds the edge up to T / 2
+  back: a toll larger than the seeds stand apart keeps the edge on its line. A place's
+  edge is where its arrival meets its neighbour's or its own stop, interpolated between
+  mesh points, then moved by a world-fixed warp held still at fixed edges; where three
+  places meet in one mesh square their edges meet at its middle. Ground no seed reaches
+  — an island — is a place of its own; a place below the least size joins the neighbour
+  across its weakest edge. `forming::statistics` reports count, sizes, coverage,
+  overlap, gaps, how closely edges keep to a line and how rough they are.
+- **Natural regions** (`ecology/regions.rs`) divide the land into the few large places
+  every later process works on; the edges are geography's:
+  - each landmass is cut where its crust changes;
+  - landform bodies cut it next. A range's body is the ground within its reach (1.35
+    widths of its crests, beyond which it adds no height) above its foot — the lower
+    quarter of the lowland around its reach, the shore where it runs into the sea, plus
+    300 m — edged by the terrain's contour at that height and only where joined to its
+    crests; a plateau's or basin's is its footprint; then ice caps;
+  - on a world, smooth climate contours cut the rest, traced on the climate at the
+    terrain's sampling: the treeline (warmest month 10 °C, which also cuts a range's
+    summits off as its alpine belt), the coldest month at −3 °C and 18 °C, and water
+    against demand at 0.2 and 0.5.
+
+  Each piece at least the map's least region (20,000 km² on a world, 500 on a region, 5
+  finer) seeds a region, formed over the land (`ecology/regions/formed.rs`). Crossing
+  from one piece's character to another's is tolled in sides L of the least region: a
+  landform's edge 8 L, a change of rock 4 L, a climate line L. Landform edges and rock
+  contacts hold on their lines, climate lines bend where seeds stand far from them, and
+  smaller pieces are taken by the regions around them across their weakest edge. The
+  coast is an edge exactly; an island too small to seed one is a region of its own.
+
+  A refined map keeps its parent's regions with their identities, cut to its frame, as
+  parts no region crosses, and divides them only by bodies smaller than its parent's
+  least region. River plains are bodies, never regions. The sea beyond the land is two
+  places, the shelf and the deep ocean, parted at the 200 m contour of the sea floor.
+
+- **Soils.** Each place holds a catena: one soil for each of its five levels, formed by
+  the hillslope rules on that level's air, slope and height above the place's lowest
+  ground, its catchment the slope's run down to that ground and never beyond the place.
+  A crest is convex and sheds, a foot concave and gathers. Its parent is the place's
+  rock, or a deposit: a water-laid deposit on the floor and foot, till and loess on
+  every level. Depth comes from how fast the rock weathers and what it leaves
+  undissolved, stripped by slope; texture from the rock's quartz or the deposit;
+  nutrients from the bases less what rain beyond demand washes out; drainage from
+  texture, slope, height above water and closed hollows; salt in dry closed hollows.
+  The kind is read from the properties, then the parent. A river's plain holds alluvium,
+  a salt pan or old lake bed lake clay in a closed hollow, a volcano basalt; lakes and
+  the sea hold no soil. A point's soil is its place's at the level its height stands at.
+- **Loess** is laid as sheets. A place lifts dust where it is dry or holds outwash: as
+  deep at its downwind edge as its silt and its stretch along the wind give, thinning to
+  a third every 200 km, so the sheet reaches as far as two metres of it holds. The sheet
+  is formed from seeds a tenth of that reach apart on the source's downwind edge (just
+  inside it where the source holds dust, just beyond it where it does not), each
+  carried that far. A step costs four times more the further it turns from the local
+  wind, up to five times its length straight across it, so dust goes a fifth as far
+  across the wind as along it: a sheet runs downwind, bends where the wind turns, and
+  its seeds' streaks join. The world's noise speeds and slows it by up to three tenths.
+  It stays off arid ground, where dust blows on, and covers its source where that
+  ground holds dust. Sheets that meet are one. A place mostly under a sheet takes loess as its
+  parent; a region keeps its parent's sheets.
+- **Soil lands** are drawn on the bodies that made them, on the Soils layer with their
+  rock, deposit and yield: black earth on a loess sheet, bottomlands on river plains,
+  salt flats on salt pans and old lake beds, ashlands on volcanoes. Each is at least the
+  map's least natural region and its soil holds at least half its ground; soils climate
+  makes of rock everywhere are each place's catena and are not drawn. A refined map
+  keeps its parent's lands.
+- **Biomes** admit, on each place's site — its air, the soil of the level most of its
+  ground stands at, its height and slope — the regimes its limits allow. Each limit
+  holds on its own: summer warmth and season length, winter cold, water against demand
+  with the soil's store and a reachable water table, the dry season, flooding and
+  airless ground, salt and rooting depth. Fungal canopies are possible where organic,
+  moist ground decays. Each place holds one regime:
+  - a refined map's region keeps its parent's;
+  - an author's required regime holds the places most of whose ground its area covers;
+  - a craft's own body is its media's habitat, and a region at least half of which one
+    craft's landscape covers takes that habitat whole;
+  - otherwise chance draws it by the place's own roll, each admitted regime by its
+    weight raised to 1 + 4 × (1 − diversity) over all so raised: at diversity one half a
+    regime at r of a rival's weight takes about r³ / (1 + r³) of the places they share.
+  - An author can favour a regime over an area (a southern fungus continent): there it
+    competes at twice its weight, never where a limit forbids it.
+
+  Neighbouring regions of one regime are one biome region, edged by the regions' edges;
+  a body of another regime than the region around it is a piece of its own. Sheltered
+  floors and footslopes favour the regimes the great cold or the pluvial favoured. Lakes
+  hold lake water, the sea shelf and deep sea. The map draws the regimes something makes
+  — beyond the arid limit or the treeline (desert, tundra, alpine, salt pan), standing
+  water, a craft, fungi, an author — at least its least region; the woodland, grassland
+  and scrub a moderate climate admits are left unpainted. Each region records why it
+  holds — trees grow; too cold, too short a season, too dry, too salt or too thin a soil
+  for trees; open ground holding against trees; waterlogged ground; a craft; an author's
+  favour — with its mean summer and winter warmth, rain, water against demand and dry
+  season. Each number in the rules is a named constant with its reason
+  (`ecology/habitats/admit.rs`).
+
+  A limit that runs through a place belts it (`ecology/habitats/belts.rs`). Where the
+  catena levels from the crest down, or from the floor up, admit trees when the place's
+  dominant level does not, or fail them when it does, the belt is the `band` of height
+  where those levels begin: the treeline across a range, wetter slopes above a desert.
+  In a place too dry for trees whose river banks the water table lifts to what trees
+  need, the belt is a corridor along each river as wide as the banks stay within reach
+  of the water: the metres the table reaches above the river over the floor's slope.
+  Where a place's own regime is another, heath fringes its coast as deep as the sea's
+  wind reaches, and salt marsh lies on the floor of that fringe. Each belt draws its
+  regime from what its own ground admits, as a place does, so chance may keep the
+  place's regime where a limit only weakens it. The map draws a belt that is a figure or
+  that stands trees against its place's limit; a point in a belt reads the belt's
+  regime.
+
 - **Biogeography** keeps the world's living things as one tree: a lineage (a kind a
   reader learns once), optional groups, a species for each kind of ground it lives on,
-  and a form of a species for each climate it spans. Land and sea divide into arenas,
-  each a connected body of land or water. Each kind of member a community needs (a
-  canopy tree, a herd grazer, a hunting flyer) arises once as a lineage in one arena.
-  It spreads as far as its dispersal carried it over the land's history: across the
-  water that stayed open when the glacial sea was low, and between blocks that rifted
-  apart. A population long apart across a wide crossing or a rift is a group of its own
-  species. A large arena no lineage of a kind reached grows its own. A lineage combines
-  independent choices: body plan, feeding role, dispersal, how it lives with its kind,
-  and traits of its body. Each species adds the habits and traits its ground calls for.
-  An arena's style weights giant, luminous and armoured forms and the prominence of
-  fungi.
+  and a form of a species for each climate it spans. Its arenas are made of places: the
+  sea's bodies that meet, and the land's regions parted by its heights — mountain
+  regions above the treeline, so heights stand as high as the climate sets the treeline
+  — into lowland parts (a lowland under 20,000 km² closed in by heights belongs to them)
+  and the bodies of heights between them, where alpine life lives. Two lowland parts
+  touching one body of heights meet across its narrowest crossing.
+  Each kind of member a community needs (a canopy tree, a herd grazer, a hunting flyer)
+  arises once as a lineage in one arena and spreads as far as its dispersal carried it
+  over the land's history:
+  - across water that stayed open when the glacial sea was low — the gap between the
+    lands as they stood with the land the low sea bared, traced from the terrain —
+    where the crossing is within the dispersal's reach (spores 1,500 km, flight 600,
+    water 300, wind 200, animal-carried 100, walking 20, scaled by the connectivity
+    control);
+  - between blocks that rifted apart, always as species long apart;
+  - across ranges, where walkers and what animals or water carry live on both sides only
+    as species of their own, while flyers and what the wind carries cross as one;
+  - a crossing wider than 0.3 × (1.6 − endemism) of the dispersal's reach makes the far
+    population species of its own.
+
+  Land with 150,000 km² of a kind's ground that no lineage of that kind reached grows its
+  own; smaller land keeps only what reached it. The two most central kinds a community
+  calls for are always founded, the rest with chance 0.35 + 0.65 × diversity, and a
+  central kind gains a rival lineage in another large land with chance 0.4 × diversity.
+  A species needs 2,000 km² of its ground to found or hold a range there, room for a
+  population that persists, the same on any map; ground is measured in the square
+  kilometres of the places holding it, and a lineage's origin is drawn by ground. A
+  lineage combines independent choices: body plan, feeding role, dispersal, how it lives
+  with its kind, and traits of its body. Each species adds the habits and traits its
+  ground calls for. Each land draws its own style — giant, luminous and armoured forms,
+  and how fungal its communities lean, more so where its ground is fungal — so lands of
+  one climate differ.
   - **The bestiary** (`ecology/bestiary.rs`) holds the creatures readers expect:
     dragons with their chromatic and metallic species, gryphons, giant spiders, sea
     serpents, unicorns, treants, mandrakes and glowcaps. Each entry fixes its body
@@ -70,54 +224,206 @@ closed basins are known.
     country, high rock, swamp, coast or deep sea. The familiar control sets how many a
     world holds, and authors can include or exclude one by name. A world places each
     creature where its ground is, in the arenas it could spread to, kept to that
-    ground. Common and uncommon creatures fill their ground beside everyday kinds. Rare
-    and legendary ones are counted one by one: each entry states the territory one of
-    its kind holds, and its rarity the share of the territories its ground offers that
-    its kind fills. Adding an entry is all a new creature needs.
+    ground. A creature lives where its ground has room for its own territories: one for
+    a legendary creature, three for a rare one, a dozen for others. Common and uncommon
+    creatures fill their ground beside everyday kinds. Rare and legendary ones are
+    counted one by one: each entry states the territory one of its kind holds, and its
+    rarity the share of the territories its ground offers that its kind fills. Adding an entry is all a new creature needs. An author can favour a
+    creature over an area (a dragon-infested continent): it is present, every kind of
+    it whose ground holds there lives there, it is at home there, and its species are
+    marked as the author's favour for fauna to carry forward. It never lives where a
+    kind's ground fails: red dragons still need fire country.
   - **Signature species** belong to one distinctive landscape: land apart across wide
     water, ground a craft made its own, fungal and salt country, heights, a desert's
-    heart, a great wetland. Each holds several, across the kingdoms, in number by its
-    size and the diversity control. Each signature leans further from the ordinary than
-    the staples, bears its ground's mark, and carries a trait a game can turn on.
+    heart, a great wetland. Their number follows the square root of the landscape's area
+    and the diversity control — at the default about one at 1,000 km², two at 16,000 and
+    four at 64,000 — with no floor and no ceiling, so an islet too small to round to one
+    keeps only what reached it. Each signature leans further from the ordinary than the
+    staples, bears its ground's mark, and carries a trait a game can turn on.
   - A refined map keeps its parent's tree and adds signatures for distinctive
     landscapes too small for its parent to see.
-- **Flora, fungi and natural cover** fill each regime's tallest growth, ground layer and
-  fungi from the species of its arena that live there. A dominant species of each layer
-  grows out on competing fronts. Fires, windthrow and floods are a finite set of dated
-  scars grown across the ground each can cross, so recovering ground stands in grass,
-  shrubs and young growth among old canopy. Street and ground maps hold trees,
-  mushrooms, shrubs, reeds and boulders sized by their species.
-- **Fauna** occupies each animal species' stations as its food there feeds it: grass for
-  grazers, woody edges for browsers, fungal growth for fungus-eaters, the shallows for
-  filter-feeders. Hunters and scavengers occupy ground by the animals they take there,
-  and one with nothing to take has no range. Herds hold broad grounds, territorial
-  animals spread over good ground, and solitary animals keep their best ground.
-  Colonies hold a few breeding grounds. Migrants have summer and winter ranges joined by
-  the easiest route for their kind. Fauna also records what a reader meets where. Each
-  distinctive landscape is a haven listing its signature species and the bestiary
-  creatures that keep to it. A creature counted one by one divides its ground into as
-  many territories as it has room for, spread evenly over it, and holds each as often as
-  its rarity allows; each held territory is a lair (a grove for a plant) instead of a
-  range. A refined map keeps its parent's lairs. Each biome region has a community of
-  its dominant plants and fungi and the animals that range it.
-- **Resources and hazards** keep their source. A few mineralised fault systems yield a
-  commodity from their rock. Precious ones wash into placers down their rivers. Stone,
-  clay, gravel, salt and peat lie where the soils hold them. Timber, forage, fungal
-  harvests, game and fish come from cover and fauna. Hazards keep their cause: floods,
-  slides and avalanches down their runout, live volcanoes, storms, the tears of magic
-  and venomous species.
+
+- **Flora, fungi and natural cover** is what stands on each place now. Biomes say what
+  kind of country a place is; cover fills its tallest growth, ground layer and fungi
+  each with one species of its land that lives there, drawn by how well it fits the
+  layer (fit cubed, so the best-fitting holds most places), and gives the growth its
+  closure and age. City, street and ground maps draw the stands and hold trees,
+  mushrooms, shrubs, reeds and boulders sized by their species; world and region maps
+  draw no cover.
+  - Age is history (`ecology/cover/disturbance.rs`). Each wooded or fungal place has a
+    return interval for fire (25 years at the strongest dry-season weather, longer as
+    it wanes, none in wet ground), storms (150 years at full exposure: the share of its
+    ground within 20 km of the sea and on steep slopes) and floods (30 years on ground
+    that floods fully); the disturbance control at one half gives these, at one twice
+    as often, at nought none. The years since a point was reset spread exponentially
+    about the joint interval, never older than the 300 years of history. A place's stand
+    stands at their mean, and records the share of its ground younger than the 25 years
+    a scar stays in grass and shrubs, 1 − e^(−25 / interval): most of a wood that burns
+    every 25 years, almost none of one that never burns.
+  - The scars a map shows are placed: a world its great ones (2,000 km² and more), a
+    refined map those as large as its least region. They set out at the rate the
+    intervals give over the history, each in a year drawn evenly and of a size drawn
+    long-tailed (at least 50 km², one in x² x times that, up to 20,000). A fire or storm
+    scar is an ellipse drawn out along the wind, one breadth longer for every 5 m/s,
+    its edge ragged, on the ground its cause can cross; a flood scours a river's whole
+    plain. Each scar is a stand of its own age, and a refined map keeps its parent's.
+  - A young stand is grass, then shrubs, then young canopy closing over 80 years; an
+    old canopy opens in treefall gaps.
+- **Fauna** follows one food web from the ground up, in order:
+  1. Plant and fungus eaters live as densely as their place's cover feeds them: open
+     growth for grazers, and in woods their glades and young ground; woody edges, shrubs
+     and young woods for browsers; fungal growth for
+     fungus-eaters, the shallows for filter-feeders. Density is a share of what the
+     richest ground feeds a kind, times the species' own abundance (rarer kinds live
+     thinner) and the abundance control (40% of what the food could feed at nought, all
+     of it at one). It is the same on every map, so World and Region agree.
+  2. A creature counted one by one (rare and legendary) holds territories. Each place
+     of its ground gives it a share of a full territory for its ground: a hunter by what
+     it takes there, a plant-eater by its food, a plant or fungus by the ground's
+     growth. Its ground has room for the territories those shares add up to, over the
+     territory its bestiary entry states for the richest ground. A dragon on thin prey
+     needs a wider country, so fewer dragons fit. Lairs are set in its best-fed places
+     first, at points drawn inside them, each at least two territories' reach from every
+     other, so territories never overlap however the land is divided; each is held as
+     often as the creature's rarity allows (a legendary creature one in five), or with
+     chance 0.8 in an author's area favouring it. Each held territory is a lair (a grove
+     for a plant) that records what its holder hunts and whether an author favoured it.
+     The territory is formed from its lair over the ground its holder lives on, as
+     readily as each place feeds it against its best-fed place, until it holds its
+     kind's territory; short where its ground runs out. It is never drawn.
+  3. A holder that hunts keeps its prey at half density over its territory: each place
+     by the share of its ground the territory covers.
+  4. Lesser hunters and scavengers then live as their prey feeds them, more prey feeding
+     them more and levelling off toward all they can eat (1 − e^−prey), so no hunter
+     lives where it has nothing to eat. Around a dragon's lairs herd grounds, game and
+     lesser hunters fall back.
+
+  Wildlife ranges lie on natural regions (`ecology/fauna/ranges.rs`). A kind holds a
+  region where a reader meets it (0.1 density or more) over at least half the region's
+  ground, at a standing of its mean density there. Each way of living — herds of plant
+  and fungus eaters, territorial animals and hunters living together (a pack defends its
+  hunting ground), solitary animals, colonies — draws in each region only the kind of greatest
+  standing; fish hold waters but draw none. One kind's held regions that meet are the
+  ground of one range, drawn where they are at least the map's least region, as biomes
+  and soil lands are; an islet's holding is recorded but not drawn. The range is that
+  ground's heart (`ecology::heart`): formed from the region the kind stands best in,
+  over each region as readily as its standing there against the best, until it covers
+  the regions' ground each counted by that share — so a kind thick throughout fills its
+  regions, and one thick in a few fills those and thins across the rest, its edge shaped
+  by the world's noise rather than drawn along the regions' edges. A world draws only its great herds' ranges: a herd contends for a region there
+  only where the country's own growth is its food — grazers on open ground, browsers on
+  shrubland, fungus-eaters under a fungal canopy — so the thin herds of woods' glades
+  are left to finer maps; a refined map keeps its parent's ranges
+  with their identities and draws every way of living on the regions they leave. A
+  colony's range has one breeding ground, on a coast, cliff or wet ground drawn in
+  proportion to density. A migrant herd summers on the regions whose coldest month falls
+  below −3 °C and winters on the rest, the two joined by the easiest route for its kind
+  over the regions' links: from valley to pass to valley, each climb to a pass costing
+  a walker its length again at a 4% grade, a wader less and a flyer nothing, the line
+  rounded through its valleys and passes; one whose regions lie on one side stays put. Every holding, drawn or not, is recorded
+  for the processes after fauna. Each shown biome region has a community of its dominant
+  plants and fungi and the animals met there. A refined map keeps its parent's lairs, and
+  their prey stay thin there.
+
+  **Danger** (`ecology/danger.rs`) is each place's chance that crossing it meets harm,
+  and the kind most to fear there. A kind's peril follows its body and traits: a hunter of
+  a wolf's length harms people and of a great bear's kills, venom, webs and shrieks harm,
+  a breath of fire or frost kills. A harmful kind where it lives most thickly is met on a
+  quarter of crossings, a deadly one on every crossing; a lair's holder is met surely at
+  its lair and less toward its territory's edge — a place takes a third of that, the
+  mean over a territory, by the share of its ground the territory covers, and a point
+  its own by its distance from the lair. Chances combine as independent meetings. A
+  natural region where harm is more likely than not under one kind is dangerous country
+  under that kind; such regions of one kind that meet are the ground of one stretch of
+  it, drawn where they are at least the map's least region, the stretch their heart by
+  how sure harm is in each. A lair's holder is met surely only near its lair, so its
+  danger shows on the lair. Lairs move on a reroll and their danger with them.
+
+  Every species record also says what people take from the kind (meat, hide, scale,
+  venom, remedy, hoard) and how they can keep it (a mount to ride and pack, or herded
+  stock), from its body and traits, for the processes after fauna to read.
+
+- **Resources and hazards** (`ecology/resources/`) are formations. Each names where it
+  can arise — its settings, places earlier processes made — how rich it comes to be
+  there, the ground it holds by the form its cause gives it, and what it records with
+  its setting. Adding a kind is one formation and its facts in `atlas-materials`, whose
+  commodity catalogue lists the settings each commodity forms in and with what share,
+  the shape its districts take, how far its grains travel down rivers and how deep it
+  lies.
+  - **Mining districts.** Every volcanic arc, fold belt, province's fault corridors,
+    shield or metamorphic province, sedimentary basin, salt pan or old lake bed, volcano
+    that still stirs and fire or aurora landscape is a setting with one chance at a
+    system: a long-tailed richness, most coming to nothing, a few rich (the abundance
+    control raises the richness, the diversity control lowers the bar). Its commodity is
+    drawn among those the catalogue gives the setting, by their shares. A belt district
+    is a corridor along its arc, fold or fault within reach of a drawn centre; a field
+    district a halo about its province's or volcano's heart; a floor district a basin's
+    lower two fifths by height, or the pan itself. Each grows with its richness to its
+    full size at three times the bar.
+  - **Placers** run down the river that drains a gold or gem district: the nearest
+    river whose water lies below the district's ground. The grains travel as far as the
+    catalogue says in all, to the river and on down it, as wide as the river's bars or
+    the map's terrain reading, thinning downstream. A refined map adds the lenses inside
+    its districts, as many as their grade and the clustering control earn.
+  - **Fishing banks** lie over the shelf where upwelling brings rich water up, by the
+    level of its upwelling. **Volcanic fields** lie on the land about each stirring
+    volcano that erupts with force (shield volcanoes half the time) as far as 0.4 of its
+    width beyond its cone, fields that meet joined. **Flood country** is a river plain at
+    least half under the floods hydrology laid. **Avalanche country** is a range's ground
+    above where its winters turn hard; a range's slopes are steep by what raised it.
+    Every place records the share of it that floods, under its river or in hollows that
+    flood in a wet season. **Storm coasts** are
+    the land's shore under a storm track, as deep inland as 0.15 of the track's width.
+    **Blights** reach about the Veil's and the confluences' landscapes, 20 km at full
+    strength.
+  - A refined map draws the ground a reader walks: landslide ground and the beds of
+    stone, clay, gravel, salt and peat, each the part of its place at the catena levels
+    that hold it. A world records them on each place for later processes, with timber,
+    forage, fungal harvests, game, fish and venom from cover and fauna, and the share of
+    each place that floods, slides or avalanches.
 
 Each magical craft is a process of its own, run where its medium and sources exist.
 Fire, Aurora, Pressure and Salt follow hydrology. Greenwood and Veil follow soils and
 come before biomes, so biomes realize Greenwood's ground. Barrow heaths, the Salt of mass
-burials, and Hallowed follow regional places. Each craft moves a stock through its
-medium on the drainage stations: warmth through fractured rock, charge through ice,
-force through deep water, brine through permeable ground, vitality through rooting
-ground, sanctity along walked routes. Its landscapes are the outlines of where that
-stock gathered, so their margins are where the process ran out. The later of two crafts
-records where they meet. Veil tears where two crafts strain against each other. Hallowed
-records what its wards hold back of every earlier craft. Crafts change ice, rivers,
-coasts, rock and the air that ecology reads through those products' effective views.
+burials, and Hallowed follow regional places. Each craft carries its power through its
+medium, and each landscape is the place form that carrying gives it, reaching as far as
+the power stays above the landscape's mark (`crafts/`):
+
+- **Fire**: a vein's warm and ember ground are corridors along its fractures, as wide at
+  each point as the rock there conducts the warmth, with a tongue along each fault it
+  reaches; a fallen core's are a halo about its crater, its debris a plume downwind and
+  its gravel the rivers below. Ice inside the melting ground melts; the thaw belt is the
+  shore just outside the ice that the warmth reaches.
+- **Aurora**: charged ice is each ice body holding what its kind keeps of the sky's
+  charge; rime ground the plume of what thin ice lets go, carried down the cold; the melt
+  line the shore just outside charged ice; a cold valley the old ice field that still
+  holds charge.
+- **Pressure**: each ray is a beam, a corridor at sea as wide as its force stays above a
+  mark, narrowing as it fades; crossing beams reinforce. Where a beam reaches the water
+  off a coast that stands open to the deep, the coast is crushed and worn back as far as
+  the excess carries; behind a shelf the broken force wells up as fog, a plume carried
+  inland on the wind until the ground rises. Fronts' wakes and storms are corridors.
+- **Salt**: the dried pans and the fringes of closed saline lakes hold brine as long as
+  the climate stays dry; glass flats are the driest pans; the seep is a plume downhill as
+  far as the rain lets the brine last, further through permeable ground; dust a plume
+  downwind; sabkha the low dry coast beside Pressure's still wakes; barrow heath the
+  ground about a killing ground and its seep below.
+- **Greenwood** spreads, so its living ground is grown: fronts from springs, peat and old
+  wood cross ground as readily as it roots growth, stopping at rock, water and ice where
+  their vitality falls below living. Within it dry country is well meadow about springs
+  and oasis elsewhere, poorly drained ground fen, the rest deepwood.
+- **Veil** strains the front between Fire's and Aurora's, Pressure's and Aurora's, or
+  Greenwood's and Salt's landscapes; living ground relaxes it, salt ground holds it. A
+  tear opens at the heart of a strained front: a door's trace when stable, paired with
+  another, a wider wild zone with another survey's ground when not.
+- **Hallowed**: a ward is a halo about each sanctuary and old centre, a corridor along
+  the walked routes out from it, further the busier the route, and a corridor along kept
+  borders; the rim is the shore outside where sanctity falls away.
+
+The later of two crafts records where their landscapes share ground, as a meeting of
+the two. Hallowed records what its wards hold back of every earlier craft. Crafts change
+ice, rivers, coasts and rock through those products' effective views, and each
+landscape kind warms, cools or wets the air over it for the processes after.
 
 The world's past heads the climate stage. No history is run. The world-past process draws
 three episodes from the seed: an older warm high stand, the last great cold with its
@@ -138,80 +444,70 @@ episodes, so their evidence agrees:
 - **Biomes** favour, on sheltered floors and footslopes, the regimes the great cold or
   the pluvial favoured.
 
-Language families follow hydrology and come before the crafts (`languages.rs`). They
-are a short history of the ground in three layers:
+Language families follow hydrology and come before the crafts (`languages.rs`,
+[ADR 0025](adr/0025-cultures-languages-faiths-on-forming.md)). They run completely off
+the station lattice using `forming` in three layers:
 
 - **Old families.** A world has about one for every 700,000 km² of land, more as the
   diversity control rises; when homelands find no room apart, fewer are made and the
   count asked for is kept beside them. Homelands are drawn on livable ground (mild,
-  watered, low, best by a river) and keep that ground. Each family's speech spreads on a
-  rough front: fastest along rivers and over lowland, slowed by height, drought and cold,
-  slowest across the sea. The first family to arrive owns the ground.
+  watered, low, best by a river) and keep that ground. Each family's speech spreads via
+  `forming::form` (`Extent::Partition`): fastest along rivers and over lowland, slowed by
+  height, drought and cold, slowest across the sea. The first family to arrive owns the
+  ground.
 - **Expansions.** As many families as the expansions control asks (two by default)
-  later overran older speech, where families can reach one another's ground. Before
-  each, the family with the most livable ground of other families within its reach is
-  likeliest to expand next. An expansion carries its speech about one and a half
-  homeland-widths over easy ground from all the ground it holds. Heights, drylands, cold
-  and sea slow it far more than they slowed the first spread. Each expansion keeps its
-  order, its age, and the share of each family's ground it overran; each family keeps
-  the share of its first land it still holds. Most families never expand, so a few grow
-  large while the rest stay where they began.
+  later overran older speech via `forming::form` (`Extent::Budget`), where families can
+  reach one another's ground. Before each, the family with the most livable ground of
+  other families within its reach is likeliest to expand next. Heights, drylands, cold
+  and sea slow expansions far more than they slowed the first spread. Each expansion
+  keeps its order, its age, and the share of each family's ground it overran; each family
+  keeps the share of its first land it still holds.
 - **Pockets and branches.** Where an expansion stalled, the older family survives as a
   relict, kept by its refuge: highland, desert, cold, an island, or only the end of the
-  expansion's reach. A pocket smaller than 15,000 km² is absorbed into the speech
-  around it. Each family parts into about one branch (dialect) for every 210,000 km²
-  of its ground at diversity one, more as diversity rises, and one more for each piece
-  of its ground cut off from the rest. Branches part where travel between them is
-  longest, across water and heights. Each branch keeps what set it apart: the homeland's core, a strait, a
-  range, a refuge, or distance alone (on ground an expansion took, the speech it
-  replaced).
+  expansion's reach. A pocket smaller than 15,000 km² is absorbed into the speech around
+  it. Each family parts per connected polygon component into dialect branches carrying a
+  curated 1-step `VoiceDrift` (`Lenition`, `Fortition`, `VowelRaise`, `VowelOpen`,
+  `Palatalize`, `Apocope`) and recording what set each apart: the homeland's core, a
+  strait, a range, a refuge, or distance alone.
 
-Each sea takes the family and branch of its nearest shore. Each family speaks with one
-of the five atlas naming cultures in `atlas-names`, each built on a corpus of real place
-names, and neighbouring families use different cultures where possible. The ground keeps
-the old family that first spoke there beside the one that speaks there now, so rivers,
-ranges, seas and living things keep their oldest names under an expansion while its
-towns take the newer speech.
+Each sea takes the family and branch of its nearest shore via prepared `LanguageLookup`.
+Each family speaks with one of the five atlas naming cultures in `atlas-names`, chosen by
+terrain/climate voice affinity and neighbor contrast. The ground keeps the old family
+that first spoke there beside the one that speaks there now, so rivers, ranges, seas and
+living things keep their oldest names under an expansion while towns take living speech
+(with substrate-root + superstrate-ending compounding on conquered cities).
 
 ### Civilization
 
-Civilization stands on ecology's stations ([ADR 0023](adr/0023-civilization-on-the-country.md)).
-The country (`civilization/country.rs`) reads each station's soil, air, biome, cover,
-river, ice, resources and craft landscapes, and what its ground supports for each way of
-living: fields, herds, fish, foraging and fungal beds. Its travel graph costs each link
-in metres of level road: slope (Tobler), marsh, deep forest, desert, ice and the Veil's
-shifting ground slow walkers; a river too large to wade adds a crossing; navigable rivers
-carry boats at a tenth of a road's cost downstream and a fifth upstream; the sea costs a
-twentieth once a cargo is aboard a harbour; a Veil door joins its pair for the keepers'
-toll. Every civilization owner measures nearness on this graph.
+Civilization begins with a shared, immutable **World chronicle** (`world-chronicle`,
+[ADR 0024](adr/0024-world-chronicle-and-candidate-loci.md)) running strictly off the
+station lattice, mirroring `world-past`:
 
-- **Peoples** (the cultures process) run first. Each language family holding land is
-  the trunk of a tree, and each people's language descends from the branch spoken
-  where it arose: its folk belong to an ancestry (`ancestries.rs`: humans and the
-  familiar dwarves, elves, halflings, orcs, gnomes and goblins, each claiming the family
-  whose land is plainly its own; a familiarity control and author requests decide which
-  appear). As the family spread it parted into peoples, seeds spaced by travel over its
-  land, each holding what its front reaches first; where a people's land offers another
-  living, the folk there form a regional tradition. A people's ways come from its
-  ground and ancestry on separate axes: its livings by how most of its land is lived on,
-  settlement pattern, urbanism, governance, kinship, building, rite of the dead, and the
-  crafts it practises where their media lie on its land. Each family keeps an ancestral
-  faith turned to what its homeland holds, some peoples break from it, and a few faiths
-  carried from holy places spread over the peoples they reach. One past is kept: the
-  strongest peoples overran their neighbours as far as their reach held, and the
-  overrun stay beneath them as minorities with their old land; along every border
-  neighbours live among each other.
-- **Settlements** spread country folk over every station by the people's livings and
-  the ground. Central places are founded order by order, metropolis to market town,
-  each in proportion to the folk within a day's reach and what its site offers
-  (harbour, navigable river, crossing, col, worked vein, fishing grounds, a craft's
-  medium, a holy place, a defensible height over a mixed frontier), where no place of
-  its order stands within its spacing and enough folk live within reach. A world founds
-  cities and towns; a region adds market towns and the camps of moving peoples. A place
-  draws people from the reach of every order it serves, so a few cities stand far above
-  the towns around them; its built ground grows as its people to about the
-  three-quarter power. A place keeps every function its site offers, its peoples and
-  faiths, and why it stands there.
+- **World chronicle** extracts latent candidate loci from published upstream features
+  (distinct-landmass straits, fixed-scale natural harbours, navigable river mouths and
+  confluences, landform passes on `NaturalRegions::links`, far-carried mineral provinces
+  from `atlas-materials`, magic hearts, paired Veil doors, exact 3-craft overlaps and
+  authored requests), merges same-landmass loci within a day's walk, and builds a sparse
+  multimodal locus graph. Four explicit eras (`peoples`, `upheaval`, `rivalry`, `wonders`)
+  co-evolve founding peoples by off-lattice folk affinities (recording deep language
+  substrate without equating language with people or realm), blended entrepôts and frontier
+  markets, twin Veil door ports, old-power conquests and threat-backed ruins, living realms
+  with bounded claims, contested border keeps and watch-fortresses, sacred seats and rare
+  non-political curiosities. Each activated place is sited geometrically off floodplains
+  and dangerous country and keeps its full event log and structured cause IDs. Refined
+  regions inherit their parent's chronicle unchanged.
+- **Cultures, living languages and faiths** (`cultures`, [ADR 0025](adr/0025-cultures-languages-faiths-on-forming.md)) run off the station lattice via `forming::form_by_seed` (`Extent::Budget`) and declarative catalogues (`civilization/catalogues/{folk,ways,devotion}.rs`). Cast homelands come from `WorldChronicle.peoples`, authored homelands, and unseated habitable natural regions (`diversity` scales rural homelands; `familiar` governs catalogue vs. emergent `FolkKind`s). Majority `Lands` stay out of ice, dangerous wildlife country, wild zones, and remote wilderness (`at(p) == None`). Each homeland keeps a nested `Heartland` sized by `1 - openness` (isolationist heartlands enforce `>= 90%` own folk), contrasting `Regional Traditions` along natural regions, coasts, and navigable rivers, `Blended Cultures` and `Common Tongues` crystallized at trade hubs (`Entrepot`, `FrontierMarket`, `DoorPort`, `ColonialPort`), and overlapping causal `Ranges` (open-border frontiers blocked at crests/straits, conquered/overrun substrates, and trade diasporas). Ancestral faiths follow homeland ground and crafts; spreading faiths grow from `SacredSeat`s across cultural borders (`faith_reach`), form `Syncretic` faiths on non-exclusive overlap, and schism only across spatial barriers or conquered substrates. `CultureLookup::demographics_at(p)` reports multi-share cultures, languages, and faiths; `atlas-names` applies Tier 1 evolution (normalized Markov blending, substrate-root + superstrate-ending compounding, and legibility-guarded 1-step branch drift).
+- **Settlements** publish the chronicle's activated places at World scale regardless of
+  census (so small contested keeps, ruins and arcane retreats appear beside great cities),
+  deriving indicative size and order from role, age, centrality and folk urbanism. At
+  Region scale, settlements keep every parent World place inside the frame by identity and
+  chronicle, then activate unused candidate loci and finer regional sites (secondary
+  rivers, local veins and springs) keyed to upstream feature IDs.
+
+The remaining civilization processes (`productive-land`, `economy`, `realms`,
+`regional-ways`, `regional-places`) still stand on a survey of drainage stations of their
+own ([ADR 0023](adr/0023-civilization-on-the-country.md)) while migrating onto
+`world-chronicle` and place forms:
 - **Working land** gives each station a use by the people's ways and the travel to
   market (von Thünen): orchards and the best fields close in, wide fields and managed
   woods beyond, pasture, summer grazing and herding range further, foraging grounds
@@ -252,8 +548,8 @@ Publication decides what the map shows. Every product offers its records to the
 gazetteer in `atlas-generation-v2`, which gives each kind one treatment:
 
 - A **reference** record stays in its product for later processes and is not shown:
-  small streams and distributaries, soils, surface cover, resources, hazards, fault
-  traces, rock provinces and magic source records.
+  small streams and distributaries, surface cover, resources, hazards, fault traces,
+  rock provinces and magic source records.
 - A **mapped** record is shown as it is.
 - A **place** is shown and named.
 - A **describing** record is not shown; what it says is shown on the record it
@@ -275,18 +571,18 @@ Places of a joining class (ranges, forests, deserts, marshes, fungal canopies) t
 within the class's distance of each other join into one named place. A record with none
 to join is itself the place, and it keeps its identity and any name an author gave it.
 Landmasses are continents or islands by their size. On the wildlife layer, herd grounds,
-breeding colonies, havens, lairs and groves are places; other ranges and migration routes
-are mapped.
+breeding colonies, lairs and groves are places; other ranges and migration routes are
+mapped.
 
 Beside its treatment, every kind has a prominence (`prominence.rs`,
 [ADR 0022](adr/0022-prominence-everyday-rare-and-individuals.md)), and every shown record
 carries its tier. Everyday kinds fill the world: mountains, forests, towns, drakes.
 Rare kinds are instances as many as their process makes: volcanoes, craters, sanctuaries,
-observatories, havens, lairs. A kind whose instances can stand out declares a
+observatories, lairs. A kind whose instances can stand out declares a
 neighbourhood and a margin. The notables process, last of the civilization stage,
 collects the instances of every domain with the salience their processes own: a
 summit's height, a settlement's people, a temple's, palace's or great work's town, a
-haven's extent, a lair's holder's size, age and ground. An instance is an individual when it exceeds every other
+lair's holder's size, age and ground. An instance is an individual when it exceeds every other
 of its kind and class within the neighbourhood by the margin, or, with none that near,
 is at least its kind's middle instance. A refined map compares at a quarter of the world
 neighbourhood, keeps its parent's individuals that it holds, and authors can raise or
@@ -306,12 +602,15 @@ the name readers know. Below it, a species on one of several kinds of ground add
 ground (Plains, Wood, Marsh), a form adds its climate (Boreal, Tropical), a population
 long apart adds a word of its own land's speech, and a bestiary species adds its own
 name (Red Dragon). Every record that lists a living thing gives its name and its chain,
-lineage first. Herd grounds, rookeries, havens, lairs and groves take the name of their
-first species; a second haven, lair or grove of the same kind is named for its ground.
-An individual has a name of its own: a great mountain its word alone, a creature of
-legend a name with its kind (Ystad the Gold Dragon) and its lair after it (Ystad's
-Lair); other individuals keep their place's name. A refined map speaks its parent's
-language families, so its places keep their names.
+lineage first. Every creature or plant of legend has a name of its own with its kind
+(Ystad the Gold Dragon) and its lair or grove is named after it (Ystad's Lair). Herd
+grounds and rookeries take the name of their first species; a second ground or rookery
+of a kind is unnamed. A great mountain is
+known by its word alone; other individuals keep their place's name. A refined map speaks
+its parent's language families, so its places keep their names. The world's living kinds
+and the wildlife places it fixes (its lairs, groves and ranges, carried whole to every
+refined map) are named first, each among all of the world's others, so a clash between
+two names settles the same way on every map.
 
 City maps compose district programs, principal ways and district boundaries within
 settlement envelopes. At street scale a selection overlapping a city district uses its
@@ -367,9 +666,11 @@ Continental growth uses the selected resolution to size its Voronoi cells. Chang
 
 ### How a world is constructed
 
-1. **Plan and grow land.** Continents budgets dry area after pinned outlines,
-   reserves a ragged open margin at the map edge, and grows competing fronts on a
-   jittered Voronoi partition. World dimensions determine the number of sites,
+1. **Plan and grow land.** Continents budgets dry area after pinned outlines and
+   grows competing fronts on a jittered Voronoi partition. Growth uses the full
+   pole-to-pole frame and reserves a ragged margin at open east–west edges. The
+   chosen north and south limits clip the result, and the cuts produce no
+   coastline. World dimensions determine the number of sites,
    with enough sites across small worlds to resolve separate interiors. Changing
    the continent count changes how many fronts compete on that partition. Each
    core needs room for about half its continent and keeps clear of the plans
@@ -513,10 +814,12 @@ structure built once rather than by the geometry engine per point:
 
 - **Which rock is here.** `structure::ProvinceLocator` finds the province holding a
   point through an index of province envelopes and each outline prepared once. Terrain
-  height, drainage stations, ecology and Fire use it.
-- **The outline of a field over the lattice.** Lakes, glaciers, landforms, craft
-  landscapes, old shores, biome regions, stands and wildlife ranges trace their boundary
-  from the lattice faces directly: edges two inside faces share cancel, and the rest
+  height, drainage stations, ecology and Fire use it for the province's crust;
+  `structure::Lithology` adds the rock its arrangement lays at the point.
+- **The outline of a field over the lattice.** Lakes, glaciers, landforms and old
+  shores, and ecology's contours (climate lines, a range's foot, the
+  shelf's edge, the low-sea shore), trace their boundary from the lattice faces
+  directly, the field read again where it crosses: edges two inside faces share cancel, and the rest
   chain into rings, split where a ring passes a vertex twice. A hole belongs to the
   smallest shell holding a point of its own edge. No union of cell pieces.
 - **The land a process sees.** The land after ice, water and the crafts changed its
@@ -524,13 +827,11 @@ structure built once rather than by the geometry engine per point:
   (`stage::Derived`), so every later process and every reply reads the same land. Each
   landmass is cut once by all the drowned ground that reaches it and joined once with
   all the shore that emerged beside it.
-- **How far a craft carries.** A craft's rounds stop at the width of its map: on a
-  ground map a craft's stock crosses the map in a few hundred rounds, however far its
-  reach on a world. Greenwood's vitality from many sources is one front setting out
-  from all of them, each source delayed by how much weaker it is.
 - **Ecology at a point.** Soils, biomes, cover and species arenas keep one value per
-  drainage station, so a query is a station lookup. Only authored areas and later cover
-  changes are searched as shapes.
+  place, so a query finds the place holding the point through an index of the places'
+  shapes — a body before the region around it — and reads its value; a soil at a known
+  height reads the catena level that height stands at. Authored areas, scars and later
+  cover changes are searched as shapes.
 - **Reach of a line.** Magic forcing and terrain earthworks keep their lines as segments
   in `spatial::LineIndex`, searched at their own reach, with supports prepared once.
 - **Land as one area.** Landmasses are gathered as they are; only pieces that meet,

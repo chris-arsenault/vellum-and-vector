@@ -1,19 +1,23 @@
 //! Fire: heat held in stone. Vein cores form where geothermal heat rises through
 //! fractures beneath land, and warm the ground while the conduits stay open; fallen cores
 //! arrive in impacts as a finite stock, scattered downwind of the crater and carried down
-//! the rivers as gravel. Warmth conducts through rock, more along faults and through
-//! rock that holds heat, and the rivers carry it on; where it reaches ice the ice melts.
-use super::{
-    lattice::{Lattice, Region},
-    *,
-};
+//! the rivers as gravel. Warmth conducts out from the fractures through rock, further
+//! along faults and through rock that holds heat, and the rivers carry it on; where it
+//! reaches ice the ice melts.
+//!
+//! Each landscape takes the form its cause gives it. A vein's warm ground and ember ground
+//! are corridors along its fractures, as wide at each point as warmth carries there before
+//! falling below their warmth; a fallen core's are a halo about its crater; its debris is
+//! a plume downwind, its gravel the rivers below. The thaw belt is the shore just outside
+//! the ice that the warmth reaches.
+use super::*;
 use crate::{
-    chance::{Chance, Front, Noise, Stride, Walker, Whims},
+    chance::{Chance, Stride, Walker, Whims},
     climate::Wind,
+    forming::{corridor, halo, plume, shore, Carry},
     geography::Upstream,
     hydrology::{IceGeography, WaterNetwork},
-    magic_foundations::{MagicSources, SourceBody},
-    structure::Material,
+    magic_foundations::{MagicSources, Source, SourceBody},
 };
 use atlas_map::{spatial::Overlay, Position};
 #[cfg(test)]
@@ -25,35 +29,48 @@ mod tests;
 const FRACTURE_REACH_PER_C: f64 = 15_000.;
 /// The turns a growing fracture weighs at each step, in radians.
 const FRACTURE_FAN: [f64; 5] = [-0.6, -0.3, 0., 0.3, 0.6];
-/// The chance a fracture forks at a step of a third of a station, how much of its
-/// remaining reach a fork takes with it, and the most fractures one vein opens.
+/// The chance a fracture forks at a step of a third of the map's terrain reading, how
+/// much of its remaining reach a fork takes with it, and the most fractures one vein
+/// opens.
 const FORK_CHANCE: f64 = 0.06;
 const FORK_REACH: f64 = 0.6;
 const MOST_FRACTURES: usize = 24;
-/// Metres warmth carries through ordinary rock before it falls to a third; faults and
-/// heat-holding rock carry it further.
+/// Metres warmth carries out from a fracture through ordinary rock before it falls to a
+/// third; how much further a fault carries it, at its line.
 const WARMTH_REACH_M: f64 = 20_000.;
-/// How unevenly warmth advances: toward one it runs ahead along open rock and hangs back
-/// elsewhere, leaving tongues and pockets.
-const WARMTH_ROUGHNESS: f64 = 0.6;
+const FAULT_CARRIES: f64 = 1.6;
 /// Degrees of warming that make ground a vein's warm ground, an ember ground about a
-/// core, bake the rock hard, and melt ice outright.
+/// core, bake the rock hard, melt ice outright, and keep the ground beside ice thawed.
 const WARM_GROUND_C: f64 = 0.8;
 const EMBER_C: f64 = 3.5;
 const BAKE_C: f64 = 2.;
 const MELT_C: f64 = 2.5;
-/// Degrees of warming a spent vein still leaves in its baked ground.
+const THAW_C: f64 = 0.5;
+/// Metres beside the ice its meltwater keeps the warmed ground soaked and thawed.
+const THAW_BELT_M: f64 = 8_000.;
+/// Degrees of warming a spent vein still leaves in its baked ground, out of the one it
+/// held.
 const SPENT_RESIDUE: f64 = 0.35;
 /// Metres a river carries warmth before it falls to a third, per square root of its
-/// discharge in cubic metres a second.
+/// discharge in cubic metres a second; warmth below which a river is not warm.
 const WARM_WATER_M: f64 = 12_000.;
-/// Particles of impact debris thrown from a crater, and how far downwind they fall in
-/// crater radii.
-const DEBRIS_PARTICLES: usize = 48;
-const DEBRIS_REACH: [f64; 2] = [2., 7.];
+const WARM_WATER_C: f64 = 0.3;
+/// How far downwind a fallen core's debris falls, in crater radii, and how much its fan
+/// widens over that distance, as fragments wander off the wind.
+const DEBRIS_REACH: f64 = 7.;
+const DEBRIS_SPREAD: f64 = 0.35;
 /// River length, in crater radii, along which fragments of fallen cores stay in the
 /// gravel.
 const GRAVEL_REACH: f64 = 9.;
+
+/// Degrees warmer and millimetres wetter a Fire landscape makes the air over it.
+pub(super) fn air(kind: LandscapeKind, _strength: f64) -> (f64, f64) {
+    match kind {
+        LandscapeKind::ActiveVein => (WARM_GROUND_C, 0.),
+        LandscapeKind::EmberGround => (EMBER_C, 0.),
+        _ => (0., 0.),
+    }
+}
 
 pub(super) fn realize(
     g: &Ground<'_>,
@@ -61,10 +78,10 @@ pub(super) fn realize(
     up: &Upstream<'_>,
     c: &CraftControls,
 ) -> Result<CraftProduct, String> {
-    let k = g.d.kernel;
+    let k = g.k();
     let s = &terrain.structure;
-    let provinces = crate::structure::ProvinceLocator::new(k, &s.provinces)?;
-    let material = |p: Point| Ok(provinces.at(p)?.map(|n| s.provinces[n].material));
+    let lithology = crate::structure::Lithology::new(k, s, terrain.seed, terrain.coordinates())?;
+    let rock = |p: Point| Ok(lithology.at(p)?.map(|(_, rock)| rock));
     let faults: Vec<_> = s.belts.iter().map(|b| (b.geometry(), b.width)).collect();
     let wind = up.get::<Wind>()?;
     let wind = |p: Point| wind.sample(p).map(|w| w.vector);
@@ -75,7 +92,7 @@ pub(super) fn realize(
             water: up.get()?,
             ice: up.get()?,
             wind: &wind,
-            material: &material,
+            rock: &rock,
             faults: &faults,
         },
         c,
@@ -84,11 +101,11 @@ pub(super) fn realize(
 /// What Fire reads of the world: the sources, the water and ice it warms, the wind that
 /// carries impact debris, the rock at a point and the faults with their widths.
 pub(super) struct Inputs<'a> {
-    pub sources: &'a [crate::magic_foundations::Source],
+    pub sources: &'a [Source],
     pub water: &'a WaterNetwork,
     pub ice: &'a IceGeography,
     pub wind: &'a dyn Fn(Point) -> Option<Point>,
-    pub material: &'a dyn Fn(Point) -> Result<Option<Material>, String>,
+    pub rock: &'a dyn Fn(Point) -> Result<Option<atlas_materials::Rock>, String>,
     pub faults: &'a [(Geometry, f64)],
 }
 pub(super) fn burn(
@@ -96,204 +113,245 @@ pub(super) fn burn(
     i: &Inputs<'_>,
     c: &CraftControls,
 ) -> Result<CraftProduct, String> {
-    let l = Lattice::new(g);
     let rock = Rock::new(g, i)?;
     let mut out = CraftProduct::default();
-    let mut heat = Heat {
-        warmth: vec![0.; l.len()],
-        spent: vec![0.; l.len()],
-    };
+    let mut heats = vec![];
     for src in i.sources {
         match src.body {
-            SourceBody::FracturedRock { .. } => {
-                out.bindings.extend(heat.vein(&l, &rock, src, c)?);
+            SourceBody::FracturedRock { warming_c, relict } => {
+                let heat = warming_c * c.strength;
+                let courses = fractures(g, &rock, src, heat.max(1.) * c.extent)?;
+                if courses.is_empty() {
+                    continue;
+                }
+                let line = Geometry::MultiLineString {
+                    coordinates: courses
+                        .iter()
+                        .map(|c| c.iter().copied().map(Position::XY).collect())
+                        .collect(),
+                };
+                // The vein is bound to the fractures it opened.
+                out.bindings.push(Source {
+                    geometry: line.clone(),
+                    ..src.clone()
+                });
+                heats.push(Heater {
+                    source: src.id,
+                    at: Seat::Fractures(line),
+                    // A spent vein keeps only the residue it baked into its ground.
+                    heat: if relict { 1. } else { heat },
+                    live: !relict,
+                });
             }
             SourceBody::ImpactDebris { stock_kg } => {
-                heat.core(&l, &rock, src, stock_kg * c.strength);
+                let stock = stock_kg * c.strength;
+                if stock > 0. {
+                    heats.push(Heater {
+                        source: src.id,
+                        at: Seat::Crater(src.origin),
+                        heat: (stock / 500.).ln_1p() * 0.6,
+                        live: true,
+                    });
+                }
             }
             _ => {}
         }
     }
-    let ice_cover = IceCover::new(g, &l, i.ice)?;
-    landscapes(&l, &heat, &ice_cover, &mut out)?;
-    warm_rivers(g, &l, i.water, &heat.warmth, &mut out)?;
+    let warm = Warmth {
+        g,
+        rock: &rock,
+        heats: &heats,
+    };
+    landscapes(&warm, i.ice, &mut out)?;
+    warm_rivers(&warm, i.water, &mut out)?;
     for src in i.sources {
         if let SourceBody::ImpactDebris { stock_kg } = src.body {
-            fallen(&l, i, src, stock_kg * c.strength, &mut out)?;
+            fallen(g, i, src, stock_kg * c.strength, &mut out)?;
         }
     }
-    out.field = Some(l.field(&heat.warmth));
-    out.air = Some(l.air(&heat.warmth, &vec![0.; l.len()]));
     Ok(out)
 }
 
-/// The warmth live veins and fallen cores put into each station's ground, and the
-/// residue spent veins leave in it.
-struct Heat {
-    warmth: Vec<f64>,
-    spent: Vec<f64>,
+/// What the rock is at a point: how well it carries heat, and how near a fault.
+struct Rock<'a> {
+    g: &'a Ground<'a>,
+    rock: &'a dyn Fn(Point) -> Result<Option<atlas_materials::Rock>, String>,
+    faults: &'a [(Geometry, f64)],
+    index: Box<dyn atlas_map::spatial::SpatialIndex + 'a>,
 }
-impl Heat {
-    /// Open a vein's fractures and conduct its warmth from them; a spent vein leaves
-    /// only its residue. The vein is bound to the fractures it opened.
-    fn vein(
-        &mut self,
-        l: &Lattice<'_, '_>,
-        rock: &Rock,
-        src: &crate::magic_foundations::Source,
-        c: &CraftControls,
-    ) -> Result<Option<crate::magic_foundations::Source>, String> {
-        let SourceBody::FracturedRock { warming_c, relict } = src.body else {
-            return Ok(None);
-        };
-        let heat = warming_c * c.strength;
-        let courses = fractures(l, rock, src, heat.max(1.) * c.extent)?;
-        if courses.is_empty() {
-            return Ok(None);
-        }
-        let field = conduct(l, rock, &stations_on(l, &courses), src.id);
-        let (target, level) = if relict {
-            (&mut self.spent, 1.)
-        } else {
-            (&mut self.warmth, heat)
-        };
-        for (t, f) in target.iter_mut().zip(&field) {
-            *t += level * f;
-        }
-        Ok(Some(crate::magic_foundations::Source {
-            geometry: Geometry::MultiLineString {
-                coordinates: courses
-                    .iter()
-                    .map(|c| c.iter().copied().map(Position::XY).collect())
-                    .collect(),
-            },
-            ..src.clone()
-        }))
+impl<'a> Rock<'a> {
+    fn new(g: &'a Ground<'a>, i: &'a Inputs<'a>) -> Result<Self, String> {
+        let lines: Vec<Geometry> = i.faults.iter().map(|(g, _)| g.clone()).collect();
+        Ok(Self {
+            g,
+            rock: i.rock,
+            faults: i.faults,
+            index: g.k().index(&lines)?,
+        })
     }
-    /// A fallen core warms the ground about its crater for as long as its stock lasts.
-    fn core(
-        &mut self,
-        l: &Lattice<'_, '_>,
-        rock: &Rock,
-        src: &crate::magic_foundations::Source,
-        stock: f64,
-    ) {
-        let Some(i) = l.station(src.origin) else {
-            return;
+    /// The nearest fault to `p`: which, and how near, from one on it to nought far off.
+    fn fault(&self, p: Point) -> Result<Option<(usize, f64)>, String> {
+        let Some((n, d)) = self.index.nearest_with_distance(Position::XY(p))? else {
+            return Ok(None);
         };
-        let heat = (stock / 500.).ln_1p() * 0.6;
-        for (t, f) in self.warmth.iter_mut().zip(conduct(l, rock, &[i], src.id)) {
-            *t += heat * f;
-        }
+        let width = self.faults[n].1.max(self.g.mesh_m());
+        Ok(Some((n, (-(d / width).powi(2)).exp())))
+    }
+    /// How far warmth carries through the rock at `p` against ordinary rock.
+    fn conduct(&self, p: Point) -> Result<f64, String> {
+        Ok((self.rock)(p)?.map_or(1., atlas_materials::Rock::carries_fire))
+    }
+    /// The strike of the fault nearest `p`, where one lies near.
+    fn strike(&self, p: Point) -> Result<Option<(f64, f64)>, String> {
+        let Some((n, near)) = self.fault(p)? else {
+            return Ok(None);
+        };
+        let k = self.g.k();
+        let line = &self.faults[n].0;
+        let length = k.length(line)?.max(1.);
+        let at = k.line_fraction(line, Position::XY(p))?;
+        let step = (self.g.mesh_m() / length).min(0.5);
+        let a = crate::spatial::xy(k.line_at(line, (at - step).max(0.))?);
+        let b = crate::spatial::xy(k.line_at(line, (at + step).min(1.))?);
+        Ok(Some(((b[1] - a[1]).atan2(b[0] - a[0]), near)))
     }
 }
 
-/// What the rock is at each station: how well it carries heat, and how near a fault.
-struct Rock {
-    conduct: Vec<f64>,
-    fault: Vec<f64>,
-    noise: Noise,
-    /// Each fault's course and width.
-    courses: Vec<(Vec<Point>, f64)>,
+/// Where a heat source sits: a vein's fractures or a fallen core's crater.
+enum Seat {
+    Fractures(Geometry),
+    Crater(Point),
 }
-impl Rock {
-    /// The strike of the fault nearest `p` and how near it lies, from one on it to
-    /// nought far off.
-    fn strike(&self, p: Point, spacing: f64) -> Option<(f64, f64)> {
-        let mut best: Option<(f64, f64, f64)> = None;
-        for (course, width) in &self.courses {
-            for w in course.windows(2) {
-                let [a, b] = [w[0], w[1]];
-                let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-                let length2 = (dx * dx + dy * dy).max(1.);
-                let t = (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / length2).clamp(0., 1.);
-                let d = (p[0] - a[0] - t * dx).hypot(p[1] - a[1] - t * dy);
-                if best.is_none_or(|(near, _, _)| d < near) {
-                    best = Some((d, dy.atan2(dx), width.max(spacing)));
+impl Seat {
+    fn geometry(&self) -> Geometry {
+        match self {
+            Seat::Fractures(g) => g.clone(),
+            Seat::Crater(p) => Geometry::Point {
+                coordinates: Position::XY(*p),
+            },
+        }
+    }
+}
+/// A source of warmth: the source it came from, where it sits, the degrees it warms its
+/// seat by, and whether it still burns.
+struct Heater {
+    source: Id,
+    at: Seat,
+    heat: f64,
+    live: bool,
+}
+/// The warmth the heat sources put into the ground.
+struct Warmth<'a> {
+    g: &'a Ground<'a>,
+    rock: &'a Rock<'a>,
+    heats: &'a [Heater],
+}
+impl Warmth<'_> {
+    /// Metres from its seat at which `heat` falls to `floor`, through rock that carries
+    /// it `pace` times as far as ordinary rock.
+    fn reach(heat: f64, floor: f64, pace: f64) -> f64 {
+        if heat <= floor {
+            0.
+        } else {
+            WARMTH_REACH_M * pace * (heat / floor).ln()
+        }
+    }
+    /// The ground `h` warms at least `floor`: a corridor along a vein's fractures as wide
+    /// at each point as the rock there carries the warmth across, with a tongue along each
+    /// fault the warmth reaches; a halo about a crater.
+    fn shape(&self, h: &Heater, floor: f64) -> Result<Option<Geometry>, String> {
+        let k = self.g.k();
+        let edge = self.g.edge("fire warmth");
+        let conduct = |p: Point| self.rock.conduct(p).unwrap_or(1.);
+        match &h.at {
+            Seat::Fractures(line) => {
+                let width = |p: Point, _: f64| Self::reach(h.heat, floor, conduct(p));
+                let mut shapes: Vec<Geometry> =
+                    corridor(k, line, &width, &edge)?.into_iter().collect();
+                for (fault, _) in self.rock.faults {
+                    if k.distance(fault, line)? > WARMTH_REACH_M {
+                        continue;
+                    }
+                    // Along the fault the warmth runs further than across the rock, and
+                    // spreads from it as far as the rock beside carries what reaches it.
+                    let tongue = |p: Point, _: f64| {
+                        let here = Geometry::Point {
+                            coordinates: Position::XY(p),
+                        };
+                        let d = k.distance(line, &here).unwrap_or(f64::INFINITY);
+                        let along = WARMTH_REACH_M * conduct(p) * (1. + FAULT_CARRIES);
+                        Self::reach(h.heat * (-d / along).exp(), floor, conduct(p))
+                    };
+                    shapes.extend(corridor(k, fault, &tongue, &edge)?);
                 }
+                union(k, &shapes)
+            }
+            Seat::Crater(at) => {
+                let reach_m = Self::reach(h.heat, floor, self.rock.conduct(*at)?);
+                halo(k, *at, &|_| reach_m, &edge)
             }
         }
-        best.map(|(d, heading, width)| (heading, (-(d / width).powi(2)).exp()))
     }
-    fn new(g: &Ground<'_>, inputs: &Inputs<'_>) -> Result<Self, String> {
-        let k = g.d.kernel;
-        let lines: Vec<_> = inputs.faults.iter().map(|(g, _)| g.clone()).collect();
-        let faults = k.index(&lines)?;
-        let mut conduct = vec![0.; g.m.points.len()];
-        let mut fault = vec![0.; g.m.points.len()];
-        for i in (0..g.m.points.len()).filter(|&i| g.m.active.has(i)) {
-            let p = g.m.points[i];
-            conduct[i] = match (inputs.material)(p)? {
-                Some(Material::Volcanic) => 1.5,
-                Some(Material::Metamorphic) => 1.25,
-                Some(Material::Sedimentary) => 0.85,
-                Some(Material::Shield) => 0.7,
-                _ => 1.,
-            };
-            let here = Geometry::Point {
-                coordinates: Position::XY(p),
-            };
-            if let Some(n) = faults.nearest(Position::XY(p))? {
-                let d = k.distance(&lines[n], &here)?;
-                let width = inputs.faults[n].1.max(g.d.spacing);
-                fault[i] = (-(d / width).powi(2)).exp();
+    /// The land each live or spent heat source warms at least `floor`.
+    fn ground(&self, floor: f64, live: bool) -> Result<Vec<(&Heater, Geometry)>, String> {
+        let mut out = vec![];
+        for h in self
+            .heats
+            .iter()
+            .filter(|h| h.live == live && h.heat > floor)
+        {
+            if let Some(ashore) = self
+                .shape(h, floor)?
+                .map(|s| self.g.ashore(&s))
+                .transpose()?
+            {
+                out.extend(ashore.map(|g| (h, g)));
             }
         }
-        Ok(Self {
-            conduct,
-            fault,
-            noise: Noise::new(Chance::for_seed(g.seed, "fire rock"), g.d.spacing * 2., 5),
-            courses: inputs
-                .faults
-                .iter()
-                .map(|(line, width)| {
-                    let course = crate::spatial::trace_paths(line)
-                        .into_iter()
-                        .flatten()
-                        .map(crate::spatial::xy)
-                        .collect();
-                    (course, *width)
-                })
-                .collect(),
-        })
+        Ok(out)
     }
-    /// How readily warmth passes into a station: rock, faults and the rock's own grain.
-    fn pace(&self, g: &Ground<'_>, i: usize) -> f64 {
-        self.conduct[i] * (1. + 1.6 * self.fault[i]) * (0.4 + 1.2 * self.noise.unit(g.m.points[i]))
+    /// The warmth `heater` puts into ground `d` metres from its seat, where rock carries
+    /// it `pace` times as far as ordinary rock.
+    fn at(heater: &Heater, d: f64, pace: f64) -> f64 {
+        heater.heat * (-d / (WARMTH_REACH_M * pace.max(1e-3))).exp()
     }
 }
 
 /// The fractures a vein opens: walkers set out along the vein's arms, seek faults and
 /// heat-holding rock, keep to land and fork as they go.
 fn fractures(
-    l: &Lattice<'_, '_>,
-    rock: &Rock,
-    src: &crate::magic_foundations::Source,
+    g: &Ground<'_>,
+    rock: &Rock<'_>,
+    src: &Source,
     heat: f64,
 ) -> Result<Vec<Vec<Point>>, String> {
-    let draw = Chance::for_seed(l.g.seed, "fire fractures").about(&src.id.to_bytes());
-    let reach = l.spacing() / 3.;
+    let draw = Chance::for_seed(g.seed, "fire fractures").about(&src.id.to_bytes());
+    let reach = g.mesh_m() / 3.;
     let budget = heat * FRACTURE_REACH_PER_C / reach;
     let stride = Stride {
         fan: &FRACTURE_FAN,
         whim: 0.6,
         drift: 0.12,
-        span: l.spacing() * 2.,
+        span: g.mesh_m() * 2.,
     };
     let whims = Whims {
         turn: draw.nth(1),
         drift: draw.nth(2),
     };
     let worth = |p: Point| -> std::io::Result<Option<f64>> {
-        Ok(l.station(p)
-            .filter(|&i| l.land(i))
-            .map(|i| 0.8 * rock.fault[i] + 0.3 * (rock.conduct[i] - 1.)))
+        let read = || -> Result<Option<f64>, String> {
+            if !g.on_land(p)? {
+                return Ok(None);
+            }
+            let fault = rock.fault(p)?.map_or(0., |(_, near)| near);
+            let conduct = (rock.rock)(p)?.map_or(1., atlas_materials::Rock::carries_fire);
+            Ok(Some(0.8 * fault + 0.3 * (conduct - 1.)))
+        };
+        read().map_err(std::io::Error::other)
     };
     // Near a fault the vein opens along its strike, both ways; elsewhere along its arms.
-    let headings = match rock.strike(src.origin, l.spacing()) {
-        Some((strike, near)) if near > 0.25 => {
-            vec![strike, strike + std::f64::consts::PI]
-        }
+    let headings = match rock.strike(src.origin)? {
+        Some((strike, near)) if near > 0.25 => vec![strike, strike + std::f64::consts::PI],
         _ => arms(src, &draw),
     };
     // The vein's own arms grow first, then their forks in the order they opened.
@@ -340,7 +398,7 @@ fn fractures(
     Ok(courses)
 }
 /// The headings of a vein's arms, from the vein's own course where it has one.
-fn arms(src: &crate::magic_foundations::Source, draw: &Chance) -> Vec<f64> {
+fn arms(src: &Source, draw: &Chance) -> Vec<f64> {
     let heading = |a: Point, b: Point| (b[1] - a[1]).atan2(b[0] - a[0]);
     let xy = crate::spatial::xy;
     let from_line = |line: &[Position]| (line.len() > 1).then(|| heading(xy(line[0]), xy(line[1])));
@@ -360,134 +418,26 @@ fn arms(src: &crate::magic_foundations::Source, draw: &Chance) -> Vec<f64> {
         found
     }
 }
-fn stations_on(l: &Lattice<'_, '_>, courses: &[Vec<Point>]) -> Vec<usize> {
-    let mut seen = std::collections::BTreeSet::new();
-    courses
+
+/// The ice Fire can melt: caps, glaciers and snowfields.
+fn ice_bodies(ice: &IceGeography) -> Vec<&crate::hydrology::HydroFeature> {
+    ice.records
         .iter()
-        .flatten()
-        .filter_map(|&p| l.station(p))
-        .filter(|&i| l.land(i) && seen.insert(i))
+        .filter(|r| matches!(r.kind.as_str(), "ice-cap" | "glacier" | "snowfield"))
         .collect()
 }
-/// How much of a source's warmth reaches each station: whole at the fractures, falling
-/// off with the time a rough front takes to carry it through the rock.
-fn conduct(l: &Lattice<'_, '_>, rock: &Rock, from: &[usize], id: Id) -> Vec<f64> {
-    let reach = WARMTH_REACH_M;
-    let front = Front {
-        chance: Chance::for_seed(l.g.seed, "fire warmth").about(&id.to_bytes()),
-        roughness: WARMTH_ROUGHNESS,
-    };
-    let arrival = front.arrivals(l, from, reach * 6., |_, j| {
-        l.land(j).then(|| rock.pace(l.g, j))
-    });
-    arrival
-        .iter()
-        .map(|&t| {
-            if t.is_finite() {
-                (-t / reach).exp()
-            } else {
-                0.
-            }
-        })
-        .collect()
-}
-
-/// Which stations lie under which ice.
-struct IceCover {
-    under: Vec<Option<Id>>,
-}
-impl IceCover {
-    fn new(g: &Ground<'_>, l: &Lattice<'_, '_>, ice: &IceGeography) -> Result<Self, String> {
-        let k = g.d.kernel;
-        let points: Vec<_> = g.m.points.iter().copied().map(Position::XY).collect();
-        let mut under = vec![None; l.len()];
-        for r in ice
-            .records
-            .iter()
-            .filter(|r| matches!(r.kind.as_str(), "ice-cap" | "glacier" | "snowfield"))
-        {
-            let Some(area) = k
-                .buffer(&r.geometry, 0.)?
-                .and_then(atlas_map::regions::polygon)
-            else {
-                continue;
-            };
-            for (i, inside) in k.covers_points(&area, &points)?.into_iter().enumerate() {
-                if inside && g.m.active.has(i) {
-                    under[i] = Some(r.id);
-                }
-            }
-        }
-        Ok(Self { under })
-    }
-    /// Ice-free land beside ice.
-    fn margin(&self, l: &Lattice<'_, '_>, i: usize) -> bool {
-        self.under[i].is_none() && l.neighbors(i).any(|(j, _)| self.under[j].is_some())
-    }
-}
-
 /// The ground the warmth gathered on: the vein's warm ground and the ember ground at its
 /// heart, ground spent veins baked, ice the warmth melted and the thaw belt beside it.
-fn landscapes(
-    l: &Lattice<'_, '_>,
-    heat: &Heat,
-    ice: &IceCover,
-    out: &mut CraftProduct,
-) -> Result<(), String> {
-    let (warmth, spent) = (&heat.warmth, &heat.spent);
-    let above = |threshold: f64| -> Vec<f64> {
-        (0..l.len())
-            .map(|i| {
-                if l.land(i) {
-                    warmth[i] - threshold
-                } else {
-                    -1.
-                }
-            })
-            .collect()
-    };
-    let spent_ground: Vec<f64> = (0..l.len())
-        .map(|i| {
-            if l.land(i) {
-                spent[i] - SPENT_RESIDUE
-            } else {
-                -1.
-            }
-        })
-        .collect();
-    let thaw: Vec<f64> = (0..l.len())
-        .map(|i| {
-            if l.land(i) && ice.margin(l, i) {
-                warmth[i] - 0.5
-            } else {
-                -1.
-            }
-        })
-        .collect();
-    let melt: Vec<f64> = (0..l.len())
-        .map(|i| {
-            if ice.under[i].is_some() {
-                warmth[i] - MELT_C
-            } else {
-                -1.
-            }
-        })
-        .collect();
+fn landscapes(w: &Warmth<'_>, ice: &IceGeography, out: &mut CraftProduct) -> Result<(), String> {
+    let k = w.g.k();
     let kinds = [
-        (
-            LandscapeKind::ActiveVein,
-            above(WARM_GROUND_C),
-            WARM_GROUND_C,
-        ),
-        (LandscapeKind::EmberGround, above(EMBER_C), EMBER_C),
-        (LandscapeKind::SpentVein, spent_ground, SPENT_RESIDUE),
-        (LandscapeKind::ThawBelt, thaw, 0.5),
+        (LandscapeKind::ActiveVein, WARM_GROUND_C, true),
+        (LandscapeKind::EmberGround, EMBER_C, true),
+        (LandscapeKind::SpentVein, SPENT_RESIDUE, false),
     ];
-    let reach = WARMTH_REACH_M;
-    for (kind, values, floor) in kinds {
-        for Region { cells, geometry } in l.regions(&values, true)? {
-            let mean = cells.iter().map(|&i| values[i] + floor).sum::<f64>() / cells.len() as f64;
-            let id = Id::v5(l.g.d.id("fire", cells[0]), format!("{kind:?}").as_bytes());
+    for (kind, floor, live) in kinds {
+        for (h, geometry) in w.ground(floor, live)? {
+            let id = Id::v5(h.source, format!("{kind:?}").as_bytes());
             if kind == LandscapeKind::SpentVein {
                 out.changes.push(WorldChange::Rock {
                     cause: id,
@@ -497,46 +447,88 @@ fn landscapes(
             }
             out.landscapes.push(Landscape {
                 id,
-                source: id,
-                carrier: id,
+                source: h.source,
+                carrier: h.source,
                 kind,
                 geometry,
-                strength: (mean / EMBER_C).clamp(0.05, 1.),
-                reach_m: reach,
+                strength: (h.heat / EMBER_C).clamp(0.05, 1.),
+                reach_m: WARMTH_REACH_M,
             });
         }
     }
     // Rock a live vein keeps hot is baked hard.
-    for Region { cells, geometry } in l.regions(&above(BAKE_C), true)? {
+    for (h, geometry) in w.ground(BAKE_C, true)? {
         out.changes.push(WorldChange::Rock {
-            cause: Id::v5(l.g.d.id("fire", cells[0]), b"baked rock"),
+            cause: Id::v5(h.source, b"baked rock"),
             geometry,
             alteration: GroundAlteration::BakedRock,
         });
     }
-    for Region { cells, geometry } in l.regions(&melt, false)? {
-        let Some(target) = cells.iter().find_map(|&i| ice.under[i]) else {
+    let bodies = ice_bodies(ice);
+    if bodies.is_empty() {
+        return Ok(());
+    }
+    // Ice over ground warm enough melts away.
+    for (h, warm) in w.ground_beneath(MELT_C)? {
+        for body in &bodies {
+            let Some(geometry) = areal(k.overlay(&body.geometry, &warm, Overlay::Intersection)?)?
+            else {
+                continue;
+            };
+            out.changes.push(WorldChange::MeltIce {
+                cause: Id::v5(body.id, format!("fire melt {}", h.source).as_bytes()),
+                ice: body.id,
+                geometry,
+            });
+        }
+    }
+    // Beside the ice, ground the warmth reaches stays thawed by its meltwater.
+    let caps: Vec<Geometry> = bodies.iter().map(|b| b.geometry.clone()).collect();
+    let Some(caps) = union(k, &caps)? else {
+        return Ok(());
+    };
+    let Some(beside) = shore(
+        k,
+        &caps,
+        &|_, _| THAW_BELT_M,
+        false,
+        &w.g.edge("thaw belts"),
+    )?
+    else {
+        return Ok(());
+    };
+    for (h, warm) in w.ground(THAW_C, true)? {
+        let Some(geometry) = areal(k.overlay(&warm, &beside, Overlay::Intersection)?)? else {
             continue;
         };
-        out.changes.push(WorldChange::MeltIce {
-            cause: Id::v5(target, format!("fire melt {}", cells[0]).as_bytes()),
-            ice: target,
+        out.landscapes.push(Landscape {
+            id: Id::v5(h.source, b"thaw belt"),
+            source: h.source,
+            carrier: h.source,
+            kind: LandscapeKind::ThawBelt,
             geometry,
+            strength: (h.heat / EMBER_C).clamp(0.05, 1.),
+            reach_m: THAW_BELT_M,
         });
     }
     Ok(())
 }
+impl Warmth<'_> {
+    /// As `ground`, for live sources, including the ground under the sea and the ice: what
+    /// a melt reads, since ice stands on land the coast may not show.
+    fn ground_beneath(&self, floor: f64) -> Result<Vec<(&Heater, Geometry)>, String> {
+        let mut out = vec![];
+        for h in self.heats.iter().filter(|h| h.live && h.heat > floor) {
+            out.extend(self.shape(h, floor)?.map(|s| (h, s)));
+        }
+        Ok(out)
+    }
+}
 
 /// Rivers that cross warm ground carry the warmth downstream, losing it over a distance
 /// that grows with the river's size.
-fn warm_rivers(
-    g: &Ground<'_>,
-    l: &Lattice<'_, '_>,
-    water: &WaterNetwork,
-    warmth: &[f64],
-    out: &mut CraftProduct,
-) -> Result<(), String> {
-    let field = l.field(warmth);
+fn warm_rivers(w: &Warmth<'_>, water: &WaterNetwork, out: &mut CraftProduct) -> Result<(), String> {
+    let k = w.g.k();
     let index: BTreeMap<Id, usize> = water
         .reaches
         .iter()
@@ -545,29 +537,33 @@ fn warm_rivers(
         .collect();
     let mut carried = vec![0f64; water.reaches.len()];
     for (n, r) in water.reaches.iter().enumerate() {
-        let own = crate::spatial::trace_paths(&r.geometry)
-            .iter()
-            .flatten()
-            .map(|&p| field.at(crate::spatial::xy(p)))
-            .fold(0., f64::max);
+        // The warmth where the river passes nearest each live source.
+        let mut own: f64 = 0.;
+        for h in w.heats.iter().filter(|h| h.live) {
+            let seat = h.at.geometry();
+            let d = k.distance(&r.geometry, &seat)?;
+            let [_, on_seat] = k.nearest_points(&r.geometry, &seat)?;
+            let pace = w.rock.conduct(crate::spatial::xy(on_seat))?;
+            own = own.max(Warmth::at(h, d, pace));
+        }
         if own < WARM_GROUND_C {
             continue;
         }
         // Follow the water down, keeping the warmest it arrives with at each reach.
         let (mut at, mut heat) = (Some(n), own);
-        while let Some(k) = at {
-            if heat <= carried[k] || heat < 0.3 {
+        while let Some(j) = at {
+            if heat <= carried[j] || heat < WARM_WATER_C {
                 break;
             }
-            carried[k] = heat;
-            let reach = &water.reaches[k];
-            let length = g.d.kernel.length(&reach.geometry)?;
+            carried[j] = heat;
+            let reach = &water.reaches[j];
+            let length = k.length(&reach.geometry)?;
             heat *= (-length / (WARM_WATER_M * reach.runoff_m3_s.max(0.1).sqrt())).exp();
             at = reach.downstream.and_then(|id| index.get(&id).copied());
         }
     }
     for (r, &heat) in water.reaches.iter().zip(&carried) {
-        if heat < 0.3 {
+        if heat < WARM_WATER_C {
             continue;
         }
         let id = Id::v5(r.id, b"warm river");
@@ -590,75 +586,55 @@ fn warm_rivers(
     Ok(())
 }
 
-/// A fallen core's debris fan, thrown downwind of its crater and lobed by the wind's
+/// A fallen core's debris fan, carried downwind of its crater and lobed by the wind's
 /// turns, and the river gravel downstream that keeps its fragments.
 fn fallen(
-    l: &Lattice<'_, '_>,
+    g: &Ground<'_>,
     i: &Inputs<'_>,
-    src: &crate::magic_foundations::Source,
+    src: &Source,
     stock: f64,
     out: &mut CraftProduct,
 ) -> Result<(), String> {
-    let (g, wind, water) = (l.g, i.wind, i.water);
     if stock <= 0. {
         return Ok(());
     }
-    let draw = Chance::for_seed(g.seed, "fallen debris").about(&src.id.to_bytes());
-    let radius = src.radius_m.max(l.spacing() * 0.3);
-    let step = l.spacing() / 3.;
-    let mut debris = vec![0.; l.len()];
-    for n in 0..DEBRIS_PARTICLES {
-        let key = [n as f64, 0.];
-        let a = draw.angle(key);
-        let mut p = [
-            src.origin[0] + a.cos() * radius * draw.unit([n as f64, 1.]),
-            src.origin[1] + a.sin() * radius * draw.unit([n as f64, 2.]),
-        ];
-        let length = radius * draw.between([n as f64, 3.], DEBRIS_REACH);
-        let mut travelled = 0.;
-        let mut veer = 0.;
-        while travelled < length {
-            let Some(w) = wind(p) else { break };
-            // Each fragment's course wanders off the wind as it falls.
-            veer += draw.signed([n as f64, travelled / step]) * 0.35;
-            let heading = w[1].atan2(w[0]) + veer.clamp(-1.2, 1.2);
-            p = [p[0] + heading.cos() * step, p[1] + heading.sin() * step];
-            travelled += step;
-            if let Some(i) = l.station(p).filter(|&i| l.land(i)) {
-                debris[i] += 1. - travelled / length;
-            }
-        }
-    }
-    if let Some(i) = l.station(src.origin) {
-        debris[i] += DEBRIS_PARTICLES as f64 * 0.5;
-    }
-    let least = DEBRIS_PARTICLES as f64 * 0.04;
-    let values: Vec<f64> = debris.iter().map(|&v| v - least).collect();
-    let mut fan = vec![];
-    for Region { cells, geometry } in l.regions(&values, true)? {
-        let id = Id::v5(src.id, format!("debris {}", cells[0]).as_bytes());
-        fan.push(geometry.clone());
-        out.landscapes.push(Landscape {
-            id,
-            source: src.id,
-            carrier: src.evidence,
-            kind: LandscapeKind::FallenDebris,
-            geometry,
-            strength: (stock / 5_000.).ln_1p().clamp(0.05, 1.),
-            reach_m: radius,
-        });
-    }
-    gravel(g, water, src, radius, &fan, out)
+    let k = g.k();
+    let radius = src.radius_m.max(g.mesh_m() * 0.3);
+    let downwind = |p: Point| Ok(downwind(i.wind, p));
+    let carry = Carry {
+        reach_m: radius * DEBRIS_REACH,
+        step_m: g.mesh_m() / 3.,
+        width_m: 2. * radius,
+        spread: DEBRIS_SPREAD,
+    };
+    let Some(fan) = plume(k, &[src.origin], &downwind, carry, &g.edge("fallen debris"))? else {
+        return Ok(());
+    };
+    let Some(fan) = g.ashore(&fan)? else {
+        return Ok(());
+    };
+    out.landscapes.push(Landscape {
+        id: Id::v5(src.id, b"debris"),
+        source: src.id,
+        carrier: src.evidence,
+        kind: LandscapeKind::FallenDebris,
+        geometry: fan.clone(),
+        strength: (stock / 5_000.).ln_1p().clamp(0.05, 1.),
+        reach_m: radius,
+    });
+    gravel(g, i.water, src, radius, &fan, out)
 }
+/// The rivers that cross a debris fan keep its fragments in their gravel, downstream as
+/// far as `GRAVEL_REACH` crater radii.
 fn gravel(
     g: &Ground<'_>,
     water: &WaterNetwork,
-    src: &crate::magic_foundations::Source,
+    src: &Source,
     radius: f64,
-    fan: &[Geometry],
+    fan: &Geometry,
     out: &mut CraftProduct,
 ) -> Result<(), String> {
-    let k = g.d.kernel;
+    let k = g.k();
     let index: BTreeMap<Id, usize> = water
         .reaches
         .iter()
@@ -667,16 +643,7 @@ fn gravel(
         .collect();
     let mut seen = std::collections::BTreeSet::new();
     for (n, r) in water.reaches.iter().enumerate() {
-        let touches = fan
-            .iter()
-            .map(|f| {
-                k.overlay(&r.geometry, f, Overlay::Intersection)
-                    .map(|x| x.is_some())
-            })
-            .collect::<Result<Vec<_>, _>>()?
-            .into_iter()
-            .any(|x| x);
-        if !touches {
+        if !k.relation(&r.geometry, fan, atlas_map::spatial::Predicate::Intersects)? {
             continue;
         }
         let (mut at, mut travelled) = (Some(n), 0.);

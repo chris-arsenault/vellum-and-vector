@@ -1,24 +1,90 @@
-//! Fauna: where the world's animals live, as populations rather than individuals. Each
-//! species occupies the stations of its arena it can live on, as strongly as its food
-//! there allows: grazers the grass, browsers the woody edges, fungus-eaters the fungal
-//! growth, filter-feeders the shallows, and hunters and scavengers the animals they can
-//! take, so no hunter lives where it has nothing to eat. How a species lives with its
-//! own kind shapes its range: herds hold broad grounds, territorial animals a spread of
-//! good ground, solitary ones only their best, colonies a few breeding grounds with the
-//! water and land they forage. A species that moves with the seasons has a summer and a
-//! winter range, joined by the route across the land its kind crosses most easily.
+//! Fauna: where the world's animals live, as populations rather than individuals, along
+//! one food web from the ground up. Plant and fungus eaters live as densely as their
+//! ground's growth feeds them: grazers the open growth, browsers the woody edges,
+//! fungus-eaters the fungal growth, filter-feeders the shallows. Creatures of rare
+//! standing then hold as many territories as their ground can feed — a dragon's country
+//! is as large as its prey is thin — and those that hunt keep their prey thinner there.
+//! Lesser hunters and scavengers live as densely as the prey left to them, so no hunter
+//! lives where it has nothing to eat, and herds, game and hunters all fall back around a
+//! dragon's lair.
+//!
+//! Density is a share of what the richest ground feeds a kind, the same on every map, so
+//! a rare kind holds less ground than a common one. How a species lives with its own kind
+//! sets the density at which it holds ground: herds where they mass, territorial animals
+//! a spread of good ground, solitary ones only their best, colonies the waters they
+//! forage. Ranges are whole natural regions (ranges.rs); the lairs are points, each over
+//! a territory its holder hunts.
 use super::*;
 use crate::geography::Upstream;
 use atlas_hpc::{Direction, MultiKeyHeap};
+use std::collections::{BTreeMap, BTreeSet};
 
-/// Fewest stations a range holds to be one.
-const RANGE_STATIONS: usize = 6;
-/// Most ranges of one kind a species keeps, the largest first.
-const RANGES_PER_KIND: usize = 6;
-/// Metres a colony forages from its breeding ground.
-const FORAGING_M: f64 = 40_000.;
-/// Metres beyond which a migrant's two ranges are too far apart to join.
+mod ranges;
+pub use ranges::Held;
+
+/// At nought abundance wildlife lives at this share of what its food could feed, at one
+/// all of it. Hunters feel the control through their prey.
+const ABUNDANCE_LEAST: f64 = 0.4;
+/// A reader meets a kind where it lives at this density or more, as a share of what the
+/// richest ground feeds it; a kind met over half a natural region holds it.
+const MET_AT: f64 = 0.1;
+/// Metres beyond which a migrant's two ranges are too far apart to join, at the least
+/// and added by the migration control.
 const MIGRATION_M: f64 = 3_000_000.;
+const MIGRATION_LEAST: f64 = 0.3;
+/// Ground a colony nests on: steeper than this, on the coast, or wet.
+const NESTING_SLOPE: f64 = 0.2;
+
+/// The map's places as fauna reads them: each one's own ground in square kilometres —
+/// a region less the bodies within it — its middle, and the coast.
+pub(super) struct Ground {
+    pub km2: Vec<f64>,
+    pub points: Vec<Point>,
+    pub coast: Option<Geometry>,
+}
+impl Ground {
+    fn new(d: &Domain<'_>, natural: &NaturalRegions) -> Result<Self, String> {
+        let k = d.k;
+        let places: Vec<Place> = natural.every_place().collect();
+        let mut km2: Vec<f64> = places.iter().map(|&p| natural.shape(p).1).collect();
+        for body in &natural.bodies {
+            if let Some(r) = body.region {
+                km2[r as usize] = (km2[r as usize] - body.area_km2).max(0.);
+            }
+        }
+        let points = places
+            .iter()
+            .map(|&p| Ok(crate::spatial::xy(k.interior_position(natural.shape(p).0)?)))
+            .collect::<Result<Vec<Point>, String>>()?;
+        let land: Vec<Geometry> = natural.regions.iter().map(|r| r.geometry.clone()).collect();
+        let coast = match union(k, &land)? {
+            Some(g) => k.boundary(&g)?,
+            None => None,
+        };
+        Ok(Self { km2, points, coast })
+    }
+    /// The place of cell `i`.
+    pub fn place(&self, natural: &NaturalRegions, i: usize) -> Place {
+        let n = natural.regions.len();
+        if i < n {
+            Place::Region(i)
+        } else {
+            Place::Body(i - n)
+        }
+    }
+    pub fn len(&self) -> usize {
+        self.km2.len()
+    }
+}
+/// In an author's area favouring a creature, each territory its ground has room for is
+/// held with this chance, whatever its rarity: most are taken, chance leaves some empty.
+const FAVOURED_HELD: f64 = 0.8;
+/// The furthest a territory reaches from its lair, in its kind's territory radii: a
+/// holder ranges further over thin ground, never past this however thin.
+const TERRITORY_REACH: f64 = 3.;
+/// A creature of rare standing that hunts keeps its prey in its territory at this share
+/// of what the ground would feed.
+const PREY_KEPT: f32 = 0.5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -40,7 +106,7 @@ pub struct WildRange {
     pub species: Id,
     pub kind: RangeKind,
     pub geometry: Geometry,
-    /// How dense the population is, relative to what its food could feed.
+    /// How dense the population is, as a share of what the richest ground feeds its kind.
     pub abundance: f64,
     /// The species it hunts or scavenges.
     pub prey: Vec<Id>,
@@ -48,9 +114,8 @@ pub struct WildRange {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct FaunaControls {
+    /// How much of what its food could feed wildlife lives on.
     pub abundance: f64,
-    /// How tightly herds and colonies gather.
-    pub concentration: f64,
     /// How far migrants travel to their other range.
     pub migration: f64,
 }
@@ -58,26 +123,20 @@ impl Default for FaunaControls {
     fn default() -> Self {
         Self {
             abundance: 0.6,
-            concentration: 0.5,
             migration: 0.6,
         }
     }
 }
-/// A distinctive landscape with the living things of its own, and the bestiary's
-/// creatures that keep to it.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Haven {
-    pub id: Id,
-    pub place: Distinct,
-    pub at: Point,
-    pub geometry: Geometry,
-    /// Square kilometres of the landscape: its salience among havens.
-    pub area_km2: f64,
-    pub species: Vec<Id>,
+impl FaunaControls {
+    /// The share of what its food could feed that wildlife lives at.
+    fn level(&self) -> f64 {
+        ABUNDANCE_LEAST + (1. - ABUNDANCE_LEAST) * self.abundance
+    }
 }
 /// The territory one creature of rare standing holds as its own, with the lair at its
-/// heart: a dragon's country, a gryphon colony's crags.
+/// heart: a dragon's country, a gryphon colony's crags. The map draws the lair; the
+/// territory, a disc of the creature's territory about it, is what its holder hunts over
+/// and makes dangerous.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Lair {
@@ -92,14 +151,35 @@ pub struct Lair {
     pub salience: f64,
     /// The holder's kingdom: a creature keeps a lair, a plant or fungus a grove.
     pub holder: Kingdom,
+    /// The species the holder hunts, kept thinner in its territory.
+    #[serde(default)]
+    pub prey: Vec<Id>,
+    /// Whether it lies in an author's area favouring its kind.
+    #[serde(default)]
+    pub favoured: bool,
 }
 impl Lair {
+    /// A creature keeps a lair, a plant or fungus a grove.
     pub fn kind(&self) -> &'static str {
         match self.holder {
             Kingdom::Animal => "lair",
             _ => "grove",
         }
     }
+}
+/// A wildlife place the world fixes — a lair or grove, a world range — as every map of
+/// the world knows it, so each is named once among all of the world's others.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Fixed {
+    /// The place's identity, the same on every map that shows it.
+    pub id: Id,
+    /// A point of it, where the speech that names it is heard.
+    pub at: Point,
+    /// The kind of record it is published as: lair, grove, herd-range, colony.
+    pub kind: String,
+    /// The living kind it belongs to.
+    pub species: Id,
 }
 /// The living kinds of one biome region a reader meets there: its dominant plants and
 /// fungi and the animals that range it, the most widespread first.
@@ -118,66 +198,46 @@ pub struct Community {
 pub struct Wildlife {
     pub ranges: Vec<WildRange>,
     #[serde(default)]
-    pub havens: Vec<Haven>,
-    #[serde(default)]
     pub lairs: Vec<Lair>,
     #[serde(default)]
     pub communities: Vec<Community>,
     /// The species each published record describes, for the names publication gives.
     pub species: Vec<Species>,
+    /// Every wildlife place the world fixes, whether this map shows it or not. A refined
+    /// map carries its parent's list whole, so each is named among the same others on
+    /// every map and keeps its name.
+    #[serde(default)]
+    pub fixed: Vec<Fixed>,
+    /// Every kind that holds each natural region's ground at its way of living's level,
+    /// drawn or not: what later processes hunt, fish and fear there.
+    #[serde(default)]
+    pub held: Vec<Held>,
+    /// How likely crossing each station is to meet harm from wildlife, and from what.
+    #[serde(default)]
+    pub danger: Danger,
+    /// The dangerous country this map draws.
+    #[serde(default)]
+    pub dangerous: Vec<Dangerous>,
 }
 /// Share of a biome region's stations a living kind holds to be among its community.
 const COMMUNITY_SHARE: f64 = 0.05;
 /// Most living kinds a community lists.
 const COMMUNITY_KINDS: usize = 16;
-pub struct WildlifeQuery<'a> {
-    wildlife: &'a Wildlife,
-    index: Box<dyn SpatialIndex + 'a>,
-}
-impl WildlifeQuery<'_> {
-    /// The species whose ranges hold `p`, with the kind of range and its abundance.
-    pub fn at(&self, p: Point) -> Result<Vec<(Id, RangeKind, f64)>, String> {
-        let [x, y] = p;
-        Ok(self
-            .index
-            .distances(Bounds(x, y, x, y), Position::XY(p))?
-            .into_iter()
-            .filter(|(_, d)| *d == 0.)
-            .map(|(i, _)| {
-                let r = &self.wildlife.ranges[i];
-                (r.species, r.kind, r.abundance)
-            })
-            .collect())
-    }
-}
 impl Wildlife {
-    /// The havens and lairs this map holds, one by one, each with its salience.
+    /// The lairs and groves this map holds, one by one, each with its salience.
     pub fn instances(&self) -> Vec<crate::prominence::Instance> {
         use crate::prominence::Instance;
-        let havens = self.havens.iter().map(|h| Instance {
-            id: h.id,
-            layer: "wildlife".into(),
-            kind: "haven".into(),
-            class: None,
-            at: h.at,
-            salience: h.area_km2,
-        });
-        let lairs = self.lairs.iter().map(|l| Instance {
-            id: l.id,
-            layer: "wildlife".into(),
-            kind: l.kind().into(),
-            class: Some(l.lineage),
-            at: l.at,
-            salience: l.salience,
-        });
-        havens.chain(lairs).collect()
-    }
-    pub fn query<'a>(&'a self, k: &'a dyn SpatialKernel) -> Result<WildlifeQuery<'a>, String> {
-        let shapes: Vec<_> = self.ranges.iter().map(|r| r.geometry.clone()).collect();
-        Ok(WildlifeQuery {
-            wildlife: self,
-            index: k.index(&shapes)?,
-        })
+        self.lairs
+            .iter()
+            .map(|l| Instance {
+                id: l.id,
+                layer: "wildlife".into(),
+                kind: l.kind().into(),
+                class: Some(l.lineage),
+                at: l.at,
+                salience: l.salience,
+            })
+            .collect()
     }
     pub fn features(&self) -> Vec<ProcessFeature> {
         let records = |ids: &[Id]| -> Vec<serde_json::Value> {
@@ -204,19 +264,19 @@ impl Wildlife {
                 })
             })
             .collect();
-        out.extend(self.havens.iter().map(|h| ProcessFeature {
-            id: h.id,
-            layer: "wildlife",
-            kind: "haven".into(),
-            geometry: h.geometry.clone(),
-            attributes: json!({"landscape": h.place, "salience": h.area_km2, "species": records(&h.species)}),
-        }));
         out.extend(self.lairs.iter().map(|l| ProcessFeature {
             id: l.id,
             layer: "wildlife",
             kind: l.kind().into(),
-            geometry: l.geometry.clone(),
-            attributes: json!({"salience": l.salience, "species": records(&[l.species])}),
+            geometry: Geometry::Point {
+                coordinates: Position::XY(l.at),
+            },
+            attributes: json!({
+                "salience": l.salience,
+                "species": records(&[l.species]),
+                "prey": l.prey,
+                "favoured": l.favoured,
+            }),
         }));
         out.extend(self.communities.iter().map(|c| ProcessFeature {
             id: c.id,
@@ -227,6 +287,17 @@ impl Wildlife {
             },
             attributes: json!({"region": c.region, "species": records(&c.species)}),
         }));
+        out.extend(self.dangerous.iter().map(|x| ProcessFeature {
+            id: x.id,
+            layer: "wildlife",
+            kind: "danger".into(),
+            geometry: x.geometry.clone(),
+            attributes: json!({
+                "species": records(&[x.species]),
+                "peril": x.peril,
+                "chance": x.how,
+            }),
+        }));
         out
     }
     /// A refined map's lairs are its parent's: a territory is the ground one creature
@@ -235,17 +306,53 @@ impl Wildlife {
     fn inherited_lairs(d: &Domain<'_>, parent: &Self) -> Result<Vec<Lair>, String> {
         let mut out = vec![];
         for l in &parent.lairs {
-            let frame = atlas_map::regions::rectangle(d.frame);
-            let cut = atlas_map::spatial::Overlay::Intersection;
-            let Some(geometry) = d.k.overlay(&l.geometry, &frame, cut)? else {
-                continue;
-            };
-            if d.k.area(&geometry)? > 0. {
+            if let Some(geometry) = in_frame(d, &l.geometry)? {
                 out.push(Lair {
                     geometry,
                     ..l.clone()
                 });
             }
+        }
+        Ok(out)
+    }
+    /// A refined map's parent's ranges, each keeping its identity and name, cut to this
+    /// map's frame: a herd ground that crosses from one region into the next is the same
+    /// ground in both.
+    fn inherited_ranges(d: &Domain<'_>, parent: &Self) -> Result<Vec<WildRange>, String> {
+        let mut out = vec![];
+        for r in &parent.ranges {
+            if let Some(geometry) = in_frame(d, &r.geometry)? {
+                out.push(WildRange {
+                    geometry,
+                    ..r.clone()
+                });
+            }
+        }
+        Ok(out)
+    }
+    /// The places this map fixes for every map refined from it, in the order it made
+    /// them: its lairs and groves and its ranges.
+    fn fixing(d: &Domain<'_>, lairs: &[Lair], ranges: &[WildRange]) -> Result<Vec<Fixed>, String> {
+        let mut out: Vec<Fixed> = lairs
+            .iter()
+            .map(|l| Fixed {
+                id: l.id,
+                at: l.at,
+                kind: l.kind().into(),
+                species: l.species,
+            })
+            .collect();
+        for r in ranges {
+            let at = match d.k.interior_position(&r.geometry)? {
+                Position::XY(p) => p,
+                Position::XYZ([x, y, _]) => [x, y],
+            };
+            out.push(Fixed {
+                id: r.id,
+                at,
+                kind: class_name(r.kind),
+                species: r.species,
+            });
         }
         Ok(out)
     }
@@ -256,83 +363,93 @@ impl Wildlife {
         c: &FaunaControls,
         parent: Option<&Self>,
     ) -> Result<Self, String> {
-        finite_controls(&[c.abundance, c.concentration, c.migration])?;
+        finite_controls(&[c.abundance, c.migration])?;
         let (soils, biomes, biota, cover) = (
             up.get::<Soils>()?,
             up.get::<Biomes>()?,
             up.get::<Biota>()?,
             up.get::<Cover>()?,
         );
-        let land = soils.landscape()?;
-        let s = Stations::over(d.k, land, d.lineage, d.outline.clone())?;
-        let sites = super::habitats::sites(d, soils, &s)?;
-        let q = cover.query(d.k)?;
-        let mut stands: Vec<Option<StandSample>> = vec![None; land.len()];
-        for (i, stand) in stands.iter_mut().enumerate() {
-            if land.land(i) {
-                *stand = q.at(s.point(i))?;
-            }
-        }
+        let natural = up.get::<NaturalRegions>()?;
+        let ground = Ground::new(d, natural)?;
+        let sites: Vec<Option<super::habitats::Site>> = natural
+            .every_place()
+            .map(|p| super::habitats::site(natural, soils, p))
+            .collect();
+        let stands: Vec<Option<StandSample>> = (0..ground.len())
+            .map(|i| cover.places.get(i).copied().flatten())
+            .collect();
         let animals: Vec<&Species> = biota
             .species
             .iter()
             .filter(|sp| sp.kingdom == Kingdom::Animal)
             .collect();
         let feeding = Feeding {
-            s: &s,
+            natural,
+            ground: &ground,
             sites: &sites,
             biomes,
             biota,
             stands: &stands,
         };
-        let mut occupancy: Vec<Vec<f32>> = vec![vec![]; animals.len()];
-        // Plant and fungus eaters first, then those that eat them.
+        // Plant and fungus eaters first, as densely as their ground's growth feeds them.
+        let level = c.level();
+        let mut density: Vec<Vec<f32>> = vec![vec![]; animals.len()];
         for (n, sp) in animals.iter().enumerate() {
-            if !matches!(sp.role, Role::Predator | Role::Scavenger) {
-                occupancy[n] = feeding.occupy(sp, None);
+            if !hunts(sp) {
+                let weight = (sp.abundance * level) as f32;
+                density[n] = feeding.food(sp).into_iter().map(|f| f * weight).collect();
             }
-        }
-        let prey = feeding.hunt(&animals, &mut occupancy);
-        let ground = Ranging {
-            d,
-            s: &s,
-            sites: &sites,
-            seed,
-            c,
-        };
-        let mut ranges = vec![];
-        for (n, sp) in animals.iter().enumerate() {
-            let peak = occupancy[n].iter().copied().fold(0f32, f32::max);
-            // A creature counted one by one is shown by its lairs, not spread over ranges.
-            if peak <= 0.05 || sp.counted.is_some() {
-                continue;
-            }
-            let population = Population {
-                sp,
-                rel: occupancy[n].iter().map(|&o| f64::from(o / peak)).collect(),
-                prey: &prey[n],
-                scale: (0.4 + 0.6 * c.abundance) * sp.abundance / (1. + sp.size_m * 0.15),
-            };
-            ranges.extend(ground.shape(&population)?);
         }
         let live = Living {
             d,
-            s: &s,
+            natural,
+            ground: &ground,
             seed,
             biota,
             stands: &stands,
             animals: &animals,
-            occupancy: &occupancy,
         };
-        let havens = live.havens()?;
+        // Then the creatures of rare standing, as many as their ground feeds, and the
+        // prey they keep thin.
         let lairs = match parent {
             Some(parent) => Self::inherited_lairs(d, parent)?,
-            None => live.lairs()?,
+            None => live.lairs(&feeding, &density)?,
         };
-        let communities = live.communities(biomes)?;
+        keep_thin(d, natural, &lairs, &animals, &mut density)?;
+        // Then the lesser hunters, on the prey left to them.
+        let prey = feeding.hunt(&animals, &mut density);
+        let communities = live.communities(biomes, &density)?;
+        // Ranges and dangerous country are whole natural regions.
+        let inherited = match parent {
+            Some(parent) => Self::inherited_ranges(d, parent)?,
+            None => vec![],
+        };
+        let (ranges, held) = ranges::Ranging {
+            d,
+            sites: &sites,
+            natural,
+            ground: &ground,
+            stands: &stands,
+            seed,
+            c,
+            world: parent.is_none() && d.detail == Detail::World,
+        }
+        .all(&animals, &density, &prey, inherited)?;
+        let menace = super::danger::Menace {
+            d,
+            natural,
+            ground: &ground,
+            biota,
+            animals: &animals,
+            density: &density,
+            lairs: &lairs,
+        };
+        let danger = menace.danger()?;
+        let dangerous = menace.country(&danger)?;
         let mut shown: std::collections::BTreeSet<Id> =
             ranges.iter().map(|r: &WildRange| r.species).collect();
-        shown.extend(havens.iter().flat_map(|h| h.species.iter().copied()));
+        shown.extend(dangerous.iter().map(|x| x.species));
         shown.extend(lairs.iter().map(|l| l.species));
         shown.extend(communities.iter().flat_map(|c| c.species.iter().copied()));
         let mut species: Vec<Species> = biota
@@ -342,229 +459,355 @@ impl Wildlife {
             .cloned()
             .collect();
         species.sort_by_key(|s| s.id);
+        let fixed = match parent {
+            Some(parent) => parent.fixed.clone(),
+            None => Self::fixing(d, &lairs, &ranges)?,
+        };
         Ok(Self {
             ranges,
-            havens,
             lairs,
             communities,
             species,
+            fixed,
+            held,
+            danger,
+            dangerous,
         })
     }
 }
-/// What lives where, as a reader meets it: the havens of distinctive landscapes and the
-/// community of each biome region.
+/// The part of a parent's place this map's frame holds, if any of it.
+fn in_frame(d: &Domain<'_>, g: &Geometry) -> Result<Option<Geometry>, String> {
+    let frame = atlas_map::regions::rectangle(d.frame);
+    let cut = atlas_map::spatial::Overlay::Intersection;
+    match d.k.overlay(g, &frame, cut)? {
+        Some(part) if d.k.area(&part)? > 0. => Ok(Some(part)),
+        _ => Ok(None),
+    }
+}
+/// The prey of each hunting lair's holder, kept thin over its territory: in each place
+/// by the share of its ground the territory covers.
+fn keep_thin(
+    d: &Domain<'_>,
+    natural: &NaturalRegions,
+    lairs: &[Lair],
+    animals: &[&Species],
+    density: &mut [Vec<f32>],
+) -> Result<(), String> {
+    let shapes: Vec<Geometry> = natural
+        .every_place()
+        .map(|p| natural.shape(p).0.clone())
+        .collect();
+    let shape_bounds: Vec<Bounds> = shapes
+        .iter()
+        .map(|g| d.k.bounds(g))
+        .collect::<Result<_, _>>()?;
+    let areas: Vec<f64> = natural
+        .every_place()
+        .map(|p| natural.shape(p).1 * 1e6)
+        .collect();
+    for l in lairs.iter().filter(|l| !l.prey.is_empty()) {
+        let lb = d.k.bounds(&l.geometry)?;
+        let mut indices = vec![];
+        let mut hits = vec![];
+        for (i, sb) in shape_bounds.iter().enumerate() {
+            if lb.2 >= sb.0 && sb.2 >= lb.0 && lb.3 >= sb.1 && sb.3 >= lb.1 {
+                indices.push(i);
+                hits.push(shapes[i].clone());
+            }
+        }
+        if hits.is_empty() {
+            continue;
+        }
+        let under = d.k.intersection_areas(&l.geometry, &hits)?;
+        for (n, sp) in animals.iter().enumerate() {
+            if l.prey.contains(&sp.id) && !density[n].is_empty() {
+                for (pos, &a) in under.iter().enumerate() {
+                    let i = indices[pos];
+                    if a > 0. && areas[i] > 0. {
+                        let share = (a / areas[i]).min(1.) as f32;
+                        density[n][i] *= 1. - (1. - PREY_KEPT) * share;
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+/// Whether a species eats other animals, alive or dead.
+fn hunts(sp: &Species) -> bool {
+    matches!(sp.role, Role::Predator | Role::Scavenger)
+}
+/// What lives where, as a reader meets it: the lairs of creatures of rare standing and
+/// the community of each biome region the map draws.
 struct Living<'a> {
     d: &'a Domain<'a>,
-    s: &'a Stations<'a>,
+    natural: &'a NaturalRegions,
+    ground: &'a Ground,
     seed: u64,
     biota: &'a Biota,
     stands: &'a [Option<StandSample>],
     animals: &'a [&'a Species],
-    occupancy: &'a [Vec<f32>],
 }
 impl Living<'_> {
-    /// The stations a living kind keeps to, where it keeps to less than its regimes.
+    /// The places a living kind lives in: its arenas, on the ground it keeps to.
     fn kept(&self, sp: &Species) -> Vec<usize> {
-        let land = self.s.land;
-        (0..land.len())
+        (0..self.ground.len())
             .filter(|&i| {
-                land.active[i]
-                    && self.biota.holds(sp, i)
+                self.biota.holds_place(sp, i)
                     && self
                         .biota
-                        .arena_at(i)
+                        .arena_of(i)
                         .is_some_and(|a| sp.arenas.contains(&a))
             })
             .collect()
     }
-    fn havens(&self) -> Result<Vec<Haven>, String> {
-        let b = self.biota;
-        let mut by: std::collections::BTreeMap<Id, (Distinct, Vec<Id>)> = Default::default();
-        for sig in &b.signatures {
-            by.entry(sig.landscape)
-                .or_insert((sig.place, vec![]))
-                .1
-                .push(sig.lineage);
-        }
-        let creatures: Vec<&Species> = b
-            .species
+    /// The author's areas favouring a lineage.
+    fn favoured(&self, lineage: Id) -> Vec<Geometry> {
+        self.biota
+            .favoured
             .iter()
-            .filter(|sp| b.narrowed(sp.id) && b.is_known(sp.lineage) && sp.counted.is_none())
-            .collect();
-        let held: Vec<(Id, Vec<usize>)> =
-            creatures.iter().map(|sp| (sp.id, self.kept(sp))).collect();
-        let mut out = vec![];
-        for (landscape, (place, lineages)) in by {
-            let leaves: Vec<&Species> = b
-                .species
-                .iter()
-                .filter(|sp| lineages.contains(&sp.lineage))
-                .collect();
-            let mut cells: Vec<usize> = leaves.iter().flat_map(|sp| self.kept(sp)).collect();
-            cells.sort_unstable();
-            cells.dedup();
-            if cells.is_empty() {
-                continue;
-            }
-            let mut species: Vec<Id> = leaves.iter().map(|sp| sp.id).collect();
-            for (id, theirs) in &held {
-                if theirs.iter().any(|i| cells.binary_search(i).is_ok()) {
-                    species.push(*id);
-                }
-            }
-            // One outline of all its stations, its separate stretches together.
-            let Some(geometry) = self.s.outline(&cells, &|j| {
-                if cells.binary_search(&j).is_ok() {
-                    1.
-                } else {
-                    -1.
-                }
-            })?
-            else {
-                continue;
-            };
-            out.push(Haven {
-                id: landscape,
-                place,
-                at: self.s.point(cells[cells.len() / 2]),
-                geometry,
-                area_km2: cells.len() as f64 * self.km2(),
-                species,
-            });
-        }
-        Ok(out)
+            .filter(|z| z.kind == lineage)
+            .map(|z| z.geometry.clone())
+            .collect()
     }
-    fn km2(&self) -> f64 {
-        (self.s.land.spacing() / 1_000.).powi(2)
-    }
-    /// The lairs of the creatures counted one by one. A creature's ground divides into as
-    /// many territories as it has room for, spread evenly over it; its kind holds each
-    /// as often as its rarity allows.
-    fn lairs(&self) -> Result<Vec<Lair>, String> {
+    /// The lairs of the creatures counted one by one. Each place of a creature's ground
+    /// gives it a share of a full territory for its ground — a hunter by the prey it
+    /// takes there, a plant-eater by its food, a plant or fungus by the ground's growth —
+    /// so its ground has room for the territories those shares add up to. Its lairs are
+    /// set in its best-fed places first, each at least two territories' reach from every
+    /// other, so territories never overlap however the land is divided. Its kind holds
+    /// each as often as its rarity allows, or as an author's favour asks.
+    fn lairs(&self, feeding: &Feeding<'_>, density: &[Vec<f32>]) -> Result<Vec<Lair>, String> {
+        let k = self.d.k;
+        let km2 = &self.ground.km2;
+        let places = self.natural.places(k)?;
         let mut out = vec![];
         for sp in &self.biota.species {
             let Some(counted) = sp.counted else {
                 continue;
             };
-            let cells = self.kept(sp);
-            let n = counted.room(cells.len() as f64 * self.km2());
+            let (food, prey) = match sp.kingdom {
+                Kingdom::Animal if hunts(sp) => feeding.prey(sp, self.animals, density),
+                Kingdom::Animal => (feeding.food(sp), vec![]),
+                _ => (feeding.growth(), vec![]),
+            };
+            let prey: Vec<Id> = prey.iter().map(|&m| self.animals[m].id).collect();
+            let cells: Vec<usize> = self
+                .kept(sp)
+                .into_iter()
+                .filter(|&i| food[i] > 0.)
+                .collect();
+            let fed: f64 = cells.iter().map(|&i| f64::from(food[i]) * km2[i]).sum();
+            let n = counted.room(fed);
+            let favoured = self.favoured(sp.lineage);
             let draw = Chance::for_seed(self.seed, "territories").about(&sp.id.to_bytes());
-            for (k, held) in self.territories(&cells, n, draw).into_iter().enumerate() {
-                if draw.unit([k as f64, 1.]) >= counted.occupancy {
-                    continue;
+            let reach = (counted.territory_km2 * 1e6 / std::f64::consts::PI).sqrt();
+            let mut held = vec![];
+            for (t, (at, i)) in self
+                .sites(&cells, &food, n, reach, draw)?
+                .into_iter()
+                .enumerate()
+            {
+                let mut favour = false;
+                for z in &favoured {
+                    favour |= k.covers_points(z, &[Position::XY(at)])?[0];
                 }
-                let Some(geometry) = self.s.outline(&held, &|j| {
-                    if held.binary_search(&j).is_ok() {
-                        1.
-                    } else {
-                        -1.
-                    }
-                })?
-                else {
+                let chance = if favour {
+                    FAVOURED_HELD
+                } else {
+                    counted.occupancy
+                };
+                if draw.unit([t as f64, 1.]) < chance {
+                    held.push((t, at, i, favour));
+                }
+            }
+            let sites: Vec<Point> = held.iter().map(|h| h.1).collect();
+            let grounds = if sites.is_empty() {
+                vec![]
+            } else {
+                self.territories(&places, sp, &food, &sites, counted.territory_km2)?
+            };
+            for ((t, at, i, favour), geometry) in held.into_iter().zip(grounds) {
+                let Some(geometry) = geometry else {
                     continue;
                 };
-                // The holder's age, from young to ancient, and how full its ground is.
-                let age = 0.5 + draw.unit([k as f64, 2.]);
-                let fill = (held.len() as f64 * self.km2() / counted.territory_km2).min(1.);
+                // The holder's age, from young to ancient, and how full its ground is: its
+                // place's food over as much of a territory as the place holds.
+                let age = 0.5 + draw.unit([t as f64, 2.]);
+                let fill = f64::from(food[i]) * (km2[i] / counted.territory_km2).min(1.);
                 out.push(Lair {
-                    id: Id::v5(sp.id, format!("territory {k}").as_bytes()),
+                    id: Id::v5(sp.id, format!("territory {t}").as_bytes()),
                     lineage: sp.lineage,
                     species: sp.id,
-                    at: self.s.point(held[held.len() / 2]),
+                    at,
                     geometry,
                     salience: sp.size_m * age * fill,
                     holder: sp.kingdom,
+                    prey: prey.clone(),
+                    favoured: favour,
                 });
             }
         }
         Ok(out)
     }
-    /// `cells` divided into `n` territories about centres spread evenly over them: the
-    /// first drawn, each next the station farthest from those already chosen. Each
-    /// territory's stations, sorted.
-    fn territories(&self, cells: &[usize], n: usize, draw: Chance) -> Vec<Vec<usize>> {
-        if n == 0 || cells.is_empty() {
-            return vec![];
+    /// The territories held from `sites`: each the halo (`crate::forming::halo`) of its
+    /// lair, reaching in each direction until it has crossed a territory's radius of
+    /// food — a holder's best-fed ground counting whole, thinner ground in its share — so
+    /// a holder on thin ground ranges further, and none past three radii. Never drawn:
+    /// what the holder hunts over.
+    fn territories(
+        &self,
+        places: &Places<'_>,
+        sp: &Species,
+        food: &[f32],
+        sites: &[Point],
+        territory_km2: f64,
+    ) -> Result<Vec<Option<Geometry>>, String> {
+        use crate::forming::{halo, Edge};
+        let k = self.d.k;
+        let most = f64::from(food.iter().copied().fold(0f32, f32::max)).max(f64::MIN_POSITIVE);
+        let regions = self.natural.regions.len();
+        let fed = |p: Point| -> f64 {
+            match places.at(p) {
+                Ok(Some(Place::Region(r))) => f64::from(food[r]) / most,
+                Ok(Some(Place::Body(b))) => f64::from(food[regions + b]) / most,
+                _ => 0.,
+            }
+        };
+        let mesh_m = self.d.fidelity();
+        let radius = (territory_km2 * 1e6 / std::f64::consts::PI).sqrt();
+        let step = (radius / 12.).min(mesh_m).max(1.);
+        let edge = Edge::of_map(id_seed(sp.id), "territories", mesh_m);
+        let mut out = vec![];
+        for &at in sites {
+            // Out along a ray until a radius of food is crossed, or three radii.
+            let reach = |dir: Point| {
+                let (mut gone, mut gathered) = (0., 0.);
+                while gathered < radius && gone < TERRITORY_REACH * radius {
+                    gone += step;
+                    gathered += step * fed([at[0] + dir[0] * gone, at[1] + dir[1] * gone]);
+                }
+                gone
+            };
+            out.push(halo(k, at, &reach, &edge)?);
         }
-        let first = cells[(draw.unit([0., 0.]) * cells.len() as f64) as usize % cells.len()];
-        let mut centres = vec![first];
-        let mut nearest: Vec<f64> = cells.iter().map(|&c| self.s.distance(first, c)).collect();
-        while centres.len() < n {
-            let (far, _) = nearest
-                .iter()
-                .enumerate()
-                .max_by(|a, b| a.1.total_cmp(b.1))
-                .unwrap();
-            let next = cells[far];
-            centres.push(next);
-            for (d, &c) in nearest.iter_mut().zip(cells) {
-                *d = d.min(self.s.distance(next, c));
+        Ok(out)
+    }
+    /// Up to `n` lair sites in `cells`, each with its place: points drawn evenly inside
+    /// each place, as many as its ground could hold territories of `reach`, taken from
+    /// the best-fed places first and kept only where they lie at least two reaches from
+    /// every site already kept.
+    fn sites(
+        &self,
+        cells: &[usize],
+        food: &[f32],
+        n: usize,
+        reach: f64,
+        draw: Chance,
+    ) -> Result<Vec<(Point, usize)>, String> {
+        let k = self.d.k;
+        let territory_km2 = std::f64::consts::PI * reach * reach / 1e6;
+        let mut order = cells.to_vec();
+        order.sort_by(|&a, &b| food[b].total_cmp(&food[a]).then(a.cmp(&b)));
+        let mut kept: Vec<(Point, usize)> = vec![];
+        for i in order {
+            if kept.len() >= n {
+                break;
+            }
+            let place = self.ground.place(self.natural, i);
+            let (g, _, id) = self.natural.shape(place);
+            let room = (self.ground.km2[i] / territory_km2).ceil().max(1.) as usize;
+            let b = k.bounds(g)?;
+            let local = draw.about(&id.to_bytes());
+            let tries: Vec<Point> = (0..room * 8)
+                .map(|t| {
+                    [
+                        b.0 + (b.2 - b.0) * local.unit([t as f64, 1.]),
+                        b.1 + (b.3 - b.1) * local.unit([t as f64, 2.]),
+                    ]
+                })
+                .collect();
+            let probes: Vec<Position> = tries.iter().map(|&p| Position::XY(p)).collect();
+            let inside = k.covers_points(g, &probes)?;
+            for (p, on) in tries.into_iter().zip(inside) {
+                if kept.len() >= n {
+                    break;
+                }
+                let apart = kept
+                    .iter()
+                    .all(|(q, _)| (q[0] - p[0]).hypot(q[1] - p[1]) >= 2. * reach);
+                if on && apart {
+                    kept.push((p, i));
+                }
             }
         }
-        let mut held = vec![vec![]; centres.len()];
-        for &c in cells {
-            let owner = (0..centres.len())
-                .min_by(|&a, &b| {
-                    self.s
-                        .distance(centres[a], c)
-                        .total_cmp(&self.s.distance(centres[b], c))
-                })
-                .unwrap();
-            held[owner].push(c);
+        Ok(kept)
+    }
+    /// Each kind by the ground it holds over `cells`: the stands' species where they hold
+    /// a layer, the animals where a reader meets them; kinds counted one by one aside.
+    fn held(&self, cells: &[usize], density: &[Vec<f32>]) -> BTreeMap<Id, f64> {
+        let km2 = &self.ground.km2;
+        let ordinary = |id: Id| {
+            self.biota
+                .species_of(id)
+                .is_none_or(|sp| sp.counted.is_none())
+        };
+        let mut held: BTreeMap<Id, f64> = Default::default();
+        for &i in cells {
+            let layers = self.stands[i].map_or([None; 3], |s| [s.canopy, s.ground, s.fungus]);
+            for id in layers.into_iter().flatten().filter(|&id| ordinary(id)) {
+                *held.entry(id).or_default() += km2[i];
+            }
         }
-        for h in &mut held {
-            h.sort_unstable();
+        for (n, sp) in self.animals.iter().enumerate() {
+            let met: f64 = cells
+                .iter()
+                .filter(|&&i| density[n].get(i).is_some_and(|&o| f64::from(o) >= MET_AT))
+                .map(|&i| km2[i])
+                .sum();
+            if sp.counted.is_none() && met > 0. {
+                *held.entry(sp.id).or_default() += met;
+            }
         }
-        held.retain(|h| !h.is_empty());
         held
     }
-    fn communities(&self, biomes: &Biomes) -> Result<Vec<Community>, String> {
+    fn communities(&self, biomes: &Biomes, density: &[Vec<f32>]) -> Result<Vec<Community>, String> {
         let mut out = vec![];
-        for (region, cells) in biomes.region_stations(self.d, self.s) {
-            let mut count: std::collections::BTreeMap<Id, usize> = Default::default();
-            for &i in &cells {
-                if let Some(stand) = &self.stands[i] {
-                    for id in [stand.canopy, stand.ground, stand.fungus]
-                        .into_iter()
-                        .flatten()
-                        .filter(|&id| {
-                            self.biota
-                                .species_of(id)
-                                .is_none_or(|sp| sp.counted.is_none())
-                        })
-                    {
-                        *count.entry(id).or_default() += 1;
-                    }
-                }
+        // Only the biome regions the map draws carry their living things.
+        let drawn: BTreeSet<Id> = biomes
+            .regions
+            .iter()
+            .filter(|r| r.value.shown)
+            .map(|r| r.id)
+            .collect();
+        for (r, region) in biomes.regions.iter().enumerate() {
+            if !drawn.contains(&region.id) {
+                continue;
             }
-            for (n, sp) in self.animals.iter().enumerate() {
-                let peak = self.occupancy[n].iter().copied().fold(0f32, f32::max);
-                if peak <= 0.05 || sp.counted.is_some() {
-                    continue;
-                }
-                let held = cells
-                    .iter()
-                    .filter(|&&i| self.occupancy[n].get(i).is_some_and(|&o| o > 0.15 * peak))
-                    .count();
-                if held > 0 {
-                    *count.entry(sp.id).or_default() += held;
-                }
-            }
-            let least = (cells.len() as f64 * COMMUNITY_SHARE).ceil().max(1.) as usize;
-            let mut kinds: Vec<(usize, Id)> = count
-                .into_iter()
-                .filter(|&(_, n)| n >= least)
-                .map(|(id, n)| (n, id))
+            let cells: Vec<usize> = (0..self.ground.len())
+                .filter(|&i| biomes.place_region.get(i).copied().flatten() == Some(r as u32))
                 .collect();
-            kinds.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+            let km2 = &self.ground.km2;
+            let ground: f64 = cells.iter().map(|&i| km2[i]).sum();
+            if ground <= 0. {
+                continue;
+            }
+            let least = ground * COMMUNITY_SHARE;
+            let mut kinds: Vec<(f64, Id)> = self
+                .held(&cells, density)
+                .into_iter()
+                .filter(|&(_, a)| a >= least)
+                .map(|(id, a)| (a, id))
+                .collect();
+            kinds.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
             kinds.truncate(COMMUNITY_KINDS);
             if kinds.is_empty() {
                 continue;
             }
             out.push(Community {
-                id: Id::v5(region, b"community"),
-                region,
-                at: self.s.point(cells[cells.len() / 2]),
+                id: Id::v5(region.id, b"community"),
+                region: region.id,
+                at: crate::spatial::xy(self.d.k.interior_position(&region.geometry)?),
                 species: kinds.into_iter().map(|(_, id)| id).collect(),
             });
         }
@@ -587,421 +830,235 @@ pub fn species_record(sp: &Species) -> serde_json::Value {
         "traits": sp.traits,
         "origin": sp.origin,
         "voice": sp.voice,
+        "peril": sp.peril(),
+        "yields": sp.yields(),
+        "tame": sp.tame(),
     })
 }
+/// The size of prey, against the hunter's own, a hunter takes: a flyer what it can
+/// carry, a swimmer what swims or wades up to half again its size, a pack hunter on land
+/// up to four times its size and one hunting alone up to 1.6, none what is too small
+/// to be worth the chase; a scavenger the carcasses of anything half its size or more.
+const FLYER_TAKES: f64 = 0.8;
+const SWIMMER_TAKES: f64 = 1.5;
+const PACK_TAKES: f64 = 4.;
+const ALONE_TAKES: f64 = 1.6;
+const TOO_SMALL: f64 = 0.03;
+const CARCASS_LEAST: f64 = 0.5;
 /// Whether a hunter or scavenger takes another species.
 fn takes(hunter: &Species, other: &Species) -> bool {
-    if matches!(other.role, Role::Predator | Role::Scavenger) {
+    if hunts(other) {
         return false;
     }
     let pack = matches!(hunter.grouping, Grouping::Herd | Grouping::Territorial);
     let ratio = other.size_m / hunter.size_m.max(0.01);
     let water = |s: &Species| matches!(s.form, Form::Swimmer | Form::Wader);
     let reach = match hunter.form {
-        Form::Flyer => ratio < 0.8,
-        Form::Swimmer => water(other) && ratio < 1.5,
-        _ => !matches!(other.form, Form::Swimmer) && ratio < if pack { 4. } else { 1.6 },
+        Form::Flyer => ratio < FLYER_TAKES,
+        Form::Swimmer => water(other) && ratio < SWIMMER_TAKES,
+        _ => {
+            !matches!(other.form, Form::Swimmer)
+                && ratio < if pack { PACK_TAKES } else { ALONE_TAKES }
+        }
     };
     match hunter.role {
-        Role::Scavenger => ratio > 0.5 && !water(other),
-        _ => reach && ratio > 0.03,
+        Role::Scavenger => ratio > CARCASS_LEAST && !water(other),
+        _ => reach && ratio > TOO_SMALL,
     }
 }
-/// What animals feed on: the stations with their soil and air, the regimes, the
-/// species and the natural cover of each station.
+/// What each feeding role finds in a station's cover, as a share of the richest
+/// ground's. A grazer the living cover of open ground, of which a closed woody canopy
+/// shades out this much, and this much of it in tall growth, its glades and edges.
+const CANOPY_SHADES: f64 = 0.6;
+const GLADES: f64 = 0.15;
+/// A browser the woods and shrubs, young growth best: browse falls from the first to
+/// the first less the second share as the woods mature.
+const BROWSE: [f64; 2] = [1.2, 0.4];
+/// A fungus-eater the fungal canopy, and this much more where a fungus holds the ground.
+const GROUND_FUNGUS: f64 = 0.35;
+/// Water plants feed swimming grazers this well, plankton filter-feeders this well.
+const WATER_PLANTS: f64 = 0.8;
+const PLANKTON: f64 = 0.9;
+/// What animals feed on: the places with their soil and air, the regimes, the species
+/// and the natural cover of each place.
 struct Feeding<'a> {
-    s: &'a Stations<'a>,
+    natural: &'a NaturalRegions,
+    ground: &'a Ground,
     sites: &'a [Option<super::habitats::Site>],
     biomes: &'a Biomes,
     biota: &'a Biota,
     stands: &'a [Option<StandSample>],
 }
 impl Feeding<'_> {
-    /// Hunters and scavengers occupy ground as the animals they take there feed them;
-    /// one with nothing to take occupies none. Gives back what each takes.
-    fn hunt(&self, animals: &[&Species], occupancy: &mut [Vec<f32>]) -> Vec<Vec<Id>> {
+    /// Lesser hunters and scavengers live as densely as the animals they take feed them;
+    /// one with nothing to take lives nowhere. Gives back what each takes.
+    fn hunt(&self, animals: &[&Species], density: &mut [Vec<f32>]) -> Vec<Vec<Id>> {
         let mut prey: Vec<Vec<Id>> = vec![vec![]; animals.len()];
         for (n, sp) in animals.iter().enumerate() {
-            if !matches!(sp.role, Role::Predator | Role::Scavenger) {
+            if !hunts(sp) || sp.counted.is_some() {
                 continue;
             }
-            let eaten: Vec<usize> = animals
-                .iter()
-                .enumerate()
-                .filter(|(m, other)| {
-                    *m != n
-                        && !occupancy[*m].is_empty()
-                        && other.arenas.iter().any(|a| sp.arenas.contains(a))
-                        && takes(sp, other)
-                })
-                .map(|(m, _)| m)
-                .collect();
+            let (food, eaten) = self.prey(sp, animals, density);
             if eaten.is_empty() {
                 continue;
             }
-            let food: Vec<f32> = (0..self.s.len())
-                .map(|i| eaten.iter().map(|&m| occupancy[m][i]).sum::<f32>().min(1.))
-                .collect();
             prey[n] = eaten.iter().map(|&m| animals[m].id).collect();
-            occupancy[n] = self.occupy(sp, Some(&food));
+            let weight = sp.abundance as f32;
+            density[n] = food.into_iter().map(|f| f * weight).collect();
         }
         prey
     }
-    /// How strongly a species occupies each station: where it can live, as its food
-    /// there feeds it. Hunters and scavengers eat `food`, the occupancy of what they take.
-    fn occupy(&self, sp: &Species, food: Option<&[f32]>) -> Vec<f32> {
-        let land = self.s.land;
-        (0..land.len())
-            .map(|i| self.eats(sp, food, i) as f32)
+    /// What a hunter finds at each place — the animals it takes that share its arenas,
+    /// eaten as a hunter eats: more prey feeds it more, levelling off toward all it can
+    /// eat, 1 − e^−(their summed density) — and which animals they are.
+    fn prey(
+        &self,
+        sp: &Species,
+        animals: &[&Species],
+        density: &[Vec<f32>],
+    ) -> (Vec<f32>, Vec<usize>) {
+        let eaten: Vec<usize> = animals
+            .iter()
+            .enumerate()
+            .filter(|(m, other)| {
+                !density[*m].is_empty()
+                    && other.id != sp.id
+                    && other.arenas.iter().any(|a| sp.arenas.contains(a))
+                    && takes(sp, other)
+            })
+            .map(|(m, _)| m)
+            .collect();
+        let taken: Vec<f32> = (0..self.ground.len())
+            .map(|i| 1. - (-eaten.iter().map(|&m| density[m][i]).sum::<f32>()).exp())
+            .collect();
+        let food = (0..self.ground.len())
+            .map(|i| if self.lives(sp, i) { taken[i] } else { 0. })
+            .collect();
+        (food, eaten)
+    }
+    /// The growth of each place's cover, what a plant or fungus of rare standing needs.
+    fn growth(&self) -> Vec<f32> {
+        self.stands
+            .iter()
+            .map(|v| v.map_or(0., |v| v.abundance as f32))
             .collect()
     }
-    fn eats(&self, sp: &Species, food: Option<&[f32]>, i: usize) -> f64 {
-        let land = self.s.land;
-        let aquatic = sp.form == Form::Swimmer;
-        if !land.active[i] {
-            return 0.;
+    /// What a plant or fungus eater finds at each place it can live in.
+    fn food(&self, sp: &Species) -> Vec<f32> {
+        (0..self.ground.len())
+            .map(|i| {
+                if self.lives(sp, i) {
+                    self.grows(sp, i) as f32
+                } else {
+                    0.
+                }
+            })
+            .collect()
+    }
+    /// The body place `i` is, if it is one.
+    fn body(&self, i: usize) -> Option<BodyKind> {
+        match self.ground.place(self.natural, i) {
+            Place::Body(b) => Some(self.natural.bodies[b].kind),
+            Place::Region(_) => None,
         }
-        // Swimmers of a land arena live in its lakes and rivers.
+    }
+    /// Whether a species can live at place `i`: in one of its arenas (a swimmer of a
+    /// land arena in its lakes and rivers), on ground it keeps to, under air, soil and
+    /// water it bears.
+    fn lives(&self, sp: &Species, i: usize) -> bool {
+        let aquatic = sp.form == Form::Swimmer;
+        let body = self.body(i);
+        let sea = body.is_some_and(BodyKind::sea);
         let home = self
             .biota
-            .arena_at(i)
+            .arena_of(i)
             .is_some_and(|a| sp.arenas.contains(&a));
-        if !home && !(aquatic && land.water[i] != Water::Sea) || !self.biota.holds(sp, i) {
-            return 0.;
+        if !home && !(aquatic && !sea) || !self.biota.holds_place(sp, i) {
+            return false;
         }
-        let Some(h) = self.biomes.at_station(i) else {
-            return 0.;
+        let Some(h) = self.biomes.places.get(i).copied().flatten() else {
+            return false;
         };
-        let river = land.water[i] == Water::Channel;
-        let lives = match &self.sites[i] {
+        let river = body == Some(BodyKind::RiverPlain);
+        match &self.sites[i] {
             _ if aquatic && river => sp.families.contains(&Family::Fresh),
             Some(site) => !aquatic && sp.lives(h, &site.air, site.soil.salinity, site.water()),
             None => aquatic && sp.lives(h, &Atmosphere::default(), 0., 1.),
-        };
-        if !lives {
-            return 0.;
         }
-        let eat = match food {
-            Some(f) => f64::from(f[i]),
-            None => {
-                let v = self.stands[i];
-                match sp.role {
-                    Role::Grazer if aquatic => 0.8,
-                    Role::Grazer => v.map_or(0., |v| {
-                        if matches!(
-                            v.kind,
-                            CoverKind::Grass
-                                | CoverKind::Moss
-                                | CoverKind::Reeds
-                                | CoverKind::Shrub
-                        ) {
-                            v.abundance * (1. - 0.6 * v.woodland)
-                        } else {
-                            0.15 * v.abundance
-                        }
-                    }),
-                    Role::Browser => v.map_or(0., |v| {
-                        let shrubs = if v.kind == CoverKind::Shrub {
-                            v.abundance
-                        } else {
-                            0.
-                        };
-                        v.woodland.max(shrubs) * (1.2 - 0.4 * v.maturity)
-                    }),
-                    Role::Fungivore => v.map_or(0., |v| {
-                        (v.fungal + if v.fungus.is_some() { 0.35 } else { 0. }).min(1.)
-                    }),
-                    Role::Filter if h.aquatic() || h == Habitat::SaltMarsh || river => 0.9,
-                    _ => 0.,
+    }
+    /// What a plant or fungus eater's role finds in the cover of place `i`.
+    fn grows(&self, sp: &Species, i: usize) -> f64 {
+        let aquatic = sp.form == Form::Swimmer;
+        let river = self.body(i) == Some(BodyKind::RiverPlain);
+        let v = self.stands[i];
+        let open = |k: CoverKind| {
+            matches!(
+                k,
+                CoverKind::Grass | CoverKind::Moss | CoverKind::Reeds | CoverKind::Shrub
+            )
+        };
+        let eat = match sp.role {
+            Role::Grazer if aquatic => WATER_PLANTS,
+            // Under tall growth, its glades and the young ground scars left in grass.
+            Role::Grazer => v.map_or(0., |v| {
+                if open(v.kind) {
+                    v.abundance * (1. - CANOPY_SHADES * v.woodland)
+                } else {
+                    v.abundance * (GLADES * (1. - v.young) + v.young)
                 }
+            }),
+            // Shrubs, and under tall growth the young ground scars left in shrubs.
+            Role::Browser => v.map_or(0., |v| {
+                let shrubs = if v.kind == CoverKind::Shrub {
+                    v.abundance
+                } else {
+                    v.young * v.abundance
+                };
+                v.woodland.max(shrubs) * (BROWSE[0] - BROWSE[1] * v.maturity)
+            }),
+            Role::Fungivore => v.map_or(0., |v| {
+                v.fungal
+                    + if v.fungus.is_some() {
+                        GROUND_FUNGUS
+                    } else {
+                        0.
+                    }
+            }),
+            Role::Filter
+                if river
+                    || self
+                        .biomes
+                        .places
+                        .get(i)
+                        .copied()
+                        .flatten()
+                        .is_some_and(|h| h.aquatic() || h == Habitat::SaltMarsh) =>
+            {
+                PLANKTON
             }
+            _ => 0.,
         };
         eat.clamp(0., 1.)
     }
 }
-/// What ranges are shaped on: the stations with their soil and air, and the controls.
-struct Ranging<'a> {
-    d: &'a Domain<'a>,
-    s: &'a Stations<'a>,
-    sites: &'a [Option<super::habitats::Site>],
-    seed: u64,
-    c: &'a FaunaControls,
-}
-/// One species over the stations: its occupancy relative to its best ground, what it
-/// hunts, and how dense its kind lives.
-struct Population<'a> {
-    sp: &'a Species,
-    rel: Vec<f64>,
-    prey: &'a [Id],
-    scale: f64,
-}
-/// Where a range kind holds: the ground a population's values pass a threshold on.
-struct Holding<'a> {
-    values: &'a [f64],
-    threshold: f64,
-    kind: RangeKind,
-}
-impl Ranging<'_> {
-    /// The ranges a species' occupancy makes, by how it lives with its kind.
-    fn shape(&self, pop: &Population<'_>) -> Result<Vec<WildRange>, String> {
-        let sp = pop.sp;
-        let tight = self.c.concentration;
-        let (kind, threshold) = match (sp.form, sp.grouping) {
-            (Form::Swimmer, _) => (RangeKind::Waters, 0.2),
-            (_, Grouping::Herd) => (RangeKind::HerdRange, 0.2 + 0.3 * tight),
-            (_, Grouping::Territorial) => (RangeKind::Territory, 0.35 + 0.2 * tight),
-            (_, Grouping::Colony) => (RangeKind::Foraging, 0.3),
-            _ => (RangeKind::Haunt, 0.55 + 0.2 * tight),
-        };
-        if sp.season == Season::Migratory && sp.form != Form::Swimmer {
-            let seasonal = self.migration(pop, threshold)?;
-            if !seasonal.is_empty() {
-                return Ok(seasonal);
-            }
+impl RangeKind {
+    /// The kind of range a species' way of living makes: fish fill waters, herds of
+    /// plant and fungus eaters hold herd grounds, territorial animals and hunters living
+    /// together — a pack defends its hunting ground — territories, colonies the ground
+    /// they forage, and solitary animals their haunts.
+    pub fn of(sp: &Species) -> Self {
+        match (sp.form, sp.grouping) {
+            (Form::Swimmer, _) => Self::Waters,
+            (_, Grouping::Herd) if hunts(sp) => Self::Territory,
+            (_, Grouping::Herd) => Self::HerdRange,
+            (_, Grouping::Territorial) => Self::Territory,
+            (_, Grouping::Colony) => Self::Foraging,
+            _ => Self::Haunt,
         }
-        let mut out = self.areas(
-            pop,
-            &Holding {
-                values: &pop.rel,
-                threshold,
-                kind,
-            },
-        )?;
-        if sp.grouping == Grouping::Colony {
-            out.extend(self.colonies(pop)?);
-        }
-        Ok(out)
-    }
-    /// Connected ground where a population's values pass the holding's threshold.
-    fn areas(&self, pop: &Population<'_>, at: &Holding<'_>) -> Result<Vec<WildRange>, String> {
-        let s = self.s;
-        let labels: Vec<u8> = at
-            .values
-            .iter()
-            .map(|&r| u8::from(r > at.threshold))
-            .collect();
-        let mut groups = s.m.groups(&labels);
-        groups.retain(|(_, cells)| cells.len() >= RANGE_STATIONS);
-        groups.sort_by_key(|(_, cells)| std::cmp::Reverse(cells.len()));
-        let mut out = vec![];
-        for (n, (_, cells)) in groups.into_iter().take(RANGES_PER_KIND).enumerate() {
-            let Some(geometry) = s.outline(&cells, &|j| at.values[j] - at.threshold)? else {
-                continue;
-            };
-            let mean = cells.iter().map(|&j| at.values[j]).sum::<f64>() / cells.len() as f64;
-            // A species' largest range keeps its identity across maps; the rest are
-            // known by where they lie.
-            let id = if n == 0 {
-                Id::v5(pop.sp.id, class_name(at.kind).as_bytes())
-            } else {
-                let first = cells.iter().min().unwrap().to_string();
-                Id::v5(
-                    self.d.lineage.own(&class_name(at.kind), &first),
-                    &pop.sp.id.to_bytes(),
-                )
-            };
-            out.push(WildRange {
-                id,
-                species: pop.sp.id,
-                kind: at.kind,
-                geometry,
-                abundance: (mean * pop.scale).clamp(0., 1.),
-                prey: pop.prey.to_vec(),
-            });
-        }
-        Ok(out)
-    }
-    /// A few breeding grounds where a colony's occupancy is high and the ground suits
-    /// nesting: coasts, cliffs and wet ground.
-    fn colonies(&self, pop: &Population<'_>) -> Result<Vec<WildRange>, String> {
-        let (s, sp, rel) = (self.s, pop.sp, &pop.rel);
-        let land = s.land;
-        let draw = Chance::for_seed(self.seed, "breeding colonies").about(&sp.id.to_bytes());
-        let mut spots: Vec<(usize, f64)> = (0..land.len())
-            .filter(|&i| land.land(i) && rel[i] > 0.3)
-            .filter_map(|i| {
-                let site = self.sites[i].as_ref()?;
-                let nesting =
-                    site.coast_m < land.spacing() * 2. || site.slope > 0.2 || site.soil.kind.wet();
-                nesting.then(|| (i, rel[i] * draw.unit([i as f64, 0.])))
-            })
-            .collect();
-        spots.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
-        let apart = FORAGING_M.max(land.spacing() * 2.);
-        let mut chosen: Vec<usize> = vec![];
-        for (i, _) in spots {
-            if chosen.len() >= 4 {
-                break;
-            }
-            if chosen.iter().all(|&j| s.distance(i, j) > apart) {
-                chosen.push(i);
-            }
-        }
-        let mut out = vec![];
-        for (n, i) in chosen.into_iter().enumerate() {
-            let mut cells = vec![i];
-            cells.extend(s.links(i).iter().map(|&(j, _)| j).filter(|&j| land.land(j)));
-            let Some(geometry) =
-                s.outline(&cells, &|j| if cells.contains(&j) { 1. } else { -1. })?
-            else {
-                continue;
-            };
-            out.push(WildRange {
-                id: Id::v5(sp.id, format!("colony {n}").as_bytes()),
-                species: sp.id,
-                kind: RangeKind::Colony,
-                geometry,
-                abundance: rel[i].min(1.),
-                prey: pop.prey.to_vec(),
-            });
-        }
-        Ok(out)
-    }
-    /// A migrant's summer and winter ranges, and the route between their hearts across
-    /// the ground its kind crosses most easily.
-    fn migration(&self, pop: &Population<'_>, threshold: f64) -> Result<Vec<WildRange>, String> {
-        let (s, sp, rel) = (self.s, pop.sp, &pop.rel);
-        let land = s.land;
-        let t = &sp.tolerance;
-        // In summer the species can go where winter would kill it; in winter it keeps
-        // to ground whose winters it bears.
-        let mut summer = vec![0.; land.len()];
-        let mut winter = vec![0.; land.len()];
-        let mut warm = vec![f64::NAN; land.len()];
-        for i in (0..land.len()).filter(|&i| land.land(i)) {
-            let Some(site) = self.sites[i].as_ref() else {
-                continue;
-            };
-            let a = &site.air;
-            warm[i] = a.winter_c();
-            if a.summer_c() <= t.summer_max_c && a.growing_season() > 0.15 {
-                summer[i] = rel[i] * (0.6 + a.growing_season());
-            }
-            if a.winter_c() >= t.winter_min_c + 6. {
-                winter[i] = rel[i] * (1. - a.seasonal_contrast * 0.5);
-            }
-        }
-        // Summer ground is the colder half of what feeds it, winter ground the warmer.
-        let mut fed: Vec<f64> = (0..land.len())
-            .filter(|&i| rel[i] > threshold && warm[i].is_finite())
-            .map(|i| warm[i])
-            .collect();
-        if fed.len() < RANGE_STATIONS * 2 {
-            return Ok(vec![]);
-        }
-        fed.sort_by(f64::total_cmp);
-        let median = fed[fed.len() / 2];
-        for i in (0..land.len()).filter(|&i| warm[i].is_finite()) {
-            if warm[i] > median {
-                summer[i] *= 0.3;
-            } else {
-                winter[i] *= 0.3;
-            }
-        }
-        let held = |values: &[f64], kind| {
-            self.areas(
-                pop,
-                &Holding {
-                    values,
-                    threshold,
-                    kind,
-                },
-            )
-        };
-        let mut out = held(&summer, RangeKind::SummerRange)?;
-        let winters = held(&winter, RangeKind::WinterRange)?;
-        if out.is_empty() || winters.is_empty() {
-            return Ok(vec![]);
-        }
-        out.extend(winters);
-        let heart = |values: &[f64]| {
-            (0..land.len())
-                .filter(|&i| values[i] > threshold)
-                .max_by(|&a, &b| values[a].total_cmp(&values[b]).then(b.cmp(&a)))
-        };
-        let (Some(from), Some(to)) = (heart(&summer), heart(&winter)) else {
-            return Ok(out);
-        };
-        if s.distance(from, to) > MIGRATION_M * (0.3 + self.c.migration) {
-            return Ok(out);
-        }
-        if let Some(path) = route(s, self.sites, sp, from, to) {
-            let points: Vec<Point> = path.iter().map(|&i| s.point(i)).collect();
-            if let Some(geometry) = s.m.trace(&s.d, &points)? {
-                out.push(WildRange {
-                    id: Id::v5(sp.id, b"migration route"),
-                    species: sp.id,
-                    kind: RangeKind::MigrationRoute,
-                    geometry,
-                    abundance: pop.scale.min(1.),
-                    prey: pop.prey.to_vec(),
-                });
-            }
-        }
-        Ok(out)
     }
 }
-/// The cheapest way across the land from one station to another for an animal of this
-/// kind: walkers pay for slope and rivers, waders less for wet ground, flyers little.
-fn route(
-    s: &Stations<'_>,
-    sites: &[Option<super::habitats::Site>],
-    sp: &Species,
-    from: usize,
-    to: usize,
-) -> Option<Vec<usize>> {
-    let land = s.land;
-    let n = land.len();
-    let cost = |j: usize| -> Option<f64> {
-        if !land.land(j) {
-            return (sp.form == Form::Flyer).then_some(2.);
-        }
-        let site = sites[j].as_ref()?;
-        Some(match sp.form {
-            Form::Flyer => 1.,
-            Form::Wader => 1. + site.slope * 10. - 0.3 * site.soil.anaerobic,
-            _ => {
-                1. + site.slope * 25.
-                    + if land.water[j] == Water::Channel {
-                        1.5
-                    } else {
-                        0.
-                    }
-            }
-        })
-    };
-    let mut dist = vec![f64::INFINITY; n];
-    let mut back = vec![usize::MAX; n];
-    let mut heap = MultiKeyHeap::new([Direction::Ascending], Direction::Ascending);
-    dist[from] = 0.;
-    heap.push(from as u32, [0.]);
-    while let Some((q, [t])) = heap.pop() {
-        let i = q as usize;
-        if i == to {
-            break;
-        }
-        if t > dist[i] {
-            continue;
-        }
-        for &(j, step) in s.links(i) {
-            let Some(c) = cost(j) else { continue };
-            let next = t + step * c.max(0.2);
-            if next < dist[j] {
-                dist[j] = next;
-                back[j] = i;
-                heap.push(j as u32, [next]);
-            }
-        }
-    }
-    if !dist[to].is_finite() {
-        return None;
-    }
-    let mut path = vec![to];
-    let mut i = to;
-    while i != from {
-        i = back[i];
-        path.push(i);
-    }
-    path.reverse();
-    Some(path)
-}
+/// What a climb costs an animal crossing the land, per unit of grade, beside a level
+/// step at one: a walker so much that a 4% climb doubles a step — herds keep to valley
+/// floors and passes — a wader less.
+const WALK_SLOPE: f64 = 25.;
+const WADE_SLOPE: f64 = 10.;

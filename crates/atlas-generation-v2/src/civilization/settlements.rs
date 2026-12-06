@@ -6,6 +6,10 @@
 //! pass, a mine, a holy place, a craft's medium. A place's people come from the reach
 //! of every order it serves, so a few cities stand far above the towns around them.
 //! Its built ground grows more slowly than its people, denser as it grows.
+use super::chronicle::{
+    self, ActivatedPlace, ChronicleEvent, ChronicleInputs, PlaceCause, PlaceStatus, SiteQuality,
+    WorldChronicle,
+};
 use super::country::{smooth, Country, Link, Living, Mode, Reach};
 use super::peoples::{Cultures, FolkRank, Pattern};
 use super::*;
@@ -193,9 +197,27 @@ pub struct Settlement {
     /// Why it stands where it does.
     #[serde(default)]
     pub founding: String,
+    /// Living, contested, or ruined status from the world chronicle.
+    #[serde(default = "default_status")]
+    pub status: PlaceStatus,
+    /// Local terrain qualities recorded during geometric siting.
+    #[serde(default)]
+    pub site_qualities: Vec<SiteQuality>,
+    /// Ordered historical chronicle beats for this place.
+    #[serde(default)]
+    pub chronicle: Vec<ChronicleEvent>,
+    /// Structured upstream causes with feature IDs.
+    #[serde(default)]
+    pub causes: Vec<PlaceCause>,
+    /// Deep language family substrate (toponymy).
+    #[serde(default)]
+    pub substrate_language: Option<Id>,
 }
 fn default_order() -> Order {
     Order::Town
+}
+fn default_status() -> PlaceStatus {
+    PlaceStatus::Living
 }
 impl Settlement {
     /// A market town at `center` on `envelope`, to be filled in.
@@ -216,6 +238,11 @@ impl Settlement {
             evidence: vec![],
             community: Community::default(),
             founding: String::new(),
+            status: PlaceStatus::Living,
+            site_qualities: vec![],
+            chronicle: vec![],
+            causes: vec![],
+            substrate_language: None,
         }
     }
 }
@@ -263,17 +290,26 @@ impl Settlements {
             value + s.development / (1. + (dist(p, s.center) / (s.reach_m * 0.18).max(1.)).powi(2))
         })
     }
-    /// Each settlement one by one, its people its salience.
+    /// Each settlement one by one; historic chronicle places carry a decoupled salience
+    /// floor so small contested keeps, ruins and arcane retreats are never buried by census.
     pub fn instances(&self) -> Vec<crate::prominence::Instance> {
         self.centers
             .iter()
-            .map(|s| crate::prominence::Instance {
-                id: s.id,
-                layer: "settlements".into(),
-                kind: "settlement".into(),
-                class: None,
-                at: s.center,
-                salience: s.census.unwrap_or(0) as f64,
+            .map(|s| {
+                let pop = s.census.unwrap_or(0) as f64;
+                let historic_floor = if !s.chronicle.is_empty() {
+                    40_000. + 5_000. * s.chronicle.len() as f64
+                } else {
+                    0.
+                };
+                crate::prominence::Instance {
+                    id: s.id,
+                    layer: "settlements".into(),
+                    kind: "settlement".into(),
+                    class: None,
+                    at: s.center,
+                    salience: pop.max(historic_floor),
+                }
             })
             .collect()
     }
@@ -283,13 +319,25 @@ impl Settlements {
             .flat_map(|s| {
                 let shares = |v: &[(Id, f64)]| -> BTreeMap<String, f64> { v.iter().map(|(id, x)| (id.to_string(), *x)).collect() };
                 let census = s.census.unwrap_or(0);
+                let status = match s.status {
+                    PlaceStatus::Living => "inhabited",
+                    PlaceStatus::Contested => "contested",
+                    PlaceStatus::Ruined => "ruined",
+                };
+                let founded = s.chronicle.first().map(|e| e.era.label());
                 let facts = json!({
                     "role": s.role, "functions": s.functions, "order": s.order, "settlementRole": s.order.role(),
+                    "status": status, "fortress": s.role == SettlementRole::Stronghold,
+                    "founded": founded,
                     "population": census, "communityPopulation": census + s.hinterland, "census": s.census,
                     "hinterlandKm2": (std::f64::consts::PI * s.reach_m * s.reach_m * 1e-6).round(),
                     "name": s.name, "development": s.development,
                     "interactionMetres": s.reach_m, "settlement": s.id, "parentCentre": s.satellite_of,
                     "evidence": s.evidence, "siteReason": s.founding,
+                    "siteQualities": s.site_qualities,
+                    "chronicle": s.chronicle,
+                    "causes": s.causes,
+                    "substrateLanguage": s.substrate_language,
                     "peoples": {
                         "custom": shares(&s.community.peoples),
                         "faith": shares(&s.community.faiths),
@@ -311,6 +359,19 @@ impl Settlements {
         controls: &SettlementControls,
         parent: Option<&Self>,
     ) -> Result<Self, String> {
+        Self::generate_with_chronicle(d, c, cultures, None, None, seed, controls, parent)
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn generate_with_chronicle(
+        d: &Domain<'_>,
+        c: &Country<'_>,
+        cultures: &Cultures,
+        chronicle: Option<&WorldChronicle>,
+        chronicle_inputs: Option<&ChronicleInputs<'_>>,
+        seed: u64,
+        controls: &SettlementControls,
+        parent: Option<&Self>,
+    ) -> Result<Self, String> {
         shares(&[
             controls.abundance,
             controls.concentration,
@@ -318,10 +379,12 @@ impl Settlements {
             controls.interaction,
             controls.compactness,
         ])?;
+        let cultures_ix = cultures.lookup(d.kernel)?;
         let mut b = Placing {
             d,
             c,
             cultures,
+            cultures_ix,
             controls,
             draw: Chance::for_seed(seed, "civilization occupation"),
             rural: vec![0.; c.len()],
@@ -334,21 +397,49 @@ impl Settlements {
             },
         };
         b.occupy();
-        b.inherit(parent)?;
-        b.requests()?;
-        if d.detail == Detail::World || d.detail == Detail::Region {
-            let orders: &[Order] = match (d.detail, parent.is_some()) {
-                (Detail::World, _) | (Detail::Region, false) => {
-                    &[Order::Metropolis, Order::City, Order::Town]
+        if let Some(chronicle) = chronicle {
+            match d.detail {
+                Detail::World => {
+                    b.place_from_chronicle(&chronicle.places, chronicle)?;
+                    b.requests()?;
                 }
-                _ => &[Order::MarketTown, Order::Camp],
-            };
-            for &o in orders {
-                b.found(o)?;
+                Detail::Region => {
+                    b.inherit(parent)?;
+                    if let Some(inputs) = chronicle_inputs {
+                        let refined = chronicle::regional::refine_region_places(
+                            inputs, chronicle, d.frame, seed,
+                        )?;
+                        let existing: BTreeSet<Id> = b.out.centers.iter().map(|s| s.id).collect();
+                        let fresh: Vec<ActivatedPlace> = refined
+                            .into_iter()
+                            .filter(|p| !existing.contains(&p.id))
+                            .collect();
+                        b.place_from_chronicle(&fresh, chronicle)?;
+                    }
+                    b.requests()?;
+                }
+                _ => {
+                    b.inherit(parent)?;
+                    b.requests()?;
+                }
             }
-            if d.detail == Detail::Region && parent.is_none() {
-                b.found(Order::MarketTown)?;
-                b.found(Order::Camp)?;
+        } else {
+            b.inherit(parent)?;
+            b.requests()?;
+            if d.detail == Detail::World || d.detail == Detail::Region {
+                let orders: &[Order] = match (d.detail, parent.is_some()) {
+                    (Detail::World, _) | (Detail::Region, false) => {
+                        &[Order::Metropolis, Order::City, Order::Town]
+                    }
+                    _ => &[Order::MarketTown, Order::Camp],
+                };
+                for &o in orders {
+                    b.found(o)?;
+                }
+                if d.detail == Detail::Region && parent.is_none() {
+                    b.found(Order::MarketTown)?;
+                    b.found(Order::Camp)?;
+                }
             }
         }
         b.populate()?;
@@ -360,6 +451,7 @@ struct Placing<'d, 'c, 'a> {
     d: &'d Domain<'a>,
     c: &'c Country<'a>,
     cultures: &'c Cultures,
+    cultures_ix: super::peoples::CultureLookup<'c>,
     controls: &'c SettlementControls,
     draw: Chance,
     /// Country folk at each station.
@@ -382,7 +474,7 @@ impl Placing<'_, '_, '_> {
             if !self.c.land(i) {
                 continue;
             }
-            let Some(here) = self.cultures.at(self.c.point(i)) else {
+            let Some(here) = self.cultures_ix.at(self.c.point(i)).ok().flatten() else {
                 continue;
             };
             let w = &here.people.ways;
@@ -396,6 +488,64 @@ impl Placing<'_, '_, '_> {
         self.out.rural = (0..self.c.len())
             .map(|i| (self.rural[i] / area) as f32)
             .collect();
+    }
+    /// Convert chronicle-activated places directly into settlements, preserving their exact
+    /// sited positions, roles, status, decoupled size/order, causes and chronicle events.
+    fn place_from_chronicle(
+        &mut self,
+        places: &[ActivatedPlace],
+        chronicle: &WorldChronicle,
+    ) -> Result<(), String> {
+        for place in places {
+            let center = self.d.point_in_chart(place.at);
+            let station = self.c.station(center).or_else(|| self.nearest_land(center));
+            let Some(station) = station else { continue };
+            let (order, census) =
+                chronicle::siting::order_and_census(place, &chronicle.peoples, &self.draw);
+            let role = place.primary_role.to_settlement_role();
+            let mut functions: Vec<SettlementRole> =
+                place.roles.iter().map(|r| r.to_settlement_role()).collect();
+            functions.sort();
+            functions.dedup();
+            if functions.is_empty() {
+                functions.push(role);
+            }
+            let evidence: Vec<Id> = place.causes.iter().filter_map(|c| c.feature_id).collect();
+            let founding = place
+                .events
+                .iter()
+                .map(|e| e.summary.as_str())
+                .collect::<Vec<_>>()
+                .join("; ");
+            let envelope = place
+                .requested_envelope
+                .clone()
+                .unwrap_or_else(|| point(center));
+            self.at.push(station);
+            self.out.centers.push(Settlement {
+                id: place.id,
+                name: place.name.clone(),
+                center,
+                envelope,
+                role,
+                functions,
+                order,
+                reach_m: order.spacing_m() * 0.5,
+                development: 0.5,
+                census,
+                hinterland: 0,
+                satellite_of: None,
+                evidence,
+                community: Community::default(),
+                founding,
+                status: place.status,
+                site_qualities: place.site_qualities.clone(),
+                chronicle: place.events.clone(),
+                causes: place.causes.clone(),
+                substrate_language: place.substrate_language,
+            });
+        }
+        Ok(())
     }
     fn inherit(&mut self, parent: Option<&Settlements>) -> Result<(), String> {
         let Some(parent) = parent else { return Ok(()) };
@@ -442,8 +592,10 @@ impl Placing<'_, '_, '_> {
                 .collect();
         }
         let mobile = |i: usize| {
-            self.cultures
+            self.cultures_ix
                 .at(self.c.point(i))
+                .ok()
+                .flatten()
                 .is_some_and(|h| h.people.ways.pattern == Pattern::Mobile)
         };
         // A moving people's land holds camps; a town stands there only on a site with
@@ -510,7 +662,7 @@ impl Placing<'_, '_, '_> {
     }
     /// What a site offers, each with its weight: the functions a town there would serve.
     fn offers(&self, i: usize) -> Vec<SiteOffer> {
-        let here = self.cultures.at(self.c.point(i));
+        let here = self.cultures_ix.at(self.c.point(i)).ok().flatten();
         let ways = here.map(|h| &h.people.ways);
         let mut out = self.water_offers(i, ways);
         self.ground_offers(i, &mut out);
@@ -667,7 +819,12 @@ impl Placing<'_, '_, '_> {
         let id = self.d.id(&format!("settlement {o:?}"), i);
         let mut offers = self.offers(i);
         offers.sort_by(|a, b| b.1.total_cmp(&a.1));
-        let ways = self.cultures.at(p).map(|h| h.people.ways.clone());
+        let ways = self
+            .cultures_ix
+            .at(p)
+            .ok()
+            .flatten()
+            .map(|h| h.people.ways.clone());
         let fallback = match (o, ways.as_ref().map(|w| w.chief())) {
             (Order::Camp, _) | (_, Some(Living::Herding)) => SettlementRole::Herding,
             (Order::MarketTown | Order::Village, Some(Living::Cultivation)) => {
@@ -711,6 +868,11 @@ impl Placing<'_, '_, '_> {
             evidence: offers.iter().filter_map(|o| o.2).collect(),
             community: Community::default(),
             founding,
+            status: PlaceStatus::Living,
+            site_qualities: vec![],
+            chronicle: vec![],
+            causes: vec![],
+            substrate_language: None,
         });
     }
     fn requests(&mut self) -> Result<(), String> {
@@ -806,6 +968,15 @@ impl Placing<'_, '_, '_> {
         }
         self.parents();
         for (s, k) in self.out.centers.iter_mut().zip(0..n) {
+            if s.status == PlaceStatus::Ruined {
+                s.census = None;
+                s.hinterland = 0;
+                if s.reach_m == 0. {
+                    s.reach_m = 4_000.;
+                }
+                s.development = 0.05;
+                continue;
+            }
             let offers = s.functions.len() as f64;
             let floor = match s.order {
                 Order::Camp => 150.,
@@ -872,8 +1043,10 @@ impl Placing<'_, '_, '_> {
         };
         for (m, &k) in members.iter().enumerate() {
             let u = self
-                .cultures
+                .cultures_ix
                 .at(self.out.centers[k].center)
+                .ok()
+                .flatten()
                 .map_or(0.1, |h| h.people.ways.urbanism);
             drawn.people[k] += o.draw() * u * urbanize * weight * folk[m];
             if drawn.hinterland[k] == 0. {
@@ -912,16 +1085,19 @@ impl Placing<'_, '_, '_> {
             let mut faiths: BTreeMap<Id, f64> = BTreeMap::new();
             let cells = std::iter::once(i).chain(self.c.links(i).iter().map(|l| l.to as usize));
             for j in cells {
-                let Some(h) = self.cultures.at(self.c.point(j)) else {
+                let Some(demo) = self
+                    .cultures_ix
+                    .demographics_at(self.c.point(j))
+                    .ok()
+                    .flatten()
+                else {
                     continue;
                 };
-                let own = h.minority.map_or(1., |(_, v)| 1. - v);
-                *peoples.entry(h.people.id).or_default() += own;
-                if let Some((m, v)) = h.minority {
-                    *peoples.entry(m.id).or_default() += v;
+                for (folk, share) in &demo.cultures {
+                    *peoples.entry(folk.id).or_default() += *share;
                 }
-                if let Some(f) = h.faith {
-                    *faiths.entry(f.id).or_default() += 1.;
+                for (faith, share) in &demo.faiths {
+                    *faiths.entry(faith.id).or_default() += *share;
                 }
             }
             // A great place draws folk from far off: its own people's ground holds less of it.
@@ -986,7 +1162,12 @@ impl Placing<'_, '_, '_> {
             }
             let s = &self.out.centers[k];
             let census = s.census.unwrap_or(400) as f64;
-            let ways = self.cultures.at(s.center).map(|h| h.people.ways.clone());
+            let ways = self
+                .cultures_ix
+                .at(s.center)
+                .ok()
+                .flatten()
+                .map(|h| h.people.ways.clone());
             let build = match ways.as_ref().map(|w| w.building) {
                 Some(super::peoples::Building::Stone | super::peoples::Building::Earth) => 1.2,
                 Some(super::peoples::Building::Hide) => 0.3,

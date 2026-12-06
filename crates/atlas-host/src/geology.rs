@@ -819,7 +819,7 @@ impl Workspace {
             add(
                 p.id,
                 ROCK,
-                &format!("{:?}", p.material),
+                &format!("{:?}", p.crust),
                 &p.geometry,
                 p.pinned,
                 (None, Value::Null),

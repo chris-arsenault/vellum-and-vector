@@ -171,7 +171,7 @@ fn main() {
     }
 }
 const USAGE: &str = "Local atlas · Generation V2
-  world [--quality draft|standard|fine] [--fresh] [--name NAME] [--seed INTEGER] [--width METRES] [--height METRES]
+  world [--quality draft|standard|fine] [--fresh] [--name NAME] [--seed INTEGER] [--width METRES] [--height METRES] [--through STAGE]
   region --at X,Y (--width METRES [--height METRES] | --outline --choice N)
          --name NAME [--parent MAP_FOLDER] [--seed INTEGER]
          [--level region|city|street|ground] [--hex-size SIZE]
@@ -207,7 +207,9 @@ fn run() -> io::Result<()> {
     let options = Options::parse(arguments)?;
     let args = &options.positionals;
     let permits: &[&str] = match command.as_str() {
-        "world" => &["fresh", "name", "seed", "width", "height", "quality"],
+        "world" => &[
+            "fresh", "name", "seed", "width", "height", "quality", "through",
+        ],
         "region" => &[
             "at", "width", "height", "outline", "choice", "name", "parent", "seed", "level",
             "hex-size", "quality",
@@ -305,9 +307,29 @@ fn seed(options: &Options) -> io::Result<Option<i32>> {
         .transpose()
         .map_err(io::Error::other)
 }
-fn generate(h: &Harness, name: &str, action: Value) -> io::Result<MapRef> {
+/// Generate a map from `action` and accept it as `name`; with `through`, the candidate
+/// advances a stage at a time until that stage has run.
+fn generate(h: &Harness, name: &str, action: Value, through: Option<&str>) -> io::Result<MapRef> {
     let dir = h.map_folder(name)?;
-    let preview: Value = h.geology(&action)?;
+    let mut preview: Value = h.geology(&action)?;
+    if let Some(stage) = through {
+        let ran = |p: &Value| {
+            p["stages"]
+                .as_array()
+                .is_some_and(|s| s.iter().any(|s| s["name"] == stage && s["run"] == true))
+        };
+        let known = preview["stages"]
+            .as_array()
+            .is_some_and(|s| s.iter().any(|s| s["name"] == stage));
+        if !known {
+            return Err(io::Error::other(format!("No stage named {stage}")));
+        }
+        while !ran(&preview) {
+            preview = h.geology(
+                &json!({"action":"vary","candidate":preview["candidate"],"change":{"kind":"advance"}}),
+            )?;
+        }
+    }
     let candidate = &preview["candidate"];
     let reference: MapRef =
         match h.geology(&json!({"action":"accept","candidate":candidate,"name":name})) {
@@ -334,10 +356,14 @@ fn world(h: &Harness, options: &Options) -> io::Result<()> {
         positive(options, "width", 6_000_000.)?,
         positive(options, "height", 3_000_000.)?,
     ];
+    // A world generated only through one stage stops there, so the stages before a
+    // later one can be judged on their own.
+    let through = options.get("through");
     let reference = generate(
         h,
         name,
-        json!({"action":"start","allStages":true,"quality":options.get("quality"),"frame":frame,"seed":seed(options)?}),
+        json!({"action":"start","allStages":through.is_none(),"quality":options.get("quality"),"frame":frame,"seed":seed(options)?}),
+        through,
     )?;
     if options.get("name").is_none() {
         write_json(&h.world_file(), &Kept { reference })?;
@@ -399,7 +425,7 @@ fn region(h: &Harness, o: &Options) -> io::Result<()> {
             "Choose --level region, city, street or ground. Street and ground accept --hex-size.",
         )),
     };
-    generate(h,name,json!({"action":"start","allStages":true,"quality":o.get("quality"),"local":local,"seed":roll,"selection":{"parent":parent,"spaceId":space,"geometry":geometry,"featureIds":[],"regionPath":path}})).map(drop)
+    generate(h,name,json!({"action":"start","allStages":true,"quality":o.get("quality"),"local":local,"seed":roll,"selection":{"parent":parent,"spaceId":space,"geometry":geometry,"featureIds":[],"regionPath":path}}), None).map(drop)
 }
 /// Keeps the map in the server library, as Save map does.
 fn save(harness: &Harness, reference: &MapRef) -> io::Result<()> {

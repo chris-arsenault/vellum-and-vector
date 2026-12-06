@@ -343,8 +343,12 @@ fn water_wears_mountains_and_lays_fans_and_plains() {
         "mountains moved {mountains:.0} m, plain {plain:.0} m"
     );
     assert!(r.texture.contains(&Texture::Dissection));
-    assert!(r.deposit.contains(&Deposit::Fan), "{:?}", deposits(r));
-    assert!(r.deposit.contains(&Deposit::Alluvium), "{:?}", deposits(r));
+    assert!(r.deposit.contains(&Some(Deposit::Fan)), "{:?}", deposits(r));
+    assert!(
+        r.deposit.contains(&Some(Deposit::Alluvium)),
+        "{:?}",
+        deposits(r)
+    );
     // The landforms are named on the map where the deposits lie.
     let kinds: Vec<&str> = water.landforms.iter().map(|f| f.kind.as_str()).collect();
     assert!(
@@ -398,7 +402,11 @@ fn closed_basins_fill_flat_and_soluble_rock_turns_karst() {
     };
     let dry = run(&domain(&k, |p| ground(p, basin(p), 380., 20.)));
     let r = dry.reshaping.as_deref().unwrap();
-    assert!(r.deposit.contains(&Deposit::LakeBed), "{:?}", deposits(r));
+    assert!(
+        r.deposit.contains(&Some(Deposit::LakeBed)),
+        "{:?}",
+        deposits(r)
+    );
     let wet_limestone = run(&domain(&k, |p| {
         let mut s = ground(p, front(p), 1600., 14.);
         s.permeability = 0.82;

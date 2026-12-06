@@ -1,88 +1,67 @@
-//! The language families of a world before any people are placed on it, as a short
-//! history of its ground. What it makes, how many, and why:
+//! The language families of a world before any people are placed on it, built off the
+//! station lattice via [`crate::forming`].
 //!
-//! - **An old layer of families**, about one for every `LAND_PER_FAMILY_M2` of land,
-//!   more as `diversity` rises. Each homeland lies on livable ground (mild, watered, low,
-//!   best of all by a river), never nearer another than `HOMELAND_SPACING` of a family's
-//!   share, and keeps the ground that made it livable. Speech spread from each homeland
-//!   on a rough front: fastest along rivers and over low ground, slower over high, dry or
-//!   cold ground, slowest across the sea. The first speech to arrive holds the ground.
-//! - **A few expansions**, as many as `expansions` asks where families can reach one
-//!   another's ground. Before each, the family with the most livable ground of other
-//!   families within its reach is likeliest to expand next; the first is the oldest. An
-//!   expansion carries its speech `EXPANSION_REACH` homeland-widths over
-//!   easy ground from all the ground it holds, overrunning older speech. An expanding
-//!   people moves with its fields and herds, so heights, drylands, cold and sea slow it
-//!   far more than they slowed the first spread (`EXPANSION_CONTRAST`). Each expansion
-//!   keeps the families it overran and how much of their ground it took.
-//! - **Pockets**: where an expansion stalled in highland, desert, cold or across water,
-//!   the older family survives as a relict and keeps the refuge that sheltered it. A
-//!   pocket smaller than `SPEECH_KM2` does not survive: its speakers took up the speech
-//!   around them.
-//! - **Branches**: a family parts into about one branch (dialect) for every
-//!   `branches::SHARE` of a family's share of land it holds, and one more for each piece
-//!   of its ground cut off from the rest. Branches part where travel between them is
-//!   longest, across water and heights. Each keeps what set it apart: a strait, a
-//!   range, a refuge, or distance alone, on its own family's ground or on ground an
-//!   expansion took.
-//!
-//! The sea takes the speech of its nearest shore. Beside the speech each ground holds
-//! now, it keeps the old family that first spoke there, so the land's own places keep
-//! their oldest names. Later peoples descend from the family and branch of the ground
-//! they settle. A refined map speaks its parent's languages.
+//! - **Old layer of families:** about one per `LAND_PER_FAMILY_M2 / diversity` of land,
+//!   seeded on livable ground (mild, watered, low, near rivers), grown by `forming::form`
+//!   (`Extent::Partition`) over land and sea (fast along rivers, slowed by height/drought/
+//!   cold/sea) and clipped to landmasses.
+//! - **Expansions:** `controls.expansions` budgeted fronts (`Extent::Budget`) with higher
+//!   terrain contrast (`EXPANSION_CONTRAST`), subtracting overrun ground from older
+//!   families and absorbing tiny slivers `< SPEECH_KM2`, leaving sheltered relict pockets.
+//! - **Branches (dialects):** partitioned per connected surviving polygon component of each
+//!   family, recording `BranchCause` and a deterministic 1-step [`VoiceDrift`].
+//! - **Spatial lookup:** [`LanguageLookup`] answers `at`, `first_at`, and `branch_at` via
+//!   `atlas-map`'s `SpatialIndex` (with cylindrical wrap and nearest-shore sea fallback).
 use crate::{
-    chance::{order, ticket, Chance, Front},
-    crafts::{lattice::Lattice, Ground},
-    hydrology::{Site, StationGrid, WaterNetwork},
-    spatial::Point,
+    chance::{order, ticket, Chance},
+    forming::{self, Extent, Ground as FormGround, Seed, Style, Swell},
+    hydrology::{Site, WaterNetwork},
+    spatial::{xy, Point},
 };
-use atlas_map::Id;
+use atlas_map::{
+    regions::parts as poly_parts,
+    spatial::{Overlay, SpatialIndex, SpatialKernel},
+    Bounds, Geometry, Id, Position,
+};
+use atlas_publication::identity::Lineage;
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
 mod branches;
 mod history;
 #[cfg(test)]
 mod tests;
 
-/// The voices language families speak with: the atlas naming cultures, each built on a
-/// corpus of real place names.
+/// The five atlas naming base voices.
 pub const VOICES: [&str; 5] = ["marches", "costa", "fjords", "wadis", "isles"];
 /// Square metres of land a family's homeland stands for, before the diversity control,
 /// and how near another homeland may lie, as a share of the side of that much land.
 const LAND_PER_FAMILY_M2: f64 = 7.0e11;
 const HOMELAND_SPACING: f64 = 0.6;
-/// How unevenly speech advances: toward one it runs ahead along easy ground and hangs
-/// back elsewhere, so borders wander.
-const ROUGHNESS: f64 = 0.5;
-/// How readily speech crosses ground: rivers carry it, height, dry ground and cold hold
-/// it back, and the sea lets it across slowly. A river is one station wide, so speech
-/// running along it has no quicker cells to choose, while a rough front over open
-/// ground finds its quickest way through many; this pace carries speech along a river
-/// about half again as fast as over open plain.
-const ALONG_RIVERS: f64 = 2.4;
-const ACROSS_SEA: f64 = 0.25;
-const HIGH_GROUND_M: f64 = 1_200.;
-const DRY_RAIN_MM: f64 = 250.;
-/// Livable ground for a homeland. The mean warmth of the temperate lands, best for
-/// fields and herds, falling off over this many degrees either side.
+/// Pace along rivers, across sea, and highland/arid thresholds.
+pub(super) const ALONG_RIVERS: f64 = 2.4;
+pub(super) const ACROSS_SEA: f64 = 0.25;
+pub(super) const HIGH_GROUND_M: f64 = 1_200.;
+pub(super) const DRY_RAIN_MM: f64 = 250.;
+/// Livable homeland climate & elevation parameters.
 const MILD_C: f64 = 15.;
 const MILD_SPAN_C: f64 = 10.;
-/// Rain enough to farm without leading water to the fields; less is livable in
-/// proportion.
 const WATERED_MM: f64 = 800.;
-/// Each this many metres of height makes ground about a third as livable: shorter
-/// seasons, thinner soils, harder going.
 const LOW_M: f64 = 800.;
-/// A river's water, fish and passage make its banks half again as livable.
 const BY_RIVER: f64 = 1.5;
-/// Families that expand, unless an author asks otherwise: a few, so that most stay put.
 const EXPANSIONS: u32 = 2;
+/// World-fixed `forming` pace and edge-warp swells for language boundaries.
+pub(super) const LANG_PACE_STRENGTH: f64 = 0.30;
+pub(super) const LANG_PACE_SCALE_M: f64 = 350_000.;
+pub(super) const LANG_WARP_STRENGTH_M: f64 = 22_000.;
+pub(super) const LANG_WARP_SCALE_M: f64 = 250_000.;
+/// Minimum working mesh spacing on continental maps to keep `forming` fast while resolving
+/// `SPEECH_KM2` pockets cleanly.
+pub(super) const LANG_WORLD_MESH_FLOOR_M: f64 = 20_000.;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct LanguageControls {
-    /// More, smaller families and branches toward two and beyond, fewer toward nought.
     pub diversity: f64,
-    /// How many families expanded over older speech.
     pub expansions: u32,
 }
 impl Default for LanguageControls {
@@ -94,22 +73,96 @@ impl Default for LanguageControls {
     }
 }
 
-/// A language family: its homeland, the voice it speaks with, its history and how much
-/// of the land it first held it holds still.
+/// Curated 1-step orthographic/phonological shift applied to inherited roots/endings in
+/// `atlas-names`. Max depth 1 (never chained) so sister dialects sound related and legible.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum VoiceDrift {
+    Lenition,
+    Fortition,
+    VowelRaise,
+    VowelOpen,
+    Palatalize,
+    Apocope,
+}
+impl VoiceDrift {
+    pub const ALL: [Self; 6] = [
+        Self::Lenition,
+        Self::Fortition,
+        Self::VowelRaise,
+        Self::VowelOpen,
+        Self::Palatalize,
+        Self::Apocope,
+    ];
+    pub fn from_branch(id: Id, cause: &BranchCause) -> Option<Self> {
+        if matches!(cause, BranchCause::Core) {
+            return None;
+        }
+        let idx = ((id.0 ^ (id.0 >> 64)) as usize) % Self::ALL.len();
+        Some(Self::ALL[idx])
+    }
+}
+
+/// Structured linguistic voice: proto-family base profile + seed, optional 1-step branch
+/// drift, weighted blend shares for creole/contact hubs, and substrate voice for layered
+/// conquered/ancient places.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Voice {
+    pub culture: String,
+    pub seed: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drift: Option<VoiceDrift>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blend: Vec<(String, f64)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub substrate: Option<String>,
+}
+impl Voice {
+    pub fn simple(culture: impl Into<String>, seed: u64) -> Self {
+        Self {
+            culture: culture.into(),
+            seed,
+            drift: None,
+            blend: vec![],
+            substrate: None,
+        }
+    }
+    pub fn drifted(&self, id: Id, cause: &BranchCause) -> Self {
+        Self {
+            culture: self.culture.clone(),
+            seed: (id.0 >> 64) as u64,
+            drift: VoiceDrift::from_branch(id, cause),
+            blend: vec![],
+            substrate: self.substrate.clone(),
+        }
+    }
+    pub fn blended(shares: Vec<(String, f64)>, seed: u64) -> Self {
+        let primary = shares
+            .iter()
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .map_or_else(|| VOICES[0].to_owned(), |(c, _)| c.clone());
+        Self {
+            culture: primary,
+            seed,
+            drift: None,
+            blend: shares,
+            substrate: None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Family {
     pub id: Id,
     pub homeland: Point,
     pub voice: Voice,
-    /// The ground that made its homeland livable.
     pub homeground: Homeground,
-    /// Its expansion over older speech, if it expanded.
     pub expansion: Option<Expansion>,
-    /// The share of the land it first held that it holds now.
     pub kept: f64,
 }
-/// The ground of a homeland: what made it livable.
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Homeground {
@@ -118,54 +171,43 @@ pub struct Homeground {
     pub height_m: f64,
     pub river: bool,
 }
-/// A family's expansion: when, how far, and whose speech it overran.
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Expansion {
-    /// First, second… among the world's expansions, oldest first.
     pub order: u32,
     pub years_ago: f64,
-    /// Metres of easy ground its speech was carried over.
     pub reach_m: f64,
     pub overran: Vec<Overrun>,
 }
-/// A family an expansion overran, and the share of the ground it held then that the
-/// expansion took.
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Overrun {
     pub family: Id,
     pub share: f64,
 }
-/// A branch of a family's speech, a dialect: where its centre lies, its own voice and
-/// what set it apart.
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Branch {
     pub id: Id,
-    /// The family it belongs to, as an index into `families`.
     pub family: u16,
     pub centre: Point,
     pub voice: Voice,
     pub cause: BranchCause,
 }
-/// What set a branch apart from the rest of its family.
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum BranchCause {
-    /// The speech of the homeland.
     Core,
-    /// Distance: ground far from every other branch. `over` is the family whose speech
-    /// it replaced, where the ground was taken in an expansion.
     Frontier { over: Option<Id> },
-    /// Ground across the sea from the rest of the family.
     AcrossSea,
-    /// Ground beyond a range, with the height of the heights between.
     Range { height_m: f64 },
-    /// What is left of a family an expansion overran, kept by a refuge.
     Relict { refuge: Refuge },
 }
-/// What sheltered a relict speech from an expansion.
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Refuge {
@@ -173,325 +215,713 @@ pub enum Refuge {
     Desert,
     Cold,
     Island,
-    /// Nothing in the ground: the expansion's reach ran out there.
     Holdout,
 }
-/// How a family sounds: an atlas naming culture, and a seed that keeps its names apart
-/// from another family's on the same culture.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+
+/// Polygonal ground held by one family (current or oldest layer).
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Voice {
-    pub culture: String,
-    pub seed: u64,
+pub struct FamilyExtent {
+    pub family: u16,
+    pub geometry: Geometry,
+    pub area_km2: f64,
 }
-/// The language families of a map, their branches, and which family and branch each
-/// station's ground speaks.
+
+/// Polygonal ground held by one dialect branch.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BranchExtent {
+    pub branch: u16,
+    pub geometry: Geometry,
+    pub area_km2: f64,
+}
+
+/// Off-lattice inputs for [`LanguageFamilies::spread`].
+pub struct LanguageInputs<'a> {
+    pub kernel: &'a dyn SpatialKernel,
+    pub frame: Bounds,
+    pub wrap: Option<f64>,
+    pub outline: &'a Geometry,
+    pub land: Option<&'a Geometry>,
+    pub mesh_m: f64,
+    pub lineage: Lineage,
+    pub seed: u64,
+    pub sample: &'a dyn Fn(Point) -> Result<Site, String>,
+    pub water: &'a WaterNetwork,
+}
+
+/// The language families of a world, their branches, and their exact polygon extents.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LanguageFamilies {
     pub families: Vec<Family>,
     pub branches: Vec<Branch>,
-    /// How many families the land called for; fewer were made where homelands found
-    /// no room apart.
     pub wanted: u32,
-    pub grid: Option<StationGrid>,
-    /// Each station's family now, as an index into `families`; at sea, its nearest
-    /// shore's; none where no speech reached.
-    pub ground: Vec<Option<u16>>,
-    /// The old family that first spoke at each station.
-    pub oldest: Vec<Option<u16>>,
-    /// Each station's branch, as an index into `branches`.
-    pub speech: Vec<Option<u16>>,
+    #[serde(default)]
+    pub frame: Option<Bounds>,
+    #[serde(default)]
+    pub wrap: Option<f64>,
+    #[serde(default)]
+    pub current_extents: Vec<FamilyExtent>,
+    #[serde(default)]
+    pub oldest_extents: Vec<FamilyExtent>,
+    #[serde(default)]
+    pub branch_extents: Vec<BranchExtent>,
 }
+
+/// Prepared `SpatialIndex`-backed lookup over [`LanguageFamilies`] extents with
+/// cylindrical wrap normalization and nearest-shore sea fallback.
+pub struct LanguageLookup<'a> {
+    families: &'a LanguageFamilies,
+    current: Option<Box<dyn SpatialIndex + 'a>>,
+    oldest: Option<Box<dyn SpatialIndex + 'a>>,
+    branches: Option<Box<dyn SpatialIndex + 'a>>,
+}
+
+impl<'a> LanguageLookup<'a> {
+    pub fn new(k: &'a dyn SpatialKernel, families: &'a LanguageFamilies) -> Result<Self, String> {
+        let idx = |geoms: Vec<Geometry>| -> Result<Option<Box<dyn SpatialIndex + 'a>>, String> {
+            if geoms.is_empty() {
+                Ok(None)
+            } else {
+                Ok(Some(k.index(&geoms)?))
+            }
+        };
+        let cur: Vec<Geometry> = families
+            .current_extents
+            .iter()
+            .map(|e| e.geometry.clone())
+            .collect();
+        let old: Vec<Geometry> = families
+            .oldest_extents
+            .iter()
+            .map(|e| e.geometry.clone())
+            .collect();
+        let br: Vec<Geometry> = families
+            .branch_extents
+            .iter()
+            .map(|e| e.geometry.clone())
+            .collect();
+        Ok(Self {
+            families,
+            current: idx(cur)?,
+            oldest: idx(old)?,
+            branches: idx(br)?,
+        })
+    }
+
+    fn norm(&self, mut p: Point) -> Point {
+        if let (Some(w), Some(frame)) =
+            (self.families.wrap.filter(|&w| w > 0.), self.families.frame)
+        {
+            let x0 = frame.0;
+            p[0] = x0 + (p[0] - x0).rem_euclid(w);
+        }
+        p
+    }
+
+    fn pick(index: Option<&(dyn SpatialIndex + 'a)>, p: Point) -> Option<usize> {
+        let ix = index?;
+        let pos = Position::XY(p);
+        if let Ok(hits) = ix.distances(Bounds(p[0], p[1], p[0], p[1]), pos) {
+            if let Some((i, _)) = hits.into_iter().find(|&(_, d)| d <= 1.) {
+                return Some(i);
+            }
+        }
+        ix.nearest_with_distance(pos).ok().flatten().map(|(i, _)| i)
+    }
+
+    pub fn at(&self, p: Point) -> Option<&'a Family> {
+        let i = Self::pick(self.current.as_deref(), self.norm(p))?;
+        self.families
+            .families
+            .get(self.families.current_extents[i].family as usize)
+    }
+
+    pub fn first_at(&self, p: Point) -> Option<&'a Family> {
+        let i = Self::pick(self.oldest.as_deref(), self.norm(p))?;
+        self.families
+            .families
+            .get(self.families.oldest_extents[i].family as usize)
+    }
+
+    pub fn branch_at(&self, p: Point) -> Option<&'a Branch> {
+        let i = Self::pick(self.branches.as_deref(), self.norm(p))?;
+        self.families
+            .branches
+            .get(self.families.branch_extents[i].branch as usize)
+    }
+}
+
 impl LanguageFamilies {
-    fn station(&self, p: Point) -> Option<usize> {
-        let c = self.grid.as_ref()?.around(p)?;
-        c.iter().max_by(|a, b| a.1.total_cmp(&b.1)).map(|v| v.0)
+    pub fn lookup<'a>(&'a self, k: &'a dyn SpatialKernel) -> Result<LanguageLookup<'a>, String> {
+        LanguageLookup::new(k, self)
     }
-    fn family(&self, of: &[Option<u16>], p: Point) -> Option<&Family> {
-        let i = self.station(p)?;
-        of.get(i)
-            .copied()
-            .flatten()
-            .map(|f| &self.families[f as usize])
+
+    /// Polygonal regions where an expansion overran an older family (`oldest != current`):
+    /// returns `(overrun_family_idx, expander_family_idx, geometry)`.
+    pub fn overrun_areas(
+        &self,
+        k: &dyn SpatialKernel,
+    ) -> Result<Vec<(u16, u16, Geometry)>, String> {
+        let mut out = vec![];
+        for old in &self.oldest_extents {
+            let ob = k.bounds(&old.geometry)?;
+            for cur in &self.current_extents {
+                if cur.family == old.family {
+                    continue;
+                }
+                let cb = k.bounds(&cur.geometry)?;
+                if ob.2 < cb.0 || cb.2 < ob.0 || ob.3 < cb.1 || cb.3 < ob.1 {
+                    continue;
+                }
+                if let Some(g) = k
+                    .overlay(&old.geometry, &cur.geometry, Overlay::Intersection)?
+                    .and_then(polygonal_only)
+                {
+                    if k.area(&g)? / 1e6 >= history::SPEECH_KM2 * 0.25 {
+                        out.push((old.family, cur.family, g));
+                    }
+                }
+            }
+        }
+        Ok(out)
     }
-    /// The family spoken at `p` now, or at sea the family of the nearest shore.
-    pub fn at(&self, p: Point) -> Option<&Family> {
-        self.family(&self.ground, p)
-    }
-    /// The old family that first spoke at `p`, whose speakers named its land and waters.
-    pub fn first_at(&self, p: Point) -> Option<&Family> {
-        self.family(&self.oldest, p)
-    }
-    /// The branch of its family spoken at `p`.
-    pub fn branch_at(&self, p: Point) -> Option<&Branch> {
-        let i = self.station(p)?;
-        self.speech
-            .get(i)
-            .copied()
-            .flatten()
-            .map(|b| &self.branches[b as usize])
-    }
-    /// The families of a world laid down from their homelands, expanded, and parted into
-    /// branches over its ground.
-    pub(crate) fn spread(
-        g: &Ground<'_>,
-        water: &WaterNetwork,
-        c: &LanguageControls,
-    ) -> Result<Self, String> {
+
+    /// Generate language families, expansions, relict pockets, and dialect branches using
+    /// `forming` (zero `StationGrid`).
+    pub fn spread(inputs: &LanguageInputs<'_>, c: &LanguageControls) -> Result<Self, String> {
         if !(c.diversity.is_finite() && c.diversity > 0.) {
             return Err("Language diversity must be above nought".into());
         }
-        let l = Lattice::new(g);
-        let rivers = river_stations(&l, water);
+        let env = LangEnv::new(inputs)?;
         let share = share_m2(c);
-        let (homelands, wanted) = homelands(&l, &rivers, share);
-        let mut oldest = settle(&l, &rivers, &homelands);
-        history::absorb(&l, &mut oldest);
-        let voices = voices(&l, &oldest, homelands.len(), g.seed);
+        let (homelands, wanted) = select_homelands(&env, share)?;
+        if homelands.is_empty() {
+            return Ok(Self {
+                wanted,
+                frame: Some(inputs.frame),
+                wrap: inputs.wrap,
+                ..Default::default()
+            });
+        }
+        let spread = initial_spread(&env, &homelands)?;
+        let (oldest_extents, neighbours) = (spread.extents, spread.neighbours);
+        let voices = assign_voices(&homelands, &neighbours, inputs.seed);
         let mut families: Vec<Family> = homelands
             .iter()
             .zip(voices)
-            .map(|(&home, voice)| Family {
-                id: g.d.id("language family", home),
-                homeland: g.m.points[home],
+            .enumerate()
+            .map(|(n, (h, voice))| Family {
+                id: inputs.lineage.own(
+                    "language family",
+                    &format!("{n}:{:.0}:{:.0}", h.at[0], h.at[1]),
+                ),
+                homeland: h.at,
                 voice,
-                homeground: homeground(&l, &rivers, home),
+                homeground: h.homeground,
                 expansion: None,
                 kept: 1.,
             })
             .collect();
-        let mut ground = oldest.clone();
-        history::expand(&l, &rivers, &mut ground, &mut families, c, share);
-        let (branches, speech) = branches::part(
-            &l,
-            &rivers,
-            &ground,
-            &oldest,
+        let mut current_extents = oldest_extents.clone();
+        history::expand(&env, &mut current_extents, &mut families, c, share)?;
+        let (branches, branch_extents) = branches::part(
+            &env,
+            &current_extents,
+            &oldest_extents,
             &families,
             branches::SHARE * share,
-        );
+        )?;
         Ok(Self {
             families,
             branches,
             wanted,
-            grid: Some(g.m.grid(g.d.wrap)),
-            ground: shores(&l, ground),
-            oldest: shores(&l, oldest),
-            speech: shores(&l, speech),
+            frame: Some(inputs.frame),
+            wrap: inputs.wrap,
+            current_extents,
+            oldest_extents,
+            branch_extents,
         })
     }
 }
-/// Square metres of land one old family stands for at this diversity.
+
+pub(super) struct LangEnv<'a> {
+    pub inputs: &'a LanguageInputs<'a>,
+    pub land_union: Geometry,
+    pub land_area_m2: f64,
+    pub mesh_m: f64,
+    pub river_segs: Vec<(Bounds, Point, Point)>,
+    pub river_radius_m: f64,
+}
+
+impl<'a> LangEnv<'a> {
+    fn new(inputs: &'a LanguageInputs<'a>) -> Result<Self, String> {
+        let span = (inputs.frame.2 - inputs.frame.0).min(inputs.frame.3 - inputs.frame.1);
+        let mesh_m = if span >= 1_500_000. {
+            inputs.mesh_m.max(LANG_WORLD_MESH_FLOOR_M)
+        } else {
+            inputs.mesh_m.max(10_000.)
+        };
+        let land_union = match inputs.land {
+            Some(g) => g.clone(),
+            None => derive_land_mask(inputs, mesh_m)?,
+        };
+        let land_area_m2 = inputs.kernel.area(&land_union)?;
+        let river_segs = collect_perennial_rivers(inputs.water);
+        let river_radius_m = (mesh_m * 0.9).max(12_000.);
+        Ok(Self {
+            inputs,
+            land_union,
+            land_area_m2,
+            mesh_m,
+            river_segs,
+            river_radius_m,
+        })
+    }
+
+    pub fn near_river(&self, p: Point) -> bool {
+        let r = self.river_radius_m;
+        let r2 = r * r;
+        self.river_segs.iter().any(|&(b, a, c)| {
+            p[0] >= b.0 - r
+                && p[0] <= b.2 + r
+                && p[1] >= b.1 - r
+                && p[1] <= b.3 + r
+                && seg_dist2(p, a, c) <= r2
+        })
+    }
+
+    pub fn dist(&self, a: Point, b: Point) -> f64 {
+        let mut dx = (a[0] - b[0]).abs();
+        if let Some(w) = self.inputs.wrap.filter(|&w| w > 0.) {
+            dx = dx.min((w - dx).abs());
+        }
+        dx.hypot(a[1] - b[1])
+    }
+
+    pub fn warp_swell(&self) -> Swell {
+        let span = (self.inputs.frame.2 - self.inputs.frame.0)
+            .min(self.inputs.frame.3 - self.inputs.frame.1);
+        if span < 1_000_000. {
+            Swell {
+                strength: (LANG_WARP_STRENGTH_M * 0.35).min(span * 0.02),
+                scale_m: (LANG_WARP_SCALE_M * 0.4).min(span * 0.3),
+            }
+        } else {
+            Swell {
+                strength: LANG_WARP_STRENGTH_M,
+                scale_m: LANG_WARP_SCALE_M,
+            }
+        }
+    }
+
+    pub fn pace_swell(&self) -> Swell {
+        let span = (self.inputs.frame.2 - self.inputs.frame.0)
+            .min(self.inputs.frame.3 - self.inputs.frame.1);
+        Swell {
+            strength: LANG_PACE_STRENGTH,
+            scale_m: LANG_PACE_SCALE_M.min((span * 0.4).max(self.mesh_m * 4.)),
+        }
+    }
+}
+
+fn derive_land_mask(inputs: &LanguageInputs<'_>, mesh_m: f64) -> Result<Geometry, String> {
+    let edge = forming::Edge {
+        seed: inputs.seed,
+        purpose: "language coast",
+        pull_m: 0.,
+        scale_m: 0.,
+        mesh_m,
+    };
+    let mask = forming::level(
+        inputs.kernel,
+        inputs.outline,
+        &|p| Ok((inputs.sample)(p)?.height),
+        forming::Contour {
+            level: 0.,
+            above: true,
+            mesh_m,
+        },
+        &edge,
+    )?;
+    Ok(mask
+        .and_then(polygonal_only)
+        .unwrap_or_else(|| inputs.outline.clone()))
+}
+
+struct HomelandSeed {
+    at: Point,
+    homeground: Homeground,
+    coast: f64,
+}
+
 fn share_m2(c: &LanguageControls) -> f64 {
     LAND_PER_FAMILY_M2 / c.diversity.max(0.05)
 }
-/// The sea's stations take the speech of their nearest shore, by distance across the
-/// lattice; land keeps its own.
-fn shores(l: &Lattice<'_, '_>, mut ground: Vec<Option<u16>>) -> Vec<Option<u16>> {
-    use std::{cmp::Reverse, collections::BinaryHeap};
-    let mut best = vec![f64::INFINITY; l.len()];
-    let mut queue = BinaryHeap::new();
-    for (i, f) in ground.iter().enumerate() {
-        if f.is_some() {
-            best[i] = 0.;
-            queue.push((Reverse(Metres(0.)), i));
-        }
-    }
-    while let Some((Reverse(Metres(d)), i)) = queue.pop() {
-        if d > best[i] {
-            continue;
-        }
-        for (j, step) in l.neighbors(i) {
-            if l.sea(j) && d + step < best[j] {
-                best[j] = d + step;
-                ground[j] = ground[i];
-                queue.push((Reverse(Metres(d + step)), j));
-            }
-        }
-    }
-    ground
-}
-/// A distance ordered for the shore search.
-#[derive(PartialEq)]
-struct Metres(f64);
-impl Eq for Metres {}
-impl PartialOrd for Metres {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-impl Ord for Metres {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.0.total_cmp(&other.0)
-    }
-}
-fn river_stations(l: &Lattice<'_, '_>, water: &WaterNetwork) -> Vec<bool> {
-    let mut on = vec![false; l.len()];
-    for r in water.reaches.iter().filter(|r| r.perennial) {
-        for i in l.along(&r.geometry) {
-            on[i] = true;
-        }
-    }
-    on
-}
-/// How well a station's ground suits a people to settle and multiply: mild, watered,
-/// low, by a river.
-fn habitable(l: &Lattice<'_, '_>, rivers: &[bool], i: usize) -> f64 {
-    if !l.land(i) {
-        return 0.;
-    }
-    let s = l.g.m.sites[i];
-    let mild = (-((s.climate.temperature_c - MILD_C) / MILD_SPAN_C).powi(2)).exp();
-    let watered = (s.climate.rainfall_mm_year / WATERED_MM).min(1.);
-    let low = (-s.height.max(0.) / LOW_M).exp();
-    mild * watered * low * if rivers[i] { BY_RIVER } else { 1. }
-}
-fn homeground(l: &Lattice<'_, '_>, rivers: &[bool], i: usize) -> Homeground {
-    let s = l.g.m.sites[i];
-    Homeground {
-        temperature_c: s.climate.temperature_c,
-        rainfall_mm: s.climate.rainfall_mm_year,
-        height_m: s.height,
-        river: rivers[i],
-    }
-}
-/// Homelands drawn by chance in proportion to how habitable the ground is, as many as
-/// the land holds, never close to another; and how many the land called for.
-fn homelands(l: &Lattice<'_, '_>, rivers: &[bool], share: f64) -> (Vec<usize>, u32) {
-    let land = (0..l.len()).filter(|&i| l.land(i)).count() as f64 * l.g.m.area();
-    let count = (land / share).round().max(1.) as usize;
-    let spacing = HOMELAND_SPACING * share.sqrt();
-    let mut weights: Vec<f64> = (0..l.len()).map(|i| habitable(l, rivers, i)).collect();
-    let draw = Chance::for_seed(l.g.seed, "language homelands");
-    let mut chosen = vec![];
-    for n in 0..count {
-        let Some(home) = ticket(draw.unit([n as f64, 0.]), &weights) else {
-            break;
-        };
-        chosen.push(home);
-        for (i, w) in weights.iter_mut().enumerate() {
-            if l.distance(home, i) < spacing {
-                *w = 0.;
-            }
-        }
-    }
-    (chosen, count as u32)
-}
-/// How readily speech enters a station's ground, by what holds it back: height,
-/// drought and cold, each from nought to one.
+
 #[derive(Clone, Copy)]
-struct Going {
-    high: f64,
-    dry: f64,
-    cold: f64,
+pub(super) struct Going {
+    pub high: f64,
+    pub dry: f64,
+    pub cold: f64,
 }
 impl Going {
-    fn of(s: &Site) -> Self {
+    pub fn of(s: &Site) -> Self {
         Self {
             high: (1. - s.height.max(0.) / HIGH_GROUND_M).max(0.15),
             dry: (s.climate.rainfall_mm_year / DRY_RAIN_MM).clamp(0.25, 1.),
             cold: ((s.climate.temperature_c + 10.) / 15.).clamp(0.2, 1.),
         }
     }
-    fn pace(self) -> f64 {
+    pub fn pace(self) -> f64 {
         self.high * self.dry * self.cold
     }
 }
-/// How fast speech crosses into station `j`, in distance a unit of time: nothing where
-/// it cannot.
-fn pace(l: &Lattice<'_, '_>, rivers: &[bool], j: usize) -> Option<f64> {
-    if l.sea(j) {
-        return Some(ACROSS_SEA);
+
+pub(super) fn raw_pace(site: &Site, near_river: bool) -> f64 {
+    if site.height < 0. {
+        return ACROSS_SEA;
     }
-    if !l.land(j) {
-        return None;
-    }
-    let going = Going::of(&l.g.m.sites[j]).pace();
-    Some(going * if rivers[j] { ALONG_RIVERS } else { 1. })
+    Going::of(site).pace() * if near_river { ALONG_RIVERS } else { 1. }
 }
-/// Which homeland's speech reached each station first, on rough fronts that cross easy
-/// ground fast and hard ground slowly.
-fn settle(l: &Lattice<'_, '_>, rivers: &[bool], homelands: &[usize]) -> Vec<Option<u16>> {
-    let mut first = vec![None; l.len()];
-    let mut best = vec![f64::INFINITY; l.len()];
-    for (n, &home) in homelands.iter().enumerate() {
-        let front = Front {
-            chance: Chance::for_seed(l.g.seed, "language fronts").nth(n as i32),
-            roughness: ROUGHNESS,
+
+pub(super) fn habitable(site: &Site, near_river: bool) -> f64 {
+    if site.height < 0. {
+        return 0.;
+    }
+    let mild = (-((site.climate.temperature_c - MILD_C) / MILD_SPAN_C).powi(2)).exp();
+    let watered = (site.climate.rainfall_mm_year / WATERED_MM).min(1.);
+    let low = (-site.height.max(0.) / LOW_M).exp();
+    mild * watered * low * if near_river { BY_RIVER } else { 1. }
+}
+
+fn select_homelands(env: &LangEnv<'_>, share: f64) -> Result<(Vec<HomelandSeed>, u32), String> {
+    let count = (env.land_area_m2 / share).round().max(1.) as usize;
+    let spacing = HOMELAND_SPACING * share.sqrt();
+    let step = (spacing / 3.5).clamp(env.mesh_m, 120_000.);
+    let draw = Chance::for_seed(env.inputs.seed, "language homelands");
+    let b = env.inputs.frame;
+    let nx = (((b.2 - b.0) / step).ceil() as usize).max(1);
+    let ny = (((b.3 - b.1) / step).ceil() as usize).max(1);
+    let mut cands = Vec::with_capacity(nx * ny / 2);
+    for iy in 0..ny {
+        for ix in 0..nx {
+            let p = [
+                b.0 + (ix as f64 + draw.between([ix as f64, iy as f64], [0.2, 0.8])) * step,
+                b.1 + (iy as f64 + draw.between([ix as f64 + 0.5, iy as f64], [0.2, 0.8])) * step,
+            ];
+            if p[0] > b.2 || p[1] > b.3 {
+                continue;
+            }
+            let site = (env.inputs.sample)(p)?;
+            if site.height < 0. {
+                continue;
+            }
+            let river = env.near_river(p);
+            let w = habitable(&site, river);
+            if w > 0. {
+                cands.push((p, site, river, w));
+            }
+        }
+    }
+    let mut weights: Vec<f64> = cands.iter().map(|c| c.3).collect();
+    let mut chosen = vec![];
+    for n in 0..count {
+        let Some(idx) = ticket(draw.unit([n as f64, 0.]), &weights) else {
+            break;
         };
-        let arrival = front.arrivals(l, &[home], f64::INFINITY, |_, j| pace(l, rivers, j));
-        for i in (0..l.len()).filter(|&i| l.land(i)) {
-            if arrival[i] < best[i] {
-                best[i] = arrival[i];
-                first[i] = Some(n as u16);
+        let (at, site, river, _) = cands[idx];
+        chosen.push(HomelandSeed {
+            at,
+            homeground: Homeground {
+                temperature_c: site.climate.temperature_c,
+                rainfall_mm: site.climate.rainfall_mm_year,
+                height_m: site.height,
+                river,
+            },
+            coast: site.coast,
+        });
+        for (i, w) in weights.iter_mut().enumerate() {
+            if env.dist(at, cands[i].0) < spacing {
+                *w = 0.;
             }
         }
     }
-    first
+    Ok((chosen, count as u32))
 }
-/// A voice for each family, drawn by chance from the naming cultures so that families
-/// whose lands touch sound different where the cultures allow.
-fn voices(l: &Lattice<'_, '_>, first: &[Option<u16>], count: usize, seed: u64) -> Vec<Voice> {
-    let mut touching = vec![std::collections::BTreeSet::new(); count];
-    for i in 0..l.len() {
-        let Some(a) = first[i] else { continue };
-        for (j, _) in l.neighbors(i) {
-            if let Some(b) = first[j].filter(|&b| b != a) {
-                touching[a as usize].insert(b as usize);
+
+struct InitialSpread {
+    extents: Vec<FamilyExtent>,
+    neighbours: Vec<BTreeSet<usize>>,
+}
+
+fn initial_spread(env: &LangEnv<'_>, homelands: &[HomelandSeed]) -> Result<InitialSpread, String> {
+    let seeds: Vec<Seed> = homelands
+        .iter()
+        .enumerate()
+        .map(|(n, h)| Seed {
+            at: h.at,
+            cause: Some(env.inputs.lineage.own("lang-seed", &n.to_string())),
+            km2: f64::INFINITY,
+            reach_m: f64::INFINITY,
+        })
+        .collect();
+    let places = run_partition(env, &seeds, "language fronts", 0)?;
+    let mut geoms: Vec<Vec<Geometry>> = vec![vec![]; homelands.len()];
+    let mut orphans = vec![];
+    let mut place_fam: Vec<Option<usize>> = vec![None; places.len()];
+    for (pi, place) in places.iter().enumerate() {
+        let clipped = env
+            .inputs
+            .kernel
+            .overlay(&place.geometry, &env.land_union, Overlay::Intersection)?
+            .and_then(polygonal_only);
+        let Some(g) = clipped else { continue };
+        let fam = place
+            .cause
+            .and_then(|cid| seeds.iter().position(|s| s.cause == Some(cid)));
+        if let Some(f) = fam {
+            place_fam[pi] = Some(f);
+            geoms[f].push(g);
+        } else {
+            orphans.push((pi, g));
+        }
+    }
+    for (pi, g) in orphans {
+        let pt = xy(env.inputs.kernel.interior_position(&g)?);
+        let nearest = (0..homelands.len())
+            .min_by(|&a, &b| {
+                env.dist(pt, homelands[a].at)
+                    .total_cmp(&env.dist(pt, homelands[b].at))
+            })
+            .unwrap_or(0);
+        place_fam[pi] = Some(nearest);
+        geoms[nearest].push(g);
+    }
+    let mut neighbours = vec![BTreeSet::new(); homelands.len()];
+    for (pi, place) in places.iter().enumerate() {
+        let Some(fa) = place_fam[pi] else { continue };
+        for &(nb, _) in &place.neighbours {
+            if let Some(fb) = place_fam.get(nb).copied().flatten().filter(|&fb| fb != fa) {
+                neighbours[fa].insert(fb);
+                neighbours[fb].insert(fa);
             }
         }
     }
+    let mut out = vec![];
+    for (f, gs) in geoms.into_iter().enumerate() {
+        if let Some(u) = union_polygonal(env.inputs.kernel, &gs)? {
+            let area_km2 = env.inputs.kernel.area(&u)? / 1e6;
+            out.push(FamilyExtent {
+                family: f as u16,
+                geometry: u,
+                area_km2,
+            });
+        }
+    }
+    cover_missing_land(env, homelands, &mut out)?;
+    Ok(InitialSpread {
+        extents: out,
+        neighbours,
+    })
+}
+
+fn cover_missing_land(
+    env: &LangEnv<'_>,
+    homelands: &[HomelandSeed],
+    out: &mut Vec<FamilyExtent>,
+) -> Result<(), String> {
+    let k = env.inputs.kernel;
+    let covered_geoms: Vec<Geometry> = out.iter().map(|e| e.geometry.clone()).collect();
+    let uncovered = match union_polygonal(k, &covered_geoms)? {
+        Some(cov) => k
+            .overlay(&env.land_union, &cov, Overlay::Difference)?
+            .and_then(polygonal_only),
+        None => polygonal_only(env.land_union.clone()),
+    };
+    let Some(uncovered) = uncovered else {
+        return Ok(());
+    };
+    let mut additions: BTreeMap<usize, Vec<Geometry>> = BTreeMap::new();
+    for part in poly_parts(&uncovered) {
+        if k.area(&part)? <= 1. {
+            continue;
+        }
+        let pt = xy(k.interior_position(&part)?);
+        let nearest = (0..homelands.len())
+            .min_by(|&a, &b| {
+                env.dist(pt, homelands[a].at)
+                    .total_cmp(&env.dist(pt, homelands[b].at))
+            })
+            .unwrap_or(0);
+        additions.entry(nearest).or_default().push(part);
+    }
+    for (f, mut parts) in additions {
+        if let Some(existing) = out.iter_mut().find(|e| e.family as usize == f) {
+            parts.push(existing.geometry.clone());
+            if let Some(u) = union_polygonal(k, &parts)? {
+                existing.area_km2 = k.area(&u)? / 1e6;
+                existing.geometry = u;
+            }
+        } else if let Some(u) = union_polygonal(k, &parts)? {
+            let area_km2 = k.area(&u)? / 1e6;
+            out.push(FamilyExtent {
+                family: f as u16,
+                geometry: u,
+                area_km2,
+            });
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn run_partition(
+    env: &LangEnv<'_>,
+    seeds: &[Seed],
+    purpose: &str,
+    salt: u64,
+) -> Result<Vec<forming::Place>, String> {
+    let ground = FormGround {
+        area: env.inputs.outline,
+        parts: &[],
+    };
+    let style = Style {
+        purpose,
+        seed: env.inputs.seed ^ salt,
+        mesh_m: env.mesh_m,
+        sample: &|p| {
+            let s = (env.inputs.sample)(p)?;
+            Ok((s, env.near_river(p)))
+        },
+        favour: &|&(s, r)| (raw_pace(&s, r) / ALONG_RIVERS).clamp(0.02, 1.0),
+        toll: &|_, _| 0.,
+        drag: None,
+        seeds: seeds.to_vec(),
+        scattered: None,
+        extent: Extent::Partition {
+            least_km2: history::SPEECH_KM2,
+        },
+        pace: env.pace_swell(),
+        warp: env.warp_swell(),
+    };
+    forming::form(env.inputs.kernel, &ground, &style)
+}
+
+/// Terrain/climate affinity for each base naming voice so families tend to sound like their
+/// homeland while adjacent families still diverge.
+fn voice_affinity(voice: &str, h: &HomelandSeed) -> f64 {
+    let bump = |cond: bool, v: f64| if cond { v } else { 0. };
+    let cold = h.homeground.temperature_c < 7.;
+    let warm = h.homeground.temperature_c > 18.;
+    let dry = h.homeground.rainfall_mm < 450.;
+    let coastal = h.coast >= 0. && h.coast < 80_000.;
+    let high = h.homeground.height_m > 600.;
+    match voice {
+        "fjords" => 0.6 + bump(cold, 1.1) + bump(coastal || high, 0.5),
+        "wadis" => 0.5 + bump(dry, 1.3) + bump(warm, 0.6),
+        "costa" => 0.7 + bump(warm && !dry, 0.8) + bump(coastal, 0.6),
+        "isles" => 0.6 + bump(coastal, 1.0) + bump(!dry, 0.4),
+        _ => 0.8 + bump(!cold && !dry, 0.6) + bump(h.homeground.river, 0.5),
+    }
+}
+
+fn assign_voices(
+    homelands: &[HomelandSeed],
+    neighbours: &[BTreeSet<usize>],
+    seed: u64,
+) -> Vec<Voice> {
     let draw = Chance::for_seed(seed, "language voices");
-    let mut voices: Vec<Voice> = vec![];
-    for (n, neighbours) in touching.iter().enumerate() {
-        let taken: Vec<&str> = neighbours
+    let mut voices: Vec<Voice> = Vec::with_capacity(homelands.len());
+    for (n, (h, nbs)) in homelands.iter().zip(neighbours).enumerate() {
+        let taken: Vec<&str> = nbs
             .iter()
             .filter_map(|&m| voices.get(m).map(|v| v.culture.as_str()))
             .collect();
         let weights: Vec<f64> = VOICES
             .iter()
-            .map(|v| if taken.contains(v) { 0.05 } else { 1. })
+            .map(|v| voice_affinity(v, h) * if taken.contains(v) { 0.05 } else { 1. })
             .collect();
         let pick = ticket(draw.unit([n as f64, 1.]), &weights).unwrap_or(0);
-        voices.push(Voice {
-            culture: VOICES[pick].into(),
-            seed: seed ^ (n as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15),
-        });
+        voices.push(Voice::simple(
+            VOICES[pick],
+            seed ^ (n as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15),
+        ));
     }
     voices
 }
-/// The groups of land stations joined to one another through stations `member` holds.
-fn components(l: &Lattice<'_, '_>, member: impl Fn(usize) -> bool) -> Vec<Vec<usize>> {
-    let mut seen = vec![false; l.len()];
-    let mut out = vec![];
-    for start in 0..l.len() {
-        if seen[start] || !l.land(start) || !member(start) {
-            continue;
-        }
-        seen[start] = true;
-        let mut group = vec![start];
-        let mut k = 0;
-        while k < group.len() {
-            let i = group[k];
-            k += 1;
-            for (j, _) in l.neighbors(i) {
-                if !seen[j] && l.land(j) && member(j) {
-                    seen[j] = true;
-                    group.push(j);
-                }
+
+pub(super) fn polygonal_only(g: Geometry) -> Option<Geometry> {
+    let mut polys = vec![];
+    collect_polys(g, &mut polys);
+    match polys.len() {
+        0 => None,
+        1 => Some(Geometry::Polygon {
+            coordinates: polys.pop().unwrap(),
+        }),
+        _ => Some(Geometry::MultiPolygon { coordinates: polys }),
+    }
+}
+
+fn collect_polys(g: Geometry, out: &mut Vec<Vec<Vec<Position>>>) {
+    match g {
+        Geometry::Polygon { coordinates } => out.push(coordinates),
+        Geometry::MultiPolygon { coordinates } => out.extend(coordinates),
+        Geometry::GeometryCollection { geometries } => {
+            for p in geometries {
+                collect_polys(p, out);
             }
         }
-        out.push(group);
+        _ => {}
     }
-    out
 }
-/// Stations a speech needs to survive on its own.
-fn least_stations(l: &Lattice<'_, '_>) -> usize {
-    (history::SPEECH_KM2 * 1e6 / l.g.m.area()).ceil() as usize
+
+pub(super) fn union_polygonal(
+    k: &dyn SpatialKernel,
+    geoms: &[Geometry],
+) -> Result<Option<Geometry>, String> {
+    match geoms.len() {
+        0 => Ok(None),
+        1 => Ok(polygonal_only(geoms[0].clone())),
+        _ => Ok(k.union_all(geoms)?.and_then(polygonal_only)),
+    }
 }
-/// Families ranked by `weight`, with chance: the heaviest likeliest first.
-fn ranked(weights: &[f64], draw: Chance) -> Vec<usize> {
+
+fn collect_perennial_rivers(water: &WaterNetwork) -> Vec<(Bounds, Point, Point)> {
+    let mut segs = vec![];
+    for r in water.reaches.iter().filter(|r| r.perennial) {
+        for path in crate::spatial::trace_paths(&r.geometry) {
+            for w in path.windows(2) {
+                let (a, b) = (xy(w[0]), xy(w[1]));
+                segs.push((
+                    Bounds(
+                        a[0].min(b[0]),
+                        a[1].min(b[1]),
+                        a[0].max(b[0]),
+                        a[1].max(b[1]),
+                    ),
+                    a,
+                    b,
+                ));
+            }
+        }
+    }
+    segs
+}
+
+fn seg_dist2(p: Point, a: Point, b: Point) -> f64 {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let len2 = dx * dx + dy * dy;
+    let t = if len2 > 0. {
+        (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2).clamp(0., 1.)
+    } else {
+        0.
+    };
+    let (px, py) = (a[0] + t * dx, a[1] + t * dy);
+    (p[0] - px).powi(2) + (p[1] - py).powi(2)
+}
+
+pub(super) fn ranked(weights: &[f64], draw: Chance) -> Vec<usize> {
     let mut keyed: Vec<(usize, f64)> = weights
         .iter()
         .enumerate()

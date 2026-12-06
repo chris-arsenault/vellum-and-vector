@@ -6,7 +6,11 @@ use crate::{
     hydrology::Earthwork,
 };
 
-fn supports(k: &dyn SpatialKernel, g: &Geology, up: &Upstream<'_>) -> Result<Vec<Support>, String> {
+pub(super) fn supports(
+    k: &dyn SpatialKernel,
+    g: &Geology,
+    up: &Upstream<'_>,
+) -> Result<Vec<Support>, String> {
     let magic = Magic::read(up)?;
     let water = magic.effective_water(k, up.get()?)?;
     let ice = magic.effective_ice(k, up.get()?)?;
@@ -98,11 +102,13 @@ fn supports(k: &dyn SpatialKernel, g: &Geology, up: &Upstream<'_>) -> Result<Vec
 /// The air as the crafts left it: warmer over Fire's ground, wetter under fog. Ecology
 /// and civilization read the same air.
 pub(super) fn weather<'a>(
+    k: &'a dyn atlas_map::spatial::SpatialKernel,
     up: &Upstream<'a>,
     magic: &'a Magic<'a>,
 ) -> Result<impl Fn(crate::spatial::Point) -> Result<ecology::Atmosphere, String> + 'a, String> {
     let temperature = up.get::<Thermal>()?;
     let rain = up.get::<Moisture>()?;
+    let changed = magic.air(k)?;
     Ok(move |point| {
         let t = temperature
             .sample(point)
@@ -110,7 +116,7 @@ pub(super) fn weather<'a>(
         let r = rain
             .sample(point)
             .ok_or("Missing precipitation for the air")?;
-        let (warming, wetting) = magic.air(point);
+        let (warming, wetting) = changed.at(point)?;
         Ok(ecology::Atmosphere {
             mean_c: t.mean_c + warming,
             seasonal_range_c: t.seasonal_range_c,
@@ -145,24 +151,63 @@ fn deposits<'a>(up: &Upstream<'a>) -> Result<Vec<&'a crate::hydrology::Reshaping
     }
     Ok(deposits)
 }
+pub(super) struct EcologyCache {
+    key: atlas_map::Id,
+    terrain: Arc<crate::elevation::Terrain>,
+    supports: Vec<Support>,
+}
+
+fn ecology_cache_key(g: &Geology, owner: &str) -> atlas_map::Id {
+    let mut bytes = vec![];
+    let cutoff = super::order(owner);
+    for (prod_owner, rev) in &g.products {
+        let is_ecology = matches!(
+            prod_owner.as_str(),
+            NaturalRegions::ID
+                | Soils::ID
+                | Biomes::ID
+                | Biota::ID
+                | Cover::ID
+                | Wildlife::ID
+                | Resources::ID
+        );
+        if !is_ecology && super::precedes(prod_owner, cutoff) {
+            bytes.extend(rev.id.to_bytes());
+        }
+    }
+    atlas_map::Id::v5(atlas_map::Id::from_name("ecology cache"), &bytes)
+}
+
 pub(super) fn ecology(
     k: &dyn SpatialKernel,
     stage: &Stage<'_>,
     g: &Geology,
     up: &Upstream<'_>,
     seed: u64,
-    lineage: Lineage,
+    run: &mut CandidateInputs<'_>,
 ) -> Result<Outcome, String> {
     let owner = up.owner();
-    let terrain = g.terrain_before(k, Some(owner))?;
-    let mut supports = supports(k, g, up)?;
-    if owner == Cover::ID && stage.settings.local.is_some() {
+    let lineage = run.lineage;
+    let key = ecology_cache_key(g, owner);
+    if run.ecology.as_ref().is_none_or(|c| c.key != key) {
+        let terrain = g.terrain_before(k, Some(owner))?;
+        let supports = supports(k, g, up)?;
+        run.ecology = Some(EcologyCache {
+            key,
+            terrain,
+            supports,
+        });
+    }
+    let cached = run.ecology.as_ref().unwrap();
+    let mut local_supports;
+    let supports: &[Support] = if owner == Cover::ID && stage.settings.local.is_some() {
+        local_supports = cached.supports.clone();
         if let Some(farms) = stage.parent.and_then(WorkingLand::get) {
             for tract in &farms.tracts {
                 if matches!(tract.use_kind, crate::civilization::LandUse::ManagedWood) {
                     continue;
                 }
-                supports.push(Support::new(
+                local_supports.push(Support::new(
                     tract.id,
                     SupportKind::Exclusion,
                     tract.geometry.clone(),
@@ -171,16 +216,34 @@ pub(super) fn ecology(
                 ));
             }
         }
-    }
+        &local_supports
+    } else {
+        &cached.supports
+    };
     let magic = Magic::read(up)?;
-    let weather = weather(up, &magic)?;
-    let d = Domain::new(k, &terrain, detail(stage), lineage, &supports, &weather)?
-        .with_deposits(deposits(up)?);
+    let weather = weather(k, up, &magic)?;
+    let d = Domain::new(
+        k,
+        &cached.terrain,
+        detail(stage),
+        lineage,
+        supports,
+        &weather,
+    )?
+    .with_deposits(deposits(up)?);
     let p = stage.parent;
     Ok(match owner {
+        ecology::NaturalRegions::ID => Outcome::Regions(ecology::NaturalRegions::generate(
+            &d,
+            up,
+            p.and_then(ecology::NaturalRegions::get),
+        )?),
         Soils::ID => Outcome::Soils(Soils::generate(
             &d,
-            seed,
+            &|p| up.get::<crate::climate::Wind>().map(|w| w.near(p).vector),
+            ecology::Bodies {
+                natural: up.optional::<ecology::NaturalRegions>()?,
+            },
             &stage.controls::<Soils>()?,
             p.and_then(Soils::get),
         )?),
@@ -196,7 +259,8 @@ pub(super) fn ecology(
             up,
             seed,
             &stage.controls::<Biota>()?,
-            p.and_then(Biota::get),
+            p.and_then(Biota::get)
+                .zip(p.and_then(ecology::NaturalRegions::get)),
         )?),
         Cover::ID => Outcome::Cover(Cover::generate(
             &d,
@@ -204,6 +268,7 @@ pub(super) fn ecology(
             seed,
             &stage.controls::<Cover>()?,
             p.and_then(Cover::get),
+            &|p| up.get::<crate::climate::Wind>().map(|w| w.near(p).vector),
         )?),
         Wildlife::ID => Outcome::Fauna(Wildlife::generate(
             &d,

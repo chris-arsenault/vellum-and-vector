@@ -1,14 +1,14 @@
-# 0021 — The historical generator is removed and read from commit 4ed62500
+# 0021 — Retire the historical generator and preserve a reference commit
 
 - Status: Accepted
 - Date: 2026-12-01
 
 ## Context
 
-The repository held two generators. The current one follows
+The repository contains two generators. The current one follows
 [ADR 0020](0020-current-generation-outcome-owning-processes.md). The historical one, in
-`crates/atlas-generation`, formed worlds by repeating registered processes over one
-shared state on one lattice, and carried its own decisions (ADRs 0004–0014 and 0018),
+`crates/atlas-generation`, forms worlds by repeating registered processes over one
+shared state on one lattice and has its own decisions (ADRs 0004–0014 and 0018),
 guides, process catalogue, design files, checks and setup workflow.
 
 None of its processes run in the current generator, and its documents were being read
@@ -18,12 +18,11 @@ preceded it.
 
 ## Decision
 
-The historical generator leaves the working tree: its crate, the host and frontend code
-that exists only to run it, its checks, guides, catalogue, design files and backlog
-entries.
+Remove the historical generator from the working tree, including its crate, V1-only
+host and frontend code, checks, guides, catalogue, design files and backlog entries.
 
-Commit `4ed62500` is the reference. It is the last commit that holds all of it,
-together with the full text of the tombstoned ADRs.
+Commit `4ed62500` is the reference for the historical implementation and the full
+text of the tombstoned ADRs.
 
 | To read                              | At the reference commit                                              |
 | ------------------------------------ | -------------------------------------------------------------------- |
@@ -51,13 +50,15 @@ rows; the historical code is the source for the algorithm.
   directory is still searched and read; a branch drifts from the tree it was cut from
   and needs upkeep. A commit is fixed and costs nothing to keep. Rejected.
 
+## Implementation status
+
+ADRs 0004–0014 and 0018 are tombstones that point at the reference commit. Removal is
+pending. The [workspace](../../Cargo.toml) and [host](../../crates/atlas-host/Cargo.toml)
+still include the historical crate, and the app still offers **Historical generation**.
+
 ## Consequences
 
-- ADRs 0004–0014 and 0018 are tombstones that point at the reference commit.
-- What only the historical generator produced is absent until the current generator
-  provides it: worlds formed through epochs, water, climate, life, generated magic,
-  people, and City and Street generation.
-- The current catalogues' "V1 outcome provenance" column names process identifiers from
-  the removed catalogue; read them at the reference commit.
-- Finished maps, authored maps, real-scale authoring, the MCP command set and storage
-  on both hosts are unchanged.
+- The current catalogues' **V1 outcome provenance** column names process identifiers
+  from the historical catalogue at the reference commit.
+- Preserve finished-map viewing, authored maps, real-scale authoring, the MCP command
+  set, storage on both hosts and current generation through the removal.

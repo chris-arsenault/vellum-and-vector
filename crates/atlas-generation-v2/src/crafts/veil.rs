@@ -1,38 +1,39 @@
 //! Veil: tears in space where other crafts strain against each other. Where Fire meets
-//! Aurora, Pressure meets an Aurora coast, or Greenwood meets Salt, and their stocks change
-//! sharply across the ground they share, space tears; where two such meetings hold the
-//! same ground it tears worst. A small or shifting tear is a wild zone whose ground differs
-//! from survey to survey. A large, stable tear pairs with another far off: a door. Living
-//! Greenwood ground relaxes the strain over the ages; Salt ground, where nothing changes,
-//! holds it.
-use super::{
-    lattice::{Lattice, Region},
-    *,
-};
+//! Aurora, Pressure meets an Aurora coast, or Greenwood meets Salt, the front between
+//! their landscapes strains as hard as the two are strong; where two such meetings hold
+//! the same ground it tears worst. A small or shifting tear is a wild zone whose ground
+//! differs from survey to survey. A large, stable tear pairs with another far off: a door.
+//! Living Greenwood ground relaxes the strain over the ages; Salt ground, where nothing
+//! changes, holds it.
+//!
+//! A strained front is the ground within `FRONT_M` of both landscapes; a tear opens at
+//! its heart and holds the front's ground about it, as far as a door's trace or a wild
+//! zone reaches.
+use super::{meeting::of_kinds, *};
 use crate::{
-    chance::{Chance, Noise},
+    chance::Chance,
+    forming::{around, halo},
     geography::Upstream,
     magic_foundations::{Source, SourceBody},
 };
+use atlas_map::spatial::{Overlay, Predicate};
 #[cfg(test)]
 #[path = "veil_tests.rs"]
 mod tests;
 
-/// The stock of each craft that counts as holding ground, for strain.
-const FIRE_HOLDS_C: f64 = 0.5;
-const AURORA_HOLDS: f64 = 0.08;
-const PRESSURE_HOLDS: f64 = 0.1;
-const SALT_HOLDS: f64 = 0.12;
-const GREENWOOD_HOLDS: f64 = 0.2;
+/// Metres from both of two crafts' landscapes within which their front strains.
+const FRONT_M: f64 = 10_000.;
+/// The strain two crafts at full strength put on their front.
+const FULL_STRAIN: f64 = 2.;
 /// Strain that opens a tear, and strain that holds one open as a door.
 const TEAR: f64 = 0.5;
 const STABLE: f64 = 1.2;
 /// How much living ground relaxes strain at most, and how much Salt ground adds.
 const RELAXING: f64 = 0.6;
 const HOLDING: f64 = 0.8;
-/// How differently another survey finds a wild zone's strain.
+/// How differently another survey finds a wild zone's reach.
 const SHIFTING: f64 = 0.6;
-/// Metres from its peak a door's trace and a wild zone reach at most.
+/// Metres from its heart a door's trace and a wild zone reach at most.
 const DOOR_REACH_M: f64 = 15_000.;
 const WILD_REACH_M: f64 = 60_000.;
 
@@ -61,68 +62,82 @@ pub(super) struct Inputs<'a> {
     pub salt: Option<&'a CraftProduct>,
     pub greenwood: Option<&'a CraftProduct>,
 }
+/// The landscapes of a craft that hold enough of it to strain against another.
+fn holding<'a>(p: Option<&'a CraftProduct>, kinds: &[LandscapeKind]) -> Vec<&'a Landscape> {
+    p.map_or(vec![], |p| of_kinds(&p.landscapes, kinds))
+}
+/// A strained front: its ground, how hard it strains, and the two landscapes it lies
+/// between.
+struct Front {
+    ground: Geometry,
+    strain: f64,
+    first: Id,
+    second: Id,
+}
 pub(super) fn tear(
     g: &Ground<'_>,
     i: &Inputs<'_>,
     c: &CraftControls,
 ) -> Result<CraftProduct, String> {
-    let l = Lattice::new(g);
-    let strain = strain(&l, i, c);
-    let mut out = CraftProduct::default();
-    let mut doors = vec![];
-    let survey = Noise::new(
-        Chance::for_seed(g.seed, "veil survey"),
-        l.spacing() * 1.5,
-        4,
+    use LandscapeKind::*;
+    let k = g.k();
+    let fire = holding(i.fire, &[ActiveVein, EmberGround]);
+    let aurora = holding(i.aurora, &[ChargedIce, RimeGround, RelictColdValley]);
+    let pressure = holding(
+        i.pressure,
+        &[CrushShore, FogCoast, ShelteredWake, StormTrack],
     );
-    let reach = |v: &[f64]| -> Vec<f64> { v.iter().map(|s| s - TEAR * 0.5).collect() };
-    for Region { cells, .. } in l.regions(&reach(&strain), true)? {
-        // A tear opens where the strain peaks.
-        let Some(&peak) = cells
-            .iter()
-            .max_by(|a, b| strain[**a].total_cmp(&strain[**b]))
-        else {
-            continue;
-        };
-        if strain[peak] < TEAR {
+    let salt = holding(i.salt, &[SaltPan, GlassFlat, BrineSeep, BarrowHeath]);
+    let greenwood = holding(i.greenwood, &[Deepwood, WendingFen, WellMeadow, OasisChain]);
+    let mut fronts = vec![];
+    for (a, b) in [(&fire, &aurora), (&pressure, &aurora), (&greenwood, &salt)] {
+        fronts.extend(strained(g, a, b)?);
+    }
+    let mut out = CraftProduct::default();
+    let Some(all) = union(
+        k,
+        &fronts.iter().map(|f| f.ground.clone()).collect::<Vec<_>>(),
+    )?
+    else {
+        return Ok(out);
+    };
+    let draw = Chance::for_seed(g.seed, "veil survey");
+    let mut doors = vec![];
+    for (n, piece) in pieces(all).into_iter().enumerate() {
+        let mut on = vec![];
+        for f in &fronts {
+            if k.relation(&f.ground, &piece, Predicate::Intersects)? {
+                on.push(f);
+            }
+        }
+        // Meetings holding the same ground add their strain; living ground relaxes it and
+        // salt ground holds it.
+        let living = strongest(k, &greenwood, &piece)?;
+        let still = strongest(k, &salt, &piece)?;
+        let strain = on.iter().map(|f| f.strain).sum::<f64>()
+            * c.strength
+            * (1. - RELAXING * living)
+            * (1. + HOLDING * still);
+        if strain < TEAR {
             continue;
         }
-        let id = Id::v5(l.g.d.id("veil", peak), b"tear");
-        let stable = strain[peak] >= STABLE;
-        // The tear holds the ground about its peak where space still tears: a small trace
-        // for a door, a wider wild zone for a shifting tear.
-        let reach_m = if stable { DOOR_REACH_M } else { WILD_REACH_M };
-        let near = |n: &usize| l.distance(peak, *n) <= reach_m.max(l.spacing() * 0.5);
-        let held: Vec<usize> = cells.iter().copied().filter(near).collect();
-        let torn = |scale: &dyn Fn(usize) -> f64| -> Vec<f64> {
-            (0..l.len())
-                .map(|n| {
-                    if held.contains(&n) {
-                        strain[n] * scale(n) - TEAR * 0.5
-                    } else {
-                        -1.
-                    }
-                })
-                .collect()
-        };
-        let Some(geometry) = l
-            .regions(&torn(&|_| 1.), true)?
-            .into_iter()
-            .find(|r| r.cells.contains(&peak))
-            .map(|r| r.geometry)
-        else {
+        let (Some(first), Some(heart)) = (on.first(), Some(k.interior_position(&piece)?)) else {
             continue;
         };
-        // Another survey finds the zone's strain shifted, and its ground with it.
-        let shifted = torn(&|n| 1. - SHIFTING + 2. * SHIFTING * survey.unit(l.g.m.points[n]));
-        let alternate = l
-            .regions(&shifted, true)?
-            .into_iter()
-            .map(|r| r.geometry)
-            .next();
+        let heart = crate::spatial::xy(heart);
+        let stable = strain >= STABLE;
+        let reach_m = if stable { DOOR_REACH_M } else { WILD_REACH_M };
+        // Fronts from one landscape can hold several pieces of strained ground: each tears.
+        let id = Id::v5(first.first, format!("tear {} {n}", first.second).as_bytes());
+        let Some(geometry) = torn(g, &piece, heart, reach_m, "veil tears")? else {
+            continue;
+        };
+        // Another survey finds the zone's reach shifted, and its ground with it.
+        let shift = 1. - SHIFTING + 2. * SHIFTING * draw.about(&id.to_bytes()).unit([0., 0.]);
+        let alternate = torn(g, &piece, heart, reach_m * shift, "veil survey")?;
         out.tears.push(Tear {
             id,
-            point: l.g.m.points[peak],
+            point: heart,
             partner: None,
             alternate,
         });
@@ -132,12 +147,12 @@ pub(super) fn tear(
         out.bindings.push(Source {
             id: Id::v5(id, b"veil opening"),
             evidence: id,
-            origin: l.g.m.points[peak],
+            origin: heart,
             geometry: geometry.clone(),
-            radius_m: l.spacing(),
+            radius_m: reach_m,
             body: SourceBody::Tear {
-                first: strained(i).0,
-                second: strained(i).1,
+                first: first.first,
+                second: first.second,
             },
             pinned: false,
         });
@@ -147,61 +162,74 @@ pub(super) fn tear(
             carrier: id,
             kind: LandscapeKind::WildZone,
             geometry,
-            strength: (strain[peak] / (2. * STABLE)).clamp(0.05, 1.),
-            reach_m: l.spacing(),
+            strength: (strain / (2. * STABLE)).clamp(0.05, 1.),
+            reach_m,
         });
     }
     pair(&mut out, &doors, g.seed);
     Ok(out)
 }
-
-/// How hard the crafts strain against each other at each station: for each pair whose
-/// meeting tears space, where both hold ground, how sharply both change across it.
-fn strain(l: &Lattice<'_, '_>, i: &Inputs<'_>, c: &CraftControls) -> Vec<f64> {
-    let read = |p: Option<&CraftProduct>, least: f64| -> Option<Vec<f64>> {
-        let field = p?.field.as_ref()?;
-        Some(
-            (0..l.len())
-                .map(|n| field.at(l.g.m.points[n]) / least)
-                .collect(),
-        )
-    };
-    let fire = read(i.fire, FIRE_HOLDS_C);
-    let aurora = read(i.aurora, AURORA_HOLDS);
-    let pressure = read(i.pressure, PRESSURE_HOLDS);
-    let salt = read(i.salt, SALT_HOLDS);
-    let greenwood = read(i.greenwood, GREENWOOD_HOLDS);
-    let pairs = [(&fire, &aurora), (&pressure, &aurora), (&greenwood, &salt)];
-    let mut strain = vec![0.; l.len()];
-    for (a, b) in pairs {
-        let (Some(a), Some(b)) = (a, b) else { continue };
-        for n in (0..l.len()).filter(|&n| l.land(n) || l.sea(n)) {
-            if a[n].min(b[n]) < 0.5 {
+/// The fronts between each of `a`'s landscapes and each of `b`'s: the ground within
+/// `FRONT_M` of both, straining as hard as the two are strong.
+fn strained(g: &Ground<'_>, a: &[&Landscape], b: &[&Landscape]) -> Result<Vec<Front>, String> {
+    let k = g.k();
+    let edge = g.edge("veil fronts");
+    let mut out = vec![];
+    for x in a {
+        let Some(near_x) = around(k, &x.geometry, &|_, _| FRONT_M, &edge)? else {
+            continue;
+        };
+        for y in b {
+            if k.distance(&x.geometry, &y.geometry)? > 2. * FRONT_M {
                 continue;
             }
-            strain[n] += (sharpness(l, a, n) * sharpness(l, b, n)).sqrt();
+            let Some(near_y) = around(k, &y.geometry, &|_, _| FRONT_M, &edge)? else {
+                continue;
+            };
+            if let Some(ground) = areal(k.overlay(&near_x, &near_y, Overlay::Intersection)?)? {
+                out.push(Front {
+                    ground,
+                    strain: FULL_STRAIN * (x.strength * y.strength).sqrt(),
+                    first: x.id,
+                    second: y.id,
+                });
+            }
         }
     }
-    for n in 0..l.len() {
-        let living = greenwood.as_ref().map_or(0., |v| v[n].min(1.));
-        let still = salt.as_ref().map_or(0., |v| v[n].min(1.));
-        strain[n] *= c.strength * (1. - RELAXING * living) * (1. + HOLDING * still);
+    Ok(out)
+}
+/// The strongest of `of` over any of `ground`.
+fn strongest(
+    k: &dyn atlas_map::spatial::SpatialKernel,
+    of: &[&Landscape],
+    ground: &Geometry,
+) -> Result<f64, String> {
+    let mut best: f64 = 0.;
+    for s in of {
+        if k.relation(&s.geometry, ground, Predicate::Intersects)? {
+            best = best.max(s.strength.min(1.));
+        }
     }
-    strain
+    Ok(best)
 }
-/// How sharply a stock changes about a station: the steepest fall to a neighbour, over a
-/// station's spacing.
-fn sharpness(l: &Lattice<'_, '_>, v: &[f64], n: usize) -> f64 {
-    l.neighbors(n)
-        .map(|(j, d)| (v[n] - v[j]).abs() * l.spacing() / d)
-        .fold(0., f64::max)
-}
-/// The landscapes of the strained crafts that the tears join, for the source record.
-fn strained(i: &Inputs<'_>) -> (Id, Id) {
-    let first = |p: Option<&CraftProduct>| p.and_then(|p| p.landscapes.first()).map(|s| s.id);
-    let a = first(i.fire).or(first(i.pressure)).or(first(i.greenwood));
-    let b = first(i.aurora).or(first(i.salt));
-    (a.unwrap_or(Id::NIL), b.unwrap_or(Id::NIL))
+/// The ground a tear holds: the strained front's surroundings within `reach_m` of the
+/// tear's heart.
+fn torn(
+    g: &Ground<'_>,
+    front: &Geometry,
+    heart: Point,
+    reach_m: f64,
+    purpose: &'static str,
+) -> Result<Option<Geometry>, String> {
+    let k = g.k();
+    let edge = g.edge(purpose);
+    let Some(about) = halo(k, heart, &|_| reach_m, &edge)? else {
+        return Ok(None);
+    };
+    let Some(near) = around(k, front, &|_, _| reach_m / 3., &edge)? else {
+        return Ok(None);
+    };
+    areal(k.overlay(&about, &near, Overlay::Intersection)?)
 }
 /// Stable tears pair into doors in an order chance gives them; a stable tear left
 /// without a partner stays a wild zone.

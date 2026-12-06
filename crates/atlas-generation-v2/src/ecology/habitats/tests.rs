@@ -1,0 +1,263 @@
+use super::*;
+use atlas_map::regions::rectangle;
+
+/// A site under air with this rain, demand `drying` times it, and dry season.
+fn site(mean_c: f64, range_c: f64, annual_mm: f64, drying: f64, dry_season: f64) -> Site {
+    Site {
+        air: Atmosphere {
+            mean_c,
+            seasonal_range_c: range_c,
+            annual_mm,
+            demand_mm: annual_mm * drying,
+            seasonal_contrast: dry_season,
+            ..Default::default()
+        },
+        soil: Soil {
+            kind: SoilKind::Residual,
+            position: SlopePosition::Slope,
+            water: WaterSource::None,
+            fertility: 0.6,
+            depth_m: 1.2,
+            drainage: 0.6,
+            salinity: 0.,
+            texture: 0.45,
+            retention: 0.5,
+            flooding: 0.,
+            organic: 0.3,
+            decomposition: 0.5,
+            anaerobic: 0.,
+            leached: 0.,
+        },
+        height: 300.,
+        slope: 0.03,
+        relief: 40.,
+        coast_m: 200_000.,
+    }
+}
+fn weight(options: &[(Habitat, f64)], h: Habitat) -> f64 {
+    options.iter().find(|o| o.0 == h).map_or(0., |o| o.1)
+}
+
+/// With the same rain and warmth, a long dry season tips the balance from closed
+/// forest toward open woodland; both remain possible.
+#[test]
+fn a_dry_season_favours_open_woodland_over_closed_forest_at_the_same_rain() {
+    let c = BiomeControls::default();
+    let even = viable(&site(22., 8., 1_100., 0.8, 0.1), &c);
+    let seasonal = viable(&site(22., 8., 1_100., 0.8, 0.7), &c);
+    let ratio =
+        |o: &[(Habitat, f64)]| weight(o, Habitat::Woodland) / weight(o, Habitat::SeasonalForest);
+    assert!(weight(&seasonal, Habitat::SeasonalForest) > 0.);
+    assert!(
+        ratio(&seasonal) > ratio(&even) * 1.5,
+        "{even:?} {seasonal:?}"
+    );
+}
+/// Each limit holds on its own: hard winters keep out rain forest however wet,
+/// short cool summers keep out trees, salt keeps out forest, and waterlogged
+/// ground admits only wetland regimes.
+#[test]
+fn each_limit_excludes_the_regimes_it_forbids_without_compensation() {
+    let c = BiomeControls::default();
+    let frozen = viable(&site(2., 40., 2_400., 0.3, 0.1), &c);
+    assert_eq!(weight(&frozen, Habitat::RainForest), 0.);
+    assert!(weight(&frozen, Habitat::NeedleleafForest) > 0.);
+    let cool = viable(&site(-6., 20., 800., 0.6, 0.1), &c);
+    assert!(cool.iter().all(|(h, _)| !h.wooded()), "{cool:?}");
+    let mut salty = site(18., 10., 300., 2.5, 0.4);
+    salty.soil.salinity = 0.8;
+    let salt = viable(&salty, &c);
+    assert!(weight(&salt, Habitat::SaltPan) > 0. && salt.iter().all(|(h, _)| !h.wooded()));
+    let mut wet = site(14., 12., 1_200., 0.6, 0.2);
+    wet.soil.anaerobic = 0.9;
+    wet.soil.kind = SoilKind::Fen;
+    wet.soil.water = WaterSource::Ground;
+    let fen = viable(&wet, &c);
+    assert!(fen.iter().all(|(h, _)| h.wet()), "{fen:?}");
+    assert!(weight(&fen, Habitat::Fen) > 0.);
+}
+/// Organic, moist, decaying ground admits a fungal canopy, more readily as the
+/// fungi control rises.
+#[test]
+fn rich_decaying_ground_admits_fungal_canopy_as_the_fungi_lean() {
+    let mut rich = site(14., 10., 1_600., 0.5, 0.1);
+    rich.soil.organic = 0.6;
+    rich.soil.decomposition = 0.6;
+    let low = BiomeControls {
+        fungi: 0.1,
+        ..Default::default()
+    };
+    let high = BiomeControls {
+        fungi: 0.9,
+        ..Default::default()
+    };
+    let (a, b) = (viable(&rich, &low), viable(&rich, &high));
+    assert!(weight(&b, Habitat::FungalForest) > weight(&a, Habitat::FungalForest) * 3.);
+    let poor = viable(&site(14., 10., 400., 1.5, 0.1), &high);
+    assert_eq!(weight(&poor, Habitat::FungalForest), 0.);
+}
+/// The forest, grassland and desert controls each strengthen their own regimes against
+/// the others on ground that admits them all.
+#[test]
+fn forest_grassland_and_desert_controls_each_widen_their_regimes() {
+    let temperate = site(14., 14., 900., 0.9, 0.4);
+    // Water about 0.3 of demand: desert and scrub both admitted.
+    let dry = site(20., 14., 150., 3.5, 0.4);
+    let with = |c: &BiomeControls, s: &Site, h: Habitat| weight(&viable(s, c), h);
+    let low = BiomeControls {
+        forest: 0.2,
+        grassland: 0.2,
+        desert: 0.2,
+        ..Default::default()
+    };
+    let high = |f: f64, g: f64, d: f64| BiomeControls {
+        forest: f,
+        grassland: g,
+        desert: d,
+        ..Default::default()
+    };
+    let forest = |c: &BiomeControls| {
+        with(c, &temperate, Habitat::SeasonalForest) / with(c, &temperate, Habitat::Grassland)
+    };
+    assert!(forest(&high(0.9, 0.2, 0.2)) > forest(&low) * 1.5);
+    let grass = |c: &BiomeControls| {
+        with(c, &temperate, Habitat::Grassland) / with(c, &temperate, Habitat::SeasonalForest)
+    };
+    assert!(grass(&high(0.2, 0.9, 0.2)) > grass(&low) * 1.5);
+    let desert = |c: &BiomeControls| with(c, &dry, Habitat::Desert) / with(c, &dry, Habitat::Scrub);
+    assert!(desert(&high(0.2, 0.2, 0.9)) > desert(&low) * 1.5);
+}
+/// A region records why its regime holds: the first limit that keeps trees out of open
+/// ground, trees where they grow, open ground holding against trees where they could
+/// grow, and an author's favour.
+#[test]
+fn each_regime_records_why_it_holds_its_ground() {
+    let cause = |h: Habitat, s: &Site| h.cause(s, false);
+    let tundra = site(-4., 24., 500., 0.6, 0.2);
+    assert_eq!(cause(Habitat::Tundra, &tundra), RegimeCause::TooCold);
+    let dry = site(20., 14., 260., 2.4, 0.4);
+    assert_eq!(cause(Habitat::Desert, &dry), RegimeCause::TooDry);
+    let mut thin = site(14., 14., 900., 0.9, 0.2);
+    thin.soil.depth_m = 0.25;
+    assert_eq!(cause(Habitat::Grassland, &thin), RegimeCause::ThinSoil);
+    let temperate = site(14., 14., 900., 0.9, 0.4);
+    assert_eq!(cause(Habitat::Grassland, &temperate), RegimeCause::Held);
+    assert_eq!(
+        cause(Habitat::SeasonalForest, &temperate),
+        RegimeCause::Trees
+    );
+    assert_eq!(cause(Habitat::Fen, &temperate), RegimeCause::Waterlogged);
+    assert_eq!(cause(Habitat::EmberGrove, &temperate), RegimeCause::Craft);
+    assert_eq!(
+        Habitat::FungalForest.cause(&temperate, true),
+        RegimeCause::Favoured
+    );
+}
+/// `n` places each admitting `options`, drawn at diversity one half as `generate` draws
+/// them, keyed by each place's identity; the share that take grassland.
+fn share_of_grassland(n: usize, options: &[(Habitat, f64)]) -> f64 {
+    let draw = Chance::for_seed(7, "biome regimes");
+    let power = POWER[0] + POWER[1] * 0.5;
+    (0..n as u32)
+        .filter(|&r| {
+            let id = natural_region(r).id;
+            drawn(options, power, draw.about(&id.to_bytes()).unit([0., 0.]))
+                == Some(Habitat::Grassland)
+        })
+        .count() as f64
+        / n as f64
+}
+fn natural_region(r: u32) -> NaturalRegion {
+    NaturalRegion {
+        id: Id::v5(Id::NIL, &r.to_be_bytes()),
+        geometry: rectangle(atlas_map::Bounds(0., 0., 1., 1.)),
+        area_km2: 1.,
+        character: Character {
+            relief: Relief::Plain,
+            landform: None,
+            crust: None,
+            warmth: Warmth::Temperate,
+            wetness: Wetness::Humid,
+        },
+        share: 1.,
+        conditions: Default::default(),
+    }
+}
+/// A regime at r of a rival's weight wins about r³ / (1 + r³) of the places they share
+/// at diversity one half; an author's favour, doubling its weight, about eight ninths.
+#[test]
+fn a_weaker_regime_wins_about_the_cube_of_its_weight_ratio_of_places() {
+    for r in [0.8_f64, 0.6, 2.] {
+        let got = share_of_grassland(3_000, &[(Habitat::Woodland, 1.), (Habitat::Grassland, r)]);
+        let law = r.powi(3) / (1. + r.powi(3));
+        assert!(
+            (got - law).abs() < 0.04,
+            "ratio {r}: share {got}, law {law}"
+        );
+    }
+}
+/// A map draws the regimes something makes — beyond the arid limit or the treeline, on
+/// standing water, by a craft or fungi — and leaves the woodland, grassland and scrub a
+/// moderate climate admits undrawn.
+#[test]
+fn only_regimes_something_makes_are_figures() {
+    for h in [
+        Habitat::Desert,
+        Habitat::Tundra,
+        Habitat::Alpine,
+        Habitat::Marsh,
+        Habitat::Bog,
+        Habitat::EmberGrove,
+        Habitat::FungalForest,
+    ] {
+        assert!(h.figure(), "{h:?}");
+    }
+    for h in [
+        Habitat::Woodland,
+        Habitat::Grassland,
+        Habitat::Scrub,
+        Habitat::SeasonalForest,
+        Habitat::RainForest,
+        Habitat::NeedleleafForest,
+    ] {
+        assert!(!h.figure(), "{h:?}");
+    }
+}
+/// A craft that remade most of a region's ground takes the whole region, whatever chance
+/// would draw there; one that remade less leaves the region to chance.
+#[test]
+fn a_craft_holding_most_of_a_region_takes_all_of_it() {
+    // Fire's landscape covers six tenths of the first region and three of the second.
+    let mut natural = NaturalRegions {
+        regions: (0..2).map(natural_region).collect(),
+        least_km2: 1.,
+        links: vec![],
+        bodies: vec![],
+    };
+    natural.regions[0].conditions.crafts = vec![(SupportKind::Fire, 0.6)];
+    natural.regions[1].conditions.crafts = vec![(SupportKind::Fire, 0.3)];
+    assert_eq!(craft(&natural, Place::Region(0)), Some(SupportKind::Fire));
+    assert_eq!(craft(&natural, Place::Region(1)), None);
+    let warm = site(14., 16., 900., 0.8, 0.2);
+    assert_eq!(crafted(SupportKind::Fire, &warm), Some(Habitat::EmberGrove));
+}
+/// A place admitting a single regime always takes it.
+#[test]
+fn a_place_admitting_one_regime_takes_it() {
+    assert_eq!(share_of_grassland(200, &[(Habitat::Grassland, 0.3)]), 1.);
+}
+/// After a great cold, sheltered floors hold the cold regimes more strongly, the more
+/// so the stronger the refugia; open slopes do not.
+#[test]
+fn refugia_hold_past_regimes_on_sheltered_ground_only() {
+    let past = |refugia: f64| Past {
+        cold: refugia,
+        wet: 0.,
+    };
+    let mut floor = site(4., 24., 700., 0.6, 0.2);
+    floor.soil.position = SlopePosition::Floor;
+    let slope = site(4., 24., 700., 0.6, 0.2);
+    let h = Habitat::NeedleleafForest;
+    assert!(past(0.8).holds(h, &floor) > past(0.2).holds(h, &floor));
+    assert_eq!(past(0.8).holds(h, &slope), 1.);
+}

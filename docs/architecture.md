@@ -35,6 +35,7 @@ Diagrams are in the [architecture canvas](architecture/subsystems.arconis).
 | `crates/atlas-generation-v2` | The current generator: world, regional and local geology, adaptive terrain samples |
 | `crates/atlas-chance`        | Chance and noise                                                                   |
 | `crates/atlas-hpc`           | Packed collections and reusable numerical work buffers                             |
+| `crates/atlas-materials`     | Rock, crust, deposit and soil catalogues: each kind's facts and functions          |
 | `crates/atlas-generation`    | The historical generator                                                           |
 | `crates/atlas-names`         | Naming                                                                             |
 | `crates/atlas-host`          | Application composition and job lifecycles for both hosts, and the MCP server      |

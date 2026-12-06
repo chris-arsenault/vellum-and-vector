@@ -30,7 +30,7 @@ fn publication_hides_reference_maps_the_rest_and_marks_places() {
                 "aurora:deposition-potential",
                 Bounds(0., 0., 1., 1.),
             ),
-            offer(2, "soils", "alluvial", Bounds(0., 0., 1., 1.)),
+            offer(2, "surface-cover", "stand", Bounds(0., 0., 1., 1.)),
             offer(6, "rivers", "stream", Bounds(0., 0., 1., 1.)),
             offer(7, "coastlines", "coastline", Bounds(0., 0., 1., 1.)),
             offer(3, "lakes", "lake", Bounds(0., 0., 1_000., 1_000.)),
@@ -133,9 +133,9 @@ fn individuals_are_shown_on_their_instances() {
 }
 /// A biome region shows the living things its community record lists, a place joined
 /// from regions lists those of them all, the community record itself stays out, and a
-/// haven is a place of its own.
+/// lair is a place of its own.
 #[test]
-fn biome_places_list_their_living_things_and_havens_are_places() {
+fn biome_places_list_their_living_things_and_lairs_are_places() {
     let k = NativeGeos::new(0.01).unwrap();
     let a = offer(
         1,
@@ -161,12 +161,7 @@ fn biome_places_list_their_living_things_and_havens_are_places() {
             community(4, &b, "elm"),
             a.clone(),
             b.clone(),
-            offer(
-                5,
-                "wildlife",
-                "haven",
-                Bounds(50_000., 0., 60_000., 10_000.),
-            ),
+            offer(5, "wildlife", "lair", Bounds(50_000., 0., 60_000., 10_000.)),
         ],
     )
     .unwrap();
@@ -185,6 +180,6 @@ fn biome_places_list_their_living_things_and_havens_are_places() {
     assert_eq!(listed(first), ["oak"]);
     let joined = shown.iter().find(|o| o.kind == "forest-region").unwrap();
     assert_eq!(listed(joined), ["oak", "elm"]);
-    let haven = shown.iter().find(|o| o.kind == "haven").unwrap();
-    assert_eq!(place(haven), Some("haven"));
+    let lair = shown.iter().find(|o| o.kind == "lair").unwrap();
+    assert_eq!(place(lair), Some("lair"));
 }

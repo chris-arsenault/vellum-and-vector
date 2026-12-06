@@ -1,13 +1,13 @@
 use super::*;
 use crate::{
     crafts::testing::{domain, site},
-    hydrology::{HydroClimate, HydroFeature, Mesh},
+    hydrology::{HydroClimate, HydroFeature},
 };
 use atlas_gis::geometry::NativeGeos;
-use atlas_map::{regions::rectangle, spatial::SpatialKernel, Bounds};
+use atlas_map::{regions::rectangle, spatial::SpatialKernel, Bounds, Position};
 
 const PAN_AT: Point = [300_000., 250_000.];
-/// Ground falling eastward, with the given rain.
+/// Warm, with the given rain.
 fn climate(rain: f64) -> HydroClimate {
     HydroClimate {
         temperature_c: 20.,
@@ -29,41 +29,30 @@ fn pan() -> WaterNetwork {
         ..Default::default()
     }
 }
-fn fire(m: &Mesh) -> CraftProduct {
-    let warmth: Vec<f32> = m
-        .points
-        .iter()
-        .map(|p| {
-            (2. * (-((p[0] - PAN_AT[0]).hypot(p[1] - PAN_AT[1]) / 30_000.).powi(2)).exp()) as f32
-        })
-        .collect();
+/// A craft's landscape of `kind` over `area`.
+fn holding(kind: LandscapeKind, area: Bounds) -> CraftProduct {
     CraftProduct {
-        field: Some(CraftField {
-            grid: m.grid(None),
-            stock: warmth,
-        }),
         landscapes: vec![Landscape {
-            id: Id::v5(Id::NIL, b"vein"),
+            id: Id::v5(Id::NIL, format!("{kind:?}").as_bytes()),
             source: Id::NIL,
             carrier: Id::NIL,
-            kind: LandscapeKind::ActiveVein,
-            geometry: rectangle(Bounds(285_000., 240_000., 315_000., 260_000.)),
+            kind,
+            geometry: rectangle(area),
             strength: 1.,
             reach_m: 30_000.,
         }],
         ..Default::default()
     }
 }
+/// The ground falls eastward.
 fn salted(k: &NativeGeos, rain: f64, with_fire: bool) -> CraftProduct {
     let d = domain(k, move |p| site(p, 900. - p[0] * 0.002, climate(rain)));
-    let m = Mesh::sample(&d, 3).unwrap();
-    let g = Ground {
-        d: &d,
-        m: &m,
-        seed: 3,
-    };
+    let g = Ground::new(&d, 3, d.spacing).unwrap();
     let water = pan();
-    let fire = fire(&m);
+    let fire = holding(
+        LandscapeKind::ActiveVein,
+        Bounds(285_000., 240_000., 315_000., 260_000.),
+    );
     let inputs = Inputs {
         water: &water,
         wind: &|_| Some([0., 1.]),
@@ -72,23 +61,31 @@ fn salted(k: &NativeGeos, rain: f64, with_fire: bool) -> CraftProduct {
     };
     crust(&g, &inputs, &CraftControls::default()).unwrap()
 }
-fn brine(out: &CraftProduct, p: Point) -> f64 {
-    out.field.as_ref().unwrap().at(p)
+fn covers(k: &NativeGeos, out: &CraftProduct, kind: LandscapeKind, p: Point) -> bool {
+    out.landscapes
+        .iter()
+        .filter(|s| s.kind == kind)
+        .any(|s| k.covers_points(&s.geometry, &[Position::XY(p)]).unwrap()[0])
 }
 
-/// A dry pan crusts, its driest core turns to glass, its brine seeps downslope and its
-/// dust lies downwind.
+/// A dry pan crusts, its driest core turns to glass, its brine seeps downslope and not
+/// up, and its dust lies downwind.
 #[test]
 fn a_dry_pan_crusts_seeps_downslope_and_blows_downwind() {
     let k = NativeGeos::new(0.01).unwrap();
     let out = salted(&k, 200., false);
-    let has = |kind| out.landscapes.iter().any(|s| s.kind == kind);
-    assert!(has(LandscapeKind::SaltPan) && has(LandscapeKind::GlassFlat));
-    let (east, west) = (
-        brine(&out, [PAN_AT[0] + 40_000., PAN_AT[1]]),
-        brine(&out, [PAN_AT[0] - 40_000., PAN_AT[1]]),
+    assert!(covers(&k, &out, LandscapeKind::SaltPan, PAN_AT));
+    assert!(covers(&k, &out, LandscapeKind::GlassFlat, PAN_AT));
+    let east = [PAN_AT[0] + 40_000., PAN_AT[1]];
+    let west = [PAN_AT[0] - 40_000., PAN_AT[1]];
+    assert!(
+        covers(&k, &out, LandscapeKind::BrineSeep, east),
+        "no seep downslope"
     );
-    assert!(east > 2. * west, "downslope {east:.3}, upslope {west:.3}");
+    assert!(
+        !covers(&k, &out, LandscapeKind::BrineSeep, west),
+        "seep upslope"
+    );
     let dust: Vec<_> = out
         .landscapes
         .iter()
@@ -102,17 +99,13 @@ fn a_dry_pan_crusts_seeps_downslope_and_blows_downwind() {
     );
 }
 
-/// Rain flushes the brine: a wet basin holds far less, and no glass.
+/// Rain dissolves the crust and flushes the brine: a wet basin holds no pan, no glass and
+/// no seep.
 #[test]
 fn rain_flushes_salt() {
     let k = NativeGeos::new(0.01).unwrap();
-    let (dry, wet) = (salted(&k, 200., false), salted(&k, 1_500., false));
-    let at = [PAN_AT[0] + 40_000., PAN_AT[1]];
-    assert!(brine(&wet, at) < 0.5 * brine(&dry, at));
-    assert!(!wet
-        .landscapes
-        .iter()
-        .any(|s| s.kind == LandscapeKind::GlassFlat));
+    let wet = salted(&k, 1_500., false);
+    assert!(wet.landscapes.is_empty(), "{:?}", wet.landscapes);
 }
 
 /// A mass burial salts its ground and the slope below it into barrow heath; where
@@ -121,12 +114,7 @@ fn rain_flushes_salt() {
 fn a_mass_burial_leaves_barrow_heath_downslope_and_aurora_preserves_its_dead() {
     let k = NativeGeos::new(0.01).unwrap();
     let d = domain(&k, |p| site(p, 900. - p[0] * 0.002, climate(300.)));
-    let m = Mesh::sample(&d, 3).unwrap();
-    let g = Ground {
-        d: &d,
-        m: &m,
-        seed: 3,
-    };
+    let g = Ground::new(&d, 3, d.spacing).unwrap();
     let burial = Practice {
         id: Id::v5(Id::NIL, b"siege"),
         evidence: Id::v5(Id::NIL, b"burials"),
@@ -135,18 +123,10 @@ fn a_mass_burial_leaves_barrow_heath_downslope_and_aurora_preserves_its_dead() {
         reach_m: 20_000.,
         strength: 1.,
     };
-    // Aurora's charge stands over the heath, as Fire's warmth stands over the pan above.
-    let mut aurora = fire(&m);
-    aurora.field = Some(CraftField {
-        grid: m.grid(None),
-        stock: m
-            .points
-            .iter()
-            .map(|p| {
-                (0.3 * (-((p[0] - 220_000.).hypot(p[1] - 200_000.) / 40_000.).powi(2)).exp()) as f32
-            })
-            .collect(),
-    });
+    let aurora = holding(
+        LandscapeKind::RimeGround,
+        Bounds(200_000., 180_000., 260_000., 220_000.),
+    );
     let burials = std::slice::from_ref(&burial);
     let plain = heath(&g, burials, None, &CraftControls::default()).unwrap();
     let held = heath(&g, burials, Some(&aurora), &CraftControls::default()).unwrap();
@@ -171,12 +151,14 @@ fn a_mass_burial_leaves_barrow_heath_downslope_and_aurora_preserves_its_dead() {
     assert!(preserved(&held) && !preserved(&plain));
 }
 
-/// Fire burns salt ground clean where it holds the pan.
+/// Fire burns salt ground clean where it holds the pan: the pan's heart is no longer
+/// salt, and the burning is recorded where it happened.
 #[test]
 fn fire_burns_salt_ground_clean() {
     let k = NativeGeos::new(0.01).unwrap();
     let (plain, burnt) = (salted(&k, 200., false), salted(&k, 200., true));
-    assert!(brine(&burnt, PAN_AT) < 0.5 * brine(&plain, PAN_AT));
+    assert!(covers(&k, &plain, LandscapeKind::SaltPan, PAN_AT));
+    assert!(!covers(&k, &burnt, LandscapeKind::SaltPan, PAN_AT));
     assert!(burnt
         .meetings
         .iter()

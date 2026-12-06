@@ -5,8 +5,10 @@ import {
   countryUseSegments,
   entityName,
   eraSeries,
+  placeChronicle,
   placeEras,
   placeFacts,
+  placeSiteQualities,
   realmTerritories,
   roleLabels,
   type EntityNames,
@@ -59,7 +61,12 @@ export function SettlementDetails({
 
 export type FeatureSelector = (match: (f: RenderFeature) => boolean) => (() => void) | undefined;
 
-const statusTone = { inhabited: "good", abandoned: "warn", ruined: "bad" } as const;
+const statusTone = {
+  inhabited: "good",
+  contested: "warn",
+  abandoned: "warn",
+  ruined: "bad",
+} as const;
 function TitleBadges({
   feature,
   protectedFeature,
@@ -68,7 +75,8 @@ function TitleBadges({
   protectedFeature: boolean;
 }) {
   const role = roleLabels[String(feature.attributes.settlementRole)],
-    { status } = placeFacts(feature);
+    { status } = placeFacts(feature),
+    qualities = placeSiteQualities(feature);
   const site =
     typeof feature.attributes.siteReason === "string" ? feature.attributes.siteReason : null;
   return (
@@ -77,6 +85,9 @@ function TitleBadges({
       <Badge tone={statusTone[status]}>{status}</Badge>
       {feature.attributes.fortress === true && <Badge>Fortress</Badge>}
       {protectedFeature && <Badge>Protected</Badge>}
+      {qualities.map((q) => (
+        <Badge key={q}>{q}</Badge>
+      ))}
       {site && <span className="surface-meta">{site}</span>}
     </div>
   );
@@ -119,17 +130,29 @@ function PeopleSection({ feature }: { feature: RenderFeature }) {
   );
 }
 
-/** Its people over the eras it stood through; the record's causes are listed with every feature. */
+/** Its chronicle beats and population eras; causes are listed with every feature. */
 function StorySection({ feature }: { feature: RenderFeature }) {
-  const eras = placeEras(feature);
-  if (!eras.length) return null;
+  const eras = placeEras(feature),
+    beats = placeChronicle(feature);
+  if (!eras.length && !beats.length) return null;
   return (
-    <Section title="History" meta={`${eras.length} eras`}>
-      <TrendChart
-        label="People over its eras"
-        series={eraSeries(eras)}
-        xLabel={(x) => eras[Math.round(x)]?.era ?? ""}
-      />
+    <Section title="History" meta={beats.length ? `${beats.length} events` : `${eras.length} eras`}>
+      {beats.length > 0 && (
+        <ul className="surface-list">
+          {beats.map((b, i) => (
+            <li key={`${b.era}-${i}`}>
+              <strong>{b.yearsAgo > 0 ? `${b.yearsAgo} ya` : b.era}:</strong> {b.summary}
+            </li>
+          ))}
+        </ul>
+      )}
+      {eras.length > 0 && (
+        <TrendChart
+          label="People over its eras"
+          series={eraSeries(eras)}
+          xLabel={(x) => eras[Math.round(x)]?.era ?? ""}
+        />
+      )}
     </Section>
   );
 }

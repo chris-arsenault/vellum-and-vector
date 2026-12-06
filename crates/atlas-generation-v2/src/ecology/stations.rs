@@ -3,15 +3,10 @@
 //! group of them.
 use super::*;
 use crate::chance::SpreadMesh;
+use std::sync::Arc;
 
-/// A connected group of stations sharing a label, and its outline.
-pub(crate) struct Group {
-    pub label: u8,
-    pub cells: Vec<usize>,
-    pub geometry: Geometry,
-}
 pub(crate) struct Stations<'a> {
-    pub land: &'a Landscape,
+    pub land: Arc<Landscape>,
     pub m: Mesh,
     pub d: crate::hydrology::Domain<'a>,
     links: Vec<Vec<(usize, f64)>>,
@@ -30,7 +25,7 @@ impl SpreadMesh for Stations<'_> {
 impl<'a> Stations<'a> {
     pub fn over(
         k: &'a dyn SpatialKernel,
-        land: &'a Landscape,
+        land: Arc<Landscape>,
         lineage: Lineage,
         outline: Geometry,
     ) -> Result<Self, String> {
@@ -182,162 +177,5 @@ impl<'a> Stations<'a> {
         node: &dyn Fn(usize) -> f64,
     ) -> Result<Option<Geometry>, String> {
         self.m.field_outline(&self.d, cells, node, None)
-    }
-    /// Each connected group of stations that share a label, with its outline. Label
-    /// nought is no group.
-    pub fn regions(&self, labels: &[u8]) -> Result<Vec<Group>, String> {
-        let mut out = vec![];
-        for (label, cells) in self.m.groups(labels) {
-            if let Some(geometry) =
-                self.outline(&cells, &|j| if labels[j] == label { 1. } else { -1. })?
-            {
-                out.push(Group {
-                    label,
-                    cells,
-                    geometry,
-                });
-            }
-        }
-        Ok(out)
-    }
-    /// Fronts of several labels growing at once. Each sets out from its seeds and
-    /// spreads into neighbours where it can grow, as fast as `options` says it grows
-    /// there; a station goes to the first front to reach it, and `fixed` stations keep
-    /// their label. Ground no front reached is seeded again from its fittest station, so
-    /// every station with an option ends with a label. At `roughness` nought fronts keep
-    /// even edges; toward one they run ahead in tongues and leave islands.
-    pub fn compete(
-        &self,
-        options: &[Vec<(u8, f64)>],
-        seeds: &[(usize, u8)],
-        fixed: &[u8],
-        chance: Chance,
-        roughness: f64,
-    ) -> Vec<u8> {
-        use atlas_hpc::{Direction, MultiKeyHeap};
-        let mut claimed = fixed.to_vec();
-        let mut heap = MultiKeyHeap::new([Direction::Ascending], Direction::Ascending);
-        let pace = |j: usize, label: u8| {
-            options[j]
-                .iter()
-                .find(|(l, _)| *l == label)
-                .map_or(0., |(_, f)| *f)
-        };
-        let stretch = |j: usize, label: u8| {
-            (1. - roughness) + roughness * chance.wait([j as f64, f64::from(label)], 1.)
-        };
-        let item = |i: usize, label: u8| ((i as u32) << 8) | u32::from(label);
-        let grow = |heap: &mut MultiKeyHeap<1>, claimed: &mut [u8]| {
-            while let Some((code, [t])) = heap.pop() {
-                let (i, label) = ((code >> 8) as usize, (code & 0xff) as u8);
-                if claimed[i] != 0 {
-                    continue;
-                }
-                claimed[i] = label;
-                for &(j, step) in &self.links[i] {
-                    if claimed[j] != 0 {
-                        continue;
-                    }
-                    let f = pace(j, label);
-                    if f > 0. {
-                        heap.push(item(j, label), [t + step / f * stretch(j, label)]);
-                    }
-                }
-            }
-        };
-        for &(i, label) in seeds {
-            if claimed[i] == 0 && pace(i, label) > 0. {
-                heap.push(item(i, label), [0.]);
-            }
-        }
-        grow(&mut heap, &mut claimed);
-        let mut rest: Vec<(usize, u8, f64)> = (0..options.len())
-            .filter(|&i| claimed[i] == 0)
-            .filter_map(|i| {
-                options[i]
-                    .iter()
-                    .max_by(|a, b| a.1.total_cmp(&b.1))
-                    .map(|&(l, f)| (i, l, f))
-            })
-            .collect();
-        rest.sort_by(|a, b| b.2.total_cmp(&a.2).then(a.0.cmp(&b.0)));
-        for (i, label, _) in rest {
-            if claimed[i] == 0 {
-                heap.push(item(i, label), [0.]);
-                grow(&mut heap, &mut claimed);
-            }
-        }
-        claimed
-    }
-    /// Labels with every group smaller than `least` stations given to the label most of
-    /// its neighbours hold, so a map shows places rather than specks.
-    /// A speck goes only to a label `allowed` on every station of it; one no neighbour's
-    /// label can take keeps its own.
-    pub fn absorb(&self, labels: &mut [u8], least: usize, allowed: &dyn Fn(usize, u8) -> bool) {
-        for (label, cells) in self.m.groups(labels) {
-            if cells.len() >= least {
-                continue;
-            }
-            let mut counts = [0usize; 256];
-            for &i in &cells {
-                for &(j, _) in &self.links[i] {
-                    if labels[j] != label && labels[j] != 0 {
-                        counts[labels[j] as usize] += 1;
-                    }
-                }
-            }
-            if let Some((best, _)) = counts
-                .iter()
-                .enumerate()
-                .filter(|(l, &c)| c > 0 && cells.iter().all(|&i| allowed(i, *l as u8)))
-                .max_by_key(|(l, &c)| (c, std::cmp::Reverse(*l)))
-            {
-                for &i in &cells {
-                    labels[i] = best as u8;
-                }
-            }
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use atlas_gis::geometry::NativeGeos;
-
-    /// Where two regimes are both possible, fronts of each claim connected ground, and
-    /// another roll arranges the same ground differently. A station only one admits
-    /// goes to that one.
-    #[test]
-    fn competing_fronts_claim_connected_ground_and_rearrange_under_another_roll() {
-        let k = NativeGeos::new(0.02).unwrap();
-        let land = Landscape::flat(40, 40, 1_000.);
-        let s =
-            Stations::over(&k, &land, Lineage::of_world(3), rectangle(land.grid.bounds)).unwrap();
-        let mut options = vec![vec![(1u8, 1.), (2u8, 1.)]; land.len()];
-        options[0] = vec![(2, 1.)];
-        let run = |roll: u64| {
-            let draw = Chance::for_seed(roll, "seeds");
-            let seeds: Vec<(usize, u8)> = (0..land.len())
-                .flat_map(|i| [1u8, 2].map(|l| (i, l)))
-                .filter(|&(i, l)| draw.unit([i as f64, f64::from(l)]) < 0.01)
-                .collect();
-            s.compete(
-                &options,
-                &seeds,
-                &vec![0; land.len()],
-                Chance::for_seed(roll, "fronts"),
-                0.5,
-            )
-        };
-        let (a, b) = (run(1), run(2));
-        assert_eq!(a[0], 2);
-        assert!(a.iter().all(|&l| l == 1 || l == 2));
-        // Connected: few groups for the stations each label holds.
-        let groups = s.m.groups(&a);
-        assert!(groups.len() < 40, "{} groups", groups.len());
-        assert!(groups.iter().any(|(l, _)| *l == 1) && groups.iter().any(|(l, _)| *l == 2));
-        let differ = a.iter().zip(&b).filter(|(x, y)| x != y).count();
-        assert!(differ > land.len() / 5, "{differ} of {} differ", land.len());
     }
 }

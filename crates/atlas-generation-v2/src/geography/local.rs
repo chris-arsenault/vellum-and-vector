@@ -72,7 +72,9 @@ impl Stage<'_> {
                 &self.controls::<CityLayout>()?,
             )?)),
             _ => {
-                let soils = up.get::<Soils>()?.query(k)?;
+                let soils = up
+                    .get::<Soils>()?
+                    .query(k, up.get::<crate::ecology::NaturalRegions>()?)?;
                 up.declares(Cover::ID)?;
                 let vegetation = g.effective_cover(k, Some(id))?;
                 let cover = vegetation.query(k)?;

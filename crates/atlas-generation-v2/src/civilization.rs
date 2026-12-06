@@ -21,6 +21,8 @@ use std::{
 
 mod affiliation;
 pub mod ancestries;
+pub mod catalogues;
+pub mod chronicle;
 pub mod country;
 mod journeys;
 mod livelihood;
@@ -31,6 +33,7 @@ mod provisioning;
 mod settlements;
 mod works;
 pub use affiliation::*;
+pub use chronicle::{ChronicleControls, WorldChronicle};
 pub use journeys::*;
 pub use livelihood::*;
 pub use peoples::*;
@@ -55,7 +58,6 @@ pub enum OpportunityKind {
     Game,
     Peat,
     Spring,
-    Fertile,
     Hazard,
     Fire,
     Pressure,

@@ -12,7 +12,7 @@ pub(super) struct Ledger {
     pub pressed: Vec<f64>,
     /// Metres laid down at each station and the kind that dominates there.
     pub laid: Vec<f64>,
-    pub deposit: Vec<Deposit>,
+    pub deposit: Vec<Option<Deposit>>,
     /// Metres of relief left below station spacing, and its kind.
     pub relief: Vec<f64>,
     pub texture: Vec<Texture>,
@@ -27,7 +27,7 @@ impl Ledger {
             worn: vec![0.; n],
             pressed: vec![0.; n],
             laid: vec![0.; n],
-            deposit: vec![Deposit::None; n],
+            deposit: vec![None; n],
             relief: vec![0.; n],
             texture: vec![Texture::None; n],
             exported: 0.,
@@ -39,8 +39,8 @@ impl Ledger {
         if metres <= 0. {
             return;
         }
-        if self.deposit[i] == Deposit::None || metres > 0.5 * self.laid[i] {
-            self.deposit[i] = kind;
+        if self.deposit[i].is_none() || metres > 0.5 * self.laid[i] {
+            self.deposit[i] = Some(kind);
         }
         self.laid[i] += metres;
     }
@@ -90,7 +90,7 @@ impl Ledger {
         for (kind, name, least) in laid {
             let values = (0..m.points.len())
                 .map(|i| {
-                    if self.deposit[i] == kind && !sea.has(i) {
+                    if self.deposit[i] == Some(kind) && !sea.has(i) {
                         self.laid[i] - least
                     } else {
                         -least

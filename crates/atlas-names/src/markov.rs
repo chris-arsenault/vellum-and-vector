@@ -73,6 +73,48 @@ impl Model {
             "Markov model could not finish a name in the requested length interval",
         ))
     }
+
+    /// Interpolate multiple same-order Markov models by first normalizing every state's
+    /// transition row to probabilities (`sum = 1.0`), then weighting by `models`. Corpus
+    /// size never biases the blended transition probabilities.
+    pub fn blend(models: &[(&Self, f64)]) -> io::Result<Self> {
+        let valid: Vec<(&Self, f64)> = models
+            .iter()
+            .copied()
+            .filter(|(_, w)| w.is_finite() && *w > 0.0)
+            .collect();
+        if valid.is_empty() {
+            return Err(io::Error::other(
+                "Markov blend needs at least one positive weight",
+            ));
+        }
+        let order = valid[0].0.order;
+        if valid.iter().any(|(m, _)| m.order != order) {
+            return Err(io::Error::other(
+                "Markov blend requires identical model orders",
+            ));
+        }
+        let total_w: f64 = valid.iter().map(|(_, w)| *w).sum();
+        let mut transitions: BTreeMap<String, Vec<(char, f64)>> = BTreeMap::new();
+        for (model, weight) in valid {
+            let norm_w = weight / total_w;
+            for (state, row) in &model.transitions {
+                let row_sum: f64 = row.iter().map(|(_, c)| *c).sum();
+                if row_sum <= 0.0 {
+                    continue;
+                }
+                let entry = transitions.entry(state.clone()).or_default();
+                for &(ch, count) in row {
+                    let contrib = (count / row_sum) * norm_w;
+                    match entry.iter_mut().find(|(held, _)| *held == ch) {
+                        Some((_, w)) => *w += contrib,
+                        None => entry.push((ch, contrib)),
+                    }
+                }
+            }
+        }
+        Ok(Self { order, transitions })
+    }
 }
 
 #[cfg(test)]

@@ -3,64 +3,78 @@
 //! through ground that can carry growth; bare rock, open water and ice stop it. Across dry
 //! country it runs along the rivers in chains of oases. The ground decides how far it
 //! goes: deep, moist, mild soil carries it furthest.
+//!
+//! Its spread is what shapes it, so its living ground is grown: fronts from every spring,
+//! peat and old wood set out at once across rooting ground, each as fast as the ground
+//! roots it, and stop where the vitality they carry falls below living. Within that
+//! ground, dry country is well meadow about its springs and oasis elsewhere, poorly
+//! drained ground is fen, and the rest is deepwood.
 use super::{
-    lattice::{Lattice, Region},
-    meeting::meet,
+    meeting::{meet, of_kinds},
     *,
 };
 use crate::{
-    chance::{Chance, Front, Noise},
-    ecology::{SoilKind, SoilSample, Soils},
+    ecology::{Soil, SoilKind, Soils},
+    forming::{corridor, form, halo, level, Contour, Extent, Seed, Style, Swell},
     geography::Upstream,
     hydrology::{IceGeography, WaterNetwork},
 };
-use atlas_map::Position;
+use atlas_map::{spatial::Overlay, Bounds, Position};
 #[cfg(test)]
 #[path = "greenwood_tests.rs"]
 mod tests;
 
 /// Soil, in metres, deep enough for growth to root fully, and rain, in millimetres a year,
-/// wet enough.
+/// wet enough; the mean warmth from which growth roots at all, and the degrees above it
+/// at which it roots fully.
 const ROOTING_DEPTH_M: f64 = 1.;
 const ROOTING_RAIN_MM: f64 = 900.;
+const ROOTING_WARMTH_C: [f64; 2] = [2., 10.];
 /// The vitality a spring gives the ground about it, old wet growth, and peat.
 const SPRING: f64 = 1.;
 const OLD_GROWTH: f64 = 0.5;
 const PEAT: f64 = 0.7;
-/// Rooting ground and rain that mark old dense growth.
+/// Rooting ground and rain that mark old dense growth, and the wetness that keeps peat.
 const OLD_GROWTH_ROOTING: f64 = 0.8;
 const OLD_GROWTH_RAIN_MM: f64 = 1_300.;
+const PEAT_WETNESS: f64 = 0.6;
 /// How well a perennial river carries roots through ground that otherwise could not.
 const RIVERSIDE_ROOTING: f64 = 0.5;
 /// Metres vitality carries through fully rooting ground before falling to a third, and
-/// how unevenly its front advances.
+/// how unevenly its front advances, over swells this many of its reaches broad.
 const REACH_M: f64 = 60_000.;
 const ROUGHNESS: f64 = 0.55;
+const ROUGH_SWELL: f64 = 0.5;
 /// Vitality that marks Greenwood ground, soil drainage below which it is fen, rain below
-/// which a living spring stands as a well meadow or oasis.
+/// which its ground is dry country, and the metres about a spring in dry country its
+/// well meadow reaches.
 const LIVING: f64 = 0.2;
 const FEN_DRAINAGE: f64 = 0.28;
 const DRY_RAIN_MM: f64 = 400.;
-/// What another craft must hold to meet Greenwood: Fire's warmth, Aurora's charge,
-/// Pressure's force at a coast, and Salt's brine.
-const ROTTING_WARMTH_C: f64 = 0.6;
-const FREEZING_CHARGE: f64 = 0.08;
-const SALTING_FORCE: f64 = 0.1;
-const KILLING_BRINE: f64 = 0.12;
+const WELL_MEADOW_M: f64 = 15_000.;
 
 pub(super) fn realize(
     g: &Ground<'_>,
     up: &Upstream<'_>,
     c: &CraftControls,
 ) -> Result<CraftProduct, String> {
-    let soils = up.get::<Soils>()?.query(g.d.kernel)?;
+    let natural = up.get::<crate::ecology::NaturalRegions>()?;
+    let soils = up.get::<Soils>()?.query(g.k(), natural)?;
     let soil = |p: Point| soils.at(p);
+    let grounds: Vec<(Id, Geometry)> = natural
+        .every_place()
+        .map(|place| {
+            let (geometry, _, id) = natural.shape(place);
+            (id, geometry.clone())
+        })
+        .collect();
     grow(
         g,
         &Inputs {
             water: up.get()?,
             ice: up.get()?,
             soil: &soil,
+            grounds: &grounds,
             fire: up.optional::<FireCraft>()?.map(|x| &x.0),
             aurora: up.optional::<AuroraCraft>()?.map(|x| &x.0),
             pressure: up.optional::<PressureCraft>()?.map(|x| &x.0),
@@ -70,11 +84,13 @@ pub(super) fn realize(
     )
 }
 /// What Greenwood reads of the world: the springs and rivers, the ice that stops it, the
-/// soil at a point, and the crafts it meets.
+/// soil at a point, the places of ground old wood and peat may hold, and the crafts it
+/// meets.
 pub(super) struct Inputs<'a> {
     pub water: &'a WaterNetwork,
     pub ice: &'a IceGeography,
-    pub soil: &'a dyn Fn(Point) -> Result<Option<SoilSample>, String>,
+    pub soil: &'a dyn Fn(Point) -> Result<Option<Soil>, String>,
+    pub grounds: &'a [(Id, Geometry)],
     pub fire: Option<&'a CraftProduct>,
     pub aurora: Option<&'a CraftProduct>,
     pub pressure: Option<&'a CraftProduct>,
@@ -85,204 +101,256 @@ pub(super) fn grow(
     i: &Inputs<'_>,
     c: &CraftControls,
 ) -> Result<CraftProduct, String> {
-    let l = Lattice::new(g);
-    let ground = Rooting::new(&l, i)?;
-    let vitality = spread(&l, &ground, c);
-    let living = Living { ground, vitality };
     let mut out = CraftProduct::default();
-    landscapes(&l, &living, &mut out)?;
-    banks(&l, i.water, &living.vitality, &mut out)?;
-    let met: [(Option<&CraftProduct>, Reaction, f64); 4] = [
-        (i.fire, Reaction::RotHalo, ROTTING_WARMTH_C),
-        (i.aurora, Reaction::FrozenForest, FREEZING_CHARGE),
-        (i.pressure, Reaction::SaltedSpring, SALTING_FORCE),
-        (i.salt, Reaction::DyingTrees, KILLING_BRINE),
-    ];
-    for (other, reaction, least) in met {
-        if let Some(other) = other {
-            living.meets(&l, other, reaction, least, &mut out)?;
-        }
-    }
-    out.field = Some(l.field(&living.vitality));
+    let Some(land) = g.land() else {
+        return Ok(out);
+    };
+    let rooting = Rooting::new(g, i)?;
+    let springs: Vec<(Id, Point)> = i
+        .water
+        .landforms
+        .iter()
+        .filter(|f| f.kind == "spring")
+        .map(|f| {
+            Ok((
+                f.id,
+                crate::spatial::xy(g.k().interior_position(&f.geometry)?),
+            ))
+        })
+        .collect::<Result<_, String>>()?;
+    let mut sources: Vec<(Id, Point, f64)> =
+        springs.iter().map(|&(id, at)| (id, at, SPRING)).collect();
+    sources.extend(rooting.old(g, i.grounds)?);
+    let living = spread(g, land, &rooting, &sources, c)?;
+    landscapes(g, i.soil, &living, &springs, &mut out)?;
+    banks(g, i.water, &out.landscapes.clone(), &mut out)?;
+    meetings(g, i, &springs, &mut out)?;
     Ok(out)
 }
-/// Greenwood as it lives on the ground: the ground that roots it and its vitality there.
-struct Living {
-    ground: Rooting,
-    vitality: Vec<f64>,
-}
 
-/// Stations under ice or open water, which Greenwood cannot cross.
-fn blocked(l: &Lattice<'_, '_>, i: &Inputs<'_>) -> Result<Vec<bool>, String> {
-    let k = l.g.d.kernel;
-    let points: Vec<_> = l.g.m.points.iter().copied().map(Position::XY).collect();
-    let mut blocked = vec![false; l.len()];
-    let ice = i
-        .ice
-        .records
-        .iter()
-        .filter(|r| matches!(r.kind.as_str(), "ice-cap" | "glacier" | "snowfield"));
-    for area in ice
-        .map(|r| &r.geometry)
-        .chain(i.water.lakes.iter().map(|w| &w.geometry))
-    {
-        let Some(area) = k.buffer(area, 0.)?.and_then(atlas_map::regions::polygon) else {
-            continue;
-        };
-        for (n, inside) in k.covers_points(&area, &points)?.into_iter().enumerate() {
-            blocked[n] |= inside;
-        }
-    }
-    Ok(blocked)
+/// How well ground roots growth at a point: deep soil, enough rain and warmth, nothing
+/// over it; a perennial river carries roots through ground that otherwise could not.
+struct Rooting<'a> {
+    i: &'a Inputs<'a>,
+    blocked: Box<dyn atlas_map::spatial::SpatialIndex + 'a>,
+    rivers: Box<dyn atlas_map::spatial::SpatialIndex + 'a>,
 }
-/// How well each station's ground carries growth, and where Greenwood rises.
-struct Rooting {
-    root: Vec<f64>,
-    drainage: Vec<f64>,
-    springs: Vec<bool>,
-    sources: Vec<(usize, f64)>,
-}
-impl Rooting {
-    fn new(l: &Lattice<'_, '_>, i: &Inputs<'_>) -> Result<Self, String> {
-        let blocked = blocked(l, i)?;
-        let mut ground = Self {
-            root: vec![0.; l.len()],
-            drainage: vec![1.; l.len()],
-            springs: vec![false; l.len()],
-            sources: vec![],
-        };
-        ground.soil(l, i, &blocked)?;
-        // A perennial river carries roots through dry ground: the oasis chains.
+impl<'a> Rooting<'a> {
+    fn new(g: &'a Ground<'a>, i: &'a Inputs<'a>) -> Result<Self, String> {
+        let k = g.k();
+        let mut barriers: Vec<Geometry> = i
+            .ice
+            .records
+            .iter()
+            .filter(|r| matches!(r.kind.as_str(), "ice-cap" | "glacier" | "snowfield"))
+            .map(|r| r.geometry.clone())
+            .collect();
+        barriers.extend(i.water.lakes.iter().map(|w| w.geometry.clone()));
+        let reach = g.mesh_m();
+        let mut banks = vec![];
         for r in i.water.reaches.iter().filter(|r| r.perennial) {
-            for n in l.along(&r.geometry).into_iter().filter(|&n| !blocked[n]) {
-                ground.root[n] = ground.root[n].max(RIVERSIDE_ROOTING);
-            }
+            banks.extend(corridor(
+                k,
+                &r.geometry,
+                &|_, _| reach,
+                &g.edge("rooted rivers"),
+            )?);
         }
-        for f in i.water.landforms.iter().filter(|f| f.kind == "spring") {
-            let at = crate::spatial::xy(l.g.d.kernel.interior_position(&f.geometry)?);
-            if let Some(n) = l.station(at).filter(|&n| !blocked[n]) {
-                ground.springs[n] = true;
-                // A spring on bare ground roots the ground about it: an oasis.
-                ground.root[n] = ground.root[n].max(RIVERSIDE_ROOTING);
-                ground.sources.push((n, SPRING));
-            }
-        }
-        Ok(ground)
+        Ok(Self {
+            i,
+            blocked: k.index(&barriers)?,
+            rivers: k.index(&banks)?,
+        })
     }
-    /// How well each station's soil roots growth in its climate, and the peat and old
-    /// wet growth that hold Greenwood already. Bare rock carries no growth.
-    fn soil(
-        &mut self,
-        l: &Lattice<'_, '_>,
-        i: &Inputs<'_>,
-        blocked: &[bool],
-    ) -> Result<(), String> {
-        let g = l.g;
-        let grain = Noise::new(
-            Chance::for_seed(g.seed, "greenwood ground"),
-            l.spacing() * 2.,
-            4,
-        );
-        for n in (0..l.len()).filter(|&n| l.land(n) && !blocked[n]) {
-            let p = g.m.points[n];
-            let Some(soil) = (i.soil)(p)?.filter(|s| s.kind != SoilKind::Rock) else {
+    fn within(index: &dyn atlas_map::spatial::SpatialIndex, p: Point) -> Result<bool, String> {
+        Ok(index
+            .distances(Bounds(p[0], p[1], p[0], p[1]), Position::XY(p))?
+            .iter()
+            .any(|(_, d)| *d <= 0.))
+    }
+    /// How well the soil roots growth at `p` in its climate, from nought to one.
+    fn soil(&self, g: &Ground<'_>, p: Point) -> Result<f64, String> {
+        let Some(soil) = (self.i.soil)(p)?.filter(|s| s.kind != SoilKind::Bare) else {
+            return Ok(0.);
+        };
+        let air = g.site(p)?.climate;
+        let warm = ((air.temperature_c - ROOTING_WARMTH_C[0]) / ROOTING_WARMTH_C[1]).clamp(0., 1.);
+        let wet = (air.rainfall_mm_year / ROOTING_RAIN_MM).clamp(0., 1.);
+        let deep = (soil.depth_m / ROOTING_DEPTH_M).clamp(0., 1.);
+        Ok(deep * wet * warm)
+    }
+    /// How readily a front takes the ground at `p`.
+    fn at(&self, g: &Ground<'_>, p: Point) -> Result<f64, String> {
+        if Self::within(&*self.blocked, p)? {
+            return Ok(0.);
+        }
+        let root = self.soil(g, p)?;
+        if Self::within(&*self.rivers, p)? {
+            Ok(root.max(RIVERSIDE_ROOTING))
+        } else {
+            Ok(root)
+        }
+    }
+    /// The grounds that hold Greenwood already: deep wet peat, and old dense wood where
+    /// the ground roots growth fully under heavy rain; each with its vitality.
+    fn old(
+        &self,
+        g: &Ground<'_>,
+        grounds: &[(Id, Geometry)],
+    ) -> Result<Vec<(Id, Point, f64)>, String> {
+        let mut out = vec![];
+        for (id, ground) in grounds {
+            let heart = crate::spatial::xy(g.k().interior_position(ground)?);
+            if !g.on_land(heart)? || Self::within(&*self.blocked, heart)? {
+                continue;
+            }
+            let Some(soil) = (self.i.soil)(heart)? else {
                 continue;
             };
-            let s = g.m.sites[n].climate;
-            let warm = ((s.temperature_c - 2.) / 10.).clamp(0., 1.);
-            let wet = (s.rainfall_mm_year / ROOTING_RAIN_MM).clamp(0., 1.);
-            let deep = (soil.depth_m / ROOTING_DEPTH_M).clamp(0., 1.);
-            self.root[n] = deep * wet * warm * (0.6 + 0.8 * grain.unit(p)).min(1.);
-            self.drainage[n] = soil.drainage;
-            if matches!(
+            let rain = g.site(heart)?.climate.rainfall_mm_year;
+            let wet = (rain / ROOTING_RAIN_MM).clamp(0., 1.);
+            let peat = matches!(
                 soil.kind,
                 SoilKind::Peat | SoilKind::Fen | SoilKind::Organic
-            ) && wet > 0.6
-            {
-                self.sources.push((n, PEAT));
-            } else if self.root[n] > OLD_GROWTH_ROOTING && s.rainfall_mm_year > OLD_GROWTH_RAIN_MM {
-                self.sources.push((n, OLD_GROWTH));
+            );
+            if peat && wet > PEAT_WETNESS {
+                out.push((*id, heart, PEAT));
+            } else if self.soil(g, heart)? > OLD_GROWTH_ROOTING && rain > OLD_GROWTH_RAIN_MM {
+                out.push((*id, heart, OLD_GROWTH));
             }
         }
-        Ok(())
+        Ok(out)
     }
 }
-/// Vitality from each source, carried from root to root: a rough front crossing rooting
-/// ground the faster the better it roots, the vitality falling with the time it takes.
-fn spread(l: &Lattice<'_, '_>, ground: &Rooting, c: &CraftControls) -> Vec<f64> {
+/// The ground each source's vitality lives on: a front from every source at once over
+/// the rooting ground, each going as far as its vitality stays living.
+fn spread(
+    g: &Ground<'_>,
+    land: &Geometry,
+    rooting: &Rooting<'_>,
+    sources: &[(Id, Point, f64)],
+    c: &CraftControls,
+) -> Result<Vec<(Id, f64, Geometry)>, String> {
     let reach = REACH_M * c.extent;
-    // Vitality falls as e^(-t/reach) from a source's level, so the strongest source at a
-    // station is the one whose front, setting out reach·ln(1/level) late, arrives first:
-    // one front from every source at once.
-    let starts: Vec<(usize, f64)> = ground
-        .sources
+    let seeds: Vec<Seed> = sources
         .iter()
-        .map(|&(at, level)| (at, reach * (1. / level.max(1e-9)).ln()))
-        .collect();
-    let front = Front {
-        chance: Chance::for_seed(l.g.seed, "greenwood front"),
-        roughness: ROUGHNESS,
-    };
-    let arrival = front.arrivals_from(l, &starts, reach * 5., |_, j| {
-        (ground.root[j] > 0.).then_some(ground.root[j])
-    });
-    arrival
-        .into_iter()
-        .map(|t| {
-            if t.is_finite() {
-                c.strength * (-t / reach).exp()
-            } else {
-                0.
-            }
+        .filter(|(_, _, level)| level * c.strength > LIVING)
+        .map(|&(id, at, level)| Seed {
+            at,
+            cause: Some(id),
+            km2: f64::INFINITY,
+            // Vitality falls to a third over each reach of travel through full rooting.
+            reach_m: reach * (level * c.strength / LIVING).ln(),
         })
-        .collect()
+        .collect();
+    if seeds.is_empty() {
+        return Ok(vec![]);
+    }
+    let sample = |p: Point| rooting.at(g, p);
+    let favour = |root: &f64| *root;
+    let toll = |_: &f64, _: &f64| 0.;
+    let mesh_m = g.mesh_m();
+    let places = form(
+        g.k(),
+        &crate::forming::Ground {
+            area: land,
+            parts: &[],
+        },
+        &Style {
+            purpose: "greenwood",
+            seed: g.seed,
+            mesh_m,
+            sample: &sample,
+            favour: &favour,
+            toll: &toll,
+            drag: None,
+            seeds,
+            scattered: None,
+            extent: Extent::Budget,
+            pace: Swell {
+                strength: ROUGHNESS,
+                scale_m: ROUGH_SWELL * reach,
+            },
+            warp: Swell {
+                strength: g.edge("greenwood").pull_m,
+                scale_m: g.edge("greenwood").scale_m,
+            },
+        },
+    )?;
+    Ok(places
+        .into_iter()
+        .filter_map(|p| {
+            let cause = p.cause?;
+            let level = sources.iter().find(|s| s.0 == cause)?.2;
+            Some((cause, level * c.strength, p.geometry))
+        })
+        .collect())
 }
 
-fn landscapes(l: &Lattice<'_, '_>, living: &Living, out: &mut CraftProduct) -> Result<(), String> {
-    let (ground, vitality) = (&living.ground, &living.vitality);
-    let sites = &l.g.m.sites;
-    let dry = |n: usize| sites[n].climate.rainfall_mm_year < DRY_RAIN_MM;
-    let near_spring =
-        |n: usize| ground.springs[n] || l.neighbors(n).any(|(j, _)| ground.springs[j]);
-    let class = |n: usize| -> LandscapeKind {
-        if dry(n) && near_spring(n) {
-            LandscapeKind::WellMeadow
-        } else if dry(n) {
-            LandscapeKind::OasisChain
-        } else if ground.drainage[n] < FEN_DRAINAGE {
-            LandscapeKind::WendingFen
-        } else {
-            LandscapeKind::Deepwood
+/// What the living ground is: in dry country well meadow about its springs and oasis
+/// elsewhere, poorly drained ground fen, the rest deepwood.
+fn landscapes(
+    g: &Ground<'_>,
+    soil: &dyn Fn(Point) -> Result<Option<Soil>, String>,
+    living: &[(Id, f64, Geometry)],
+    springs: &[(Id, Point)],
+    out: &mut CraftProduct,
+) -> Result<(), String> {
+    let k = g.k();
+    let edge = g.edge("greenwood ground");
+    let mesh_m = g.mesh_m();
+    let rain = |p: Point| Ok(g.site(p)?.climate.rainfall_mm_year);
+    let drainage = |p: Point| Ok((soil)(p)?.map_or(1., |s| s.drainage));
+    let below = |at: f64| Contour {
+        level: at,
+        above: false,
+        mesh_m,
+    };
+    let mut meadows = vec![];
+    for &(_, at) in springs {
+        meadows.extend(halo(k, at, &|_| WELL_MEADOW_M, &edge)?);
+    }
+    let meadows = union(k, &meadows)?;
+    let minus = |a: &Geometry, b: Option<&Geometry>| -> Result<Option<Geometry>, String> {
+        match b {
+            Some(b) => areal(k.overlay(a, b, Overlay::Difference)?),
+            None => Ok(Some(a.clone())),
         }
     };
-    for kind in [
-        LandscapeKind::Deepwood,
-        LandscapeKind::WendingFen,
-        LandscapeKind::WellMeadow,
-        LandscapeKind::OasisChain,
-    ] {
-        let values: Vec<f64> = (0..l.len())
-            .map(|n| {
-                if l.land(n) && class(n) == kind {
-                    vitality[n] - LIVING
-                } else {
-                    -1.
-                }
-            })
-            .collect();
-        for Region { cells, geometry } in l.regions(&values, true)? {
-            let mean = cells.iter().map(|&n| vitality[n]).sum::<f64>() / cells.len() as f64;
-            let id = Id::v5(
-                l.g.d.id("greenwood", cells[0]),
-                format!("{kind:?}").as_bytes(),
-            );
+    for (cause, vitality, ground) in living {
+        let dry = level(k, ground, &rain, below(DRY_RAIN_MM), &edge)?;
+        let wet = minus(ground, dry.as_ref())?;
+        let fen = match &wet {
+            Some(w) => level(k, w, &drainage, below(FEN_DRAINAGE), &edge)?,
+            None => None,
+        };
+        let deep = match &wet {
+            Some(w) => minus(w, fen.as_ref())?,
+            None => None,
+        };
+        let well = match (&dry, &meadows) {
+            (Some(d), Some(m)) => areal(k.overlay(d, m, Overlay::Intersection)?)?,
+            _ => None,
+        };
+        let oasis = match &dry {
+            Some(d) => minus(d, well.as_ref())?,
+            None => None,
+        };
+        let kinds = [
+            (LandscapeKind::Deepwood, deep),
+            (LandscapeKind::WendingFen, fen),
+            (LandscapeKind::WellMeadow, well),
+            (LandscapeKind::OasisChain, oasis),
+        ];
+        for (kind, geometry) in kinds {
+            let Some(geometry) = geometry else { continue };
             out.landscapes.push(Landscape {
-                id,
-                source: id,
-                carrier: id,
+                id: Id::v5(*cause, format!("{kind:?}").as_bytes()),
+                source: *cause,
+                carrier: *cause,
                 kind,
                 geometry,
-                strength: mean.clamp(0.05, 1.),
+                strength: vitality.clamp(0.05, 1.),
                 reach_m: REACH_M,
             });
         }
@@ -291,18 +359,22 @@ fn landscapes(l: &Lattice<'_, '_>, living: &Living, out: &mut CraftProduct) -> R
 }
 /// Rivers running through living ground keep root-bound banks.
 fn banks(
-    l: &Lattice<'_, '_>,
+    g: &Ground<'_>,
     water: &WaterNetwork,
-    vitality: &[f64],
+    living: &[Landscape],
     out: &mut CraftProduct,
 ) -> Result<(), String> {
-    let field = l.field(vitality);
+    let k = g.k();
     for r in &water.reaches {
-        let living = crate::spatial::trace_paths(&r.geometry)
-            .into_iter()
-            .flatten()
-            .any(|p| field.at(crate::spatial::xy(p)) > LIVING);
-        if living {
+        let mut rooted = false;
+        for s in living {
+            rooted |= k.relation(
+                &r.geometry,
+                &s.geometry,
+                atlas_map::spatial::Predicate::Intersects,
+            )?;
+        }
+        if rooted {
             out.changes.push(WorldChange::RootedBanks {
                 cause: Id::v5(r.id, b"greenwood banks"),
                 reach: r.id,
@@ -312,57 +384,86 @@ fn banks(
     }
     Ok(())
 }
-impl Living {
-    /// Where Greenwood's living ground meets ground another craft holds: Fire speeds growth
-    /// until it rots and boils springs, Aurora freezes the forest front, Pressure salts the
-    /// coastal springs, Salt kills the trees from below. `least` is what the other craft must
-    /// hold there to make it happen.
-    fn meets(
-        &self,
-        l: &Lattice<'_, '_>,
-        other: &CraftProduct,
-        reaction: Reaction,
-        least: f64,
-        out: &mut CraftProduct,
-    ) -> Result<(), String> {
-        let (ground, vitality) = (&self.ground, &self.vitality);
-        let Some(field) = &other.field else {
-            return Ok(());
-        };
-        let coastal = |n: usize| l.neighbors(n).any(|(j, _)| l.sea(j));
-        let strain: Vec<f64> = (0..l.len())
-            .map(|n| {
-                if !l.land(n) || vitality[n] <= 0. {
-                    return -1.;
-                }
-                let held = match reaction {
-                    // Pressure's force lies on the water off the coast, where it upwells.
-                    Reaction::SaltedSpring if coastal(n) => l
-                        .neighbors(n)
-                        .filter(|&(j, _)| l.sea(j))
-                        .map(|(j, _)| field.at(l.g.m.points[j]))
-                        .fold(0., f64::max),
-                    Reaction::SaltedSpring => 0.,
-                    _ => field.at(l.g.m.points[n]),
-                };
-                (held / least).min(vitality[n] / LIVING) - 1.
-            })
-            .collect();
-        let fronts = meet(l, &strain, &other.landscapes, reaction, out)?;
-        // Fire boils the springs in its halo, fracturing the ground with steam.
-        if reaction == Reaction::RotHalo {
-            let scalded: Vec<f64> = (0..l.len())
-                .map(|n| if ground.springs[n] { strain[n] } else { -1. })
-                .collect();
-            meet(l, &scalded, &other.landscapes, Reaction::ScaldedSpring, out)?;
-            for (cause, geometry) in fronts {
-                out.changes.push(WorldChange::Rock {
-                    cause,
-                    geometry,
-                    alteration: GroundAlteration::SteamFractures,
-                });
-            }
+/// Where Greenwood's living ground meets ground another craft holds: Fire speeds growth
+/// until it rots and boils the springs within it, Aurora freezes the forest front,
+/// Pressure's pressed coasts salt the coastal springs, Salt kills the trees from below.
+fn meetings(
+    g: &Ground<'_>,
+    i: &Inputs<'_>,
+    springs: &[(Id, Point)],
+    out: &mut CraftProduct,
+) -> Result<(), String> {
+    use LandscapeKind::*;
+    let own = out.landscapes.clone();
+    let living = of_kinds(&own, &[Deepwood, WendingFen, WellMeadow, OasisChain]);
+    if let Some(fire) = i.fire {
+        let warm = of_kinds(&fire.landscapes, &[ActiveVein, EmberGround]);
+        for (cause, geometry) in meet(g, &warm, &living, Reaction::RotHalo, out)? {
+            out.changes.push(WorldChange::Rock {
+                cause,
+                geometry,
+                alteration: GroundAlteration::SteamFractures,
+            });
         }
-        Ok(())
+        scalded(g, &warm, &living, springs, out)?;
     }
+    let mut met = |other: Option<&CraftProduct>, kinds: &[LandscapeKind], reaction| match other {
+        Some(other) => meet(
+            g,
+            &of_kinds(&other.landscapes, kinds),
+            &living,
+            reaction,
+            out,
+        ),
+        None => Ok(vec![]),
+    };
+    let cold = [ChargedIce, RimeGround, RelictColdValley, MeltLine];
+    met(i.aurora, &cold, Reaction::FrozenForest)?;
+    met(i.pressure, &[CrushShore, FogCoast], Reaction::SaltedSpring)?;
+    let salted = [SaltPan, GlassFlat, BrineSeep, BarrowHeath];
+    met(i.salt, &salted, Reaction::DyingTrees)?;
+    Ok(())
+}
+/// The springs within Fire's warm ground boil: each the ground about the spring that the
+/// warmth holds.
+fn scalded(
+    g: &Ground<'_>,
+    warm: &[&Landscape],
+    living: &[&Landscape],
+    springs: &[(Id, Point)],
+    out: &mut CraftProduct,
+) -> Result<(), String> {
+    let k = g.k();
+    for &(spring, at) in springs {
+        let here = [Position::XY(at)];
+        let Some(fire) = warm
+            .iter()
+            .find(|s| k.covers_points(&s.geometry, &here).is_ok_and(|c| c[0]))
+        else {
+            continue;
+        };
+        let Some(grove) = living
+            .iter()
+            .find(|s| k.covers_points(&s.geometry, &here).is_ok_and(|c| c[0]))
+        else {
+            continue;
+        };
+        let reach = g.mesh_m();
+        let Some(about) = halo(k, at, &|_| reach, &g.edge("scalded springs"))? else {
+            continue;
+        };
+        let Some(geometry) = areal(k.overlay(&about, &fire.geometry, Overlay::Intersection)?)?
+        else {
+            continue;
+        };
+        out.meetings.push(Meeting {
+            id: Id::v5(spring, b"scalded spring"),
+            first: fire.id,
+            second: grove.id,
+            reaction: Reaction::ScaldedSpring,
+            geometry,
+            strength: fire.strength.min(grove.strength),
+        });
+    }
+    Ok(())
 }

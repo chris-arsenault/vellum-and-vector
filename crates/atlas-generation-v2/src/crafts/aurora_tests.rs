@@ -1,10 +1,10 @@
 use super::*;
 use crate::{
     crafts::testing::{domain, record, site},
-    hydrology::{HydroClimate, Mesh},
+    hydrology::HydroClimate,
 };
 use atlas_gis::geometry::NativeGeos;
-use atlas_map::{regions::rectangle, Bounds};
+use atlas_map::{regions::rectangle, spatial::SpatialKernel, Bounds};
 
 /// Colder northward, from 10 °C at the shore to -10 °C at the northern edge, with the
 /// same sky supply everywhere.
@@ -18,8 +18,8 @@ fn climate(p: Point) -> HydroClimate {
     }
 }
 const CAP: Bounds = Bounds(100_000., 300_000., 250_000., 380_000.);
-const SNOW: Bounds = Bounds(350_000., 300_000., 500_000., 380_000.);
-const RELICT: Bounds = Bounds(100_000., 180_000., 500_000., 240_000.);
+const SNOW: Bounds = Bounds(350_000., 200_000., 500_000., 260_000.);
+const RELICT: Bounds = Bounds(100_000., 100_000., 300_000., 160_000.);
 fn ice() -> IceGeography {
     IceGeography {
         records: vec![
@@ -30,25 +30,15 @@ fn ice() -> IceGeography {
         ..Default::default()
     }
 }
-/// Fire's warmth beside the ice cap's eastern edge.
-fn fire(m: &Mesh) -> CraftProduct {
-    let at = [265_000., 340_000.];
-    let warmth = m
-        .points
-        .iter()
-        .map(|p| 3. * (-((p[0] - at[0]).hypot(p[1] - at[1]) / 25_000.).powi(2)).exp())
-        .collect::<Vec<f64>>();
+/// Fire's warm ground reaching onto the ice cap's eastern edge.
+fn fire() -> CraftProduct {
     CraftProduct {
-        field: Some(CraftField {
-            grid: m.grid(None),
-            stock: warmth.iter().map(|&w| w as f32).collect(),
-        }),
         landscapes: vec![Landscape {
             id: Id::v5(Id::NIL, b"vein"),
             source: Id::NIL,
             carrier: Id::NIL,
             kind: LandscapeKind::ActiveVein,
-            geometry: rectangle(Bounds(250_000., 320_000., 280_000., 360_000.)),
+            geometry: rectangle(Bounds(230_000., 320_000., 280_000., 360_000.)),
             strength: 1.,
             reach_m: 25_000.,
         }],
@@ -57,14 +47,9 @@ fn fire(m: &Mesh) -> CraftProduct {
 }
 fn charged(k: &NativeGeos, with_fire: bool) -> CraftProduct {
     let d = domain(k, |p| site(p, 400., climate(p)));
-    let m = Mesh::sample(&d, 3).unwrap();
-    let g = Ground {
-        d: &d,
-        m: &m,
-        seed: 3,
-    };
+    let g = Ground::new(&d, 3, d.spacing).unwrap();
     let ice = ice();
-    let fire = fire(&m);
+    let fire = fire();
     let inputs = Inputs {
         sources: &[],
         ice: &ice,
@@ -72,69 +57,67 @@ fn charged(k: &NativeGeos, with_fire: bool) -> CraftProduct {
     };
     gather(&g, &inputs, &CraftControls::default()).unwrap()
 }
-fn mean(out: &CraftProduct, b: Bounds) -> f64 {
-    let f = out.field.as_ref().unwrap();
-    let mut sum = 0.;
-    let mut n = 0.;
-    let mut y = b.1 + 5_000.;
-    while y < b.3 {
-        let mut x = b.0 + 5_000.;
-        while x < b.2 {
-            sum += f.at([x, y]);
-            n += 1.;
-            x += 10_000.;
-        }
-        y += 10_000.;
-    }
-    sum / n
+fn of(out: &CraftProduct, kind: LandscapeKind) -> Vec<&Landscape> {
+    out.landscapes.iter().filter(|s| s.kind == kind).collect()
 }
 
-/// Thick ice holds the charge that thin ice lets drain, and the charge runs toward the
-/// cold.
+/// Thick ice holds the charge that thin ice lets go: the cap is charged ice that outlasts
+/// its climate and cools the air; the snowfield is not, and what it lets go rimes the
+/// colder ground north of it rather than the warmer ground south.
 #[test]
-fn thick_ice_holds_charge_and_charge_drains_toward_the_cold() {
+fn thick_ice_holds_charge_and_thin_ice_drains_toward_the_cold() {
     let k = NativeGeos::new(0.01).unwrap();
     let out = charged(&k, false);
-    let (cap, snow) = (mean(&out, CAP), mean(&out, SNOW));
-    assert!(cap > 1.5 * snow, "ice cap {cap:.3}, snowfield {snow:.3}");
-    let cold = mean(&out, Bounds(540_000., 330_000., 590_000., 390_000.));
-    let warm = mean(&out, Bounds(540_000., 40_000., 590_000., 100_000.));
-    assert!(
-        cold > 2. * warm,
-        "cold ground {cold:.3}, warm ground {warm:.3}"
-    );
-    assert!(out
-        .landscapes
-        .iter()
-        .any(|s| s.kind == LandscapeKind::ChargedIce));
+    let ice = of(&out, LandscapeKind::ChargedIce);
+    assert_eq!(ice.len(), 1, "only the cap is charged ice");
+    assert_eq!(ice[0].carrier, record("cap", "ice-cap", CAP).id);
+    assert!(ice[0].air().0 < -0.3, "charged ice cools the air");
     assert!(out
         .changes
         .iter()
         .any(|x| matches!(x, WorldChange::PreserveIce { .. })));
-    let air = out.air.as_ref().unwrap();
-    assert!(air.grid.blend(&air.warming_c, [175_000., 340_000.]) < -0.3);
+    let rime = of(&out, LandscapeKind::RimeGround);
+    let off_snow = rime
+        .iter()
+        .find(|s| s.carrier == record("snow", "snowfield", SNOW).id)
+        .expect("the snowfield's drained charge rimes the ground");
+    let side = |b: Bounds| {
+        k.overlay(&off_snow.geometry, &rectangle(b), Overlay::Intersection)
+            .unwrap()
+            .map_or(0., |g| k.area(&g).unwrap())
+    };
+    let (north, south) = (
+        side(Bounds(300_000., 260_000., 550_000., 400_000.)),
+        side(Bounds(300_000., 20_000., 550_000., 200_000.)),
+    );
+    assert!(
+        north > 4. * south,
+        "rime {:.0} km² north, {:.0} km² south",
+        north / 1e6,
+        south / 1e6
+    );
 }
 
-/// Where the charge falls away at the ice's edge a melt line runs, and the ground the
-/// old ice left stays cold.
+/// Where the charge falls away at the ice's edge a melt line runs, outside the ice, and
+/// the ground the old ice left stays cold.
 #[test]
-fn a_melt_line_runs_at_the_ice_edge_and_old_ice_ground_stays_cold() {
+fn a_melt_line_runs_outside_the_ice_edge_and_old_ice_ground_stays_cold() {
     let k = NativeGeos::new(0.01).unwrap();
     let out = charged(&k, false);
-    assert!(out
-        .landscapes
-        .iter()
-        .any(|s| s.kind == LandscapeKind::MeltLine));
-    assert!(out
-        .landscapes
-        .iter()
-        .any(|s| s.kind == LandscapeKind::RelictColdValley));
+    let line = of(&out, LandscapeKind::MeltLine);
+    assert!(!line.is_empty(), "no melt line");
+    let inside = k
+        .overlay(&line[0].geometry, &rectangle(CAP), Overlay::Intersection)
+        .unwrap()
+        .map_or(0., |g| k.area(&g).unwrap());
+    assert!(inside < 0.05 * k.area(&line[0].geometry).unwrap());
+    assert!(!of(&out, LandscapeKind::RelictColdValley).is_empty());
 }
 
-/// Fire's warmth beside charged ice cracks the ground between them; without Fire there
+/// Fire's warm ground over charged ice cracks the ground they share; without Fire there
 /// is no rim.
 #[test]
-fn fire_beside_charged_ice_cracks_a_rim() {
+fn fire_over_charged_ice_cracks_a_rim() {
     let k = NativeGeos::new(0.01).unwrap();
     let rim = |out: &CraftProduct| {
         out.meetings

@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     civilization::{Passage, Settlement, Way},
     crafts::testing::{domain, site},
-    hydrology::{HydroClimate, Mesh},
+    hydrology::HydroClimate,
 };
 use atlas_gis::geometry::NativeGeos;
 use atlas_map::{regions::rectangle, spatial::SpatialKernel, Bounds, Position};
@@ -81,12 +81,7 @@ fn kept(k: &NativeGeos) -> CraftProduct {
             },
         )
     });
-    let m = Mesh::sample(&d, 3).unwrap();
-    let g = Ground {
-        d: &d,
-        m: &m,
-        seed: 3,
-    };
+    let g = Ground::new(&d, 3, d.spacing).unwrap();
     let earlier = earlier();
     let inputs = Inputs {
         practices: &[sanctuary()],

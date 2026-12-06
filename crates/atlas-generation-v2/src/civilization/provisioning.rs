@@ -271,10 +271,13 @@ impl WorkingLand {
             held,
             work: vec![0f64; c.len()],
         };
+        let cultures_ix = cultures.lookup(c.s.d.kernel)?;
         let noise = Noise::new(draw.nth(3), 6. * c.spacing().max(2_000.), 3);
         for i in (0..c.len()).filter(|&i| c.land(i)) {
             let p = c.point(i);
-            let Some(here) = cultures.at(p) else { continue };
+            let Some(here) = cultures_ix.at(p)? else {
+                continue;
+            };
             let plot = Plot {
                 near: (-markets.reach.cost[i] / (MARKET_FALLOFF_M * (0.4 + 1.6 * controls.extent)))
                     .exp(),
@@ -288,7 +291,7 @@ impl WorkingLand {
             out.uses[i] = use_kind.label();
             markets.work[i] = intensity;
         }
-        out.tracts(c, cultures, &markets)?;
+        out.tracts(c, cultures, &cultures_ix, &markets)?;
         out.provide(c, settlements, &markets, controls);
         out.clear(c, controls, &markets.work)?;
         for pin in &controls.pins {
@@ -303,6 +306,7 @@ impl WorkingLand {
         &mut self,
         c: &Country<'_>,
         cultures: &Cultures,
+        cultures_ix: &super::peoples::CultureLookup<'_>,
         markets: &Markets,
     ) -> Result<(), String> {
         let (held, work) = (&markets.held, &markets.work);
@@ -322,8 +326,8 @@ impl WorkingLand {
             };
             let intensity = cells.iter().map(|&i| work[i]).sum::<f64>() / cells.len() as f64;
             let middle = cells[cells.len() / 2];
-            let family = cultures
-                .at(c.point(middle))
+            let family = cultures_ix
+                .at(c.point(middle))?
                 .map(|h| cultures.people_of(h.people).family);
             let crops = self
                 .domesticates

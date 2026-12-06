@@ -86,8 +86,6 @@ pub fn prominence(layer: &str, kind: &str) -> Prominence {
         ("landmarks", "temple" | "palace") => standing(Rare, 1_200_000., 1.5),
         // A great work stands for the place that built it; the greatest are wonders.
         ("landmarks", "great-work") => standing(Rare, 900_000., 1.3),
-        // A haven is a rare landscape; the greatest of a wide country stands out.
-        ("wildlife", "haven") => standing(Rare, 1_500_000., 1.5),
         // Each creature of rare standing holds its lair; the greatest of its kind in a
         // wide country is a named individual.
         ("wildlife", "lair" | "grove") => standing(Rare, 1_500_000., 1.15),

@@ -98,14 +98,12 @@ Living things and notable places are read from a feature's properties:
 
 - **Tier** says whether the feature's kind is everyday, rare or singular.
 - **Individual** appears on a feature raised to an individual, with its own name: a
-  great mountain, a first city, the greatest haven of a country, a named dragon in its
-  lair.
+  great mountain, a first city, a named dragon in its lair.
 - **Species** lists the living things a feature holds. A biome region lists its
-  dominant plants and fungi and the animals that range it, a haven its signature
-  species, a lair or grove its holder. Each entry gives the species' name, kingdom,
+  dominant plants and fungi and the animals that range it, a lair or grove its holder. Each entry gives the species' name, kingdom,
   traits and its chain from lineage to form.
 
-Lairs, groves, havens, herd grounds and rookeries are named places on the **Wildlife**
+Lairs, groves, herd grounds and rookeries are named places on the **Wildlife**
 layer; great peaks are named on **Landforms**. Properties are shown as stored, so a
 species list reads as text with its identifiers.
 
@@ -160,11 +158,13 @@ take them out of the stack. Active rows provide visibility, opacity and move-up/
 buttons. Expand a row for its legend, or use its settings icon to edit the palette,
 scale and range in place. Biome legends show category names and colors. **Features**
 lists the map's layers, each a subject, in the order readers meet them: Land and
-coasts, Landforms, Rivers, Lakes, Ice, Oceans and seas, Biomes, Wildlife, Magic,
+coasts, Landforms, Rivers, Lakes, Ice, Oceans and seas, Biomes, Soils, Wildlife, Magic,
 Settlements, Routes, Landmarks, Buildings, Plots and land use, Structures, Realms and
 Peoples, with Objects, Hex grid and Caves on real-scale maps. Open a layer for its
 groups and feature types with counts: Rivers holds its rivers, springs, falls, river
-plains, mouths and drowned valleys together; Magic groups its landscapes by craft and
+plains, mouths and drowned valleys together; Soils holds soil landscapes, each with its
+rock and deposit, and the named soil lands — black earth,
+bottomlands, ashlands, moors, salt flats, heaths and red earth; Magic groups its landscapes by craft and
 where crafts meet; Peoples holds peoples, traditions, faiths, language families and
 their dialects, each dialect saying what set it apart (a strait, a range, a refuge or
 distance). Filter by name, or show empty types when preparing to author them.

@@ -4,6 +4,107 @@ All notable user-visible changes are recorded here.
 
 ## Unreleased
 
+- Magic landscapes take the shape their power gives them instead of blobs traced on a
+  grid: Fire's warm ground runs along its fractures and out along faults, Aurora's charge
+  holds in the ice itself and rimes the colder ground beside it, Pressure's beams crush
+  open coasts and fog the coasts behind shelves, Salt seeps downhill and blows downwind
+  from its pans, Greenwood grows over the ground that roots it, Veil tears along the
+  fronts where crafts meet, and Hallowed wards follow their roads.
+  [Generation guide](docs/generation.md#stages-after-geology)
+- Treelines cross ranges along their heights, trees line rivers through dry country, and
+  heath and salt marsh fringe coasts, where the land's own regime is another.
+
+- The resources and hazards a reader plans around are now placed where their cause
+  lies and shaped as it shapes them: ore belts along volcanic arcs, fold belts and
+  faults, iron and gem fields in old cores, coal on basin floors, salt on dry pans,
+  goldfield gravels down the rivers that drain them, fishing banks where cold water
+  wells up over the shelf, volcanic fields about stirring volcanoes, flood country on
+  plains that flood, avalanche country above hard winters, storm coasts under storm
+  tracks and blights about the Veil. Most settings come to nothing and a few are rich.
+  Region maps add the mines, pits, bogs and slide ground inside them. Each district
+  records the setting that made it.
+  [Generation guide](docs/generation.md#stages-after-geology)
+
+- Natural regions, loess sheets, wildlife ranges, lair territories and dangerous country
+  are now grown the way continents are: from seeds an earlier feature set, over the
+  ground the process favours, held back at boundaries crossing them costs, their edges
+  shaped by the world's own noise. Range feet and rock contacts stay where geography put
+  them, climate lines bend, loess sheets run downwind, ranges and dangerous country
+  gather where the kind is thickest, and territories follow their holder's food instead
+  of being circles. River plains are no longer regions as well as bodies, and remote
+  islands stay lands of their own.
+  [Generation guide](docs/generation.md#stages-after-geology)
+
+- Ecology now works on places rather than on a grid. Each natural region, and each lake,
+  river plain, salt pan, volcano, craft landscape and sea, measures its own ground and
+  climate. Every ecology process reads those places and the links between them: soils
+  run from thin crests to deep feet, biomes, species histories, plant cover,
+  wildlife, danger and resources. A mountain range's region ends where the terrain falls
+  to its foot. Loess sheets follow the wind downwind of their dust. Only biomes
+  something makes are drawn: desert, tundra, alpine, wetland, crafted, fungal and
+  authored, leaving ordinary woods and grassland unpainted. Great fire and storm scars
+  are placed and dated, drawn out along the wind. Dragons need room for their own
+  territory, and lairs keep their distance. Migrations run from valley to pass to
+  valley. The soil variety, soil patch scale and cover stand scale settings are gone.
+  [Generation guide](docs/generation.md#stages-after-geology)
+
+- A new Natural regions layer divides the land into a few large regions edged by
+  geography: where the rock changes, a range's body, a plateau or basin, an ice cap, a
+  great river's plain, and smooth climate lines such as the treeline and the dry
+  margin. Biomes, soil lands, wildlife ranges and dangerous country are now placed on
+  these regions or on the body that caused them, so they are large, whole and follow the
+  land, instead of patches traced from a grid. Ground a craft remade takes whole
+  regions. Black earth lies on its loess sheet, salt flats on dry basins, ashlands on
+  volcanoes. The fauna concentration setting is gone.
+  [Generation guide](docs/generation.md#stages-after-geology)
+
+- Forests carry their history. Fires come often where dry seasons are long, storms on
+  exposed coasts and slopes, floods on floodplains, and each leaves a dated scar that
+  grows back through grass and shrubs to young canopy. Stands of one age are bounded by
+  the scar that reset them. The cover age setting is gone: the disturbance setting
+  decides how young the land's woods are.
+  [Generation guide](docs/generation.md#stages-after-geology)
+
+- Legendary creatures and their lairs keep one name on every map of a world, and lairs
+  move on a reroll with their danger. Every species says what people take from it and
+  whether it can be ridden or herded.
+  [Generation guide](docs/generation.md#stages-after-geology)
+- Wildlife follows a food web from the ground up. Rich grassland shows great herd
+  grounds and thin tundra shows none. Rare kinds show fewer, smaller ranges than common
+  ones, and the abundance control widens or narrows what the map shows. Dragons and
+  other creatures of rare standing hold as many territories as their prey can feed,
+  and herds, game and lesser hunters fall back around their lairs. An author's
+  favoured creature fills most of the room its prey gives it. Migrants summer where
+  winters freeze and winter where they do not.
+  [Generation guide](docs/generation.md#stages-after-geology)
+- Living things follow a continent's own heights: high ranges part its walkers and
+  ground-bound plants into related species on either side, while flyers and wind-borne
+  kinds cross. Only large lands grow lineages of their own; smaller islands keep what
+  reached them, and islets hold endemic species only in proportion to their size.
+  Authors can favour a creature over an area — a dragon-infested continent — and each
+  world realises it differently, on the ground each kind of the creature needs.
+  [Generation guide](docs/generation.md#stages-after-geology)
+
+- Biome regions say why they are there — trees grow; too cold, too dry, too salt or too
+  thin a soil for trees; open ground holding against trees; waterlogged ground; a
+  craft's medium, an author's favour — with their mean summer and winter warmth, rain
+  and dry season. World maps show great biome regions some 340 km across instead of a
+  scatter of small ones; refined maps show the finer regions within them, their breadth
+  set by the diversity control. Authors can favour a biome over an area, such as a
+  fungal continent, and each world realises it differently. A craft's ground always
+  takes its habitat. The biome transition control is gone; it changed nothing on the
+  map.
+  [Generation guide](docs/generation.md#stages-after-geology)
+
+- Ground is made of real rock and soils. Provinces lay their rocks as a basin, a fold
+  belt, a shield or a lava field holds them — sandstone, limestone and shale, slate,
+  schist, marble and quartzite, gneiss and granite, basalt and tuff — and wind lays
+  loess downwind of outwash and desert. Each place's soil follows from its rock or what
+  was laid on it, and its climate. A new Soils layer shows soil landscapes and named
+  soil lands: black earth, bottomlands, ashlands, moors, salt flats, heaths and red
+  earth.
+  [Generation guide](docs/generation.md#stages-after-geology)
+
 - Language families have a history. A few families expanded over older speech, so a
   world's languages are uneven: some large, most where they began. Older speech
   survives as pockets in highlands, deserts, cold country and on islands where an

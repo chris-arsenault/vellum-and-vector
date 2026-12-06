@@ -6,7 +6,7 @@ use crate::{
     landforms::Shape,
     scale::WorldFrame,
     spatial::{at, contains, span, xy},
-    structure::{Material, Province},
+    structure::{Crust, Province},
 };
 use atlas_map::{
     regions::{as_geometry, rectangle, translate},
@@ -80,7 +80,7 @@ fn province_sites<'a>(
             spent: false,
         })
     };
-    if land && !p.material.marine() {
+    if land && !p.crust.marine() {
         if let Some(e) = p.corridors.edges.iter().max_by(|a, b| {
             let len = |e: &crate::spatial::Edge<_>| {
                 let [x, y] = p.corridors.nodes[&e.from];
@@ -96,16 +96,12 @@ fn province_sites<'a>(
                 add(
                     SourceKind::FireVein,
                     root,
-                    if p.material == Material::Volcanic {
-                        1.
-                    } else {
-                        0.36
-                    },
+                    if p.crust == Crust::Volcanic { 1. } else { 0.36 },
                     characteristic * 0.14,
                 );
             }
         }
-        if p.material == Material::Sedimentary {
+        if p.crust == Crust::Sedimentary {
             if let Some(low) = lowest_ground(g, p, seed)? {
                 add(
                     SourceKind::GreenwoodAquifer,

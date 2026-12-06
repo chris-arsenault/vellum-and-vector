@@ -6,15 +6,15 @@
 //! with one of the atlas naming cultures. A name follows from the place's identity and its
 //! language, so the same map always names a place the same way.
 use atlas_generation_v2::{
-    civilization::Cultures,
-    ecology::{Biota, Climate, Epithet, Family, Rank, Taxon},
-    gazetteer::Offer,
+    civilization::{CultureLookup, Cultures},
+    ecology::{Biota, Climate, Epithet, Family, Fixed, Rank, Taxon, Wildlife},
+    gazetteer::{treatment, Offer, Treatment},
     geography::Owned as _,
     geology::Geology,
-    languages::LanguageFamilies,
+    languages::{LanguageFamilies, LanguageLookup, Voice, VoiceDrift},
 };
 use atlas_map::{spatial::SpatialKernel, Id, Position};
-use atlas_names::{Names, Request};
+use atlas_names::{Drift, Names, Request, VoiceSpec};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
@@ -24,24 +24,93 @@ const RETRIES: usize = 6;
 pub(super) struct Namer<'a> {
     k: &'a dyn SpatialKernel,
     families: Option<&'a LanguageFamilies>,
-    cultures: Option<&'a Cultures>,
+    lang_lookup: Option<LanguageLookup<'a>>,
+    culture_lookup: Option<CultureLookup<'a>>,
     /// The tree of living things the map's species belong to.
     biota: Option<&'a Biota>,
     taken: BTreeSet<String>,
     /// Each living kind's name, by its identity, so every place it lives names it alike.
     species: std::collections::BTreeMap<Id, String>,
+    /// Each lair or grove's holder: its word and its home's name, by the lair's identity.
+    holders: std::collections::BTreeMap<Id, (String, String)>,
+    /// The name of each other wildlife place the world fixed, or none where it is shown
+    /// unnamed, by its identity.
+    places: std::collections::BTreeMap<Id, Option<String>>,
 }
 impl<'a> Namer<'a> {
-    /// A namer for the map `g`, in the languages it holds.
-    pub fn of(k: &'a dyn SpatialKernel, g: &'a Geology) -> Self {
-        Self {
+    /// A namer for the map `g`, in the languages it holds. The world's living kinds, then
+    /// the wildlife places it fixed — its lairs and groves, its cast's grounds — are named
+    /// first, each among all of the world's others rather than among what this map shows:
+    /// every map of the world carries them whole, so each keeps one name on every map, and
+    /// the map's own places take others.
+    pub fn of(k: &'a dyn SpatialKernel, g: &'a Geology) -> Result<Self, String> {
+        let families = LanguageFamilies::get(g);
+        let lang_lookup = families.map(|f| f.lookup(k)).transpose()?;
+        let cultures = Cultures::get(g);
+        let culture_lookup = cultures.map(|c| c.lookup(k)).transpose()?;
+        let mut namer = Self {
             k,
-            families: LanguageFamilies::get(g),
-            cultures: Cultures::get(g),
+            families,
+            lang_lookup,
+            culture_lookup,
             biota: Biota::get(g),
             taken: BTreeSet::new(),
             species: Default::default(),
+            holders: Default::default(),
+            places: Default::default(),
+        };
+        namer.settle(Wildlife::get(g).map(|w| w.fixed.as_slice()))?;
+        Ok(namer)
+    }
+    /// Name the world's living kinds and the wildlife places it fixed. A lair or grove is
+    /// named for its holder; a kind's first ground or rookery is known by the kind, and
+    /// another of the same kind is shown unnamed.
+    fn settle(&mut self, fixed: Option<&[Fixed]>) -> Result<(), String> {
+        if let Some(biota) = self.biota {
+            for t in &biota.taxa {
+                self.taxon_name(biota, t)?;
+            }
         }
+        for f in fixed.unwrap_or_default() {
+            let class = match treatment("wildlife", &f.kind) {
+                Treatment::Named(c) | Treatment::MappedAndNamed(c) => c.name(),
+                _ => continue,
+            };
+            if matches!(class.as_str(), "lair" | "grove") {
+                let home = if class == "lair" { "Lair" } else { "Grove" };
+                let at = Position::XY(f.at);
+                if let Some(named) =
+                    self.draw_name(f.id, at, &class, &|w| format!("{w}'s {home}"))?
+                {
+                    self.holders.insert(f.id, named);
+                }
+                continue;
+            }
+            let Some(kind) = self.kind_name(f.species)? else {
+                continue;
+            };
+            let name = styled(&class, &f.kind, &kind);
+            let named = self.taken.insert(name.clone()).then_some(name);
+            self.places.insert(f.id, named);
+        }
+        Ok(())
+    }
+    /// The name a place a living kind names is known by: its species', whichever form of
+    /// it the place holds.
+    fn kind_name(&mut self, id: Id) -> Result<Option<String>, String> {
+        let Some(biota) = self.biota else {
+            return Ok(None);
+        };
+        let chain = biota.chain(id);
+        let Some(t) = chain
+            .iter()
+            .rev()
+            .find(|t| t.rank == Rank::Species)
+            .or(chain.last())
+        else {
+            return Ok(None);
+        };
+        self.taxon_name(biota, t).map(Some)
     }
     /// Name `offer` if it is a place without a name, and the species it shows; anything
     /// else is left as it is.
@@ -55,15 +124,22 @@ impl<'a> Namer<'a> {
         else {
             return Ok(());
         };
+        if let Some(named) = self.holders.get(&offer.id) {
+            name_holder(offer, named, kept);
+            return Ok(());
+        }
+        if let Some(named) = self.places.get(&offer.id) {
+            if let (Some(name), Some(attributes)) = (named, offer.attributes.as_object_mut()) {
+                attributes.entry("name").or_insert_with(|| json!(name));
+            }
+            return Ok(());
+        }
         if offer.attributes.get("individual").is_some() {
             return self.name_individual(offer, &class, kept);
         }
-        // A species' grounds, rookeries and lairs, and a landscape's haven of its own
-        // living things, are known by the first of them; a second place it would name is
-        // shown unnamed, or for a haven or lair named for its own ground.
-        if let (Some(species), "grounds" | "rookery" | "haven" | "lair" | "grove") =
-            (kept, class.as_str())
-        {
+        // A species' grounds, rookeries and lairs are known by the first of them; a second
+        // place it would name is shown unnamed, or for a lair named for its own ground.
+        if let (Some(species), "grounds" | "rookery" | "lair" | "grove") = (kept, class.as_str()) {
             let name = styled(&class, &offer.kind, &species);
             if self.taken.insert(name.clone()) {
                 if let Some(attributes) = offer.attributes.as_object_mut() {
@@ -71,7 +147,7 @@ impl<'a> Namer<'a> {
                 }
                 return Ok(());
             }
-            if !matches!(class.as_str(), "haven" | "lair" | "grove") {
+            if !matches!(class.as_str(), "lair" | "grove") {
                 return Ok(());
             }
         }
@@ -91,7 +167,7 @@ impl<'a> Namer<'a> {
             .and_then(Value::as_str)
             .map_or_else(|| offer.kind.clone(), str::to_owned);
         if let Some((_, name)) =
-            self.draw_name(offer, &class, &|word| styled(&class, &kind, word))?
+            self.draw_for(offer, &class, &|word| styled(&class, &kind, word))?
         {
             if let Some(attributes) = offer.attributes.as_object_mut() {
                 attributes.insert("name".into(), json!(name));
@@ -119,7 +195,7 @@ impl<'a> Namer<'a> {
             ("lair" | "grove", None) => {
                 let home = if class == "lair" { "Lair" } else { "Grove" };
                 let Some((word, place)) =
-                    self.draw_name(offer, class, &|w| format!("{w}'s {home}"))?
+                    self.draw_for(offer, class, &|w| format!("{w}'s {home}"))?
                 else {
                     return Ok(());
                 };
@@ -129,13 +205,13 @@ impl<'a> Namer<'a> {
                 };
                 (own, place)
             }
-            ("peak", None) => match self.draw_name(offer, class, &|w| w.to_owned())? {
+            ("peak", None) => match self.draw_for(offer, class, &|w| w.to_owned())? {
                 Some((_, name)) => (name.clone(), name),
                 None => return Ok(()),
             },
             (_, None) => {
                 let kind = offer.kind.clone();
-                match self.draw_name(offer, class, &|w| styled(class, &kind, w))? {
+                match self.draw_for(offer, class, &|w| styled(class, &kind, w))? {
                     Some((_, name)) => (name.clone(), name),
                     None => return Ok(()),
                 }
@@ -152,31 +228,94 @@ impl<'a> Namer<'a> {
         }
         Ok(())
     }
-    /// A word in the language of `offer`'s ground and the name `style` makes of it,
-    /// drawn again while another place has that name.
-    fn draw_name(
+    /// A word in the language of `offer`'s ground and the name `style` makes of it.
+    /// Ancient, conquered or ruined settlements with a recorded substrate language keep
+    /// their deep toponymic family's voice.
+    fn draw_for(
         &mut self,
         offer: &Offer,
         class: &str,
         style: &dyn Fn(&str) -> String,
     ) -> Result<Option<(String, String)>, String> {
         let at = flat(self.k.interior_position(&offer.geometry)?);
+        if class == "settlement" {
+            let is_ruined =
+                offer.attributes.get("status").and_then(Value::as_str) == Some("ruined");
+            let is_conquered = offer
+                .attributes
+                .get("chronicle")
+                .and_then(Value::as_array)
+                .is_some_and(|ev| {
+                    ev.iter().any(|e| {
+                        matches!(
+                            e.get("kind")
+                                .and_then(|k| k.get("kind"))
+                                .and_then(Value::as_str),
+                            Some("conquered")
+                        )
+                    })
+                });
+            if is_ruined || is_conquered {
+                if let Some(sub_voice) = offer
+                    .attributes
+                    .get("substrateLanguage")
+                    .and_then(Value::as_str)
+                    .and_then(|s| s.parse::<Id>().ok())
+                    .and_then(|id| {
+                        self.families?
+                            .families
+                            .iter()
+                            .find(|f| f.id == id)
+                            .map(|f| f.voice.clone())
+                    })
+                {
+                    if is_ruined {
+                        return self.draw_with_voice(offer.id, &sub_voice, style);
+                    }
+                    if let Some(mut living) = self.living(at)? {
+                        living.voice.substrate = Some(sub_voice.culture);
+                        return self.draw_with_voice(offer.id, &living.voice, style);
+                    }
+                    return self.draw_with_voice(offer.id, &sub_voice, style);
+                }
+            }
+        }
+        self.draw_name(offer.id, at, class, style)
+    }
+    /// A word in the language of the ground at `at` for the place `id`, and the name
+    /// `style` makes of it, drawn again while another place has that name.
+    fn draw_name(
+        &mut self,
+        id: Id,
+        at: Position,
+        class: &str,
+        style: &dyn Fn(&str) -> String,
+    ) -> Result<Option<(String, String)>, String> {
         let Some(speaker) = self.speaker(class, at)? else {
             return Ok(None);
         };
-        let Some(culture) = Names::atlas()
-            .cultures
-            .iter()
-            .find(|c| c.id == speaker.culture)
-        else {
-            return Err(format!("No atlas naming culture {}", speaker.culture));
+        self.draw_with_voice(id, &speaker.voice, style)
+    }
+    fn draw_with_voice(
+        &mut self,
+        id: Id,
+        voice: &Voice,
+        style: &dyn Fn(&str) -> String,
+    ) -> Result<Option<(String, String)>, String> {
+        let blend_refs: Vec<(&str, f64)> =
+            voice.blend.iter().map(|(c, w)| (c.as_str(), *w)).collect();
+        let spec = VoiceSpec {
+            culture: &voice.culture,
+            drift: voice.drift.map(map_drift),
+            blend: &blend_refs,
+            substrate: voice.substrate.as_deref(),
         };
         let mut drawn = (String::new(), String::new());
         for attempt in 0..RETRIES {
-            let seed = format!("{}:{}#{attempt}", speaker.seed, offer.id);
+            let seed = format!("{}:{id}#{attempt}", voice.seed);
             let word = Names::atlas()
-                .generate(
-                    culture,
+                .generate_voice(
+                    &spec,
                     Request {
                         seed: &seed,
                         kind: "settlement",
@@ -307,7 +446,8 @@ impl<'a> Namer<'a> {
             .or_else(|| biota.chain(t.id).first().and_then(|l| l.voice.as_ref()))
             .map(|v| (v.culture.clone(), v.seed));
         let found = self
-            .families
+            .lang_lookup
+            .as_ref()
             .and_then(|f| f.first_at(t.origin))
             .map(|f| (f.voice.culture.clone(), f.voice.seed));
         // A map without languages names its living things in the atlas's first culture.
@@ -340,7 +480,7 @@ impl<'a> Namer<'a> {
     }
     /// The language a place of `class` at `at` is named in: a people's places in the
     /// living language there, the land's own places in the family that first spoke over it.
-    fn speaker(&self, class: &str, at: Position) -> Result<Option<Speaker<'a>>, String> {
+    fn speaker(&self, class: &str, at: Position) -> Result<Option<Speaker>, String> {
         let human = matches!(
             class,
             "settlement" | "realm" | "people" | "landmark" | "ward"
@@ -353,29 +493,63 @@ impl<'a> Namer<'a> {
         // The land's places, and the sea's, are named by the old family that first spoke
         // over their ground or nearest shore.
         Ok(self
-            .families
+            .lang_lookup
+            .as_ref()
             .and_then(|families| families.first_at(xy(at)))
             .map(|f| Speaker {
-                culture: &f.voice.culture,
-                seed: f.voice.seed,
+                voice: f.voice.clone(),
             }))
     }
     /// The living language whose region holds `at`, if it descends from a known family:
-    /// it speaks with its family's culture, its names its own.
-    fn living(&self, at: Position) -> Result<Option<Speaker<'a>>, String> {
-        let Some(cultures) = self.cultures else {
+    /// carries structured branch drift, blended hub shares, and substrate layering.
+    fn living(&self, at: Position) -> Result<Option<Speaker>, String> {
+        let Some(lookup) = self.culture_lookup.as_ref() else {
             return Ok(None);
         };
-        Ok(cultures
-            .speech_at(xy(at))
-            .map(|(culture, seed)| Speaker { culture, seed }))
+        Ok(lookup.speech_at(xy(at))?.map(|voice| Speaker { voice }))
     }
 }
-/// A language that names places: the atlas naming culture it speaks with, and a seed
-/// that keeps its names its own.
-struct Speaker<'a> {
-    culture: &'a str,
-    seed: u64,
+/// A language that names places: its structured voice (base culture, drift, blend, substrate).
+struct Speaker {
+    voice: Voice,
+}
+fn map_drift(d: VoiceDrift) -> Drift {
+    match d {
+        VoiceDrift::Lenition => Drift::Lenition,
+        VoiceDrift::Fortition => Drift::Fortition,
+        VoiceDrift::VowelRaise => Drift::VowelRaise,
+        VoiceDrift::VowelOpen => Drift::VowelOpen,
+        VoiceDrift::Palatalize => Drift::Palatalize,
+        VoiceDrift::Apocope => Drift::Apocope,
+    }
+}
+/// Name a lair or grove for the holder the world named, `named` its word and its home's
+/// name; an individual holder is called by its word and its kind, and an author's name
+/// comes first.
+fn name_holder(offer: &mut Offer, named: &(String, String), kind: Option<String>) {
+    let (word, home) = named;
+    let authored = offer
+        .attributes
+        .get("name")
+        .and_then(Value::as_str)
+        .filter(|n| !n.is_empty())
+        .map(str::to_owned);
+    let (own, place) = match authored {
+        Some(name) => (name.clone(), name),
+        None => match kind {
+            Some(kind) => (format!("{word} the {kind}"), home.clone()),
+            None => (word.clone(), home.clone()),
+        },
+    };
+    if let Some(attributes) = offer.attributes.as_object_mut() {
+        attributes.insert("name".into(), json!(place));
+        if let Some(individual) = attributes
+            .get_mut("individual")
+            .and_then(Value::as_object_mut)
+        {
+            individual.insert("name".into(), json!(own));
+        }
+    }
 }
 fn xy(p: Position) -> [f64; 2] {
     match p {
@@ -435,7 +609,6 @@ fn styled(class: &str, kind: &str, word: &str) -> String {
         "fungal" => format!("{word} Capwood"),
         "grounds" => format!("{word} Grounds"),
         "rookery" => format!("{word} Rookery"),
-        "haven" => format!("{word} Reach"),
         "lair" => format!("{word} Lair"),
         "grove" => format!("{word} Grove"),
         "current" => format!("{word} Current"),
@@ -469,10 +642,7 @@ mod tests {
         Family {
             id: Id::v5(Id::NIL, &[n]),
             homeland: [area.0, area.1],
-            voice: languages::Voice {
-                culture: culture.into(),
-                seed: u64::from(n),
-            },
+            voice: languages::Voice::simple(culture, u64::from(n)),
             homeground: languages::Homeground {
                 temperature_c: 12.,
                 rainfall_mm: 800.,
@@ -486,17 +656,21 @@ mod tests {
     /// Two families on a row of eleven 10 km stations: the west speaks the first, the
     /// east the second.
     fn west_and_east(west: Family, east: Family) -> LanguageFamilies {
-        let ground: Vec<Option<u16>> = (0..11).map(|c| Some(u16::from(c > 5))).collect();
+        let ext = |family: u16, b: Bounds| languages::FamilyExtent {
+            family,
+            geometry: rectangle(b),
+            area_km2: (b.2 - b.0) * (b.3 - b.1) / 1e6,
+        };
+        let extents = vec![
+            ext(0, Bounds(0., 0., 5.5e4, 1e4)),
+            ext(1, Bounds(5.5e4, 0., 1.1e5, 1e4)),
+        ];
         LanguageFamilies {
             families: vec![west, east],
-            grid: Some(atlas_generation_v2::hydrology::StationGrid {
-                bounds: Bounds(0., 0., 1.1e5, 1e4),
-                cols: 11,
-                rows: 1,
-                wrap: None,
-            }),
-            oldest: ground.clone(),
-            ground,
+            frame: Some(Bounds(0., 0., 1.1e5, 1e4)),
+            wrap: None,
+            oldest_extents: extents.clone(),
+            current_extents: extents,
             ..Default::default()
         }
     }
@@ -527,10 +701,13 @@ mod tests {
         let mut namer = Namer {
             k: &k,
             families: Some(&families),
-            cultures: None,
+            lang_lookup: Some(families.lookup(&k).unwrap()),
+            culture_lookup: None,
             biota: None,
             taken: BTreeSet::new(),
             species: Default::default(),
+            holders: Default::default(),
+            places: Default::default(),
         };
         let mut great = place(1, "peak", "summit", Bounds(2e3, 2e3, 3e3, 3e3));
         great.attributes["individual"] = json!({"salience": 5_900.});
@@ -610,10 +787,13 @@ mod tests {
         let mut namer = Namer {
             k: &k,
             families: None,
-            cultures: None,
+            lang_lookup: None,
+            culture_lookup: None,
             biota: Some(&biota),
             taken: BTreeSet::new(),
             species: Default::default(),
+            holders: Default::default(),
+            places: Default::default(),
         };
         let named = |namer: &mut Namer, n: u8| {
             let mut o = place(n, "grounds", "herd-range", Bounds(0., 0., 1., 1.));
@@ -646,6 +826,132 @@ mod tests {
         assert_eq!(wood["name"], format!("Wood {lineage}"));
         let cap = named(&mut namer, 21);
         assert_eq!(cap["name"], cap["taxa"][0]["name"]);
+        // A map that settles the world's living kinds first names each alike, whichever
+        // it shows and in whatever order.
+        let mut other = Namer {
+            k: &k,
+            families: None,
+            lang_lookup: None,
+            culture_lookup: None,
+            biota: Some(&biota),
+            taken: BTreeSet::new(),
+            species: Default::default(),
+            holders: Default::default(),
+            places: Default::default(),
+        };
+        other.settle(None).unwrap();
+        assert_eq!(named(&mut other, 21), cap);
+        assert_eq!(named(&mut other, 12), wood);
+    }
+
+    /// The wildlife places the world fixed are named among all of the world's others, so
+    /// a refined map that shows a few of them, in another order and after places of its
+    /// own, names each as the world does: no two lairs or groves share a name, and a
+    /// kind's first herd ground is known by the kind on every map, its second unnamed.
+    #[test]
+    fn a_fixed_place_keeps_its_name_on_every_map() {
+        use atlas_generation_v2::ecology::Kingdom;
+        let k = NativeGeos::new(0.01).unwrap();
+        let families = west_and_east(
+            family(1, "fjords", Bounds(0., 0., 1e4, 1e4)),
+            family(2, "costa", Bounds(1e5, 0., 1.1e5, 1e4)),
+        );
+        let herd = Id::v5(Id::NIL, b"herd");
+        let mut biota = Biota::default();
+        biota.taxa = vec![Taxon {
+            id: herd,
+            parent: None,
+            rank: Rank::Species,
+            kingdom: Kingdom::Animal,
+            epithet: Epithet::Known("aurochs".into()),
+            descriptor: "aurochs".into(),
+            origin: [0., 0.],
+            voice: None,
+        }];
+        // Enough holders in two languages that some first draws are bound to meet, and
+        // two herd grounds of one kind.
+        let fixed: Vec<Fixed> = (0..400u16)
+            .map(|n| Fixed {
+                id: Id::v5(Id::NIL, &n.to_be_bytes()),
+                at: [f64::from(n % 11) * 1e4 + 5e3, 5e3],
+                kind: match n % 5 {
+                    _ if n < 2 => "herd-range",
+                    0 => "grove",
+                    _ => "lair",
+                }
+                .into(),
+                species: herd,
+            })
+            .collect();
+        let namer = || {
+            let mut namer = Namer {
+                k: &k,
+                families: Some(&families),
+                lang_lookup: Some(families.lookup(&k).unwrap()),
+                culture_lookup: None,
+                biota: Some(&biota),
+                taken: BTreeSet::new(),
+                species: Default::default(),
+                holders: Default::default(),
+                places: Default::default(),
+            };
+            namer.settle(Some(&fixed)).unwrap();
+            namer
+        };
+        let shown = |f: &Fixed| {
+            let [x, y] = f.at;
+            let class = match f.kind.as_str() {
+                "herd-range" => "grounds",
+                other => other,
+            };
+            Offer {
+                id: f.id,
+                layer: "wildlife".into(),
+                kind: f.kind.clone(),
+                geometry: rectangle(Bounds(x - 1e3, y - 1e3, x + 1e3, y + 1e3)),
+                owner: "test".into(),
+                attributes: json!({ "place": class }),
+            }
+        };
+        let mut world = namer();
+        let names: Vec<Option<String>> = fixed
+            .iter()
+            .map(|f| {
+                let mut o = shown(f);
+                world.name(&mut o).unwrap();
+                name(&o).map(str::to_owned)
+            })
+            .collect();
+        assert_eq!(names[0].as_deref(), Some("Aurochs Grounds"));
+        assert_eq!(names[1], None);
+        let homes: Vec<&String> = names[2..].iter().map(|n| n.as_ref().unwrap()).collect();
+        assert_eq!(homes.iter().collect::<BTreeSet<_>>().len(), homes.len());
+        assert!(homes.iter().any(|n| n.ends_with("'s Grove")));
+        // Some holders met another's first draw, and were named again.
+        let redrawn = fixed[2..]
+            .iter()
+            .zip(&homes)
+            .filter(|(f, named)| {
+                let mut alone = namer();
+                alone.taken.clear();
+                let home = if f.kind == "lair" { "Lair" } else { "Grove" };
+                let first = alone
+                    .draw_name(f.id, Position::XY(f.at), &f.kind, &|w| {
+                        format!("{w}'s {home}")
+                    })
+                    .unwrap();
+                first.map(|(_, place)| place).as_ref() != Some(**named)
+            })
+            .count();
+        assert!(redrawn > 0);
+        let mut region = namer();
+        let mut river = place(1, "river", "river", Bounds(2e3, 2e3, 3e3, 3e3));
+        region.name(&mut river).unwrap();
+        for (f, named) in fixed.iter().zip(&names).step_by(7).rev() {
+            let mut o = shown(f);
+            region.name(&mut o).unwrap();
+            assert_eq!(name(&o), named.as_deref());
+        }
     }
 
     /// A place is named in the voice of the family whose land it lies in, with its class's
@@ -660,10 +966,13 @@ mod tests {
         let namer = || Namer {
             k: &k,
             families: Some(&families),
-            cultures: None,
+            lang_lookup: Some(families.lookup(&k).unwrap()),
+            culture_lookup: None,
             biota: None,
             taken: BTreeSet::new(),
             species: Default::default(),
+            holders: Default::default(),
+            places: Default::default(),
         };
         let expect = |f: &Family, o: &Offer| {
             let names = Names::atlas();

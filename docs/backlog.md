@@ -26,6 +26,14 @@ the viewer, storage, publication and CI).
 
 ## World generation
 
+- [ ] **Tier 2 NameForge phonotactic engine in `crates/atlas-names`.** Port the full
+      `phonology -> morphology -> style` generator from historical `packages/name-forge`
+      (commit `4cbf7ca8`) into `crates/atlas-names` so emergent non-catalogue `FolkKind`s
+      and deep language branches can synthesize distinct phoneme inventories, syllable
+      templates, and compound morphologies rather than relying solely on Tier 1 Markov
+      interpolation, substrate-root + superstrate-ending compounding, and 1-step curated
+      drift over the five bundled corpora ([ADR 0025](adr/0025-cultures-languages-faiths-on-forming.md)).
+
 - [ ] **37. Return each process group to the registry.** Registered today: the people's
       meeting with the ground through history and their pass on the land (trade, feeding,
       growth, gathering, built ground and its upkeep); a City's template, major works and

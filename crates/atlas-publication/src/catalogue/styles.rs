@@ -60,6 +60,7 @@ pub fn style(layer: &Layer) -> MapVectorStyle {
                 | "ice"
                 | "geology"
                 | "biomes"
+                | "soils"
                 | "wildlife"
                 | "climate"
                 | "cultures"

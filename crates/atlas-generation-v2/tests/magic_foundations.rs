@@ -5,7 +5,7 @@ use atlas_generation_v2::{
     magic_foundations::{MagicSources, SourceBody, SourceControls, SourceKind, SourceRequest},
     scale::Geography,
     spatial::Graph,
-    structure::{Corridor, Material, Province, Structure},
+    structure::{Corridor, Crust, Province, Structure},
 };
 use atlas_gis::geometry::NativeGeos;
 use atlas_map::{
@@ -24,13 +24,13 @@ fn terrain() -> Terrain {
         origin: Default::default(),
         pinned: false,
     });
-    let rock = |name: &str, material, b: Bounds, graph| {
+    let rock = |name: &str, crust, b: Bounds, graph| {
         Arc::new(Province {
             id: Id::from_name(name),
             parent: land.id,
             geometry: rectangle(b),
             center: [(b.0 + b.2) / 2., (b.1 + b.3) / 2.],
-            material,
+            crust,
             bearing: 0.,
             length: b.2 - b.0,
             corridors: graph,
@@ -44,10 +44,10 @@ fn terrain() -> Terrain {
     )
     .unwrap();
     let provinces = vec![
-        rock("continental rift", Material::Volcanic, continent, faults),
+        rock("continental rift", Crust::Volcanic, continent, faults),
         rock(
             "ocean floor",
-            Material::OceanBasalt,
+            Crust::OceanBasalt,
             Bounds(325_000., 0., 575_000., 300_000.),
             Graph::default(),
         ),

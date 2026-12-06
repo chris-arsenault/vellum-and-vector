@@ -1,21 +1,24 @@
 //! Aurora: a charge that falls from the sky toward cold ground and gathers in ice. Thick,
-//! old ice holds it; thin ice and warm ground let it drain toward colder ground, and warm
-//! ground loses it. Ground the old ice sheets covered keeps some of it long after the ice
-//! has gone. Where it holds, ice outlasts its climate, the ground cools and the rock
-//! weakens; where it falls away at the ice's edge, the preserved ground thaws into a
-//! fertile strip.
+//! old ice holds it; thin ice lets it drain toward colder ground, and warm ground loses
+//! it. Ground the old ice sheets covered keeps some of it long after the ice has gone.
+//! Where it holds, ice outlasts its climate, the ground cools and the rock weakens; where
+//! it falls away at the ice's edge, the preserved ground thaws into a fertile strip.
+//!
+//! Each landscape is the shape of what holds it. Charged ice is the ice body itself;
+//! rime ground is the plume of what thin ice lets go, carried down the cold; the melt line
+//! is the shore just outside charged ice; a cold valley is the old ice field that still
+//! holds charge.
 use super::{
-    lattice::{Lattice, Region},
-    meeting::meet,
+    meeting::{meet, of_kinds},
     *,
 };
 use crate::{
-    chance::{seep, Chance, Noise},
+    forming::{plume, shore, Carry},
     geography::Upstream,
-    hydrology::IceGeography,
+    hydrology::{HydroFeature, IceGeography},
     magic_foundations::{MagicSources, SourceBody},
 };
-use atlas_map::Position;
+use atlas_map::spatial::Overlay;
 #[cfg(test)]
 #[path = "aurora_tests.rs"]
 mod tests;
@@ -25,28 +28,40 @@ const HOLD_ICE_CAP: f64 = 1.;
 const HOLD_GLACIER: f64 = 0.75;
 const HOLD_SNOWFIELD: f64 = 0.35;
 const HOLD_RELICT: f64 = 0.3;
-/// How firmly bare ground holds charge at its coldest.
-const HOLD_COLD_GROUND: f64 = 0.15;
-/// Metres charge can drain toward the cold, a station a round, and the share of what thin
-/// ground does not hold that moves toward colder ground in a round.
-const DRAIN_REACH_M: f64 = 300_000.;
-const DRAIN_SHARE: f64 = 0.5;
-/// The share warm ground loses each round at its warmest.
+/// The share of the sky's charge ground catches without holding any, and how much more
+/// it catches the more firmly it holds.
+const CATCH: [f64; 2] = [0.3, 0.7];
+/// The share of its charge ground loses at its warmest, and the mean warmth at which it
+/// is warmest.
 const WARM_LOSS: f64 = 0.3;
+const WARMEST_C: f64 = 15.;
+/// Metres drained charge runs toward the cold before it falls to a third, and the most it
+/// runs.
+const DRAIN_FADE_M: f64 = 100_000.;
+const DRAIN_REACH_M: f64 = 300_000.;
 /// Charge that makes charged ice, rime ground off the ice, and a cold valley on the
 /// ground old ice left.
 const CHARGED_ICE: f64 = 0.15;
 const RIME: f64 = 0.08;
 const RELICT_COLD: f64 = 0.06;
-/// The fall in charge across an ice edge that marks a melt line.
+/// The fall in charge across an ice edge that marks a melt line, and the metres beyond
+/// the edge its meltwater thaws.
 const MELT_LINE_FALL: f64 = 0.1;
+const MELT_STRIP_M: f64 = 6_000.;
 /// Degrees full charge cools the air, and the most of its melt charged ice keeps.
 const COOLING_C: f64 = 3.;
 const MOST_KEPT: f64 = 0.6;
-/// The least Fire warmth and Aurora charge that strain against each other into a
-/// cracked rim where they meet.
-const RIM_WARMTH_C: f64 = 0.5;
-const RIM_CHARGE: f64 = 0.08;
+
+/// Degrees warmer and millimetres wetter an Aurora landscape makes the air over it: its
+/// charge cools it.
+pub(super) fn air(kind: LandscapeKind, strength: f64) -> (f64, f64) {
+    match kind {
+        LandscapeKind::ChargedIce | LandscapeKind::RimeGround | LandscapeKind::RelictColdValley => {
+            (-COOLING_C * strength, 0.)
+        }
+        _ => (0., 0.),
+    }
+}
 
 pub(super) fn realize(
     g: &Ground<'_>,
@@ -75,239 +90,214 @@ pub(super) fn gather(
     i: &Inputs<'_>,
     c: &CraftControls,
 ) -> Result<CraftProduct, String> {
-    let l = Lattice::new(g);
-    let held = Holding::new(g, &l, i.ice)?;
-    let charge = drain(&l, &held, c);
     let mut out = CraftProduct::default();
-    landscapes(&l, &held, &charge, &mut out)?;
+    let bodies: Vec<(&HydroFeature, f64)> = i
+        .ice
+        .records
+        .iter()
+        .filter_map(|r| hold(&r.kind).map(|h| (r, h)))
+        .collect();
+    let living: Vec<Geometry> = bodies
+        .iter()
+        .filter(|(r, _)| r.kind != "relict-icefield")
+        .map(|(r, _)| r.geometry.clone())
+        .collect();
+    let iced = union(g.k(), &living)?;
+    for &(body, hold) in &bodies {
+        let charge = Charge::of(g, body, hold, c)?;
+        if body.kind == "relict-icefield" {
+            relict(g, body, charge, iced.as_ref(), &mut out)?;
+        } else {
+            charged(g, body, charge, &mut out)?;
+            rime(g, body, charge, c, iced.as_ref(), &mut out)?;
+        }
+    }
     if let Some(fire) = i.fire {
-        rims(&l, &charge, fire, &mut out)?;
+        rims(g, fire, &mut out)?;
     }
     bind(i, &mut out);
-    let cooling: Vec<f64> = charge.iter().map(|q| -COOLING_C * q.min(1.)).collect();
-    out.air = Some(l.air(&cooling, &vec![0.; l.len()]));
-    out.field = Some(l.field(&charge));
     Ok(out)
 }
-
-/// How firmly each station holds charge, the ice over it, and whether old ice covered it.
-struct Holding {
-    hold: Vec<f64>,
-    ice: Vec<Option<Id>>,
-    relict: Vec<bool>,
+/// How firmly ice of a kind holds charge, if it is ice Aurora gathers in.
+fn hold(kind: &str) -> Option<f64> {
+    Some(match kind {
+        "ice-cap" => HOLD_ICE_CAP,
+        "glacier" => HOLD_GLACIER,
+        "snowfield" => HOLD_SNOWFIELD,
+        "relict-icefield" => HOLD_RELICT,
+        _ => return None,
+    })
 }
-impl Holding {
-    fn new(g: &Ground<'_>, l: &Lattice<'_, '_>, ice: &IceGeography) -> Result<Self, String> {
-        let k = g.d.kernel;
-        let points: Vec<_> = g.m.points.iter().copied().map(Position::XY).collect();
-        let grain = Noise::new(
-            Chance::for_seed(g.seed, "aurora ice grain"),
-            l.spacing() * 2.,
-            4,
-        );
-        let mut hold: Vec<f64> = (0..l.len())
-            .map(|i| {
-                let t = g.m.sites[i].climate.temperature_c;
-                if l.land(i) {
-                    HOLD_COLD_GROUND * (-t / 10.).clamp(0., 1.)
-                } else {
-                    0.
-                }
-            })
-            .collect();
-        let mut under = vec![None; l.len()];
-        let mut relict = vec![false; l.len()];
-        for r in &ice.records {
-            let kind = match r.kind.as_str() {
-                "ice-cap" => HOLD_ICE_CAP,
-                "glacier" => HOLD_GLACIER,
-                "snowfield" => HOLD_SNOWFIELD,
-                "relict-icefield" => HOLD_RELICT,
-                _ => continue,
-            };
-            let Some(area) = k
-                .buffer(&r.geometry, 0.)?
-                .and_then(atlas_map::regions::polygon)
-            else {
-                continue;
-            };
-            for (n, inside) in k.covers_points(&area, &points)?.into_iter().enumerate() {
-                if !inside || !g.m.active.has(n) {
-                    continue;
-                }
-                // Ice is uneven: its grain varies how firmly each part of it holds.
-                let firm = kind * (0.7 + 0.6 * grain.unit(g.m.points[n]));
-                if r.kind == "relict-icefield" {
-                    relict[n] = true;
-                } else if under[n].is_none() || firm > hold[n] {
-                    under[n] = Some(r.id);
-                }
-                hold[n] = hold[n].max(firm.min(1.));
-            }
-        }
+/// What an ice body does with the charge that falls on it: what it keeps, and what it
+/// lets drain toward colder ground.
+#[derive(Clone, Copy)]
+struct Charge {
+    kept: f64,
+    drained: f64,
+}
+impl Charge {
+    /// The sky's charge over the body's heart, caught the more the more firmly the body
+    /// holds; it keeps its hold's share, less what its warmth loses, and lets the rest go.
+    fn of(
+        g: &Ground<'_>,
+        body: &HydroFeature,
+        hold: f64,
+        c: &CraftControls,
+    ) -> Result<Self, String> {
+        let heart = crate::spatial::xy(g.k().interior_position(&body.geometry)?);
+        let air = g.site(heart)?.climate;
+        let caught = air.aurora_potential * c.strength * (CATCH[0] + CATCH[1] * hold);
+        let warm = (air.temperature_c / WARMEST_C).clamp(0., 1.);
         Ok(Self {
-            hold,
-            ice: under,
-            relict,
+            kept: caught * hold * (1. - WARM_LOSS * warm),
+            drained: caught * (1. - hold),
         })
     }
 }
-
-/// Charge falls from the sky by each station's supply onto ground that can hold it,
-/// then drains round by round toward colder ground through what does not hold it, warm
-/// ground losing some each round; it gathers where it is held.
-fn drain(l: &Lattice<'_, '_>, held: &Holding, c: &CraftControls) -> Vec<f64> {
-    let sites = &l.g.m.sites;
-    let mut charge: Vec<f64> = (0..l.len())
-        .map(|i| {
-            if l.land(i) {
-                sites[i].climate.aurora_potential * c.strength * (0.3 + 0.7 * held.hold[i])
-            } else {
-                0.
-            }
-        })
-        .collect();
-    // Each station drains toward its coldest neighbour that is colder than itself.
-    let colder: Vec<Option<usize>> = (0..l.len())
-        .map(|i| {
-            let t = |j: usize| sites[j].climate.temperature_c;
-            l.neighbors(i)
-                .filter(|&(j, _)| l.land(j) && t(j) < t(i))
-                .min_by(|a, b| t(a.0).total_cmp(&t(b.0)))
-                .map(|(j, _)| j)
-        })
-        .collect();
-    let spread = DRAIN_SHARE * c.extent.min(2.) * 0.5;
-    for _ in 0..l.rounds(DRAIN_REACH_M) {
-        let mut next = charge.clone();
-        for i in (0..l.len()).filter(|&i| l.land(i)) {
-            let warm = (sites[i].climate.temperature_c / 15.).clamp(0., 1.);
-            next[i] -= charge[i] * WARM_LOSS * warm;
-            if let Some(j) = colder[i] {
-                let moving = charge[i] * (1. - held.hold[i]) * DRAIN_SHARE;
-                next[i] -= moving;
-                next[j] += moving;
-            }
-        }
-        charge = next;
-        seep(l, &mut charge, spread, |i| {
-            if l.land(i) {
-                1. - held.hold[i]
-            } else {
-                0.
-            }
-        });
-    }
-    charge.iter().map(|q| q.max(0.)).collect()
-}
-
-/// The ground the charge gathered on: charged ice, rime ground about it, cold valleys on
-/// ground old ice left, and the melt line where charge falls away at the ice's edge.
-fn landscapes(
-    l: &Lattice<'_, '_>,
-    held: &Holding,
-    charge: &[f64],
+/// A body that keeps enough charge is charged ice: it outlasts its climate, keeping a
+/// share of its melt; past the fall at its edge, a melt line thaws the ground beside it.
+fn charged(
+    g: &Ground<'_>,
+    body: &HydroFeature,
+    charge: Charge,
     out: &mut CraftProduct,
 ) -> Result<(), String> {
-    let where_ = |keep: &dyn Fn(usize) -> bool, least: f64| -> Vec<f64> {
-        (0..l.len())
-            .map(|i| {
-                if l.land(i) && keep(i) {
-                    charge[i] - least
-                } else {
-                    -1.
-                }
-            })
-            .collect()
-    };
-    let iced = |i: usize| held.ice[i].is_some();
-    let melt: Vec<f64> = (0..l.len())
-        .map(|i| {
-            if !l.land(i) || iced(i) {
-                return -1.;
-            }
-            l.neighbors(i)
-                .filter(|&(j, _)| iced(j))
-                .map(|(j, _)| charge[j] - charge[i] - MELT_LINE_FALL)
-                .reduce(f64::max)
-                .unwrap_or(-1.)
-        })
-        .collect();
-    let kinds = [
-        (
-            LandscapeKind::ChargedIce,
-            where_(&iced, CHARGED_ICE),
-            CHARGED_ICE,
-        ),
-        (
-            LandscapeKind::RimeGround,
-            where_(&|i| !iced(i) && !held.relict[i], RIME),
-            RIME,
-        ),
-        (
-            LandscapeKind::RelictColdValley,
-            where_(&|i| !iced(i) && held.relict[i], RELICT_COLD),
-            RELICT_COLD,
-        ),
-        (LandscapeKind::MeltLine, melt, MELT_LINE_FALL),
-    ];
-    for (kind, values, floor) in kinds {
-        for Region { cells, geometry } in l.regions(&values, true)? {
-            let mean = cells.iter().map(|&i| charge[i]).sum::<f64>() / cells.len() as f64;
-            let id = Id::v5(l.g.d.id("aurora", cells[0]), format!("{kind:?}").as_bytes());
-            match kind {
-                LandscapeKind::ChargedIce => {
-                    if let Some(ice) = cells.iter().find_map(|&i| held.ice[i]) {
-                        out.changes.push(WorldChange::PreserveIce {
-                            cause: id,
-                            ice,
-                            geometry: geometry.clone(),
-                            fraction: (mean * 1.2).clamp(0., MOST_KEPT),
-                        });
-                    }
-                }
-                LandscapeKind::RelictColdValley => out.changes.push(WorldChange::Rock {
-                    cause: id,
-                    geometry: geometry.clone(),
-                    alteration: GroundAlteration::WeakenedRock,
-                }),
-                _ => {}
-            }
-            out.landscapes.push(Landscape {
-                id,
-                source: id,
-                carrier: cells.iter().find_map(|&i| held.ice[i]).unwrap_or(id),
-                kind,
-                geometry,
-                strength: (mean / (floor * 4.)).clamp(0.05, 1.),
-                reach_m: l.spacing(),
-            });
-        }
+    if charge.kept < CHARGED_ICE {
+        return Ok(());
+    }
+    let id = Id::v5(body.id, b"charged ice");
+    out.changes.push(WorldChange::PreserveIce {
+        cause: id,
+        ice: body.id,
+        geometry: body.geometry.clone(),
+        fraction: (charge.kept * 1.2).clamp(0., MOST_KEPT),
+    });
+    out.landscapes.push(Landscape {
+        id,
+        source: id,
+        carrier: body.id,
+        kind: LandscapeKind::ChargedIce,
+        geometry: body.geometry.clone(),
+        strength: charge.kept.min(1.),
+        reach_m: g.mesh_m(),
+    });
+    if charge.kept < MELT_LINE_FALL {
+        return Ok(());
+    }
+    let k = g.k();
+    let strip = shore(
+        k,
+        &body.geometry,
+        &|_, _| MELT_STRIP_M,
+        false,
+        &g.edge("melt lines"),
+    )?;
+    if let Some(geometry) = strip.map(|s| g.ashore(&s)).transpose()?.flatten() {
+        out.landscapes.push(Landscape {
+            id: Id::v5(body.id, b"melt line"),
+            source: id,
+            carrier: body.id,
+            kind: LandscapeKind::MeltLine,
+            geometry,
+            strength: charge.kept.min(1.),
+            reach_m: MELT_STRIP_M,
+        });
     }
     Ok(())
 }
-
-/// Where Fire's warmth and Aurora's charge both hold ground, they strain against each
-/// other, and the ground between cracks: a thermal rim of cracked ground.
-fn rims(
-    l: &Lattice<'_, '_>,
-    charge: &[f64],
-    fire: &CraftProduct,
+/// What thin ice lets go runs down the cold from its edge over the land beside it, as far
+/// as it stays enough to rime the ground.
+fn rime(
+    g: &Ground<'_>,
+    body: &HydroFeature,
+    charge: Charge,
+    c: &CraftControls,
+    iced: Option<&Geometry>,
     out: &mut CraftProduct,
 ) -> Result<(), String> {
-    let Some(warmth) = &fire.field else {
+    if charge.drained <= RIME {
+        return Ok(());
+    }
+    let k = g.k();
+    let reach_m = (DRAIN_FADE_M * (charge.drained / RIME).ln() * c.extent).min(DRAIN_REACH_M);
+    let edge = g.rim(&body.geometry)?;
+    let carry = Carry {
+        reach_m,
+        step_m: g.mesh_m() / 2.,
+        width_m: 2. * g.mesh_m(),
+        spread: 0.3,
+    };
+    let colder = |p: Point| down_the_cold(g, p);
+    let Some(run) = plume(k, &edge, &colder, carry, &g.edge("rime ground"))? else {
         return Ok(());
     };
-    let strain: Vec<f64> = (0..l.len())
-        .map(|i| {
-            if !l.land(i) {
-                return -1.;
-            }
-            let w = warmth.at(l.g.m.points[i]);
-            (w / RIM_WARMTH_C).min(charge[i] / RIM_CHARGE) - 1.
-        })
-        .collect();
-    for (cause, geometry) in meet(l, &strain, &fire.landscapes, Reaction::CrackedRim, out)? {
+    let off_ice = match iced {
+        Some(ice) => areal(k.overlay(&run, ice, Overlay::Difference)?)?,
+        None => Some(run),
+    };
+    let Some(geometry) = off_ice.map(|r| g.ashore(&r)).transpose()?.flatten() else {
+        return Ok(());
+    };
+    let id = Id::v5(body.id, b"rime ground");
+    out.landscapes.push(Landscape {
+        id,
+        source: Id::v5(body.id, b"charged ice"),
+        carrier: body.id,
+        kind: LandscapeKind::RimeGround,
+        geometry,
+        strength: charge.drained.min(1.),
+        reach_m,
+    });
+    Ok(())
+}
+/// The way the air grows colder at `p`, as a unit heading; none where it is level.
+fn down_the_cold(g: &Ground<'_>, p: Point) -> Result<Option<Point>, String> {
+    g.falling(p, &|s| s.climate.temperature_c)
+}
+/// Ground old ice left that still holds charge stays cold, its rock weakened.
+fn relict(
+    g: &Ground<'_>,
+    body: &HydroFeature,
+    charge: Charge,
+    iced: Option<&Geometry>,
+    out: &mut CraftProduct,
+) -> Result<(), String> {
+    if charge.kept < RELICT_COLD {
+        return Ok(());
+    }
+    let k = g.k();
+    let bare = match iced {
+        Some(ice) => areal(k.overlay(&body.geometry, ice, Overlay::Difference)?)?,
+        None => Some(body.geometry.clone()),
+    };
+    let Some(geometry) = bare.map(|b| g.ashore(&b)).transpose()?.flatten() else {
+        return Ok(());
+    };
+    let id = Id::v5(body.id, b"cold valley");
+    out.changes.push(WorldChange::Rock {
+        cause: id,
+        geometry: geometry.clone(),
+        alteration: GroundAlteration::WeakenedRock,
+    });
+    out.landscapes.push(Landscape {
+        id,
+        source: id,
+        carrier: body.id,
+        kind: LandscapeKind::RelictColdValley,
+        geometry,
+        strength: charge.kept.min(1.),
+        reach_m: g.mesh_m(),
+    });
+    Ok(())
+}
+/// Where Fire's warm ground and Aurora's charged ground overlap, they strain against each
+/// other, and the ground between cracks: a thermal rim of cracked ground.
+fn rims(g: &Ground<'_>, fire: &CraftProduct, out: &mut CraftProduct) -> Result<(), String> {
+    use LandscapeKind::*;
+    let warm = of_kinds(&fire.landscapes, &[ActiveVein, EmberGround, ThawBelt]);
+    let own = out.landscapes.clone();
+    let cold = of_kinds(&own, &[ChargedIce, RimeGround, RelictColdValley]);
+    for (cause, geometry) in meet(g, &warm, &cold, Reaction::CrackedRim, out)? {
         out.changes.push(WorldChange::Rock {
             cause,
             geometry,

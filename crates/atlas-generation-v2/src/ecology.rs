@@ -1,17 +1,20 @@
-//! Ecology: the living landscape and what nature offers on it. Each owner works on the
-//! drainage station mesh the crafts and languages use, sampled once by soils into a
-//! landscape every later owner shares: where each station stands on its hillslope, how
-//! far above its drainage, what was laid there. Soils build the rooting ground on it,
-//! biomes the ecological regimes the ground and air admit, biogeography the world's own
-//! species, cover the plant and fungal communities and their stands, fauna the wildlife
-//! ranges, and resources the natural opportunities and hazards. Values live on stations,
-//! so a question at a point is a lookup; outlines are traced only where a map shows them
-//! or a later process needs an area.
+//! Ecology: the living landscape and what nature offers on it. Every owner works on the
+//! map's places (regions.rs): its natural regions — the land divided at rock contacts,
+//! landform bodies and climate lines — the links between them, and the bodies earlier
+//! processes placed within and across them (river plains, lakes, salt pans, volcanoes,
+//! craft landscapes, the sea). Each place carries what it holds, the earlier products
+//! integrated over its shape. Soils give each place a catena and lay loess sheets,
+//! biomes give each place a regime, biogeography founds lineages across the places'
+//! links, cover stands on each place and dates the great scars, fauna feeds each place's
+//! animals and sets the lairs, and resources record what each place offers and
+//! threatens. A question at a point finds the place holding it. Ecology keeps no lattice
+//! of its own; the landscape survey (landscape.rs, stations.rs) is civilization's, which
+//! reads ecology by point at its stations.
 use crate::{
     chance::Chance,
     elevation::Terrain,
     hydrology::{Mesh, Reshaping},
-    spatial::{span, xy, Point},
+    spatial::{xy, Point},
     stage::ProcessFeature,
 };
 use atlas_map::{
@@ -25,19 +28,27 @@ use serde_json::json;
 
 mod bestiary;
 mod cover;
+mod danger;
 mod fauna;
 mod habitats;
 mod landscape;
 mod lineages;
+mod regions;
 mod resources;
 mod signatures;
 mod soils;
 mod species;
 mod stations;
+mod trace;
 pub use cover::*;
+pub use danger::{Danger, Dangerous};
 pub use fauna::*;
 pub use habitats::*;
 pub use landscape::*;
+pub use regions::{
+    Body, BodyKind, Character, Conditions, Edge, Level, Link, NaturalRegion, NaturalRegions, Place,
+    Places, RegionControls, Relief, Warmth, Wetness, POSITIONS,
+};
 pub use resources::*;
 pub use soils::*;
 pub use species::*;
@@ -93,7 +104,8 @@ impl Atmosphere {
         self.annual_mm * (1. + 0.35 * self.fog.clamp(0., 1.)) / self.demand_mm.max(1.)
     }
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum SupportKind {
     River,
     Lake,
@@ -112,6 +124,18 @@ pub enum SupportKind {
     Hallowed,
     Confluence,
     Exclusion,
+}
+impl SupportKind {
+    /// The deposit a support of this kind lays on the ground it covers.
+    pub fn laid(self) -> Option<atlas_materials::Deposit> {
+        use atlas_materials::Deposit;
+        match self {
+            Self::Floodplain | Self::Alluvium => Some(Deposit::Alluvium),
+            Self::GlacialTill => Some(Deposit::Till),
+            Self::ShoreDeposit => Some(Deposit::Shore),
+            _ => None,
+        }
+    }
 }
 /// A thing earlier processes made that ecology stands on: water, deposits, ice, a
 /// craft's landscape, or ground a later process reserved.
@@ -190,10 +214,7 @@ impl<'a> Domain<'a> {
     }
     /// Metres between terrain samples on this map.
     fn fidelity(&self) -> f64 {
-        self.terrain
-            .sampling_metres
-            .unwrap_or(span(self.frame) * 0.002)
-            .max(0.1)
+        self.terrain.reading_m()
     }
     fn id(&self, role: &str, i: usize) -> Id {
         self.lineage.own(role, &i.to_string())
@@ -278,6 +299,126 @@ impl<'a, T: Copy> Zones<'a, T> {
             .max()
             .map(|i| &self.zones[i]))
     }
+}
+/// Items joined into groups, each group known by its least member: places that meet and
+/// share something, joined across their links.
+pub(crate) struct Joins(Vec<usize>);
+impl Joins {
+    pub fn new(n: usize) -> Self {
+        Self((0..n).collect())
+    }
+    pub fn root(&mut self, mut i: usize) -> usize {
+        while self.0[i] != i {
+            self.0[i] = self.0[self.0[i]];
+            i = self.0[i];
+        }
+        i
+    }
+    pub fn join(&mut self, a: usize, b: usize) {
+        let (ra, rb) = (self.root(a), self.root(b));
+        self.0[ra.max(rb)] = ra.min(rb);
+    }
+    /// The groups of the items `keep` admits, each its members in order.
+    pub fn groups(&mut self, keep: impl Fn(usize) -> bool) -> Vec<Vec<usize>> {
+        let mut out = std::collections::BTreeMap::<usize, Vec<usize>>::new();
+        for i in (0..self.0.len()).filter(|&i| keep(i)) {
+            out.entry(self.root(i)).or_default().push(i);
+        }
+        out.into_values().collect()
+    }
+}
+/// How much the world's noise speeds and slows a feature growing over its ground, over
+/// swells of the feature's own breadth.
+const CORE_PACE: f64 = 0.4;
+/// The edge warp's pull and broadest swell, in working mesh steps.
+const CORE_WARP: (f64, f64) = (1.5, 6.);
+
+/// The heart of a feature held over natural regions — a herd's range, dangerous country:
+/// grown (`crate::forming`) inside `ground`, the held regions joined, from the region of
+/// greatest `weight`, over each region as readily as its weight stands to the greatest,
+/// until it covers the regions' ground each counted by that share. So a feature strong
+/// over all its regions fills them, and one strong in a few fills those and thins out
+/// across the rest, its edge shaped by the world's noise rather than drawn along the
+/// regions' edges. None where no region has any weight.
+pub fn heart(
+    d: &Domain<'_>,
+    natural: &NaturalRegions,
+    ground: &Geometry,
+    held: &[usize],
+    weight: &dyn Fn(usize) -> f64,
+    cause: Id,
+) -> Result<Option<Geometry>, String> {
+    use crate::forming::{form, Extent, Ground, Seed, Style, Swell};
+    let k = d.k;
+    let Some(&best) = held
+        .iter()
+        .max_by(|&&a, &&b| weight(a).total_cmp(&weight(b)).then(b.cmp(&a)))
+    else {
+        return Ok(None);
+    };
+    let most = weight(best);
+    if most <= 0. {
+        return Ok(None);
+    }
+    let regions = &natural.regions;
+    let km2: f64 = held
+        .iter()
+        .map(|&n| (weight(n) / most).clamp(0., 1.) * regions[n].area_km2)
+        .sum();
+    let shapes: Vec<Geometry> = held.iter().map(|&n| regions[n].geometry.clone()).collect();
+    let index = k.index(&shapes)?;
+    let sample = |p: Point| -> Result<f64, String> {
+        let [x, y] = p;
+        Ok(index
+            .distances(Bounds(x, y, x, y), Position::XY(p))?
+            .into_iter()
+            .filter(|(_, d)| *d == 0.)
+            .map(|(i, _)| (weight(held[i]) / most).clamp(0., 1.))
+            .fold(0., f64::max))
+    };
+    let favour = |w: &f64| *w;
+    let toll = |_: &f64, _: &f64| 0.;
+    let mesh_m = d.fidelity();
+    let places = form(
+        k,
+        &Ground {
+            area: ground,
+            parts: &[],
+        },
+        &Style {
+            purpose: "the heart of a feature",
+            seed: id_seed(cause),
+            mesh_m,
+            sample: &sample,
+            favour: &favour,
+            toll: &toll,
+            drag: None,
+            seeds: vec![Seed {
+                at: crate::spatial::xy(k.interior_position(&regions[best].geometry)?),
+                cause: Some(cause),
+                km2,
+                reach_m: f64::INFINITY,
+            }],
+            scattered: None,
+            extent: Extent::Budget,
+            pace: Swell {
+                strength: CORE_PACE,
+                scale_m: (km2 * 1e6).sqrt(),
+            },
+            warp: Swell {
+                strength: CORE_WARP.0 * mesh_m,
+                scale_m: CORE_WARP.1 * mesh_m,
+            },
+        },
+    )?;
+    Ok(places.into_iter().next().map(|p| p.geometry))
+}
+/// The union of `shapes`, none where there are none.
+fn union(k: &dyn SpatialKernel, shapes: &[Geometry]) -> Result<Option<Geometry>, String> {
+    if shapes.is_empty() {
+        return Ok(None);
+    }
+    k.union_all(shapes)
 }
 fn finite_controls(values: &[f64]) -> Result<(), String> {
     if values.iter().all(|v| (0.0..=1.).contains(v)) {
