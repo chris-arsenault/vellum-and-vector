@@ -575,7 +575,9 @@ fn overland_edge_cost(
     if are_rivals(inputs.realms, a.center, b.center) {
         cost *= RIVAL_BORDER_MULT;
     }
-    if !controls.protected.is_empty() {
+    if !controls.protected.is_empty()
+        && (b.center[0] - a.center[0]).hypot(b.center[1] - a.center[1]) > 0.5
+    {
         let seg = line(&[a.center, b.center]);
         let hits = controls.protected.iter().any(|g| {
             inputs

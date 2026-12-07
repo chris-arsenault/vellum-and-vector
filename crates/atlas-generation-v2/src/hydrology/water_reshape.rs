@@ -156,7 +156,15 @@ fn deltas(
         let Some(drain) = f.drains[i].as_ref() else {
             continue;
         };
+        let min_basin = if d.spacing >= 1_000. {
+            m.area() * 12.
+        } else {
+            0.
+        };
         if ledger.left[i] <= 0.
+            || water.area[i] < min_basin
+            || m.sites[i].coast < 0.
+            || m.sites[i].height <= 0.
             || !matches!(drain.outlet.kind, OutletKind::Ocean | OutletKind::InlandSea)
         {
             continue;

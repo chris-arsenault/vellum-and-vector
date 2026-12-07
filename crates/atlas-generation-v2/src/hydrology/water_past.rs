@@ -38,13 +38,22 @@ impl WaterNetwork {
     /// it could not cross.
     fn drowned_valleys(&mut self, d: &Domain<'_>, low: f64) -> Result<(), String> {
         let mut valleys = vec![];
+        let mut carvings = vec![];
         // A region keeps the valleys its world drew.
         let kept: std::collections::BTreeSet<Id> = self.landforms.iter().map(|f| f.id).collect();
+        // Only substantial coastal trunks carve submerged shelf canyons; small test slabs
+        // (spacing < 1 km) still carve from any ocean-mouth reach.
+        let min_area = if d.spacing >= 1_000. {
+            d.spacing * d.spacing * 4.
+        } else {
+            0.
+        };
         for r in &self.reaches {
             // A river a region took from its world may reach the sea beyond the region.
             if r.downstream.is_some()
                 || !matches!(r.outlet.kind, OutletKind::Ocean)
                 || !d.holds(r.outlet.position)
+                || r.contributing_area_m2 < min_area
                 || kept.contains(&Id::v5(r.id, b"drowned valley"))
             {
                 continue;
@@ -60,8 +69,31 @@ impl WaterNetwork {
             let course = seaward(d, r.outlet.position, heading, low)?;
             if course.len() > 2 {
                 if let Some(g) = d.clip(&trace(&course))? {
+                    let id = Id::v5(r.id, b"drowned valley");
+                    // Carve the submerged canyon into seafloor bathymetry so underwater
+                    // river structures exist as terrain deformation rather than active
+                    // published river features.
+                    let radius_m = (r.width_m * 4.0).clamp(d.spacing * 0.12, d.spacing * 0.5);
+                    if let Some(support) = d
+                        .kernel
+                        .buffer(&g, radius_m)?
+                        .map(|s| d.clip(&s))
+                        .transpose()?
+                        .flatten()
+                    {
+                        let depth_m = (10. + 5. * (1. + r.runoff_m3_s.max(0.)).log10())
+                            .clamp(10., 25.);
+                        carvings.push(Amendment {
+                            cause: id,
+                            kind: Earthwork::ChannelBed,
+                            axis: g.clone(),
+                            support,
+                            radius_m,
+                            displacement_m: -depth_m,
+                        });
+                    }
                     valleys.push(HydroFeature::new(
-                        Id::v5(r.id, b"drowned valley"),
+                        id,
                         "geology",
                         "drowned-valley",
                         g,
@@ -70,6 +102,7 @@ impl WaterNetwork {
                 }
             }
         }
+        self.amendments.extend(carvings);
         self.landforms.extend(valleys);
         Ok(())
     }

@@ -525,6 +525,9 @@ fn inherit_parent_ways(
                 &clipped,
                 style,
             )?;
+            let Some(geom) = linear_only(geom) else {
+                continue;
+            };
             (geom, crossings, passes)
         } else {
             (clipped, vec![], vec![])
@@ -546,50 +549,71 @@ pub(super) fn clip_line(
     outline: &Geometry,
     geom: &Geometry,
 ) -> Result<Option<Geometry>, String> {
-    let Some(g) = kernel.overlay(geom, outline, Overlay::Intersection)? else {
+    let Some(clean) = linear_only(geom.clone()) else {
+        return Ok(None);
+    };
+    let Some(g) = kernel.overlay(&clean, outline, Overlay::Intersection)? else {
         return Ok(None);
     };
     let lines = linear_only(g);
     Ok(lines)
 }
 
-fn linear_only(g: Geometry) -> Option<Geometry> {
-    match g {
-        Geometry::LineString { coordinates } if coordinates.len() >= 2 => {
-            Some(Geometry::LineString { coordinates })
+fn clean_line(coordinates: Vec<Position>) -> Option<Vec<Position>> {
+    let mut out: Vec<Position> = Vec::with_capacity(coordinates.len());
+    for pos in coordinates {
+        let p = xy(pos);
+        if out.last().is_none_or(|&prev| {
+            let q = xy(prev);
+            (p[0] - q[0]).hypot(p[1] - q[1]) > 0.05
+        }) {
+            out.push(pos);
         }
-        Geometry::MultiLineString { mut coordinates } => {
-            coordinates.retain(|c| c.len() >= 2);
-            match coordinates.len() {
-                0 => None,
-                1 => Some(Geometry::LineString {
-                    coordinates: coordinates.pop().unwrap(),
-                }),
-                _ => Some(Geometry::MultiLineString { coordinates }),
+    }
+    let len: f64 = out
+        .windows(2)
+        .map(|w| {
+            let (a, b) = (xy(w[0]), xy(w[1]));
+            (b[0] - a[0]).hypot(b[1] - a[1])
+        })
+        .sum();
+    (out.len() >= 2 && len > 0.5).then_some(out)
+}
+
+fn linear_only(g: Geometry) -> Option<Geometry> {
+    let mut parts = vec![];
+    match g {
+        Geometry::LineString { coordinates } => {
+            if let Some(c) = clean_line(coordinates) {
+                parts.push(c);
             }
         }
+        Geometry::MultiLineString { coordinates } => {
+            parts.extend(coordinates.into_iter().filter_map(clean_line));
+        }
         Geometry::GeometryCollection { geometries } => {
-            let mut parts = vec![];
             for item in geometries {
                 match item {
-                    Geometry::LineString { coordinates } if coordinates.len() >= 2 => {
-                        parts.push(coordinates);
+                    Geometry::LineString { coordinates } => {
+                        if let Some(c) = clean_line(coordinates) {
+                            parts.push(c);
+                        }
                     }
                     Geometry::MultiLineString { coordinates } => {
-                        parts.extend(coordinates.into_iter().filter(|c| c.len() >= 2));
+                        parts.extend(coordinates.into_iter().filter_map(clean_line));
                     }
                     _ => {}
                 }
             }
-            match parts.len() {
-                0 => None,
-                1 => Some(Geometry::LineString {
-                    coordinates: parts.pop().unwrap(),
-                }),
-                _ => Some(Geometry::MultiLineString { coordinates: parts }),
-            }
         }
-        _ => None,
+        _ => return None,
+    }
+    match parts.len() {
+        0 => None,
+        1 => Some(Geometry::LineString {
+            coordinates: parts.pop().unwrap(),
+        }),
+        _ => Some(Geometry::MultiLineString { coordinates: parts }),
     }
 }
 

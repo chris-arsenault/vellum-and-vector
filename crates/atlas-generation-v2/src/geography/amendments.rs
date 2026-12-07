@@ -76,7 +76,7 @@ impl Geology {
         let precedes =
             |owner| consumer.is_none_or(|consumer| super::order(owner) < super::order(consumer));
         let mut terrain = self.terrain()?.clone();
-        if precedes(WaterNetwork::ID) {
+        if precedes(IceGeography::ID) {
             let land = self.land_before(k, consumer)?;
             if !Arc::ptr_eq(&land, &terrain.continents) {
                 let t = Arc::make_mut(&mut terrain);
@@ -122,7 +122,7 @@ impl Geology {
         self.land_before(k, None)
     }
     /// The land as `consumer` sees it: every coast change made before it applied.
-    fn land_before(
+    pub(super) fn land_before(
         &self,
         k: &dyn SpatialKernel,
         consumer: Option<&str>,

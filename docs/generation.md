@@ -438,7 +438,9 @@ episodes, so their evidence agrees:
 - **Lakes** fill each hollow again under the pluvial's climate. Where that lake stood
   higher, its dry bed and old shoreline remain.
 - **Rivers** that reach the open sea ran on down the shelf at the low stand. Their
-  drowned valleys lie off today's mouths.
+  drowned valleys carve bathymetric channels into the shelf off today's mouths
+  (`Earthwork::ChannelBed`) and are kept as `Reference` records rather than active
+  published river features.
 - **The high stand** left raised shores on low open coasts.
 - **Vents** carry a last eruption set by what feeds them: a moving structure, a spent
   one, or a hot spot's track, where they grow older with distance from its head. Time
@@ -605,8 +607,8 @@ gazetteer in `atlas-generation-v2`, which gives each kind one treatment:
   the place it joins into; a town's trade and the realm it holds with are shown on the
   town.
 
-Each product publishes a kind on its subject's layer: a river's plains, mouths, falls and
-drowned valleys on Rivers, a basin's flats and old shores on Lakes, ice and its relicts
+Each product publishes a kind on its subject's layer: a river's plains, mouths and falls
+on Rivers, a basin's flats and old shores on Lakes, ice and its relicts
 on Ice, coastlines and shore forms on Land and coasts, currents on Oceans and seas. The
 publication catalogue (`atlas-publication/src/catalogue.json`) gives every delivered
 kind its layer, group and label, and a reader finds it under layer, then group. A

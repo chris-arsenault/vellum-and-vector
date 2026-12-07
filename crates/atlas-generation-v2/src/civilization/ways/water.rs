@@ -136,8 +136,17 @@ pub(super) fn realize_river(
     id: Id,
     corr: &DemandCorridor,
 ) -> Result<RealizedWay, String> {
-    let pts = trace_river_chain(inputs, corr.from_pt, corr.to_pt)
+    let raw = trace_river_chain(inputs, corr.from_pt, corr.to_pt)
         .unwrap_or_else(|| vec![corr.from_pt, corr.to_pt]);
+    let mut pts: Vec<Point> = Vec::with_capacity(raw.len());
+    for p in raw {
+        if pts
+            .last()
+            .is_none_or(|&q| (p[0] - q[0]).hypot(p[1] - q[1]) > 0.05)
+        {
+            pts.push(p);
+        }
+    }
     if pts.len() < 2 {
         return Ok(None);
     }

@@ -253,7 +253,7 @@ impl super::mesh::Mesh {
             next = origins.next_set(i + 1);
             let Some(ids) = self.quad(i) else { continue };
             let vertices = self.basin_quad(d, ids, &flooded, level);
-            refine_quad(vertices, level, bed, &mut outline)?;
+            refine_quad(d, vertices, level, bed, &mut outline)?;
         }
         match outline.geometry()? {
             Some(g) => d.clip(&g),
@@ -463,6 +463,7 @@ fn refine_field(
     Ok(())
 }
 fn refine_quad(
+    d: &Domain<'_>,
     corners: [Vertex; 4],
     level: f64,
     bed: &CoastDistance<'_>,
@@ -484,7 +485,7 @@ fn refine_quad(
             let blend =
                 |values: [f64; 4]| weights.iter().zip(values).map(|(w, v)| w * v).sum::<f64>();
             let p = std::array::from_fn(|k| blend(corners.map(|c| c.p[k])));
-            let land = blend(corners.map(|c| c.level[1]));
+            let land = blend(corners.map(|c| c.level[1])).min(d.coast(p)?);
             let depth = level - bed(p)?;
             let assigned = weights
                 .iter()

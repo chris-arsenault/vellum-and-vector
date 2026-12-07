@@ -161,6 +161,7 @@ impl WaterNetwork {
         d: &Domain<'_>,
         c: &WaterControls,
         index: usize,
+        dry_land: Option<&Geometry>,
     ) -> Result<(), String> {
         let r = &self.reaches[index];
         let Some(path) = crate::spatial::trace_paths(&r.geometry).into_iter().next() else {
@@ -184,17 +185,8 @@ impl WaterNetwork {
                 feature("channel-surface", "rivers", surface);
             }
         }
-        let flood_width = r.width_m * (1.3 + 4. * c.floodplains) / (1. + 80. * r.slope);
-        if r.slope < 0.025 && c.floodplains > 0. {
-            if let Some(plain) = d
-                .kernel
-                .buffer(&r.geometry, flood_width)?
-                .map(|g| d.clip(&g))
-                .transpose()?
-                .flatten()
-            {
-                feature("floodplain", "geology", plain);
-            }
+        if let Some(plain) = floodplain_polygon(d, c, r, dry_land)? {
+            feature("floodplain", "geology", plain);
         }
         if upstream.permeability > 0.65
             && upstream.climate.rainfall_mm_year > 300.
@@ -232,6 +224,51 @@ impl WaterNetwork {
         Ok(())
     }
 }
+fn floodplain_polygon(
+    d: &Domain<'_>,
+    c: &WaterControls,
+    r: &Reach,
+    dry_land: Option<&Geometry>,
+) -> Result<Option<Geometry>, String> {
+    let min_flood_q = if d.spacing >= 1_000. {
+        (d.spacing * d.spacing * 0.01 / 31_557_600.).max(0.05)
+    } else {
+        0.
+    };
+    if r.slope >= 0.015 || r.runoff_m3_s < min_flood_q || c.floodplains <= 0. {
+        return Ok(None);
+    }
+    let flood_width = r.width_m * (1.3 + 4. * c.floodplains) / (1. + 80. * r.slope);
+    let Some(plain) = d
+        .kernel
+        .buffer(&r.geometry, flood_width)?
+        .map(|g| d.clip(&g))
+        .transpose()?
+        .flatten()
+    else {
+        return Ok(None);
+    };
+    let Some(land) = dry_land else {
+        return Ok(Some(plain));
+    };
+    Ok(d
+        .kernel
+        .overlay(&plain, land, Overlay::Intersection)?
+        .and_then(atlas_map::regions::polygon))
+}
+
+fn is_delta_mouth(d: &Domain<'_>, c: &WaterControls, r: &Reach, exposure: f64) -> bool {
+    let min_delta_area = if d.spacing >= 1_000. {
+        d.spacing * d.spacing * 12.
+    } else {
+        0.
+    };
+    r.contributing_area_m2 >= min_delta_area
+        && r.slope < 0.006
+        && exposure < (0.24 + 0.45 * c.deltas) / (1. + r.slope * 40.)
+        && r.runoff_m3_s > 0.2
+}
+
 fn waterfall(d: &Domain<'_>, path: &[Position]) -> Result<Option<Point>, String> {
     let mut fall = None;
     for seg in path.windows(2) {
@@ -262,8 +299,7 @@ fn mouth(
         let p = xy(path[path.len() - 2]);
         let length = (b[0] - p[0]).hypot(b[1] - p[1]).max(0.1);
         let v = [(b[0] - p[0]) / length, (b[1] - p[1]) / length];
-        let delta = s.climate.marine_exposure < (0.28 + 0.55 * c.deltas) / (1. + r.slope * 40.)
-            && r.runoff_m3_s > 0.2;
+        let delta = is_delta_mouth(d, c, r, s.climate.marine_exposure);
         feature(if delta { "delta" } else { "estuary" }, "geology", point(b));
         if delta {
             let size = (r.width_m * (6. + 5. * c.deltas)).min(length * 0.32);

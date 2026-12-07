@@ -42,8 +42,8 @@ impl Default for CoastControls {
         Self {
             count: 5,
             size_variation: 0.65,
-            land_fraction: 0.36,
-            fragmentation: 0.45,
+            land_fraction: 0.46,
+            fragmentation: 0.36,
             roughness: 0.55,
         }
     }

@@ -426,8 +426,9 @@ fn closed_basins_fill_flat_and_soluble_rock_turns_karst() {
 #[test]
 fn relict_ice_scours_hollows_that_fill_as_lakes() {
     let k = NativeGeos::new(0.01).unwrap();
-    // Cool and wet, too warm for ice today but within relict glaciation's reach.
-    let d = domain(&k, |p| ground(p, p[1] * 0.0008, 1200., 6.));
+    // Cool and wet upland shield, too warm for ice today but within relict glaciation's
+    // reach, high enough to remain dry land after glacial scouring and depression.
+    let d = domain(&k, |p| ground(p, 400. + p[1] * 0.0008, 1200., 6.));
     let ice = IceGeography::generate(
         &d,
         3,
@@ -450,4 +451,115 @@ fn relict_ice_scours_hollows_that_fill_as_lakes() {
         scoured.lakes.len(),
         bare.lakes.len()
     );
+}
+
+/// Ground depressed below sea level by ice or marked `drowned-ground` must never carry
+/// submarine rivers, lakes, or floodplains; all published river stages stay nonnegative.
+#[test]
+fn post_ice_drowned_seafloor_carries_no_rivers_or_lakes() {
+    let k = NativeGeos::new(0.01).unwrap();
+    let d = domain(&k, |p| ground(p, 40. + (p[1] - SHORE) * 0.0005, 1100., 10.));
+    let sunken_box = rectangle(Bounds(180_000., 120_000., 420_000., 280_000.));
+    let ice = IceGeography {
+        records: vec![HydroFeature::new(
+            Id::from_name("drowned-bay"),
+            "geology",
+            "drowned-ground",
+            sunken_box.clone(),
+            Id::NIL,
+        )],
+        amendments: vec![Amendment {
+            cause: Id::from_name("ice-depression"),
+            kind: Earthwork::ChannelBed,
+            axis: sunken_box.clone(),
+            support: sunken_box.clone(),
+            radius_m: 100_000.,
+            displacement_m: -220.,
+        }],
+        ..Default::default()
+    };
+    let water = run_after(&d, &ice);
+    for r in &water.reaches {
+        assert!(
+            r.stages_m[0] >= 0. && r.stages_m[1] >= 0.,
+            "negative stage on reach {:?}",
+            r.stages_m
+        );
+    }
+    for l in &water.lakes {
+        assert!(
+            l.stage_m > 0.,
+            "submarine lake emitted at stage {:.1} m",
+            l.stage_m
+        );
+        assert!(
+            !k.relation(&sunken_box, &l.geometry, Predicate::Covers)
+                .unwrap(),
+            "lake inside drowned-ground polygon"
+        );
+    }
+}
+
+/// Wrapping worlds must never drain off their north/south polar edges as External outlets,
+/// and no two published river reaches may properly cross each other.
+#[test]
+fn wrapping_world_has_no_polar_external_drains_and_zero_river_crossings() {
+    let k = NativeGeos::new(0.01).unwrap();
+    let mut d = domain(&k, |p| {
+        // A broad north-sloping coastal plain rising toward the polar top edge (y=400 km)
+        // with south ocean below y=SHORE (40 km).
+        let h = 15. + (p[1] - SHORE) * 0.0012 + ((p[0] - 300_000.) / 200_000.).powi(2) * 80.;
+        ground(p, h, 1200., 12.)
+    });
+    d.wrap = Some(600_000.);
+    let water = run(&d);
+    assert!(!water.reaches.is_empty(), "expected rivers on wet plain");
+    assert!(
+        water
+            .reaches
+            .iter()
+            .all(|r| r.outlet.kind != OutletKind::External),
+        "wrapping World must not emit External polar drains"
+    );
+    for (i, a) in water.reaches.iter().enumerate() {
+        let a_ends = line_endpoints(&a.geometry);
+        for b in &water.reaches[i + 1..] {
+            let b_ends = line_endpoints(&b.geometry);
+            let interior_hits = k
+                .crossings(&a.geometry, &b.geometry)
+                .unwrap()
+                .into_iter()
+                .filter(|hit| {
+                    let pt = xy(*hit);
+                    !a_ends
+                        .iter()
+                        .chain(&b_ends)
+                        .any(|&e| (pt[0] - e[0]).hypot(pt[1] - e[1]) < 5.)
+                })
+                .count();
+            assert_eq!(
+                interior_hits, 0,
+                "rivers {:?} and {:?} cross each other",
+                a.id, b.id
+            );
+        }
+    }
+    // Drowned valleys carve seafloor amendments rather than publishing as river features.
+    let past = crate::past::WorldPast::typical();
+    let ice = IceGeography::default();
+    let up = Upstream::of(WaterNetwork::ID).with(&ice).with(&past);
+    let with_past = WaterNetwork::generate(&d, &up, 3, &WaterControls::default(), None).unwrap();
+    let has_drowned = with_past
+        .landforms
+        .iter()
+        .any(|f| f.kind == "drowned-valley");
+    if has_drowned {
+        assert!(
+            with_past
+                .amendments
+                .iter()
+                .any(|a| a.kind == Earthwork::ChannelBed && a.displacement_m < 0.),
+            "drowned valleys must carve seafloor bathymetry"
+        );
+    }
 }

@@ -117,7 +117,7 @@ pub fn treatment(layer: &str, kind: &str) -> Treatment {
         ("oceans", "ocean") => Named(Sea),
         ("lakes", "lake") => Named(Lake),
         ("rivers", "river") => Named(River),
-        ("rivers", "warm-water" | "root-bound-banks") => Reference,
+        ("rivers", "warm-water" | "root-bound-banks" | "drowned-valley") => Reference,
         ("geology", "emergent-shore" | "drowned-ground") => Reference,
         ("ice", "glacier" | "ice-cap") => Named(Glacier),
         ("geology", "range" | "fault-block-range") => MappedAndNamed(Range),

@@ -426,7 +426,7 @@ const ICE_WEAR_LIMIT_M: f64 = 900.;
 /// Share of the crust's full response to an ice load still felt: all of it under today's
 /// ice, a remnant where relict ice has gone and the ground has mostly rebounded.
 const LOAD_TODAY: f64 = 0.28;
-const LOAD_RELICT: f64 = 0.1;
+const LOAD_RELICT: f64 = 0.05;
 /// How ice, over the whole history of glaciation the relict reach covers, wore the ground
 /// down where it flowed, laid till under itself and moraine and outwash at and beyond
 /// its margin, and pressed the land down under its weight.

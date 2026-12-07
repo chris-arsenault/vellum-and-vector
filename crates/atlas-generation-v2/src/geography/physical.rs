@@ -117,7 +117,17 @@ impl Stage<'_> {
     ) -> Result<Outcome, String> {
         let id = up.owner();
         let forcing = station_climate(up)?;
-        let domain = Domain::new(k, g.terrain()?, self.settings, lineage, &forcing)?;
+        // Ice runs on the pre-ice terrain; drainage sees the post-ice land mask (with
+        // glacial drowned-ground already removed from continents) while `Drainage::over`
+        // applies ice's elevation carving once.
+        let terrain = if id == WaterNetwork::ID {
+            let mut t = (**g.terrain()?).clone();
+            t.continents = g.land_before(k, Some(WaterNetwork::ID))?;
+            std::borrow::Cow::Owned(t)
+        } else {
+            std::borrow::Cow::Borrowed(g.terrain()?.as_ref())
+        };
+        let domain = Domain::new(k, &terrain, self.settings, lineage, &forcing)?;
         Ok(match id {
             IceGeography::ID => Outcome::Ice(IceGeography::generate(
                 &domain,
