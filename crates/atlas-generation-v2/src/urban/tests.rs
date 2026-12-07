@@ -40,6 +40,7 @@ impl City {
             mode: Passage::Road,
             use_weight: 2.,
             crossings: vec![],
+            causes: vec![],
         };
         Self {
             k: NativeGeos::new(0.001).unwrap(),

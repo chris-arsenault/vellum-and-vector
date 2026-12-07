@@ -42,6 +42,7 @@ fn road() -> Way {
         mode: Passage::Road,
         use_weight: 1.,
         crossings: vec![],
+        causes: vec![],
     }
 }
 /// Fire's ground across the town and well beyond, and a Veil door beside the town.

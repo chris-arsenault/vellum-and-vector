@@ -72,6 +72,7 @@ fn reservoir_follows_valley_and_routes_discharge_through_a_released_outlet() {
         mode: Passage::Road,
         use_weight: 1.,
         crossings: vec![],
+        causes: vec![],
     };
     let blocked = RegionalWays {
         segments: vec![road],

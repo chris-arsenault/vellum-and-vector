@@ -4,7 +4,7 @@ use crate::{
         chronicle::ChronicleInputs,
         country::{Country, CountryInputs},
         CivilInputs, CultureInputs, Detail, Domain, EconomyInputs, Opportunity, OpportunityKind,
-        RealmsInputs, SettlementInputs, Waterway, WorkingLandInputs,
+        RealmsInputs, SettlementInputs, Waterway, WaysInputs, WorkingLandInputs,
     },
     crafts::{Craft, Magic},
     ecology::{NaturalRegions, ResourceKind, Wildlife},
@@ -385,6 +385,61 @@ pub(super) fn realms(
         stage.parent.and_then(Realms::get),
     )?))
 }
+/// Regional travel and trade routes realized off `Country::survey` and `Network::build`
+/// with terrain/noise/causal overland A*, exact riverways, and wind/current sea lanes.
+pub(super) fn ways(
+    k: &dyn SpatialKernel,
+    stage: &Stage<'_>,
+    g: &Geology,
+    up: &Upstream<'_>,
+    seed: u64,
+    _lineage: Lineage,
+) -> Result<Outcome, String> {
+    let controls = stage.controls::<RegionalWays>()?;
+    let owner = up.owner();
+    let detail = civil_detail(stage);
+    let terrain = g.terrain_before(k, Some(owner))?;
+    let magic = Magic::read(up)?;
+    let water = magic.effective_water(k, up.get()?)?;
+    let ice = match up.optional::<crate::hydrology::IceGeography>()? {
+        Some(i) => Some(magic.effective_ice(k, i)?),
+        None => None,
+    };
+    let outline = terrain
+        .footprint
+        .as_ref()
+        .map(atlas_map::regions::as_geometry)
+        .unwrap_or_else(|| atlas_map::regions::rectangle(terrain.frame));
+    let inputs = WaysInputs {
+        kernel: k,
+        frame: terrain.frame,
+        wrap: terrain.coordinates().width(),
+        outline: &outline,
+        detail,
+        mesh_m: terrain.sampling_metres.unwrap_or(100.),
+        terrain: &terrain,
+        continents: &terrain.continents,
+        natural: up.get::<NaturalRegions>()?,
+        water: &water,
+        ice: ice.as_ref(),
+        wind: up.optional::<crate::climate::Wind>()?,
+        ocean: up.optional::<crate::climate::Ocean>()?,
+        wildlife: up.optional::<Wildlife>()?,
+        resources: up.optional::<Resources>()?,
+        magic: &magic,
+        cultures: up.get::<Cultures>()?,
+        chronicle: up.optional::<WorldChronicle>()?,
+        settlements: up.get::<Settlements>()?,
+        economy: up.get::<Economy>()?,
+        realms: up.get::<Realms>()?,
+    };
+    Ok(Outcome::Ways(RegionalWays::generate(
+        &inputs,
+        seed,
+        &controls,
+        stage.parent.and_then(RegionalWays::get),
+    )?))
+}
 pub(super) struct CivilCache<'k> {
     base_key: atlas_map::Id,
     cover_key: atlas_map::Id,
@@ -566,13 +621,6 @@ pub(super) fn civilization<'k>(
     let country = &cached.country;
     let water = &cached.water;
     Ok(match owner {
-        RegionalWays::ID => Outcome::Ways(RegionalWays::generate(
-            &d,
-            country,
-            up,
-            &stage.controls::<RegionalWays>()?,
-            stage.parent.and_then(RegionalWays::get),
-        )?),
         RegionalPlaces::ID => {
             let controls = stage.controls::<RegionalPlaces>()?;
             let mut places = RegionalPlaces::generate(

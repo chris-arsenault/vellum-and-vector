@@ -81,6 +81,7 @@ impl Town {
                     mode: Passage::Road,
                     use_weight: 0.8,
                     crossings: vec![],
+                    causes: vec![],
                 }],
                 ..Default::default()
             },

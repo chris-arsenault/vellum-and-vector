@@ -558,15 +558,24 @@ station lattice, mirroring `world-past`:
   claims; every `"hold"` feature sits on its settlement's actual coordinates, and Region
   refinement clips and preserves border-crossing parent polities.
 
-The remaining civilization processes (`regional-ways`, `regional-places`) still stand on
-a survey of drainage stations of their own
+- **Routes** realize multimodal travel off `Country::survey` and `Network::build` from
+  `Economy` trade, `Realms` rule (capitals to seats and frontier keeps), pilgrimage to
+  sanctuaries, `satellite_of` market feeders, and authored `required` / `protected` /
+  `pins` controls, classified by absolute `density`-scaled load bands rather than map
+  quantiles. Overland ways run local continuous-terrain A\* over `Terrain::evaluator`
+  with world-fixed `atlas_chance::Noise`, polity-driven builder styles (winding herd
+  tracks through monumental or surveyed-straight causeways), trunk-first sharing,
+  `Wildlife` lair/danger and `protected` avoidance, and herd/spring/ruin/valley magnets,
+  placing `WaterNetwork` crossings (`ford`, `ferry-crossing`, `bridge`) and terrain-crest
+  `Pass`es. `RiverRoute` traces published `WaterNetwork::reaches` polylines; `SeaLane`
+  and strait `Ferry` (`<= 45 km`) run wrap-aware open-water A\* steered by `Wind`,
+  `Ocean` surface currents, coastal cabotage, and sea-ice/storm avoidance. Deterministic
+  endpoint-keyed `Way.id`s preserve and refine parent routes on Region maps without
+  duplicating them.
+
+Only `regional-places` still stands on a survey of drainage stations of its own
 ([ADR 0023](adr/0023-civilization-on-the-country.md)) while migrating onto
 `world-chronicle` and place forms:
-- **Routes** lay every journey (trade, rule from capital to seats, pilgrims to the
-  sanctuaries of their faith, country folk to market) on the links of the ground its way
-  crosses. Links many journeys share become highways and roads, the rest tracks and
-  trails; river routes, sea lanes, ferries and Veil passages keep their mode. Crossings
-  are fords, ferries or bridges on busy roads, and passes where a road tops a col.
 - **Regional places** are kept for a purpose: market halls, harbours, mines and
   quarries, waystations a day apart on roads, burial grounds by each people's rite,
   temples at a faith's greatest seat, sanctuaries pilgrims go to, academies, the crafts'
