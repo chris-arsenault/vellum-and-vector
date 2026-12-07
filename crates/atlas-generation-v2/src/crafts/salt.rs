@@ -32,8 +32,8 @@ const SALINE_SHORE_M: f64 = 8_000.;
 /// Rain in millimetres a year at which a basin's crust no longer holds: its brine stands
 /// at its full level only where none falls, and none where this much does.
 const DISSOLVING_RAIN_MM: f64 = 1_000.;
-/// Metres the brine can seep at most; the metres it seeps before rain of
-/// `FLUSHING_RAIN_MM` a year flushes it to a third; and the permeability through which
+/// Metres the brine of a geological pan can seep at most; the metres it seeps before rain
+/// of `FLUSHING_RAIN_MM` a year flushes it to a third; and the permeability through which
 /// it seeps that far.
 const SEEP_REACH_M: f64 = 150_000.;
 const FLUSH_REACH_M: f64 = 10_000.;
@@ -44,6 +44,38 @@ const PAN: f64 = 0.5;
 const GLASS: f64 = 0.7;
 const GLASS_RAIN_MM: f64 = 250.;
 const SEEP: f64 = 0.12;
+/// Burial-brine profile for `magic-barrows` (Salt of the dead).
+///
+/// Unlike an evaporite basin crust, burial brine binds into heath turf (persisting up to
+/// `BARROW_DISSOLVING_RAIN_MM` before heavy rainfall flushes it out), while its localized
+/// source caps downslope valley seepage shorter than a continental salt pan.
+const BARROW_DISSOLVING_RAIN_MM: f64 = 1_200.;
+const BARROW_MIN_BRINE: f64 = 0.12;
+const BARROW_SEEP_REACH_M: f64 = 90_000.;
+const BARROW_FLUSH_REACH_M: f64 = 8_000.;
+const BARROW_FLUSHING_RAIN_MM: f64 = 2_000.;
+
+#[derive(Clone, Copy)]
+struct SeepProfile {
+    min_brine: f64,
+    reach_m: f64,
+    flush_reach_m: f64,
+    flushing_rain_mm: f64,
+}
+
+const PAN_SEEP: SeepProfile = SeepProfile {
+    min_brine: SEEP,
+    reach_m: SEEP_REACH_M,
+    flush_reach_m: FLUSH_REACH_M,
+    flushing_rain_mm: FLUSHING_RAIN_MM,
+};
+
+const BARROW_SEEP: SeepProfile = SeepProfile {
+    min_brine: BARROW_MIN_BRINE,
+    reach_m: BARROW_SEEP_REACH_M,
+    flush_reach_m: BARROW_FLUSH_REACH_M,
+    flushing_rain_mm: BARROW_FLUSHING_RAIN_MM,
+};
 /// Dust a crust's brine lifts, as a multiple of it, at rain short of `DUSTING_RAIN_MM`;
 /// the metres the wind carries it at most and over which its load thins to a third; how
 /// it spreads as it goes; and the dust that marks a dust field.
@@ -143,7 +175,7 @@ fn salted(
             formed.push(salt(basin, LandscapeKind::BrineDust, dust, lift.min(1.)));
         }
     }
-    if let Some(seeped) = seep(g, &basin.ground, held, rain, c)? {
+    if let Some(seeped) = seep(g, &basin.ground, held, rain, PAN_SEEP, c)? {
         let seeped = areal(g.k().overlay(&seeped, &basin.ground, Overlay::Difference)?)?;
         formed.extend(seeped.map(|s| salt(basin, LandscapeKind::BrineSeep, s, held)));
     }
@@ -267,15 +299,17 @@ fn seep(
     from: &Geometry,
     brine: f64,
     rain: f64,
+    profile: SeepProfile,
     c: &CraftControls,
 ) -> Result<Option<Geometry>, String> {
-    if brine <= SEEP {
+    if brine <= profile.min_brine {
         return Ok(None);
     }
-    let fade_m = FLUSH_REACH_M * FLUSHING_RAIN_MM / rain.max(1.);
+    let fade_m = profile.flush_reach_m * profile.flushing_rain_mm / rain.max(1.);
     let heart = crate::spatial::xy(g.k().interior_position(from)?);
     let permeable = (g.site(heart)?.permeability / PERMEABLE).min(2.);
-    let reach_m = (fade_m * (brine / SEEP).ln()).min(SEEP_REACH_M) * permeable * c.extent;
+    let reach_m =
+        (fade_m * (brine / profile.min_brine).ln()).min(profile.reach_m) * permeable * c.extent;
     if reach_m <= 0. {
         return Ok(None);
     }
@@ -408,8 +442,8 @@ pub(super) fn heath(
             pinned: true,
         });
         let rain = rain_at(g, &death.geometry)?;
-        let brine = death.strength * c.strength * dry(rain, DISSOLVING_RAIN_MM);
-        if brine < SEEP {
+        let brine = death.strength * c.strength * dry(rain, BARROW_DISSOLVING_RAIN_MM);
+        if brine < BARROW_MIN_BRINE {
             continue;
         }
         let edge = g.edge("barrow heath");
@@ -423,7 +457,7 @@ pub(super) fn heath(
             continue;
         };
         let mut shapes = vec![ground.clone()];
-        shapes.extend(seep(g, &ground, brine, rain, c)?);
+        shapes.extend(seep(g, &ground, brine, rain, BARROW_SEEP, c)?);
         let Some(heath) = k
             .union_all(&shapes)?
             .map(|h| g.ashore(&h))

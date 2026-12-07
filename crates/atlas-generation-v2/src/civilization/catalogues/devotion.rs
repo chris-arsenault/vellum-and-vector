@@ -3,13 +3,10 @@
 //! Each row declares what upstream craft or terrain gives rise to a devotion and how its
 //! faiths behave (spreading propensity, vow tendency, exclusiveness vs. syncretism, and
 //! funerary rite affinity). No flat coin flips live outside this table.
-use super::PointGround;
+use super::{craft_slot, PointGround, CRAFTS};
 use crate::{
     chance::Chance,
-    civilization::{
-        country::{craft_slot, CRAFTS},
-        peoples::{Devotion, Rite},
-    },
+    civilization::peoples::{Devotion, Rite},
     crafts::Craft,
 };
 

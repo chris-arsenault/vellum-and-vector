@@ -184,7 +184,7 @@ pub(super) fn ecology(
     g: &Geology,
     up: &Upstream<'_>,
     seed: u64,
-    run: &mut CandidateInputs<'_>,
+    run: &mut CandidateInputs,
 ) -> Result<Outcome, String> {
     let owner = up.owner();
     let lineage = run.lineage;

@@ -4,7 +4,7 @@ use super::seats::PolityPlan;
 use super::*;
 use crate::{
     civilization::catalogues::{ways::LivingFacts, PointGround},
-    civilization::country::Living,
+    civilization::catalogues::Living,
     civilization::peoples::CultureLookup,
     civilization::settlements::dist_m,
     ecology::Relief,

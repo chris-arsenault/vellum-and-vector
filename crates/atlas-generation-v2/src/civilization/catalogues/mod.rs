@@ -1,18 +1,18 @@
 //! Declarative civilization catalogues and off-lattice ground reading.
 //!
-//! Three catalogues (`folk`, `ways`, `devotion`) separate physical/cultural facts from
-//! generation algorithms, paired with [`GroundReader`] which evaluates any map point off
-//! published `NaturalRegions`, `Biomes`, `Cover`, `Wildlife`, `Magic`, and `WaterNetwork`
-//! with zero `StationGrid` or `Country::survey` reads.
+//! Five focused catalogues (`folk`, `ways`, `devotion`, `goods`, `places`) separate
+//! physical/cultural facts from generation algorithms, paired with [`GroundReader`] which
+//! evaluates any map point off published `NaturalRegions`, `Biomes`, `Cover`, `Wildlife`,
+//! `Magic`, and `WaterNetwork` with zero `StationGrid` or `Country::survey` reads.
 pub mod devotion;
 pub mod folk;
 pub mod goods;
+pub mod places;
 #[cfg(test)]
 mod tests;
 pub mod ways;
 
 use crate::{
-    civilization::country::craft_slot,
     crafts::{Craft, LandscapeKind, Magic},
     ecology::{
         Biomes, Cover, Habitat, NaturalRegion, NaturalRegions, Place, Places, Relief, SupportKind,
@@ -25,7 +25,71 @@ use atlas_map::{
     spatial::{AreaMask, SpatialKernel},
     Bounds, Geometry, Position,
 };
+use serde::{Deserialize, Serialize};
 use std::rc::Rc;
+
+/// The ways people get their living from the land.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Living {
+    Cultivation,
+    Herding,
+    Fishing,
+    Foraging,
+    Fungal,
+}
+
+impl Living {
+    pub const ALL: [Self; 5] = [
+        Self::Cultivation,
+        Self::Herding,
+        Self::Fishing,
+        Self::Foraging,
+        Self::Fungal,
+    ];
+
+    /// People a square kilometre of the best ground for this way of living feeds.
+    pub fn density_km2(self) -> f64 {
+        match self {
+            Self::Cultivation => 70.,
+            Self::Herding => 8.,
+            Self::Fishing => 15.,
+            Self::Foraging => 1.,
+            Self::Fungal => 45.,
+        }
+    }
+}
+
+/// How a link of the travel graph is crossed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Mode {
+    Land,
+    River,
+    Sea,
+    Door,
+}
+
+/// The seven magical crafts in fixed array-slot order.
+pub const CRAFTS: [Craft; 7] = [
+    Craft::Fire,
+    Craft::Aurora,
+    Craft::Pressure,
+    Craft::Salt,
+    Craft::Greenwood,
+    Craft::Veil,
+    Craft::Hallowed,
+];
+
+pub fn craft_slot(c: Craft) -> usize {
+    CRAFTS.iter().position(|&k| k == c).unwrap_or(0)
+}
+
+/// Smoothstep: 0 below `low`, 1 above `high`, cubic Hermite between; falling when `low > high`.
+pub fn smooth(low: f64, high: f64, x: f64) -> f64 {
+    let t = ((x - low) / (high - low)).clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
 
 /// Off-lattice environmental summary at a point or natural-region place.
 #[derive(Clone, Copy, Debug)]

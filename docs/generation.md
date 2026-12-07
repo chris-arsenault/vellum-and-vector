@@ -407,7 +407,9 @@ the power stays above the landscape's mark (`crafts/`):
   the climate stays dry; glass flats are the driest pans; the seep is a plume downhill as
   far as the rain lets the brine last, further through permeable ground; dust a plume
   downwind; sabkha the low dry coast beside Pressure's still wakes; barrow heath the
-  ground about a killing ground and its seep below.
+  ground about a killing ground (Salt-rite burial grounds, rival battlefields, catastrophe
+  ruins, and authored mass burials) and its downslope seep under its own burial-brine
+  profile.
 - **Greenwood** spreads, so its living ground is grown: fronts from springs, peat and old
   wood cross ground as readily as it roots growth, stopping at rock, water and ice where
   their vitality falls below living. Within it dry country is well meadow about springs
@@ -416,9 +418,10 @@ the power stays above the landscape's mark (`crafts/`):
   Greenwood's and Salt's landscapes; living ground relaxes it, salt ground holds it. A
   tear opens at the heart of a strained front: a door's trace when stable, paired with
   another, a wider wild zone with another survey's ground when not.
-- **Hallowed**: a ward is a halo about each sanctuary and old centre, a corridor along
-  the walked routes out from it, further the busier the route, and a corridor along kept
-  borders; the rim is the shore outside where sanctity falls away.
+- **Hallowed**: a ward is a halo about each vowed sanctuary and old centre, a corridor
+  along the walked routes out from it scaled against an absolute highway reference load
+  (invariant to unrelated roads elsewhere on the map), and a corridor along vowed
+  `TempleDomain` borders; the rim is the shore outside where sanctity falls away.
 
 The later of two crafts records where their landscapes share ground, as a meeting of
 the two. Hallowed records what its wards hold back of every earlier craft. Crafts change
@@ -573,18 +576,21 @@ station lattice, mirroring `world-past`:
   endpoint-keyed `Way.id`s preserve and refine parent routes on Region maps without
   duplicating them.
 
-Only `regional-places` still stands on a survey of drainage stations of its own
-([ADR 0023](adr/0023-civilization-on-the-country.md)) while migrating onto
-`world-chronicle` and place forms:
-- **Regional places** are kept for a purpose: market halls, harbours, mines and
-  quarries, waystations a day apart on roads, burial grounds by each people's rite,
-  temples at a faith's greatest seat, sanctuaries pilgrims go to, academies, the crafts'
-  halls at their media (forge-halls, ice archives, sounding stations, oath courts,
-  healing springs, door houses), seats of power, fortresses, battlefields where rivals'
-  claims meet, ruins of overrun peoples' towns, and great works whose ground and people
-  allow them. A world shows the everyday places of cities, a region those of towns.
-  Battlefields and Salt rites' barrows feed Salt's barrow heaths; Hallowed grows only
-  where a faith keeps the vow.
+- **Regional places** (`civilization/places.rs`, `civilization/works.rs`, declarative
+  catalogue `civilization/catalogues/places.rs`) run off `Country::survey` and
+  `StationGrid` (both retired along with `network.rs` and `CivilCache`), reading
+  continuous terrain, `WaterNetwork`, `Resources`, `Magic`, `Cultures`, `WorldChronicle`,
+  `Settlements`, `Economy`, `Realms`, and `RegionalWays`. Landmarks clip strictly to dry
+  land. World scale keeps story-bearing and major-seat works (palaces, first temples,
+  sanctuaries, pass fortresses from `RegionalWays::passes`, rival battlefields along
+  border/road seams, geography-anchored great works, `WorldChronicle` catastrophe ruins
+  and overrun-substrate ruins, major craft halls/academies/harbours/mines/dams); Region
+  refinement populates ordinary town halls, local workings, ferry landings, and road
+  waystations. Quarries and surface placer mines cut elevation earthworks and emit
+  `CoverChange` clearings (vein mines stay underground), and dam reservoirs amend
+  downstream hydrology, elevation, and cover. Salt-rite burial grounds, battlefields,
+  and catastrophe ruins emit `DeathSite` practices into `magic-barrows`; vowed sanctuaries
+  and temples feed `magic-hallowed`.
 
 Publication decides what the map shows. Every product offers its records to the
 gazetteer in `atlas-generation-v2`, which gives each kind one treatment:
@@ -616,19 +622,22 @@ Landmasses are continents or islands by their size. On the wildlife layer, herd 
 breeding colonies, lairs and groves are places; other ranges and migration routes are
 mapped.
 
-Beside its treatment, every kind has a prominence (`prominence.rs`,
+Beside its treatment, every kind has a prominence in the declarative
+`PROMINENCE_CATALOGUE` (`prominence.rs`,
 [ADR 0022](adr/0022-prominence-everyday-rare-and-individuals.md)), and every shown record
 carries its tier. Everyday kinds fill the world: mountains, forests, towns, drakes.
 Rare kinds are instances as many as their process makes: volcanoes, craters, sanctuaries,
-observatories, lairs. A kind whose instances can stand out declares a
-neighbourhood and a margin. The notables process, last of the civilization stage,
-collects the instances of every domain with the salience their processes own: a
-summit's height, a settlement's people, a temple's, palace's or great work's town, a
-lair's holder's size, age and ground. An instance is an individual when it exceeds every other
-of its kind and class within the neighbourhood by the margin, or, with none that near,
-is at least its kind's middle instance. A refined map compares at a quarter of the world
-neighbourhood, keeps its parent's individuals that it holds, and authors can raise or
-lower an instance. Publication shows an individual on its instance as a named place.
+observatories, lairs. A kind whose instances can stand out declares a neighbourhood and a
+margin (with per-seat selection for city landmarks so multiple wonders in one metropolis
+promote their foremost work instead of cancelling each other). The notables process, last
+of the civilization stage, collects the instances of every domain with the salience their
+processes own: a summit's height, a settlement's people, a temple's, palace's, academy's,
+fortress's, battlefield's, ruin's, or prestige-weighted great work's measure, and a
+lair's holder's size, age and ground. An instance is an individual when it exceeds every
+other of its kind and class within the neighbourhood by the margin, or, with none that
+near, is at least its kind's middle instance. A refined map compares at a quarter of the
+world neighbourhood, keeps its parent's individuals that it holds, and authors can raise
+or lower an instance. Publication shows an individual on its instance as a named place.
 
 Each place is named in the language of its ground (host `geology/naming`). Rivers,
 ranges, seas and other places of the land take the culture of the family that first

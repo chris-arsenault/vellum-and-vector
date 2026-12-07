@@ -10,7 +10,7 @@
 pub use super::catalogues::goods::{Good, GoodCategory, GoodFacts, Trade, GOODS, GOOD_COUNT};
 use super::catalogues::{GroundInputs, GroundReader};
 use super::chronicle::{PlaceStatus, WorldChronicle};
-use super::country::Mode;
+use super::catalogues::Mode;
 use super::peoples::Cultures;
 use super::provisioning::WorkingLand;
 use super::settlements::{Settlement, Settlements};

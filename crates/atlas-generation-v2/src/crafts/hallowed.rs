@@ -20,16 +20,22 @@ use atlas_map::spatial::{Overlay, Predicate};
 mod tests;
 
 /// Sanctity a sanctuary gives its ground at full strength, an old centre at full
-/// development, and a maintained border.
+/// development, and a vowed `TempleDomain`'s maintained border.
+///
+/// `BORDER` sits cleanly above `WARD` (`0.50` vs `0.35`) so border wards respond smoothly
+/// when `CraftControls::strength` is lowered below `1.0` instead of vanishing at `0.99`.
 const SANCTUARY: f64 = 1.;
 const OLD_CENTRE: f64 = 1.;
-const BORDER: f64 = 0.35;
-/// How much further sanctity travels along a walked route than across open country, at
-/// the busiest route's use.
+const BORDER: f64 = 0.50;
+/// Maximum multiplier sanctity travels along a walked highway compared to open country
+/// (`1 + WALKED = 6x`), reached at `WALKED_REF_WEIGHT` (a major highway's `use_weight`
+/// from `RegionalWays`, independent of whatever other roads exist on the map).
 const WALKED: f64 = 5.;
-/// Metres sanctity carries across open country before falling to a third.
+const WALKED_REF_WEIGHT: f64 = 3.5;
+/// Metres sanctity carries across open country before e-folding (~one day's walk, 30 km).
 const REACH_M: f64 = 30_000.;
-/// Sanctity that holds a ward, and the share of it at which the rim outside ends.
+/// Sanctity threshold that holds a ward (`WARD`), and the outer fraction (`RIM_END`) where
+/// displaced rival crafts pile up before returning to baseline.
 const WARD: f64 = 0.35;
 const RIM_END: f64 = 0.3;
 
@@ -200,12 +206,6 @@ fn centre_ground(
     if across <= 0. {
         return Ok(None);
     }
-    let busiest = i
-        .ways
-        .iter()
-        .map(|w| w.use_weight)
-        .fold(0., f64::max)
-        .max(1e-9);
     let mut shapes: Vec<Geometry> = centre.ground.iter().cloned().collect();
     shapes.extend(halo(k, centre.at, &|_| across, &edge)?);
     let here = Geometry::Point {
@@ -215,7 +215,8 @@ fn centre_ground(
         if k.distance(&w.geometry, &here)? > across {
             continue;
         }
-        let pace = c.extent * (1. + WALKED * w.use_weight / busiest);
+        let share = (w.use_weight / WALKED_REF_WEIGHT).clamp(0., 1.);
+        let pace = c.extent * (1. + WALKED * share);
         let length = k.length(&w.geometry)?;
         let from = k.line_fraction(&w.geometry, atlas_map::Position::XY(centre.at))? * length;
         let width = |_: Point, along: f64| {

@@ -5,8 +5,8 @@
 //! which ancestries its language families belong to, and each family's peoples then
 //! take their own ways from their ground and their past. Entries are folklore's own
 //! peoples, never a publisher's.
-use super::country::{Country, Living, CRAFTS};
-use crate::{crafts::Craft, ecology::Habitat};
+use super::catalogues::{Living, CRAFTS};
+use crate::crafts::Craft;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -133,51 +133,5 @@ impl Ancestry {
     }
     pub fn craft(self, c: Craft) -> f64 {
         self.leaning().crafts[CRAFTS.iter().position(|&k| k == c).unwrap_or(0)]
-    }
-    /// How well a station suits this ancestry's folk to settle first: the ground their
-    /// folklore gives them, beside humans at one everywhere people can live.
-    pub fn affinity(self, c: &Country<'_>, i: usize) -> f64 {
-        let h = c.habitat[i];
-        let height = c.height(i);
-        let wood = f64::from(c.woodland[i]);
-        match self {
-            Self::Human => 1.,
-            Self::Dwarf => {
-                0.2 + 1.6 * ((height - 600.) / 1500.).clamp(0., 1.)
-                    + 1.2 * c.strength(i, Craft::Fire)
-            }
-            Self::Elf => {
-                0.15 + 1.4 * wood
-                    + 1.4 * c.strength(i, Craft::Greenwood)
-                    + 0.6 * f64::from(matches!(h, Some(Habitat::Deepwood | Habitat::MossForest)))
-            }
-            Self::Halfling => {
-                let fields = c.supports_living(i, Living::Cultivation);
-                0.2 + 1.5 * fields * (1. - ((height - 900.) / 900.).clamp(0., 1.))
-            }
-            Self::Orc => {
-                0.2 + 1.6 * c.supports_living(i, Living::Herding) * (1. - 0.7 * wood)
-                    + 0.5
-                        * f64::from(matches!(
-                            h,
-                            Some(Habitat::Scrub | Habitat::Tundra | Habitat::Desert)
-                        ))
-            }
-            Self::Gnome => {
-                0.2 + 0.8 * ((height - 300.) / 1200.).clamp(0., 1.) * wood.max(0.3)
-                    + 1.2 * c.strength(i, Craft::Aurora)
-                    + 0.6 * c.strength(i, Craft::Veil)
-            }
-            Self::Goblin => {
-                0.15 + 1.5 * c.supports_living(i, Living::Fungal)
-                    + 0.7
-                        * f64::from(matches!(
-                            h,
-                            Some(
-                                Habitat::Bog | Habitat::Fen | Habitat::Swamp | Habitat::FungalMire
-                            )
-                        ))
-            }
-        }
     }
 }

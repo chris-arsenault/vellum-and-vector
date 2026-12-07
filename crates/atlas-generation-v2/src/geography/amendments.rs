@@ -23,6 +23,11 @@ impl Geology {
                 cover = Cow::Owned(cover.amended(k, change)?);
             }
         }
+        if let Some(places) = RegionalPlaces::get(self).filter(|_| precedes(RegionalPlaces::ID)) {
+            for change in &places.clearings {
+                cover = Cow::Owned(cover.amended(k, change)?);
+            }
+        }
         if let Some(buildings) = Premises::get(self).filter(|_| precedes(Premises::ID)) {
             for (cause, shape) in buildings.cover_clearance() {
                 let change = CoverChange {

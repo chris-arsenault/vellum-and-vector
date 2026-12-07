@@ -4,13 +4,12 @@
 //! living/craft leanings, openness, urbanism, pace) with zero `match ancestry` switches,
 //! so familiar folklore rows and niche-synthesized emergent folks run through the exact
 //! same code path.
-use super::PointGround;
+use super::{craft_slot, PointGround, CRAFTS};
 use crate::{
     chance::Chance,
     civilization::{
         ancestries::Ancestry,
         chronicle::{CandidateLocus, LocusKind},
-        country::{craft_slot, CRAFTS},
         peoples::Governance,
     },
     crafts::Craft,

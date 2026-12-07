@@ -164,3 +164,79 @@ fn fire_burns_salt_ground_clean() {
         .iter()
         .any(|m| m.reaction == Reaction::BurntClean));
 }
+
+/// Barrow heath responds monotonically to `strength`, `extent`, death-site weight, and rain.
+#[test]
+fn barrow_heath_controls_and_rain_flush_move_outcome_predictably() {
+    let k = NativeGeos::new(0.01).unwrap();
+    let dry_d = domain(&k, |p| site(p, 900. - p[0] * 0.002, climate(300.)));
+    let wet_d = domain(&k, |p| site(p, 900. - p[0] * 0.002, climate(1_500.)));
+    let dry_g = Ground::new(&dry_d, 3, dry_d.spacing).unwrap();
+    let wet_g = Ground::new(&wet_d, 3, wet_d.spacing).unwrap();
+    let death = |strength: f64| Practice {
+        id: Id::v5(Id::NIL, b"battle"),
+        evidence: Id::v5(Id::NIL, b"fallen"),
+        kind: PracticeKind::DeathSite,
+        geometry: rectangle(Bounds(200_000., 190_000., 212_000., 202_000.)),
+        reach_m: 12_000.,
+        strength,
+    };
+    let off = heath(
+        &dry_g,
+        &[death(0.7)],
+        None,
+        &CraftControls {
+            strength: 0.,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(off.landscapes.is_empty(), "strength 0 suppresses barrows");
+
+    let wet = heath(&wet_g, &[death(0.7)], None, &CraftControls::default()).unwrap();
+    assert!(
+        wet.landscapes.is_empty(),
+        "rain above BARROW_DISSOLVING_RAIN_MM flushes burial brine"
+    );
+
+    let area = |p: &CraftProduct| -> f64 {
+        p.landscapes
+            .iter()
+            .filter(|s| s.kind == LandscapeKind::BarrowHeath)
+            .map(|s| k.area(&s.geometry).unwrap())
+            .sum()
+    };
+    let narrow = heath(
+        &dry_g,
+        &[death(0.7)],
+        None,
+        &CraftControls {
+            extent: 0.5,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let wide = heath(
+        &dry_g,
+        &[death(0.7)],
+        None,
+        &CraftControls {
+            extent: 1.5,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(
+        area(&wide) > area(&narrow) * 1.2,
+        "larger extent must widen barrow heath: wide={:.0} vs narrow={:.0}",
+        area(&wide),
+        area(&narrow)
+    );
+
+    let burial = heath(&dry_g, &[death(0.35)], None, &CraftControls::default()).unwrap();
+    let battle = heath(&dry_g, &[death(0.70)], None, &CraftControls::default()).unwrap();
+    assert!(
+        area(&battle) > area(&burial),
+        "battlefield brine must form a wider barrow heath than a burial ground"
+    );
+}

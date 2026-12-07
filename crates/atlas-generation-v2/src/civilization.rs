@@ -1,5 +1,4 @@
 //! Inhabited places, working land, affiliations and the connections between them.
-use crate::geography::Upstream;
 use crate::{
     chance::Chance,
     elevation::Terrain,
@@ -23,23 +22,22 @@ mod affiliation;
 pub mod ancestries;
 pub mod catalogues;
 pub mod chronicle;
-pub mod country;
-mod ways;
 mod livelihood;
-pub mod network;
 mod peoples;
 mod places;
 mod provisioning;
 mod settlements;
+mod ways;
 mod works;
 pub use affiliation::*;
+pub use catalogues::Living;
 pub use chronicle::{ChronicleControls, WorldChronicle};
-pub use ways::*;
 pub use livelihood::*;
 pub use peoples::*;
 pub use places::*;
 pub use provisioning::*;
 pub use settlements::*;
+pub use ways::*;
 pub use works::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]

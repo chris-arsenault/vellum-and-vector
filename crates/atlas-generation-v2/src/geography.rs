@@ -69,11 +69,10 @@ fn precedes(prod_owner: &str, cutoff: usize) -> bool {
         .position(|p| p.id == prod_owner)
         .is_none_or(|pos| pos < cutoff)
 }
-struct CandidateInputs<'k> {
+struct CandidateInputs {
     lineage: Lineage,
     climate: Option<crate::climate::ClimateDomain>,
     ecology: Option<living::EcologyCache>,
-    civil: Option<society::CivilCache<'k>>,
 }
 
 /// Each owner selects its own serializable representation and authoring controls.
@@ -392,7 +391,6 @@ impl Stage<'_> {
             lineage,
             climate: None,
             ecology: None,
-            civil: None,
         };
         let mut effective_height = None;
         let district = self.captured_district(k)?;
@@ -539,13 +537,13 @@ impl Stage<'_> {
         }
         Ok(())
     }
-    fn produce_outcome<'k>(
+    fn produce_outcome(
         &self,
-        k: &'k dyn SpatialKernel,
+        k: &dyn SpatialKernel,
         g: &Geology,
         id: &str,
         seed: u64,
-        run: &mut CandidateInputs<'k>,
+        run: &mut CandidateInputs,
     ) -> Result<Outcome, String> {
         let lineage = run.lineage;
         // A process reads upstream products only as its spec declares them.
@@ -593,7 +591,7 @@ impl Stage<'_> {
             Economy::ID => society::economy(k, self, g, &up, seed, lineage),
             Realms::ID => society::realms(k, self, g, &up, seed, lineage),
             RegionalWays::ID => society::ways(k, self, g, &up, seed, lineage),
-            RegionalPlaces::ID => society::civilization(k, self, g, &up, seed, run),
+            RegionalPlaces::ID => society::places(k, self, g, &up, seed, lineage),
             Notables::ID => society::notables(self, g, &up),
             CityProgram::ID
             | CityLayout::ID

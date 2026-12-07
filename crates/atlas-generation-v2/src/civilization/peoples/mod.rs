@@ -21,7 +21,7 @@ use super::catalogues::{
     GroundInputs, GroundReader, PointGround,
 };
 use super::chronicle::{EventKind, PlaceRole, WorldChronicle, TRADE_HORIZON_M};
-use super::country::Living;
+use super::catalogues::Living;
 use super::*;
 use crate::{
     chance::{ticket, Chance},

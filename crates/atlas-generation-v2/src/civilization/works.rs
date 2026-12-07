@@ -1,6 +1,9 @@
+use super::catalogues::places::place_spec;
+use super::chronicle::PlaceStatus;
 use super::*;
 use crate::{
     crafts::{Practice, PracticeKind},
+    ecology::{CoverChange, CoverKind},
     hydrology::{Amendment, Earthwork, Lake, Reach, WaterNetwork},
 };
 mod reservoir;
@@ -103,7 +106,10 @@ impl RegionalPlaces {
         if !c.excavation_m.is_finite() || c.excavation_m <= 0. {
             return Err("Quarry excavation depth must be positive".into());
         }
-        for site in self.sites.iter().filter(|s| s.kind == PlaceKind::Quarry) {
+        for site in self.sites.iter().filter(|s| {
+            place_spec(s.kind).excavates
+                || (s.kind == PlaceKind::Mine && s.purpose.contains("placer"))
+        }) {
             if self.earthworks.iter().any(|a| a.cause == site.id) {
                 continue;
             }
@@ -138,6 +144,11 @@ impl RegionalPlaces {
             let axis = xy(d.kernel.interior_position(&support)?);
             let radius_m = (d.kernel.area(&support)? / std::f64::consts::PI).sqrt();
             if radius_m >= 1. {
+                self.clearings.push(CoverChange {
+                    cause: site.id,
+                    footprint: support.clone(),
+                    kind: CoverKind::Clearing,
+                });
                 self.earthworks.push(Amendment {
                     cause: site.id,
                     kind: Earthwork::QuarryExcavation,
@@ -184,6 +195,14 @@ impl RegionalPlaces {
                         &op.axis, d.frame, d.wrap, d.kernel,
                     )?,
                     ..op.clone()
+                });
+            }
+        }
+        for clearing in &parent.clearings {
+            if let Some(footprint) = d.clip_area(&clearing.footprint)? {
+                self.clearings.push(CoverChange {
+                    footprint,
+                    ..clearing.clone()
                 });
             }
         }
@@ -242,7 +261,10 @@ impl RegionalPlaces {
     ) -> Result<Vec<Practice>, String> {
         let mut result = vec![];
         for site in &self.sites {
-            if site.kind == PlaceKind::BurialGround {
+            if matches!(
+                site.kind,
+                PlaceKind::BurialGround | PlaceKind::Battlefield | PlaceKind::Ruin
+            ) {
                 if let Some(record) = self
                     .mass_burials
                     .iter()
@@ -398,7 +420,18 @@ impl DamPlanner<'_, '_> {
                 .collect::<Vec<_>>(),
         )?;
         for town in &self.towns.centers {
-            if town.development < 0.35 + 0.5 * self.controls.rarity
+            if town.status == PlaceStatus::Ruined {
+                continue;
+            }
+            let qualified = if self.d.detail == Detail::World {
+                town.order >= Order::City
+                    && town.census.unwrap_or(0) >= 30_000
+                    && town.development >= 0.50 + 0.35 * self.controls.rarity
+            } else {
+                town.order >= Order::Town
+                    && town.development >= 0.45 + 0.40 * self.controls.rarity
+            };
+            if !qualified
                 || self.built.dams.iter().any(|d| {
                     self.built
                         .sites
@@ -511,6 +544,16 @@ impl DamPlanner<'_, '_> {
             condition: self.controls.condition,
             name: req.name.clone(),
             purpose: "water storage and regulated downstream release".into(),
+        });
+        self.built.clearings.push(CoverChange {
+            cause: dam.id,
+            footprint: dam.reservoir.geometry.clone(),
+            kind: CoverKind::Clearing,
+        });
+        self.built.clearings.push(CoverChange {
+            cause: dam.id,
+            footprint: dam.footprint.clone(),
+            kind: CoverKind::Clearing,
         });
         self.built.earthworks.push(op);
         self.built.dams.push(dam);

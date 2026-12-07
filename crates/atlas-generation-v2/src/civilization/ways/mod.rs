@@ -19,7 +19,7 @@
 //!   terrain, and adds local feeders without duplicating inherited ways.
 use super::affiliation::{Form, Realms, Relation};
 use super::chronicle::{CorridorKind, PlaceStatus, WorldChronicle};
-use super::country::Mode;
+use super::catalogues::Mode;
 use super::livelihood::Economy;
 use super::peoples::Cultures;
 use super::settlements::{dist_m, Settlement, SettlementRole, Settlements};

@@ -10,7 +10,7 @@ use crate::civilization::chronicle::{
     PlaceRole, PlaceStatus, PresenceOrigin, SiteQuality, MOUNTAIN_HOLD_SLOPE,
     REGION_NAVIGABLE_DEPTH_M, REGION_SNAP_M, SITE_SLOPE,
 };
-use crate::civilization::country::Living;
+use crate::civilization::catalogues::Living;
 use crate::civilization::peoples::{CultureLookup, Pattern};
 use crate::crafts::{Craft, LandscapeKind};
 use crate::ecology::{BodyKind, ResourceKind};

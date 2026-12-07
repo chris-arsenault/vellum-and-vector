@@ -4,7 +4,7 @@ use super::*;
 use crate::chance::Noise;
 use crate::civilization::catalogues::{ways::LivingFacts, GroundReader, PointGround};
 use crate::civilization::chronicle::PlaceStatus;
-use crate::civilization::country::{smooth, Living};
+use crate::civilization::catalogues::{craft_slot, smooth, Living};
 use crate::civilization::peoples::{CultureLookup, Pattern, Ways};
 use crate::civilization::settlements::{dist_m, Order, Settlement};
 use crate::crafts::Craft;
@@ -575,7 +575,7 @@ fn specialize_fields(
 ) -> LandUse {
     let flood = on_floodplain || g.floodplain > 0.15;
     let watered = flood || g.river_access > 0.35;
-    let green_slot = crate::civilization::country::craft_slot(Craft::Greenwood);
+    let green_slot = craft_slot(Craft::Greenwood);
     let tended = ways.practises(Craft::Greenwood) > 0.3 && g.crafts[green_slot] > 0.2;
 
     if flood && g.winter_c > 8. && g.moisture > 0.95 {

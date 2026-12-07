@@ -59,14 +59,8 @@ impl<'a> Stations<'a> {
             .collect();
         Ok(s)
     }
-    pub fn len(&self) -> usize {
-        self.links.len()
-    }
     pub fn links(&self, i: usize) -> &[(usize, f64)] {
         &self.links[i]
-    }
-    pub fn point(&self, i: usize) -> Point {
-        self.m.points[i]
     }
     /// Metres between two stations, across the seam of a wrapping world.
     pub fn distance(&self, i: usize, j: usize) -> f64 {
@@ -155,27 +149,5 @@ impl<'a> Stations<'a> {
             }
         }
         out
-    }
-    /// The air over every active station.
-    pub fn air(
-        &self,
-        climate: &dyn Fn(Point) -> Result<Atmosphere, String>,
-    ) -> Result<Vec<Atmosphere>, String> {
-        let mut out = vec![Atmosphere::default(); self.len()];
-        for (i, a) in out.iter_mut().enumerate() {
-            if self.land.active[i] {
-                *a = climate(self.m.points[i])?;
-            }
-        }
-        Ok(out)
-    }
-    /// The outline of the stations of `cells` where `node` is above nought, the edge
-    /// passing between stations where the field crosses it.
-    pub fn outline(
-        &self,
-        cells: &[usize],
-        node: &dyn Fn(usize) -> f64,
-    ) -> Result<Option<Geometry>, String> {
-        self.m.field_outline(&self.d, cells, node, None)
     }
 }

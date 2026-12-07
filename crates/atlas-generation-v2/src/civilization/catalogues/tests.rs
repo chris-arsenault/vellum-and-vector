@@ -1,4 +1,5 @@
 use super::{
+    craft_slot,
     devotion::DevotionFacts,
     folk::{FolkKind, FolkOrigin},
     ways::{choose_building, choose_rite, compose_ways},
@@ -8,7 +9,6 @@ use crate::{
     chance::Chance,
     civilization::{
         ancestries::Ancestry,
-        country::craft_slot,
         peoples::{Building, Devotion, Pattern, Rite},
     },
     crafts::Craft,

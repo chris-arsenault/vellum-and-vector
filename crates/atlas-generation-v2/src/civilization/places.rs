@@ -1,17 +1,23 @@
 //! The places that make a country worth travelling: each kept for a purpose by those
-//! who need it. A market town keeps a market hall and a port a harbour; country folk lay
-//! their dead by their people's rite; a worked vein or face is a mine or a quarry;
-//! roads have waystations a day apart; a faith keeps a temple at its greatest seat and
-//! sanctuaries where pilgrims go; great towns keep academies; each craft's town keeps
-//! its hall: a forge-hall, an ice archive, a sounding station, an oath court, a healing
-//! spring, a door house. Powers keep palaces at their seats and fortresses where their
-//! ground is contested or a road tops a col, and where rivals' claims meet, battles were
-//! fought and their dead lie. Where a people was overrun, the ruins of its towns remain.
-//! The greatest places hold great works whose ground allows them.
-use super::country::{Country, Mode};
+//! who need it, realized off `Country::survey` and `StationGrid`.
+//!
+//! Landmark facts (footprint sizing, World vs Region qualification, surface impacts,
+//! death-site brine weights, craft halls, and great-work geographic anchors) live in
+//! [`super::catalogues::places`]. This module handles placement, inheritance, and
+//! WorldChronicle integration.
+use super::catalogues::places::{
+    burial_spec, great_work_for_purpose, palace_spec, place_spec, place_title, WorkAnchor,
+    WorkRequirement, WorldScope, BATTLEFIELD_BRINE, BURIAL_SALT_RITE_BRINE, CATASTROPHE_RUIN_BRINE,
+    CRAFT_HALLS, GREAT_WORKS,
+};
+use super::chronicle::{EventKind, PlaceStatus, WorldChronicle};
 use super::peoples::{Cultures, Rite};
 use super::*;
-use crate::crafts::LandscapeKind;
+use crate::{
+    crafts::{LandscapeKind, Magic},
+    ecology::{Commodity, CoverChange, ResourceKind, Resources},
+    hydrology::WaterNetwork,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -39,42 +45,23 @@ pub enum PlaceKind {
     GreatWork,
     Dam,
 }
+
 impl PlaceKind {
     pub fn kind(self) -> &'static str {
-        match self {
-            Self::Harbor => "harbor",
-            Self::Quarry => "quarry",
-            Self::Mine => "mine",
-            Self::Sanctuary => "sanctuary",
-            Self::Temple => "temple",
-            Self::Waystation => "waystation",
-            Self::MarketHall => "market-hall",
-            Self::FerryLanding => "ferry-landing",
-            Self::BurialGround => "burial-ground",
-            Self::Academy => "academy",
-            Self::ForgeHall => "forge-hall",
-            Self::IceArchive => "ice-archive",
-            Self::SoundingStation => "sounding-station",
-            Self::OathCourt => "oath-court",
-            Self::HealingSpring => "healing-spring",
-            Self::DoorHouse => "door-house",
-            Self::Palace => "palace",
-            Self::Fortress => "fortress",
-            Self::Battlefield => "battlefield",
-            Self::Ruin => "ruin",
-            Self::GreatWork => "great-work",
-            Self::Dam => "dam",
-        }
+        place_spec(self).name
     }
+
     /// The layer the place is shown on: a ruin is a settlement that was.
     fn layer(self) -> &'static str {
-        if self == Self::Ruin {
-            "settlements"
-        } else {
-            "landmarks"
-        }
+        place_spec(self).layer
+    }
+
+    /// Metres across the ground of a place of this kind serving `town`.
+    fn extent(self, town: &Settlement) -> f64 {
+        place_spec(self).extent.metres(town)
     }
 }
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Place {
     pub id: Id,
@@ -89,6 +76,7 @@ pub struct Place {
     pub condition: f64,
     pub name: Option<String>,
 }
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct RegionalPlaces {
     pub sites: Vec<Place>,
@@ -97,8 +85,11 @@ pub struct RegionalPlaces {
     #[serde(default)]
     pub earthworks: Vec<crate::hydrology::Amendment>,
     #[serde(default)]
+    pub clearings: Vec<CoverChange>,
+    #[serde(default)]
     pub mass_burials: Vec<MassBurial>,
 }
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PlaceRequest {
     pub settlement: Id,
@@ -107,6 +98,7 @@ pub struct PlaceRequest {
     pub near: Option<Point>,
     pub within_m: f64,
 }
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct PlaceControls {
@@ -123,6 +115,7 @@ pub struct PlaceControls {
     pub works: WorksControls,
     pub mass_burials: Vec<MassBurial>,
 }
+
 impl Default for PlaceControls {
     fn default() -> Self {
         Self {
@@ -137,147 +130,62 @@ impl Default for PlaceControls {
         }
     }
 }
-/// What a place is called after its word, where its kind's own word would not say:
-/// a great work by what it is, a seat of power by its form.
-fn title(p: &Place) -> Option<&'static str> {
-    let purpose = p.purpose.as_str();
-    let by = |pairs: &[(&str, &'static str)]| {
-        pairs
-            .iter()
-            .find(|(k, _)| purpose.contains(k))
-            .map(|(_, t)| *t)
-    };
-    match p.kind {
-        PlaceKind::GreatWork => by(&[
-            ("palace", "Palace"),
-            ("carved", "Face"),
-            ("shipyard", "Fleet Cradle"),
-            ("mole", "Mole"),
-            ("ice library", "Ice Library"),
-            ("oath court", "Oath Court"),
-            ("root parliament", "Root Parliament"),
-            ("two doors", "House of Two Doors"),
-            ("sounding", "Soundings"),
-            ("lake sanctuary", "Lake Sanctuary"),
-            ("flood-court", "Flood Stair"),
-            ("great temple", "Great Temple"),
-            ("walls", "Walls"),
-        ]),
-        PlaceKind::Palace => by(&[
-            ("royal", "Palace"),
-            ("council", "Council Hall"),
-            ("merchants", "Merchants' Hall"),
-            ("temple", "Temple Court"),
-            ("khan", "Court"),
-            ("chief", "Hall"),
-        ]),
-        PlaceKind::BurialGround => by(&[
-            ("burning", "Burning Ground"),
-            ("salt", "Barrows"),
-            ("ice tombs", "Ice Tombs"),
-            ("high ground", "Sky Field"),
-        ]),
-        _ => None,
-    }
+
+/// Off-lattice upstream inputs for [`RegionalPlaces::generate`]. Zero `Country::survey` or
+/// `StationGrid` reads.
+pub struct PlacesInputs<'a> {
+    pub water: &'a WaterNetwork,
+    pub resources: &'a Resources,
+    pub magic: &'a Magic<'a>,
+    pub cultures: &'a Cultures,
+    pub chronicle: Option<&'a WorldChronicle>,
+    pub settlements: &'a Settlements,
+    pub economy: &'a Economy,
+    pub realms: &'a Realms,
+    pub ways: &'a RegionalWays,
 }
-/// The hall a craft's town keeps at the site of its medium.
-struct Hall {
-    role: SettlementRole,
-    kind: PlaceKind,
-    media: &'static [LandscapeKind],
-    craft: crate::crafts::Craft,
-    purpose: &'static str,
-}
-const HALLS: [Hall; 6] = [
-    Hall {
-        role: SettlementRole::Forge,
-        kind: PlaceKind::ForgeHall,
-        media: &[LandscapeKind::ActiveVein, LandscapeKind::CoreGravel],
-        craft: crate::crafts::Craft::Fire,
-        purpose: "forges banked on live cores",
-    },
-    Hall {
-        role: SettlementRole::Archive,
-        kind: PlaceKind::IceArchive,
-        media: &[LandscapeKind::ChargedIce, LandscapeKind::MeltLine],
-        craft: crate::crafts::Craft::Aurora,
-        purpose: "an archive of the past held in charged ice, and its copyists",
-    },
-    Hall {
-        role: SettlementRole::Sounding,
-        kind: PlaceKind::SoundingStation,
-        media: &[LandscapeKind::FogCoast, LandscapeKind::ShelteredWake],
-        craft: crate::crafts::Craft::Pressure,
-        purpose: "divers' sounding station and its news exchange",
-    },
-    Hall {
-        role: SettlementRole::OathCourt,
-        kind: PlaceKind::OathCourt,
-        media: &[LandscapeKind::SaltPan, LandscapeKind::Sabkha],
-        craft: crate::crafts::Craft::Salt,
-        purpose: "an oath court on tended pans, and its witnesses",
-    },
-    Hall {
-        role: SettlementRole::Grove,
-        kind: PlaceKind::HealingSpring,
-        media: &[LandscapeKind::WellMeadow, LandscapeKind::OasisChain],
-        craft: crate::crafts::Craft::Greenwood,
-        purpose: "a healing spring its tenders keep",
-    },
-    Hall {
-        role: SettlementRole::DoorPort,
-        kind: PlaceKind::DoorHouse,
-        media: &[LandscapeKind::Door],
-        craft: crate::crafts::Craft::Veil,
-        purpose: "the door house its keepers guard, with hostels on both approaches",
-    },
-];
-/// The great works a town's functions call for, and how readily each is built.
-const WORKS: [(SettlementRole, &str, f64); 7] = [
-    (
-        SettlementRole::Port,
-        "the fleet cradle, a shipyard on protected water",
-        1.2,
-    ),
-    (
-        SettlementRole::Port,
-        "a great mole and lighthouse guarding the harbour",
-        1.,
-    ),
-    (SettlementRole::Archive, "the great ice library", 2.),
-    (
-        SettlementRole::OathCourt,
-        "the salt oath court of the realm",
-        2.,
-    ),
-    (
-        SettlementRole::Grove,
-        "a root parliament over linked springs",
-        2.,
-    ),
-    (SettlementRole::DoorPort, "the guest house of two doors", 2.),
-    (
-        SettlementRole::Sounding,
-        "sounding stations along the deep channel",
-        1.5,
-    ),
-];
+
 /// Metres of road between waystations: a day's travel.
 const DAY_M: f64 = 35_000.;
+/// Minimum clearance between an overrun ruin and a living town or another overrun ruin.
+const RUIN_TOWN_CLEARANCE_M: f64 = 25_000.;
+const RUIN_SPACING_M: f64 = 80_000.;
+/// Minimum spacing between a mountain-pass fortress and any existing fortress.
+const PASS_FORTRESS_CLEARANCE_M: f64 = 25_000.;
+/// Minimum deposit score (`grade * access`) for World-scale vs Region-scale workings.
+const WORLD_DEPOSIT_THRESHOLD: f64 = 0.35;
+const REGION_DEPOSIT_THRESHOLD: f64 = 0.15;
+
 impl RegionalPlaces {
     pub fn features(&self) -> Vec<ProcessFeature> {
         self.sites
             .iter()
             .map(|p| {
-                feature(p.id, p.kind.layer(), p.kind.kind(), p.geometry.clone(), json!({
-                    "settlement": p.settlement, "sponsor": p.sponsor, "purpose": p.purpose, "access": p.access,
-                    "evidence": p.evidence, "condition": (p.condition * 100.).round() / 100., "name": p.name,
-                    "title": title(p),
-                }))
+                feature(
+                    p.id,
+                    p.kind.layer(),
+                    p.kind.kind(),
+                    p.geometry.clone(),
+                    json!({
+                        "settlement": p.settlement,
+                        "sponsor": p.sponsor,
+                        "purpose": p.purpose,
+                        "access": p.access,
+                        "evidence": p.evidence,
+                        "condition": (p.condition * 100.).round() / 100.,
+                        "name": p.name,
+                        "title": place_title(p),
+                    }),
+                )
             })
             .collect()
     }
-    /// The places that may stand out from their kind: weighed by the place they serve.
+
+    /// Places eligible to stand out as named individuals in [`crate::notables::Notables`].
+    ///
+    /// Salience distinguishes works in the same city via catalogue prestige and gives
+    /// pass fortresses, rival battlefields, and fallen cities meaningful weights even when
+    /// their nearest living settlement is small.
     pub fn instances(&self, settlements: &Settlements) -> Vec<crate::prominence::Instance> {
         self.sites
             .iter()
@@ -288,27 +196,69 @@ impl RegionalPlaces {
                         | PlaceKind::Temple
                         | PlaceKind::Palace
                         | PlaceKind::Academy
+                        | PlaceKind::Fortress
+                        | PlaceKind::Battlefield
+                        | PlaceKind::Ruin
                 )
             })
-            .map(|p| crate::prominence::Instance {
-                id: p.id,
-                layer: p.kind.layer().into(),
-                kind: p.kind.kind().into(),
-                class: None,
-                at: p.center,
-                salience: settlements
+            .map(|p| {
+                let census = settlements
                     .centers
                     .iter()
                     .find(|s| s.id == p.settlement)
                     .and_then(|s| s.census)
-                    .unwrap_or(0) as f64,
+                    .unwrap_or(0) as f64;
+                let base = census.max(2_500.);
+                let salience = match p.kind {
+                    PlaceKind::GreatWork => {
+                        let prestige = great_work_for_purpose(&p.purpose)
+                            .map_or(1.0, |spec| spec.prestige);
+                        base * prestige
+                    }
+                    PlaceKind::Fortress => {
+                        if p.purpose.contains("col") || p.purpose.contains("pass") {
+                            base * 1.45
+                        } else {
+                            base
+                        }
+                    }
+                    PlaceKind::Battlefield => {
+                        let fallen_bonus = self
+                            .mass_burials
+                            .iter()
+                            .find(|m| p.evidence.contains(&m.id))
+                            .map_or(1.0, |m| 1.0 + m.strength);
+                        base.max(10_000.) * fallen_bonus
+                    }
+                    PlaceKind::Ruin => {
+                        if p.purpose.contains("catastrophe")
+                            || self
+                                .mass_burials
+                                .iter()
+                                .any(|m| p.evidence.contains(&m.id))
+                        {
+                            base.max(20_000.) * 1.35
+                        } else {
+                            base.max(5_000.)
+                        }
+                    }
+                    _ => census,
+                };
+                crate::prominence::Instance {
+                    id: p.id,
+                    layer: p.kind.layer().into(),
+                    kind: p.kind.kind().into(),
+                    class: None,
+                    at: p.center,
+                    salience,
+                }
             })
             .collect()
     }
+
     pub fn generate(
         d: &Domain<'_>,
-        c: &Country<'_>,
-        up: &Upstream<'_>,
+        inputs: &PlacesInputs<'_>,
         seed: u64,
         controls: &PlaceControls,
         parent: Option<&Self>,
@@ -320,8 +270,8 @@ impl RegionalPlaces {
             controls.condition,
         ])?;
         for request in &controls.requests {
-            if !up
-                .get::<Settlements>()?
+            if !inputs
+                .settlements
                 .centers
                 .iter()
                 .any(|s| s.id == request.settlement)
@@ -329,16 +279,11 @@ impl RegionalPlaces {
                 return Err("A regional work needs an existing sponsoring settlement".into());
             }
         }
-        let cultures: &Cultures = up.get()?;
-        let cultures_ix = cultures.lookup(d.kernel)?;
+        let cultures_ix = inputs.cultures.lookup(d.kernel)?;
         let mut b = Founding {
             d,
-            c,
-            s: up.get()?,
-            e: up.get()?,
+            inputs,
             cultures_ix,
-            realms: up.get()?,
-            ways: up.get()?,
             controls,
             draw: Chance::for_seed(seed, "regional places"),
             seed,
@@ -362,9 +307,10 @@ impl RegionalPlaces {
                 });
             }
         }
-        for town in &b.s.centers {
+        for town in &inputs.settlements.centers {
             b.town(town)?;
         }
+        b.pass_fortresses()?;
         b.doors()?;
         b.waystations()?;
         b.powers()?;
@@ -380,19 +326,16 @@ impl RegionalPlaces {
             result.inherit_works(d, parent)?;
         }
         result.mass_burials.extend(burials);
-        result.bind_burials(d, b.s, &controls.mass_burials)?;
+        result.bind_burials(d, inputs.settlements, &controls.mass_burials)?;
         Ok(result)
     }
 }
+
 /// The working state of a map's places as they are founded.
 struct Founding<'a, 'b> {
     d: &'a Domain<'b>,
-    c: &'a Country<'b>,
-    s: &'a Settlements,
-    e: &'a Economy,
+    inputs: &'a PlacesInputs<'a>,
     cultures_ix: super::peoples::CultureLookup<'a>,
-    realms: &'a Realms,
-    ways: &'a RegionalWays,
     controls: &'a PlaceControls,
     draw: Chance,
     seed: u64,
@@ -400,12 +343,30 @@ struct Founding<'a, 'b> {
     seen: BTreeSet<Id>,
     burials: Vec<MassBurial>,
 }
+
 /// Who keeps a place, why, and what shows it belongs where it stands.
 struct Keeper<'p> {
     sponsor: Id,
     purpose: &'p str,
     evidence: Vec<Id>,
 }
+
+struct WorkedDeposit {
+    id: Id,
+    kind: ResourceKind,
+    commodity: Option<Commodity>,
+    value: f64,
+    at: Point,
+}
+
+struct ChronicleRuin {
+    id: Id,
+    at: Point,
+    sponsor: Id,
+    purpose: String,
+    name: Option<String>,
+}
+
 fn kept(sponsor: Id, purpose: &str, evidence: Vec<Id>) -> Keeper<'_> {
     Keeper {
         sponsor,
@@ -413,74 +374,103 @@ fn kept(sponsor: Id, purpose: &str, evidence: Vec<Id>) -> Keeper<'_> {
         evidence,
     }
 }
-impl PlaceKind {
-    /// Metres across the ground of a place of this kind serving `town`: halls and courts
-    /// grow with the town they serve, works and fields of battle by their own measure.
-    fn extent(self, town: &Settlement) -> f64 {
-        let size = (town.census.unwrap_or(500) as f64).sqrt();
-        match self {
-            Self::Harbor => 5. * size,
-            Self::Sanctuary => 6. * size,
-            Self::MarketHall | Self::GreatWork => 4. * size,
-            Self::Temple | Self::Palace => 3. * size,
-            Self::Fortress => 2.5 * size,
-            Self::Academy | Self::FerryLanding | Self::BurialGround => 2. * size,
-            Self::ForgeHall
-            | Self::IceArchive
-            | Self::SoundingStation
-            | Self::OathCourt
-            | Self::HealingSpring => 2. * size,
-            Self::Quarry | Self::Mine | Self::Dam => 400.,
-            Self::DoorHouse => 300.,
-            Self::Waystation => 150.,
-            Self::Battlefield => 2_500.,
-            Self::Ruin => 1_200.,
-        }
-    }
-}
+
 impl Founding<'_, '_> {
-    /// Add a place of `kind` at `p` for `town`, unless one of the same identity is
-    /// already there.
+    fn is_world(&self) -> bool {
+        self.d.detail == Detail::World
+    }
+
+    fn is_capital(&self, town_id: Id) -> bool {
+        self.inputs
+            .realms
+            .polities
+            .iter()
+            .any(|r| r.capital == town_id)
+    }
+
+    /// Whether a town qualifies for `WorldScope::MajorSeat` civic/craft infrastructure.
+    fn qualifies_major_seat(&self, town: &Settlement) -> bool {
+        if !self.is_world() {
+            return town.order >= Order::Town;
+        }
+        town.order >= Order::City || self.is_capital(town.id)
+    }
+
+    /// Deterministic identity derived from town, kind, and *every* evidence ID so sibling
+    /// waystations, multiple great works, and multiple ruins never collide.
+    fn place_id(town_id: Id, kind: PlaceKind, evidence: &[Id]) -> Id {
+        let mut key = format!("place {kind:?}");
+        for id in evidence {
+            key.push(' ');
+            key.push_str(&id.to_string());
+        }
+        child(town_id, &key)
+    }
+
+    /// Pull `p` back toward `fallback` if `p` landed in water, keeping anchors ashore.
+    fn pull_ashore(&self, p: Point, fallback: Point) -> Result<Point, String> {
+        if self.d.contains(p)? {
+            return Ok(p);
+        }
+        for step in 1..=8 {
+            let t = step as f64 / 8.;
+            let q = [
+                p[0] * (1. - t) + fallback[0] * t,
+                p[1] * (1. - t) + fallback[1] * t,
+            ];
+            if self.d.contains(q)? {
+                return Ok(q);
+            }
+        }
+        Ok(fallback)
+    }
+
+    /// Add a place of `kind` at `p` for `town`, returning its index in `self.sites` if
+    /// added. Always clips to dry land (`d.dry`), never just the rectangular outline.
     fn add(
         &mut self,
         kind: PlaceKind,
         town: &Settlement,
         p: Point,
         keeper: Keeper<'_>,
-    ) -> Result<(), String> {
+    ) -> Result<Option<usize>, String> {
         let Keeper {
             sponsor,
             purpose,
             evidence,
         } = keeper;
-        let id = child(town.id, &format!("place {kind:?} {:?}", evidence.first()));
+        let id = Self::place_id(town.id, kind, &evidence);
         if !self.seen.insert(id) {
-            return Ok(());
+            return Ok(None);
         }
+        let anchor = self.pull_ashore(p, town.center)?;
         let local = self.draw.about(&id.to_bytes());
         let size = kind.extent(town) * (0.5 + self.controls.scale);
         let shape = crate::continents::lobe(
-            p,
+            anchor,
             [size, size * 0.6],
             local.unit([0., 5.]) * std::f64::consts::TAU,
             self.seed,
             0.16,
         );
-        let Some(geometry) = self.d.clip_area(&shape)? else {
+        let Some(geometry) = self.d.dry(&shape)? else {
             self.seen.remove(&id);
-            return Ok(());
+            return Ok(None);
         };
+        let center = xy(self.d.kernel.interior_position(&geometry)?);
         let access = self
+            .inputs
             .ways
             .segments
             .iter()
             .filter(|w| w.from == town.id || w.to == town.id)
             .max_by(|a, b| a.use_weight.total_cmp(&b.use_weight))
             .map(|w| w.id);
+        let idx = self.sites.len();
         self.sites.push(Place {
             id,
             kind,
-            center: p,
+            center,
             geometry,
             sponsor,
             settlement: town.id,
@@ -490,29 +480,29 @@ impl Founding<'_, '_> {
             condition: (self.controls.condition + 0.3 * local.signed([0., 8.])).clamp(0.05, 1.),
             name: None,
         });
-        Ok(())
+        Ok(Some(idx))
     }
+
     fn realm_of(&self, town: &Settlement) -> Option<&Polity> {
-        self.realms
+        self.inputs
+            .realms
             .polities
             .iter()
             .find(|r| r.controlled.contains(&town.id))
     }
-    /// The places a town keeps for what it does.
+
+    /// The places a living town keeps for what it does. Ruined settlements are handled in
+    /// `ruins()` and never spawn active halls or academies.
     fn town(&mut self, town: &Settlement) -> Result<(), String> {
-        let c = self.c;
-        let Some(i) = c.station(town.center) else {
+        if town.status == PlaceStatus::Ruined {
             return Ok(());
-        };
-        // A world map shows a city's everyday places, a region's a town's.
-        let shown = if self.d.detail == Detail::World {
-            Order::City
-        } else {
-            Order::Town
-        };
-        let big = town.order >= shown.max(Order::Town);
-        let livelihood = self.e.livelihood(town.id);
-        if big
+        }
+        if !self.d.contains(town.center)? {
+            return Ok(());
+        }
+        let major = self.qualifies_major_seat(town);
+        let livelihood = self.inputs.economy.livelihood(town.id);
+        if major
             && town.functions.contains(&SettlementRole::Market)
             && livelihood.is_some_and(|l| !l.exports.is_empty() || !l.imports.is_empty())
         {
@@ -523,14 +513,12 @@ impl Founding<'_, '_> {
                 kept(town.id, "market hall and warehouses", vec![town.id]),
             )?;
         }
-        if town.order >= shown {
-            self.burial(town)?;
-        }
-        self.passage(town, i)?;
+        self.burial(town, major)?;
+        self.passage(town, major)?;
         self.worked(town)?;
-        self.crafts(town, i)?;
+        self.crafts(town, major)?;
         self.faith(town)?;
-        let capital = self.realms.polities.iter().any(|r| r.capital == town.id);
+        let capital = self.is_capital(town.id);
         if town.order >= Order::City
             && (town.functions.contains(&SettlementRole::Archive)
                 || capital
@@ -543,23 +531,15 @@ impl Founding<'_, '_> {
                 kept(town.id, "an academy of learning", vec![town.id]),
             )?;
         }
-        self.great_works(town, i)
+        self.great_works(town)
     }
+
     /// The places a town keeps for those passing through and by: its harbour, a ferry
-    /// landing on a crossing nearby, and a stronghold over a col or a mixed frontier.
-    fn passage(&mut self, town: &Settlement, i: usize) -> Result<(), String> {
-        let c = self.c;
+    /// landing on a crossing nearby (Region), and a stronghold over approaches.
+    fn passage(&mut self, town: &Settlement, major: bool) -> Result<(), String> {
         let sponsor = self.realm_of(town).map_or(town.id, |r| r.id);
-        if town.functions.contains(&SettlementRole::Port) {
-            let shore = c
-                .links(i)
-                .iter()
-                .map(|l| l.to as usize)
-                .find(|&j| c.sea(j))
-                .map_or(town.center, |j| {
-                    let (a, b) = (town.center, c.point(j));
-                    [0.6 * a[0] + 0.4 * b[0], 0.6 * a[1] + 0.4 * b[1]]
-                });
+        if town.functions.contains(&SettlementRole::Port) && major {
+            let shore = self.shore_anchor(town)?;
             self.add(
                 PlaceKind::Harbor,
                 town,
@@ -567,20 +547,23 @@ impl Founding<'_, '_> {
                 kept(sponsor, "harbour and quays", vec![town.id]),
             )?;
         }
-        let ferry = self
-            .ways
-            .segments
-            .iter()
-            .flat_map(|w| &w.crossings)
-            .find(|x| x.ferry && dist(x.point, town.center) < town.reach_m * 0.3)
-            .map(|x| (x.point, x.water));
-        if let Some((p, water)) = ferry {
-            self.add(
-                PlaceKind::FerryLanding,
-                town,
-                p,
-                kept(sponsor, "ferry landing and waiting ground", vec![water]),
-            )?;
+        if !self.is_world() {
+            let ferry = self
+                .inputs
+                .ways
+                .segments
+                .iter()
+                .flat_map(|w| &w.crossings)
+                .find(|x| x.ferry && dist(x.point, town.center) < town.reach_m * 0.35)
+                .map(|x| (x.point, x.water));
+            if let Some((p, water)) = ferry {
+                self.add(
+                    PlaceKind::FerryLanding,
+                    town,
+                    p,
+                    kept(sponsor, "ferry landing and waiting ground", vec![water]),
+                )?;
+            }
         }
         if town.functions.contains(&SettlementRole::Stronghold)
             || town.functions.contains(&SettlementRole::Pass)
@@ -594,8 +577,44 @@ impl Founding<'_, '_> {
         }
         Ok(())
     }
-    /// A faith keeps a sanctuary where pilgrims come and its first temple at its
-    /// greatest seat.
+
+    /// Fortresses guarding mountain cols from [`RegionalWays::passes`].
+    fn pass_fortresses(&mut self) -> Result<(), String> {
+        let passes = self.inputs.ways.passes.clone();
+        for pass in passes {
+            if !self.d.contains(pass.point)? {
+                continue;
+            }
+            if self.sites.iter().any(|s| {
+                s.kind == PlaceKind::Fortress
+                    && dist(s.center, pass.point) < PASS_FORTRESS_CLEARANCE_M
+            }) {
+                continue;
+            }
+            let Some(town) = self.nearest_living_town(pass.point).cloned() else {
+                continue;
+            };
+            let sponsor = self
+                .inputs
+                .realms
+                .holder(pass.point)
+                .map_or(town.id, |r| r.id);
+            self.add(
+                PlaceKind::Fortress,
+                &town,
+                pass.point,
+                kept(
+                    sponsor,
+                    "a pass fortress guarding the col",
+                    vec![pass.way, pass.id],
+                ),
+            )?;
+        }
+        Ok(())
+    }
+
+    /// A faith keeps a sanctuary where pilgrims come and its first temple at its greatest
+    /// living seat.
     fn faith(&mut self, town: &Settlement) -> Result<(), String> {
         let Some(f) = town.community.faiths.first().map(|f| f.0) else {
             return Ok(());
@@ -609,10 +628,14 @@ impl Founding<'_, '_> {
             )?;
         }
         let greatest = self
-            .s
+            .inputs
+            .settlements
             .centers
             .iter()
-            .filter(|s| s.community.faiths.first().is_some_and(|g| g.0 == f))
+            .filter(|s| {
+                s.status != PlaceStatus::Ruined
+                    && s.community.faiths.first().is_some_and(|g| g.0 == f)
+            })
             .max_by_key(|s| s.census.unwrap_or(0))
             .map(|s| s.id);
         if greatest == Some(town.id) {
@@ -625,121 +648,175 @@ impl Founding<'_, '_> {
         }
         Ok(())
     }
+
     /// A town's dead, laid by its people's rite at the edge of its ground.
-    fn burial(&mut self, town: &Settlement) -> Result<(), String> {
-        if town.order < Order::MarketTown {
-            return Ok(());
-        }
+    ///
+    /// At World scale, only major seats or Salt-rite towns (which feed `magic-barrows`)
+    /// publish a burial ground; Region scale populates `MarketTown` and larger.
+    fn burial(&mut self, town: &Settlement, major: bool) -> Result<(), String> {
         let Some(here) = self.cultures_ix.at(town.center)? else {
             return Ok(());
         };
         let rite = here.people.ways.rite;
-        let purpose = match rite {
-            Rite::Burial => "burial ground",
-            Rite::Pyre => "burning ground",
-            Rite::Salt => "salt barrows tended by rakers",
-            Rite::Ice => "ice tombs the readers keep",
-            Rite::Exposure => "high ground where the dead are laid out",
-        };
+        if self.is_world() {
+            if !major && !(rite == Rite::Salt && town.order >= Order::Town) {
+                return Ok(());
+            }
+        } else if town.order < Order::MarketTown {
+            return Ok(());
+        }
+        let (_, purpose) = burial_spec(rite);
         let edge = match self.d.kernel.boundary(&town.envelope)? {
             Some(b) => xy(self.d.kernel.nearest_points(&point(town.center), &b)?[1]),
             None => town.center,
         };
         let faith = town.community.faiths.first().map_or(town.id, |f| f.0);
-        self.add(
+        let Some(idx) = self.add(
             PlaceKind::BurialGround,
             town,
             edge,
             kept(faith, purpose, vec![faith]),
-        )?;
-        // Salt rites keep brine on their barrows: the dead there feed the Salt.
+        )?
+        else {
+            return Ok(());
+        };
         if rite == Rite::Salt {
-            if let Some(site) = self
-                .sites
-                .last()
-                .filter(|s| s.kind == PlaceKind::BurialGround)
-            {
-                let id = child(site.id, "salt barrows");
-                self.burials.push(MassBurial {
-                    id,
-                    settlement: town.id,
-                    name: None,
-                    geometry: site.geometry.clone(),
-                    strength: 0.3,
-                });
-                let n = self.sites.len() - 1;
-                self.sites[n].evidence.push(id);
-            }
+            let site_id = self.sites[idx].id;
+            let id = child(site_id, "salt barrows");
+            let geometry = self.sites[idx].geometry.clone();
+            self.burials.push(MassBurial {
+                id,
+                settlement: town.id,
+                name: None,
+                geometry,
+                strength: BURIAL_SALT_RITE_BRINE,
+            });
+            self.sites[idx].evidence.push(id);
         }
         Ok(())
     }
-    /// The veins and faces a town works for the goods it sends out or uses.
+
+    /// The veins, placers, and stone faces a town works, read directly from `Resources`.
     fn worked(&mut self, town: &Settlement) -> Result<(), String> {
-        let c = self.c;
-        let reach = town.reach_m.max(c.spacing());
-        let mut found: Vec<(super::country::Deposit, Point)> = vec![];
-        for d in &c.deposits {
-            let p = c.point(d.station);
-            if dist(p, town.center) > reach || d.value < 0.15 {
+        let Some(threshold) = self.deposit_threshold(town) else {
+            return Ok(());
+        };
+        let reach = town.reach_m.max(20_000.);
+        let mut found = self.qualifying_deposits(town, reach, threshold)?;
+        found.sort_by(|a, b| b.value.total_cmp(&a.value));
+        let take_n = if self.is_world() {
+            1 + usize::from(self.controls.density >= 0.7)
+        } else {
+            1 + (self.controls.density * 3.) as usize
+        };
+        let sponsor = self.realm_of(town).map_or(town.id, |r| r.id);
+        for dep in found.into_iter().take(take_n) {
+            let Some((kind, purpose)) = Self::worked_kind(dep.kind, dep.commodity) else {
                 continue;
-            }
-            if self.s.market_at(p).is_some_and(|s| s.id != town.id) {
-                continue;
-            }
-            found.push((d.clone(), p));
-        }
-        found.sort_by(|a, b| b.0.value.total_cmp(&a.0.value));
-        for (dep, p) in found
-            .into_iter()
-            .take(1 + (self.controls.density * 3.) as usize)
-        {
-            use crate::ecology::{Commodity, ResourceKind};
-            let (kind, purpose) = match (dep.kind, dep.commodity) {
-                (
-                    _,
-                    Some(
-                        Commodity::Iron
-                        | Commodity::BaseMetal
-                        | Commodity::PreciousMetal
-                        | Commodity::Gems,
-                    ),
-                )
-                | (ResourceKind::MineralVein | ResourceKind::Placer, _) => {
-                    (PlaceKind::Mine, "mine and spoil ground")
-                }
-                (
-                    _,
-                    Some(
-                        Commodity::BuildingStone
-                        | Commodity::Clay
-                        | Commodity::SandGravel
-                        | Commodity::Salt,
-                    ),
-                )
-                | (ResourceKind::Quarry | ResourceKind::Clay | ResourceKind::Evaporite, _) => {
-                    (PlaceKind::Quarry, "extraction face and loading ground")
-                }
-                _ => continue,
             };
-            let sponsor = self.realm_of(town).map_or(town.id, |r| r.id);
-            self.add(kind, town, p, kept(sponsor, purpose, vec![dep.id]))?;
+            self.add(kind, town, dep.at, kept(sponsor, purpose, vec![dep.id]))?;
         }
         Ok(())
     }
-    /// The hall a craft's town keeps at the site of its medium.
-    fn crafts(&mut self, town: &Settlement, i: usize) -> Result<(), String> {
-        let c = self.c;
-        for hall in HALLS.iter().filter(|h| town.functions.contains(&h.role)) {
-            let slot = super::country::craft_slot(hall.craft);
-            let site = std::iter::once(i)
-                .chain(c.links(i).iter().map(|l| l.to as usize))
-                .find(|&j| c.landscape[j][slot].is_some_and(|k| hall.media.contains(&k)))
-                .unwrap_or(i);
-            let p = if site == i {
-                town.center
-            } else {
-                c.point(site)
-            };
+
+    fn deposit_threshold(&self, town: &Settlement) -> Option<f64> {
+        if !self.is_world() {
+            return Some(REGION_DEPOSIT_THRESHOLD);
+        }
+        (town.functions.contains(&SettlementRole::Mining) || town.order >= Order::City)
+            .then_some(WORLD_DEPOSIT_THRESHOLD)
+    }
+
+    fn qualifying_deposits(
+        &self,
+        town: &Settlement,
+        reach: f64,
+        threshold: f64,
+    ) -> Result<Vec<WorkedDeposit>, String> {
+        let mut found = vec![];
+        for site in &self.inputs.resources.sites {
+            if !matches!(
+                site.kind,
+                ResourceKind::MineralVein
+                    | ResourceKind::Placer
+                    | ResourceKind::Quarry
+                    | ResourceKind::Clay
+                    | ResourceKind::Evaporite
+            ) {
+                continue;
+            }
+            let value = site.grade * site.access;
+            if value < threshold {
+                continue;
+            }
+            let at = xy(self.d.kernel.interior_position(&site.geometry)?);
+            if dist(at, town.center) > reach
+                || self
+                    .inputs
+                    .settlements
+                    .market_at(at)
+                    .is_some_and(|s| s.id != town.id)
+            {
+                continue;
+            }
+            found.push(WorkedDeposit {
+                id: site.id,
+                kind: site.kind,
+                commodity: site.commodity,
+                value,
+                at,
+            });
+        }
+        Ok(found)
+    }
+
+    fn worked_kind(
+        res_kind: ResourceKind,
+        commodity: Option<Commodity>,
+    ) -> Option<(PlaceKind, &'static str)> {
+        match (res_kind, commodity) {
+            (ResourceKind::Placer, _) => {
+                Some((PlaceKind::Mine, "placer workings and spoil ground"))
+            }
+            (
+                _,
+                Some(
+                    Commodity::Iron
+                    | Commodity::BaseMetal
+                    | Commodity::PreciousMetal
+                    | Commodity::Gems,
+                ),
+            )
+            | (ResourceKind::MineralVein, _) => Some((PlaceKind::Mine, "mine and spoil ground")),
+            (
+                _,
+                Some(
+                    Commodity::BuildingStone
+                    | Commodity::Clay
+                    | Commodity::SandGravel
+                    | Commodity::Salt,
+                ),
+            )
+            | (ResourceKind::Quarry | ResourceKind::Clay | ResourceKind::Evaporite, _) => {
+                Some((PlaceKind::Quarry, "extraction face and loading ground"))
+            }
+            _ => None,
+        }
+    }
+
+    /// The hall a craft's town keeps at the nearest matching `Magic` medium.
+    fn crafts(&mut self, town: &Settlement, major: bool) -> Result<(), String> {
+        for hall in CRAFT_HALLS.iter().filter(|h| town.functions.contains(&h.role)) {
+            if self.is_world()
+                && place_spec(hall.kind).world_scope == WorldScope::MajorSeat
+                && !major
+                && town.role != hall.role
+            {
+                continue;
+            }
+            let p = self
+                .nearest_magic_point(town.center, town.reach_m.max(25_000.), hall.media)?
+                .unwrap_or(town.center);
             self.add(
                 hall.kind,
                 town,
@@ -749,9 +826,9 @@ impl Founding<'_, '_> {
         }
         Ok(())
     }
-    /// The great works of a great place: as many as its size bears, each of a kind its
-    /// ground, its people and its powers allow.
-    fn great_works(&mut self, town: &Settlement, i: usize) -> Result<(), String> {
+
+    /// Great works anchored to real cliffs, coastlines, lakes, floodplains, or magic media.
+    fn great_works(&mut self, town: &Settlement) -> Result<(), String> {
         let census = town.census.unwrap_or(0) as f64;
         let expected = (census / 250_000.).powf(0.8) * (1.3 - self.controls.rarity);
         let local = self.draw.about(&town.id.to_bytes());
@@ -759,119 +836,282 @@ impl Founding<'_, '_> {
         if count == 0 {
             return Ok(());
         }
-        let mut options = self.works_for(town, i);
+        let mut options = self.works_for(town)?;
         for n in 0..count.min(options.len()) {
-            let weights: Vec<f64> = options.iter().map(|o| o.1).collect();
+            let weights: Vec<f64> = options.iter().map(|w| w.weight).collect();
             let Some(k) = crate::chance::ticket(local.unit([10., n as f64]), &weights) else {
                 break;
             };
-            let (purpose, _) = options.remove(k);
-            let p = offset(
-                town.center,
-                local.unit([11., n as f64]) * std::f64::consts::TAU,
-                town.reach_m.min(3_000.) * 0.3,
-            );
+            let spec = options.remove(k);
+            let p = self.anchor_great_work(town, spec.anchor, &local, n)?;
             self.add(
                 PlaceKind::GreatWork,
                 town,
                 p,
                 kept(
                     town.id,
-                    purpose,
-                    vec![town.id, Id::v5(town.id, purpose.as_bytes())],
+                    spec.purpose,
+                    vec![town.id, Id::v5(town.id, spec.id.as_bytes())],
                 ),
             )?;
         }
         Ok(())
     }
-    /// The great works a town's ground, functions, people and power allow, each with
-    /// how readily it is built there.
-    fn works_for(&self, town: &Settlement, i: usize) -> Vec<(&'static str, f64)> {
-        let c = self.c;
-        let capital = self.realms.polities.iter().any(|r| r.capital == town.id);
+
+    fn works_for(&self, town: &Settlement) -> Result<Vec<&'static super::catalogues::places::GreatWorkSpec>, String> {
+        let capital = self.is_capital(town.id);
         let stone = self
             .cultures_ix
-            .at(town.center)
-            .ok()
-            .flatten()
+            .at(town.center)?
             .is_some_and(|h| {
                 matches!(
                     h.people.ways.building,
                     super::peoples::Building::Stone | super::peoples::Building::Earth
                 )
             });
-        let relief = c
-            .links(i)
-            .iter()
-            .map(|l| c.height(l.to as usize) - c.height(i))
-            .fold(0., f64::max);
-        let lake = c
-            .links(i)
-            .iter()
-            .any(|l| l.mode == Mode::River && !c.land(l.to as usize));
-        let mut options: Vec<(&'static str, f64)> = WORKS
-            .iter()
-            .filter(|w| town.functions.contains(&w.0))
-            .map(|w| (w.1, w.2))
-            .collect();
-        let conditions = [
-            (capital, "a palace of the court", 2.),
-            (
-                stone && relief > 150.,
-                "a face carved into the cliffs above the city",
-                1.,
-            ),
-            (
-                lake && town.community.faiths.len() >= 2,
-                "a lake sanctuary shared by several congregations",
-                1.5,
-            ),
-            (
-                c.s.land.floodplain[i],
-                "a flood-court stair over the river's plain",
-                1.,
-            ),
-            (true, "a great temple", 0.8),
-            (true, "city walls of renown", 0.6),
-        ];
-        options.extend(conditions.into_iter().filter(|w| w.0).map(|w| (w.1, w.2)));
-        options
-    }
-    /// Every Veil door on ground whose people keep doors has its door house, town or no
-    /// town: a door crossed without its keepers' rite is death.
-    fn doors(&mut self) -> Result<(), String> {
-        let c = self.c;
-        for pair in c.doors.clone() {
-            for (end, id) in pair.ends.into_iter().zip(pair.ids) {
-                let p = c.point(end);
-                let keepers = self
-                    .cultures_ix
-                    .at(p)?
-                    .is_some_and(|h| h.people.ways.practises(crate::crafts::Craft::Veil) > 0.);
-                let Some(town) = self.s.market_at(p).cloned() else {
-                    continue;
-                };
-                if !keepers {
-                    continue;
-                }
-                let sponsor = self.realms.holder(p).map_or(town.id, |r| r.id);
-                self.add(
-                    PlaceKind::DoorHouse,
-                    &town,
-                    p,
-                    kept(
-                        sponsor,
-                        "the door house its keepers guard, with hostels on both approaches",
-                        vec![id],
-                    ),
-                )?;
+        let relief = self.local_relief_m(town)?;
+        let lake = self.nearest_lake_point(town.center, town.reach_m.max(15_000.))?.is_some();
+        let floodplain = self
+            .nearest_large_river_point(town.center, town.reach_m.max(15_000.))?
+            .is_some();
+        let mut out = vec![];
+        for spec in GREAT_WORKS {
+            let allowed = match spec.requirement {
+                WorkRequirement::Role(role) => town.functions.contains(&role),
+                WorkRequirement::Capital => capital,
+                WorkRequirement::CliffStone => stone && relief > 150.,
+                WorkRequirement::MultiFaithLake => lake && town.community.faiths.len() >= 2,
+                WorkRequirement::Floodplain => floodplain,
+                WorkRequirement::AnyMajor => true,
+            };
+            if allowed {
+                out.push(spec);
             }
+        }
+        Ok(out)
+    }
+
+    fn anchor_great_work(
+        &self,
+        town: &Settlement,
+        anchor: WorkAnchor,
+        local: &Chance,
+        n: usize,
+    ) -> Result<Point, String> {
+        let max_offset = town.reach_m.min(3_000.) * 0.35;
+        match anchor {
+            WorkAnchor::SteepestCliff => {
+                if let Some(p) = self.steepest_cliff_point(town)? {
+                    return Ok(p);
+                }
+            }
+            WorkAnchor::CoastOrWater => return self.shore_anchor(town),
+            WorkAnchor::LakeShore => {
+                if let Some(p) = self.nearest_lake_point(town.center, town.reach_m.max(15_000.))? {
+                    return self.pull_ashore(p, town.center);
+                }
+            }
+            WorkAnchor::RiverFloodplain => {
+                if let Some(p) =
+                    self.nearest_large_river_point(town.center, town.reach_m.max(15_000.))?
+                {
+                    return self.pull_ashore(p, town.center);
+                }
+            }
+            WorkAnchor::CraftMedia(_, kinds) => {
+                if let Some(p) =
+                    self.nearest_magic_point(town.center, town.reach_m.max(25_000.), kinds)?
+                {
+                    return self.pull_ashore(p, town.center);
+                }
+            }
+            WorkAnchor::Seat => {}
+        }
+        Ok(offset(
+            town.center,
+            local.unit([11., n as f64]) * std::f64::consts::TAU,
+            max_offset,
+        ))
+    }
+
+    fn local_relief_m(&self, town: &Settlement) -> Result<f64, String> {
+        let base = (self.d.height)(town.center)?;
+        let radius = town.reach_m.clamp(2_000., 8_000.) * 0.5;
+        let mut best = 0.0_f64;
+        for step in 0..12 {
+            let angle = (step as f64 / 12.) * std::f64::consts::TAU;
+            let q = offset(town.center, angle, radius);
+            if self.d.contains(q)? {
+                best = best.max((self.d.height)(q)? - base);
+            }
+        }
+        Ok(best)
+    }
+
+    fn steepest_cliff_point(&self, town: &Settlement) -> Result<Option<Point>, String> {
+        let base = (self.d.height)(town.center)?;
+        let radius = town.reach_m.clamp(1_500., 6_000.) * 0.45;
+        let mut best: Option<(f64, Point)> = None;
+        for step in 0..12 {
+            let angle = (step as f64 / 12.) * std::f64::consts::TAU;
+            let q = offset(town.center, angle, radius);
+            if !self.d.contains(q)? {
+                continue;
+            }
+            let rise = (self.d.height)(q)? - base;
+            if best.is_none_or(|(b, _)| rise > b) {
+                best = Some((rise, q));
+            }
+        }
+        Ok(best.filter(|(rise, _)| *rise > 30.).map(|(_, p)| p))
+    }
+
+    /// Find the dry-land edge nearest open water around a coastal/port town.
+    fn shore_anchor(&self, town: &Settlement) -> Result<Point, String> {
+        let step_r = town.reach_m.clamp(1_000., 12_000.) * 0.5;
+        for ring in [0.25, 0.5, 1.0] {
+            let r = step_r * ring;
+            for step in 0..16 {
+                let angle = (step as f64 / 16.) * std::f64::consts::TAU;
+                let q = offset(town.center, angle, r);
+                if !self.d.contains(q)? {
+                    return self.pull_ashore(q, town.center);
+                }
+            }
+        }
+        if let Some(p) = self.nearest_large_river_point(town.center, step_r)? {
+            return self.pull_ashore(p, town.center);
+        }
+        Ok(town.center)
+    }
+
+    fn nearest_lake_point(&self, from: Point, max_m: f64) -> Result<Option<Point>, String> {
+        let mut best: Option<(f64, Point)> = None;
+        for lake in &self.inputs.water.lakes {
+            let [_, q] = self
+                .d
+                .kernel
+                .nearest_points(&point(from), &lake.geometry)?;
+            let pt = xy(q);
+            let d = dist(from, pt);
+            if d <= max_m && best.is_none_or(|(b, _)| d < b) {
+                best = Some((d, pt));
+            }
+        }
+        Ok(best.map(|(_, p)| p))
+    }
+
+    fn nearest_large_river_point(&self, from: Point, max_m: f64) -> Result<Option<Point>, String> {
+        let mut best: Option<(f64, Point)> = None;
+        for reach in &self.inputs.water.reaches {
+            if reach.runoff_m3_s < 40. {
+                continue;
+            }
+            let [_, q] = self
+                .d
+                .kernel
+                .nearest_points(&point(from), &reach.geometry)?;
+            let pt = xy(q);
+            let d = dist(from, pt);
+            if d <= max_m && best.is_none_or(|(b, _)| d < b) {
+                best = Some((d, pt));
+            }
+        }
+        Ok(best.map(|(_, p)| p))
+    }
+
+    fn nearest_magic_point(
+        &self,
+        from: Point,
+        max_m: f64,
+        kinds: &[LandscapeKind],
+    ) -> Result<Option<Point>, String> {
+        let mut best: Option<(f64, Point)> = None;
+        for ls in self
+            .inputs
+            .magic
+            .landscapes()
+            .filter(|s| kinds.contains(&s.kind))
+        {
+            let [_, q] = self.d.kernel.nearest_points(&point(from), &ls.geometry)?;
+            let pt = xy(q);
+            let d = dist(from, pt);
+            if d <= max_m && best.is_none_or(|(b, _)| d < b) {
+                best = Some((d, pt));
+            }
+        }
+        Ok(best.map(|(_, p)| p))
+    }
+
+    fn nearest_living_town(&self, p: Point) -> Option<&Settlement> {
+        self.inputs
+            .settlements
+            .centers
+            .iter()
+            .filter(|s| s.status != PlaceStatus::Ruined)
+            .min_by(|a, b| dist(a.center, p).total_cmp(&dist(b.center, p)))
+    }
+
+    /// Every Veil door on ground whose people practise Veil gets its door house directly
+    /// from `Magic` (`LandscapeKind::Door`).
+    fn doors(&mut self) -> Result<(), String> {
+        let doors: Vec<(Id, Point)> = self
+            .inputs
+            .magic
+            .landscapes()
+            .filter(|s| s.kind == LandscapeKind::Door)
+            .filter_map(|s| {
+                self.d
+                    .kernel
+                    .interior_position(&s.geometry)
+                    .ok()
+                    .map(|pos| (s.id, xy(pos)))
+            })
+            .collect();
+        for (door_id, p) in doors {
+            if !self.d.contains(p)? {
+                continue;
+            }
+            let keepers = self
+                .cultures_ix
+                .at(p)?
+                .is_some_and(|h| h.people.ways.practises(crate::crafts::Craft::Veil) > 0.);
+            if !keepers {
+                continue;
+            }
+            let Some(town) = self
+                .inputs
+                .settlements
+                .market_at(p)
+                .filter(|s| s.status != PlaceStatus::Ruined)
+                .or_else(|| self.nearest_living_town(p))
+                .cloned()
+            else {
+                continue;
+            };
+            let sponsor = self.inputs.realms.holder(p).map_or(town.id, |r| r.id);
+            self.add(
+                PlaceKind::DoorHouse,
+                &town,
+                p,
+                kept(
+                    sponsor,
+                    "the door house its keepers guard, with hostels on both approaches",
+                    vec![door_id],
+                ),
+            )?;
         }
         Ok(())
     }
-    /// Waystations a day apart along the busy roads, away from towns.
+
+    /// Waystations a day apart along busy overland roads, populated during Region refinement
+    /// (catalogued as `WorldScope::RegionOnly`).
     fn waystations(&mut self) -> Result<(), String> {
+        if self.is_world() {
+            return Ok(());
+        }
         let ways: Vec<Way> = self
+            .inputs
             .ways
             .segments
             .iter()
@@ -885,53 +1125,53 @@ impl Founding<'_, '_> {
                 .map(xy)
                 .collect();
             let mut walked = 0.;
-            let mut next = DAY_M * (1.5 - self.controls.density);
+            let step_m = DAY_M * (1.5 - self.controls.density);
+            let mut next = step_m;
             for seg in pts.windows(2) {
                 let step = dist(seg[0], seg[1]);
                 walked += step;
                 if walked < next {
                     continue;
                 }
-                next = walked + DAY_M * (1.5 - self.controls.density);
+                next = walked + step_m;
                 let p = seg[1];
-                let Some(town) = self
-                    .s
-                    .centers
-                    .iter()
-                    .min_by(|a, b| dist(a.center, p).total_cmp(&dist(b.center, p)))
-                else {
+                let Some(town) = self.nearest_living_town(p).cloned() else {
                     continue;
                 };
                 if dist(town.center, p) < DAY_M * 0.4 {
                     continue;
                 }
-                let sponsor = self.realms.holder(p).map_or(town.id, |r| r.id);
-                let town = town.clone();
-                let id = Id::v5(w.id, &walked.round().to_le_bytes());
+                let sponsor = self.inputs.realms.holder(p).map_or(town.id, |r| r.id);
+                let station_id = Id::v5(w.id, &walked.round().to_le_bytes());
                 self.add(
                     PlaceKind::Waystation,
                     &town,
                     p,
-                    kept(sponsor, "travellers' shelter and stabling", vec![w.id, id]),
+                    kept(
+                        sponsor,
+                        "travellers' shelter and stabling",
+                        vec![w.id, station_id],
+                    ),
                 )?;
             }
         }
         Ok(())
     }
-    /// A power's seat keeps its court; its form names it.
+
+    /// A power's seat keeps its court; its form names it via [`palace_spec`].
     fn powers(&mut self) -> Result<(), String> {
-        for r in self.realms.polities.clone() {
-            let Some(town) = self.s.centers.iter().find(|s| s.id == r.capital).cloned() else {
+        for r in self.inputs.realms.polities.clone() {
+            let Some(town) = self
+                .inputs
+                .settlements
+                .centers
+                .iter()
+                .find(|s| s.id == r.capital && s.status != PlaceStatus::Ruined)
+                .cloned()
+            else {
                 continue;
             };
-            let purpose = match r.form {
-                Form::Kingdom => "the royal palace",
-                Form::Confederacy => "the council hall where the towns' delegates meet",
-                Form::CityState | Form::League => "the merchants' hall of the city's rulers",
-                Form::TempleDomain => "the temple from which the domain is ruled",
-                Form::Khanate => "the khan's winter court",
-                Form::Chiefdom => "the chief's hall",
-            };
+            let (_, purpose) = palace_spec(r.form);
             self.add(
                 PlaceKind::Palace,
                 &town,
@@ -941,131 +1181,307 @@ impl Founding<'_, '_> {
         }
         Ok(())
     }
-    /// Where rivals' ground meets, on the busiest way between them, a battle was fought:
-    /// its dead lie there.
+
+    /// Where rivals' ground meets — along the overland way between them or the border seam
+    /// connecting their nearest contested seats — a battle was fought and its dead lie.
     fn battles(&mut self) -> Result<(), String> {
-        let realms = self.realms.polities.clone();
+        let realms = self.inputs.realms.polities.clone();
         for a in &realms {
-            for (b, rel) in &a.relations {
-                if *rel != Relation::Rival || a.id > *b {
+            for (b_id, rel) in &a.relations {
+                if *rel != Relation::Rival || a.id > *b_id {
                     continue;
                 }
-                let Some(other) = realms.iter().find(|r| r.id == *b) else {
+                let Some(other) = realms.iter().find(|r| r.id == *b_id) else {
                     continue;
                 };
-                let contested: Vec<&Settlement> = self
-                    .s
-                    .centers
-                    .iter()
-                    .filter(|s| a.contested.contains(&s.id) || other.contested.contains(&s.id))
-                    .collect();
-                let Some(town) = contested
-                    .into_iter()
-                    .max_by_key(|s| s.census.unwrap_or(0))
-                    .cloned()
-                else {
+                let Some((town, p)) = self.battlefield_site(a, other)? else {
                     continue;
                 };
-                let local = self.draw.about(&a.id.to_bytes());
-                let p = offset(
-                    town.center,
-                    local.unit([0., 1.]) * std::f64::consts::TAU,
-                    town.reach_m.min(20_000.) * 0.5,
-                );
                 if !self.d.habitable(p)? {
                     continue;
                 }
-                let n = self.sites.len();
-                self.add(
+                let Some(idx) = self.add(
                     PlaceKind::Battlefield,
                     &town,
                     p,
                     kept(
                         a.id,
                         "the field where the rivals' hosts met",
-                        vec![a.id, *b],
+                        vec![a.id, *b_id],
                     ),
-                )?;
-                if self.sites.len() > n {
-                    let site = &self.sites[n];
-                    let id = child(site.id, "the fallen");
-                    self.burials.push(MassBurial {
-                        id,
-                        settlement: town.id,
-                        name: None,
-                        geometry: site.geometry.clone(),
-                        strength: 0.7,
-                    });
-                    self.sites[n].evidence.push(id);
-                }
+                )?
+                else {
+                    continue;
+                };
+                let site_id = self.sites[idx].id;
+                let id = child(site_id, "the fallen");
+                let geometry = self.sites[idx].geometry.clone();
+                self.burials.push(MassBurial {
+                    id,
+                    settlement: town.id,
+                    name: None,
+                    geometry,
+                    strength: BATTLEFIELD_BRINE,
+                });
+                self.sites[idx].evidence.push(id);
             }
         }
         Ok(())
     }
-    /// Where a people was overrun, the ruins of its towns remain on the best ground it
-    /// held, away from the towns that took their place.
-    fn ruins(&mut self) -> Result<(), String> {
-        let c = self.c;
-        let mut lost: BTreeMap<Id, Vec<usize>> = BTreeMap::new();
-        for i in 0..c.len() {
-            if let Some(f) = c
-                .land(i)
-                .then(|| self.cultures_ix.at(c.point(i)).ok().flatten())
-                .flatten()
-                .and_then(|h| h.former)
-            {
-                lost.entry(f.id).or_default().push(i);
+
+    /// Choose a rival battlefield along the busiest overland road joining the two realms,
+    /// falling back to the midpoint between their closest contested/border seats.
+    fn battlefield_site(
+        &self,
+        a: &Polity,
+        b: &Polity,
+    ) -> Result<Option<(Settlement, Point)>, String> {
+        let in_a = |id: Id| a.controlled.contains(&id) || a.contested.contains(&id);
+        let in_b = |id: Id| b.controlled.contains(&id) || b.contested.contains(&id);
+        // Prefer the busiest overland road directly connecting a town of `a` to a town of `b`.
+        let connecting = self
+            .inputs
+            .ways
+            .segments
+            .iter()
+            .filter(|w| {
+                matches!(
+                    w.mode,
+                    Passage::Highway | Passage::Road | Passage::Track | Passage::Trail
+                ) && ((in_a(w.from) && in_b(w.to)) || (in_b(w.from) && in_a(w.to)))
+            })
+            .max_by(|x, y| x.use_weight.total_cmp(&y.use_weight));
+        if let Some(way) = connecting {
+            let mid = xy(self.d.kernel.line_at(&way.geometry, 0.5)?);
+            if let Some(town) = self.nearest_living_town(mid).cloned() {
+                if self.d.habitable(mid)? {
+                    return Ok(Some((town, mid)));
+                }
             }
         }
-        for (people, cells) in lost {
-            let mut ranked: Vec<(usize, f64)> = cells
+        // Fallback: closest pair of seats (one from `a`, one from `b`), anchored near their seam.
+        let towns_a: Vec<&Settlement> = self
+            .inputs
+            .settlements
+            .centers
+            .iter()
+            .filter(|s| s.status != PlaceStatus::Ruined && in_a(s.id))
+            .collect();
+        let towns_b: Vec<&Settlement> = self
+            .inputs
+            .settlements
+            .centers
+            .iter()
+            .filter(|s| s.status != PlaceStatus::Ruined && in_b(s.id))
+            .collect();
+        let mut best: Option<(f64, &Settlement, &Settlement)> = None;
+        for sa in &towns_a {
+            for sb in &towns_b {
+                if sa.id == sb.id {
+                    continue;
+                }
+                let d = dist(sa.center, sb.center);
+                if best.is_none_or(|(bd, _, _)| d < bd) {
+                    best = Some((d, sa, sb));
+                }
+            }
+        }
+        if let Some((_, sa, sb)) = best {
+            let mid = [
+                0.5 * (sa.center[0] + sb.center[0]),
+                0.5 * (sa.center[1] + sb.center[1]),
+            ];
+            let anchor = self.pull_ashore(mid, sa.center)?;
+            let sponsor_town = if sa.census.unwrap_or(0) >= sb.census.unwrap_or(0) {
+                (*sa).clone()
+            } else {
+                (*sb).clone()
+            };
+            return Ok(Some((sponsor_town, anchor)));
+        }
+        Ok(None)
+    }
+
+    /// Ruins from two grounded sources:
+    /// 1. Fallen seats in [`WorldChronicle`] (`PlaceStatus::Ruined`), carrying their real
+    ///    catastrophe cause and death-site brine into `magic-barrows`.
+    /// 2. Overrun peoples' substrate ranges (`RangeKind::Substrate`), sampled off-lattice on
+    ///    dry ground proportional to overrun area (km²), never mutating prior sites on drop.
+    fn ruins(&mut self) -> Result<(), String> {
+        let mut placed = self.chronicle_ruins()?;
+        self.overrun_ruins(&mut placed)
+    }
+
+    fn collect_chronicle_ruins(&self) -> Vec<ChronicleRuin> {
+        let mut out = vec![];
+        if let Some(chronicle) = self.inputs.chronicle {
+            for ap in chronicle
+                .places
                 .iter()
-                .map(|&i| {
-                    let ground: f64 = c.capacity[i].iter().map(|v| f64::from(*v)).sum();
-                    (
-                        i,
-                        crate::chance::order(ground, self.draw.unit([i as f64, 70.])),
-                    )
-                })
-                .collect();
-            ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
-            let wanted = (cells.len() / 40).clamp(1, 4);
-            let mut made: Vec<Point> = vec![];
-            for (i, _) in ranked {
-                if made.len() >= wanted {
+                .filter(|p| p.status == PlaceStatus::Ruined)
+            {
+                let cause = ap
+                    .events
+                    .iter()
+                    .rev()
+                    .find_map(|ev| match &ev.kind {
+                        EventKind::Ruined { cause, .. } => Some(cause.as_str()),
+                        _ => None,
+                    })
+                    .unwrap_or("catastrophe");
+                let sponsor = ap.primary_people.or(ap.realm).unwrap_or(ap.id);
+                let purpose = format!(
+                    "ruined seat of {} ({cause})",
+                    ap.founded_era.label().to_lowercase()
+                );
+                out.push(ChronicleRuin {
+                    id: ap.id,
+                    at: ap.at,
+                    sponsor,
+                    purpose,
+                    name: ap.name.clone(),
+                });
+            }
+        }
+        for s in self
+            .inputs
+            .settlements
+            .centers
+            .iter()
+            .filter(|s| s.status == PlaceStatus::Ruined)
+        {
+            if out.iter().any(|r| r.id == s.id) {
+                continue;
+            }
+            let sponsor = s.community.peoples.first().map_or(s.id, |(p, _)| *p);
+            out.push(ChronicleRuin {
+                id: s.id,
+                at: s.center,
+                sponsor,
+                purpose: "ruined settlement lost to catastrophe".into(),
+                name: s.name.clone(),
+            });
+        }
+        out
+    }
+
+    fn chronicle_ruins(&mut self) -> Result<Vec<Point>, String> {
+        let mut placed = vec![];
+        for ruin in self.collect_chronicle_ruins() {
+            let p = self.d.point_in_chart(ruin.at);
+            if !self.d.contains(p)? {
+                continue;
+            }
+            let Some(town) = self
+                .inputs
+                .settlements
+                .centers
+                .iter()
+                .find(|s| s.id == ruin.id)
+                .or_else(|| self.nearest_living_town(p))
+                .cloned()
+            else {
+                continue;
+            };
+            let Some(idx) = self.add(
+                PlaceKind::Ruin,
+                &town,
+                p,
+                kept(ruin.sponsor, &ruin.purpose, vec![ruin.sponsor, ruin.id]),
+            )?
+            else {
+                continue;
+            };
+            self.sites[idx].condition = 0.;
+            if self.sites[idx].name.is_none() {
+                self.sites[idx].name = ruin.name;
+            }
+            placed.push(self.sites[idx].center);
+            let site_id = self.sites[idx].id;
+            let burial_id = child(site_id, "catastrophe dead");
+            let geometry = self.sites[idx].geometry.clone();
+            self.burials.push(MassBurial {
+                id: burial_id,
+                settlement: town.id,
+                name: None,
+                geometry,
+                strength: CATASTROPHE_RUIN_BRINE,
+            });
+            self.sites[idx].evidence.push(burial_id);
+        }
+        Ok(placed)
+    }
+
+    fn overrun_ruins(&mut self, placed: &mut Vec<Point>) -> Result<(), String> {
+        for range in self
+            .inputs
+            .cultures
+            .ranges
+            .iter()
+            .filter(|r| r.kind == super::peoples::RangeKind::Substrate)
+        {
+            let former_people = range.culture;
+            let Some(clipped) = self.d.dry(&range.geometry)? else {
+                continue;
+            };
+            let area_km2 = self.d.kernel.area(&clipped)? / 1e6;
+            if area_km2 < 1_000. {
+                continue;
+            }
+            let wanted = ((area_km2 / 80_000.).round() as usize).clamp(1, 3);
+            let bounds = self.d.kernel.bounds(&clipped)?;
+            let local = self.draw.about(&former_people.to_bytes());
+            let mut made = 0usize;
+            for attempt in 0..36 {
+                if made >= wanted {
                     break;
                 }
-                let p = c.point(i);
-                if made.iter().any(|q| dist(*q, p) < 8. * c.spacing()) {
+                let p = [
+                    bounds.0 + local.unit([attempt as f64, 71.]) * (bounds.2 - bounds.0),
+                    bounds.1 + local.unit([attempt as f64, 72.]) * (bounds.3 - bounds.1),
+                ];
+                if !self
+                    .d
+                    .kernel
+                    .relation(&clipped, &point(p), Predicate::Covers)?
+                    || !self.d.habitable(p)?
+                    || placed.iter().any(|q| dist(*q, p) < RUIN_SPACING_M)
+                {
                     continue;
                 }
-                let Some(town) = self.s.market_at(p).cloned() else {
+                let Some(town) = self.nearest_living_town(p).cloned() else {
                     continue;
                 };
-                if dist(town.center, p) < 2. * c.spacing().min(20_000.) {
+                if dist(town.center, p) < RUIN_TOWN_CLEARANCE_M {
                     continue;
                 }
-                made.push(p);
-                self.add(
+                let ruin_id = Id::v5(former_people, &(attempt as u64).to_le_bytes());
+                let Some(idx) = self.add(
                     PlaceKind::Ruin,
                     &town,
                     p,
                     kept(
-                        people,
+                        former_people,
                         "the ruins of a town of an overrun people",
-                        vec![people, Id::v5(people, &(i as u64).to_le_bytes())],
+                        vec![former_people, ruin_id],
                     ),
-                )?;
-                let n = self.sites.len() - 1;
-                self.sites[n].condition = 0.;
+                )?
+                else {
+                    continue;
+                };
+                self.sites[idx].condition = 0.;
+                placed.push(self.sites[idx].center);
+                made += 1;
             }
         }
         Ok(())
     }
+
     fn requests(&mut self) -> Result<(), String> {
         for r in &self.controls.requests {
             let Some(town) = self
-                .s
+                .inputs
+                .settlements
                 .centers
                 .iter()
                 .find(|s| s.id == r.settlement)
@@ -1074,8 +1490,7 @@ impl Founding<'_, '_> {
                 return Err("A regional work needs an existing sponsoring settlement".into());
             };
             let p = r.near.unwrap_or(town.center);
-            let n = self.sites.len();
-            self.add(
+            let Some(idx) = self.add(
                 r.kind,
                 &town,
                 p,
@@ -1084,14 +1499,14 @@ impl Founding<'_, '_> {
                     "a work its people asked for",
                     vec![Id::v5(town.id, r.name.as_bytes())],
                 ),
-            )?;
-            if self.sites.len() == n {
+            )?
+            else {
                 return Err(format!(
                     "{} has no eligible site, medium or approach at this settlement",
                     r.name
                 ));
-            }
-            self.sites[n].name = Some(r.name.clone());
+            };
+            self.sites[idx].name = Some(r.name.clone());
         }
         Ok(())
     }

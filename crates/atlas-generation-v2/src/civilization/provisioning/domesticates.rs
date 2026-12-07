@@ -2,7 +2,7 @@
 //! everyday species from [`Biota`] suited to its homeland climate and its peoples' livings.
 use super::*;
 use crate::civilization::catalogues::GroundReader;
-use crate::civilization::country::Living;
+use crate::civilization::catalogues::Living;
 use crate::civilization::peoples::FolkRank;
 use crate::civilization::settlements::dist_m;
 use crate::ecology::{Form, Kingdom, Role, Species};

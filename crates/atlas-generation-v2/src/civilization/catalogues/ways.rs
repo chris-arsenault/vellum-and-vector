@@ -3,13 +3,10 @@
 //!
 //! Every rule uses commensurable `[0..2]` scores grounded in [`PointGround`] and
 //! [`FolkKind`], with bounded keyed [`Chance`] tie-breaks (`±TIE_JITTER`).
-use super::{folk::FolkKind, PointGround};
+use super::{craft_slot, folk::FolkKind, Living, PointGround, CRAFTS};
 use crate::{
     chance::Chance,
-    civilization::{
-        country::{craft_slot, Living, CRAFTS},
-        peoples::{Building, Governance, Kinship, Pattern, Practice, Rite, Ways},
-    },
+    civilization::peoples::{Building, Governance, Kinship, Pattern, Practice, Rite, Ways},
     crafts::Craft,
     ecology::{Habitat, Relief},
 };

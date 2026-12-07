@@ -19,7 +19,7 @@
 use super::catalogues::ways::GovernanceFacts;
 use super::catalogues::{GroundInputs, GroundReader};
 use super::chronicle::{PlaceStatus, PolityRelation, WorldChronicle};
-use super::country::Mode;
+use super::catalogues::Mode;
 use super::livelihood::{Economy, Good};
 use super::peoples::{Cultures, FolkRank, Governance, Pattern, Ways};
 use super::provisioning::{LandUse, WorkingLand};

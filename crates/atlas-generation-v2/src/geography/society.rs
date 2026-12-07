@@ -2,9 +2,8 @@ use super::*;
 use crate::{
     civilization::{
         chronicle::ChronicleInputs,
-        country::{Country, CountryInputs},
         CivilInputs, CultureInputs, Detail, Domain, EconomyInputs, Opportunity, OpportunityKind,
-        RealmsInputs, SettlementInputs, Waterway, WaysInputs, WorkingLandInputs,
+        PlacesInputs, RealmsInputs, SettlementInputs, Waterway, WaysInputs, WorkingLandInputs,
     },
     crafts::{Craft, Magic},
     ecology::{NaturalRegions, ResourceKind, Wildlife},
@@ -440,17 +439,6 @@ pub(super) fn ways(
         stage.parent.and_then(RegionalWays::get),
     )?))
 }
-pub(super) struct CivilCache<'k> {
-    base_key: atlas_map::Id,
-    cover_key: atlas_map::Id,
-    detail: Detail,
-    terrain: Arc<crate::elevation::Terrain>,
-    water: WaterNetwork,
-    rivers: Vec<Waterway>,
-    sites: Vec<Opportunity>,
-    country: Country<'k>,
-}
-
 fn civil_detail(stage: &Stage<'_>) -> Detail {
     match stage.settings.local {
         Some(LocalScale::City) => Detail::City,
@@ -462,178 +450,46 @@ fn civil_detail(stage: &Stage<'_>) -> Detail {
     }
 }
 
-fn civil_base_key(g: &Geology, cutoff: usize, detail: Detail) -> atlas_map::Id {
-    let mut base = vec![detail as u8];
-    for (prod_owner, rev) in &g.products {
-        let relevant = matches!(
-            prod_owner.as_str(),
-            crate::geology::LAND
-                | crate::geology::ROCK
-                | crate::geology::FORMS
-                | crate::geology::HEIGHT
-                | Thermal::ID
-                | Moisture::ID
-                | IceGeography::ID
-                | WaterNetwork::ID
-                | NaturalRegions::ID
-                | Soils::ID
-                | Biomes::ID
-                | Resources::ID
-        ) || prod_owner.starts_with("magic-");
-        if relevant && super::precedes(prod_owner, cutoff) {
-            base.extend(rev.id.to_bytes());
-        }
-    }
-    atlas_map::Id::v5(atlas_map::Id::from_name("civil base"), &base)
-}
-
-fn civil_cover_key(g: &Geology, cutoff: usize) -> atlas_map::Id {
-    let mut cover = vec![];
-    if let Some(rev) = g.products.get(Cover::ID) {
-        cover.extend(rev.id.to_bytes());
-    }
-    let has_clearings = super::order(WorkingLand::ID) < cutoff
-        && WorkingLand::get(g).is_some_and(|f| !f.clearings.is_empty());
-    if has_clearings {
-        if let Some(rev) = g.products.get(WorkingLand::ID) {
-            cover.extend(rev.id.to_bytes());
-        }
-    }
-    if super::order(Premises::ID) < cutoff {
-        if let Some(rev) = g.products.get(Premises::ID) {
-            cover.extend(rev.id.to_bytes());
-        }
-    }
-    atlas_map::Id::v5(atlas_map::Id::from_name("civil cover"), &cover)
-}
-
-fn civil_keys(g: &Geology, owner: &str, detail: Detail) -> (atlas_map::Id, atlas_map::Id) {
-    let cutoff = super::order(owner);
-    (
-        civil_base_key(g, cutoff, detail),
-        civil_cover_key(g, cutoff),
-    )
-}
-
-fn build_civil_cache<'k>(
-    k: &'k dyn SpatialKernel,
-    stage: &Stage<'_>,
-    g: &Geology,
-    up: &Upstream<'_>,
-    lineage: Lineage,
-) -> Result<CivilCache<'k>, String> {
-    let owner = up.owner();
-    let detail = civil_detail(stage);
-    let (base_key, cover_key) = civil_keys(g, owner, detail);
-    let terrain = g.terrain_before(k, Some(owner))?;
-    let magic = Magic::read(up)?;
-    let water = magic.effective_water(k, up.get()?)?;
-    let rivers = waterways(&water);
-    let sites = opportunities(up, &magic)?;
-    let vegetation = g.effective_cover(k, Some(owner))?;
-    let outline = {
-        let inputs = CivilInputs {
-            rivers: &rivers,
-            opportunities: &sites,
-        };
-        let out = Domain::new(k, &terrain, detail, lineage, &inputs)?
-            .outline()
-            .clone();
-        out
-    };
-    let ice = match up.optional::<crate::hydrology::IceGeography>()? {
-        Some(i) => Some(magic.effective_ice(k, i)?),
-        None => None,
-    };
-    let air = super::living::weather(k, up, &magic)?;
-    let supports = super::living::supports(k, g, up)?;
-    let surveyed = crate::ecology::Domain::new(
-        k,
-        &terrain,
-        match detail {
-            Detail::World => crate::ecology::Detail::World,
-            Detail::Region => crate::ecology::Detail::Region,
-            Detail::City => crate::ecology::Detail::City,
-            _ => crate::ecology::Detail::Street,
-        },
-        lineage,
-        &supports,
-        &air,
-    )?;
-    let land = Arc::new(crate::ecology::Landscape::survey(&surveyed)?);
-    let country = Country::survey(
-        k,
-        lineage,
-        outline,
-        &CountryInputs {
-            land,
-            natural: up.get()?,
-            soils: up.get()?,
-            biomes: up.get()?,
-            cover: &vegetation,
-            water: &water,
-            ice: ice.as_ref(),
-            resources: up.get()?,
-            magic: &magic,
-            climate: &air,
-        },
-    )?;
-    Ok(CivilCache {
-        base_key,
-        cover_key,
-        detail,
-        terrain,
-        water,
-        rivers,
-        sites,
-        country,
-    })
-}
-
-pub(super) fn civilization<'k>(
-    k: &'k dyn SpatialKernel,
+/// Regional places and major works realized off `Country::survey` and `CivilCache`, using
+/// continuous terrain, water, magic, chronicle, ways, and realms directly.
+pub(super) fn places(
+    k: &dyn SpatialKernel,
     stage: &Stage<'_>,
     g: &Geology,
     up: &Upstream<'_>,
     seed: u64,
-    run: &mut CandidateInputs<'k>,
+    lineage: Lineage,
 ) -> Result<Outcome, String> {
-    let owner = up.owner();
-    let lineage = run.lineage;
-    up.declares(Cover::ID)?;
     let detail = civil_detail(stage);
-    let (base_key, cover_key) = civil_keys(g, owner, detail);
-    if run.civil.as_ref().is_none_or(|c| c.base_key != base_key) {
-        run.civil = Some(build_civil_cache(k, stage, g, up, lineage)?);
-    } else if let Some(cached) = run.civil.as_mut() {
-        if cached.cover_key != cover_key {
-            let vegetation = g.effective_cover(k, Some(owner))?;
-            cached.country.reapply_cover(k, &vegetation)?;
-            cached.cover_key = cover_key;
-        }
-    }
-    let cached = run.civil.as_ref().unwrap();
-    let inputs = CivilInputs {
-        rivers: &cached.rivers,
-        opportunities: &cached.sites,
+    let terrain = g.terrain_before(k, Some(RegionalPlaces::ID))?;
+    let magic = Magic::read(up)?;
+    let water = magic.effective_water(k, up.get::<WaterNetwork>()?)?;
+    let rivers = waterways(&water);
+    let sites = opportunities(up, &magic)?;
+    let civil = CivilInputs {
+        rivers: &rivers,
+        opportunities: &sites,
     };
-    let d = Domain::new(k, &cached.terrain, cached.detail, lineage, &inputs)?;
-    let country = &cached.country;
-    let water = &cached.water;
-    Ok(match owner {
-        RegionalPlaces::ID => {
-            let controls = stage.controls::<RegionalPlaces>()?;
-            let mut places = RegionalPlaces::generate(
-                &d,
-                country,
-                up,
-                seed,
-                &controls,
-                stage.parent.and_then(RegionalPlaces::get),
-            )?;
-            places.realize_works(&d, water, up.get()?, up.get()?, &controls)?;
-            Outcome::Places(places)
-        }
-        _ => return Err(format!("Unknown civilization owner {owner}")),
-    })
+    let d = Domain::new(k, &terrain, detail, lineage, &civil)?;
+    let controls = stage.controls::<RegionalPlaces>()?;
+    let inputs = PlacesInputs {
+        water: &water,
+        resources: up.get()?,
+        magic: &magic,
+        cultures: up.get()?,
+        chronicle: up.optional()?,
+        settlements: up.get()?,
+        economy: up.get()?,
+        realms: up.get()?,
+        ways: up.get()?,
+    };
+    let mut places = RegionalPlaces::generate(
+        &d,
+        &inputs,
+        seed,
+        &controls,
+        stage.parent.and_then(RegionalPlaces::get),
+    )?;
+    places.realize_works(&d, &water, inputs.settlements, inputs.ways, &controls)?;
+    Ok(Outcome::Places(places))
 }

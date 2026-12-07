@@ -343,37 +343,4 @@ impl Landscape {
     pub(super) fn world_width(&self) -> Option<f64> {
         self.world_width
     }
-    /// Level dry ground of `cols` by `rows` stations `spacing` metres apart, for tests to
-    /// shape.
-    #[cfg(test)]
-    pub(crate) fn flat(cols: usize, rows: usize, spacing: f64) -> Self {
-        let n = cols * rows;
-        Self {
-            grid: StationGrid {
-                bounds: Bounds(0., 0., cols as f64 * spacing, rows as f64 * spacing),
-                cols,
-                rows,
-                wrap: None,
-            },
-            spacing,
-            seed: 1,
-            world_width: None,
-            active: vec![true; n],
-            height: vec![100.; n],
-            coast: vec![50_000.; n],
-            water: vec![Water::Land; n],
-            slope: vec![0.01; n],
-            hollow: vec![0.; n],
-            upslope: vec![(spacing * spacing) as f32; n],
-            relief: vec![20.; n],
-            to_water: vec![1_000.; n],
-            outlet: vec![Outlet::River; n],
-            closed: vec![0.; n],
-            crust: vec![Crust::Sedimentary; n],
-            rock: vec![Rock::Shale; n],
-            laid: vec![None; n],
-            laid_m: vec![0.; n],
-            floodplain: vec![false; n],
-        }
-    }
 }
