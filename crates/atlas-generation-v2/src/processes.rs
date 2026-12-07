@@ -765,6 +765,7 @@ pub static PROCESSES: &[ProcessSpec] = &[
         stage: "Civilization",
         name: "Political geography",
         reads: &[
+            "world-chronicle",
             "settlements",
             "cultures",
             "productive-land",
@@ -772,6 +773,7 @@ pub static PROCESSES: &[ProcessSpec] = &[
             "moisture",
             "ice",
             "biomes",
+            "fauna",
             "economy",
             "elevation",
             "rivers-lakes",

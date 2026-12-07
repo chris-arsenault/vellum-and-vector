@@ -543,21 +543,25 @@ station lattice, mirroring `world-past`:
   `partners` onto `TradeGraph` for real traffic/transit, and carries cross-border parent
   exchanges into refined Regions.
 
-The remaining civilization processes (`realms`, `regional-ways`, `regional-places`) still
-stand on a survey of drainage stations of their own
+- **Realms** form off `Country::survey` and `StationGrid` via `forming::form_by_seed`
+  from `WorldChronicle.realms` (living capitals, fallen predecessors, rivals, and
+  contested keeps) plus governance-driven fragmentation and authored `independent` /
+  `allegiance` controls. Each political `Form` carries distinct mechanics via `FormFacts`:
+  kingdoms and temple domains project from capitals (temple domains preferentially over
+  shared-faith ground), confederacies launch joint fronts across peer council seats,
+  khanates sweep herding range while holding cultivated fields lightly, merchant city-
+  states hold compact coastal hinterlands and federate into maritime `League`s along
+  value-weighted sea/river/door trade, and Veil-door capitals project attenuated enclaves
+  across paired doors. Separate overlapping `claim` geometries widen with `frontier` and
+  absorb fallen-predecessor and overrun-substrate lands; diplomacy rests on km² claim-
+  territory overlap, chronicle flashpoints, shared faith plus trade value, and hegemon
+  claims; every `"hold"` feature sits on its settlement's actual coordinates, and Region
+  refinement clips and preserves border-crossing parent polities.
+
+The remaining civilization processes (`regional-ways`, `regional-places`) still stand on
+a survey of drainage stations of their own
 ([ADR 0023](adr/0023-civilization-on-the-country.md)) while migrating onto
 `world-chronicle` and place forms:
-  its crafts' goods (cores, crystals, brine, sap, charges) and wants what it lacks; goods
-  go to buyers in proportion to supply and falling with journey cost, each kind its own
-  reach. Pressure's charges cannot pass a door. Exchanges, transit and prosperity follow,
-  and a town's trade is shown on the town.
-- **Realms** take the form the people's governance gives them: kingdoms and temple
-  domains hold the ground their seat reaches, confederacies share it among seats,
-  merchant cities hold close hinterlands and join leagues along their sea trade,
-  khanates hold herding range and not the fields, chiefdoms are many and small. Held
-  ground, claimed ground and contested places are separate; overrun peoples' powers claim
-  their old land; rivals, allies, tributaries and league members are recorded, and a
-  place shows its realm and whether it is its capital.
 - **Routes** lay every journey (trade, rule from capital to seats, pilgrims to the
   sanctuaries of their faith, country folk to market) on the links of the ground its way
   crosses. Links many journeys share become highways and roads, the rest tracks and

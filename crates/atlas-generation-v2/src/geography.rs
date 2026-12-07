@@ -591,7 +591,8 @@ impl Stage<'_> {
             Settlements::ID => society::settlements(k, self, g, &up, seed, lineage),
             WorkingLand::ID => society::working_land(k, self, g, &up, seed, lineage),
             Economy::ID => society::economy(k, self, g, &up, seed, lineage),
-            Realms::ID | RegionalWays::ID | RegionalPlaces::ID => {
+            Realms::ID => society::realms(k, self, g, &up, seed, lineage),
+            RegionalWays::ID | RegionalPlaces::ID => {
                 society::civilization(k, self, g, &up, seed, run)
             }
             Notables::ID => society::notables(self, g, &up),
