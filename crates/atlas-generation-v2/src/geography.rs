@@ -588,12 +588,12 @@ impl Stage<'_> {
             | Resources::ID => living::ecology(k, self, g, &up, seed, run),
             WorldChronicle::ID => society::chronicle(k, self, g, &up, seed, lineage),
             Cultures::ID => society::cultures(k, self, g, &up, seed, lineage),
-            Settlements::ID
-            | WorkingLand::ID
-            | Economy::ID
-            | Realms::ID
-            | RegionalWays::ID
-            | RegionalPlaces::ID => society::civilization(k, self, g, &up, seed, run),
+            Settlements::ID => society::settlements(k, self, g, &up, seed, lineage),
+            WorkingLand::ID => society::working_land(k, self, g, &up, seed, lineage),
+            Economy::ID => society::economy(k, self, g, &up, seed, lineage),
+            Realms::ID | RegionalWays::ID | RegionalPlaces::ID => {
+                society::civilization(k, self, g, &up, seed, run)
+            }
             Notables::ID => society::notables(self, g, &up),
             CityProgram::ID
             | CityLayout::ID

@@ -98,9 +98,10 @@ pub(super) fn formed(
         },
     };
     let mut places = form(k, &Ground { area: &land, parts }, &style)?;
-    // A parent's region keeps its identity on its largest part.
+    // A parent's region keeps its identity on its largest part; every emitted region gets
+    // a distinct identity even when two small pieces have seeds within one kilometre.
     places.sort_by(|a, b| b.km2.total_cmp(&a.km2).then(a.key.cmp(&b.key)));
-    let mut kept = std::collections::BTreeSet::new(); // hpc-exempt: the parent's few region ids.
+    let mut used = std::collections::BTreeSet::new(); // hpc-exempt: the map's few region ids.
     let mut out = vec![];
     for place in places {
         let origin = style
@@ -112,13 +113,9 @@ pub(super) fn formed(
             continue;
         };
         let character = pieces[i].character();
-        let id = match pieces[i].kept.filter(|id| kept.insert(*id)) {
+        let id = match pieces[i].kept.filter(|id| used.insert(*id)) {
             Some(id) => id,
-            None => {
-                let [x, y] = place.seed;
-                d.lineage
-                    .own("natural region", &format!("{:.0}:{:.0}", x / 1e3, y / 1e3))
-            }
+            None => unique_region_id(d.lineage, &place, &mut used),
         };
         let share = share(k, &place, pieces, &shapes, &shape_bounds, character)?;
         out.push(NaturalRegion {
@@ -131,6 +128,28 @@ pub(super) fn formed(
         });
     }
     Ok(out)
+}
+
+fn unique_region_id(
+    lineage: Lineage,
+    place: &Formed,
+    used: &mut std::collections::BTreeSet<Id>, // hpc-exempt: the map's few region ids.
+) -> Id {
+    let [x, y] = place.seed;
+    let base = lineage.own("natural region", &format!("{:.0}:{:.0}", x / 1e3, y / 1e3));
+    if used.insert(base) {
+        return base;
+    }
+    for n in 0u64.. {
+        let cand = lineage.own(
+            "natural region",
+            &format!("{:.0}:{:.0}:{:016x}:{n}", x, y, place.key),
+        );
+        if used.insert(cand) {
+            return cand;
+        }
+    }
+    unreachable!()
 }
 
 /// What crossing from character `a` to `b` costs, in sides of the least region.
@@ -172,4 +191,28 @@ fn share(
         .iter()
         .sum();
     Ok((same / 1e6 / place.km2.max(f64::MIN_POSITIVE)).min(1.))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nearby_region_seeds_within_one_kilometre_get_distinct_ids() {
+        let lineage = Lineage::of_world(42);
+        let mut used = std::collections::BTreeSet::new();
+        let make = |x: f64, y: f64, key: u64| Formed {
+            geometry: Geometry::Point {
+                coordinates: Position::XY([x, y]),
+            },
+            km2: 1.,
+            seed: [x, y],
+            cause: None,
+            key,
+            neighbours: vec![],
+        };
+        let a = unique_region_id(lineage, &make(4_100_100., 1_750_200., 1), &mut used);
+        let b = unique_region_id(lineage, &make(4_100_400., 1_750_450., 2), &mut used);
+        assert_ne!(a, b);
+    }
 }

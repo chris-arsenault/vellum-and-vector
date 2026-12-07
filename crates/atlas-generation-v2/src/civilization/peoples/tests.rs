@@ -109,6 +109,7 @@ fn simple_place(
         founded_era: Era::ContactAndEmpires,
         primary_people,
         peoples,
+        presence: vec![],
         substrate_language: None,
         realm: None,
         rivals: vec![],

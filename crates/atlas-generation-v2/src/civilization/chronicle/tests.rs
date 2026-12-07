@@ -647,6 +647,30 @@ fn chronicle_controls_move_outcomes_and_regions_inherit() {
     let inherited = w.run(&k, 99, &ChronicleControls::default(), Some(&stormy));
     assert_eq!(inherited.places.len(), stormy.places.len());
     assert_eq!(inherited.events, stormy.events);
+
+    // S1 contract: places carry normalized presence layers, active corridors exist,
+    // and historic realms carry seats and relations.
+    let with_presence = stormy
+        .places
+        .iter()
+        .filter(|p| !p.presence.is_empty())
+        .count();
+    assert!(with_presence > 0, "activated places should record presence");
+    for place in stormy.places.iter().filter(|p| !p.presence.is_empty()) {
+        let sum: f64 = place.presence.iter().map(|pr| pr.share).sum();
+        assert!(
+            (sum - 1.0).abs() < 1e-6,
+            "place presence shares should sum to 1.0 (got {sum})"
+        );
+    }
+    assert!(
+        !stormy.corridors.is_empty(),
+        "stormy chronicle should expose active trade/door/contested corridors"
+    );
+    assert!(
+        stormy.realms.iter().any(|r| !r.seats.is_empty()),
+        "historic realms should record seats"
+    );
 }
 
 /// C4: Geometric siting moves a river town off its floodplain, authored requests in water

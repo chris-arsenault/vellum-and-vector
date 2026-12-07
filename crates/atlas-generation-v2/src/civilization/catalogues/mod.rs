@@ -6,6 +6,7 @@
 //! with zero `StationGrid` or `Country::survey` reads.
 pub mod devotion;
 pub mod folk;
+pub mod goods;
 #[cfg(test)]
 mod tests;
 pub mod ways;

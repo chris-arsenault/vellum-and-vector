@@ -147,6 +147,12 @@ pub struct GovernanceFacts {
     pub governance: Governance,
     pub openness_mod: f64,
     pub reach_mod: f64,
+    /// Shift on settlement prosperity inequality (negative compresses toward communal parity).
+    pub inequality_mod: f64,
+    /// Workshop / manufactured-wares output multiplier.
+    pub ware_mod: f64,
+    /// Demand multiplier on arms and military gear.
+    pub martial_demand: f64,
 }
 
 impl GovernanceFacts {
@@ -155,31 +161,49 @@ impl GovernanceFacts {
             governance: Governance::Kingship,
             openness_mod: 0.0,
             reach_mod: 1.0,
+            inequality_mod: 0.15,
+            ware_mod: 1.0,
+            martial_demand: 1.35,
         },
         Self {
             governance: Governance::Council,
             openness_mod: 0.08,
             reach_mod: 0.85,
+            inequality_mod: -0.18,
+            ware_mod: 1.10,
+            martial_demand: 0.80,
         },
         Self {
             governance: Governance::Merchants,
             openness_mod: 0.15,
             reach_mod: 0.75,
+            inequality_mod: 0.10,
+            ware_mod: 1.30,
+            martial_demand: 0.85,
         },
         Self {
             governance: Governance::Temple,
             openness_mod: -0.08,
             reach_mod: 0.90,
+            inequality_mod: 0.0,
+            ware_mod: 0.95,
+            martial_demand: 0.95,
         },
         Self {
             governance: Governance::Clans,
             openness_mod: -0.05,
             reach_mod: 0.70,
+            inequality_mod: -0.08,
+            ware_mod: 0.80,
+            martial_demand: 1.15,
         },
         Self {
             governance: Governance::Khanate,
             openness_mod: -0.05,
             reach_mod: 1.25,
+            inequality_mod: 0.05,
+            ware_mod: 0.65,
+            martial_demand: 1.45,
         },
     ];
 

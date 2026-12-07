@@ -369,27 +369,43 @@ fn join_sited_places(
 }
 
 fn merge_activated_place(host: &mut ActivatedPlace, place: ActivatedPlace) {
-    for role in place.roles {
-        if !host.roles.contains(&role) {
-            host.roles.push(role);
-        }
-    }
-    for p in place.peoples {
-        if !host.peoples.contains(&p) {
-            host.peoples.push(p);
-        }
-    }
-    for r in place.rivals {
-        if !host.rivals.contains(&r) {
-            host.rivals.push(r);
-        }
-    }
+    extend_unique(&mut host.roles, place.roles);
+    extend_unique(&mut host.peoples, place.peoples);
+    merge_presence(&mut host.presence, place.presence);
+    extend_unique(&mut host.rivals, place.rivals);
     if place.status == PlaceStatus::Contested && host.status == PlaceStatus::Living {
         host.status = PlaceStatus::Contested;
     }
     host.causes.extend(place.causes);
     host.events.extend(place.events);
     host.centrality += place.centrality;
+}
+
+fn extend_unique<T: PartialEq>(dst: &mut Vec<T>, src: Vec<T>) {
+    for item in src {
+        if !dst.contains(&item) {
+            dst.push(item);
+        }
+    }
+}
+
+fn merge_presence(host: &mut Vec<PlacePresence>, incoming: Vec<PlacePresence>) {
+    for pr in incoming {
+        if let Some(existing) = host
+            .iter_mut()
+            .find(|e| e.people == pr.people && e.origin == pr.origin)
+        {
+            existing.share += pr.share;
+        } else {
+            host.push(pr);
+        }
+    }
+    let psum: f64 = host.iter().map(|p| p.share).sum();
+    if psum > 0. {
+        for p in host.iter_mut() {
+            p.share /= psum;
+        }
+    }
 }
 
 /// Derive a place's indicative [`Order`] and census purely from its historical role,

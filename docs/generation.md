@@ -493,31 +493,60 @@ station lattice, mirroring `world-past`:
   substrate without equating language with people or realm), blended entrepôts and frontier
   markets, twin Veil door ports, old-power conquests and threat-backed ruins, living realms
   with bounded claims, contested border keeps and watch-fortresses, sacred seats and rare
-  non-political curiosities. Each activated place is sited geometrically off floodplains
-  and dangerous country and keeps its full event log and structured cause IDs. Refined
-  regions inherit their parent's chronicle unchanged.
-- **Cultures, living languages and faiths** (`cultures`, [ADR 0025](adr/0025-cultures-languages-faiths-on-forming.md)) run off the station lattice via `forming::form_by_seed` (`Extent::Budget`) and declarative catalogues (`civilization/catalogues/{folk,ways,devotion}.rs`). Cast homelands come from `WorldChronicle.peoples`, authored homelands, and unseated habitable natural regions (`diversity` scales rural homelands; `familiar` governs catalogue vs. emergent `FolkKind`s). Majority `Lands` stay out of ice, dangerous wildlife country, wild zones, and remote wilderness (`at(p) == None`). Each homeland keeps a nested `Heartland` sized by `1 - openness` (isolationist heartlands enforce `>= 90%` own folk), contrasting `Regional Traditions` along natural regions, coasts, and navigable rivers, `Blended Cultures` and `Common Tongues` crystallized at trade hubs (`Entrepot`, `FrontierMarket`, `DoorPort`, `ColonialPort`), and overlapping causal `Ranges` (open-border frontiers blocked at crests/straits, conquered/overrun substrates, and trade diasporas). Ancestral faiths follow homeland ground and crafts; spreading faiths grow from `SacredSeat`s across cultural borders (`faith_reach`), form `Syncretic` faiths on non-exclusive overlap, and schism only across spatial barriers or conquered substrates. `CultureLookup::demographics_at(p)` reports multi-share cultures, languages, and faiths; `atlas-names` applies Tier 1 evolution (normalized Markov blending, substrate-root + superstrate-ending compounding, and legibility-guarded 1-step branch drift).
-- **Settlements** publish the chronicle's activated places at World scale regardless of
-  census (so small contested keeps, ruins and arcane retreats appear beside great cities),
-  deriving indicative size and order from role, age, centrality and folk urbanism. At
-  Region scale, settlements keep every parent World place inside the frame by identity and
-  chronicle, then activate unused candidate loci and finer regional sites (secondary
-  rivers, local veins and springs) keyed to upstream feature IDs.
+  non-political curiosities. Its output contract exposes per-place typed `presence` layers
+  (`Native`, `RulingElite`, `TradeQuarter`, `Substrate`, `Refugee`, `Colony`, `Pilgrim`),
+  active multimodal `corridors` with waypoints and volume, `HistoricRealm` seats and
+  inter-realm relations (`Rival`, `Ally`, `Tributary`, `Member`, `SuccessorOf`), and role
+  capability helpers while keeping `LocusGraph` private inside `world-chronicle`. Each
+  activated place is sited geometrically off floodplains and dangerous country and keeps
+  its full event log and structured cause IDs. Refined regions inherit their parent's
+  chronicle unchanged.
+- **Cultures, living languages and faiths** (`cultures`, [ADR 0025](adr/0025-cultures-languages-faiths-on-forming.md)) run off the station lattice via `forming::form_by_seed` (`Extent::Budget`) and declarative catalogues (`civilization/catalogues/{folk,ways,devotion}.rs`). Cast homelands come from `WorldChronicle.peoples`, authored homelands, and unseated habitable natural regions (`diversity` scales rural homelands; `familiar` governs catalogue vs. emergent `FolkKind`s). Majority `Lands` stay out of ice, dangerous wildlife country, wild zones, and remote wilderness (`at(p) == None`). Each homeland keeps a nested `Heartland` sized by `1 - openness` (isolationist heartlands enforce `>= 90%` own folk), contrasting `Regional Traditions` along natural regions, coasts, and navigable rivers, `Blended Cultures` and `Common Tongues` crystallized along chronicle corridors at trade hubs (`place.is_trade_hub()`), and overlapping causal `Ranges` (open-border frontiers blocked at crests/straits, conquered/overrun substrates, and trade diasporas). Ancestral faiths follow homeland ground and crafts; spreading faiths grow from `SacredSeat`s across cultural borders (`faith_reach`), form `Syncretic` faiths on non-exclusive overlap, and schism only across spatial barriers or conquered substrates. `CultureLookup::demographics_at(p)` reports multi-share cultures, languages, and faiths; `atlas-names` applies Tier 1 evolution (normalized Markov blending, substrate-root + superstrate-ending compounding, and legibility-guarded 1-step branch drift).
+- **Settlements** (`civilization/settlements/`) run strictly off `Country::survey` and
+  `StationGrid`, computing rural carrying density per `NaturalRegion` and
+  `BodyKind::RiverPlain` zone via `GroundReader` and `Cultures` (zero on unpeopled or
+  dangerous ground) and routing hinterlands and `satellite_of` linkage over a sparse
+  region/river/coastal/door travel graph. At World scale, settlements realize every
+  chronicle place regardless of census (keeping small contested keeps, ruins, sacred seats
+  and arcane retreats visible beside great cities), turning non-anchored seats of
+  `Pattern::Mobile` peoples into `Order::Camp`, sizing central places monotonically with
+  culture `Ways.urbanism`, rural hinterland draw and `SettlementControls`, reading
+  demographics from `Cultures::demographics_at` plus chronicle `presence` (preserving
+  isolationist `>= 90%` heartlands and `CommonTongue` shares), and drawing organic
+  built-ground envelopes with `forming::halo` clipped to dry workable land. At Region
+  scale, settlements preserve every parent World place inside the frame by identity and
+  chronicle, activate unused chronicle loci on peopled ground, and populate lesser places
+  (market towns, villages, and nomadic camps) anchored to rivers, passes, resources,
+  practised craft sites, and world-anchored peopled rural valleys spaced by travel cost.
 
-The remaining civilization processes (`productive-land`, `economy`, `realms`,
-`regional-ways`, `regional-places`) still stand on a survey of drainage stations of their
-own ([ADR 0023](adr/0023-civilization-on-the-country.md)) while migrating onto
+- **Working land** (`civilization/provisioning/`) runs off `Country::survey` and
+  `StationGrid`. Each language family in `Cultures::languages` tames wild everyday species
+  from `Biota` suited to its homeland climate and living leanings (inherited on Regions).
+  At World scale, `forming` draws bounded, single-polygon regional agricultural and
+  pastoral belts around living settlements (splitting river floodplains for wet,
+  flood-recession and irrigated fields, giving `ManagedWood` a wooded-margin niche, and
+  assigning `Range` to mobile peoples); at Region scale, non-mobile settlements add inner
+  von Thünen rings via `forming::halo`. `use_at(p)` queries tracts via pure-Rust
+  ray-casting, cleared wooded tracts emit per-tract `CoverChange` clearings, and
+  `Provision` totals feed `Economy` directly.
+- **Economy** (`civilization/livelihood/`, `civilization/catalogues/goods.rs`) runs off
+  `Country::survey` and `Network::build` over a sparse off-lattice multimodal `TradeGraph`
+  (Tobler overland links + danger, asymmetric downstream/upstream navigable rivers,
+  seafaring-gated coastal hops, paired Veil doors, and `WorldChronicle.corridors`). Living
+  settlements (ruins excluded) aggregate supplies across the declarative `GOODS` catalogue
+  from `WorkingLand` tracts, published `Resources` (including offshore upwelling fishing
+  banks boosted by salt), `Wildlife` herd/monster yields (`AntlerHorn`, `MonsterSpoils`,
+  `Remedies`), `WorldChronicle` ruin salvage (`Relics`), river-waterpowered urban
+  workshops (`Tools`, `Cloth`, `Arms`, `Ships`, scaled by `GovernanceFacts`), and
+  practised `Magic` crafts (recording the upstream `Landscape.id`). Gravity matching ships
+  volume-accurate loads (barring Pressure's `Charges` from Veil doors), routes authored
+  `partners` onto `TradeGraph` for real traffic/transit, and carries cross-border parent
+  exchanges into refined Regions.
+
+The remaining civilization processes (`realms`, `regional-ways`, `regional-places`) still
+stand on a survey of drainage stations of their own
+([ADR 0023](adr/0023-civilization-on-the-country.md)) while migrating onto
 `world-chronicle` and place forms:
-- **Working land** gives each station a use by the people's ways and the travel to
-  market (von Thünen): orchards and the best fields close in, wide fields and managed
-  woods beyond, pasture, summer grazing and herding range further, foraging grounds
-  past that. Led water, flood-sown and flooded fields and terraces need the people
-  that makes them. Each family tamed a grain, a pulse, a fruit tree, a cap, herd and
-  draught beasts and fowl from the wild species of its homeland. Each place's country
-  grows a surplus or falls short against its people.
-- **Economy** joins neighbouring places into a network (`network.rs`): one search from
-  every place divides the country, and places whose shares touch are joined by the
-  cheapest way through. Each place makes staples, bulk goods, ore and stone, wares and
   its crafts' goods (cores, crystals, brine, sap, charges) and wants what it lacks; goods
   go to buyers in proportion to supply and falling with journey cost, each kind its own
   reach. Pressure's charges cannot pass a door. Exchanges, transit and prosperity follow,

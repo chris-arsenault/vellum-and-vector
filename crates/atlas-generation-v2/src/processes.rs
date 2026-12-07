@@ -726,8 +726,11 @@ pub static PROCESSES: &[ProcessSpec] = &[
         stage: "Civilization",
         name: "Economy and craft geography",
         reads: &[
+            "world-chronicle",
             "settlements",
             "cultures",
+            "biogeography",
+            "fauna",
             "temperature",
             "moisture",
             "ice",

@@ -110,9 +110,17 @@ fn place_from_unused_locus(
         era: Era::LivingRealms,
         years_ago: 160,
         place: pid,
-        kind: EventKind::WonderFounded { role },
+        kind: EventKind::RegionalFounded { role },
         summary: format!("Regional {} at {}", role.label(), locus.primary.label()),
     };
+    let presence = primary_people
+        .map(|people| PlacePresence {
+            people,
+            share: 1.0,
+            origin: PresenceOrigin::Native,
+        })
+        .into_iter()
+        .collect();
     ActivatedPlace {
         id: pid,
         locus_id: locus.id,
@@ -123,6 +131,7 @@ fn place_from_unused_locus(
         founded_era: Era::LivingRealms,
         primary_people,
         peoples: primary_people.into_iter().collect(),
+        presence,
         substrate_language: sub_lang,
         realm: owner_realm,
         rivals: vec![],
@@ -176,7 +185,7 @@ fn activate_local_sites(
             era: Era::LivingRealms,
             years_ago: 120,
             place: pid,
-            kind: EventKind::WonderFounded { role },
+            kind: EventKind::RegionalFounded { role },
             summary: cause.detail.clone(),
         };
         out.push(ActivatedPlace {
@@ -189,6 +198,7 @@ fn activate_local_sites(
             founded_era: Era::LivingRealms,
             primary_people: None,
             peoples: vec![],
+            presence: vec![],
             substrate_language: sub_lang,
             realm: None,
             rivals: vec![],

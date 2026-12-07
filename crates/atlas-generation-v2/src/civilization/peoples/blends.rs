@@ -35,13 +35,7 @@ fn build_hub_blends_and_tongues(ctx: &BlendCtx<'_>, out: &mut Cultures) -> Resul
         return Ok(());
     };
     for place in &chron.places {
-        if !matches!(
-            place.primary_role,
-            PlaceRole::Entrepot
-                | PlaceRole::FrontierMarket
-                | PlaceRole::DoorPort
-                | PlaceRole::ColonialPort
-        ) {
+        if !place.is_trade_hub() {
             continue;
         }
         let shares = hub_culture_shares(ctx.inputs, out, place, ctx.controls)?;
@@ -76,6 +70,7 @@ fn hub_culture_shares(
     let k = inputs.kernel;
     let pt = point(place.at);
     let contact_scale = 0.4 + 1.2 * controls.contact;
+    let presence = place.effective_presence();
     let mut raw: Vec<(Id, f64)> = vec![];
     for land in &out.lands {
         let Some(f) = out.get_folk(land.culture) else {
@@ -84,7 +79,12 @@ fn hub_culture_shares(
         if !f.blended_from.is_empty() {
             continue;
         }
-        let listed = place.peoples.contains(&f.id);
+        let pres_share: f64 = presence
+            .iter()
+            .filter(|pr| pr.people == f.id)
+            .map(|pr| pr.share)
+            .sum();
+        let listed = pres_share > 0. || place.peoples.contains(&f.id);
         let d_land = k.distance(&pt, &land.geometry)?;
         let d_orig = dist_wrap(f.origin, place.at, inputs.wrap);
         let mut dist = d_land.min(d_orig);
@@ -94,8 +94,15 @@ fn hub_culture_shares(
         if !listed && dist > TRADE_HORIZON_M {
             continue;
         }
-        let w =
-            (0.25 + 0.75 * f.openness) * contact_scale * (-dist / (TRADE_HORIZON_M * 0.5)).exp();
+        let pres_boost = if pres_share > 0. {
+            0.7 + 0.8 * pres_share
+        } else {
+            1.0
+        };
+        let w = (0.25 + 0.75 * f.openness)
+            * contact_scale
+            * pres_boost
+            * (-dist / (TRADE_HORIZON_M * 0.5)).exp();
         if w > 1e-6 {
             raw.push((f.id, w));
         }
@@ -317,15 +324,35 @@ fn add_common_tongue(
     if let Some(hub_halo) = forming::halo(k, place.at, &|_| HUB_BLEND_RADIUS_M * 1.15, &edge)? {
         geoms.push(hub_halo);
     }
-    if let Some(reach_halo) = forming::halo(k, place.at, &|_| 340_000., &edge)? {
-        if let Some(local_land) = k
-            .overlay(&reach_halo, ctx.land_union, Overlay::Intersection)?
-            .and_then(polygonal_only)
-        {
-            if let Some(coast_band) =
-                forming::shore(k, &local_land, &|_, _| COMMON_TONGUE_WIDTH_M, true, &edge)?
+    let mut traced_corridors = false;
+    if let Some(chron) = ctx.inputs.chronicle {
+        let trade_lines: Vec<Vec<Position>> = chron
+            .corridors_touching(place.id)
+            .filter(|c| c.kind == super::chronicle::CorridorKind::Trade && c.waypoints.len() >= 2)
+            .map(|c| c.waypoints.iter().map(|&p| Position::XY(p)).collect())
+            .collect();
+        if !trade_lines.is_empty() {
+            let multi = Geometry::MultiLineString {
+                coordinates: trade_lines,
+            };
+            if let Some(band) = forming::corridor(k, &multi, &|_, _| COMMON_TONGUE_WIDTH_M, &edge)?
             {
-                geoms.push(coast_band);
+                geoms.push(band);
+                traced_corridors = true;
+            }
+        }
+    }
+    if !traced_corridors {
+        if let Some(reach_halo) = forming::halo(k, place.at, &|_| 340_000., &edge)? {
+            if let Some(local_land) = k
+                .overlay(&reach_halo, ctx.land_union, Overlay::Intersection)?
+                .and_then(polygonal_only)
+            {
+                if let Some(coast_band) =
+                    forming::shore(k, &local_land, &|_, _| COMMON_TONGUE_WIDTH_M, true, &edge)?
+                {
+                    geoms.push(coast_band);
+                }
             }
         }
     }

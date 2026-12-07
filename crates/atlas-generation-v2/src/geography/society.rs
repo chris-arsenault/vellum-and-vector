@@ -3,7 +3,8 @@ use crate::{
     civilization::{
         chronicle::ChronicleInputs,
         country::{Country, CountryInputs},
-        CivilInputs, CultureInputs, Detail, Domain, Opportunity, OpportunityKind, Waterway,
+        CivilInputs, CultureInputs, Detail, Domain, EconomyInputs, Opportunity, OpportunityKind,
+        SettlementInputs, Waterway, WorkingLandInputs,
     },
     crafts::{Craft, Magic},
     ecology::{NaturalRegions, ResourceKind, Wildlife},
@@ -188,6 +189,152 @@ pub(super) fn cultures(
         stage.parent.and_then(Cultures::get),
     )?))
 }
+/// Settlements realized off `StationGrid` and `Country::survey` from `WorldChronicle`,
+/// `Cultures`, `GroundReader`, and `forming::halo`.
+pub(super) fn settlements(
+    k: &dyn SpatialKernel,
+    stage: &Stage<'_>,
+    g: &Geology,
+    up: &Upstream<'_>,
+    seed: u64,
+    lineage: Lineage,
+) -> Result<Outcome, String> {
+    let controls = stage.controls::<Settlements>()?;
+    let owner = up.owner();
+    let detail = civil_detail(stage);
+    let terrain = g.terrain_before(k, Some(owner))?;
+    let magic = Magic::read(up)?;
+    let water = magic.effective_water(k, up.get()?)?;
+    up.declares(Cover::ID)?;
+    let vegetation = g.effective_cover(k, Some(owner))?;
+    let outline = terrain
+        .footprint
+        .as_ref()
+        .map(atlas_map::regions::as_geometry)
+        .unwrap_or_else(|| atlas_map::regions::rectangle(terrain.frame));
+    let sampler = terrain.evaluator(k)?;
+    let fidelity = terrain.sampling_metres.unwrap_or(100.);
+    let height = |p: crate::spatial::Point| sampler.height(p, fidelity);
+    let inputs = SettlementInputs {
+        kernel: k,
+        frame: terrain.frame,
+        wrap: terrain.coordinates().width(),
+        outline: &outline,
+        detail,
+        lineage,
+        mesh_m: fidelity,
+        continents: &terrain.continents,
+        natural: up.get::<NaturalRegions>()?,
+        biomes: up.optional::<Biomes>()?,
+        cover: Some(&vegetation),
+        wildlife: up.optional::<Wildlife>()?,
+        water: &water,
+        resources: up.get::<Resources>()?,
+        magic: &magic,
+        cultures: up.get::<Cultures>()?,
+        families: up.optional::<LanguageFamilies>()?,
+        chronicle: up.optional::<WorldChronicle>()?,
+        height: &height,
+    };
+    Ok(Outcome::Settlements(Settlements::generate(
+        &inputs,
+        seed,
+        &controls,
+        stage.parent.and_then(Settlements::get),
+    )?))
+}
+/// Working land realized off `StationGrid` and `Country::survey` via `forming` and
+/// `GroundReader`.
+pub(super) fn working_land(
+    k: &dyn SpatialKernel,
+    stage: &Stage<'_>,
+    g: &Geology,
+    up: &Upstream<'_>,
+    seed: u64,
+    lineage: Lineage,
+) -> Result<Outcome, String> {
+    let controls = stage.controls::<WorkingLand>()?;
+    let owner = up.owner();
+    let detail = civil_detail(stage);
+    let terrain = g.terrain_before(k, Some(owner))?;
+    let magic = Magic::read(up)?;
+    let water = magic.effective_water(k, up.get()?)?;
+    up.declares(Cover::ID)?;
+    let vegetation = g.effective_cover(k, Some(owner))?;
+    let outline = terrain
+        .footprint
+        .as_ref()
+        .map(atlas_map::regions::as_geometry)
+        .unwrap_or_else(|| atlas_map::regions::rectangle(terrain.frame));
+    let inputs = WorkingLandInputs {
+        kernel: k,
+        frame: terrain.frame,
+        wrap: terrain.coordinates().width(),
+        outline: &outline,
+        detail,
+        lineage,
+        mesh_m: terrain.sampling_metres.unwrap_or(100.),
+        continents: &terrain.continents,
+        natural: up.get::<NaturalRegions>()?,
+        biomes: up.optional::<Biomes>()?,
+        cover: Some(&vegetation),
+        wildlife: up.optional::<Wildlife>()?,
+        biota: up.optional::<Biota>()?,
+        water: &water,
+        magic: &magic,
+        cultures: up.get::<Cultures>()?,
+        settlements: up.get::<Settlements>()?,
+    };
+    Ok(Outcome::WorkingLand(WorkingLand::generate(
+        &inputs,
+        seed,
+        &controls,
+        stage.parent.and_then(WorkingLand::get),
+    )?))
+}
+/// Economy realized off `StationGrid` and `Country::survey` over the sparse multimodal
+/// `TradeGraph` and declarative goods catalogue.
+pub(super) fn economy(
+    k: &dyn SpatialKernel,
+    stage: &Stage<'_>,
+    g: &Geology,
+    up: &Upstream<'_>,
+    seed: u64,
+    _lineage: Lineage,
+) -> Result<Outcome, String> {
+    let controls = stage.controls::<Economy>()?;
+    let owner = up.owner();
+    let detail = civil_detail(stage);
+    let terrain = g.terrain_before(k, Some(owner))?;
+    let magic = Magic::read(up)?;
+    let water = magic.effective_water(k, up.get()?)?;
+    up.declares(Cover::ID)?;
+    let vegetation = g.effective_cover(k, Some(owner))?;
+    let inputs = EconomyInputs {
+        kernel: k,
+        frame: terrain.frame,
+        wrap: terrain.coordinates().width(),
+        detail,
+        natural: up.get::<NaturalRegions>()?,
+        biomes: up.optional::<Biomes>()?,
+        cover: Some(&vegetation),
+        wildlife: up.optional::<Wildlife>()?,
+        biota: up.optional::<Biota>()?,
+        water: &water,
+        resources: up.get::<Resources>()?,
+        magic: &magic,
+        cultures: up.get::<Cultures>()?,
+        chronicle: up.optional::<WorldChronicle>()?,
+        settlements: up.get::<Settlements>()?,
+        working_land: up.get::<WorkingLand>()?,
+    };
+    Ok(Outcome::Economy(Economy::generate(
+        &inputs,
+        seed,
+        &controls,
+        stage.parent.and_then(Economy::get),
+    )?))
+}
 pub(super) struct CivilCache<'k> {
     base_key: atlas_map::Id,
     cover_key: atlas_map::Id,
@@ -361,63 +508,14 @@ pub(super) fn civilization<'k>(
         }
     }
     let cached = run.civil.as_ref().unwrap();
-    let magic = Magic::read(up)?;
     let inputs = CivilInputs {
         rivers: &cached.rivers,
         opportunities: &cached.sites,
     };
     let d = Domain::new(k, &cached.terrain, cached.detail, lineage, &inputs)?;
     let country = &cached.country;
-    let terrain = &cached.terrain;
     let water = &cached.water;
     Ok(match owner {
-        Settlements::ID => {
-            let chronicle = up.optional::<WorldChronicle>()?;
-            let sampler = terrain.evaluator(k)?;
-            let fidelity = terrain.sampling_metres.unwrap_or(100.);
-            let height = |p: crate::spatial::Point| sampler.height(p, fidelity);
-            let natural = up.get::<NaturalRegions>()?;
-            let resources = up.get::<Resources>()?;
-            let wildlife = up.optional::<Wildlife>()?;
-            let families = up.optional::<LanguageFamilies>()?;
-            let chronicle_inputs = wildlife.map(|wl| ChronicleInputs {
-                kernel: k,
-                frame: terrain.frame,
-                wrap: terrain.coordinates().width(),
-                continents: &terrain.continents,
-                natural,
-                water,
-                resources,
-                wildlife: wl,
-                magic: &magic,
-                families,
-                height: &height,
-            });
-            Outcome::Settlements(Settlements::generate_with_chronicle(
-                &d,
-                country,
-                up.get::<Cultures>()?,
-                chronicle,
-                chronicle_inputs.as_ref(),
-                seed,
-                &stage.controls::<Settlements>()?,
-                stage.parent.and_then(Settlements::get),
-            )?)
-        }
-        WorkingLand::ID => Outcome::WorkingLand(WorkingLand::generate(
-            country,
-            up,
-            seed,
-            &stage.controls::<WorkingLand>()?,
-            stage.parent.and_then(WorkingLand::get),
-        )?),
-        Economy::ID => Outcome::Economy(Economy::generate(
-            country,
-            up,
-            seed,
-            &stage.controls::<Economy>()?,
-            stage.parent.and_then(Economy::get),
-        )?),
         Realms::ID => Outcome::Realms(Realms::generate(
             country,
             up,

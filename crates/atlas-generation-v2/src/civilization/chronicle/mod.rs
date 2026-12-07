@@ -367,6 +367,71 @@ pub struct HistoricPeople {
     pub governance: Governance,
 }
 
+/// How a people came to be present at an [`ActivatedPlace`]: separates ruling elites,
+/// conquered substrates, merchant quarters, refugees, colonies, and pilgrims from native
+/// homelands without coupling downstream processes to graph internals.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PresenceOrigin {
+    Native,
+    RulingElite,
+    TradeQuarter,
+    Substrate,
+    Refugee,
+    Colony,
+    Pilgrim,
+}
+
+/// One typed demographic layer recorded on an [`ActivatedPlace`] by the chronicle.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlacePresence {
+    pub people: Id,
+    pub share: f64,
+    pub origin: PresenceOrigin,
+}
+
+/// What kind of historical flow or tension an active [`ChronicleCorridor`] carries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CorridorKind {
+    Trade,
+    Imperial,
+    Migration,
+    Pilgrimage,
+    Contested,
+}
+
+/// An active historical corridor between two [`ActivatedPlace`]s, summarizing graph flows
+/// so downstream processes (`Cultures`, `Economy`, `Realms`, `RegionalWays`) never inspect
+/// `LocusGraph` directly.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChronicleCorridor {
+    pub from: Id,
+    pub to: Id,
+    pub mode: EdgeMode,
+    pub kind: CorridorKind,
+    pub volume: f64,
+    #[serde(default)]
+    pub peoples: Vec<Id>,
+    #[serde(default)]
+    pub realms: Vec<Id>,
+    #[serde(default)]
+    pub waypoints: Vec<Point>,
+}
+
+/// Political relation recorded between two [`HistoricRealm`]s.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PolityRelation {
+    Rival,
+    Ally,
+    Tributary,
+    Member,
+    SuccessorOf,
+}
+
 /// A historical or living realm in the chronicle.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -381,6 +446,12 @@ pub struct HistoricRealm {
     pub claimed_regions: Vec<u32>,
     /// Rival living realm IDs sharing contested seams.
     pub rivals: Vec<Id>,
+    /// Activated place IDs serving as capital, secondary seats, or league members.
+    #[serde(default)]
+    pub seats: Vec<Id>,
+    /// Typed political relations to other realms (living or fallen predecessors).
+    #[serde(default)]
+    pub relations: Vec<(Id, PolityRelation)>,
 }
 
 /// Qualitative role a place earned in the chronicle (determines its story and typical size,
@@ -432,6 +503,44 @@ impl PlaceRole {
             Self::RareMine => "rare mine",
             Self::NotableVillage => "notable village",
         }
+    }
+    /// Whether this role acts as an inter-cultural trade/exchange hub.
+    pub fn is_trade_hub(self) -> bool {
+        matches!(
+            self,
+            Self::Entrepot | Self::FrontierMarket | Self::DoorPort | Self::ColonialPort
+        )
+    }
+    /// Whether this role anchors permanent urban infrastructure even among mobile peoples.
+    pub fn is_permanent_anchor(self) -> bool {
+        matches!(
+            self,
+            Self::Authored
+                | Self::Entrepot
+                | Self::ColonialPort
+                | Self::DoorPort
+                | Self::ContestedKeep
+                | Self::WatchFortress
+                | Self::RareMine
+                | Self::SacredSeat
+        )
+    }
+    /// Whether this role is primarily a defensive or border fortification.
+    pub fn is_fortified(self) -> bool {
+        matches!(self, Self::ContestedKeep | Self::WatchFortress)
+    }
+    /// Whether this role is a small, specialized, or curiosity site whose visibility is
+    /// decoupled from central-place population scaling.
+    pub fn is_non_central(self) -> bool {
+        matches!(
+            self,
+            Self::ContestedKeep
+                | Self::WatchFortress
+                | Self::Retreat
+                | Self::NotableVillage
+                | Self::SacredSeat
+                | Self::RareMine
+        )
     }
 }
 
@@ -507,6 +616,9 @@ pub enum EventKind {
     WonderFounded {
         role: PlaceRole,
     },
+    RegionalFounded {
+        role: PlaceRole,
+    },
 }
 
 /// One dated event in the chronicle.
@@ -533,8 +645,11 @@ pub struct ActivatedPlace {
     pub founded_era: Era,
     /// Primary living or founding people ID, if any.
     pub primary_people: Option<Id>,
-    /// All peoples blended or layered here (for Cultures in Phase 11).
+    /// All peoples blended or layered here (summary list mirrored from `presence`).
     pub peoples: Vec<Id>,
+    /// Typed demographic layers (shares summing to 1.0 + historical origin).
+    #[serde(default)]
+    pub presence: Vec<PlacePresence>,
     /// Deep language family substrate (toponymy).
     pub substrate_language: Option<Id>,
     /// Living realm holding or contesting this place.
@@ -558,6 +673,50 @@ pub struct ActivatedPlace {
     /// Graph centrality (number of Era 2 inter-seat shortest paths crossing this node).
     pub centrality: u32,
 }
+impl ActivatedPlace {
+    /// Whether any role on this place acts as a trade/exchange hub.
+    pub fn is_trade_hub(&self) -> bool {
+        self.primary_role.is_trade_hub() || self.roles.iter().any(|r| r.is_trade_hub())
+    }
+    /// Whether any role on this place anchors permanent built infrastructure even in
+    /// mobile-culture lands.
+    pub fn is_permanent_anchor(&self) -> bool {
+        self.primary_role.is_permanent_anchor()
+            || self.roles.iter().any(|r| r.is_permanent_anchor())
+    }
+    /// Whether any role on this place is fortified.
+    pub fn is_fortified(&self) -> bool {
+        self.primary_role.is_fortified() || self.roles.iter().any(|r| r.is_fortified())
+    }
+    /// Whether this place holds a demographic layer of `origin`.
+    pub fn has_origin(&self, origin: PresenceOrigin) -> bool {
+        self.presence.iter().any(|p| p.origin == origin)
+    }
+    /// Typed demographic presence layers, falling back to equal-weight entries from
+    /// `peoples` if a minimal constructed fixture left `presence` empty.
+    pub fn effective_presence(&self) -> Vec<PlacePresence> {
+        if !self.presence.is_empty() {
+            return self.presence.clone();
+        }
+        if self.peoples.is_empty() {
+            return vec![];
+        }
+        let share = 1. / self.peoples.len() as f64;
+        self.peoples
+            .iter()
+            .enumerate()
+            .map(|(i, &people)| PlacePresence {
+                people,
+                share,
+                origin: if i == 0 && self.primary_people == Some(people) {
+                    PresenceOrigin::Native
+                } else {
+                    PresenceOrigin::TradeQuarter
+                },
+            })
+            .collect()
+    }
+}
 
 /// Shared, immutable civilization chronicle for a world, inherited verbatim by Regions.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -569,6 +728,10 @@ pub struct WorldChronicle {
     pub peoples: Vec<HistoricPeople>,
     pub realms: Vec<HistoricRealm>,
     pub places: Vec<ActivatedPlace>,
+    /// Active historical corridors connecting activated places (trade, imperial, migration,
+    /// pilgrimage, contested seams).
+    #[serde(default)]
+    pub corridors: Vec<ChronicleCorridor>,
     pub events: Vec<ChronicleEvent>,
     #[serde(default)]
     pub notices: BTreeMap<Id, String>,
@@ -618,6 +781,13 @@ impl WorldChronicle {
         )?;
         siting::site_places(inputs, &chance, &mut chronicle)?;
         Ok(chronicle)
+    }
+
+    /// Active corridors connected to `place`.
+    pub fn corridors_touching(&self, place: Id) -> impl Iterator<Item = &ChronicleCorridor> {
+        self.corridors
+            .iter()
+            .filter(move |c| c.from == place || c.to == place)
     }
 
     /// Format a compact, human-readable ~40-line summary of the world's chronicle.

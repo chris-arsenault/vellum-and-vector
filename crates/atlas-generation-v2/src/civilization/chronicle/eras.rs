@@ -3,6 +3,13 @@
 use super::folk::FolkProfile;
 use super::*;
 
+struct TradeRoute {
+    from_place: usize,
+    to_place: usize,
+    path: Vec<(usize, Option<EdgeMode>)>,
+    riders: Vec<Id>,
+}
+
 struct EraCtx<'a> {
     inputs: &'a ChronicleInputs<'a>,
     lang: Option<crate::languages::LanguageLookup<'a>>,
@@ -15,6 +22,7 @@ struct EraCtx<'a> {
     node_peoples: BTreeMap<usize, BTreeSet<Id>>,
     node_centrality: BTreeMap<usize, u32>,
     region_owner: BTreeMap<u32, (usize, f64)>,
+    trade_routes: Vec<TradeRoute>,
     chronicle: WorldChronicle,
 }
 
@@ -74,6 +82,7 @@ pub(crate) fn run(
         peoples: vec![],
         realms: vec![],
         places: vec![],
+        corridors: vec![],
         events: vec![],
         notices,
     };
@@ -96,6 +105,7 @@ pub(crate) fn run(
         node_peoples: BTreeMap::new(),
         node_centrality: BTreeMap::new(),
         region_owner: BTreeMap::new(),
+        trade_routes: vec![],
         chronicle,
     };
     run_era1_authored(&mut ctx);
@@ -111,6 +121,7 @@ pub(crate) fn run(
     run_era3_watch_fortresses(&mut ctx, realm_start);
     run_era3_sacred_seats(&mut ctx);
     run_era4_wonders(&mut ctx);
+    finalize_contract(&mut ctx);
     Ok(ctx.chronicle)
 }
 
@@ -143,6 +154,7 @@ fn run_era1_authored(ctx: &mut EraCtx<'_>) {
                 founded_era: Era::Homelands,
                 primary_people: None,
                 peoples: vec![],
+                presence: vec![],
                 substrate_language: sub_lang,
                 realm: None,
                 rivals: vec![],
@@ -307,6 +319,7 @@ fn seat_founding_people(
                 founded_era: Era::Homelands,
                 primary_people: Some(people_id),
                 peoples: vec![people_id],
+                presence: vec![],
                 substrate_language: sub_lang,
                 realm: None,
                 rivals: vec![],
@@ -359,6 +372,15 @@ fn run_era2_network(ctx: &mut EraCtx<'_>) {
                 set.extend(pa);
                 set.extend(pb);
             }
+            let mut riders: Vec<Id> = pa.into_iter().chain(pb).collect();
+            riders.sort();
+            riders.dedup();
+            ctx.trade_routes.push(TradeRoute {
+                from_place: pi,
+                to_place: pj,
+                path,
+                riders,
+            });
         }
     }
     for (&li, &pi) in &ctx.activated_by_locus {
@@ -446,6 +468,7 @@ fn run_era2_entrepots(ctx: &mut EraCtx<'_>) {
                 founded_era: Era::ContactAndEmpires,
                 primary_people: blend.first().copied(),
                 peoples: blend,
+                presence: vec![],
                 substrate_language: sub_lang,
                 realm: None,
                 rivals: vec![],
@@ -505,6 +528,7 @@ fn run_era2_frontier_markets(ctx: &mut EraCtx<'_>) {
                 founded_era: Era::ContactAndEmpires,
                 primary_people: Some(other_people),
                 peoples: blend,
+                presence: vec![],
                 substrate_language: sub_lang,
                 realm: None,
                 rivals: vec![],
@@ -662,6 +686,7 @@ fn activate_one_door_end(
             founded_era: Era::ContactAndEmpires,
             primary_people: Some(local_people),
             peoples: blend.to_vec(),
+            presence: vec![],
             substrate_language: sub_lang,
             realm: None,
             rivals: vec![],
@@ -731,6 +756,8 @@ fn expand_one_old_power(ctx: &mut EraCtx<'_>, ord: usize, cap_pi: usize) -> Opti
         living: false,
         claimed_regions: vec![],
         rivals: vec![],
+        seats: vec![],
+        relations: vec![],
     });
     let sp =
         ctx.chronicle
@@ -848,6 +875,7 @@ fn plant_colonial_port(
             founded_era: Era::ContactAndEmpires,
             primary_people: Some(founder),
             peoples: vec![founder],
+            presence: vec![],
             substrate_language: sub_lang,
             realm: None,
             rivals: vec![],
@@ -960,6 +988,7 @@ fn ruin_and_spawn_successor(
             founded_era: Era::ContactAndEmpires,
             primary_people: Some(people_id),
             peoples: vec![people_id],
+            presence: vec![],
             substrate_language: sub_lang,
             realm: None,
             rivals: vec![],
@@ -1053,6 +1082,8 @@ fn seat_living_realm(ctx: &mut EraCtx<'_>, ord: usize, pi: usize) {
         living: true,
         claimed_regions: vec![],
         rivals: vec![],
+        seats: vec![],
+        relations: vec![],
     });
     let ev = ChronicleEvent {
         era: Era::LivingRealms,
@@ -1193,6 +1224,7 @@ fn place_contested_keep(ctx: &mut EraCtx<'_>, sli: usize, ra: usize, rb: usize) 
             founded_era: Era::LivingRealms,
             primary_people: Some(founder_a),
             peoples: vec![founder_a, founder_b],
+            presence: vec![],
             substrate_language: sub_lang,
             realm: Some(id_a),
             rivals: vec![id_a, id_b],
@@ -1302,6 +1334,7 @@ fn place_watch_fortress(ctx: &mut EraCtx<'_>, ridx: usize, wli: usize, threat_id
             founded_era: Era::LivingRealms,
             primary_people: Some(founder),
             peoples: vec![founder],
+            presence: vec![],
             substrate_language: sub_lang,
             realm: Some(realm_id),
             rivals: vec![],
@@ -1368,6 +1401,7 @@ fn run_era3_sacred_seats(ctx: &mut EraCtx<'_>) {
                 founded_era: Era::LivingRealms,
                 primary_people: near_people,
                 peoples: near_people.into_iter().collect(),
+                presence: vec![],
                 substrate_language: sub_lang,
                 realm: owner_realm,
                 rivals: vec![],
@@ -1452,6 +1486,7 @@ fn run_era4_wonders(ctx: &mut EraCtx<'_>) {
                 founded_era: Era::Curiosities,
                 primary_people: near_people,
                 peoples: near_people.into_iter().collect(),
+                presence: vec![],
                 substrate_language: sub_lang,
                 realm: owner_realm,
                 rivals: vec![],
@@ -1651,4 +1686,282 @@ fn nearest_magic_threat(inputs: &ChronicleInputs<'_>, at: Point) -> Option<(Stri
         }
     }
     None
+}
+
+/// Populate the typed `WorldChronicle` output contract (`place.presence`, `corridors`,
+/// `realm.seats`, `realm.relations`) from the eras just run so downstream consumers never
+/// inspect `LocusGraph` directly.
+fn finalize_contract(ctx: &mut EraCtx<'_>) {
+    populate_place_presence(ctx);
+    populate_corridors(ctx);
+    populate_realm_seats_and_relations(ctx);
+}
+
+fn populate_place_presence(ctx: &mut EraCtx<'_>) {
+    let openness: BTreeMap<Id, f64> = ctx
+        .chronicle
+        .peoples
+        .iter()
+        .map(|p| (p.id, p.openness))
+        .collect();
+    for place in &mut ctx.chronicle.places {
+        place.presence = build_place_presence(place, &openness);
+        for pr in &place.presence {
+            if !place.peoples.contains(&pr.people) {
+                place.peoples.push(pr.people);
+            }
+        }
+    }
+}
+
+fn build_place_presence(
+    place: &ActivatedPlace,
+    openness: &BTreeMap<Id, f64>,
+) -> Vec<PlacePresence> {
+    let mut layers: Vec<PlacePresence> = vec![];
+    let conquered_sub = place.events.iter().find_map(|ev| match ev.kind {
+        EventKind::Conquered {
+            substrate_people, ..
+        } => substrate_people,
+        _ => None,
+    });
+    for &pid in &place.peoples {
+        let open = openness.get(&pid).copied().unwrap_or(0.5);
+        let (origin, weight) = presence_for_person(place, pid, conquered_sub, open);
+        layers.push(PlacePresence {
+            people: pid,
+            share: weight,
+            origin,
+        });
+    }
+    let sum: f64 = layers.iter().map(|l| l.share).sum();
+    if sum > 0. {
+        for l in &mut layers {
+            l.share /= sum;
+        }
+    }
+    layers.sort_by(|a, b| {
+        b.share
+            .total_cmp(&a.share)
+            .then_with(|| a.people.cmp(&b.people))
+    });
+    layers
+}
+
+fn presence_for_person(
+    place: &ActivatedPlace,
+    pid: Id,
+    conquered_sub: Option<Id>,
+    open: f64,
+) -> (PresenceOrigin, f64) {
+    let is_primary = place.primary_people == Some(pid);
+    if conquered_sub == Some(pid) && !is_primary {
+        return (PresenceOrigin::Substrate, 0.35);
+    }
+    if conquered_sub.is_some() && !is_primary {
+        return (PresenceOrigin::RulingElite, 0.35);
+    }
+    match place.primary_role {
+        PlaceRole::Entrepot | PlaceRole::FrontierMarket | PlaceRole::DoorPort => {
+            let origin = if is_primary {
+                PresenceOrigin::Native
+            } else {
+                PresenceOrigin::TradeQuarter
+            };
+            (
+                origin,
+                (0.35 + 0.65 * open) * if is_primary { 1.15 } else { 1.0 },
+            )
+        }
+        PlaceRole::ColonialPort => (PresenceOrigin::Colony, if is_primary { 0.8 } else { 0.3 }),
+        PlaceRole::SuccessorSeat => (PresenceOrigin::Refugee, 1.0),
+        PlaceRole::SacredSeat => (PresenceOrigin::Pilgrim, 1.0),
+        PlaceRole::ContestedKeep | PlaceRole::WatchFortress => {
+            if is_primary {
+                (PresenceOrigin::RulingElite, 0.65)
+            } else {
+                (PresenceOrigin::Native, 0.35)
+            }
+        }
+        _ => (
+            if is_primary {
+                PresenceOrigin::Native
+            } else {
+                PresenceOrigin::TradeQuarter
+            },
+            if is_primary { 0.75 } else { 0.25 },
+        ),
+    }
+}
+
+fn populate_corridors(ctx: &mut EraCtx<'_>) {
+    let mut by_key: BTreeMap<(Id, Id, CorridorKind), ChronicleCorridor> = BTreeMap::new();
+    for route in &ctx.trade_routes {
+        let a = ctx.chronicle.places[route.from_place].id;
+        let b = ctx.chronicle.places[route.to_place].id;
+        if a == b {
+            continue;
+        }
+        let (from, to) = if a < b { (a, b) } else { (b, a) };
+        let mode = dominant_edge_mode(&route.path);
+        let waypoints: Vec<Point> = route
+            .path
+            .iter()
+            .filter_map(|&(li, _)| ctx.chronicle.loci.get(li).map(|l| l.at))
+            .collect();
+        let entry = by_key
+            .entry((from, to, CorridorKind::Trade))
+            .or_insert_with(|| ChronicleCorridor {
+                from,
+                to,
+                mode,
+                kind: CorridorKind::Trade,
+                volume: 0.,
+                peoples: vec![],
+                realms: vec![],
+                waypoints,
+            });
+        entry.volume += 1.;
+        for &p in &route.riders {
+            if !entry.peoples.contains(&p) {
+                entry.peoples.push(p);
+            }
+        }
+    }
+    add_door_and_contested_corridors(ctx, &mut by_key);
+    ctx.chronicle.corridors = by_key.into_values().collect();
+}
+
+fn add_door_and_contested_corridors(
+    ctx: &EraCtx<'_>,
+    by_key: &mut BTreeMap<(Id, Id, CorridorKind), ChronicleCorridor>,
+) {
+    let by_id: BTreeMap<Id, usize> = ctx
+        .chronicle
+        .places
+        .iter()
+        .enumerate()
+        .map(|(i, p)| (p.id, i))
+        .collect();
+    for place in &ctx.chronicle.places {
+        for ev in &place.events {
+            if let EventKind::DoorLinked { partner_place, .. } = ev.kind {
+                let Some(&pi) = by_id.get(&partner_place) else {
+                    continue;
+                };
+                let (from, to) = if place.id < partner_place {
+                    (place.id, partner_place)
+                } else {
+                    (partner_place, place.id)
+                };
+                let entry = by_key
+                    .entry((from, to, CorridorKind::Trade))
+                    .or_insert_with(|| ChronicleCorridor {
+                        from,
+                        to,
+                        mode: EdgeMode::Door,
+                        kind: CorridorKind::Trade,
+                        volume: 0.,
+                        peoples: place.peoples.clone(),
+                        realms: vec![],
+                        waypoints: vec![place.at, ctx.chronicle.places[pi].at],
+                    });
+                entry.mode = EdgeMode::Door;
+                entry.volume += 1.5;
+            }
+        }
+    }
+    for place in &ctx.chronicle.places {
+        if place.rivals.len() < 2 {
+            continue;
+        }
+        for realm in &ctx.chronicle.realms {
+            if !place.rivals.contains(&realm.id) {
+                continue;
+            }
+            let Some(cap) = ctx
+                .chronicle
+                .places
+                .iter()
+                .find(|p| p.locus_id == realm.capital_locus)
+            else {
+                continue;
+            };
+            let (from, to) = if place.id < cap.id {
+                (place.id, cap.id)
+            } else {
+                (cap.id, place.id)
+            };
+            by_key
+                .entry((from, to, CorridorKind::Contested))
+                .or_insert_with(|| ChronicleCorridor {
+                    from,
+                    to,
+                    mode: EdgeMode::Land,
+                    kind: CorridorKind::Contested,
+                    volume: 1.,
+                    peoples: place.peoples.clone(),
+                    realms: place.rivals.clone(),
+                    waypoints: vec![place.at, cap.at],
+                });
+        }
+    }
+}
+
+fn dominant_edge_mode(path: &[(usize, Option<EdgeMode>)]) -> EdgeMode {
+    let mut best = EdgeMode::Land;
+    for &(_, mode) in path {
+        let Some(m) = mode else { continue };
+        let rank = |x: EdgeMode| match x {
+            EdgeMode::Land => 0,
+            EdgeMode::River => 1,
+            EdgeMode::Sea => 2,
+            EdgeMode::Door => 3,
+        };
+        if rank(m) > rank(best) {
+            best = m;
+        }
+    }
+    best
+}
+
+fn populate_realm_seats_and_relations(ctx: &mut EraCtx<'_>) {
+    let fallen_by_cap: BTreeMap<Id, Id> = ctx
+        .chronicle
+        .realms
+        .iter()
+        .filter(|r| !r.living)
+        .map(|r| (r.capital_locus, r.id))
+        .collect();
+    for realm in &mut ctx.chronicle.realms {
+        let mut seats = vec![];
+        if let Some(cap) = ctx
+            .chronicle
+            .places
+            .iter()
+            .find(|p| p.locus_id == realm.capital_locus)
+        {
+            seats.push(cap.id);
+        }
+        for place in &ctx.chronicle.places {
+            if place.realm == Some(realm.id)
+                && place.status != PlaceStatus::Ruined
+                && !seats.contains(&place.id)
+            {
+                seats.push(place.id);
+            }
+        }
+        realm.seats = seats;
+        let mut relations: Vec<(Id, PolityRelation)> = realm
+            .rivals
+            .iter()
+            .map(|&r| (r, PolityRelation::Rival))
+            .collect();
+        if realm.living {
+            if let Some(&old_id) = fallen_by_cap.get(&realm.capital_locus) {
+                relations.push((old_id, PolityRelation::SuccessorOf));
+            }
+        }
+        realm.relations = relations;
+    }
 }

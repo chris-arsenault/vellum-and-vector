@@ -238,10 +238,6 @@ impl<'a> Domain<'a> {
     fn clip_area(&self, g: &Geometry) -> Result<Option<Geometry>, String> {
         Ok(self.capture(g)?.and_then(polygon))
     }
-    fn id(&self, kind: &str, i: usize) -> Id {
-        self.lineage
-            .made(kind.as_bytes(), &(i as u64).to_le_bytes())
-    }
     fn reach(&self) -> f64 {
         span(self.frame)
     }
@@ -288,19 +284,6 @@ fn shares(controls: &[f64]) -> Result<(), String> {
         Ok(())
     } else {
         Err("Civilization proportions must be between zero and one".into())
-    }
-}
-fn choose_piece(d: &Domain<'_>, g: Geometry, p: Point) -> Result<Option<Geometry>, String> {
-    if let Geometry::MultiPolygon { coordinates } = g {
-        for rings in coordinates {
-            let piece = Geometry::Polygon { coordinates: rings };
-            if d.kernel.relation(&piece, &point(p), Predicate::Covers)? {
-                return Ok(Some(piece));
-            }
-        }
-        Ok(None)
-    } else {
-        Ok(Some(g))
     }
 }
 #[cfg(test)]
