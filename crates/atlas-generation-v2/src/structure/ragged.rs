@@ -11,14 +11,30 @@ pub(super) struct Reach {
     /// How far the width strays from the typical one, from steady (0) to very
     /// uneven (1). The band vanishes where the width falls under a fifth of `base`.
     pub spread: f64,
+    /// Finest adaptive edge resolution in metres (`0.` uses the coarse `0.4 * base` step).
+    pub detail_m: f64,
     pub chance: Chance,
 }
 impl Reach {
     pub fn width(&self, p: Point) -> f64 {
         let broad = self.chance.noise(self.base * 5., 3);
         let rough = self.chance.nth(1).noise(self.base * 0.9, 3);
+        let fine = if self.detail_m > 0. && self.detail_m < self.base * 0.35 {
+            let f = crate::chance::Fractal::new(
+                self.chance.nth(2),
+                (self.base * 0.35).max(1.),
+                5,
+                2.,
+                0.5,
+                crate::chance::FractalShape::Fbm,
+            )
+            .expect("positive ragged fine spectrum");
+            0.18 * f.sample(p, self.detail_m.max(self.base * 0.02)) / 0.08
+        } else {
+            0.
+        };
         (self.base * (3.2 * self.spread * broad.signed(p)).exp()).min(4. * self.base)
-            * (1. + 0.45 * rough.signed(p))
+            * (1. + 0.45 * rough.signed(p) + fine).max(0.15)
     }
 }
 
@@ -29,7 +45,12 @@ pub(super) fn band(
     courses: &[Vec<Point>],
     reach: Reach,
 ) -> Result<Option<Geometry>, String> {
-    let step = reach.base * 0.4;
+    let coarse = reach.base * 0.4;
+    let step = if reach.detail_m > 0. {
+        coarse.min(reach.detail_m.max(reach.base * 0.08))
+    } else {
+        coarse
+    };
     let mut pieces = vec![];
     for course in courses {
         let mut points = vec![];
@@ -115,6 +136,7 @@ mod tests {
             let reach = Reach {
                 base: 60_000.,
                 spread,
+                detail_m: 0.,
                 chance: Chance::for_seed(3, "band"),
             };
             let shape = band(&k, &course, reach).unwrap().unwrap();

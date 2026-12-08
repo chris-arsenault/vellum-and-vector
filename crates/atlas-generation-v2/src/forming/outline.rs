@@ -5,8 +5,11 @@
 //! cut to its part.
 use super::grow::{Grown, NONE};
 use super::lattice::Lattice;
+use super::refine::AdaptivePlaces;
 use super::*;
+use crate::detail::DetailMap;
 use crate::hydrology::{polygons_of, Outline};
+use atlas_map::Bounds;
 
 /// The least ring kept, as a share of a mesh square.
 const SPECK: f64 = 0.01;
@@ -52,30 +55,45 @@ const WARP_VERTICES: f64 = 4.;
 /// place's or not.
 const READ_STEPS: f64 = 4.;
 
-pub(super) fn places(
+pub(super) fn places<'a, S>(
     k: &dyn SpatialKernel,
     part: &Geometry,
-    mesh: &Lattice,
-    grown: &Grown,
-    extent: Extent,
-    fields: &Fields,
+    mesh: &'a Lattice,
+    (grown, samples): (&'a Grown, &'a [Option<S>]),
+    (style, seed_favour): (&'a Style<'a, S>, Option<SeedFavour<'a, S>>),
+    fields: &'a Fields,
 ) -> Result<Vec<Place>, String> {
-    let held = Held::of(mesh, grown, extent);
-    let margins = (0..mesh.len())
+    let held = Held::of(mesh, grown, style.extent);
+    let margins: Vec<f64> = (0..mesh.len())
         .map(|i| {
             grown
                 .place_at(i)
                 .map_or(0., |p| value(mesh, grown, held.stop[p as usize], p, i))
         })
         .collect();
+    let adaptive = style.detail.filter(|d| d.max_octaves() > 0).map(|dm| {
+        AdaptivePlaces::new(
+            mesh,
+            grown,
+            samples,
+            style,
+            seed_favour,
+            dm,
+            &margins,
+            &held.stop,
+        )
+    });
     let mut tracer = Tracer {
         mesh,
         grown,
         fields,
-        margins,
+        detail: style.detail.filter(|d| d.max_octaves() > 0),
+        adaptive,
+        margins: &margins,
         values: vec![0.; mesh.len()],
         stamp: vec![NONE; mesh.len()],
     };
+    let part_mask = k.prepare_area(part)?;
     let mut out: Vec<Place> = vec![];
     let mut index: Vec<Option<usize>> = vec![None; grown.sources.len()];
     for p in held.live() {
@@ -83,8 +101,8 @@ pub(super) fn places(
         let Some(g) = valid(k, rings)? else {
             continue;
         };
-        let Some(g) = k
-            .overlay(&g, part, atlas_map::spatial::Overlay::Intersection)?
+        let Some(g) = part_mask
+            .intersection(&g)?
             .and_then(atlas_map::regions::polygon)
         else {
             continue;
@@ -203,17 +221,19 @@ impl Held {
 }
 
 /// Traces one place at a time over the mesh.
-struct Tracer<'a> {
+struct Tracer<'a, S> {
     mesh: &'a Lattice,
     grown: &'a Grown,
     fields: &'a Fields,
+    detail: Option<&'a DetailMap>,
+    adaptive: Option<AdaptivePlaces<'a, S>>,
     /// Each held point's holder's reading there: how surely it holds it.
-    margins: Vec<f64>,
+    margins: &'a [f64],
     values: Vec<f64>,
     /// The last place each square was traced for.
     stamp: Vec<u32>,
 }
-impl Tracer<'_> {
+impl<S> Tracer<'_, S> {
     /// Place `p`'s outline, warped: the squares around the points it holds, within its
     /// box. Between two holders the edge crosses where each one's hold on its own point
     /// gives out, the same reading whichever of them traces it, so they draw one line;
@@ -245,17 +265,22 @@ impl Tracer<'_> {
                     continue;
                 };
                 self.stamp[q] = p;
-                square(mesh, &self.values, &owner, q, &mut outline);
+                if let Some(adaptive) = self.adaptive.as_mut() {
+                    adaptive.emit_square(p, q, &self.values, &mut outline)?;
+                } else {
+                    square(mesh, &self.values, &owner, q, &mut outline);
+                }
             }
         }
         // A ring smaller than the mesh can tell from a point is where three places meet
         // within one square, not ground of its own.
-        let least = SPECK * mesh.step * mesh.step;
+        let finest = self.detail.map_or(mesh.step, DetailMap::finest_m);
+        let least = SPECK * finest * finest;
         let rings: Vec<Vec<Point>> = outline
             .rings()?
             .into_iter()
             .filter(|r| signed_area(r).abs() >= least)
-            .map(|r| warped(mesh, self.fields, &r))
+            .map(|r| warped(mesh, self.fields, self.detail, &r))
             .collect();
         Ok(rings)
     }
@@ -264,6 +289,10 @@ impl Tracer<'_> {
 /// Place `p`'s reading at point `i`: how much sooner it arrived than the earliest other
 /// place that could take the point, or than its own stop; positive where it holds the
 /// point.
+pub(super) fn place_value(mesh: &Lattice, grown: &Grown, stop: f64, p: u32, i: usize) -> f64 {
+    value(mesh, grown, stop, p, i)
+}
+
 fn value(mesh: &Lattice, grown: &Grown, stop: f64, p: u32, i: usize) -> f64 {
     let limit = READ_STEPS * mesh.step;
     let floor = 1e-3 * mesh.step;
@@ -388,16 +417,28 @@ fn crossing(mesh: &Lattice, values: &[f64], a: usize, b: usize) -> Point {
 /// A ring laid with vertices a quarter step apart and moved by the world's warp, held
 /// still near the part's edge. Each side is laid from its lower end, so two places that
 /// share it lay and move the same vertices.
-fn warped(mesh: &Lattice, fields: &Fields, ring: &[Point]) -> Vec<Point> {
+fn warped(
+    mesh: &Lattice,
+    fields: &Fields,
+    detail: Option<&DetailMap>,
+    ring: &[Point],
+) -> Vec<Point> {
     let Some((warp, pull)) = fields.warp.as_ref() else {
         return ring.to_vec();
     };
-    let gap = mesh.step / WARP_VERTICES;
     let mut out = vec![];
     for (i, &a) in ring.iter().enumerate() {
         let b = ring[(i + 1) % ring.len()];
         let forward = (a[0], a[1]) <= (b[0], b[1]);
         let (lo, hi) = if forward { (a, b) } else { (b, a) };
+        let seg_b = Bounds(
+            lo[0].min(hi[0]),
+            lo[1].min(hi[1]),
+            lo[0].max(hi[0]),
+            lo[1].max(hi[1]),
+        );
+        let local_step = detail.map_or(mesh.step, |d| d.finest_in(seg_b).min(mesh.step));
+        let gap = (local_step / WARP_VERTICES).max(1e-3);
         let n = ((hi[0] - lo[0]).hypot(hi[1] - lo[1]) / gap).ceil().max(1.) as usize;
         let mut side: Vec<Point> = (0..=n)
             .map(|s| {
@@ -409,13 +450,15 @@ fn warped(mesh: &Lattice, fields: &Fields, ring: &[Point]) -> Vec<Point> {
             side.reverse();
         }
         side.pop();
-        out.extend(side.into_iter().map(|p| {
-            let hold = mesh.hold(p, HOLD_REACH * pull);
-            let [e, n] = warp.pull(p);
-            [p[0] + pull * hold * e, p[1] + pull * hold * n]
-        }));
+        out.extend(side.into_iter().map(|p| warp_point(mesh, warp, *pull, p)));
     }
     out
+}
+
+fn warp_point(mesh: &Lattice, warp: &Warp, pull: f64, p: Point) -> Point {
+    let hold = mesh.hold(p, HOLD_REACH * pull);
+    let [de, dn] = warp.pull(p);
+    [p[0] + hold * pull * de, p[1] + hold * pull * dn]
 }
 
 #[cfg(test)]

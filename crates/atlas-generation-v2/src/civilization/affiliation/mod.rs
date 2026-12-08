@@ -17,9 +17,9 @@
 //!   dropping border-crossing powers and emits every `"hold"` feature at its settlement's
 //!   actual coordinates.
 use super::catalogues::ways::GovernanceFacts;
+use super::catalogues::Mode;
 use super::catalogues::{GroundInputs, GroundReader};
 use super::chronicle::{PlaceStatus, PolityRelation, WorldChronicle};
-use super::catalogues::Mode;
 use super::livelihood::{Economy, Good};
 use super::peoples::{Cultures, FolkRank, Governance, Pattern, Ways};
 use super::provisioning::{LandUse, WorkingLand};
@@ -44,13 +44,16 @@ const REALM_WORLD_MESH_FLOOR_M: f64 = 22_000.;
 /// Region-scale working mesh floor (m) for finer regional clipping and borders.
 const REALM_REGION_MESH_FLOOR_M: f64 = 4_000.;
 /// World-fixed `forming` pace and edge-warp swells for political boundaries.
-const REALM_PACE_STRENGTH: f64 = 0.24;
-const REALM_PACE_SCALE_M: f64 = 260_000.;
-const REALM_WARP_STRENGTH_M: f64 = 16_000.;
-const REALM_WARP_SCALE_M: f64 = 180_000.;
+const REALM_PACE_STRENGTH: f64 = 0.42;
+const REALM_PACE_SCALE_M: f64 = 165_000.;
+const REALM_WARP_STRENGTH_M: f64 = 38_000.;
+const REALM_WARP_SCALE_M: f64 = 145_000.;
 /// Physical barrier tolls (m) paid by advancing political fronts.
-const REALM_CREST_TOLL_M: f64 = 180_000.;
-const REALM_ARID_TOLL_M: f64 = 120_000.;
+const REALM_CREST_TOLL_M: f64 = 210_000.;
+const REALM_UPLAND_TOLL_M: f64 = 72_000.;
+const REALM_RIVER_TOLL_M: f64 = 145_000.;
+const REALM_REGION_TOLL_M: f64 = 46_000.;
+const REALM_ARID_TOLL_M: f64 = 125_000.;
 /// Maximum distance (m) from a Veil tear for a seat to project a paired-door enclave.
 const DOOR_ENCLAVE_ACCESS_M: f64 = 40_000.;
 /// Maximum snap distance (m) when matching a settlement on a refined coast/river bank
@@ -296,7 +299,7 @@ pub struct RealmsInputs<'a> {
     pub wrap: Option<f64>,
     pub outline: &'a Geometry,
     pub detail: Detail,
-    pub mesh_m: f64,
+    pub terrain: Option<&'a crate::elevation::Terrain>,
     pub continents: &'a Continents,
     pub natural: &'a NaturalRegions,
     pub biomes: Option<&'a Biomes>,
@@ -400,6 +403,7 @@ impl Realms {
         }
         let ground = GroundReader::new(&GroundInputs {
             kernel: inputs.kernel,
+            terrain: inputs.terrain,
             natural: inputs.natural,
             biomes: inputs.biomes,
             cover: inputs.cover,
@@ -410,14 +414,7 @@ impl Realms {
         let cultures_ix = inputs.cultures.lookup(inputs.kernel)?;
         let draw = Chance::for_seed(seed, "political seats");
         let plans = seats::plan_polities(inputs, &cultures_ix, controls, draw)?;
-        let mut out = territory::form_world(
-            inputs,
-            &ground,
-            &cultures_ix,
-            &plans,
-            seed,
-            controls,
-        )?;
+        let mut out = territory::form_world(inputs, &ground, &cultures_ix, &plans, seed, controls)?;
         diplomacy::hold_places(inputs, &plans, controls, &mut out)?;
         diplomacy::federate_leagues(inputs, &cultures_ix, &mut out);
         diplomacy::relate(inputs, &plans, &mut out)?;
@@ -479,7 +476,11 @@ pub(super) fn geometry_bounds(g: &Geometry) -> Option<Bounds> {
     (min_x.is_finite() && max_x.is_finite()).then_some(Bounds(min_x, min_y, max_x, max_y))
 }
 
-pub(super) fn polity_cause(kind: &str, target: Option<Id>, detail: impl Into<String>) -> PolityCause {
+pub(super) fn polity_cause(
+    kind: &str,
+    target: Option<Id>,
+    detail: impl Into<String>,
+) -> PolityCause {
     PolityCause {
         kind: kind.into(),
         target,

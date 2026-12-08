@@ -122,7 +122,7 @@ impl<'a> Domain<'a> {
             .unwrap_or_else(|| rectangle(frame));
         let world = terrain.coordinates();
         let sampler = terrain.evaluator(k)?;
-        let fidelity = terrain.sampling_metres.unwrap_or(100.);
+        let detail_map = terrain.detail();
         // Landmasses are mostly separate pieces of land: they are dissolved only where they
         // meet (copies across a wrapping seam), each cut to the frame, and to a footprint
         // only where the map has one.
@@ -158,7 +158,7 @@ impl<'a> Domain<'a> {
                     .map(|r| r.geometry.clone())
                     .collect::<Vec<_>>(),
             )?,
-            height: Box::new(move |p| sampler.height(p, fidelity)),
+            height: Box::new(move |p| sampler.height(p, detail_map.at(p))),
             wrap: world.width(),
         })
     }
@@ -193,33 +193,34 @@ impl<'a> Domain<'a> {
         Ok(true)
     }
     fn workable(&self, g: &Geometry) -> Result<Option<Geometry>, String> {
-        let Some(mut land) = self.dry(g)? else {
+        let Some(land) = self.dry(g)? else {
             return Ok(None);
         };
         let Bounds(w, s, e, n) = self.kernel.bounds(&land)?;
+        let mut cutouts = Vec::new();
         for i in self
             .water
             .query(Bounds(w - 350., s - 350., e + 350., n + 350.))?
         {
             let r = &self.inputs.rivers[i];
-            let buffered;
-            let channel = if r.bank_radius() > 0. {
-                buffered = self.kernel.buffer(&r.geometry, r.bank_radius())?;
-                let Some(channel) = &buffered else { continue };
-                channel
+            if r.bank_radius() > 0. {
+                if let Some(channel) = self.kernel.buffer(&r.geometry, r.bank_radius())? {
+                    cutouts.push(channel);
+                }
             } else {
-                &r.geometry
-            };
-            let Some(part) = self
-                .kernel
-                .overlay(&land, channel, Overlay::Difference)?
-                .and_then(polygon)
-            else {
-                return Ok(None);
-            };
-            land = part;
+                cutouts.push(r.geometry.clone());
+            }
         }
-        Ok(Some(land))
+        if cutouts.is_empty() {
+            return Ok(Some(land));
+        }
+        let Some(excluded) = self.kernel.union_all(&cutouts)? else {
+            return Ok(Some(land));
+        };
+        Ok(self
+            .kernel
+            .overlay(&land, &excluded, Overlay::Difference)?
+            .and_then(polygon))
     }
     fn capture(&self, g: &Geometry) -> Result<Option<Geometry>, String> {
         let shape =

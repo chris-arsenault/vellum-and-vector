@@ -63,9 +63,9 @@ impl Form {
             }
         }
     }
-    /// Crests side by side along a curving strike. Folds stand in echelon, each
-    /// beginning and ending at its own place along the belt and wandering a little;
-    /// fault blocks are straighter and tilt alternately one way and the other.
+    /// Crests side by side along a curving strike. Folds stand in echelon within the
+    /// belt's width, each wandering on its own field, tapering at its noses and breached
+    /// across water gaps; fault blocks are straighter and tilt alternately.
     pub(super) fn parallels(&mut self, seed: u64, blocks: bool) {
         let draw = Chance::for_seed(seed, "landform.parallels");
         let n = if blocks {
@@ -73,10 +73,30 @@ impl Form {
         } else {
             4 + draw.one_of([0., 0.], 5)
         };
-        let crest = self.width * if blocks { 0.45 } else { 0.3 };
-        let spacing = crest * if blocks { 3.4 } else { 2.5 };
-        // The strike as a walked axis through the centre.
-        let stations = 14;
+        let belt_half = self.width * if blocks { 1.05 } else { 0.92 };
+        let spacing = (2. * belt_half / (n as f64 - 1.).max(1.)).max(0.5);
+        let crest = (spacing * if blocks { 0.72 } else { 0.78 }).max(0.4);
+        let stations = 18;
+        let axis = self.walk_strike_axis(&draw, stations);
+        self.ridges = Graph::default();
+        let middle = (n as f64 - 1.) / 2.;
+        for k in 0..n {
+            let r = draw.nth(10 + k as i32);
+            let offset = (k as f64 - middle) * spacing + r.signed([0., 0.]) * spacing * 0.22;
+            let base_height = r.between([3., 0.], [0.55, 1.])
+                * if blocks {
+                    1.
+                } else {
+                    1. - 0.38 * (k as f64 - middle).abs() / n as f64
+                };
+            let edge_rib = (k as f64 - middle).abs() >= 1.0;
+            let pieces = self.trace_rib_pieces(&axis, &r, (blocks, edge_rib), (spacing, offset));
+            self.connect_rib_pieces(k, blocks, base_height, pieces);
+        }
+        self.width = crest;
+    }
+
+    fn walk_strike_axis(&self, draw: &Chance, stations: i32) -> Vec<(Point, f64)> {
         let step = self.length * 2. / f64::from(stations);
         let (s, c) = self.bearing.sin_cos();
         let mut walker = crate::chance::Walker {
@@ -88,52 +108,87 @@ impl Form {
         };
         let mut axis = vec![(walker.point, walker.heading)];
         for k in 0..stations {
-            walker.advance(0.22 * draw.signed([f64::from(k), 1.]), step);
+            walker.advance(0.24 * draw.signed([f64::from(k), 1.]), step);
             axis.push((walker.point, walker.heading));
         }
-        let wander = draw.nth(3).noise(self.length * 0.5, 2);
-        self.ridges = Graph::default();
-        let middle = (n as f64 - 1.) / 2.;
-        for k in 0..n {
-            let r = draw.nth(10 + k as i32);
-            let offset = (k as f64 - middle) * spacing + r.signed([0., 0.]) * spacing * 0.25;
-            let span = [
-                r.between([1., 0.], [0., 0.35]),
-                r.between([2., 0.], [0.65, 1.]),
-            ];
-            let mut points: Vec<Point> = axis
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| {
-                    let t = *i as f64 / f64::from(stations);
-                    (span[0]..=span[1]).contains(&t)
-                })
-                .map(|(_, &(p, h))| {
-                    let bend = if blocks {
-                        0.
-                    } else {
-                        0.5 * spacing * wander.signed(p)
-                    };
-                    let lateral = offset + bend;
-                    [p[0] - h.sin() * lateral, p[1] + h.cos() * lateral]
-                })
-                .collect();
+        let mid = axis[axis.len() / 2].0;
+        let shift = [self.center[0] - mid[0], self.center[1] - mid[1]];
+        for (pt, _) in &mut axis {
+            pt[0] += shift[0];
+            pt[1] += shift[1];
+        }
+        axis
+    }
+
+    fn trace_rib_pieces(
+        &self,
+        axis: &[(Point, f64)],
+        r: &Chance,
+        (blocks, edge_rib): (bool, bool),
+        (spacing, offset): (f64, f64),
+    ) -> Vec<Vec<Point>> {
+        let span = [
+            r.between([1., 0.], [0., 0.32]),
+            r.between([2., 0.], [0.68, 1.]),
+        ];
+        let rib_wander = r.nth(3).noise((self.length * 0.38).max(1.), 3);
+        let rib_gaps = r.nth(5).noise((self.length * 0.26).max(1.), 2);
+        let wander_amp = spacing * if blocks { 0.24 } else { 0.44 };
+        let gap_cut = if blocks { 0.48 } else { 0.42 };
+        let denom = (axis.len().saturating_sub(1)).max(1) as f64;
+        let mut piece: Vec<Point> = vec![];
+        let mut pieces: Vec<Vec<Point>> = vec![];
+        for (i, &(p, h)) in axis.iter().enumerate() {
+            let t = i as f64 / denom;
+            if !(span[0]..=span[1]).contains(&t) {
+                continue;
+            }
+            let probe = [(t - 0.5) * self.length * 2., offset];
+            if edge_rib && piece.len() >= 2 && rib_gaps.signed(probe) > gap_cut {
+                pieces.push(std::mem::take(&mut piece));
+                continue;
+            }
+            let lateral = offset + wander_amp * rib_wander.signed(probe);
+            piece.push([p[0] - h.sin() * lateral, p[1] + h.cos() * lateral]);
+        }
+        if piece.len() >= 2 {
+            pieces.push(piece);
+        }
+        pieces
+    }
+
+    fn connect_rib_pieces(
+        &mut self,
+        k: usize,
+        blocks: bool,
+        base_height: f64,
+        pieces: Vec<Vec<Point>>,
+    ) {
+        for (j, mut points) in pieces.into_iter().filter(|p| p.len() >= 2).enumerate() {
             if blocks && k % 2 == 1 {
                 points.reverse();
             }
-            // Folds stand highest in the core of the belt.
-            let height = r.between([3., 0.], [0.55, 1.])
-                * if blocks {
-                    1.
-                } else {
-                    1. - 0.4 * (k as f64 - middle).abs() / n as f64
+            let seg_id = Id::v5(
+                self.id,
+                &[(k as u64).to_be_bytes(), (j as u64).to_be_bytes()].concat(),
+            );
+            let mut prev = Node {
+                id: Id::v5(seg_id, &0u64.to_be_bytes()),
+                position: points[0],
+            };
+            let segs = (points.len() - 1) as f64;
+            for (m, &pt) in points.iter().enumerate().skip(1) {
+                let mid_t = (m as f64 - 0.5) / segs;
+                let env = 0.38 + 0.62 * (std::f64::consts::PI * mid_t).sin().max(0.).sqrt();
+                let next = Node {
+                    id: Id::v5(seg_id, &(m as u64).to_be_bytes()),
+                    position: pt,
                 };
-            let id = Id::v5(self.id, &(k as u64).to_be_bytes());
-            if let Ok(graph) = Graph::drawn(id, &points, height) {
-                self.merge(graph);
+                self.ridges
+                    .connect(prev.clone(), next.clone(), base_height * env);
+                prev = next;
             }
         }
-        self.width = crest;
     }
     /// The broken arcs of resistant beds dipping into a basin: each a ridge with a
     /// steep outward face, nested about the basin's centre.
@@ -247,5 +302,48 @@ mod tests {
             .count();
         assert!(branch_points > 0, "no second-order spurs");
         assert!(massif.ridges.edges.iter().any(|e| e.attribute < 0.7));
+    }
+
+    #[test]
+    fn parallel_belts_stay_within_province_width_and_wander_independently() {
+        for (seed, blocks) in [(5, false), (11, true)] {
+            let mut belt = form(if blocks {
+                Shape::FaultBlocks
+            } else {
+                Shape::FoldBelt
+            });
+            let orig_width = belt.width;
+            belt.parallels(seed, blocks);
+            // Center summit stays within the recentered belt rather than stranded off a drifted walk.
+            let near_center = belt
+                .ridges
+                .nodes
+                .values()
+                .map(|p| (p[0] - belt.center[0]).hypot(p[1] - belt.center[1]))
+                .fold(f64::INFINITY, f64::min);
+            assert!(
+                near_center <= orig_width * 1.15,
+                "belt drifted {near_center:.0} m away from its province center"
+            );
+            // Cross-strike span at x ~ 0 stays bounded within the province belt width.
+            let mid_y: Vec<f64> = belt
+                .ridges
+                .nodes
+                .values()
+                .filter(|p| p[0].abs() < belt.length * 0.35)
+                .map(|p| p[1])
+                .collect();
+            let span_y = mid_y.iter().copied().fold(f64::NEG_INFINITY, f64::max)
+                - mid_y.iter().copied().fold(f64::INFINITY, f64::min);
+            assert!(
+                span_y < orig_width * 2.6,
+                "cross-strike rib span {span_y:.0} m vs province half-width {orig_width:.0} m (blocks={blocks})"
+            );
+            // Edge attributes vary along tapered noses instead of uniform flat-topped bars.
+            let attrs: Vec<f64> = belt.ridges.edges.iter().map(|e| e.attribute).collect();
+            let min_a = attrs.iter().copied().fold(f64::INFINITY, f64::min);
+            let max_a = attrs.iter().copied().fold(0.0_f64, f64::max);
+            assert!(max_a > min_a * 1.3, "ribs should taper toward tips");
+        }
     }
 }

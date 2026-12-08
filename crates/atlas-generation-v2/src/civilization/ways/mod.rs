@@ -18,8 +18,8 @@
 //!   parent World routes across the Region boundary, refines overland courses onto Region
 //!   terrain, and adds local feeders without duplicating inherited ways.
 use super::affiliation::{Form, Realms, Relation};
-use super::chronicle::{CorridorKind, PlaceStatus, WorldChronicle};
 use super::catalogues::Mode;
+use super::chronicle::{CorridorKind, PlaceStatus, WorldChronicle};
 use super::livelihood::Economy;
 use super::peoples::Cultures;
 use super::settlements::{dist_m, Settlement, SettlementRole, Settlements};
@@ -203,7 +203,6 @@ pub struct WaysInputs<'a> {
     pub wrap: Option<f64>,
     pub outline: &'a Geometry,
     pub detail: Detail,
-    pub mesh_m: f64,
     pub terrain: &'a Terrain,
     pub continents: &'a Continents,
     pub natural: &'a NaturalRegions,
@@ -390,7 +389,7 @@ impl RegionalWays {
         let sea_noise = Noise::new(draw.nth(2), SEA_NOISE_SCALE_M, 3);
         let surface = overland::OverlandSurface::new(inputs, controls, &overland_noise)?;
         let water_env = water::WaterEnv::new(inputs, &sea_noise);
-        let mut trunks = overland::TrunkGrid::new(inputs.mesh_m);
+        let mut trunks = overland::TrunkGrid::new(inputs.terrain.reading_m());
         let mut out = Self::default();
         let mut seen_ids: BTreeSet<Id> = BTreeSet::new();
         let mut seen_keys: BTreeSet<(Id, Id, u8)> = BTreeSet::new();
@@ -448,14 +447,7 @@ impl RegionalWays {
                         .or_else(|| inputs.realms.holder(corr.from_pt))
                         .map(|p| p.form);
                     let style = WayStyle::for_corridor(m, form, id, draw);
-                    overland::realize_overland(
-                        inputs,
-                        &surface,
-                        &mut trunks,
-                        id,
-                        &corr,
-                        style,
-                    )?
+                    overland::realize_overland(inputs, &surface, &mut trunks, id, &corr, style)?
                 }
                 Passage::RiverRoute => water::realize_river(inputs, id, &corr)?,
                 Passage::SeaLane | Passage::Ferry => {
@@ -512,19 +504,10 @@ fn inherit_parent_ways(
             continue;
         };
         let (geom, crossings, passes) = if pw.mode.overland() {
-            let form = inputs
-                .realms
-                .holder(midpoint_of(&clipped))
-                .map(|p| p.form);
+            let form = inputs.realms.holder(midpoint_of(&clipped)).map(|p| p.form);
             let style = WayStyle::for_corridor(pw.mode, form, pw.id, draw);
-            let (geom, crossings, passes) = overland::refine_inherited_overland(
-                inputs,
-                surface,
-                trunks,
-                pw,
-                &clipped,
-                style,
-            )?;
+            let (geom, crossings, passes) =
+                overland::refine_inherited_overland(inputs, surface, trunks, pw, &clipped, style)?;
             let Some(geom) = linear_only(geom) else {
                 continue;
             };

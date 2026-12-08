@@ -286,4 +286,20 @@ describe("Rust crate dependency boundary", () => {
       ).toEqual([]);
     }
   });
+  it("keeps the drainage station lattice private to hydrology in atlas-generation-v2", () => {
+    const v2 = join(root, "crates/atlas-generation-v2/src");
+    const files = rustFiles(v2).filter(
+      (file) => file !== join(v2, "hydrology.rs") && !file.startsWith(join(v2, "hydrology/"))
+    );
+    expect(files.length).toBeGreaterThan(80);
+    const leaks = files.filter((file) => {
+      const code = readFileSync(file, "utf8").replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g, "");
+      return /\bStationGrid\b|\bhydrology::Mesh\b|\bhydrology::\{[^}]*\bMesh\b/.test(code);
+    });
+    expect(
+      leaks,
+      "The drainage station lattice (hydrology::Mesh and StationGrid) is private to hydrology; " +
+        "downstream processes read published WaterNetwork features, Reshaping accessors, and DetailMap."
+    ).toEqual([]);
+  });
 });

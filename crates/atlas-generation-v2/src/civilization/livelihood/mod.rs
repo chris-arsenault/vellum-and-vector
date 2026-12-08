@@ -8,9 +8,9 @@
 //! banks), [`Wildlife`] yields/lairs, [`WorldChronicle`] ruin salvage, river waterpower,
 //! and practised [`Magic`] crafts (recording real `Landscape.id`).
 pub use super::catalogues::goods::{Good, GoodCategory, GoodFacts, Trade, GOODS, GOOD_COUNT};
+use super::catalogues::Mode;
 use super::catalogues::{GroundInputs, GroundReader};
 use super::chronicle::{PlaceStatus, WorldChronicle};
-use super::catalogues::Mode;
 use super::peoples::Cultures;
 use super::provisioning::WorkingLand;
 use super::settlements::{Settlement, Settlements};
@@ -201,6 +201,7 @@ impl Economy {
         }
         let ground = GroundReader::new(&GroundInputs {
             kernel: inputs.kernel,
+            terrain: None,
             natural: inputs.natural,
             biomes: inputs.biomes,
             cover: inputs.cover,

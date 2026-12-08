@@ -5,8 +5,11 @@ use super::*;
 
 struct BlendCtx<'a> {
     inputs: &'a CultureInputs<'a>,
-    land_union: &'a Geometry,
+    reader: &'a GroundReader<'a>,
+    land_mask: std::rc::Rc<dyn atlas_map::spatial::AreaMask>,
     controls: &'a CultureControls,
+    trade_segs: Vec<(Bounds, Point, Point)>,
+    detail: Option<crate::detail::DetailMap>,
     mesh_m: f64,
 }
 
@@ -20,14 +23,91 @@ pub(super) fn build_blends_ranges_tongues(
 ) -> Result<(), String> {
     let ctx = BlendCtx {
         inputs,
-        land_union,
+        reader,
+        land_mask: inputs.kernel.prepare_area(land_union)?,
         controls,
+        trade_segs: collect_chronicle_trade_segs(inputs),
+        detail: inputs.terrain.map(crate::elevation::Terrain::detail),
         mesh_m: effective_mesh_m(inputs),
     };
     build_hub_blends_and_tongues(&ctx, out)?;
     build_frontier_ranges(&ctx, reader, out)?;
     build_substrate_ranges(&ctx, out)?;
     Ok(())
+}
+
+fn collect_chronicle_trade_segs(inputs: &CultureInputs<'_>) -> Vec<(Bounds, Point, Point)> {
+    let mut segs = vec![];
+    let Some(chron) = inputs.chronicle else {
+        return segs;
+    };
+    for corr in &chron.corridors {
+        for w in corr.waypoints.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            if (b[0] - a[0]).abs() <= 450_000. {
+                segs.push((
+                    Bounds(
+                        a[0].min(b[0]),
+                        a[1].min(b[1]),
+                        a[0].max(b[0]),
+                        a[1].max(b[1]),
+                    ),
+                    a,
+                    b,
+                ));
+            }
+        }
+    }
+    segs
+}
+
+fn terrain_halo(
+    ctx: &BlendCtx<'_>,
+    origin: Point,
+    budget_m: f64,
+    edge: &FormEdge<'_>,
+) -> Result<Option<Geometry>, String> {
+    let step_m = (ctx.mesh_m * 0.45).max(3_500.);
+    let reach = |dir: Point| {
+        ctx.reader
+            .march_ray(origin, dir, budget_m, step_m, &|g, pt| {
+                let mut cost = 1.0 + 4.8 * g.slope;
+                if g.relief == Relief::Mountain {
+                    cost *= 2.35;
+                } else if g.relief == Relief::Upland {
+                    cost *= 1.42;
+                }
+                if g.moisture < 0.18 {
+                    cost *= 1.65;
+                }
+                let water_pull = g.river_access.max(g.shore * 0.85);
+                if water_pull > 0.1 {
+                    cost /= 1.0 + 0.55 * water_pull;
+                }
+                if near_trade_seg(&ctx.trade_segs, pt, 32_000.) {
+                    cost *= 0.68;
+                }
+                cost.max(0.42)
+            })
+    };
+    forming::halo(ctx.inputs.kernel, origin, &reach, edge)
+}
+
+fn near_trade_seg(segs: &[(Bounds, Point, Point)], p: Point, band: f64) -> bool {
+    let r2 = band * band;
+    segs.iter().any(|&(b, a, c)| {
+        if p[0] < b.0 - band || p[0] > b.2 + band || p[1] < b.1 - band || p[1] > b.3 + band {
+            return false;
+        }
+        let (dx, dy) = (c[0] - a[0], c[1] - a[1]);
+        let len2 = dx * dx + dy * dy;
+        let t = if len2 > 0. {
+            (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2).clamp(0., 1.)
+        } else {
+            0.
+        };
+        (p[0] - (a[0] + t * dx)).powi(2) + (p[1] - (a[1] + t * dy)).powi(2) <= r2
+    })
 }
 
 fn build_hub_blends_and_tongues(ctx: &BlendCtx<'_>, out: &mut Cultures) -> Result<(), String> {
@@ -124,18 +204,16 @@ fn crystallize_blend(
 ) -> Result<(), String> {
     let k = ctx.inputs.kernel;
     let edge = capped_edge(
-        ctx.inputs.seed,
+        ctx.inputs.seed ^ (place.id.0 as u64),
         "blended hub",
         HUB_BLEND_RADIUS_M,
         ctx.mesh_m,
+        ctx.detail.as_ref(),
     );
-    let Some(halo) = forming::halo(k, place.at, &|_| HUB_BLEND_RADIUS_M, &edge)? else {
+    let Some(halo) = terrain_halo(ctx, place.at, HUB_BLEND_RADIUS_M, &edge)? else {
         return Ok(());
     };
-    let Some(geom) = k
-        .overlay(&halo, ctx.land_union, Overlay::Intersection)?
-        .and_then(polygonal_only)
-    else {
+    let Some(geom) = ctx.land_mask.intersection(&halo)?.and_then(polygonal_only) else {
         return Ok(());
     };
     let area_km2 = k.area(&geom)? / 1e6;
@@ -258,14 +336,17 @@ fn add_diaspora_ranges(
         }
         let Some(f) = out.get_folk(cid) else { continue };
         let radius = HUB_BLEND_RADIUS_M * (0.9 + 0.7 * f.openness) * contact_scale.clamp(0.5, 1.4);
-        let edge = capped_edge(ctx.inputs.seed, "trade diaspora", radius * 0.4, ctx.mesh_m);
-        let Some(halo) = forming::halo(k, place.at, &|_| radius, &edge)? else {
+        let edge = capped_edge(
+            ctx.inputs.seed ^ (cid.0 as u64),
+            "trade diaspora",
+            radius * 0.55,
+            ctx.mesh_m,
+            ctx.detail.as_ref(),
+        );
+        let Some(halo) = terrain_halo(ctx, place.at, radius, &edge)? else {
             continue;
         };
-        let Some(geom) = k
-            .overlay(&halo, ctx.land_union, Overlay::Intersection)?
-            .and_then(polygonal_only)
-        else {
+        let Some(geom) = ctx.land_mask.intersection(&halo)?.and_then(polygonal_only) else {
             continue;
         };
         if k.area(&geom)? / 1e6 < MIN_AREA_KM2 * 0.2 {
@@ -319,9 +400,10 @@ fn add_common_tongue(
         "common tongue",
         COMMON_TONGUE_WIDTH_M,
         ctx.mesh_m,
+        ctx.detail.as_ref(),
     );
     let mut geoms = vec![];
-    if let Some(hub_halo) = forming::halo(k, place.at, &|_| HUB_BLEND_RADIUS_M * 1.15, &edge)? {
+    if let Some(hub_halo) = terrain_halo(ctx, place.at, HUB_BLEND_RADIUS_M * 1.15, &edge)? {
         geoms.push(hub_halo);
     }
     let mut traced_corridors = false;
@@ -343,9 +425,10 @@ fn add_common_tongue(
         }
     }
     if !traced_corridors {
-        if let Some(reach_halo) = forming::halo(k, place.at, &|_| 340_000., &edge)? {
-            if let Some(local_land) = k
-                .overlay(&reach_halo, ctx.land_union, Overlay::Intersection)?
+        if let Some(reach_halo) = terrain_halo(ctx, place.at, 340_000., &edge)? {
+            if let Some(local_land) = ctx
+                .land_mask
+                .intersection(&reach_halo)?
                 .and_then(polygonal_only)
             {
                 if let Some(coast_band) =
@@ -359,8 +442,9 @@ fn add_common_tongue(
     let Some(merged) = union_polygonal(k, &geoms)? else {
         return Ok(());
     };
-    let Some(geom) = k
-        .overlay(&merged, ctx.land_union, Overlay::Intersection)?
+    let Some(geom) = ctx
+        .land_mask
+        .intersection(&merged)?
         .and_then(polygonal_only)
     else {
         return Ok(());
@@ -469,7 +553,13 @@ fn emit_frontier_side(
         return Ok(());
     }
     let k = ctx.inputs.kernel;
-    let edge = capped_edge(ctx.inputs.seed, "frontier range", width, ctx.mesh_m);
+    let edge = capped_edge(
+        ctx.inputs.seed,
+        "frontier range",
+        width,
+        ctx.mesh_m,
+        ctx.detail.as_ref(),
+    );
     let Some(band) = forming::corridor(k, border, &|_, _| width, &edge)? else {
         return Ok(());
     };
@@ -550,18 +640,16 @@ fn add_conquest_substrates(ctx: &BlendCtx<'_>, out: &mut Cultures) -> Result<(),
             continue;
         };
         let edge = capped_edge(
-            ctx.inputs.seed,
+            ctx.inputs.seed ^ (sub_id.0 as u64),
             "conquest substrate",
             SUBSTRATE_HALO_M,
             ctx.mesh_m,
+            ctx.detail.as_ref(),
         );
-        let Some(halo) = forming::halo(k, place.at, &|_| SUBSTRATE_HALO_M, &edge)? else {
+        let Some(halo) = terrain_halo(ctx, place.at, SUBSTRATE_HALO_M, &edge)? else {
             continue;
         };
-        let Some(geom) = k
-            .overlay(&halo, ctx.land_union, Overlay::Intersection)?
-            .and_then(polygonal_only)
-        else {
+        let Some(geom) = ctx.land_mask.intersection(&halo)?.and_then(polygonal_only) else {
             continue;
         };
         if k.area(&geom)? / 1e6 < MIN_AREA_KM2 * 0.2 {

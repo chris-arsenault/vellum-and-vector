@@ -675,7 +675,6 @@ impl SettlementFixture {
             outline: &outline,
             detail,
             lineage: Lineage::of_world(42),
-            mesh_m: 1_000.,
             continents: &self.continents,
             natural: &self.natural,
             biomes: None,
@@ -734,10 +733,12 @@ fn mobile_culture_camps_and_settlement_controls_move_monotonically() {
     assert!(base.rural_at([200_000., 500_000.]) > 10.);
     assert_eq!(base.rural_at([1_120_000., 500_000.]), 0.);
     assert!(base.market_at([600_000., 500_000.]).is_some());
+    assert_settlement_controls_monotonic(&k, &f);
+}
 
-    // Urbanization control moves total urban census monotonically.
+fn assert_settlement_controls_monotonic(k: &NativeGeos, f: &SettlementFixture) {
     let low_u = f.run(
-        &k,
+        k,
         Detail::World,
         f.frame,
         &SettlementControls {
@@ -747,7 +748,7 @@ fn mobile_culture_camps_and_settlement_controls_move_monotonically() {
         None,
     );
     let high_u = f.run(
-        &k,
+        k,
         Detail::World,
         f.frame,
         &SettlementControls {
@@ -759,9 +760,8 @@ fn mobile_culture_camps_and_settlement_controls_move_monotonically() {
     let sum_pop = |s: &Settlements| -> u64 { s.centers.iter().filter_map(|c| c.census).sum() };
     assert!(sum_pop(&high_u) > sum_pop(&low_u));
 
-    // Concentration control widens the spread between the largest and smaller central places.
     let low_c = f.run(
-        &k,
+        k,
         Detail::World,
         f.frame,
         &SettlementControls {
@@ -771,7 +771,7 @@ fn mobile_culture_camps_and_settlement_controls_move_monotonically() {
         None,
     );
     let high_c = f.run(
-        &k,
+        k,
         Detail::World,
         f.frame,
         &SettlementControls {
@@ -806,7 +806,7 @@ fn mobile_culture_camps_and_settlement_controls_move_monotonically() {
 
     // Interaction control boosts site-rich port relative to plain seat.
     let low_i = f.run(
-        &k,
+        k,
         Detail::World,
         f.frame,
         &SettlementControls {
@@ -816,7 +816,7 @@ fn mobile_culture_camps_and_settlement_controls_move_monotonically() {
         None,
     );
     let high_i = f.run(
-        &k,
+        k,
         Detail::World,
         f.frame,
         &SettlementControls {
@@ -829,7 +829,7 @@ fn mobile_culture_camps_and_settlement_controls_move_monotonically() {
 
     // Compactness control shrinks footprint area monotonically via forming::halo.
     let loose = f.run(
-        &k,
+        k,
         Detail::World,
         f.frame,
         &SettlementControls {
@@ -839,7 +839,7 @@ fn mobile_culture_camps_and_settlement_controls_move_monotonically() {
         None,
     );
     let tight = f.run(
-        &k,
+        k,
         Detail::World,
         f.frame,
         &SettlementControls {

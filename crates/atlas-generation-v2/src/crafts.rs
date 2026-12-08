@@ -5,10 +5,7 @@
 //! crafts through [`Magic`], and the world's own products through the changes the crafts
 //! command of them.
 use crate::{
-    forming::{level, Contour, Edge},
-    hydrology::Amendment,
-    magic_foundations::Source,
-    spatial::Point,
+    forming::Edge, hydrology::Amendment, magic_foundations::Source, spatial::Point,
     stage::ProcessFeature,
 };
 use atlas_map::{Geometry, Id};
@@ -32,36 +29,76 @@ pub use view::{AirReader, GroundAlteration, Magic};
 pub(crate) struct Ground<'a> {
     pub d: &'a crate::hydrology::Domain<'a>,
     pub seed: u64,
-    /// Metres between the terrain's readings, which the crafts form their ground at.
-    reading_m: f64,
+    detail: crate::detail::DetailMap,
     land: Option<Geometry>,
 }
 impl<'a> Ground<'a> {
+    pub fn of_terrain(
+        d: &'a crate::hydrology::Domain<'a>,
+        terrain: &crate::elevation::Terrain,
+        seed: u64,
+    ) -> Result<Self, String> {
+        let detail = terrain.detail();
+        let mut dry = Vec::new();
+        for m in &terrain.continents.land {
+            let local = atlas_publication::features::chart::working(
+                &m.geometry,
+                d.bounds,
+                d.wrap,
+                d.kernel,
+            )?;
+            if let Some(cut) = d
+                .kernel
+                .overlay(
+                    &local,
+                    &d.outline,
+                    atlas_map::spatial::Overlay::Intersection,
+                )?
+                .and_then(atlas_map::regions::polygon)
+            {
+                dry.extend(atlas_map::regions::parts(&cut));
+            }
+        }
+        let land = crate::spatial::gather(d.kernel, dry)?;
+        Ok(Self {
+            d,
+            seed,
+            detail,
+            land,
+        })
+    }
+
+    #[cfg(test)]
     pub fn new(
         d: &'a crate::hydrology::Domain<'a>,
         seed: u64,
         reading_m: f64,
     ) -> Result<Self, String> {
+        let detail = crate::detail::DetailMap::uniform(d.bounds, reading_m);
+        Self::with_detail(d, seed, detail)
+    }
+
+    #[cfg(test)]
+    fn with_detail(
+        d: &'a crate::hydrology::Domain<'a>,
+        seed: u64,
+        detail: crate::detail::DetailMap,
+    ) -> Result<Self, String> {
+        use crate::forming::{level, Contour};
         // The land is where the ground stands above the sea: the coast as it is, unmoved
         // by noise.
         let coast = |p: Point| d.coast(onto(d, p));
-        let still = Edge {
-            seed,
-            purpose: "craft land",
-            pull_m: 0.,
-            scale_m: 0.,
-            mesh_m: reading_m,
-        };
+        let still = Edge::still_detail(seed, "craft land", &detail);
         let contour = Contour {
             level: 0.,
             above: true,
-            mesh_m: reading_m,
+            mesh_m: detail.base_m(),
         };
         let land = level(d.kernel, &d.outline, &coast, contour, &still)?;
         Ok(Self {
             d,
             seed,
-            reading_m,
+            detail,
             land,
         })
     }
@@ -79,23 +116,23 @@ impl<'a> Ground<'a> {
     pub fn on_land(&self, p: Point) -> Result<bool, String> {
         Ok(self.d.coast(onto(self.d, p))? >= 0.)
     }
-    /// The terrain reading the crafts form their ground at.
+    /// The coarse terrain scale the crafts measure minimum physical corridors against.
     pub fn mesh_m(&self) -> f64 {
-        self.reading_m
+        self.detail.base_m()
     }
-    /// The world's edge noise for `purpose`.
-    pub fn edge(&self, purpose: &'a str) -> Edge<'a> {
-        Edge::of_map(self.seed, purpose, self.mesh_m())
+    pub fn detail(&self) -> &crate::detail::DetailMap {
+        &self.detail
+    }
+    /// The world's adaptive edge noise for `purpose`.
+    pub fn edge(&'a self, purpose: &'a str) -> Edge<'a> {
+        Edge::of_detail(self.seed, purpose, &self.detail)
     }
     /// `g`'s land, if any: a craft of the land keeps to it.
     pub fn ashore(&self, g: &Geometry) -> Result<Option<Geometry>, String> {
         let Some(land) = &self.land else {
             return Ok(None);
         };
-        areal(
-            self.k()
-                .overlay(g, land, atlas_map::spatial::Overlay::Intersection)?,
-        )
+        areal_overlay(self.k(), g, land, atlas_map::spatial::Overlay::Intersection)
     }
     /// Points along the edge of `area`, two terrain readings apart: where something
     /// carried off it sets out.
@@ -129,7 +166,7 @@ impl<'a> Ground<'a> {
         p: Point,
         of: &dyn Fn(&crate::hydrology::Site) -> f64,
     ) -> Result<Option<Point>, String> {
-        let h = self.mesh_m();
+        let h = self.detail.at(p);
         let around = [
             [p[0] + h, p[1]],
             [p[0] - h, p[1]],
@@ -148,12 +185,8 @@ impl<'a> Ground<'a> {
     /// `g`'s sea, if any.
     pub fn at_sea(&self, g: &Geometry) -> Result<Option<Geometry>, String> {
         match &self.land {
-            Some(land) => areal(self.k().overlay(
-                g,
-                land,
-                atlas_map::spatial::Overlay::Difference,
-            )?),
-            None => Ok(Some(g.clone())),
+            Some(land) => areal_overlay(self.k(), g, land, atlas_map::spatial::Overlay::Difference),
+            None => areal(Some(g.clone())),
         }
     }
 }
@@ -177,20 +210,58 @@ fn unit(v: Point) -> Option<Point> {
 fn downwind(wind: &dyn Fn(Point) -> Option<Point>, p: Point) -> Option<Point> {
     wind(p).and_then(unit)
 }
-/// The union of `shapes`, none where there are none.
+/// The areal union of `shapes`, none where there are none.
 fn union(
     k: &dyn atlas_map::spatial::SpatialKernel,
     shapes: &[Geometry],
 ) -> Result<Option<Geometry>, String> {
-    if shapes.is_empty() {
+    let polys: Vec<Geometry> = shapes
+        .iter()
+        .filter_map(|s| atlas_map::regions::polygon(s.clone()))
+        .collect();
+    if polys.is_empty() {
         Ok(None)
     } else {
-        k.union_all(shapes)
+        areal(k.union_all(&polys)?)
     }
 }
 /// The areal part of an overlay's result, if it has one.
 fn areal(g: Option<Geometry>) -> Result<Option<Geometry>, String> {
     Ok(g.and_then(atlas_map::regions::polygon))
+}
+/// Overlay two areas and keep the areal part of the result, sanitizing both inputs to
+/// polygons first so GEOS fixed-precision line/point slivers never trigger
+/// mixed-dimension overlay errors.
+fn areal_overlay(
+    k: &dyn atlas_map::spatial::SpatialKernel,
+    a: &Geometry,
+    b: &Geometry,
+    op: atlas_map::spatial::Overlay,
+) -> Result<Option<Geometry>, String> {
+    let Some(a) = atlas_map::regions::polygon(a.clone()) else {
+        return Ok(None);
+    };
+    let Some(b) = atlas_map::regions::polygon(b.clone()) else {
+        return Ok(match op {
+            atlas_map::spatial::Overlay::Difference => Some(a),
+            _ => None,
+        });
+    };
+    areal(k.overlay(&a, &b, op)?)
+}
+/// The 1D linear part of a geometry, stripping 0D point or 2D polygon fragments.
+fn linear_only(g: Geometry) -> Option<Geometry> {
+    let paths: Vec<_> = crate::spatial::trace_paths(&g)
+        .into_iter()
+        .filter(|p| p.len() >= 2)
+        .collect();
+    match paths.len() {
+        0 => None,
+        1 => Some(Geometry::LineString {
+            coordinates: paths.into_iter().next().unwrap(),
+        }),
+        _ => Some(Geometry::MultiLineString { coordinates: paths }),
+    }
 }
 /// The separate pieces of an area.
 fn pieces(g: Geometry) -> Vec<Geometry> {
@@ -264,10 +335,10 @@ impl CraftProduct {
         }
         let mut kept = vec![];
         for mut x in self.changes.drain(..) {
-            let mut g = Some(x.geometry().clone());
+            let mut g = atlas_map::regions::polygon(x.geometry().clone());
             for mask in &c.protected {
                 if let Some(shape) = g {
-                    g = k.overlay(&shape, mask, atlas_map::spatial::Overlay::Difference)?;
+                    g = areal_overlay(k, &shape, mask, atlas_map::spatial::Overlay::Difference)?;
                 }
             }
             if let Some(g) = g {

@@ -23,6 +23,7 @@ fn style<'a>(
         purpose: "test places",
         seed,
         mesh_m: MESH,
+        detail: None,
         sample,
         favour,
         toll,
@@ -485,5 +486,242 @@ fn write_places_to_look_at() {
             serde_json::to_string(&shapes).unwrap(),
         )
         .unwrap();
+    }
+}
+
+#[test]
+fn adaptive_detail_map_sharpens_tolled_border_and_preserves_partition() {
+    use atlas_generation_v2::detail::{DetailMap, DetailTrigger};
+    use atlas_generation_v2::scale::WorldFrame;
+    let k = NativeGeos::new(0.02).unwrap();
+    let frame = Bounds(0., 0., 240. * KM, 240. * KM);
+    let world = WorldFrame {
+        bounds: frame,
+        geography: None,
+    };
+    let ground = rectangle(frame);
+    let base_m = 20. * KM;
+    // Sub-cell winding suture contact x_suture(y) = 120 km + 5.5 km * sin(y / 11 km).
+    let suture_x = |y: f64| 120. * KM + 5.5 * KM * (y / (11. * KM)).sin();
+    let line_pts: Vec<[f64; 2]> = (0..=48)
+        .map(|i| {
+            let y = 240. * KM * i as f64 / 48.;
+            [suture_x(y), y]
+        })
+        .collect();
+    let triggers = vec![DetailTrigger::Path {
+        points: line_pts,
+        extra_half_width_m: 14. * KM,
+        max_octaves: 3,
+    }];
+    let dm1 = DetailMap::build(world, frame, base_m, 1, triggers.clone());
+    let dm8 = DetailMap::build(world, frame, base_m, 8, triggers);
+
+    let run = |dm: &DetailMap| -> Vec<Place> {
+        let sample = |p: [f64; 2]| Ok(p[0] >= suture_x(p[1]));
+        let toll = |a: &bool, b: &bool| if a != b { 220. * KM } else { 0. };
+        let s = Style {
+            purpose: "adaptive suture partition",
+            seed: 17,
+            mesh_m: base_m,
+            detail: Some(dm),
+            sample: &sample,
+            favour: &|_| 1.,
+            toll: &toll,
+            drag: None,
+            seeds: vec![
+                Seed {
+                    at: [55. * KM, 120. * KM],
+                    cause: None,
+                    km2: 0.,
+                    reach_m: f64::INFINITY,
+                },
+                Seed {
+                    at: [185. * KM, 120. * KM],
+                    cause: None,
+                    km2: 0.,
+                    reach_m: f64::INFINITY,
+                },
+            ],
+            scattered: None,
+            extent: Extent::Partition { least_km2: 1_000. },
+            pace: Swell {
+                strength: 0.,
+                scale_m: 0.,
+            },
+            warp: Swell {
+                strength: 0.,
+                scale_m: 0.,
+            },
+        };
+        form(
+            &k,
+            &Ground {
+                area: &ground,
+                parts: &[],
+            },
+            &s,
+        )
+        .unwrap()
+    };
+
+    let p1 = run(&dm1);
+    let p8 = run(&dm8);
+    let stats8 = statistics(&k, &p8, &ground, None, base_m).unwrap();
+    assert_eq!(p8.len(), 2);
+    assert!(
+        (stats8.covered - 1.).abs() < 1e-4 && stats8.overlap_km2 < 1. && stats8.gap_km2 < 1.,
+        "adaptive partition must stay watertight and overlap-free: {stats8:?}"
+    );
+
+    // Measure mean lateral deviation of the shared border from suture_x(y).
+    let border_err = |places: &[Place]| -> (f64, usize) {
+        let rim = k.boundary(&places[0].geometry).unwrap().unwrap();
+        let pts: Vec<[f64; 2]> = match rim {
+            Geometry::LineString { coordinates } => coordinates
+                .into_iter()
+                .map(atlas_generation_v2::spatial::xy)
+                .collect(),
+            Geometry::MultiLineString { coordinates } => coordinates
+                .into_iter()
+                .flatten()
+                .map(atlas_generation_v2::spatial::xy)
+                .collect(),
+            _ => vec![],
+        };
+        let inner: Vec<[f64; 2]> = pts
+            .into_iter()
+            .filter(|p| p[0] > 80. * KM && p[0] < 160. * KM && p[1] > 25. * KM && p[1] < 215. * KM)
+            .collect();
+        let err = inner
+            .iter()
+            .map(|p| (p[0] - suture_x(p[1])).abs())
+            .sum::<f64>()
+            / inner.len().max(1) as f64;
+        (err, inner.len())
+    };
+    let (err1, n1) = border_err(&p1);
+    let (err8, n8) = border_err(&p8);
+    assert!(
+        n8 > n1 * 3 && err8 < err1 * 0.55,
+        "8x border ({n8} pts, err {err8:.0} m) must track winding sub-cell suture closer than 1x ({n1} pts, {err1:.0} m)"
+    );
+}
+
+#[test]
+fn adaptive_triple_junction_and_bounded_sample_leave_no_slits_or_out_of_bounds_reads() {
+    use atlas_generation_v2::detail::{DetailMap, DetailTrigger};
+    use atlas_generation_v2::scale::WorldFrame;
+    let k = NativeGeos::new(0.02).unwrap();
+    let frame = Bounds(0., 0., 240. * KM, 240. * KM);
+    let world = WorldFrame {
+        bounds: frame,
+        geography: None,
+    };
+    let ground = rectangle(frame);
+    let base_m = 20. * KM;
+    let triggers = vec![
+        DetailTrigger::Path {
+            points: vec![[120. * KM, 0.], [120. * KM, 130. * KM]],
+            extra_half_width_m: 18. * KM,
+            max_octaves: 3,
+        },
+        DetailTrigger::Path {
+            points: vec![[0., 130. * KM], [240. * KM, 130. * KM]],
+            extra_half_width_m: 18. * KM,
+            max_octaves: 3,
+        },
+    ];
+    let dm8 = DetailMap::build(world, frame, base_m, 8, triggers);
+
+    let zone = |p: [f64; 2]| -> Result<u8, String> {
+        if p[0] < frame.0 || p[0] > frame.2 || p[1] < frame.1 || p[1] > frame.3 {
+            return Err(format!("out-of-frame sample at {p:?}"));
+        }
+        Ok(if p[1] > 130. * KM + 4. * KM * (p[0] / (14. * KM)).sin() {
+            2
+        } else if p[0] < 120. * KM + 4. * KM * (p[1] / (13. * KM)).cos() {
+            0
+        } else {
+            1
+        })
+    };
+    let toll = |a: &u8, b: &u8| if a != b { 180. * KM } else { 0. };
+    let seeds = vec![
+        Seed {
+            at: [55. * KM, 60. * KM],
+            cause: None,
+            km2: 14_000.,
+            reach_m: f64::INFINITY,
+        },
+        Seed {
+            at: [185. * KM, 60. * KM],
+            cause: None,
+            km2: 14_000.,
+            reach_m: f64::INFINITY,
+        },
+        Seed {
+            at: [120. * KM, 190. * KM],
+            cause: None,
+            km2: 16_000.,
+            reach_m: f64::INFINITY,
+        },
+    ];
+
+    for extent in [Extent::Partition { least_km2: 1_000. }, Extent::Budget] {
+        let s = Style {
+            purpose: "triple junction slit check",
+            seed: 31,
+            mesh_m: base_m,
+            detail: Some(&dm8),
+            sample: &zone,
+            favour: &|_| 1.,
+            toll: &toll,
+            drag: None,
+            seeds: seeds.clone(),
+            scattered: None,
+            extent,
+            pace: Swell {
+                strength: 0.25,
+                scale_m: 120. * KM,
+            },
+            warp: Swell {
+                strength: 10. * KM,
+                scale_m: 120. * KM,
+            },
+        };
+        let places = form(
+            &k,
+            &Ground {
+                area: &ground,
+                parts: &[],
+            },
+            &s,
+        )
+        .unwrap();
+        assert_eq!(places.len(), 3);
+        for p in &places {
+            match &p.geometry {
+                Geometry::Polygon { coordinates } => assert_eq!(
+                    coordinates.len(),
+                    1,
+                    "place must have zero interior T-vertex slit holes ({extent:?})"
+                ),
+                other => panic!("expected clean single Polygon, got {other:?}"),
+            }
+            let rim = k.boundary(&p.geometry).unwrap().unwrap();
+            let perim_km = k.length(&rim).unwrap() / KM;
+            assert!(
+                perim_km < 900.,
+                "perimeter {perim_km:.0} km indicates no hairline spikes ({extent:?})"
+            );
+        }
+        if matches!(extent, Extent::Partition { .. }) {
+            let stats = statistics(&k, &places, &ground, None, base_m).unwrap();
+            assert!(
+                (stats.covered - 1.).abs() < 1e-4 && stats.overlap_km2 < 1. && stats.gap_km2 < 1.,
+                "triple-junction partition must stay watertight: {stats:?}"
+            );
+        }
     }
 }

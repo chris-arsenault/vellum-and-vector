@@ -466,8 +466,12 @@ mod tests {
             saw_distinct,
             "substrate voice must produce layered compounds"
         );
+    }
 
-        // 3. All 6 branch drifts preserve legibility and reject consonant walls.
+    #[test]
+    fn branch_drifts_preserve_legibility() {
+        let names = Names::atlas();
+        let culture = names.cultures[0].id.as_str();
         for drift in [
             Drift::Lenition,
             Drift::Fortition,
@@ -477,7 +481,7 @@ mod tests {
             Drift::Apocope,
         ] {
             let spec = VoiceSpec {
-                culture: ids[0],
+                culture,
                 drift: Some(drift),
                 blend: &[],
                 substrate: None,

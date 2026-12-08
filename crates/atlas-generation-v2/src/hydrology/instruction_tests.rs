@@ -21,12 +21,14 @@ fn domain(k: &NativeGeos) -> Domain<'_> {
         bounds,
         outline: rectangle(bounds),
         spacing: 80.,
+        adaptive: 1,
         lineage: Lineage::of_world(12),
         detail: Detail::World,
         wrap: None,
         protected: vec![],
         coast_distance: None,
         bed_height: None,
+        fine_height: None,
         sample: Box::new(|[x, y]| {
             Ok(Site {
                 height: (1000. - x) * 0.02 + (y - 300.).abs() * 0.01 * (1. - x / 1000.),

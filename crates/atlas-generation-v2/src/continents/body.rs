@@ -99,6 +99,26 @@ impl Body {
         let rank = world.sample(p, |x| self.coast.character.rank(x));
         crate::spatial::smooth(((self.coast.jagged - rank) / 0.08 * 0.5 + 0.5).clamp(0., 1.))
     }
+    /// High-frequency coastal displacement in metres between `coarse_m` and `finest_m`:
+    /// zero on smooth reaches, full `rough` fractal residual on jagged reaches.
+    pub fn fine_shore_shift(
+        &self,
+        world: WorldFrame,
+        p: Point,
+        coarse_m: f64,
+        finest_m: f64,
+    ) -> f64 {
+        if finest_m >= coarse_m * 0.95 {
+            return 0.;
+        }
+        let jag = self.jaggedness(world, p);
+        if jag <= 0.02 {
+            return 0.;
+        }
+        let fine = world.sample(p, |x| self.coast.detail.sample(x, finest_m));
+        let coarse = world.sample(p, |x| self.coast.detail.sample(x, coarse_m));
+        jag * self.coast.rough * (fine - coarse) / DETAIL_SPREAD
+    }
 }
 
 /// One block's proportions in units of its own half-width.
@@ -266,7 +286,7 @@ pub(super) fn plan(
     let extent = (area / std::f64::consts::PI).sqrt();
     // Drowned valleys, fjords and skerries have a physical reach in metres whatever the
     // size of the continent they cut; a narrow limb limits them in `Body::score`.
-    let rough = roll.between([52., 0.], [60_000., 180_000.]).max(3. * cell);
+    let rough = roll.between([52., 0.], [60_000., 180_000.]).max(1.5 * cell);
     Body {
         limbs,
         warp: Warp::new([roll.nth(30), roll.nth(31)], extent * 0.9, 3),
@@ -290,11 +310,11 @@ pub(super) fn plan(
     }
 }
 
-/// A rough fractal from `length` down to a kilometre. Sampling at the growth cell drops
+/// A rough fractal from `length` down to 250 m. Sampling at the local detail drops
 /// the octaves finer than the cell, so a finer partition adds bends to the same coast
 /// without weakening the broader ones.
 pub(super) fn detail(chance: Chance, length: f64) -> Fractal {
-    let octaves = ((length / 1_000.).log2().ceil().max(0.) as usize + 1).min(14);
+    let octaves = ((length / 250.).log2().ceil().max(0.) as usize + 1).min(16);
     Fractal::new(chance, length, octaves, 2., 0.5, FractalShape::Fbm)
         .expect("positive coast detail spectrum")
 }

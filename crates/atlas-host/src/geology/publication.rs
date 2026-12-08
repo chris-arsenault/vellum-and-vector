@@ -122,7 +122,19 @@ pub(super) fn output_grid(bounds: Bounds, settings: &Settings, child: bool) -> R
     if settings.geography.is_none() {
         return grid(bounds, 512);
     }
-    let [width, height] = settings.scale.measures(bounds, settings.local).dimensions();
+    let measures = settings.scale.measures(bounds, settings.local);
+    let [base_w, base_h] = measures.dimensions();
+    // Cap uniform GeoTIFF pixel upscaling at min(M, 4)x and <= 3,400 px on the long side so
+    // 16x/32x adaptive worlds keep compact float32 rasters while Surface tiles, Evaluator,
+    // Hydrology, forming, and Region captures run at full Mx.
+    let max_long = 3_400_u32;
+    let allowed = (max_long / base_w.max(base_h).max(1)).max(1);
+    let upscale = if settings.local.is_some() {
+        1
+    } else {
+        u32::from(measures.adaptive.min(4)).min(allowed).max(1)
+    };
+    let (width, height) = (base_w * upscale, base_h * upscale);
     match seam(settings, child) {
         Seam::Wraps => wrapping_grid(bounds, width),
         Seam::Open => RasterGrid {
@@ -876,13 +888,31 @@ mod tests {
             ..g
         });
         assert_eq!(seam(&flat, false), Seam::Open);
-        let sampled = world.scale.measures(bounds, None).dimensions();
+        let mut unadapted = world.clone();
+        unadapted.scale.adaptive = Some(1);
+        let sampled = unadapted.scale.measures(bounds, None).dimensions();
         assert_eq!(
-            output_grid(bounds, &world, false),
+            output_grid(bounds, &unadapted, false),
             wrapping_grid(bounds, sampled[0])
         );
+        let region_1x = output_grid(bounds, &unadapted, true);
+        assert_eq!([region_1x.width, region_1x.height], sampled);
+
+        // Adaptive Standard (8x) upscales output_grid by min(M, 4) = 4x (capped <= 3,400 px),
+        // wrapping cylindrical worlds and keeping cut regions unpadded.
+        assert_eq!(
+            output_grid(bounds, &world, false),
+            wrapping_grid(bounds, sampled[0] * 4)
+        );
         let region = output_grid(bounds, &world, true);
-        assert_eq!([region.width, region.height], sampled);
+        assert_eq!(
+            [region.width, region.height],
+            [sampled[0] * 4, sampled[1] * 4]
+        );
+        let mut extreme = world.clone();
+        extreme.scale.adaptive = Some(32);
+        let capped = output_grid(Bounds(0., 0., 12e6, 6e6), &extreme, true);
+        assert!(capped.width <= 3_400 && capped.height <= 3_400);
     }
     #[test]
     fn generated_layers_count_their_types_and_show_their_structure() {

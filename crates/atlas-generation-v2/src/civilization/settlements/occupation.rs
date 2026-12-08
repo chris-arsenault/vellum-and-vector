@@ -202,7 +202,7 @@ impl<'a> LandMask<'a> {
         k: &dyn SpatialKernel,
         g: &Geometry,
     ) -> Result<Option<Geometry>, String> {
-        let Some(mut land) = self
+        let Some(land) = self
             .land
             .as_ref()
             .map_or(Ok(None), |m| m.intersection(g))?
@@ -211,34 +211,27 @@ impl<'a> LandMask<'a> {
             return Ok(None);
         };
         let b = k.bounds(&land)?;
+        let mut cutouts = Vec::new();
         for lake in &self.lakes {
-            if !bounds_overlap(b, lake.bounds, 0.) {
-                continue;
+            if bounds_overlap(b, lake.bounds, 0.) {
+                cutouts.push(lake.geom.clone());
             }
-            let Some(part) = k
-                .overlay(&land, lake.geom, Overlay::Difference)?
-                .and_then(polygon)
-            else {
-                return Ok(None);
-            };
-            land = part;
         }
         for &(rb, bank, rgeom) in &self.reaches {
-            if !bounds_overlap(b, rb, bank) {
-                continue;
+            if bounds_overlap(b, rb, bank) {
+                if let Some(channel) = k.buffer(rgeom, bank)? {
+                    cutouts.push(channel);
+                }
             }
-            let Some(channel) = k.buffer(rgeom, bank)? else {
-                continue;
-            };
-            let Some(part) = k
-                .overlay(&land, &channel, Overlay::Difference)?
-                .and_then(polygon)
-            else {
-                return Ok(None);
-            };
-            land = part;
         }
-        Ok(Some(land))
+        if cutouts.is_empty() {
+            return Ok(Some(land));
+        }
+        let Some(excluded) = k.union_all(&cutouts)? else {
+            return Ok(Some(land));
+        };
+        Ok(k.overlay(&land, &excluded, Overlay::Difference)?
+            .and_then(polygon))
     }
 
     /// Keep the polygon piece covering `p` when `g` is a `MultiPolygon`; if a carved-out

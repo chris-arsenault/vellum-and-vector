@@ -314,79 +314,97 @@ fn constituent(b: &TectonicBelt, i: usize, kind: Shape, p: Point, width: f64, he
     }
 }
 fn belt_forms(b: &TectonicBelt, seed: u64, c: FormControls) -> Result<Vec<Form>, String> {
-    let roll = Chance::for_seed(seed, "belt profiles").about(&b.id.to_bytes());
-    let mut forms = vec![];
     let width = b.width * (0.58 + c.width * 1.3);
     if matches!(b.kind, BeltKind::OceanicTrack | BeltKind::VolcanicArc) {
-        let mut distance = f64::INFINITY;
-        for (i, pair) in b.axis.windows(2).enumerate() {
-            let a = pair[0];
-            let z = pair[1];
-            let heading = (z[1] - a[1]).atan2(z[0] - a[0]);
-            distance += (z[0] - a[0]).hypot(z[1] - a[1]);
-            if b.kind == BeltKind::VolcanicArc && distance < width * 1.15 {
-                continue;
-            }
-            distance = 0.;
-            let local = roll.nth(i as i32);
-            let kind = if b.kind == BeltKind::OceanicTrack {
-                Shape::Seamount
-            } else if local.indexed(1) < c.rarity {
-                Shape::Caldera
-            } else {
-                Shape::Volcano
-            };
-            let taper = if b.kind == BeltKind::OceanicTrack {
-                1. - 0.63 * i as f64 / b.axis.len() as f64
-            } else {
-                1.
-            };
-            let radius = width * local.between([1., 1.], [0.65, 1.3]);
-            let mut f = constituent(
-                b,
-                i,
-                kind,
-                a,
-                radius,
-                c.prominence * local.between([2., 0.], [0.6, 1.65]) * taper,
-            );
-            f.length *= 1.22;
-            f.bearing = heading;
-            // An arc stands over a slab still sinking. A track's vents grow older away
-            // from the hot spot at its head, which the plate has carried them off.
-            let setting = if b.kind == BeltKind::OceanicTrack {
-                Setting::Track {
-                    along: i as f64 / b.axis.len() as f64,
-                }
-            } else {
-                Setting::Live
-            };
-            f.framework = Some(Framework::Edifice {
-                summit: 0.23,
-                apron_bearing: heading + local.signed([4., 0.]),
-                last_eruption_years: setting.last_eruption(local),
-            });
-            forms.push(f);
-        }
-    } else {
-        let (kind, factor) = match b.kind {
-            BeltKind::SpreadingRidge => (Shape::SpreadingRidge, 1.1),
-            BeltKind::Trench => (Shape::Trench, 1.7),
-            BeltKind::Transform => (Shape::Transform, 0.35),
-            _ => (Shape::RiftFloor, 0.6),
-        };
-        let mut f = constituent(
-            b,
-            0,
-            kind,
-            b.axis[b.axis.len() / 2],
-            width,
-            c.prominence * factor,
-        );
-        f.ridges = Graph::drawn(b.id, &b.axis, 1.)?;
-        forms.push(f);
+        return Ok(edifice_belt_forms(b, seed, c, width));
     }
-    Ok(forms)
+    let (kind, factor) = match b.kind {
+        BeltKind::SpreadingRidge => (Shape::SpreadingRidge, 1.1),
+        BeltKind::Trench => (Shape::Trench, 1.7),
+        BeltKind::Transform => (Shape::Transform, 0.35),
+        _ => (Shape::RiftFloor, 0.6),
+    };
+    let mut f = constituent(
+        b,
+        0,
+        kind,
+        b.axis[b.axis.len() / 2],
+        width,
+        c.prominence * factor,
+    );
+    f.ridges = Graph::drawn(b.id, &b.axis, 1.)?;
+    Ok(vec![f])
+}
+
+fn edifice_belt_forms(b: &TectonicBelt, seed: u64, c: FormControls, width: f64) -> Vec<Form> {
+    let roll = Chance::for_seed(seed, "belt profiles").about(&b.id.to_bytes());
+    let track = b.kind == BeltKind::OceanicTrack;
+    let min_spacing = width * if track { 0.85 } else { 1.15 };
+    let mut forms = vec![];
+    let mut distance = f64::INFINITY;
+    for (i, pair) in b.axis.windows(2).enumerate() {
+        let (a, z) = (pair[0], pair[1]);
+        distance += (z[0] - a[0]).hypot(z[1] - a[1]);
+        if distance < min_spacing {
+            continue;
+        }
+        distance = 0.;
+        let heading = (z[1] - a[1]).atan2(z[0] - a[0]);
+        forms.push(belt_edifice(
+            b,
+            i,
+            a,
+            heading,
+            (track, width),
+            (c, roll.nth(i as i32)),
+        ));
+    }
+    forms
+}
+
+fn belt_edifice(
+    b: &TectonicBelt,
+    i: usize,
+    a: Point,
+    heading: f64,
+    (track, width): (bool, f64),
+    (c, local): (FormControls, Chance),
+) -> Form {
+    let kind = if track {
+        Shape::Seamount
+    } else if local.indexed(1) < c.rarity {
+        Shape::Caldera
+    } else {
+        Shape::Volcano
+    };
+    let along = i as f64 / b.axis.len() as f64;
+    let taper = if track { 1. - 0.63 * along } else { 1. };
+    let radius = if track {
+        (width * local.between([1., 1.], [0.22, 0.45])).clamp(18_000., 85_000.)
+    } else {
+        width * local.between([1., 1.], [0.65, 1.3])
+    };
+    let mut f = constituent(
+        b,
+        i,
+        kind,
+        a,
+        radius,
+        c.prominence * local.between([2., 0.], [0.6, 1.65]) * taper,
+    );
+    f.length *= 1.22;
+    f.bearing = heading;
+    let setting = if track {
+        Setting::Track { along }
+    } else {
+        Setting::Live
+    };
+    f.framework = Some(Framework::Edifice {
+        summit: 0.23,
+        apron_bearing: heading + local.signed([4., 0.]),
+        last_eruption_years: setting.last_eruption(local),
+    });
+    f
 }
 
 pub(super) fn systems(
@@ -771,5 +789,31 @@ mod tests {
             height(1e7),
             height(500.)
         );
+    }
+
+    #[test]
+    fn oceanic_tracks_space_seamount_edifices_without_stacking_belt_wide_discs() {
+        let axis: Vec<Point> = (0..=20).map(|i| [i as f64 * 40_000., 0.]).collect();
+        let belt = TectonicBelt {
+            id: Id::from_name("hotspot-track"),
+            system: Id::from_name("system"),
+            kind: BeltKind::OceanicTrack,
+            axis,
+            width: 240_000.,
+        };
+        let mounts = belt_forms(&belt, 17, FormControls::default()).unwrap();
+        assert!(
+            mounts.len() >= 2 && mounts.len() <= 6,
+            "expected spaced seamount chain along 800 km track, got {}",
+            mounts.len()
+        );
+        for m in &mounts {
+            assert_eq!(m.kind, Shape::Seamount);
+            assert!(
+                m.width <= 85_000.,
+                "seamount radius {:.0} m should stay at edifice scale",
+                m.width
+            );
+        }
     }
 }

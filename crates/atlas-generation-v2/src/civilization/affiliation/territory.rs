@@ -3,13 +3,109 @@
 use super::seats::PolityPlan;
 use super::*;
 use crate::{
-    civilization::catalogues::{ways::LivingFacts, PointGround},
     civilization::catalogues::Living,
+    civilization::catalogues::{ways::LivingFacts, PointGround},
     civilization::peoples::CultureLookup,
     civilization::settlements::dist_m,
-    ecology::Relief,
+    ecology::{Habitat, Relief},
     forming::{self, Extent as FormExtent, Ground as FormGround, Seed, Style, Swell},
 };
+
+const CORRIDOR_BAND_M: f64 = 34_000.;
+
+/// Pre-indexed trade routes, historical corridors, and mountain passes along which
+/// political authority projects faster than across roadless country.
+struct CorridorIndex {
+    segs: Vec<(Bounds, Point, Point)>,
+    passes: Vec<Point>,
+}
+
+impl CorridorIndex {
+    fn build(inputs: &RealmsInputs<'_>) -> Self {
+        let mut segs = vec![];
+        if let Some(chron) = inputs.chronicle {
+            for corr in &chron.corridors {
+                for w in corr.waypoints.windows(2) {
+                    if (w[1][0] - w[0][0]).abs() <= 450_000. {
+                        push_seg(&mut segs, w[0], w[1]);
+                    }
+                }
+            }
+        }
+        let centers: BTreeMap<Id, Point> = inputs
+            .settlements
+            .centers
+            .iter()
+            .map(|s| (s.id, s.center))
+            .collect();
+        for ex in &inputs.economy.exchanges {
+            if matches!(ex.mode, Mode::Land | Mode::River) {
+                if let (Some(&a), Some(&b)) = (centers.get(&ex.from), centers.get(&ex.to)) {
+                    if (b[0] - a[0]).abs() <= 450_000.
+                        && (b[0] - a[0]).hypot(b[1] - a[1]) <= 800_000.
+                    {
+                        push_seg(&mut segs, a, b);
+                    }
+                }
+            }
+        }
+        let passes = inputs.natural.links.iter().map(|l| l.pass).collect();
+        Self { segs, passes }
+    }
+
+    fn boost_at(&self, p: Point) -> f64 {
+        let mut min_d2 = CORRIDOR_BAND_M * CORRIDOR_BAND_M;
+        for &(b, a, c) in &self.segs {
+            if p[0] >= b.0 - CORRIDOR_BAND_M
+                && p[0] <= b.2 + CORRIDOR_BAND_M
+                && p[1] >= b.1 - CORRIDOR_BAND_M
+                && p[1] <= b.3 + CORRIDOR_BAND_M
+            {
+                min_d2 = min_d2.min(seg_dist2(p, a, c));
+            }
+        }
+        for &pass in &self.passes {
+            let d2 = (p[0] - pass[0]).powi(2) + (p[1] - pass[1]).powi(2);
+            min_d2 = min_d2.min(d2);
+        }
+        (1.0 - min_d2.sqrt() / CORRIDOR_BAND_M).clamp(0.0, 1.0)
+    }
+}
+
+fn push_seg(segs: &mut Vec<(Bounds, Point, Point)>, a: Point, b: Point) {
+    segs.push((
+        Bounds(
+            a[0].min(b[0]),
+            a[1].min(b[1]),
+            a[0].max(b[0]),
+            a[1].max(b[1]),
+        ),
+        a,
+        b,
+    ));
+}
+
+fn seg_dist2(p: Point, a: Point, b: Point) -> f64 {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let len2 = dx * dx + dy * dy;
+    let t = if len2 > 0. {
+        (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2).clamp(0., 1.)
+    } else {
+        0.
+    };
+    (p[0] - (a[0] + t * dx)).powi(2) + (p[1] - (a[1] + t * dy)).powi(2)
+}
+
+/// Shared immutable context for World territorial and claim formation.
+struct TerritorialCtx<'a> {
+    inputs: &'a RealmsInputs<'a>,
+    ground: &'a GroundReader<'a>,
+    cultures_ix: &'a CultureLookup<'a>,
+    land_mask: std::rc::Rc<dyn atlas_map::spatial::AreaMask>,
+    corridors: CorridorIndex,
+    detail: Option<crate::detail::DetailMap>,
+    mesh_m: f64,
+}
 
 /// One territorial seed launched into `forming::form_by_seed`. Multiple seeds (e.g. peer
 /// council towns of a `Confederacy`, or a `Veil` door enclave) share one `polity_idx`.
@@ -21,9 +117,11 @@ struct SeedSpec {
 /// Cached per-mesh-point reading shared across all polities in a single `forming` call.
 #[derive(Clone, Copy)]
 struct RealmSample {
+    point: Point,
     ground: PointGround,
     land_use: Option<LandUse>,
     primary_faith: Option<Id>,
+    corridor: f64,
 }
 
 /// Form World-scale territories and overlapping claims for all planned polities.
@@ -45,9 +143,20 @@ pub(super) fn form_world(
     }
 
     let land_union = dry_land_union(inputs)?;
+    let land_mask = inputs.kernel.prepare_area(&land_union)?;
     let mesh_m = effective_mesh_m(inputs);
+    let ctx = TerritorialCtx {
+        inputs,
+        ground,
+        cultures_ix,
+        land_mask,
+        corridors: CorridorIndex::build(inputs),
+        detail: inputs.terrain.map(crate::elevation::Terrain::detail),
+        mesh_m,
+    };
     let (pace, warp) = realm_swells(inputs, mesh_m);
-    let (specs, enclave_causes) = build_seed_specs(inputs, ground, cultures_ix, &land_union, plans, controls);
+    let (specs, enclave_causes) =
+        build_seed_specs(inputs, ground, cultures_ix, &land_union, plans, controls);
 
     let form_ground = FormGround {
         area: &land_union,
@@ -58,10 +167,11 @@ pub(super) fn form_world(
         purpose: "realm territories",
         seed,
         mesh_m,
-        sample: &|p| sample_point(inputs, ground, cultures_ix, p),
+        detail: ctx.detail.as_ref(),
+        sample: &|p| sample_point(&ctx, p),
         favour: &|s| base_favour(s),
-        toll: &|a, b| realm_toll(a, b),
-        drag: None,
+        toll: &|a, b| realm_toll(ground, a, b),
+        drag: Some(&|s, _| realm_drag(s)),
         seeds: form_seeds,
         scattered: None,
         extent: FormExtent::Budget,
@@ -76,49 +186,22 @@ pub(super) fn form_world(
     // unite into one polity territory.
     let mut parts_by_polity: BTreeMap<Id, Vec<Geometry>> = BTreeMap::new();
     for place in places {
-        let Some(pid) = place.cause else { continue };
-        if let Some(poly) = polygonal_only(place.geometry) {
+        if let (Some(pid), Some(poly)) = (place.cause, polygonal_only(place.geometry)) {
             parts_by_polity.entry(pid).or_default().push(poly);
         }
     }
 
-    let by_id: BTreeMap<Id, &Settlement> = inputs
-        .settlements
-        .centers
-        .iter()
-        .map(|s| (s.id, s))
-        .collect();
+    let territories = resolve_seat_territories(&ctx, plans, seed, &mut parts_by_polity)?;
 
-    for (k, plan) in plans.iter().enumerate() {
+    for ((k, plan), territory) in plans.iter().enumerate().zip(territories) {
         let facts = FormFacts::of(plan.form);
-        let fallback = by_id
-            .get(&plan.capital)
-            .map(|s| s.envelope.clone())
-            .unwrap_or_else(|| point(plan.center));
-        let territory = match parts_by_polity.remove(&plan.id) {
-            Some(geoms) if !geoms.is_empty() => union_polygonal(inputs.kernel, &geoms)?
-                .unwrap_or_else(|| fallback.clone()),
-            _ => form_local_fallback(inputs, &land_union, plan, seed, mesh_m, &fallback)?,
-        };
 
         let mut causes = plan.causes.clone();
         if let Some(extra) = enclave_causes.get(&k) {
             causes.extend(extra.iter().cloned());
         }
 
-        let (claim, past_cause) = form_claim(
-            inputs,
-            ground,
-            cultures_ix,
-            &land_union,
-            plan,
-            &specs,
-            k,
-            &territory,
-            mesh_m,
-            seed,
-            controls,
-        )?;
+        let (claim, past_cause) = form_claim(&ctx, plans, &specs, k, &territory, (seed, controls))?;
         if let Some(pc) = past_cause {
             causes.push(pc);
         }
@@ -164,19 +247,16 @@ pub(super) fn inherited(
     parent: &Realms,
 ) -> Result<Realms, String> {
     let land_union = dry_land_union(inputs)?;
+    let land_mask = inputs.kernel.prepare_area(&land_union)?;
     let mut kept: Vec<Polity> = vec![];
     let mut kept_ids: BTreeSet<Id> = BTreeSet::new();
     let mut clipped_members: Vec<Polity> = vec![];
 
     for p in &parent.polities {
-        let terr_clip = inputs
-            .kernel
-            .overlay(&p.territory, &land_union, Overlay::Intersection)?
+        let terr_clip = land_mask
+            .intersection(&p.territory)?
             .and_then(polygonal_only);
-        let claim_clip = inputs
-            .kernel
-            .overlay(&p.claim, &land_union, Overlay::Intersection)?
-            .and_then(polygonal_only);
+        let claim_clip = land_mask.intersection(&p.claim)?.and_then(polygonal_only);
         let terr_area = terr_clip
             .as_ref()
             .map_or(0., |g| inputs.kernel.area(g).unwrap_or(0.));
@@ -324,7 +404,17 @@ fn build_seed_specs(
         let facts = FormFacts::of(plan.form);
         let reach_m = facts.reach_m * plan.strength * cent;
         let km2 = facts.budget_km2 * plan.strength.powi(2) * cent.powi(2);
-        let cap_seed = habitable_seed_point(inputs, ground, cultures_ix, land_union, plan.center);
+        let max_snap = ((km2 * 1e6 / std::f64::consts::PI).sqrt() * 0.65)
+            .min(reach_m * 0.4)
+            .clamp(18_000., 60_000.);
+        let cap_seed = habitable_seed_point(
+            inputs,
+            ground,
+            cultures_ix,
+            land_union,
+            plan.center,
+            max_snap,
+        );
         specs.push(SeedSpec {
             polity_idx: k,
             seed: Seed {
@@ -340,8 +430,11 @@ fn build_seed_specs(
             for &(_, peer_pt, peer_str) in &plan.peer_seats {
                 let p_reach = facts.reach_m * peer_str * cent;
                 let p_km2 = facts.budget_km2 * peer_str.powi(2) * cent.powi(2);
+                let p_snap = ((p_km2 * 1e6 / std::f64::consts::PI).sqrt() * 0.65)
+                    .min(p_reach * 0.4)
+                    .clamp(18_000., 60_000.);
                 let peer_seed =
-                    habitable_seed_point(inputs, ground, cultures_ix, land_union, peer_pt);
+                    habitable_seed_point(inputs, ground, cultures_ix, land_union, peer_pt, p_snap);
                 specs.push(SeedSpec {
                     polity_idx: k,
                     seed: Seed {
@@ -403,20 +496,15 @@ fn build_seed_specs(
     (specs, enclave_causes)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn form_claim(
-    inputs: &RealmsInputs<'_>,
-    ground: &GroundReader<'_>,
-    cultures_ix: &CultureLookup<'_>,
-    land_union: &Geometry,
-    plan: &PolityPlan,
+    ctx: &TerritorialCtx<'_>,
+    plans: &[PolityPlan],
     all_specs: &[SeedSpec],
     polity_idx: usize,
     territory: &Geometry,
-    mesh_m: f64,
-    seed: u64,
-    controls: &RealmControls,
+    (seed, controls): (u64, &RealmControls),
 ) -> Result<(Geometry, Option<PolityCause>), String> {
+    let plan = &plans[polity_idx];
     let widen = 1.0 + 1.15 * controls.frontier;
     let own_seeds: Vec<Seed> = all_specs
         .iter()
@@ -434,26 +522,20 @@ fn form_claim(
         parts.push(t);
     }
 
-    // Run `forming::form_by_seed` alone over a local crop around this polity's seeds so
-    // claims overlap rivals naturally while staying O(local area).
     if controls.frontier > 0. && !own_seeds.is_empty() {
         form_widened_claim(
-            inputs,
-            ground,
-            cultures_ix,
-            land_union,
-            plan,
+            ctx,
+            plans,
+            polity_idx,
             own_seeds,
-            mesh_m,
             seed.wrapping_add((polity_idx as u64 + 1) * 97),
             &mut parts,
         )?;
     }
 
-    // Add fallen-predecessor claims from `WorldChronicle` and overrun cultural substrates.
-    let past_added = collect_past_claims(inputs, land_union, plan, &mut parts)?;
+    let past_added = collect_past_claims(ctx.inputs, ctx.land_mask.as_ref(), plan, &mut parts)?;
 
-    let claim = union_polygonal(inputs.kernel, &parts)?.unwrap_or_else(|| territory.clone());
+    let claim = union_polygonal(ctx.inputs.kernel, &parts)?.unwrap_or_else(|| territory.clone());
     let past_cause = past_added.then(|| {
         polity_cause(
             "historical-claim",
@@ -464,66 +546,49 @@ fn form_claim(
     Ok((claim, past_cause))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn form_widened_claim(
-    inputs: &RealmsInputs<'_>,
-    ground: &GroundReader<'_>,
-    cultures_ix: &CultureLookup<'_>,
-    land_union: &Geometry,
-    plan: &PolityPlan,
+    ctx: &TerritorialCtx<'_>,
+    plans: &[PolityPlan],
+    polity_idx: usize,
     own_seeds: Vec<Seed>,
-    mesh_m: f64,
     claim_seed: u64,
     parts: &mut Vec<Geometry>,
 ) -> Result<(), String> {
-    let mut min_x = f64::INFINITY;
-    let mut min_y = f64::INFINITY;
-    let mut max_x = f64::NEG_INFINITY;
-    let mut max_y = f64::NEG_INFINITY;
-    for s in &own_seeds {
-        let pad = (s.reach_m * 1.15).max(80_000.);
-        min_x = min_x.min(s.at[0] - pad);
-        min_y = min_y.min(s.at[1] - pad);
-        max_x = max_x.max(s.at[0] + pad);
-        max_y = max_y.max(s.at[1] + pad);
-    }
-    let crop_box = Bounds(
-        min_x.max(inputs.frame.0),
-        min_y.max(inputs.frame.1),
-        max_x.min(inputs.frame.2),
-        max_y.min(inputs.frame.3),
-    );
-    if crop_box.2 <= crop_box.0 || crop_box.3 <= crop_box.1 {
+    let Some(crop_box) = claim_crop_bounds(ctx.inputs.frame, &own_seeds) else {
         return Ok(());
-    }
+    };
     let crop_rect = rectangle(crop_box);
-    let Some(local_land) = inputs
-        .kernel
-        .overlay(land_union, &crop_rect, Overlay::Intersection)?
+    let Some(local_land) = ctx
+        .land_mask
+        .intersection(&crop_rect)?
         .and_then(polygonal_only)
     else {
         return Ok(());
     };
-    let (pace, warp) = realm_swells(inputs, mesh_m);
+    let (pace, warp) = realm_swells(ctx.inputs, ctx.mesh_m);
     let fg = FormGround {
         area: &local_land,
         parts: &[],
     };
+    let plan = &plans[polity_idx];
     let style = Style {
         purpose: "realm claims",
         seed: claim_seed,
-        mesh_m,
-        sample: &|p| sample_point(inputs, ground, cultures_ix, p),
+        mesh_m: ctx.mesh_m,
+        detail: ctx.detail.as_ref(),
+        sample: &|p| sample_point(ctx, p),
         favour: &|s| base_favour(s),
-        toll: &|a, b| realm_toll(a, b),
-        drag: None,
+        toll: &|a, b| realm_toll(ctx.ground, a, b),
+        drag: Some(&|s, _| realm_drag(s)),
         seeds: own_seeds,
         scattered: None,
         extent: FormExtent::Budget,
         pace,
         warp,
     };
-    for pl in forming::form_by_seed(inputs.kernel, &fg, &style, &|_, s| seed_favour(plan, s))? {
+    for pl in forming::form_by_seed(ctx.inputs.kernel, &fg, &style, &|_, s| {
+        claim_favour(plan, plans, polity_idx, s, ctx.inputs.wrap)
+    })? {
         if let Some(poly) = polygonal_only(pl.geometry) {
             parts.push(poly);
         }
@@ -531,18 +596,38 @@ fn form_widened_claim(
     Ok(())
 }
 
+fn claim_crop_bounds(frame: Bounds, seeds: &[Seed]) -> Option<Bounds> {
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for s in seeds {
+        let pad = (s.reach_m * 1.18).max(80_000.);
+        min_x = min_x.min(s.at[0] - pad);
+        min_y = min_y.min(s.at[1] - pad);
+        max_x = max_x.max(s.at[0] + pad);
+        max_y = max_y.max(s.at[1] + pad);
+    }
+    let b = Bounds(
+        min_x.max(frame.0),
+        min_y.max(frame.1),
+        max_x.min(frame.2),
+        max_y.min(frame.3),
+    );
+    (b.2 > b.0 && b.3 > b.1).then_some(b)
+}
+
 fn collect_past_claims(
     inputs: &RealmsInputs<'_>,
-    land_union: &Geometry,
+    land_mask: &dyn atlas_map::spatial::AreaMask,
     plan: &PolityPlan,
     parts: &mut Vec<Geometry>,
 ) -> Result<bool, String> {
     let mut past_added = false;
     for &ri in &plan.predecessor_regions {
         if let Some(reg) = inputs.natural.regions.get(ri as usize) {
-            if let Some(g) = inputs
-                .kernel
-                .overlay(&reg.geometry, land_union, Overlay::Intersection)?
+            if let Some(g) = land_mask
+                .intersection(&reg.geometry)?
                 .and_then(polygonal_only)
             {
                 parts.push(g);
@@ -558,9 +643,8 @@ fn collect_past_claims(
         if !(c.contains("conquer") || c.contains("overrun") || c.contains("substrate")) {
             continue;
         }
-        if let Some(g) = inputs
-            .kernel
-            .overlay(&range.geometry, land_union, Overlay::Intersection)?
+        if let Some(g) = land_mask
+            .intersection(&range.geometry)?
             .and_then(polygonal_only)
         {
             parts.push(g);
@@ -570,28 +654,27 @@ fn collect_past_claims(
     Ok(past_added)
 }
 
-fn sample_point(
-    inputs: &RealmsInputs<'_>,
-    ground: &GroundReader<'_>,
-    cultures_ix: &CultureLookup<'_>,
-    p: Point,
-) -> Result<RealmSample, String> {
-    let g = ground.at(p)?.unwrap_or_default();
-    let land_use = inputs.working_land.use_at(p);
-    let primary_faith = cultures_ix
+fn sample_point(ctx: &TerritorialCtx<'_>, p: Point) -> Result<RealmSample, String> {
+    let g = ctx.ground.at(p)?.unwrap_or_default();
+    let land_use = ctx.inputs.working_land.use_at(p);
+    let primary_faith = ctx
+        .cultures_ix
         .demographics_at(p)
         .ok()
         .flatten()
         .and_then(|d| d.faiths.first().map(|f| f.0.id));
+    let corridor = ctx.corridors.boost_at(p);
     Ok(RealmSample {
+        point: p,
         ground: g,
         land_use,
         primary_faith,
+        corridor,
     })
 }
 
 fn base_favour(s: &RealmSample) -> f64 {
-    if s.ground.hard_unpeopled || s.ground.relief == Relief::Ice {
+    if s.ground.hard_unpeopled || s.ground.relief == Relief::Ice || s.ground.in_lake {
         0.
     } else {
         1.
@@ -599,32 +682,113 @@ fn base_favour(s: &RealmSample) -> f64 {
 }
 
 fn seed_favour(plan: &PolityPlan, s: &RealmSample) -> f64 {
-    if s.ground.hard_unpeopled || s.ground.relief == Relief::Ice {
+    if base_favour(s) <= 0. {
         return 0.;
     }
     let facts = FormFacts::of(plan.form);
-    match plan.form {
-        Form::Khanate => khanate_favour(s),
+    let terrain_mult = terrain_conductance(plan, s);
+    let form_mult = match plan.form {
+        Form::Khanate => return khanate_favour(s) * (1.0 + 0.30 * s.corridor),
         Form::TempleDomain => match (plan.faith, s.primary_faith) {
-            (Some(a), Some(b)) if a == b => 1.25,
-            (Some(_), Some(_)) => 0.65,
+            (Some(a), Some(b)) if a == b => 1.30,
+            (Some(_), Some(_)) => 0.60,
             _ => 0.95,
         },
         Form::CityState | Form::League => {
-            if s.ground.shore > 0.10 || s.ground.river_access > 0.30 {
-                facts.maritime_favour
+            if s.ground.shore > 0.08 || s.ground.river_access > 0.30 {
+                facts.maritime_favour * 1.15
             } else {
-                0.78
+                0.68
             }
         }
-        Form::Kingdom | Form::Confederacy | Form::Chiefdom => {
-            if !plan.tolerates_alpine && s.ground.slope > 0.22 {
-                0.70
-            } else {
-                1.0
+        Form::Kingdom | Form::Confederacy | Form::Chiefdom => 1.0,
+    };
+    (form_mult * terrain_mult).max(0.08)
+}
+
+fn terrain_conductance(plan: &PolityPlan, s: &RealmSample) -> f64 {
+    let corridor_pull = 1.0 + 0.42 * s.ground.river_access + 0.36 * s.corridor;
+    let settled = match s.land_use {
+        Some(u) if u.cultivated() => 1.28,
+        Some(_) => 1.12,
+        None => 0.64,
+    };
+    let relief_mult = if plan.tolerates_alpine {
+        match s.ground.relief {
+            Relief::Mountain | Relief::Upland => 1.20,
+            _ => 0.86,
+        }
+    } else {
+        let slope_damp = 1.0 / (1.0 + 6.5 * s.ground.slope);
+        let r = match s.ground.relief {
+            Relief::Mountain => 0.28,
+            Relief::Upland => 0.62,
+            _ => 1.0,
+        };
+        r * slope_damp
+    };
+    let cover_mult = cover_resistance(s);
+    corridor_pull * settled * relief_mult * cover_mult
+}
+
+fn cover_resistance(s: &RealmSample) -> f64 {
+    if s.land_use.is_some() {
+        return 1.0;
+    }
+    let mut mult = 1.0;
+    if s.ground.woodland > 0.65 {
+        mult *= 0.64;
+    }
+    if matches!(
+        s.ground.habitat,
+        Some(
+            Habitat::Swamp
+                | Habitat::Marsh
+                | Habitat::Fen
+                | Habitat::Bog
+                | Habitat::FungalMire
+                | Habitat::WendingFen
+        )
+    ) {
+        mult *= 0.48;
+    }
+    if s.ground.moisture < 0.18 {
+        mult *= 0.46;
+    }
+    mult
+}
+
+fn claim_favour(
+    plan: &PolityPlan,
+    plans: &[PolityPlan],
+    polity_idx: usize,
+    s: &RealmSample,
+    wrap: Option<f64>,
+) -> f64 {
+    let base = seed_favour(plan, s);
+    if base <= 0. {
+        return 0.;
+    }
+    let mut damp = 1.0_f64;
+    for (j, other) in plans.iter().enumerate() {
+        if j != polity_idx {
+            let d = dist_m(s.point, other.center, wrap);
+            if d < 180_000. {
+                let t = ((d - 60_000.) / 120_000.).clamp(0., 1.);
+                damp = damp.min(0.22 + 0.78 * t);
             }
         }
     }
+    base * damp
+}
+
+fn realm_drag(s: &RealmSample) -> f64 {
+    1.0 + 7.5 * s.ground.slope
+        + if s.ground.relief == Relief::Mountain {
+            0.85
+        } else {
+            0.
+        }
 }
 
 fn khanate_favour(s: &RealmSample) -> f64 {
@@ -648,20 +812,39 @@ fn khanate_favour(s: &RealmSample) -> f64 {
     }
 }
 
-fn realm_toll(a: &RealmSample, b: &RealmSample) -> f64 {
-    if b.ground.hard_unpeopled || b.ground.relief == Relief::Ice {
+fn realm_toll(ground: &GroundReader<'_>, a: &RealmSample, b: &RealmSample) -> f64 {
+    if b.ground.hard_unpeopled || b.ground.relief == Relief::Ice || b.ground.in_lake {
         return f64::INFINITY;
     }
-    let mut toll = 0.;
-    if (a.ground.height_m >= 1_200.) != (b.ground.height_m >= 1_200.)
+    let climb = (b.ground.height_m - a.ground.height_m).max(0.);
+    let mut toll = climb * 42. + (a.ground.height_m - b.ground.height_m).abs() * 14.;
+    if crosses_elevation_tier(a.ground.height_m, b.ground.height_m)
         || (a.ground.relief == Relief::Mountain) != (b.ground.relief == Relief::Mountain)
     {
         toll += REALM_CREST_TOLL_M;
+    } else if (a.ground.relief == Relief::Upland) != (b.ground.relief == Relief::Upland) {
+        toll += REALM_UPLAND_TOLL_M;
     }
-    if (a.ground.moisture < 0.16) != (b.ground.moisture < 0.16) {
+    let river = ground.river_barrier(a.point, b.point);
+    if river > 0. {
+        toll += river * REALM_RIVER_TOLL_M;
+    }
+    if a.ground.region_id != 0
+        && b.ground.region_id != 0
+        && a.ground.region_id != b.ground.region_id
+    {
+        toll += REALM_REGION_TOLL_M;
+    }
+    if (a.ground.moisture < 0.18) != (b.ground.moisture < 0.18) {
         toll += REALM_ARID_TOLL_M;
     }
     toll
+}
+
+fn crosses_elevation_tier(ha: f64, hb: f64) -> bool {
+    [850., 1_350., 1_950.]
+        .into_iter()
+        .any(|t| (ha >= t) != (hb >= t))
 }
 
 fn dry_land_union(inputs: &RealmsInputs<'_>) -> Result<Geometry, String> {
@@ -692,14 +875,18 @@ fn effective_mesh_m(inputs: &RealmsInputs<'_>) -> f64 {
     let w = (inputs.frame.2 - inputs.frame.0).abs();
     let h = (inputs.frame.3 - inputs.frame.1).abs();
     let span_m = w.max(h).max(1_000.);
+    let raw_base = inputs.terrain.map_or_else(
+        || (span_m / 90.).clamp(10_000., 24_000.),
+        crate::elevation::Terrain::reading_m,
+    );
     match inputs.detail {
         Detail::World => {
             let floor = (span_m / 240.).min(REALM_WORLD_MESH_FLOOR_M);
-            inputs.mesh_m.max(floor)
+            raw_base.max(floor)
         }
         _ => {
             let floor = (span_m / 180.).min(REALM_REGION_MESH_FLOOR_M);
-            inputs.mesh_m.max(floor)
+            raw_base.max(floor)
         }
     }
 }
@@ -709,8 +896,10 @@ fn realm_swells(inputs: &RealmsInputs<'_>, mesh_m: f64) -> (Swell, Swell) {
         .abs()
         .max((inputs.frame.3 - inputs.frame.1).abs());
     let pace_scale = REALM_PACE_SCALE_M.min((span_m * 0.35).max(mesh_m * 4.));
-    let warp_scale = REALM_WARP_SCALE_M.min((span_m * 0.25).max(mesh_m * 3.));
-    let warp_str = REALM_WARP_STRENGTH_M.min(warp_scale * 0.20);
+    let warp_scale = REALM_WARP_SCALE_M.min((span_m * 0.25).max(mesh_m * 3.5));
+    let warp_str = REALM_WARP_STRENGTH_M
+        .max(mesh_m * 1.45)
+        .min(warp_scale * 0.24);
     (
         Swell {
             strength: REALM_PACE_STRENGTH,
@@ -729,20 +918,42 @@ fn habitable_seed_point(
     cultures_ix: &CultureLookup<'_>,
     land_union: &Geometry,
     origin: Point,
+    max_snap_m: f64,
 ) -> Point {
-    let ok = |p: Point| -> bool {
-        geometry_contains(land_union, p)
-            && sample_point(inputs, ground, cultures_ix, p)
-                .ok()
-                .is_some_and(|s| base_favour(&s) > 0.)
+    let origin_landmass = inputs
+        .continents
+        .land
+        .iter()
+        .position(|m| geometry_contains(&m.geometry, origin));
+    let same_landmass = |p: Point| -> bool {
+        match origin_landmass {
+            Some(idx) => geometry_contains(&inputs.continents.land[idx].geometry, p),
+            None => true,
+        }
     };
+    let ok = |p: Point| -> bool {
+        same_landmass(p)
+            && geometry_contains(land_union, p)
+            && ground
+                .at(p)
+                .ok()
+                .flatten()
+                .is_some_and(|g| !g.hard_unpeopled && g.relief != Relief::Ice && !g.in_lake)
+    };
+    let _ = cultures_ix;
     if ok(origin) {
         return origin;
     }
-    for radius in [18_000., 36_000., 60_000., 95_000.] {
+    for radius in [18_000., 26_000., 36_000., 60_000.] {
+        if radius > max_snap_m {
+            break;
+        }
         for i in 0..16 {
             let ang = std::f64::consts::TAU * (i as f64) / 16.;
-            let cand = [origin[0] + radius * ang.cos(), origin[1] + radius * ang.sin()];
+            let cand = [
+                origin[0] + radius * ang.cos(),
+                origin[1] + radius * ang.sin(),
+            ];
             if ok(cand) {
                 return cand;
             }
@@ -755,29 +966,138 @@ fn habitable_seed_point(
 /// form a bounded dry-land halo around it so it holds its island/nearby shore instead
 /// of collapsing to a tiny town footprint.
 fn form_local_fallback(
-    inputs: &RealmsInputs<'_>,
-    land_union: &Geometry,
+    ctx: &TerritorialCtx<'_>,
     plan: &PolityPlan,
     seed: u64,
-    mesh_m: f64,
     fallback: &Geometry,
 ) -> Result<Geometry, String> {
     let radius = (FormFacts::of(plan.form).reach_m * plan.strength * 0.25).clamp(25_000., 90_000.);
     let edge = forming::Edge {
-        seed: seed.wrapping_add(u64::from_le_bytes(plan.id.to_bytes()[..8].try_into().unwrap())),
+        seed: seed.wrapping_add(u64::from_le_bytes(
+            plan.id.to_bytes()[..8].try_into().unwrap(),
+        )),
         purpose: "realm fallback halo",
-        pull_m: radius * 0.28,
-        scale_m: radius * 0.9,
-        mesh_m: (radius / 10.).min(mesh_m).max(2_000.),
+        pull_m: radius * 0.32,
+        scale_m: radius * 0.85,
+        mesh_m: (radius / 10.).min(ctx.mesh_m).max(2_000.),
+        detail: ctx.detail.as_ref(),
     };
-    let Some(halo) = forming::halo(inputs.kernel, plan.center, &|_| radius, &edge)? else {
+    let step_m = (ctx.mesh_m * 0.45).max(3_000.);
+    let reach = |dir: Point| {
+        ctx.ground
+            .march_ray(plan.center, dir, radius, step_m, &|g, pt| {
+                let sample = RealmSample {
+                    point: pt,
+                    ground: *g,
+                    land_use: ctx.inputs.working_land.use_at(pt),
+                    primary_faith: None,
+                    corridor: ctx.corridors.boost_at(pt),
+                };
+                1.0 / seed_favour(plan, &sample).max(0.15)
+            })
+    };
+    let Some(halo) = forming::halo(ctx.inputs.kernel, plan.center, &reach, &edge)? else {
         return Ok(fallback.clone());
     };
-    let clipped = inputs
-        .kernel
-        .overlay(&halo, land_union, Overlay::Intersection)?
-        .and_then(polygonal_only);
+    let clipped = ctx.land_mask.intersection(&halo)?.and_then(polygonal_only);
     Ok(clipped.unwrap_or_else(|| fallback.clone()))
+}
+
+fn resolve_seat_territories(
+    ctx: &TerritorialCtx<'_>,
+    plans: &[PolityPlan],
+    seed: u64,
+    parts_by_polity: &mut BTreeMap<Id, Vec<Geometry>>,
+) -> Result<Vec<Geometry>, String> {
+    let by_id: BTreeMap<Id, &Settlement> = ctx
+        .inputs
+        .settlements
+        .centers
+        .iter()
+        .map(|s| (s.id, s))
+        .collect();
+    let mut territories: Vec<Geometry> = Vec::with_capacity(plans.len());
+    let mut needs_seat_anchor = vec![false; plans.len()];
+    for (k, plan) in plans.iter().enumerate() {
+        let fallback = by_id
+            .get(&plan.capital)
+            .map(|s| s.envelope.clone())
+            .unwrap_or_else(|| point(plan.center));
+        let formed = parts_by_polity
+            .remove(&plan.id)
+            .filter(|g| !g.is_empty())
+            .map(|geoms| union_polygonal(ctx.inputs.kernel, &geoms))
+            .transpose()?
+            .flatten();
+        let (terr, anchored) = ensure_capital_reach(ctx, plan, seed, (&fallback, formed))?;
+        needs_seat_anchor[k] = anchored;
+        territories.push(terr);
+    }
+    carve_seat_enclaves(ctx.inputs.kernel, &needs_seat_anchor, &mut territories)?;
+    Ok(territories)
+}
+
+fn ensure_capital_reach(
+    ctx: &TerritorialCtx<'_>,
+    plan: &PolityPlan,
+    seed: u64,
+    pair: (&Geometry, Option<Geometry>),
+) -> Result<(Geometry, bool), String> {
+    let (fallback, formed) = pair;
+    let cap_pt = point(plan.center);
+    if let Some(t) = formed {
+        if ctx.inputs.kernel.distance(&t, &cap_pt)? <= HOLD_SNAP_M {
+            return Ok((t, false));
+        }
+        if FormFacts::of(plan.form).multi_seat {
+            let local = form_local_fallback(ctx, plan, seed, fallback)?;
+            let joined = union_polygonal(ctx.inputs.kernel, &[t, local.clone()])?.unwrap_or(local);
+            return Ok((joined, true));
+        }
+    }
+    let local = form_local_fallback(ctx, plan, seed, fallback)?;
+    Ok((local, true))
+}
+
+fn carve_seat_enclaves(
+    kernel: &dyn SpatialKernel,
+    needs_seat_anchor: &[bool],
+    territories: &mut [Geometry],
+) -> Result<(), String> {
+    for (k, &anchored) in needs_seat_anchor.iter().enumerate() {
+        if anchored {
+            subtract_anchor_from_rivals(kernel, k, needs_seat_anchor, territories)?;
+        }
+    }
+    Ok(())
+}
+
+fn subtract_anchor_from_rivals(
+    kernel: &dyn SpatialKernel,
+    k: usize,
+    needs_seat_anchor: &[bool],
+    territories: &mut [Geometry],
+) -> Result<(), String> {
+    let Some(a) = geometry_bounds(&territories[k]) else {
+        return Ok(());
+    };
+    let anchor = territories[k].clone();
+    for j in 0..territories.len() {
+        if j == k || (needs_seat_anchor[j] && j < k) {
+            continue;
+        }
+        let overlaps = geometry_bounds(&territories[j])
+            .is_some_and(|b| !(a.2 < b.0 || b.2 < a.0 || a.3 < b.1 || b.3 < a.1));
+        if overlaps {
+            if let Some(trimmed) = kernel
+                .overlay(&territories[j], &anchor, Overlay::Difference)?
+                .and_then(polygonal_only)
+            {
+                territories[j] = trimmed;
+            }
+        }
+    }
+    Ok(())
 }
 
 fn union_polygonal(

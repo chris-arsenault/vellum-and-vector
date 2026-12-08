@@ -333,22 +333,35 @@ pub(super) fn form_lands_heartlands_traditions(
         area: land_union,
         parts: &[],
     };
+    let detail = inputs.terrain.map(crate::elevation::Terrain::detail);
     let style = Style {
         purpose: "culture lands",
         seed: inputs.seed,
         mesh_m,
-        sample: &|p| Ok(reader.at(p)?.unwrap_or_default()),
-        favour: &|g| if g.hard_unpeopled { 0. } else { 1. },
-        toll: &|a, b| culture_toll(a, b),
-        drag: None,
+        detail: detail.as_ref(),
+        sample: &|p| {
+            Ok(CultureSample {
+                point: p,
+                ground: reader.at(p)?.unwrap_or_default(),
+            })
+        },
+        favour: &|s| {
+            if s.ground.hard_unpeopled || s.ground.in_lake {
+                0.
+            } else {
+                1.
+            }
+        },
+        toll: &|a, b| culture_toll(reader, a, b),
+        drag: Some(&|s, _| culture_drag(&s.ground)),
         seeds,
         scattered: None,
         extent: FormExtent::Budget,
         pace,
         warp,
     };
-    let places = forming::form_by_seed(inputs.kernel, &ground, &style, &|si, g| {
-        cast[si].folk.ground_favour(g)
+    let places = forming::form_by_seed(inputs.kernel, &ground, &style, &|si, s| {
+        culture_seed_favour(&cast[si].folk, &s.ground)
     })?;
 
     for (ci, seed) in cast.iter().enumerate() {
@@ -399,18 +412,62 @@ pub(super) fn form_lands_heartlands_traditions(
     Ok(())
 }
 
-fn culture_toll(a: &PointGround, b: &PointGround) -> f64 {
-    if b.hard_unpeopled {
+#[derive(Clone, Copy)]
+struct CultureSample {
+    point: Point,
+    ground: PointGround,
+}
+
+fn culture_seed_favour(folk: &FolkKind, g: &PointGround) -> f64 {
+    let base = folk.ground_favour(g);
+    if base <= 0. {
+        return 0.;
+    }
+    let valley = 1.0 + 0.36 * g.river_access + 0.18 * g.shore;
+    let slope_damp = if folk.tolerates_alpine {
+        1.0
+    } else {
+        1.0 / (1.0 + 4.5 * g.slope)
+    };
+    base * valley * slope_damp
+}
+
+fn culture_drag(g: &PointGround) -> f64 {
+    1.0 + 6.5 * g.slope
+        + if g.relief == Relief::Mountain {
+            0.70
+        } else {
+            0.
+        }
+}
+
+fn culture_toll(reader: &GroundReader<'_>, a: &CultureSample, b: &CultureSample) -> f64 {
+    if b.ground.hard_unpeopled || b.ground.in_lake {
         return f64::INFINITY;
     }
-    let mut toll = 0.;
-    if (a.height_m >= 1_200.) != (b.height_m >= 1_200.)
-        || (a.relief == Relief::Mountain && b.relief != Relief::Mountain)
-        || (a.relief != Relief::Mountain && b.relief == Relief::Mountain)
+    let climb = (b.ground.height_m - a.ground.height_m).max(0.);
+    let mut toll = climb * 38. + (a.ground.height_m - b.ground.height_m).abs() * 12.;
+    let crosses_tier = [850., 1_300., 1_900.]
+        .into_iter()
+        .any(|t| (a.ground.height_m >= t) != (b.ground.height_m >= t));
+    if crosses_tier
+        || (a.ground.relief == Relief::Mountain) != (b.ground.relief == Relief::Mountain)
     {
         toll += CREST_TOLL_M;
+    } else if (a.ground.relief == Relief::Upland) != (b.ground.relief == Relief::Upland) {
+        toll += UPLAND_TOLL_M;
     }
-    if (a.moisture < 0.25) != (b.moisture < 0.25) {
+    let river = reader.river_barrier(a.point, b.point);
+    if river > 0. {
+        toll += river * RIVER_TOLL_M;
+    }
+    if a.ground.region_id != 0
+        && b.ground.region_id != 0
+        && a.ground.region_id != b.ground.region_id
+    {
+        toll += REGION_TOLL_M;
+    }
+    if (a.ground.moisture < 0.25) != (b.ground.moisture < 0.25) {
         toll += ARID_TOLL_M;
     }
     toll
@@ -433,14 +490,27 @@ fn form_heartland(
         area: &land.geometry,
         parts: &[],
     };
+    let detail = inputs.terrain.map(crate::elevation::Terrain::detail);
     let style = Style {
         purpose: "culture heartland",
         seed: inputs.seed ^ ((ci as u64 + 1) * 0x9e37_79b9),
         mesh_m,
-        sample: &|p| Ok(reader.at(p)?.unwrap_or_default()),
-        favour: &|g| seed.folk.ground_favour(g).clamp(0., 1.),
-        toll: &|a, b| culture_toll(a, b),
-        drag: None,
+        detail: detail.as_ref(),
+        sample: &|p| {
+            Ok(CultureSample {
+                point: p,
+                ground: reader.at(p)?.unwrap_or_default(),
+            })
+        },
+        favour: &|s| {
+            if s.ground.hard_unpeopled || s.ground.in_lake {
+                0.
+            } else {
+                1.
+            }
+        },
+        toll: &|a, b| culture_toll(reader, a, b),
+        drag: Some(&|s, _| culture_drag(&s.ground)),
         seeds: vec![Seed {
             at: seed.origin,
             cause: Some(seed.id),
@@ -452,7 +522,9 @@ fn form_heartland(
         pace,
         warp,
     };
-    let places = forming::form(inputs.kernel, &ground, &style)?;
+    let places = forming::form_by_seed(inputs.kernel, &ground, &style, &|_, s| {
+        culture_seed_favour(&seed.folk, &s.ground)
+    })?;
     let Some(place) = places.into_iter().next() else {
         return Ok(None);
     };
@@ -511,7 +583,14 @@ fn collect_tradition_parts(
         }
     }
     if chief != Living::Fishing {
-        let edge = capped_edge(inputs.seed, "coast tradition", COAST_TRADITION_M, mesh_m);
+        let detail = inputs.terrain.map(crate::elevation::Terrain::detail);
+        let edge = capped_edge(
+            inputs.seed,
+            "coast tradition",
+            COAST_TRADITION_M,
+            mesh_m,
+            detail.as_ref(),
+        );
         if let Some(shore_band) =
             forming::shore(k, land_geom, &|_, _| COAST_TRADITION_M, true, &edge)?
         {
@@ -639,7 +718,14 @@ fn add_river_tradition(
         return Ok(());
     }
     let multi = Geometry::MultiLineString { coordinates: lines };
-    let edge = capped_edge(inputs.seed, "river tradition", RIVER_TRADITION_M, mesh_m);
+    let detail = inputs.terrain.map(crate::elevation::Terrain::detail);
+    let edge = capped_edge(
+        inputs.seed,
+        "river tradition",
+        RIVER_TRADITION_M,
+        mesh_m,
+        detail.as_ref(),
+    );
     if let Some(band) = forming::corridor(k, &multi, &|_, _| RIVER_TRADITION_M, &edge)? {
         if let Some(ov) = k
             .overlay(remaining, &band, Overlay::Intersection)?

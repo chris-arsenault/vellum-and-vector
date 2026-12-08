@@ -20,9 +20,11 @@
 //! Forms return ground; a process clips, joins and takes ground away with the kernel.
 use super::lattice::Lattice;
 use super::outline::{square, valid};
+use super::refine::AdaptiveLevel;
 use super::*;
+use crate::detail::DetailMap;
 use crate::hydrology::Outline;
-use atlas_map::{spatial::Overlay, Position};
+use atlas_map::{spatial::Overlay, Bounds, Position};
 
 /// Swells in a form's edge noise: four, each half as broad and strong as the last.
 const EDGE_SWELLS: usize = 4;
@@ -36,8 +38,6 @@ const CAP_SIDES: usize = 16;
 /// Corner cosine below which a path vertex is always sampled so sharp corners and
 /// headlands keep their tip.
 const SHARP_CORNER_DOT: f64 = 0.85;
-/// Segment-direction cosine below which a rounded elbow disc is placed at a bend.
-const BEND_JOIN_DOT: f64 = 0.998;
 /// Rays a halo is drawn with.
 const HALO_RAYS: usize = 72;
 
@@ -52,6 +52,7 @@ pub struct Edge<'a> {
     pub pull_m: f64,
     pub scale_m: f64,
     pub mesh_m: f64,
+    pub detail: Option<&'a DetailMap>,
 }
 /// How far the world's noise moves an edge on a map, in the map's terrain readings, and
 /// the breadth of its swells: enough that an edge never reads as drawn with a compass,
@@ -67,11 +68,50 @@ impl<'a> Edge<'a> {
             pull_m: MAP_EDGE_PULL * mesh_m,
             scale_m: MAP_EDGE_SCALE * mesh_m,
             mesh_m,
+            detail: None,
         }
     }
-    /// The narrowest ground a form draws: a quarter of the map's reading.
-    fn finest(&self) -> f64 {
-        0.25 * self.mesh_m
+    /// The world's adaptive edge noise for `purpose` guided by `detail`.
+    pub fn of_detail(seed: u64, purpose: &'a str, detail: &'a DetailMap) -> Self {
+        let base_m = detail.base_m();
+        Self {
+            seed,
+            purpose,
+            pull_m: MAP_EDGE_PULL * base_m,
+            scale_m: MAP_EDGE_SCALE * base_m,
+            mesh_m: base_m,
+            detail: Some(detail),
+        }
+    }
+    /// Unwarped contour/form edge guided by `detail`.
+    pub fn still_detail(seed: u64, purpose: &'a str, detail: &'a DetailMap) -> Self {
+        Self {
+            seed,
+            purpose,
+            pull_m: 0.,
+            scale_m: 0.,
+            mesh_m: detail.base_m(),
+            detail: Some(detail),
+        }
+    }
+    /// Unwarped contour/form edge at uniform `mesh_m`.
+    pub fn still(seed: u64, purpose: &'a str, mesh_m: f64) -> Self {
+        Self {
+            seed,
+            purpose,
+            pull_m: 0.,
+            scale_m: 0.,
+            mesh_m,
+            detail: None,
+        }
+    }
+    pub(crate) fn local_mesh_m(&self, p: Point) -> f64 {
+        self.detail
+            .map_or(self.mesh_m, |d| d.at(p).min(self.mesh_m))
+    }
+    /// The narrowest ground a form draws at `p`: a quarter of the local reading.
+    fn finest_at(&self, p: Point) -> f64 {
+        0.25 * self.local_mesh_m(p)
     }
     fn noise(&self) -> Option<Noise> {
         (self.pull_m > 0. && self.scale_m > 0.).then(|| {
@@ -82,9 +122,27 @@ impl<'a> Edge<'a> {
             )
         })
     }
+    fn fine_noise(&self) -> Option<Noise> {
+        let dm = self.detail.filter(|d| d.max_octaves() > 0)?;
+        (self.pull_m > 0. && self.mesh_m > 0.).then(|| {
+            Noise::new(
+                Chance::for_seed(self.seed, self.purpose).nth(7),
+                self.mesh_m,
+                (dm.max_octaves() as usize).clamp(1, EDGE_SWELLS),
+            )
+        })
+    }
     /// Metres the noise moves an edge at `p`, outward positive.
-    fn shift(&self, noise: Option<&Noise>, p: Point) -> f64 {
-        noise.map_or(0., |n| self.pull_m * n.signed(p))
+    fn shift(&self, noise: Option<&Noise>, fine: Option<&Noise>, p: Point) -> f64 {
+        let Some(dm) = self.detail else {
+            return noise.map_or(0., |n| self.pull_m * n.signed(p));
+        };
+        let ratio = (dm.at(p) / dm.base_m().max(1e-3)).clamp(1. / 32., 1.);
+        let local_pull = self.pull_m * ratio;
+        let share = (1. - ratio).clamp(0., 1.);
+        let coarse_v = noise.map_or(0., |n| n.signed(p));
+        let fine_v = fine.map_or(coarse_v, |fn_| fn_.signed(p));
+        local_pull * ((1. - 0.55 * share) * coarse_v + 0.55 * share * fine_v)
     }
 }
 
@@ -92,6 +150,7 @@ struct CorridorSampler<'a> {
     width: &'a dyn Fn(Point, f64) -> f64,
     edge: &'a Edge<'a>,
     noise: Option<Noise>,
+    fine_noise: Option<Noise>,
     noise_step: f64,
 }
 struct CorridorWalk<'a> {
@@ -102,8 +161,12 @@ struct CorridorWalk<'a> {
 impl CorridorSampler<'_> {
     fn radius(&self, p: Point, along: f64) -> Option<f64> {
         let asked = (self.width)(p, along);
-        (asked >= self.edge.finest())
-            .then(|| (asked + self.edge.shift(self.noise.as_ref(), p)).max(LEAST_SHARE * asked))
+        (asked >= self.edge.finest_at(p)).then(|| {
+            let s = self
+                .edge
+                .shift(self.noise.as_ref(), self.fine_noise.as_ref(), p);
+            (asked + s).max(LEAST_SHARE * asked)
+        })
     }
     fn path(&self, pts: &[Point], pieces: &mut Vec<Geometry>) {
         if pts.len() == 1 {
@@ -152,10 +215,15 @@ impl CorridorSampler<'_> {
             let p = [a[0] + f * dx, a[1] + f * dy];
             if let Some(r) = self.radius(p, along + t) {
                 walk.run.push((p, r));
-                walk.next_at += (r * 0.5).min(self.noise_step).max(self.edge.finest());
+                let local_noise = if self.noise_step.is_finite() {
+                    self.noise_step.min(0.75 * self.edge.local_mesh_m(p))
+                } else {
+                    f64::INFINITY
+                };
+                walk.next_at += (r * 0.5).min(local_noise).max(self.edge.finest_at(p));
             } else {
                 flush_corridor_run(&mut walk.run, walk.pieces);
-                walk.next_at += self.edge.finest().max(length / 16.).max(1.);
+                walk.next_at += self.edge.finest_at(p).max(length / 16.).max(1.);
             }
         }
     }
@@ -173,6 +241,7 @@ pub fn corridor(
         width,
         edge,
         noise: edge.noise(),
+        fine_noise: edge.fine_noise(),
         noise_step: if edge.pull_m > 0. && edge.scale_m > 0. {
             edge.scale_m * 0.5
         } else {
@@ -196,8 +265,9 @@ fn flush_corridor_run(run: &mut Vec<(Point, f64)>, pieces: &mut Vec<Geometry>) {
         run.clear();
         return;
     }
-    pieces.push(disc_poly(run[0].0, run[0].1));
-    let mut prev_dir: Option<Point> = None;
+    let mut first_normal: Option<(Point, f64, Point)> = None;
+    let mut prev_dir: Option<(Point, Point)> = None;
+    let mut last_normal: Option<(Point, f64, Point)> = None;
     for w in run.windows(2) {
         let ((a, ra), (b, rb)) = (w[0], w[1]);
         let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
@@ -207,25 +277,97 @@ fn flush_corridor_run(run: &mut Vec<(Point, f64)>, pieces: &mut Vec<Geometry>) {
         }
         let dir = [dx / len, dy / len];
         let n = [-dir[1], dir[0]];
-        pieces.push(tapered_quad(a, ra, b, rb, n));
-        if prev_dir.is_some_and(|pd| pd[0] * dir[0] + pd[1] * dir[1] < BEND_JOIN_DOT) {
-            pieces.push(disc_poly(a, ra));
+        if first_normal.is_none() {
+            first_normal = Some((a, ra, n));
         }
-        prev_dir = Some(dir);
+        if let Some((pdir, pn)) = prev_dir {
+            let dot = pdir[0] * dir[0] + pdir[1] * dir[1];
+            let cross = pdir[0] * dir[1] - pdir[1] * dir[0];
+            if dot < -0.999 {
+                pieces.push(disc_poly(a, ra));
+            } else if cross > 1e-9 {
+                // Left turn (CCW): outer bend sweeps CCW from -pn to -n.
+                let angle = cross.atan2(dot);
+                pieces.push(bend_wedge(a, ra, [-pn[0], -pn[1]], [-n[0], -n[1]], angle));
+            } else if cross < -1e-9 {
+                // Right turn (CW): outer bend sweeps CCW from +n to +pn.
+                let angle = (-cross).atan2(dot);
+                pieces.push(bend_wedge(a, ra, n, pn, angle));
+            }
+        }
+        pieces.push(tapered_quad(a, ra, b, rb, n));
+        prev_dir = Some((dir, n));
+        last_normal = Some((b, rb, n));
     }
-    if let Some(&(end, r)) = run.last() {
-        pieces.push(disc_poly(end, r));
+    if let (Some((a0, r0, n0)), Some((ak, rk, nk))) = (first_normal, last_normal) {
+        pieces.push(semicircle_cap(a0, r0, n0));
+        pieces.push(semicircle_cap(ak, rk, [-nk[0], -nk[1]]));
+    } else {
+        pieces.push(disc_poly(run[0].0, run[0].1));
     }
     run.clear();
 }
 
 fn tapered_quad(a: Point, ra: f64, b: Point, rb: f64, n: Point) -> Geometry {
     let v0 = Position::XY([a[0] + ra * n[0], a[1] + ra * n[1]]);
+    let va = Position::XY(a);
     let v1 = Position::XY([a[0] - ra * n[0], a[1] - ra * n[1]]);
     let v2 = Position::XY([b[0] - rb * n[0], b[1] - rb * n[1]]);
+    let vb = Position::XY(b);
     let v3 = Position::XY([b[0] + rb * n[0], b[1] + rb * n[1]]);
     Geometry::Polygon {
-        coordinates: vec![vec![v0, v1, v2, v3, v0]],
+        coordinates: vec![vec![v0, va, v1, v2, vb, v3, v0]],
+    }
+}
+
+/// Watertight CCW circular-arc sector bridging the outer corner `c + r * start_n` to
+/// `c + r * end_n` across `angle` radians (`0 < angle < pi`). Intermediate arc vertices
+/// use the circumscribed radius so no chord ever undercuts `r`.
+fn bend_wedge(c: Point, r: f64, start_n: Point, end_n: Point, angle: f64) -> Geometry {
+    let step_angle = std::f64::consts::TAU / CAP_SIDES as f64;
+    let steps = (angle / step_angle).ceil().max(1.) as usize;
+    let r_mid = r / (0.5 * angle / steps as f64).cos().max(0.5);
+    let base = start_n[1].atan2(start_n[0]);
+    let mut ring = Vec::with_capacity(steps + 3);
+    ring.push(Position::XY(c));
+    ring.push(Position::XY([c[0] + r * start_n[0], c[1] + r * start_n[1]]));
+    for i in 1..steps {
+        let a = base + angle * (i as f64 / steps as f64);
+        ring.push(Position::XY([
+            c[0] + r_mid * a.cos(),
+            c[1] + r_mid * a.sin(),
+        ]));
+    }
+    ring.push(Position::XY([c[0] + r * end_n[0], c[1] + r * end_n[1]]));
+    ring.push(ring[0]);
+    Geometry::Polygon {
+        coordinates: vec![ring],
+    }
+}
+
+/// Watertight CCW semicircular endcap sweeping `pi` radians from `c + r * start_n` to
+/// `c - r * start_n`, sharing its exact diameter chord with the adjacent `tapered_quad`.
+fn semicircle_cap(c: Point, r: f64, start_n: Point) -> Geometry {
+    let half_sides = (CAP_SIDES / 2).max(4);
+    let r_mid = r
+        / (0.5 * std::f64::consts::PI / half_sides as f64)
+            .cos()
+            .max(0.5);
+    let base = start_n[1].atan2(start_n[0]);
+    let mut ring = Vec::with_capacity(half_sides + 3);
+    ring.push(Position::XY(c));
+    ring.push(Position::XY([c[0] + r * start_n[0], c[1] + r * start_n[1]]));
+    for i in 1..half_sides {
+        let a = base + std::f64::consts::PI * (i as f64 / half_sides as f64);
+        ring.push(Position::XY([
+            c[0] + r_mid * a.cos(),
+            c[1] + r_mid * a.sin(),
+        ]));
+    }
+    ring.push(Position::XY([c[0] - r * start_n[0], c[1] - r * start_n[1]]));
+    ring.push(ring[0]);
+    Geometry::Polygon {
+        coordinates: vec![ring],
     }
 }
 
@@ -296,16 +438,19 @@ pub fn halo(
     edge: &Edge<'_>,
 ) -> Result<Option<Geometry>, String> {
     let noise = edge.noise();
+    let fine = edge.fine_noise();
+    let mult = (edge.mesh_m / edge.local_mesh_m(at).max(1e-3)).round() as usize;
+    let rays = (HALO_RAYS * mult.clamp(1, 4)).min(HALO_RAYS * 4);
     let mut ring = vec![];
-    for n in 0..HALO_RAYS {
-        let a = std::f64::consts::TAU * n as f64 / HALO_RAYS as f64;
+    for n in 0..rays {
+        let a = std::f64::consts::TAU * n as f64 / rays as f64;
         let dir = [a.cos(), a.sin()];
         let asked = reach(dir);
         if asked <= 0. {
             continue;
         }
         let rim = [at[0] + dir[0] * asked, at[1] + dir[1] * asked];
-        let r = (asked + edge.shift(noise.as_ref(), rim)).max(LEAST_SHARE * asked);
+        let r = (asked + edge.shift(noise.as_ref(), fine.as_ref(), rim)).max(LEAST_SHARE * asked);
         ring.push([at[0] + dir[0] * r, at[1] + dir[1] * r]);
     }
     if ring.len() < 3 {
@@ -331,8 +476,13 @@ pub fn level(
     contour: Contour,
     edge: &Edge<'_>,
 ) -> Result<Option<Geometry>, String> {
+    let base_mesh = if contour.mesh_m > 0. {
+        contour.mesh_m
+    } else {
+        edge.mesh_m
+    };
     let jitter = Chance::for_seed(edge.seed, "forming lattice");
-    let mesh = Lattice::laid(k, area, contour.mesh_m, jitter)?;
+    let mesh = Lattice::laid(k, area, base_mesh, jitter)?;
     let sign = if contour.above { 1. } else { -1. };
     let mut values = vec![-1.; mesh.len()];
     for i in 0..mesh.len() {
@@ -341,20 +491,28 @@ pub fn level(
             values[i] = if v == 0. { -f64::EPSILON } else { v };
         }
     }
-    let owner = |i: usize| (values[i] > 0.).then_some(0u32);
     let mut outline = Outline::default();
-    for q in 0..mesh.len() {
-        square(&mesh, &values, &owner, q, &mut outline);
+    if let Some(dm) = edge.detail.filter(|d| d.max_octaves() > 0) {
+        let mut adaptive = AdaptiveLevel::new(&mesh, &values, dm, field, (contour.level, sign));
+        for q in 0..mesh.len() {
+            adaptive.emit_square(q, &mut outline)?;
+        }
+    } else {
+        let owner = |i: usize| (values[i] > 0.).then_some(0u32);
+        for q in 0..mesh.len() {
+            square(&mesh, &values, &owner, q, &mut outline);
+        }
     }
     let rings: Vec<Vec<Point>> = outline
         .rings()?
         .into_iter()
-        .map(|r| warp_ring(&r, edge, contour.mesh_m))
+        .map(|r| warp_ring(&r, edge, base_mesh))
         .collect();
     let Some(g) = valid(k, rings)? else {
         return Ok(None);
     };
-    Ok(k.overlay(&g, area, Overlay::Intersection)?
+    Ok(k.prepare_area(area)?
+        .intersection(&g)?
         .and_then(atlas_map::regions::polygon))
 }
 /// The ground of `area` where `field` stands from `from` up to `to`, each bound optional:
@@ -399,16 +557,25 @@ fn warp_ring(ring: &[Point], edge: &Edge<'_>, mesh_m: f64) -> Vec<Point> {
     let swells = ((edge.scale_m / mesh_m).log2().floor() as i64 + 1).clamp(1, WARP_SWELLS) as usize;
     let warp = Warp::new([chance.nth(2), chance.nth(3)], edge.scale_m, swells);
     let pull = edge.pull_m.min(WARP_SLOPE * edge.scale_m);
-    let gap = mesh_m / 4.;
     let mut out = vec![];
     for (i, &a) in ring.iter().enumerate() {
         let b = ring[(i + 1) % ring.len()];
+        let seg_b = Bounds(
+            a[0].min(b[0]),
+            a[1].min(b[1]),
+            a[0].max(b[0]),
+            a[1].max(b[1]),
+        );
+        let local_m = edge
+            .detail
+            .map_or(mesh_m, |d| d.finest_in(seg_b).min(mesh_m));
+        let gap = (local_m / 4.).max(1e-3);
         let n = ((b[0] - a[0]).hypot(b[1] - a[1]) / gap).ceil().max(1.) as usize;
         for s in 0..n {
             let t = s as f64 / n as f64;
             let p = [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
-            let [e, nn] = warp.pull(p);
-            out.push([p[0] + pull * e, p[1] + pull * nn]);
+            let [de, dn] = warp.pull(p);
+            out.push([p[0] + pull * de, p[1] + pull * dn]);
         }
     }
     out
@@ -584,4 +751,51 @@ fn union(k: &dyn SpatialKernel, shapes: &[Geometry]) -> Result<Option<Geometry>,
         return Ok(None);
     }
     Ok(k.union_all(shapes)?.and_then(atlas_map::regions::polygon))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use atlas_gis::geometry::NativeGeos;
+
+    #[test]
+    fn gentle_corridor_bends_form_a_single_watertight_polygon_without_slits() {
+        let k = NativeGeos::new(0.01).unwrap();
+        // 16 segments turning 2 degrees per bend (cos 2 deg = 0.99939 > old 0.998 cutoff),
+        // which previously left 15 razor-thin outer V-slits reaching the centerline.
+        let r_arc = 1_500_000.0_f64;
+        let step_rad = 2.0_f64.to_radians();
+        let coords: Vec<Position> = (0..=16)
+            .map(|i| {
+                let a = i as f64 * step_rad;
+                Position::XY([r_arc * a.cos(), r_arc * a.sin()])
+            })
+            .collect();
+        let line = Geometry::LineString {
+            coordinates: coords,
+        };
+        let half_w = 50_000.0;
+        let still = Edge::still(7, "corridor bend test", 10_000.);
+        let poly = corridor(&k, &line, &|_, _| half_w, &still)
+            .unwrap()
+            .expect("corridor polygon");
+        match &poly {
+            Geometry::Polygon { coordinates } => {
+                assert_eq!(
+                    coordinates.len(),
+                    1,
+                    "corridor must have no interior slit holes"
+                );
+            }
+            other => panic!("expected single Polygon, got {other:?}"),
+        }
+        let line_len = k.length(&line).unwrap();
+        let boundary = k.boundary(&poly).unwrap().expect("boundary");
+        let perim = k.length(&boundary).unwrap();
+        let expected_perim = 2.0 * line_len + std::f64::consts::TAU * half_w;
+        assert!(
+            (perim - expected_perim).abs() < 0.04 * expected_perim,
+            "perimeter {perim:.0} m should match watertight ribbon {expected_perim:.0} m (no V-slits)"
+        );
+    }
 }

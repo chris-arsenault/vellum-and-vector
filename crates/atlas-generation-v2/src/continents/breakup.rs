@@ -25,11 +25,11 @@ fn crossing(
         )
     };
     // A break follows weakness in the crust, not a straight line: the conjugate shores
-    // keep matching bulges and re-entrants down to a few hundredths of the mainland.
-    let bend = roll.noise(0.27, 7);
-    let mut ring: Vec<_> = (-120..=120)
+    // keep matching bulges and re-entrants down to a few thousandths of the mainland.
+    let bend = roll.noise(0.27, 9);
+    let mut ring: Vec<_> = (-360..=360)
         .map(|i| {
-            let u = f64::from(i) / 100.;
+            let u = f64::from(i) / 300.;
             point(u, 0.16 * bend.signed([u, 0.]))
         })
         .collect();
@@ -313,7 +313,7 @@ pub(super) fn embayment(
 
 pub(super) fn islands(
     k: &dyn SpatialKernel,
-    coord: WorldFrame,
+    (coord, scale): (WorldFrame, Scale),
     seed: u64,
     c: &CoastControls,
     world: &mut Continents,
@@ -324,6 +324,11 @@ pub(super) fn islands(
     }
     let draw = Chance::for_seed(seed, "offshore island systems");
     let frame = coord.bounds;
+    let finest_m = if scale.adaptive_multiplier(None) > 1 {
+        scale.measures(frame, None).finest_spacing()
+    } else {
+        0.
+    };
     let coast = match coord.width() {
         Some(w) => world
             .in_chart(
@@ -344,6 +349,7 @@ pub(super) fn islands(
         c,
         coast: &coast,
         draw,
+        finest_m,
     };
     sites.shelf_chains(world, &mut groups)?;
     sites.ocean_tracks(&mut groups)?;
@@ -405,6 +411,7 @@ struct Islands<'a> {
     c: &'a CoastControls,
     coast: &'a CoastIndex,
     draw: Chance,
+    finest_m: f64,
 }
 impl Islands<'_> {
     fn shelf_chains(&self, world: &Continents, groups: &mut Vec<Landmass>) -> Result<(), String> {
@@ -416,6 +423,7 @@ impl Islands<'_> {
             c,
             coast,
             draw,
+            ..
         } = *self;
         // Ribbons of continental crust parallel the shelf edge. Their islands share
         // the mainland shelf group even when individual shoals do not emerge.
@@ -447,12 +455,13 @@ impl Islands<'_> {
                     let d = sign * spacing * 1.8;
                     let at = [p[0] - s * d, p[1] + cos * d];
                     if coast.distance(at)? < -size * 1.8 && coord.margin(at) > size * 1.8 {
-                        islands.push(lobe(
+                        islands.push(lobe_at_scale(
                             at,
                             [size * 1.55, size * 0.65],
                             angle,
                             seed.wrapping_add(i as u64),
                             c.roughness,
+                            self.finest_m,
                         ));
                         break;
                     }
@@ -481,6 +490,7 @@ impl Islands<'_> {
             c,
             coast,
             draw,
+            ..
         } = *self;
         // The youngest volcano emerges at the head of a plate-motion track.
         // The submerged older edifices remain available to geological structure.
@@ -513,12 +523,13 @@ impl Islands<'_> {
                 heading: plume.angle([5., 0.]),
             };
             let mut track = vec![head];
-            let mut islands = vec![lobe(
+            let mut islands = vec![lobe_at_scale(
                 head,
                 [radius, radius * 0.85],
                 walker.heading,
                 seed.wrapping_add(i as u64),
                 c.roughness,
+                self.finest_m,
             )];
             let emerged = 1 + plume.one_of([6., 0.], 3);
             for j in 1..(emerged + 5) {
@@ -531,12 +542,13 @@ impl Islands<'_> {
                 track.push(walker.point);
                 if j < emerged {
                     let size = radius * 0.69_f64.powi(j as i32);
-                    islands.push(lobe(
+                    islands.push(lobe_at_scale(
                         walker.point,
                         [size, size * 0.78],
                         walker.heading,
                         plume.nth(j as i32).seed() as u32 as u64,
                         c.roughness,
+                        self.finest_m,
                     ));
                 }
             }

@@ -20,6 +20,7 @@ use atlas_gis::geometry::NativeGeos;
 use atlas_map::regions::rectangle;
 use std::sync::Arc;
 
+#[allow(clippy::too_many_arguments)]
 fn rect_region(
     name: &str,
     b: Bounds,
@@ -192,6 +193,7 @@ fn unpeopled_ground_stays_empty_and_lands_do_not_overlap() {
         kernel: &k,
         frame,
         wrap: None,
+        terrain: None,
         continents: &continents,
         natural: &natural,
         biomes: None,
@@ -201,7 +203,6 @@ fn unpeopled_ground_stays_empty_and_lands_do_not_overlap() {
         magic: &magic,
         families: None,
         chronicle: Some(&chron),
-        mesh_m: 45_000.,
         lineage: Lineage::of_world(11),
         seed: 11,
     };
@@ -290,6 +291,7 @@ fn isolationist_heartland_stays_pure_and_open_frontier_reaches_further() {
         kernel: &k,
         frame,
         wrap: None,
+        terrain: None,
         continents: &continents,
         natural: &natural,
         biomes: None,
@@ -299,7 +301,6 @@ fn isolationist_heartland_stays_pure_and_open_frontier_reaches_further() {
         magic: &magic,
         families: None,
         chronicle: Some(&chron),
-        mesh_m: 35_000.,
         lineage: Lineage::of_world(23),
         seed: 23,
     };
@@ -391,6 +392,7 @@ fn familiar_zero_synthesizes_emergent_folks_and_diversity_scales_rural_homelands
         kernel: &k,
         frame,
         wrap: None,
+        terrain: None,
         continents: &continents,
         natural: &natural,
         biomes: None,
@@ -400,7 +402,6 @@ fn familiar_zero_synthesizes_emergent_folks_and_diversity_scales_rural_homelands
         magic: &magic,
         families: None,
         chronicle: None,
-        mesh_m: 60_000.,
         lineage: Lineage::of_world(31),
         seed: 31,
     };
@@ -517,6 +518,7 @@ fn three_culture_sea_port_crystallizes_blend_and_common_tongue() {
         kernel: &k,
         frame,
         wrap: None,
+        terrain: None,
         continents: &continents,
         natural: &natural,
         biomes: None,
@@ -526,7 +528,6 @@ fn three_culture_sea_port_crystallizes_blend_and_common_tongue() {
         magic: &magic,
         families: None,
         chronicle: Some(&chron),
-        mesh_m: 35_000.,
         lineage: Lineage::of_world(41),
         seed: 41,
     };
@@ -640,6 +641,7 @@ fn spreading_faith_crosses_borders_syncretizes_and_schisms_causally() {
         kernel: &k,
         frame,
         wrap: None,
+        terrain: None,
         continents: &continents,
         natural: &natural,
         biomes: None,
@@ -649,7 +651,6 @@ fn spreading_faith_crosses_borders_syncretizes_and_schisms_causally() {
         magic: &magic,
         families: None,
         chronicle: Some(&chron),
-        mesh_m: 35_000.,
         lineage: Lineage::of_world(53),
         seed: 53,
     };
@@ -708,4 +709,225 @@ fn spreading_faith_crosses_borders_syncretizes_and_schisms_causally() {
             .unwrap();
     assert_eq!(inherited.folk.len(), high_reach.folk.len());
     assert!(!inherited.lands.is_empty());
+}
+
+fn ridge_terrain(frame: Bounds, mountain_box: Bounds) -> crate::elevation::Terrain {
+    use crate::{
+        elevation::{RegionalGrade, Terrain},
+        landforms::Landforms,
+        structure::Structure,
+    };
+    let pad = Bounds(
+        frame.0 - 250_000.,
+        frame.1 - 250_000.,
+        frame.2 + 250_000.,
+        frame.3 + 250_000.,
+    );
+    Terrain {
+        earthworks: vec![],
+        geography: None,
+        sampling_metres: Some(4_000.),
+        adaptive_multiplier: None,
+        constructed: false,
+        local: false,
+        frame,
+        footprint: None,
+        wavelength: 120_000.,
+        belt_width: None,
+        seed: 17,
+        roughness: 0.,
+        continents: Arc::new(Continents {
+            land: vec![landmass("inland", pad)],
+        }),
+        structure: Arc::new(Structure {
+            provinces: vec![],
+            belts: vec![],
+        }),
+        forms: Arc::new(Landforms { forms: vec![] }),
+        anchors: vec![],
+        grades: vec![RegionalGrade {
+            id: Id::from_name("spine"),
+            outline: rectangle(mountain_box),
+            height: 2_600.,
+            feather: 24_000.,
+        }],
+        parent: None,
+    }
+}
+
+fn trunk_river(a: Point, b: Point) -> WaterNetwork {
+    use crate::hydrology::{Outlet, OutletKind, Reach};
+    WaterNetwork {
+        reaches: vec![Reach {
+            id: Id::from_name("trunk"),
+            pinned: false,
+            downstream: None,
+            outlet: Outlet {
+                id: Id::from_name("mouth"),
+                kind: OutletKind::Ocean,
+                position: a,
+            },
+            geometry: Geometry::LineString {
+                coordinates: vec![Position::XY(b), Position::XY(a)],
+            },
+            contributing_area_m2: 1.8e11,
+            runoff_m3_s: 1_500.,
+            perennial: true,
+            width_m: 220.,
+            depth_m: 4.5,
+            stages_m: [110., 90.],
+            slope: 0.0004,
+            metric: false,
+        }],
+        ..Default::default()
+    }
+}
+
+#[test]
+fn culture_land_and_hub_halos_deform_along_valley_and_arrest_at_mountain_and_river() {
+    use crate::civilization::chronicle::{
+        CandidateLocus, ChronicleCorridor, CorridorKind, EdgeMode, LocusKind,
+    };
+    let k = NativeGeos::new(0.01).unwrap();
+    let frame = Bounds(0., 0., 900_000., 800_000.);
+    let natural = NaturalRegions {
+        regions: vec![rect_region(
+            "plain",
+            frame,
+            Relief::Plain,
+            Warmth::Temperate,
+            Wetness::Humid,
+            0.,
+            130.,
+            vec![],
+        )],
+        ..Default::default()
+    };
+    let terrain = ridge_terrain(frame, Bounds(485_000., -100_000., 610_000., 900_000.));
+    let water = trunk_river([0., 388_000.], [560_000., 388_000.]);
+    let magic = Magic::from_products(vec![]);
+
+    let hub = [445_000., 405_000.];
+    let west_market = [160_000., 405_000.];
+    let east_seat = [830_000., 405_000.];
+    let p1 = Id::from_name("west-folk");
+    let p2 = Id::from_name("east-folk");
+    let p3 = Id::from_name("river-folk");
+    let loc_w = Id::from_name("loc-west");
+    let loc_e = Id::from_name("loc-east");
+    let make_locus = |id: Id, at: Point| CandidateLocus {
+        id,
+        at,
+        primary: LocusKind::RegionHeart,
+        tags: vec![LocusKind::RegionHeart],
+        region: Some(0),
+        landmass: Some(0),
+        island: false,
+        partner: None,
+        reach: None,
+        commodity: None,
+        crafts: vec![],
+        quality: 0.8,
+        causes: vec![],
+        authored: None,
+    };
+    let mut hp1 = simple_people("west-folk", Ancestry::Human, 0, 0.85, Governance::Merchants);
+    hp1.seat_locus = Some(loc_w);
+    let mut hp2 = simple_people("east-folk", Ancestry::Human, 0, 0.75, Governance::Kingship);
+    hp2.seat_locus = Some(loc_e);
+    let mut hp3 = simple_people(
+        "river-folk",
+        Ancestry::Halfling,
+        0,
+        0.85,
+        Governance::Council,
+    );
+    hp3.seat_locus = Some(loc_w);
+
+    let chron = WorldChronicle {
+        loci: vec![make_locus(loc_w, hub), make_locus(loc_e, east_seat)],
+        peoples: vec![hp1, hp2, hp3],
+        places: vec![
+            simple_place(
+                "river-gate",
+                hub,
+                PlaceRole::Entrepot,
+                Some(p1),
+                vec![p1, p2, p3],
+                vec![],
+            ),
+            simple_place(
+                "downriver-port",
+                west_market,
+                PlaceRole::HomelandSeat,
+                Some(p3),
+                vec![p3],
+                vec![],
+            ),
+        ],
+        corridors: vec![ChronicleCorridor {
+            from: Id::from_name("river-gate"),
+            to: Id::from_name("downriver-port"),
+            mode: EdgeMode::River,
+            kind: CorridorKind::Trade,
+            volume: 1.0,
+            peoples: vec![p1, p3],
+            realms: vec![],
+            waypoints: vec![hub, west_market],
+        }],
+        ..Default::default()
+    };
+
+    let cultures = Cultures::generate_formed(
+        &CultureInputs {
+            kernel: &k,
+            frame,
+            wrap: None,
+            terrain: Some(&terrain),
+            continents: &terrain.continents,
+            natural: &natural,
+            biomes: None,
+            cover: None,
+            wildlife: None,
+            water: &water,
+            magic: &magic,
+            families: None,
+            chronicle: Some(&chron),
+            lineage: Lineage::of_world(47),
+            seed: 47,
+        },
+        &CultureControls {
+            contact: 0.9,
+            ..Default::default()
+        },
+        None,
+    )
+    .unwrap();
+
+    let blend = cultures.blends.first().expect("entrepot blend formed");
+    let bb = k.bounds(&blend.geometry).unwrap();
+    let west_reach = hub[0] - bb.0;
+    let east_reach = bb.2 - hub[0];
+    let north_reach = bb.3 - hub[1];
+    let south_reach = hub[1] - bb.1;
+    assert!(
+        west_reach > 1.6 * east_reach,
+        "hub blend halo must reach >1.6x further along river corridor than into 2600m mountain wall: west={west_reach:.0} m east={east_reach:.0} m"
+    );
+    assert!(
+        north_reach > 1.2 * south_reach,
+        "wide trunk river should retard southward hub blend halo: north={north_reach:.0} m south={south_reach:.0} m"
+    );
+
+    // Euclidean midpoint between hub (445 km) and east_seat (830 km) is x = 637.5 km
+    // (east of the 485..610 km mountain wall), but continuous mountain toll/drag arrests
+    // western cultures inside the mountain spine so east-folk holds the eastern plain.
+    let ix = cultures.lookup(&k).unwrap();
+    assert_eq!(
+        ix.at([640_000., 405_000.])
+            .unwrap()
+            .map(|f| f.people.parent.unwrap_or(f.people.id)),
+        Some(p2),
+        "eastern plain just past mountain spine must belong to east-folk rather than Euclidean west midpoint"
+    );
 }

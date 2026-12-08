@@ -118,15 +118,47 @@ pub const PROMINENCE_CATALOGUE: &[ProminenceSpec] = &[
     spec("rivers", "waterfall", RARE),
     spec("ice", "relict-icefield", RARE),
     // Settlements & fallen seats.
-    spec("settlements", "settlement", standing(Tier::Everyday, 800_000., 2.0)),
-    spec("settlements", "ruin", standing(Tier::Rare, 1_200_000., 1.30)),
+    spec(
+        "settlements",
+        "settlement",
+        standing(Tier::Everyday, 800_000., 2.0),
+    ),
+    spec(
+        "settlements",
+        "ruin",
+        standing(Tier::Rare, 1_200_000., 1.30),
+    ),
     // Landmarks & civic/magical works.
-    spec("landmarks", "temple", seat_standing(Tier::Rare, 1_200_000., 1.5)),
-    spec("landmarks", "palace", seat_standing(Tier::Rare, 1_200_000., 1.5)),
-    spec("landmarks", "great-work", seat_standing(Tier::Rare, 900_000., 1.3)),
-    spec("landmarks", "academy", seat_standing(Tier::Rare, 1_000_000., 1.35)),
-    spec("landmarks", "fortress", seat_standing(Tier::Rare, 1_000_000., 1.35)),
-    spec("landmarks", "battlefield", standing(Tier::Rare, 1_200_000., 1.25)),
+    spec(
+        "landmarks",
+        "temple",
+        seat_standing(Tier::Rare, 1_200_000., 1.5),
+    ),
+    spec(
+        "landmarks",
+        "palace",
+        seat_standing(Tier::Rare, 1_200_000., 1.5),
+    ),
+    spec(
+        "landmarks",
+        "great-work",
+        seat_standing(Tier::Rare, 900_000., 1.3),
+    ),
+    spec(
+        "landmarks",
+        "academy",
+        seat_standing(Tier::Rare, 1_000_000., 1.35),
+    ),
+    spec(
+        "landmarks",
+        "fortress",
+        seat_standing(Tier::Rare, 1_000_000., 1.35),
+    ),
+    spec(
+        "landmarks",
+        "battlefield",
+        standing(Tier::Rare, 1_200_000., 1.25),
+    ),
     spec("landmarks", "sanctuary", RARE),
     spec("landmarks", "dam", RARE),
     spec("landmarks", "forge-hall", RARE),
@@ -310,11 +342,7 @@ mod tests {
         let metropolis_walls = landmark(2, "great-work", [100_800., 100_200.], 220_000.);
         let smaller_rival = landmark(3, "great-work", [400_000., 100_000.], 120_000.);
         let winners: Vec<Id> = standing_out(
-            &[
-                metropolis_palace.clone(),
-                metropolis_walls,
-                smaller_rival,
-            ],
+            &[metropolis_palace.clone(), metropolis_walls, smaller_rival],
             1.,
         )
         .into_iter()
@@ -345,7 +373,10 @@ mod tests {
         ] {
             let p = prominence(layer, kind);
             assert_eq!(p.tier, Tier::Rare, "{layer}/{kind}");
-            assert!(p.standing.is_some(), "{layer}/{kind} should declare standing");
+            assert!(
+                p.standing.is_some(),
+                "{layer}/{kind} should declare standing"
+            );
         }
         let grand = landmark(1, "academy", [100_000., 100_000.], 180_000.);
         let minor = landmark(2, "academy", [300_000., 100_000.], 60_000.);

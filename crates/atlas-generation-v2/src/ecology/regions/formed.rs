@@ -49,13 +49,7 @@ pub(super) fn formed(
     };
     let index = k.index(&shapes)?;
     let piece_at = |p: Point| -> Result<Option<usize>, String> {
-        let [x, y] = p;
-        Ok(index
-            .distances(Bounds(x, y, x, y), Position::XY(p))?
-            .into_iter()
-            .filter(|(_, d)| *d == 0.)
-            .map(|(i, _)| i)
-            .min())
+        Ok(index.covering(Position::XY(p))?.into_iter().min())
     };
     let mut seeds = vec![];
     let mut seeded = vec![];
@@ -81,6 +75,7 @@ pub(super) fn formed(
         purpose: "natural regions",
         seed: id_seed(d.lineage.own("natural regions", "forming")),
         mesh_m: d.fidelity().max(MESH_SIDES * side),
+        detail: Some(d.detail_map()),
         sample: &sample,
         favour: &favour,
         toll: &toll,

@@ -18,6 +18,7 @@ use crate::{
         Biomes, Cover, Habitat, NaturalRegion, NaturalRegions, Place, Places, Relief, SupportKind,
         Warmth, Wetness, Wildlife,
     },
+    elevation::{Evaluator, Terrain},
     hydrology::WaterNetwork,
     spatial::{xy, Point},
 };
@@ -113,6 +114,10 @@ pub struct PointGround {
     pub crafts: [f64; 7],
     /// True inside formed `Wildlife::dangerous` polygons or `Magic` `WildZone`s.
     pub hard_unpeopled: bool,
+    /// True inside a published lake polygon.
+    pub in_lake: bool,
+    /// 1-based `NaturalRegions` place index (`0` when synthetic/unset).
+    pub region_id: u32,
 }
 
 impl Default for PointGround {
@@ -135,6 +140,8 @@ impl Default for PointGround {
             habitat: None,
             crafts: [0.; 7],
             hard_unpeopled: false,
+            in_lake: false,
+            region_id: 0,
         }
     }
 }
@@ -202,6 +209,8 @@ impl PointGround {
             habitat: None,
             crafts,
             hard_unpeopled: false,
+            in_lake: false,
+            region_id: 0,
         }
     }
 }
@@ -238,21 +247,33 @@ struct PreparedCraft {
     strength: f64,
 }
 
+struct RiverSeg {
+    bounds: Bounds,
+    a: Point,
+    b: Point,
+    weight: f64,
+}
+
 /// Fast off-lattice ground evaluator precomputed per [`NaturalRegions`] place (`Region`
-/// and `Body`), plus prepared masks for hard unpeopled zones (`Wildlife::dangerous` and
-/// `Magic` `WildZone`), local magic landscapes, and navigable rivers.
+/// and `Body`), enriched by optional continuous [`Terrain`] height/slope readings,
+/// prepared masks for hard unpeopled zones (`Wildlife::dangerous` and `Magic`
+/// `WildZone`), lakes, local magic landscapes, and major river barriers.
 pub struct GroundReader<'a> {
     places: Places<'a>,
     region_count: usize,
     place_ground: Vec<PointGround>,
+    evaluator: Option<(Evaluator<'a>, crate::detail::DetailMap)>,
     unpeopled: Vec<PreparedZone>,
+    lakes: Vec<PreparedZone>,
     craft_zones: Vec<PreparedCraft>,
     river_bounds: Vec<(Bounds, Point, Point)>,
+    barrier_rivers: Vec<RiverSeg>,
 }
 
 /// Borrowed upstream layers read by [`GroundReader`].
 pub struct GroundInputs<'a> {
     pub kernel: &'a dyn SpatialKernel,
+    pub terrain: Option<&'a Terrain>,
     pub natural: &'a NaturalRegions,
     pub biomes: Option<&'a Biomes>,
     pub cover: Option<&'a Cover>,
@@ -294,16 +315,24 @@ impl<'a> GroundReader<'a> {
             enrich_place(&mut g, region_count + bi, biomes, cover);
             place_ground.push(g);
         }
+        let evaluator = inputs
+            .terrain
+            .and_then(|t| t.evaluator(k).ok().map(|e| (e, t.detail())));
         let unpeopled = build_unpeopled_zones(k, wildlife, magic)?;
+        let lakes = build_lake_zones(k, water)?;
         let craft_zones = build_craft_zones(k, magic)?;
         let river_bounds = collect_navigable_river_segments(water);
+        let barrier_rivers = collect_barrier_river_segments(water);
         Ok(Self {
             places,
             region_count,
             place_ground,
+            evaluator,
             unpeopled,
+            lakes,
             craft_zones,
             river_bounds,
+            barrier_rivers,
         })
     }
 
@@ -317,8 +346,15 @@ impl<'a> GroundReader<'a> {
             Place::Body(b) => self.region_count + b,
         };
         let mut g = self.place_ground.get(idx).copied().unwrap_or_default();
-        if self.in_unpeopled(p)? {
+        g.region_id = idx as u32 + 1;
+        if in_prepared_zones(&self.unpeopled, p)? {
             g.hard_unpeopled = true;
+        }
+        if in_prepared_zones(&self.lakes, p)? {
+            g.in_lake = true;
+        }
+        if let Some((eval, detail)) = &self.evaluator {
+            apply_continuous_terrain(eval, detail.at(p).max(500.), p, &mut g)?;
         }
         self.apply_local_crafts(p, &mut g)?;
         if g.river_access < 0.8 && self.near_navigable_river(p, 25_000.) {
@@ -328,26 +364,90 @@ impl<'a> GroundReader<'a> {
     }
 
     pub fn region_ground(&self, region_idx: usize) -> PointGround {
-        self.place_ground
+        let mut g = self
+            .place_ground
             .get(region_idx)
             .copied()
-            .unwrap_or_default()
+            .unwrap_or_default();
+        g.region_id = region_idx as u32 + 1;
+        g
     }
 
-    fn in_unpeopled(&self, p: Point) -> Result<bool, String> {
-        let mut pt: Option<Geometry> = None;
-        for z in &self.unpeopled {
-            if p[0] >= z.bounds.0 && p[0] <= z.bounds.2 && p[1] >= z.bounds.1 && p[1] <= z.bounds.3
+    /// Barrier weight (`0.0` when none, `0.30..=1.80` by discharge and width) of the
+    /// largest river crossed by the segment `[a, b]`.
+    pub fn river_barrier(&self, a: Point, b: Point) -> f64 {
+        if (b[0] - a[0]).abs() > 1_500_000. {
+            return 0.;
+        }
+        let sb = Bounds(
+            a[0].min(b[0]),
+            a[1].min(b[1]),
+            a[0].max(b[0]),
+            a[1].max(b[1]),
+        );
+        let mut best = 0.0_f64;
+        for seg in &self.barrier_rivers {
+            if !(sb.2 < seg.bounds.0
+                || seg.bounds.2 < sb.0
+                || sb.3 < seg.bounds.1
+                || seg.bounds.3 < sb.1)
+                && segments_cross(a, b, seg.a, seg.b)
             {
-                let g = pt.get_or_insert(Geometry::Point {
-                    coordinates: Position::XY(p),
-                });
-                if z.mask.covers(g)? {
-                    return Ok(true);
-                }
+                best = best.max(seg.weight);
             }
         }
-        Ok(false)
+        best
+    }
+
+    /// March a ray from `origin` along unit vector `dir` until `budget_m` of resistance-
+    /// weighted distance is spent, stopping at sea, lakes, ice, unpeopled zones, steep
+    /// ridges, and wide rivers. Replaces constant-radius `forming::halo` circles.
+    pub fn march_ray(
+        &self,
+        origin: Point,
+        dir: Point,
+        budget_m: f64,
+        step_m: f64,
+        cost_per_m: &dyn Fn(&PointGround, Point) -> f64,
+    ) -> f64 {
+        let step = step_m.clamp(3_000., (budget_m * 0.18).max(4_000.));
+        let max_d = budget_m * 1.75;
+        let mut prev_pt = origin;
+        let mut prev_h = self.at(origin).ok().flatten().map_or(0., |g| g.height_m);
+        let mut spent = 0.0_f64;
+        let mut reached = step * 0.5;
+        let mut d = step;
+        while d <= max_d {
+            let pt = [origin[0] + dir[0] * d, origin[1] + dir[1] * d];
+            let Some(g) = self.at(pt).ok().flatten() else {
+                break;
+            };
+            if g.hard_unpeopled || g.relief == Relief::Ice || g.in_lake {
+                break;
+            }
+            let unit = cost_per_m(&g, pt);
+            if !unit.is_finite() {
+                break;
+            }
+            let climb = (g.height_m - prev_h).max(0.) * 22.
+                + if g.relief == Relief::Mountain {
+                    step * 0.85
+                } else {
+                    0.
+                };
+            let river = self.river_barrier(prev_pt, pt) * budget_m * 0.42;
+            let ds = (step * unit.max(0.35)) + climb + river;
+            if spent + ds >= budget_m {
+                let frac = ((budget_m - spent) / ds.max(1.)).clamp(0., 1.);
+                return (d - step + step * frac).max(step * 0.5);
+            }
+            spent += ds;
+            reached = d;
+            prev_pt = pt;
+            prev_h = g.height_m;
+            d += step;
+        }
+        reached
     }
 
     fn apply_local_crafts(&self, p: Point, g: &mut PointGround) -> Result<(), String> {
@@ -376,6 +476,63 @@ impl<'a> GroundReader<'a> {
                 && point_seg_dist2(p, a, c) <= r2
         })
     }
+}
+
+fn in_prepared_zones(zones: &[PreparedZone], p: Point) -> Result<bool, String> {
+    let mut pt: Option<Geometry> = None;
+    for z in zones {
+        if p[0] >= z.bounds.0 && p[0] <= z.bounds.2 && p[1] >= z.bounds.1 && p[1] <= z.bounds.3 {
+            let g = pt.get_or_insert(Geometry::Point {
+                coordinates: Position::XY(p),
+            });
+            if z.mask.covers(g)? {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+fn apply_continuous_terrain(
+    eval: &Evaluator<'_>,
+    fidelity: f64,
+    p: Point,
+    g: &mut PointGround,
+) -> Result<(), String> {
+    let h = eval.height(p, fidelity)?;
+    let step = fidelity.clamp(3_000., 16_000.);
+    let hx = eval.height([p[0] + step, p[1]], fidelity)? - h;
+    let hy = eval.height([p[0], p[1] + step], fidelity)? - h;
+    let local_slope = (hx.hypot(hy) / step).max(0.);
+    g.height_m = h;
+    g.slope = g.slope.max(local_slope);
+    if g.shore > 0. {
+        g.shore *= smooth(420., 35., h);
+    }
+    if g.relief != Relief::Ice {
+        if h >= 1_300. || (h >= 800. && local_slope >= 0.045) || local_slope >= 0.085 {
+            g.relief = Relief::Mountain;
+        } else if g.relief == Relief::Plain && (h >= 580. || local_slope >= 0.025) {
+            g.relief = Relief::Upland;
+        }
+    }
+    Ok(())
+}
+
+fn build_lake_zones(
+    k: &dyn SpatialKernel,
+    water: &WaterNetwork,
+) -> Result<Vec<PreparedZone>, String> {
+    water
+        .lakes
+        .iter()
+        .map(|l| {
+            Ok(PreparedZone {
+                bounds: k.bounds(&l.geometry)?,
+                mask: k.prepare_area(&l.geometry)?,
+            })
+        })
+        .collect()
 }
 
 fn enrich_place(g: &mut PointGround, idx: usize, biomes: Option<&Biomes>, cover: Option<&Cover>) {
@@ -440,6 +597,9 @@ fn collect_navigable_river_segments(water: &WaterNetwork) -> Vec<(Bounds, Point,
         for path in crate::spatial::trace_paths(&r.geometry) {
             for w in path.windows(2) {
                 let (a, b) = (xy(w[0]), xy(w[1]));
+                if (b[0] - a[0]).abs() > 2_500_000. {
+                    continue;
+                }
                 segs.push((
                     Bounds(
                         a[0].min(b[0]),
@@ -454,6 +614,48 @@ fn collect_navigable_river_segments(water: &WaterNetwork) -> Vec<(Bounds, Point,
         }
     }
     segs
+}
+
+fn collect_barrier_river_segments(water: &WaterNetwork) -> Vec<RiverSeg> {
+    let mut segs = vec![];
+    for r in &water.reaches {
+        if r.width_m < 18. && r.runoff_m3_s < 90. {
+            continue;
+        }
+        let weight =
+            ((r.runoff_m3_s / 350.).sqrt() * 0.6 + (r.width_m / 90.) * 0.4).clamp(0.30, 1.80);
+        for path in crate::spatial::trace_paths(&r.geometry) {
+            for w in path.windows(2) {
+                let (a, b) = (xy(w[0]), xy(w[1]));
+                if (b[0] - a[0]).abs() > 2_500_000. {
+                    continue;
+                }
+                segs.push(RiverSeg {
+                    bounds: Bounds(
+                        a[0].min(b[0]),
+                        a[1].min(b[1]),
+                        a[0].max(b[0]),
+                        a[1].max(b[1]),
+                    ),
+                    a,
+                    b,
+                    weight,
+                });
+            }
+        }
+    }
+    segs
+}
+
+fn segments_cross(a0: Point, a1: Point, b0: Point, b1: Point) -> bool {
+    let orient = |p: Point, q: Point, r: Point| -> f64 {
+        (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+    };
+    let o1 = orient(a0, a1, b0);
+    let o2 = orient(a0, a1, b1);
+    let o3 = orient(b0, b1, a0);
+    let o4 = orient(b0, b1, a1);
+    (o1 * o2 <= 0.) && (o3 * o4 <= 0.) && (o1 != 0. || o2 != 0. || o3 != 0. || o4 != 0.)
 }
 
 fn point_seg_dist2(p: Point, a: Point, b: Point) -> f64 {

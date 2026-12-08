@@ -121,19 +121,27 @@ fn add_chronicle_realms(
         if claimed_seats.contains(&cap.id) {
             continue;
         }
-        let (people_id, ways, alpine) = culture_of(inputs, cultures_ix, cap, Some(realm.founder_people));
-        let form = ways
-            .as_ref()
-            .map_or_else(|| form_of_governance(realm.governance, cap), |w| form_of(w, cap));
+        let (people_id, ways, alpine) =
+            culture_of(inputs, cultures_ix, cap, Some(realm.founder_people));
+        let form = ways.as_ref().map_or_else(
+            || form_of_governance(realm.governance, cap),
+            |w| form_of(w, cap),
+        );
         let strength = seat_strength(form, cap, inputs.economy, ways.as_ref());
 
         // Low-fragmentation confederacy consolidation: join nearby same-people council capitals.
         if form == Form::Confederacy && controls.fragmentation < 0.35 {
-            if let (Some(pid), Some(&existing)) = (people_id, people_id.and_then(|id| by_people_confed.get(&id))) {
+            if let (Some(pid), Some(&existing)) = (
+                people_id,
+                people_id.and_then(|id| by_people_confed.get(&id)),
+            ) {
                 let d = dist_m(plans[existing].center, cap.center, inputs.wrap);
-                let merge_m = FormFacts::of(Form::Confederacy).reach_m * (2.2 - 1.5 * controls.fragmentation);
+                let merge_m =
+                    FormFacts::of(Form::Confederacy).reach_m * (2.2 - 1.5 * controls.fragmentation);
                 if d <= merge_m && !controls.independent.contains(&cap.id) {
-                    plans[existing].peer_seats.push((cap.id, cap.center, strength));
+                    plans[existing]
+                        .peer_seats
+                        .push((cap.id, cap.center, strength));
                     plans[existing].causes.push(polity_cause(
                         "council-union",
                         Some(cap.id),
@@ -146,9 +154,10 @@ fn add_chronicle_realms(
             }
         }
 
-        let predecessor = realm.relations.iter().find_map(|&(target, rel)| {
-            (rel == PolityRelation::SuccessorOf).then_some(target)
-        });
+        let predecessor = realm
+            .relations
+            .iter()
+            .find_map(|&(target, rel)| (rel == PolityRelation::SuccessorOf).then_some(target));
         let predecessor_regions = predecessor
             .and_then(|pid| fallen_regions.get(&pid))
             .cloned()
@@ -292,12 +301,18 @@ fn seed_people_seats(
             continue;
         }
         let form = form_of(&people.ways, s);
-        let alpine = people.folk_kind.as_ref().is_some_and(|fk| fk.tolerates_alpine);
+        let alpine = people
+            .folk_kind
+            .as_ref()
+            .is_some_and(|fk| fk.tolerates_alpine);
         let strength = seat_strength(form, s, ctx.inputs.economy, Some(&people.ways));
         let cause_detail = if !people_seated {
             format!("Seat of {:?} authority for its people", form)
         } else {
-            format!("Independent {:?} seat arising under regional fragmentation", form)
+            format!(
+                "Independent {:?} seat arising under regional fragmentation",
+                form
+            )
         };
         plans.push(PolityPlan {
             id: child(s.id, "polity"),
@@ -337,9 +352,9 @@ fn can_seat_fragment(
         return false;
     }
     if people_seated
-        && chron_roles
-            .get(&s.id)
-            .is_some_and(|r| r.is_fortified() || matches!(r, PlaceRole::Retreat | PlaceRole::RareMine))
+        && chron_roles.get(&s.id).is_some_and(|r| {
+            r.is_fortified() || matches!(r, PlaceRole::Retreat | PlaceRole::RareMine)
+        })
     {
         return false;
     }

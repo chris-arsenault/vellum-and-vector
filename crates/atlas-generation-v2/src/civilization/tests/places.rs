@@ -32,6 +32,7 @@ fn make_town(name: &str, center: Point, order: Order, census: u64) -> Settlement
     }
 }
 
+#[derive(Default)]
 struct TestFixture {
     water: WaterNetwork,
     resources: Resources,
@@ -41,21 +42,6 @@ struct TestFixture {
     economy: Economy,
     realms: Realms,
     ways: RegionalWays,
-}
-
-impl Default for TestFixture {
-    fn default() -> Self {
-        Self {
-            water: WaterNetwork::default(),
-            resources: Resources::default(),
-            cultures: Cultures::default(),
-            chronicle: None,
-            settlements: Settlements::default(),
-            economy: Economy::default(),
-            realms: Realms::default(),
-            ways: RegionalWays::default(),
-        }
-    }
 }
 
 impl TestFixture {
@@ -95,8 +81,7 @@ fn landmarks_clip_to_dry_land_not_outline() {
     };
     let magic = Magic::from_products(vec![]);
     let inputs = fx.inputs(&magic);
-    let places =
-        RegionalPlaces::generate(&d, &inputs, 7, &PlaceControls::default(), None).unwrap();
+    let places = RegionalPlaces::generate(&d, &inputs, 7, &PlaceControls::default(), None).unwrap();
     let harbor = places
         .sites
         .iter()
@@ -155,8 +140,8 @@ fn region_highway_emits_multiple_waystations_and_world_omits_them() {
     let inputs = fx.inputs(&magic);
 
     let d_world = domain(&k, &env, frame, Detail::World);
-    let world = RegionalPlaces::generate(&d_world, &inputs, 11, &PlaceControls::default(), None)
-        .unwrap();
+    let world =
+        RegionalPlaces::generate(&d_world, &inputs, 11, &PlaceControls::default(), None).unwrap();
     assert_eq!(
         world
             .sites
@@ -175,8 +160,8 @@ fn region_highway_emits_multiple_waystations_and_world_omits_them() {
     );
 
     let d_region = domain(&k, &env, frame, Detail::Region);
-    let region = RegionalPlaces::generate(&d_region, &inputs, 11, &PlaceControls::default(), None)
-        .unwrap();
+    let region =
+        RegionalPlaces::generate(&d_region, &inputs, 11, &PlaceControls::default(), None).unwrap();
     let ws_count = region
         .sites
         .iter()
@@ -256,7 +241,11 @@ fn chronicle_ruins_and_rival_battlefields_feed_barrows_and_skip_active_halls() {
         id: Id::from_name("border-road"),
         from: cap_a.id,
         to: cap_b.id,
-        geometry: line(&[[60_000., 100_000.], [150_000., 100_000.], [240_000., 100_000.]]),
+        geometry: line(&[
+            [60_000., 100_000.],
+            [150_000., 100_000.],
+            [240_000., 100_000.],
+        ]),
         mode: Passage::Highway,
         use_weight: 3.0,
         crossings: vec![],
@@ -311,7 +300,8 @@ fn chronicle_ruins_and_rival_battlefields_feed_barrows_and_skip_active_halls() {
     let magic = Magic::from_products(vec![]);
     let inputs = fx.inputs(&magic);
 
-    let places = RegionalPlaces::generate(&d, &inputs, 42, &PlaceControls::default(), None).unwrap();
+    let places =
+        RegionalPlaces::generate(&d, &inputs, 42, &PlaceControls::default(), None).unwrap();
     // Ruined city must NOT receive an active academy.
     assert!(
         !places
@@ -371,7 +361,14 @@ fn placer_and_quarry_excavate_and_clear_cover_while_vein_mine_stays_underground(
     let quarry_id = Id::from_name("stone-face");
     let placer_id = Id::from_name("gold-placer");
     let vein_id = Id::from_name("deep-iron");
-    let box_at = |p: Point| rectangle(Bounds(p[0] - 2_000., p[1] - 2_000., p[0] + 2_000., p[1] + 2_000.));
+    let box_at = |p: Point| {
+        rectangle(Bounds(
+            p[0] - 2_000.,
+            p[1] - 2_000.,
+            p[0] + 2_000.,
+            p[1] + 2_000.,
+        ))
+    };
 
     let quarry_geom = box_at([56_000., 50_000.]);
     let placer_geom = box_at([44_000., 50_000.]);
@@ -403,27 +400,43 @@ fn placer_and_quarry_excavate_and_clear_cover_while_vein_mine_stays_underground(
     };
     let d = domain(&k, &env, frame, Detail::Region);
 
-    let site = |id: Id, kind: ResourceKind, commodity: Commodity, geometry: Geometry| ResourceSite {
-        id,
-        source: Id::NIL,
-        kind,
-        geometry,
-        grade: 0.9,
-        access: 0.9,
-        burial_m: 0.,
-        severity: 0.,
-        pinned: false,
-        commodity: Some(commodity),
-        species: None,
-        episodic: false,
-        drawn: false,
-        setting: None,
-    };
+    let site =
+        |id: Id, kind: ResourceKind, commodity: Commodity, geometry: Geometry| ResourceSite {
+            id,
+            source: Id::NIL,
+            kind,
+            geometry,
+            grade: 0.9,
+            access: 0.9,
+            burial_m: 0.,
+            severity: 0.,
+            pinned: false,
+            commodity: Some(commodity),
+            species: None,
+            episodic: false,
+            drawn: false,
+            setting: None,
+        };
     let resources = Resources {
         sites: vec![
-            site(quarry_id, ResourceKind::Quarry, Commodity::BuildingStone, quarry_geom),
-            site(placer_id, ResourceKind::Placer, Commodity::PreciousMetal, placer_geom),
-            site(vein_id, ResourceKind::MineralVein, Commodity::Iron, vein_geom),
+            site(
+                quarry_id,
+                ResourceKind::Quarry,
+                Commodity::BuildingStone,
+                quarry_geom,
+            ),
+            site(
+                placer_id,
+                ResourceKind::Placer,
+                Commodity::PreciousMetal,
+                placer_geom,
+            ),
+            site(
+                vein_id,
+                ResourceKind::MineralVein,
+                Commodity::Iron,
+                vein_geom,
+            ),
         ],
     };
     let fx = TestFixture {

@@ -28,7 +28,7 @@ pub enum Texture {
 /// The lattice of a map's drainage stations as a field reads it: one value per station
 /// cell, blended between cell centres and joined across the seam of a wrapping world.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-pub struct StationGrid {
+pub(super) struct StationGrid {
     pub bounds: Bounds,
     pub cols: usize,
     pub rows: usize,
@@ -36,12 +36,6 @@ pub struct StationGrid {
     pub wrap: Option<f64>,
 }
 impl StationGrid {
-    pub fn len(&self) -> usize {
-        self.cols * self.rows
-    }
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
     pub fn step(&self) -> Point {
         [
             (self.bounds.2 - self.bounds.0) / self.cols as f64,
@@ -85,11 +79,26 @@ impl StationGrid {
         })
     }
 }
-/// Fields over the drainage stations of a map: one value per station centre.
+/// Localized fine-resolution river/gorge/alluvial patch overlaid smoothly over the
+/// coarse watershed station grid inside adaptive detail bands.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(super) struct FinePatch {
+    pub(super) grid: StationGrid,
+    /// Smooth `[0..1]` blend weight (`0.` at patch rim, `1.` inside valley corridor).
+    pub(super) weight: Vec<f32>,
+    pub(super) moved: Vec<f32>,
+    pub(super) laid: Vec<f32>,
+    pub(super) deposit: Vec<Option<Deposit>>,
+    pub(super) relief: Vec<f32>,
+    pub(super) texture: Vec<Texture>,
+}
+
+/// Fields over the drainage stations of a map: one value per station centre, plus sparse
+/// fine patches along adaptive river corridors.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Reshaping {
     #[serde(flatten)]
-    pub grid: StationGrid,
+    pub(super) grid: StationGrid,
     pub seed: u64,
     /// Metres the surface moved: below zero where worn down, above where built up.
     pub moved: Vec<f32>,
@@ -99,6 +108,9 @@ pub struct Reshaping {
     /// Metres of relief the work left below station spacing, and its kind.
     pub relief: Vec<f32>,
     pub texture: Vec<Texture>,
+    /// Sparse fine valley/gorge/floodplain patches along adaptive corridors.
+    #[serde(default)]
+    pub(super) patches: Vec<FinePatch>,
     /// Ground an author protected from reshaping, and the footprint reshaping was
     /// confined to, if any: the ground there stays exactly as it was.
     #[serde(default)]
@@ -122,12 +134,31 @@ impl Reshaping {
             deposit: vec![None; n],
             relief: vec![0.; n],
             texture: vec![Texture::None; n],
+            patches: vec![],
             protected: vec![],
             footprint: None,
         }
     }
     /// What was laid down at `p`, and how thick, where anything was.
     pub fn deposit_at(&self, p: Point) -> Option<(Deposit, f64)> {
+        for patch in &self.patches {
+            let q = normalize_for_patch(p, patch.grid.bounds, self.grid.wrap);
+            if !crate::spatial::contains(patch.grid.bounds, q) {
+                continue;
+            }
+            let w = patch.grid.blend(&patch.weight, q);
+            if w <= 0.45 {
+                continue;
+            }
+            if let Some(c) = patch.grid.around(q) {
+                if let Some(&(i, _)) = c.iter().max_by(|a, b| a.1.total_cmp(&b.1)) {
+                    let thickness = patch.grid.blend(&patch.laid, q);
+                    if let Some(dep) = patch.deposit[i].filter(|_| thickness > 0.1) {
+                        return Some((dep, thickness));
+                    }
+                }
+            }
+        }
         let c = self.grid.around(p)?;
         let (i, _) = *c.iter().max_by(|a, b| a.1.total_cmp(&b.1))?;
         let thickness = self.grid.blend(&self.laid, p);
@@ -135,6 +166,14 @@ impl Reshaping {
             .filter(|_| thickness > 0.1)
             .map(|d| (d, thickness))
     }
+}
+
+fn normalize_for_patch(mut p: Point, patch_bounds: Bounds, wrap: Option<f64>) -> Point {
+    if let Some(w) = wrap {
+        let mid_x = 0.5 * (patch_bounds.0 + patch_bounds.2);
+        p[0] -= ((p[0] - mid_x) / w).round() * w;
+    }
+    p
 }
 /// Reads a reshaping at any point, with its textures drawn down to the asking resolution.
 pub struct Reshaped<'a> {
@@ -165,20 +204,20 @@ impl<'a> Reshaped<'a> {
             valleys: Fractal::new(
                 draw.nth(1),
                 station * 0.9,
-                6,
+                9,
                 2.,
-                0.75,
+                0.72,
                 FractalShape::Ridges,
             )?,
             pits: Fractal::new(
                 draw.nth(2),
                 station * 0.25,
-                4,
+                6,
                 2.,
                 0.6,
                 FractalShape::Turbulence,
             )?,
-            knobs: Fractal::new(draw.nth(3), station * 0.35, 5, 2., 0.7, FractalShape::Fbm)?,
+            knobs: Fractal::new(draw.nth(3), station * 0.35, 7, 2., 0.7, FractalShape::Fbm)?,
         })
     }
     /// Metres the surface moved at `p`, with its texture down to `fidelity`; none on
@@ -201,16 +240,45 @@ impl<'a> Reshaped<'a> {
     }
     fn unmasked(&self, p: Point, fidelity: f64) -> f64 {
         let f = self.field;
-        let Some(c) = f.grid.around(p) else { return 0. };
-        let moved: f64 = c.iter().map(|&(i, w)| f64::from(f.moved[i]) * w).sum();
+        let base = self.sample_grid(&f.grid, (&f.moved, &f.relief, &f.texture), p, fidelity);
+        let mut out = base;
+        for patch in &f.patches {
+            let q = normalize_for_patch(p, patch.grid.bounds, f.grid.wrap);
+            if !crate::spatial::contains(patch.grid.bounds, q) {
+                continue;
+            }
+            let w = patch.grid.blend(&patch.weight, q).clamp(0., 1.);
+            if w <= 0. {
+                continue;
+            }
+            let fine = self.sample_grid(
+                &patch.grid,
+                (&patch.moved, &patch.relief, &patch.texture),
+                q,
+                fidelity,
+            );
+            out = crate::spatial::mix(out, fine, w);
+        }
+        out
+    }
+
+    fn sample_grid(
+        &self,
+        grid: &StationGrid,
+        (moved_arr, relief_arr, tex_arr): (&[f32], &[f32], &[Texture]),
+        p: Point,
+        fidelity: f64,
+    ) -> f64 {
+        let Some(c) = grid.around(p) else { return 0. };
+        let moved: f64 = c.iter().map(|&(i, w)| f64::from(moved_arr[i]) * w).sum();
         let mut relief = 0.;
         for &(i, w) in &c {
-            let amount = f64::from(f.relief[i]) * w;
+            let amount = f64::from(relief_arr[i]) * w;
             if amount == 0. {
                 continue;
             }
             relief += amount
-                * match f.texture[i] {
+                * match tex_arr[i] {
                     Texture::None => 0.,
                     // Branching valley floors sit below the ridges between them.
                     Texture::Dissection => self.valleys.sample(p, fidelity) - 1.,

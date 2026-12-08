@@ -45,6 +45,7 @@ fn continent(range: bool) -> Terrain {
         frame: Bounds(0., 0., 1_200_000., 800_000.),
         geography: None,
         sampling_metres: Some(10_000.),
+        adaptive_multiplier: None,
         constructed: false,
         local: false,
         footprint: None,

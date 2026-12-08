@@ -56,7 +56,7 @@ pub(super) fn grow<S>(
     style: &Style<'_, S>,
     fields: &Fields,
     seed_favour: Option<SeedFavour<'_, S>>,
-) -> Result<Grown, String> {
+) -> Result<(Grown, Vec<Option<S>>), String> {
     let readings = Readings::read(mesh, style, fields, seed_favour)?;
     let mut sources = given(mesh, style, &readings);
     let more = scattered(mesh, style, fields, &readings.favour, &sources);
@@ -101,7 +101,7 @@ pub(super) fn grow<S>(
     } else {
         grown.meetings = meetings(mesh, &grown, &readings);
     }
-    Ok(grown)
+    Ok((grown, readings.samples))
 }
 
 /// The process's readings at every mesh point, and what a step between two costs.

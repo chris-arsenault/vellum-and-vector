@@ -65,16 +65,33 @@ impl Mesh {
             .map(|b| b as u32);
         (open, enclosed)
     }
-    /// Turns the land along a course into water, one to three cells wide.
+    /// Turns the land along a course into water across a physical strait width.
     fn cut(&mut self, course: &[usize], widen: Noise) {
+        let widen_r = (span(self.world.bounds) * 0.0025)
+            .clamp(12_000., 24_000.)
+            .max(1.05 * self.cell_area.sqrt());
         for &i in course {
             if !self.water(i) {
                 self.owners[i] = FREE;
             }
-            let banks: Vec<_> = self.neighbours(i).collect();
-            for j in banks {
+            let p = self.sites[i];
+            let mut ring: Vec<usize> = self.neighbours(i).collect();
+            let second: Vec<usize> = ring
+                .iter()
+                .flat_map(|&j| self.neighbours(j))
+                .filter(|&k| {
+                    let q = self.sites[k];
+                    self.world.dx(q[0] - p[0]).hypot(q[1] - p[1]) <= widen_r
+                })
+                .collect();
+            ring.extend(second);
+            ring.sort_unstable();
+            ring.dedup();
+            for j in ring {
+                let q = self.sites[j];
                 if self.owners[j] < PINNED
-                    && self.world.sample(self.sites[j], |q| widen.unit(q)) > 0.55
+                    && self.world.dx(q[0] - p[0]).hypot(q[1] - p[1]) <= widen_r
+                    && self.world.sample(q, |pt| widen.unit(pt)) > 0.55
                 {
                     self.owners[j] = FREE;
                 }
@@ -106,7 +123,7 @@ pub(super) fn open(mesh: &mut Mesh, draw: Chance) -> Vec<Vec<Point>> {
 }
 
 /// The cheapest course from the enclosed basin to open water, over land at the
-/// price `dear` per cell and through other water almost freely.
+/// price `dear` per metre and through other water almost freely.
 fn crossing(
     mesh: &Mesh,
     label: &[u32],
@@ -122,7 +139,7 @@ fn crossing(
         queue.push(Reverse((0_i64, i)));
     }
     while let Some(Reverse((c, i))) = queue.pop() {
-        let c = c as f64 / 1e6;
+        let c = c as f64 / 1e2;
         if c > best[i] {
             continue;
         }
@@ -130,19 +147,19 @@ fn crossing(
         if l != u32::MAX && l != enclosed && open[l as usize] {
             return Some(traced(&from, i));
         }
+        let a = mesh.sites[i];
         let passable = mesh
             .neighbours(i)
             .filter(|&n| mesh.cells[n].is_some() && mesh.owners[n] != PINNED);
         for n in passable {
-            let step = if mesh.water(n) {
-                0.05
-            } else {
-                dear(mesh.sites[n])
-            };
+            let b = mesh.sites[n];
+            let dist = mesh.world.dx(b[0] - a[0]).hypot(b[1] - a[1]).max(1.);
+            let mid = [a[0] + 0.5 * mesh.world.dx(b[0] - a[0]), 0.5 * (a[1] + b[1])];
+            let step = dist * if mesh.water(n) { 0.05 } else { dear(mid) };
             if c + step < best[n] {
                 best[n] = c + step;
                 from[n] = i;
-                queue.push(Reverse((((c + step) * 1e6) as i64, n)));
+                queue.push(Reverse((((c + step) * 1e2) as i64, n)));
             }
         }
     }

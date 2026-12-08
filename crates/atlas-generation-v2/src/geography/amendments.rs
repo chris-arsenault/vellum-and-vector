@@ -113,7 +113,28 @@ impl Geology {
                     .push(SurfaceChange::Grading(ops.into()));
             }
         }
+        self.append_detail_changes(consumer, &mut terrain);
         Ok(terrain)
+    }
+
+    fn append_detail_changes(&self, consumer: Option<&str>, terrain: &mut Arc<Terrain>) {
+        use crate::elevation::SurfaceChange;
+        let precedes =
+            |owner| consumer.is_none_or(|consumer| super::order(owner) < super::order(consumer));
+        if let Some(ice) = IceGeography::get(self)
+            .filter(|ice| precedes(IceGeography::ID) && !ice.detail_triggers.is_empty())
+        {
+            Arc::make_mut(terrain)
+                .earthworks
+                .push(SurfaceChange::Detail(ice.detail_triggers.clone().into()));
+        }
+        if let Some(water) = WaterNetwork::get(self)
+            .filter(|w| precedes(WaterNetwork::ID) && !w.detail_triggers.is_empty())
+        {
+            Arc::make_mut(terrain)
+                .earthworks
+                .push(SurfaceChange::Detail(water.detail_triggers.clone().into()));
+        }
     }
     pub fn effective_land(
         &self,

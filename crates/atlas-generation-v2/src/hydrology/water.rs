@@ -2,6 +2,8 @@ use super::mesh::Mesh;
 use super::*;
 use crate::geography::Upstream;
 use atlas_hpc::{BitSet, CellQueue, Direction, MultiKeyHeap};
+#[path = "water_adaptive.rs"]
+mod adaptive;
 #[path = "instructions.rs"]
 mod instructions;
 #[path = "water_past.rs"]
@@ -142,12 +144,12 @@ fn mask_drowned_stations(d: &Domain<'_>, m: &mut Mesh, ice: &IceGeography) -> Re
     let land_ids: Vec<usize> = (0..m.sites.len())
         .filter(|&i| m.active.has(i) && m.sites[i].coast >= 0.)
         .collect();
-    let probes: Vec<Position> = land_ids.iter().map(|&i| Position::XY(m.points[i])).collect();
+    let probes: Vec<Position> = land_ids
+        .iter()
+        .map(|&i| Position::XY(m.points[i]))
+        .collect();
     for shape in drowned {
-        for (&i, covered) in land_ids
-            .iter()
-            .zip(d.kernel.covers_points(shape, &probes)?)
-        {
+        for (&i, covered) in land_ids.iter().zip(d.kernel.covers_points(shape, &probes)?) {
             if covered {
                 m.sites[i].coast = -1.;
             }
@@ -263,7 +265,19 @@ impl WaterNetwork {
         }
         water.pin_courses(d, c)?;
         water.realize_rivers(d, seed, declarations)?;
+        adaptive::refine_network(d, ice, c, (seed, inherited), &mut water)?;
         for i in 0..water.reaches.len() {
+            if i >= inherited
+                && d.adaptive > 1
+                && d.detail != Detail::Metric
+                && !water.reaches[i].pinned
+            {
+                let reach = water.reaches[i].clone();
+                for raw in crate::spatial::trace_paths(&reach.geometry) {
+                    let pts: Vec<Point> = raw.into_iter().map(xy).collect();
+                    water.twigs(d, seed, &reach, &pts)?;
+                }
+            }
             if i >= inherited || d.detail == Detail::Metric {
                 water.reach_forms(d, c, i, dry_land.as_ref())?;
             }
@@ -346,7 +360,8 @@ impl WaterNetwork {
             .iter()
             .enumerate()
             .map(|(i, s)| {
-                let depth_req = hollow_depth_req(d, c, fine_depth, min_depth, s.crater, scoured.has(i));
+                let depth_req =
+                    hollow_depth_req(d, c, fine_depth, min_depth, s.crater, scoured.has(i));
                 u8::from(
                     m.active.has(i)
                         && s.coast >= 0.
@@ -535,7 +550,7 @@ impl WaterNetwork {
                 outlet: end.clone(),
                 spill,
                 saline: closed,
-                crater: m.sites[bed].crater,
+                crater: crater_dominated(m, flooded),
             });
             if closed {
                 f.close_basin(m, bed, member, end);
@@ -576,6 +591,10 @@ fn hollow_depth_req(
     }
 }
 
+fn crater_dominated(m: &Mesh, cells: &[usize]) -> bool {
+    !cells.is_empty() && cells.iter().filter(|&&i| m.sites[i].crater).count() * 2 > cells.len()
+}
+
 fn skip_micro_hollow(
     d: &Domain<'_>,
     m: &Mesh,
@@ -583,7 +602,7 @@ fn skip_micro_hollow(
     _scoured: &BitSet,
     cells: &[usize],
 ) -> bool {
-    if cells.iter().any(|&i| m.sites[i].crater) {
+    if crater_dominated(m, cells) {
         return false;
     }
     if d.detail == Detail::Region {
@@ -610,7 +629,7 @@ fn breach_open_basin(
     scoured: &BitSet,
     fill: &mut Fill<'_>,
 ) -> bool {
-    if fill.flooded.is_empty() || m.sites[fill.bed].crater {
+    if fill.flooded.is_empty() || crater_dominated(m, &fill.flooded) {
         return true;
     }
     if d.detail != Detail::Region && d.spacing < 20_000. {
@@ -1275,7 +1294,8 @@ impl WaterNetwork {
         let mut drawn: Vec<Option<Vec<Point>>> = vec![None; drafts.len()];
         // Track all placed reaches (including inherited parent reaches) with bounding boxes
         // to reject any lateral meander swing that would create a river-to-river crossing.
-        let mut placed: Vec<(Id, Bounds, Geometry)> = Vec::with_capacity(self.reaches.len() + drafts.len());
+        let mut placed: Vec<(Id, Bounds, Geometry)> =
+            Vec::with_capacity(self.reaches.len() + drafts.len());
         for existing in &self.reaches {
             placed.push((
                 existing.id,
@@ -1322,7 +1342,9 @@ impl WaterNetwork {
                     geometry,
                     ..reach.clone()
                 });
-                self.twigs(d, seed, reach, &course)?;
+                if d.adaptive <= 1 {
+                    self.twigs(d, seed, reach, &course)?;
+                }
             }
             drawn[k] = Some(course);
         }
@@ -1415,7 +1437,12 @@ fn truncate_at_first_crossing(
         return pts.to_vec();
     }
     let pb = pts.iter().fold(
-        Bounds(f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY),
+        Bounds(
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        ),
         |Bounds(x0, y0, x1, y1), p| Bounds(x0.min(p[0]), y0.min(p[1]), x1.max(p[0]), y1.max(p[1])),
     );
     let other_segs: Vec<(Point, Point)> = placed
@@ -1711,8 +1738,8 @@ fn refine_parent_reach(
         }
         let mut along = vec![0.; fine.len()];
         for k in 1..fine.len() {
-            along[k] = along[k - 1]
-                + (fine[k][0] - fine[k - 1][0]).hypot(fine[k][1] - fine[k - 1][1]);
+            along[k] =
+                along[k - 1] + (fine[k][0] - fine[k - 1][0]).hypot(fine[k][1] - fine[k - 1][1]);
         }
         let total = *along.last().unwrap();
         let mut out = fine.clone();
@@ -1807,8 +1834,8 @@ fn winding(
         let normal = [-(b[1] - a[1]) / len, (b[0] - a[0]) / len];
         let edge = (along[k].min(total - along[k]) / fade).clamp(0., 1.);
         let ease = edge * edge * (3. - 2. * edge);
-        let noise = (0.65 * m.macro_bends.signed(fine[k]) + 0.35 * m.fine_bends.signed(fine[k]))
-            / 0.74;
+        let noise =
+            (0.65 * m.macro_bends.signed(fine[k]) + 0.35 * m.fine_bends.signed(fine[k])) / 0.74;
         let shift = noise * swing * ease;
         if shift.abs() < 1. {
             continue;
@@ -2177,12 +2204,7 @@ fn seed_drain_queue(
 /// On planetary World maps, select 1-3 well-spaced low-gradient coastal gateways on each
 /// large continent (>= 40 cells) and assign a coastal rim barrier to other shore cells on
 /// that continent so interior plains drain trans-continentally into major embayments.
-fn continental_gateways(
-    d: &Domain<'_>,
-    m: &Mesh,
-    drains: &[Option<Drain>],
-    seed: u64,
-) -> Gateways {
+fn continental_gateways(d: &Domain<'_>, m: &Mesh, drains: &[Option<Drain>], seed: u64) -> Gateways {
     let n = m.points.len();
     let mut barrier = BitSet::new(n);
     if d.detail != Detail::World || d.spacing < 20_000. {

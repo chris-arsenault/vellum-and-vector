@@ -81,8 +81,8 @@ impl WaterNetwork {
                         .transpose()?
                         .flatten()
                     {
-                        let depth_m = (10. + 5. * (1. + r.runoff_m3_s.max(0.)).log10())
-                            .clamp(10., 25.);
+                        let depth_m =
+                            (10. + 5. * (1. + r.runoff_m3_s.max(0.)).log10()).clamp(10., 25.);
                         carvings.push(Amendment {
                             cause: id,
                             kind: Earthwork::ChannelBed,
@@ -92,13 +92,7 @@ impl WaterNetwork {
                             displacement_m: -depth_m,
                         });
                     }
-                    valleys.push(HydroFeature::new(
-                        id,
-                        "geology",
-                        "drowned-valley",
-                        g,
-                        r.id,
-                    ));
+                    valleys.push(HydroFeature::new(id, "geology", "drowned-valley", g, r.id));
                 }
             }
         }

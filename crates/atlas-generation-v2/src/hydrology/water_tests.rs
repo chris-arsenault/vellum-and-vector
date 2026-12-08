@@ -14,12 +14,14 @@ fn domain<'a>(k: &'a NativeGeos, site: impl Fn(Point) -> Site + 'a) -> Domain<'a
         bounds,
         outline: rectangle(bounds),
         spacing: SPACING,
+        adaptive: 1,
         lineage: Lineage::of_world(11),
         detail: Detail::World,
         wrap: None,
         protected: vec![],
         coast_distance: None,
         bed_height: None,
+        fine_height: None,
         sample: Box::new(move |p| Ok(site(p))),
     }
 }
@@ -562,4 +564,126 @@ fn wrapping_world_has_no_polar_external_drains_and_zero_river_crossings() {
             "drowned valleys must carve seafloor bathymetry"
         );
     }
+}
+
+/// A small crater on the floor of a wide continental depression must not exempt the entire
+/// regional basin from closed-basin capping or tag an inland sea as a crater lake, while an
+/// isolated crater bowl at the same world spacing still keeps its crater lake.
+#[test]
+fn a_small_crater_inside_a_broad_basin_does_not_exempt_an_inland_sea() {
+    let k = NativeGeos::new(0.01).unwrap();
+    let center = [300_000., 220_000.];
+    let mut wide_basin = domain(&k, move |p| {
+        let r = (p[0] - center[0]).hypot(p[1] - center[1]);
+        let basin_drop = 85. * (-(r / 130_000.).powi(2)).exp();
+        let in_crater = r < 15_000.;
+        let crater_drop = if in_crater { 30. } else { 0. };
+        let mut s = ground(
+            p,
+            180. + p[1] * 0.0002 - basin_drop - crater_drop,
+            260.,
+            16.,
+        );
+        s.crater = in_crater;
+        s
+    });
+    wide_basin.spacing = 20_000.;
+    let capped = run(&wide_basin);
+    let max_basin_km2 = lake_area(&k, &capped) / 1e6;
+    assert!(
+        max_basin_km2 < 2_500.,
+        "a single crater station must not drown the surrounding basin ({max_basin_km2:.0} km²)"
+    );
+    assert!(
+        capped.lakes.iter().all(|l| !l.crater),
+        "a multi-station regional basin lake must not be tagged as a crater lake"
+    );
+
+    let mut isolated_crater = domain(&k, move |p| {
+        let r = (p[0] - center[0]).hypot(p[1] - center[1]);
+        let in_crater = r < 16_000.;
+        let crater_drop = if in_crater { 45. } else { 0. };
+        let mut s = ground(p, 160. + p[1] * 0.0004 - crater_drop, 750., 12.);
+        s.crater = in_crater;
+        s
+    });
+    isolated_crater.spacing = 20_000.;
+    let crater_water = run(&isolated_crater);
+    assert!(
+        crater_water.lakes.iter().any(|l| l.crater),
+        "an isolated single-station crater bowl must still retain its crater lake"
+    );
+}
+
+#[test]
+fn adaptive_valley_routing_threads_sub_cell_thalweg_sharpens_reshaping_and_conserves_discharge() {
+    let k = NativeGeos::new(0.01).unwrap();
+    // South-draining valley centred on a winding sub-10 km gorge x_gorge(y) = 300 km + 3.8 km * sin(y / 9 km)
+    // with 260 m canyon walls outside +/- 1.8 km — narrower than the 10 km coarse station lattice.
+    let gorge_x = |y: f64| 300_000. + 3_800. * (y / 9_000.).sin();
+    let build = |adaptive: u8| {
+        let mut d = domain(&k, move |p| {
+            let macro_v = 180. * (1. - (-(((p[0] - 300_000.) / 38_000.).powi(2))).exp());
+            let dx_gorge = (p[0] - gorge_x(p[1])).abs();
+            let sub_gorge = if (60_000.0..=320_000.0).contains(&p[1]) {
+                260. * (1. - (-((dx_gorge / 1_900.).powi(2))).exp())
+            } else {
+                0.
+            };
+            ground(p, 40. + p[1] * 0.0025 + macro_v + sub_gorge, 1_350., 12.)
+        });
+        d.adaptive = adaptive;
+        run(&d)
+    };
+    let coarse = build(1);
+    let fine = build(8);
+
+    let total_marine_q = |w: &WaterNetwork| -> f64 {
+        w.reaches
+            .iter()
+            .filter(|r| r.downstream.is_none() && r.outlet.kind == OutletKind::Ocean)
+            .map(|r| r.runoff_m3_s)
+            .sum()
+    };
+    let q1 = total_marine_q(&coarse);
+    let q8 = total_marine_q(&fine);
+    assert!(
+        q1 > 50. && (q1 - q8).abs() < 1e-6,
+        "outlet discharge conserved: {q1} vs {q8}"
+    );
+    assert!(
+        !fine.detail_triggers.is_empty(),
+        "adaptive water emits detail triggers"
+    );
+
+    // Measure mean offset from the sub-cell gorge floor along the main trunk between y=80 km and 280 km.
+    let trunk_error = |w: &WaterNetwork| -> (f64, usize) {
+        let trunk = w
+            .reaches
+            .iter()
+            .max_by(|a, b| a.runoff_m3_s.total_cmp(&b.runoff_m3_s))
+            .expect("main trunk");
+        let pts: Vec<Point> = crate::spatial::trace_paths(&trunk.geometry)
+            .into_iter()
+            .flatten()
+            .map(xy)
+            .filter(|p| (80_000.0..=260_000.0).contains(&p[1]) && (p[0] - 300_000.).abs() < 20_000.)
+            .collect();
+        let err = pts
+            .iter()
+            .map(|p| (p[0] - gorge_x(p[1])).abs())
+            .sum::<f64>()
+            / pts.len().max(1) as f64;
+        (err, pts.len())
+    };
+    let (err1, n1) = trunk_error(&coarse);
+    let (err8, n8) = trunk_error(&fine);
+    assert!(
+        n8 > n1 && err8 < err1 * 0.65,
+        "8x adaptive trunk ({n8} pts, mean gorge offset {err8:.0} m) must track sub-cell gorge closer than 1x ({n1} pts, {err1:.0} m)"
+    );
+    assert!(
+        !fine.reshaping.as_ref().unwrap().patches.is_empty(),
+        "8x adaptive reshaping attaches localized fine valley patches"
+    );
 }

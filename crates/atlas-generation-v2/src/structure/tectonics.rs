@@ -364,6 +364,7 @@ fn shelves(
         let reach = |base: f64, spread: f64| super::ragged::Reach {
             base,
             spread,
+            detail_m: 0.,
             chance: Chance::for_seed(m.id.0 as u64, "continental shelf"),
         };
         let bank = super::ragged::band(k, &super::ragged::rings(&m.geometry)?, reach(width, 1.))?;

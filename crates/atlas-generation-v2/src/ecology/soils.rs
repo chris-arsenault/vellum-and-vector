@@ -33,6 +33,15 @@ pub use catena::Catena;
 pub use publish::{Bodies, SoilRegion};
 pub use wind::LoessSheet;
 
+/// What kind of water a place's drainage reaches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Outlet {
+    River,
+    Lake,
+    SaltLake,
+    Sea,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SoilControls {

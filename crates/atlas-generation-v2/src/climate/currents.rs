@@ -769,14 +769,21 @@ fn storm_tracks(
         let mut points = vec![start];
         let mut p = start;
         for _ in 0..18 {
-            let v = unit(wind.near(p).vector);
-            if v == [0., 0.] {
+            let raw = wind.near(p).vector;
+            let speed = raw[0].hypot(raw[1]);
+            if speed < 0.08 {
                 break;
             }
-            p = [p[0] + v[0] * step, p[1] + v[1] * step];
-            if d.topo.grid.chart(p).is_none() {
+            let v = [raw[0] / speed, raw[1] / speed];
+            let ds = step * speed.clamp(0.35, 1.0);
+            let next = [p[0] + v[0] * ds, p[1] + v[1] * ds];
+            if !crate::spatial::contains(d.topo.grid.bounds, next) {
                 break;
             }
+            if d.topo.at(next).is_some_and(|[elev, _, _]| elev > 1_800.) {
+                break;
+            }
+            p = next;
             points.push(p);
         }
         if points.len() > 1 {

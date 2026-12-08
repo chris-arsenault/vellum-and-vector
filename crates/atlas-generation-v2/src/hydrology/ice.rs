@@ -56,6 +56,9 @@ pub struct IceGeography {
     /// How the ice, today's and relict, wore down, laid on and pressed down the ground.
     #[serde(default)]
     pub reshaping: Option<std::sync::Arc<Reshaping>>,
+    /// Adaptive resolution triggers along glaciers, fjords, and drowned troughs.
+    #[serde(default)]
+    pub detail_triggers: Vec<crate::detail::DetailTrigger>,
 }
 /// Labels a station takes: lasting ice, mountain ice relict from a colder past, sea ice
 /// and seasonal sea ice.
@@ -226,7 +229,27 @@ impl IceGeography {
         for pin in &controls.pins {
             ice.adopt(domain, pin)?;
         }
+        ice.populate_detail_triggers(domain);
         Ok(ice)
+    }
+    fn populate_detail_triggers(&mut self, domain: &Domain<'_>) {
+        if domain.adaptive <= 1 {
+            return;
+        }
+        let base_m = (domain.spacing / 3.).max(1.);
+        for rec in &self.records {
+            if matches!(
+                rec.kind.as_str(),
+                "glacier" | "drowned-ground" | "fjord" | "moraine"
+            ) {
+                self.detail_triggers
+                    .extend(crate::detail::DetailTrigger::from_geometry(
+                        &rec.geometry,
+                        0.45 * base_m,
+                        crate::detail::MAX_ADAPTIVE_OCTAVES,
+                    ));
+            }
+        }
     }
     fn capture(&self, domain: &Domain<'_>) -> Result<Self, String> {
         let p = self;

@@ -410,15 +410,18 @@ impl Wildlife {
             stands: &stands,
             animals: &animals,
         };
-        // Then the creatures of rare standing, as many as their ground feeds, and the
-        // prey they keep thin.
+        // Lesser hunters stand first on undisturbed prey so rare apex hunters (great
+        // dragons, sea serpents) can prey on smaller predators as well as herbivores;
+        // after rare lairs thin their prey, lesser hunters are recomputed on what remains
+        // and thinned where hunted directly.
+        feeding.hunt(&animals, &mut density);
         let lairs = match parent {
             Some(parent) => Self::inherited_lairs(d, parent)?,
             None => live.lairs(&feeding, &density)?,
         };
-        keep_thin(d, natural, &lairs, &animals, &mut density)?;
-        // Then the lesser hunters, on the prey left to them.
+        keep_thin(d, natural, &lairs, &animals, &mut density, false)?;
         let prey = feeding.hunt(&animals, &mut density);
+        keep_thin(d, natural, &lairs, &animals, &mut density, true)?;
         let communities = live.communities(biomes, &density)?;
         // Ranges and dangerous country are whole natural regions.
         let inherited = match parent {
@@ -492,6 +495,7 @@ fn keep_thin(
     lairs: &[Lair],
     animals: &[&Species],
     density: &mut [Vec<f32>],
+    hunters_only: bool,
 ) -> Result<(), String> {
     let shapes: Vec<Geometry> = natural
         .every_place()
@@ -520,7 +524,7 @@ fn keep_thin(
         }
         let under = d.k.intersection_areas(&l.geometry, &hits)?;
         for (n, sp) in animals.iter().enumerate() {
-            if l.prey.contains(&sp.id) && !density[n].is_empty() {
+            if hunts(sp) == hunters_only && l.prey.contains(&sp.id) && !density[n].is_empty() {
                 for (pos, &a) in under.iter().enumerate() {
                     let i = indices[pos];
                     if a > 0. && areas[i] > 0. {
@@ -537,6 +541,13 @@ fn keep_thin(
 fn hunts(sp: &Species) -> bool {
     matches!(sp.role, Role::Predator | Role::Scavenger)
 }
+struct HeldSite {
+    turn: usize,
+    at: Point,
+    cell: usize,
+    favoured: bool,
+}
+
 /// What lives where, as a reader meets it: the lairs of creatures of rare standing and
 /// the community of each biome region the map draws.
 struct Living<'a> {
@@ -578,77 +589,107 @@ impl Living<'_> {
     /// other, so territories never overlap however the land is divided. Its kind holds
     /// each as often as its rarity allows, or as an author's favour asks.
     fn lairs(&self, feeding: &Feeding<'_>, density: &[Vec<f32>]) -> Result<Vec<Lair>, String> {
-        let k = self.d.k;
-        let km2 = &self.ground.km2;
-        let places = self.natural.places(k)?;
+        let places = self.natural.places(self.d.k)?;
         let mut out = vec![];
         for sp in &self.biota.species {
-            let Some(counted) = sp.counted else {
+            let Some(counted) = sp
+                .counted
+                .filter(|_| sp.kingdom != Kingdom::Animal || sp.peril().is_some())
+            else {
                 continue;
             };
-            let (food, prey) = match sp.kingdom {
-                Kingdom::Animal if hunts(sp) => feeding.prey(sp, self.animals, density),
-                Kingdom::Animal => (feeding.food(sp), vec![]),
-                _ => (feeding.growth(), vec![]),
+            out.extend(self.species_lairs(&places, (sp, counted), (feeding, density))?);
+        }
+        Ok(out)
+    }
+    fn species_lairs(
+        &self,
+        places: &Places<'_>,
+        (sp, counted): (&Species, Counted),
+        (feeding, density): (&Feeding<'_>, &[Vec<f32>]),
+    ) -> Result<Vec<Lair>, String> {
+        let km2 = &self.ground.km2;
+        let (food, prey) = match sp.kingdom {
+            Kingdom::Animal if hunts(sp) => feeding.prey(sp, self.animals, density),
+            Kingdom::Animal => (feeding.food(sp), vec![]),
+            _ => (feeding.growth(), vec![]),
+        };
+        let prey: Vec<Id> = prey.iter().map(|&m| self.animals[m].id).collect();
+        let cells: Vec<usize> = self
+            .kept(sp)
+            .into_iter()
+            .filter(|&i| food[i] > 0.)
+            .collect();
+        let draw = Chance::for_seed(self.seed, "territories").about(&sp.id.to_bytes());
+        let held = self.held_lair_sites((sp, counted), (&cells, &food), &draw)?;
+        let sites: Vec<Point> = held.iter().map(|h| h.at).collect();
+        let grounds = if sites.is_empty() {
+            vec![]
+        } else {
+            self.territories(places, sp, &food, &sites, counted.territory_km2)?
+        };
+        let mut out = vec![];
+        for (site, geometry) in held.into_iter().zip(grounds) {
+            let Some(geometry) = geometry else {
+                continue;
             };
-            let prey: Vec<Id> = prey.iter().map(|&m| self.animals[m].id).collect();
-            let cells: Vec<usize> = self
-                .kept(sp)
-                .into_iter()
-                .filter(|&i| food[i] > 0.)
-                .collect();
-            let fed: f64 = cells.iter().map(|&i| f64::from(food[i]) * km2[i]).sum();
-            let n = counted.room(fed);
-            let favoured = self.favoured(sp.lineage);
-            let draw = Chance::for_seed(self.seed, "territories").about(&sp.id.to_bytes());
-            let reach = (counted.territory_km2 * 1e6 / std::f64::consts::PI).sqrt();
-            let mut held = vec![];
-            for (t, (at, i)) in self
-                .sites(&cells, &food, n, reach, draw)?
-                .into_iter()
-                .enumerate()
-            {
-                let mut favour = false;
-                for z in &favoured {
-                    favour |= k.covers_points(z, &[Position::XY(at)])?[0];
-                }
-                let chance = if favour {
-                    FAVOURED_HELD
-                } else {
-                    counted.occupancy
-                };
-                if draw.unit([t as f64, 1.]) < chance {
-                    held.push((t, at, i, favour));
-                }
+            let t = site.turn;
+            let age = 0.5 + draw.unit([t as f64, 2.]);
+            let fill =
+                f64::from(food[site.cell]) * (km2[site.cell] / counted.territory_km2).min(1.);
+            out.push(Lair {
+                id: Id::v5(sp.id, format!("territory {t}").as_bytes()),
+                lineage: sp.lineage,
+                species: sp.id,
+                at: site.at,
+                geometry,
+                salience: sp.size_m * age * fill,
+                holder: sp.kingdom,
+                prey: prey.clone(),
+                favoured: site.favoured,
+            });
+        }
+        Ok(out)
+    }
+    fn held_lair_sites(
+        &self,
+        (sp, counted): (&Species, Counted),
+        (cells, food): (&[usize], &[f32]),
+        draw: &Chance,
+    ) -> Result<Vec<HeldSite>, String> {
+        let fed: f64 = cells
+            .iter()
+            .map(|&i| f64::from(food[i]) * self.ground.km2[i])
+            .sum();
+        let n = counted.room(fed);
+        let k = self.d.k;
+        let favoured = self.favoured(sp.lineage);
+        let reach = (counted.territory_km2 * 1e6 / std::f64::consts::PI).sqrt();
+        let mut held = vec![];
+        for (t, (at, i)) in self
+            .sites(cells, food, n, reach, *draw)?
+            .into_iter()
+            .enumerate()
+        {
+            let mut favour = false;
+            for z in &favoured {
+                favour |= k.covers_points(z, &[Position::XY(at)])?[0];
             }
-            let sites: Vec<Point> = held.iter().map(|h| h.1).collect();
-            let grounds = if sites.is_empty() {
-                vec![]
+            let chance = if favour {
+                FAVOURED_HELD
             } else {
-                self.territories(&places, sp, &food, &sites, counted.territory_km2)?
+                counted.occupancy
             };
-            for ((t, at, i, favour), geometry) in held.into_iter().zip(grounds) {
-                let Some(geometry) = geometry else {
-                    continue;
-                };
-                // The holder's age, from young to ancient, and how full its ground is: its
-                // place's food over as much of a territory as the place holds.
-                let age = 0.5 + draw.unit([t as f64, 2.]);
-                let fill = f64::from(food[i]) * (km2[i] / counted.territory_km2).min(1.);
-                out.push(Lair {
-                    id: Id::v5(sp.id, format!("territory {t}").as_bytes()),
-                    lineage: sp.lineage,
-                    species: sp.id,
+            if draw.unit([t as f64, 1.]) < chance {
+                held.push(HeldSite {
+                    turn: t,
                     at,
-                    geometry,
-                    salience: sp.size_m * age * fill,
-                    holder: sp.kingdom,
-                    prey: prey.clone(),
+                    cell: i,
                     favoured: favour,
                 });
             }
         }
-        Ok(out)
+        Ok(held)
     }
     /// The territories held from `sites`: each the halo (`crate::forming::halo`) of its
     /// lair, reaching in each direction until it has crossed a territory's radius of
@@ -663,7 +704,7 @@ impl Living<'_> {
         sites: &[Point],
         territory_km2: f64,
     ) -> Result<Vec<Option<Geometry>>, String> {
-        use crate::forming::{halo, Edge};
+        use crate::forming::halo;
         let k = self.d.k;
         let most = f64::from(food.iter().copied().fold(0f32, f32::max)).max(f64::MIN_POSITIVE);
         let regions = self.natural.regions.len();
@@ -677,7 +718,7 @@ impl Living<'_> {
         let mesh_m = self.d.fidelity();
         let radius = (territory_km2 * 1e6 / std::f64::consts::PI).sqrt();
         let step = (radius / 12.).min(mesh_m).max(1.);
-        let edge = Edge::of_map(id_seed(sp.id), "territories", mesh_m);
+        let edge = self.d.edge(id_seed(sp.id), "territories");
         let mut out = vec![];
         for &at in sites {
             // Out along a ray until a radius of food is crossed, or three radii.
@@ -844,10 +885,15 @@ const SWIMMER_TAKES: f64 = 1.5;
 const PACK_TAKES: f64 = 4.;
 const ALONE_TAKES: f64 = 1.6;
 const TOO_SMALL: f64 = 0.03;
+const SHOAL_LEAST: f64 = 0.001;
+const APEX_HUNTER_M: f64 = 10.;
+const APEX_TAKES_HUNTER: f64 = 0.25;
 const CARCASS_LEAST: f64 = 0.5;
 /// Whether a hunter or scavenger takes another species.
 fn takes(hunter: &Species, other: &Species) -> bool {
-    if hunts(other) {
+    let apex_takes_hunter =
+        hunter.size_m >= APEX_HUNTER_M && other.size_m <= APEX_TAKES_HUNTER * hunter.size_m;
+    if hunts(other) && !apex_takes_hunter {
         return false;
     }
     let pack = matches!(hunter.grouping, Grouping::Herd | Grouping::Territorial);
@@ -861,9 +907,14 @@ fn takes(hunter: &Species, other: &Species) -> bool {
                 && ratio < if pack { PACK_TAKES } else { ALONE_TAKES }
         }
     };
+    let least = if hunter.form == Form::Swimmer && other.role == Role::Filter {
+        SHOAL_LEAST
+    } else {
+        TOO_SMALL
+    };
     match hunter.role {
         Role::Scavenger => ratio > CARCASS_LEAST && !water(other),
-        _ => reach && ratio > TOO_SMALL,
+        _ => reach && ratio > least,
     }
 }
 /// What each feeding role finds in a station's cover, as a share of the richest
@@ -894,10 +945,15 @@ impl Feeding<'_> {
     /// one with nothing to take lives nowhere. Gives back what each takes.
     fn hunt(&self, animals: &[&Species], density: &mut [Vec<f32>]) -> Vec<Vec<Id>> {
         let mut prey: Vec<Vec<Id>> = vec![vec![]; animals.len()];
-        for (n, sp) in animals.iter().enumerate() {
-            if !hunts(sp) || sp.counted.is_some() {
-                continue;
-            }
+        let mut order: Vec<usize> = (0..animals.len())
+            .filter(|&n| hunts(animals[n]) && animals[n].counted.is_none())
+            .collect();
+        for &n in &order {
+            density[n].clear();
+        }
+        order.sort_by(|&a, &b| animals[a].size_m.total_cmp(&animals[b].size_m));
+        for n in order {
+            let sp = animals[n];
             let (food, eaten) = self.prey(sp, animals, density);
             if eaten.is_empty() {
                 continue;
@@ -1062,3 +1118,70 @@ impl RangeKind {
 /// floors and passes — a wader less.
 const WALK_SLOPE: f64 = 25.;
 const WADE_SLOPE: f64 = 10.;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mock_species(role: Role, form: Form, size_m: f64) -> Species {
+        Species {
+            id: Id::from_name(&format!("{role:?}-{form:?}-{size_m}")),
+            lineage: Id::from_name("lin"),
+            band: None,
+            kingdom: Kingdom::Animal,
+            role,
+            form,
+            leaf: None,
+            dispersal: Dispersal::Swim,
+            grouping: Grouping::Solitary,
+            season: Season::Resident,
+            size_m,
+            traits: vec![],
+            tolerance: Tolerance {
+                winter_min_c: -30.,
+                summer_max_c: 45.,
+                water: [0., 2.],
+                salinity_max: 2.,
+                wet: true,
+            },
+            families: vec![Family::Ocean],
+            arenas: vec![0],
+            abundance: 1.,
+            counted: None,
+            origin: [0., 0.],
+            voice: None,
+            pinned: false,
+            favoured: false,
+        }
+    }
+
+    #[test]
+    fn apex_hunters_take_shoaling_filter_swimmers_and_lesser_predators() {
+        let sea_serpent = mock_species(Role::Predator, Form::Swimmer, 45.);
+        let shoal_fish = mock_species(Role::Filter, Form::Swimmer, 0.25);
+        let pelagic_shark = mock_species(Role::Predator, Form::Swimmer, 2.8);
+        let reef_hunter = mock_species(Role::Predator, Form::Swimmer, 1.1);
+
+        assert!(
+            takes(&sea_serpent, &shoal_fish),
+            "sea serpent must feed on shoaling filter swimmers"
+        );
+        assert!(
+            takes(&sea_serpent, &pelagic_shark),
+            "sea serpent must take lesser marine predators"
+        );
+        assert!(
+            !takes(&pelagic_shark, &reef_hunter),
+            "ordinary meso-predators still do not take other predators"
+        );
+
+        let great_dragon = mock_species(Role::Predator, Form::Flyer, 36.);
+        let small_hare = mock_species(Role::Grazer, Form::Walker, 0.8);
+        let wolf = mock_species(Role::Predator, Form::Walker, 1.6);
+        assert!(!takes(&great_dragon, &small_hare));
+        assert!(
+            takes(&great_dragon, &wolf),
+            "great dragon must take lesser land predators when small grazers are beneath chase size"
+        );
+    }
+}

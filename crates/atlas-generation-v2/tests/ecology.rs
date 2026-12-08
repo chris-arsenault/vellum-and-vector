@@ -44,6 +44,7 @@ fn islands() -> Terrain {
         frame,
         geography: None,
         sampling_metres: Some(3_000.),
+        adaptive_multiplier: None,
         constructed: false,
         local: false,
         footprint: None,
@@ -1948,4 +1949,116 @@ fn assert_placers_hug(k: &NativeGeos, rivers: &[Support]) {
             Some(Commodity::PreciousMetal | Commodity::Gems)
         ));
     }
+}
+
+/// Sea serpents find marine prey and establish deep-sea lairs where sufficient deep ocean
+/// exists, while unicorns live as everyday woodland/meadow populations without emitting
+/// monster `lair` pins.
+#[test]
+fn sea_serpents_find_marine_prey_while_unicorns_never_emit_monster_lairs() {
+    let k = NativeGeos::new(0.02).unwrap();
+    let frame = Bounds(0., 0., 1_000_000., 600_000.);
+    let isle = rectangle(Bounds(50_000., 50_000., 350_000., 550_000.));
+    let mut t = islands();
+    t.frame = frame;
+    t.sampling_metres = Some(8_000.);
+    t.continents = Arc::new(Continents {
+        land: vec![Arc::new(Landmass {
+            id: Id::from_name("temperate-isle"),
+            geometry: isle.clone(),
+            origin: Default::default(),
+            pinned: false,
+        })],
+    });
+    t.structure = Arc::new(Structure {
+        provinces: vec![Arc::new(Province {
+            id: Id::from_name("isle-rock"),
+            pinned: false,
+            parent: Id::from_name("isle-rock"),
+            geometry: isle,
+            center: [200_000., 300_000.],
+            crust: Crust::Sedimentary,
+            bearing: 0.,
+            length: 400_000.,
+            corridors: Graph::default(),
+        })],
+        belts: vec![],
+    });
+    let mild_air = |_: [f64; 2]| {
+        Ok(Atmosphere {
+            mean_c: 10.,
+            seasonal_range_c: 14.,
+            annual_mm: 950.,
+            demand_mm: 700.,
+            seasonal_contrast: 0.25,
+            fog: 0.,
+        })
+    };
+    let d = Domain::new(&k, &t, Detail::World, Lineage::of_world(9), &[], &mild_air).unwrap();
+    let regions = natural(&d, None);
+    let soils =
+        Soils::generate(&d, &west_wind, bodies(&regions), &Default::default(), None).unwrap();
+    let up = Upstream::of(Biomes::ID).with(&soils).with(&regions);
+    let biomes = Biomes::generate(&d, &up, 2, &Default::default(), None).unwrap();
+    let biota_c = BiotaControls {
+        familiar: 1.,
+        include: vec!["sea serpent".into(), "unicorn".into()],
+        favoured: vec![Zone {
+            id: Id::from_name("serpent-deep"),
+            geometry: rectangle(frame),
+            kind: "sea serpent".into(),
+        }],
+        ..Default::default()
+    };
+    let up = Upstream::of(Biota::ID)
+        .with(&soils)
+        .with(&biomes)
+        .with(&regions);
+    let biota = Biota::generate(&d, &up, 3, &biota_c, None).unwrap();
+
+    let known_id = |name: &str| {
+        biota
+            .taxa
+            .iter()
+            .find(|tx| tx.rank == Rank::Lineage && tx.epithet == Epithet::Known(name.into()))
+            .map(|tx| tx.id)
+    };
+    let serpent_lin = known_id("sea serpent").expect("sea serpent founded in deep ocean");
+    let unicorn_lin = known_id("unicorn").expect("unicorn founded on temperate island");
+    assert!(
+        biota
+            .species
+            .iter()
+            .filter(|s| s.lineage == unicorn_lin)
+            .all(|s| s.counted.is_none()),
+        "unicorns must live as everyday populations, not counted lair monsters"
+    );
+
+    let up = Upstream::of(Cover::ID)
+        .with(&soils)
+        .with(&biomes)
+        .with(&biota)
+        .with(&regions);
+    let cover = Cover::generate(&d, &up, 4, &Default::default(), None, &west_wind).unwrap();
+    let up = Upstream::of(Wildlife::ID)
+        .with(&regions)
+        .with(&soils)
+        .with(&biomes)
+        .with(&biota)
+        .with(&cover);
+    let wildlife = Wildlife::generate(&d, &up, 5, &Default::default(), None).unwrap();
+
+    let serpent_lairs: Vec<_> = wildlife
+        .lairs
+        .iter()
+        .filter(|l| l.lineage == serpent_lin)
+        .collect();
+    assert!(
+        !serpent_lairs.is_empty() && serpent_lairs.iter().all(|l| !l.prey.is_empty()),
+        "sea serpents must find marine prey and establish deep-sea lairs"
+    );
+    assert!(
+        wildlife.lairs.iter().all(|l| l.lineage != unicorn_lin),
+        "unicorns must never emit monster lair records"
+    );
 }

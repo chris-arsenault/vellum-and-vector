@@ -346,7 +346,7 @@ fn floor(w: &Formations<'_>, ground: &Geometry) -> Result<Option<Geometry>, Stri
     let k = w.d.k;
     let terrain = w.d.terrain.evaluator(k)?;
     let mesh_m = w.d.fidelity();
-    let height = |p: Point| terrain.height(p, mesh_m);
+    let height = |p: Point| terrain.height(p, w.d.detail_map().at(p));
     let b = k.bounds(ground)?;
     let side = (FLOOR_READINGS as f64).sqrt() as usize;
     let mut heights = vec![];

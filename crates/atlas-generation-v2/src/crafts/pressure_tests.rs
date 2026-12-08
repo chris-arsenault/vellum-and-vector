@@ -150,3 +150,69 @@ fn fire_on_a_pressed_coast_makes_a_steam_shore() {
     assert!(steam(&pressed(&k, true)));
     assert!(!steam(&pressed(&k, false)));
 }
+
+#[test]
+fn a_storm_track_inherits_its_currents_arriving_force_and_fades_over_mountains() {
+    let k = NativeGeos::new(0.01).unwrap();
+    let d = domain(&k, |p| Site {
+        // Sea south of 150 km, coastal plain to 260 km, then a 2,400 m mountain barrier.
+        height: if p[1] < COAST {
+            -1_500.
+        } else if p[1] < 260_000. {
+            120.
+        } else {
+            2_400.
+        },
+        ..site(p)
+    });
+    let g = Ground::new(&d, 5, d.spacing).unwrap();
+    let src = source();
+    let route_id = Id::v5(src.id, b"wake route");
+    let route = CurrentRoute {
+        id: route_id,
+        basin: Id::NIL,
+        points: vec![[300_000., 20_000.], [300_000., 140_000.]],
+        width_metres: 40_000.,
+        strength: 0.42,
+        deep: false,
+        pressure_source: Some(src.id),
+    };
+    let storm = StormTrack {
+        id: Id::v5(route_id, b"pressure storm"),
+        source: src.id,
+        points: vec![
+            [300_000., 140_000.],
+            [300_000., 230_000.],
+            [300_000., 360_000.],
+        ],
+        width_metres: 50_000.,
+    };
+    let out = press(
+        &g,
+        &Inputs {
+            sources: &[src],
+            routes: &[route],
+            storms: &[storm],
+            wind: &|_| Some([0., 1.]),
+            fire: None,
+            aurora: None,
+        },
+        &CraftControls::default(),
+    )
+    .unwrap();
+    let track = out
+        .landscapes
+        .iter()
+        .find(|s| s.kind == LandscapeKind::StormTrack)
+        .expect("storm track forms over low coastal plain");
+    assert!(
+        track.strength < 0.42,
+        "storm strength {:.2} must not reset above parent route's 0.42",
+        track.strength
+    );
+    assert!(
+        !k.covers_points(&track.geometry, &[Position::XY([300_000., 350_000.])])
+            .unwrap()[0],
+        "storm track should dissipate over the 2,400 m mountain barrier"
+    );
+}

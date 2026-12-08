@@ -30,6 +30,30 @@ fn in_danger(inputs: &ChronicleInputs<'_>, p: Point) -> bool {
     })
 }
 
+fn on_dry_ground(inputs: &ChronicleInputs<'_>, p: Point) -> Result<bool, String> {
+    if (inputs.height)(p)? < 0. {
+        return Ok(false);
+    }
+    let pt = geom_point(p);
+    if inputs.water.lakes.iter().any(|l| {
+        inputs
+            .kernel
+            .relation(&l.geometry, &pt, Predicate::Covers)
+            .unwrap_or(false)
+    }) {
+        return Ok(false);
+    }
+    if inputs.continents.land.is_empty() {
+        return Ok(true);
+    }
+    Ok(inputs.continents.land.iter().any(|m| {
+        inputs
+            .kernel
+            .relation(&m.geometry, &pt, Predicate::Covers)
+            .unwrap_or(false)
+    }))
+}
+
 fn preserve_parent_places(
     inputs: &ChronicleInputs<'_>,
     chronicle: &WorldChronicle,
@@ -43,8 +67,8 @@ fn preserve_parent_places(
             continue;
         }
         let mut kept = place.clone();
-        if (inputs.height)(kept.at)? < 0. {
-            if let Some(dry) = snap_short_to_dry(inputs, kept.at, REGION_SNAP_M)? {
+        if !on_dry_ground(inputs, kept.at)? {
+            if let Some(dry) = snap_short_to_dry(inputs, kept.at, REGION_SNAP_M.max(WALK_DAY_M))? {
                 kept.at = dry;
             }
         }
@@ -73,7 +97,7 @@ fn activate_unused_loci(
     unused.sort_by_key(|a| (a.primary, a.id));
 
     for locus in unused {
-        if (inputs.height)(locus.at)? < 0. || too_close(out, locus.at, inputs.wrap) {
+        if !on_dry_ground(inputs, locus.at)? || too_close(out, locus.at, inputs.wrap) {
             continue;
         }
         out.push(place_from_unused_locus(inputs, chronicle, locus));
@@ -169,7 +193,7 @@ fn activate_local_sites(
         cause,
     } in local_cands
     {
-        if (inputs.height)(at)? < 0. || in_danger(inputs, at) || too_close(out, at, inputs.wrap) {
+        if !on_dry_ground(inputs, at)? || in_danger(inputs, at) || too_close(out, at, inputs.wrap) {
             continue;
         }
         if chance.unit([at[0] * 1e-4, at[1] * 1e-4]) > 0.75 {
@@ -301,12 +325,26 @@ fn snap_short_to_dry(
     at: Point,
     max_m: f64,
 ) -> Result<Option<Point>, String> {
-    for step in 0..8 {
-        let a = (step as f64) * std::f64::consts::TAU / 8.;
-        let cand = [at[0] + max_m * a.cos(), at[1] + max_m * a.sin()];
-        if (inputs.height)(cand)? >= 0. {
-            return Ok(Some(cand));
+    for &r in &[max_m * 0.25, max_m * 0.5, max_m] {
+        for step in 0..12 {
+            let a = (step as f64) * std::f64::consts::TAU / 12.;
+            let cand = [at[0] + r * a.cos(), at[1] + r * a.sin()];
+            if on_dry_ground(inputs, cand)? {
+                return Ok(Some(cand));
+            }
         }
     }
-    Ok(None)
+    let pt = geom_point(at);
+    let mut best: Option<(Point, f64)> = None;
+    for m in &inputs.continents.land {
+        let d = inputs.kernel.distance(&pt, &m.geometry)?;
+        if d <= max_m {
+            let [_, on_shore] = inputs.kernel.nearest_points(&pt, &m.geometry)?;
+            let cand = xy(on_shore);
+            if on_dry_ground(inputs, cand)? && best.is_none_or(|b| d < b.1) {
+                best = Some((cand, d));
+            }
+        }
+    }
+    Ok(best.map(|(p, _)| p))
 }

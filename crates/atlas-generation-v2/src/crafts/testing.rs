@@ -16,12 +16,14 @@ pub fn domain<'a>(k: &'a NativeGeos, site: impl Fn(Point) -> Site + 'a) -> Domai
         bounds,
         outline: rectangle(bounds),
         spacing: 10_000.,
+        adaptive: 1,
         lineage: Lineage::of_world(5),
         detail: Detail::World,
         wrap: None,
         protected: vec![],
         coast_distance: None,
         bed_height: None,
+        fine_height: None,
         sample: Box::new(move |p| Ok(site(p))),
     }
 }

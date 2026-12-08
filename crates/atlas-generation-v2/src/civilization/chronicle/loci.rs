@@ -58,10 +58,7 @@ impl<'a> SpatialEnv<'a> {
 
     fn locate_region(&self, p: Point) -> Result<Option<u32>, String> {
         let pos = Position::XY(p);
-        let hits = self
-            .region_index
-            .distances(Bounds(p[0], p[1], p[0], p[1]), pos)?;
-        if let Some((i, _)) = hits.into_iter().find(|(_, d)| *d <= 1.) {
+        if let Some(i) = self.region_index.covering(pos)?.into_iter().next() {
             return Ok(Some(i as u32));
         }
         Ok(self
@@ -126,6 +123,7 @@ pub(crate) fn extract(
     extract_resources(&env, &mut raw)?;
     let craft_unions = extract_crafts(&env, &mut raw)?;
     extract_region_hearts(&env, &mut raw)?;
+    ensure_raw_loci_on_dry_land(&env, &mut raw)?;
     attach_craft_presence(inputs.kernel, &craft_unions, &mut raw)?;
 
     Ok(ExtractedLoci {
@@ -230,7 +228,8 @@ fn resolve_authored_spot(
     let region = env.locate_region(at)?;
     let on_ice = region
         .is_some_and(|r| env.inputs.natural.regions[r as usize].character.relief == Relief::Ice);
-    if landmass.is_some() && !on_ice && (env.inputs.height)(at)? >= 0. {
+    let on_land = env.land_geoms.is_empty() || env.point_on_land(at)?;
+    if on_land && landmass.is_some() && !on_ice && (env.inputs.height)(at)? >= 0. {
         return Ok(Some(AuthoredSpot {
             at,
             landmass,
@@ -964,6 +963,29 @@ fn bay_enclosure(env: &SpatialEnv<'_>, p: Point) -> Result<f64, String> {
     Ok(hits as f64 / 12.)
 }
 
+fn ensure_raw_loci_on_dry_land(
+    env: &SpatialEnv<'_>,
+    raw: &mut Vec<CandidateLocus>,
+) -> Result<(), String> {
+    if env.land_geoms.is_empty() {
+        return Ok(());
+    }
+    let mut kept = Vec::with_capacity(raw.len());
+    for mut locus in raw.drain(..) {
+        if locus.authored.is_some() || env.point_on_land(locus.at)? {
+            kept.push(locus);
+        } else if let Some((snapped, lm, isl)) = snap_to_dry_land(env, locus.at, WALK_DAY_M)? {
+            locus.at = snapped;
+            locus.landmass = Some(lm);
+            locus.island = isl;
+            locus.region = env.locate_region(snapped)?;
+            kept.push(locus);
+        }
+    }
+    *raw = kept;
+    Ok(())
+}
+
 fn snap_to_dry_land(
     env: &SpatialEnv<'_>,
     at: Point,
@@ -977,8 +999,21 @@ fn snap_to_dry_land(
             continue;
         }
         let [_, on_land] = env.inputs.kernel.nearest_points(&pt, g)?;
-        let candidate = xy(on_land);
-        if (env.inputs.height)(candidate)? >= 0. && best.is_none_or(|b| d < b.3) {
+        let mut candidate = xy(on_land);
+        let step = (candidate[0] - at[0]).hypot(candidate[1] - at[1]);
+        if step > 1. {
+            let nudged = [
+                candidate[0] + (candidate[0] - at[0]) / step * 250.,
+                candidate[1] + (candidate[1] - at[1]) / step * 250.,
+            ];
+            if env.point_on_land(nudged)? && (env.inputs.height)(nudged)? >= 0. {
+                candidate = nudged;
+            }
+        }
+        if env.point_on_land(candidate)?
+            && (env.inputs.height)(candidate)? >= 0.
+            && best.is_none_or(|b| d < b.3)
+        {
             best = Some((
                 candidate,
                 i as u32,

@@ -232,8 +232,8 @@ fn rime(
         return Ok(());
     };
     let off_ice = match iced {
-        Some(ice) => areal(k.overlay(&run, ice, Overlay::Difference)?)?,
-        None => Some(run),
+        Some(ice) => areal_overlay(k, &run, ice, Overlay::Difference)?,
+        None => atlas_map::regions::polygon(run),
     };
     let Some(geometry) = off_ice.map(|r| g.ashore(&r)).transpose()?.flatten() else {
         return Ok(());
@@ -267,8 +267,8 @@ fn relict(
     }
     let k = g.k();
     let bare = match iced {
-        Some(ice) => areal(k.overlay(&body.geometry, ice, Overlay::Difference)?)?,
-        None => Some(body.geometry.clone()),
+        Some(ice) => areal_overlay(k, &body.geometry, ice, Overlay::Difference)?,
+        None => atlas_map::regions::polygon(body.geometry.clone()),
     };
     let Some(geometry) = bare.map(|b| g.ashore(&b)).transpose()?.flatten() else {
         return Ok(());

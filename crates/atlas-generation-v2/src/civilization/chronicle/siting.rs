@@ -22,6 +22,8 @@ struct PreparedArea<'a> {
 struct SitingEnv<'a> {
     inputs: &'a ChronicleInputs<'a>,
     chance: &'a Chance,
+    land: Vec<PreparedArea<'a>>,
+    lakes: Vec<PreparedArea<'a>>,
     floodplains: Vec<PreparedArea<'a>>,
     dangerous: Vec<PreparedArea<'a>>,
 }
@@ -55,6 +57,14 @@ pub(crate) fn site_places(
         .enumerate()
         .map(|(i, l)| (l.id, i))
         .collect();
+    let land = prepare_areas(
+        inputs.kernel,
+        inputs.continents.land.iter().map(|m| &m.geometry),
+    )?;
+    let lakes = prepare_areas(
+        inputs.kernel,
+        inputs.water.lakes.iter().map(|l| &l.geometry),
+    )?;
     let floodplains = prepare_areas(
         inputs.kernel,
         inputs
@@ -71,6 +81,8 @@ pub(crate) fn site_places(
     let env = SitingEnv {
         inputs,
         chance,
+        land,
+        lakes,
         floodplains,
         dangerous,
     };
@@ -135,8 +147,47 @@ fn site_one_place(
         quals.sort();
         quals.dedup();
         place.site_qualities = quals;
+    } else if !is_dry_ground(env, place.at) {
+        if let Some(snapped) = snap_spot_to_land(env, place.at, WALK_DAY_M)? {
+            place.at = snapped;
+        }
     }
     Ok(())
+}
+
+fn is_dry_ground(env: &SitingEnv<'_>, p: Point) -> bool {
+    (env.land.is_empty() || covered_by_any(&env.land, p)) && !covered_by_any(&env.lakes, p)
+}
+
+fn snap_spot_to_land(env: &SitingEnv<'_>, at: Point, max_m: f64) -> Result<Option<Point>, String> {
+    let k = env.inputs.kernel;
+    let pt = geom_point(at);
+    let mut best: Option<(Point, f64)> = None;
+    for area in &env.land {
+        let d = k.distance(&pt, area.geom)?;
+        if d > max_m {
+            continue;
+        }
+        let [_, on_shore] = k.nearest_points(&pt, area.geom)?;
+        let mut cand = xy(on_shore);
+        let step = (cand[0] - at[0]).hypot(cand[1] - at[1]);
+        if step > 1. {
+            let nudged = [
+                cand[0] + (cand[0] - at[0]) / step * 250.,
+                cand[1] + (cand[1] - at[1]) / step * 250.,
+            ];
+            if is_dry_ground(env, nudged) && (env.inputs.height)(nudged)? >= 0. {
+                cand = nudged;
+            }
+        }
+        if is_dry_ground(env, cand)
+            && (env.inputs.height)(cand)? >= 0.
+            && best.is_none_or(|b| d < b.1)
+        {
+            best = Some((cand, d));
+        }
+    }
+    Ok(best.map(|(p, _)| p))
 }
 
 fn collect_candidate_spots(
@@ -148,6 +199,14 @@ fn collect_candidate_spots(
         at: place.at,
         qualities: vec![],
     }];
+    if !is_dry_ground(env, place.at) {
+        if let Some(snapped) = snap_spot_to_land(env, place.at, drift.max(WALK_DAY_M))? {
+            spots.push(CandidateSpot {
+                at: snapped,
+                qualities: vec![SiteQuality::FirmBank],
+            });
+        }
+    }
     let k = env.inputs.kernel;
     let anchor_pt = geom_point(place.at);
     for fp in &env.floodplains {
@@ -167,6 +226,11 @@ fn collect_candidate_spots(
             }
         }
     }
+    append_height_ring_spots(place, drift, &mut spots);
+    Ok(spots)
+}
+
+fn append_height_ring_spots(place: &ActivatedPlace, drift: f64, spots: &mut Vec<CandidateSpot>) {
     let wants_height = matches!(
         place.primary_role,
         PlaceRole::ContestedKeep | PlaceRole::WatchFortress | PlaceRole::HomelandSeat
@@ -182,7 +246,6 @@ fn collect_candidate_spots(
             }
         }
     }
-    Ok(spots)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -199,7 +262,7 @@ fn evaluate_spot(
     si: usize,
 ) -> Result<Option<EvaluatedSpot>, String> {
     let h = (env.inputs.height)(cand)?;
-    if h < 0. {
+    if h < 0. || !is_dry_ground(env, cand) {
         return Ok(None);
     }
     let slope = local_slope(env.inputs.height, cand, 500.)?;

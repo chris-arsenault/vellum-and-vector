@@ -99,20 +99,22 @@ fn add_spreading_faiths(
         area: land_union,
         parts: &[],
     };
+    let detail = inputs.terrain.map(crate::elevation::Terrain::detail);
     let style = Style {
         purpose: "spreading faiths",
         seed: inputs.seed ^ 0x51a7_3d09,
         mesh_m,
+        detail: detail.as_ref(),
         sample: &|p| Ok(reader.at(p)?.unwrap_or_default()),
         favour: &|g| {
-            if g.hard_unpeopled {
+            if g.hard_unpeopled || g.in_lake {
                 0.
             } else {
-                (0.55 + 0.30 * g.river_access + 0.25 * g.shore).clamp(0.15, 1.)
+                (0.52 + 0.34 * g.river_access + 0.26 * g.shore).clamp(0.15, 1.)
             }
         },
         toll: &|a, b| faith_toll(a, b),
-        drag: None,
+        drag: Some(&|g, _| 1.0 + 5.5 * g.slope),
         seeds,
         scattered: None,
         extent: FormExtent::Budget,
@@ -229,14 +231,18 @@ fn gather_spread_seeds(
 }
 
 fn faith_toll(a: &PointGround, b: &PointGround) -> f64 {
-    if b.hard_unpeopled {
+    if b.hard_unpeopled || b.in_lake {
         return f64::INFINITY;
     }
-    if (a.height_m >= 1_200.) != (b.height_m >= 1_200.) {
+    let climb = (b.height_m - a.height_m).max(0.) * 24.;
+    let crest = if (a.height_m >= 1_200.) != (b.height_m >= 1_200.)
+        || (a.relief == Relief::Mountain) != (b.relief == Relief::Mountain)
+    {
         CREST_TOLL_M * 0.65
     } else {
         0.
-    }
+    };
+    climb + crest
 }
 
 fn add_syncretic_faiths(inputs: &CultureInputs<'_>, out: &mut Cultures) -> Result<(), String> {

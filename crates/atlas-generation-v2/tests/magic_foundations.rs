@@ -61,6 +61,7 @@ fn terrain() -> Terrain {
             ..Default::default()
         }),
         sampling_metres: Some(900.),
+        adaptive_multiplier: None,
         constructed: false,
         local: false,
         frame,

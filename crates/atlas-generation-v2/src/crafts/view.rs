@@ -36,14 +36,9 @@ pub struct AirReader<'a> {
 impl AirReader<'_> {
     /// Degrees warmer and millimetres a year wetter the crafts make the air at `p`.
     pub fn at(&self, p: Point) -> Result<(f64, f64), String> {
-        let here = self
-            .index
-            .distances(atlas_map::Bounds(p[0], p[1], p[0], p[1]), Position::XY(p))?;
+        let here = self.index.covering(Position::XY(p))?;
         let mut each: BTreeMap<Craft, (f64, f64)> = BTreeMap::new();
-        for (i, d) in here {
-            if d > 0. {
-                continue;
-            }
+        for i in here {
             let (warming, wetting) = self.changing[i].air();
             let held = each.entry(self.changing[i].craft()).or_default();
             if warming.abs() > held.0.abs() {
@@ -184,7 +179,16 @@ impl<'a> Magic<'a> {
             let Some(r) = base.reaches.iter().find(|r| r.id == *reach) else {
                 continue;
             };
-            let Some(g) = k.overlay(&r.geometry, area, Overlay::Intersection)? else {
+            let (Some(line), Some(poly)) = (
+                super::linear_only(r.geometry.clone()),
+                atlas_map::regions::polygon(area.clone()),
+            ) else {
+                continue;
+            };
+            let Some(g) = k
+                .overlay(&line, &poly, Overlay::Intersection)?
+                .and_then(super::linear_only)
+            else {
                 continue;
             };
             if k.length(&g)? <= 0. {
@@ -218,20 +222,30 @@ impl<'a> Magic<'a> {
             else {
                 continue;
             };
-            let Some(r) = ice.records.iter_mut().find(|r| r.id == *target) else {
+            let Some(idx) = ice.records.iter().position(|r| r.id == *target) else {
                 continue;
             };
-            let Some(thawed) = k
-                .overlay(&r.geometry, geometry, Overlay::Intersection)?
-                .and_then(atlas_map::regions::polygon)
+            let Some(thawed) = super::areal_overlay(
+                k,
+                &ice.records[idx].geometry,
+                geometry,
+                Overlay::Intersection,
+            )?
             else {
                 continue;
             };
-            let Some(left) = k.overlay(&r.geometry, geometry, Overlay::Difference)? else {
-                continue;
-            };
-            r.geometry = left;
-            let layer = r.layer.clone();
+            let layer = ice.records[idx].layer.clone();
+            match super::areal_overlay(
+                k,
+                &ice.records[idx].geometry,
+                geometry,
+                Overlay::Difference,
+            )? {
+                Some(left) => ice.records[idx].geometry = left,
+                None => {
+                    ice.records.remove(idx);
+                }
+            }
             ice.records.push(HydroFeature {
                 id: Id::v5(*cause, b"thawed-ground"),
                 cause: *cause,
@@ -256,9 +270,8 @@ impl<'a> Magic<'a> {
             let Some(r) = base.records.iter().find(|r| r.id == *target) else {
                 continue;
             };
-            let Some(inside) = k
-                .overlay(&r.geometry, geometry, Overlay::Intersection)?
-                .and_then(atlas_map::regions::polygon)
+            let Some(inside) =
+                super::areal_overlay(k, &r.geometry, geometry, Overlay::Intersection)?
             else {
                 continue;
             };

@@ -293,7 +293,7 @@ impl ProvisionFixture {
             outline: &self.outline,
             detail,
             lineage: Lineage::of_world(42),
-            mesh_m: 10_000.,
+            terrain: None,
             continents: &self.continents,
             natural: &self.natural,
             biomes: None,
@@ -325,16 +325,7 @@ fn domesticates_populate_from_languages_tracts_are_single_polygons_and_managed_w
         w.tracts.iter().any(|t| !t.crops.is_empty()),
         "cultivated/pastoral tracts should reference domesticated crops"
     );
-
-    // Every emitted tract is a single connected Polygon (zero disjoint MultiPolygons).
-    assert!(!w.tracts.is_empty());
-    for t in &w.tracts {
-        assert!(
-            matches!(t.geometry, Geometry::Polygon { .. }),
-            "tract {:?} must be a single Polygon",
-            t.id
-        );
-    }
+    assert_single_polygon_tracts(&w);
 
     // Off-lattice use_at works inside tracts and returns None on dangerous/unpeopled ground.
     assert!(w.use_at([300_000., 300_000.]).is_some());
@@ -349,6 +340,17 @@ fn domesticates_populate_from_languages_tracts_are_single_polygons_and_managed_w
 
     // Ruined settlement receives no Provision entry.
     assert_eq!(w.provisions.len(), 2);
+}
+
+fn assert_single_polygon_tracts(w: &WorkingLand) {
+    assert!(!w.tracts.is_empty());
+    for t in &w.tracts {
+        assert!(
+            matches!(t.geometry, Geometry::Polygon { .. }),
+            "tract {:?} must be a single Polygon",
+            t.id
+        );
+    }
 }
 
 #[test]

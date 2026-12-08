@@ -53,7 +53,7 @@ fn run_inputs<'a>(
         wrap: None,
         outline,
         land,
-        mesh_m: 15_000.,
+        detail: None,
         lineage: Lineage::of_world(3),
         seed: 3,
         sample,

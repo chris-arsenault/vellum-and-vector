@@ -249,9 +249,7 @@ pub struct BiomeQuery<'a> {
 }
 impl BiomeQuery<'_> {
     pub fn at(&self, p: Point) -> Result<Option<Habitat>, String> {
-        let [x, y] = p;
-        let near = self.belts.distances(Bounds(x, y, x, y), Position::XY(p))?;
-        if let Some(&(b, _)) = near.iter().find(|(_, d)| *d <= 0.) {
+        if let Some(b) = self.belts.covering(Position::XY(p))?.into_iter().next() {
             return Ok(Some(self.biomes.belts[b].value.habitat));
         }
         Ok(self

@@ -261,6 +261,7 @@ fn partition_component(
         purpose: "language branches",
         seed: env.inputs.seed ^ ((family_idx as u64 + 1) * 0x9e37_79b9),
         mesh_m: env.mesh_m,
+        detail: env.inputs.detail,
         sample: &|p| {
             let s = (env.inputs.sample)(p)?;
             Ok((s, env.near_river(p)))
@@ -322,14 +323,27 @@ fn classify_cause(
     }
     let over = old_index
         .and_then(|ix| {
+            let pos = Position::XY(centre);
+            if let Some(i) = ix
+                .covering(pos)
+                .ok()
+                .and_then(|hits| hits.into_iter().next())
+            {
+                return Some(i);
+            }
             ix.distances(
-                Bounds(centre[0], centre[1], centre[0], centre[1]),
-                Position::XY(centre),
+                Bounds(
+                    centre[0] - 1.,
+                    centre[1] - 1.,
+                    centre[0] + 1.,
+                    centre[1] + 1.,
+                ),
+                pos,
             )
             .ok()
+            .and_then(|hits| hits.into_iter().find(|&(_, d)| d <= 1.).map(|(i, _)| i))
         })
-        .and_then(|hits| hits.into_iter().find(|&(_, d)| d <= 1.))
-        .map(|(i, _)| oldest[i].family)
+        .map(|i| oldest[i].family)
         .filter(|&of| of != family_idx)
         .and_then(|of| families.get(of as usize).map(|f| f.id));
     Ok(BranchCause::Frontier { over })

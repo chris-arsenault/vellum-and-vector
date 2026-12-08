@@ -56,6 +56,9 @@ pub struct WaterNetwork {
     pub bindings: BTreeMap<Id, RiverBinding>,
     #[serde(default)]
     pub notices: BTreeMap<Id, String>,
+    /// Adaptive resolution triggers along major rivers, gorges, waterfalls, and lake shores.
+    #[serde(default)]
+    pub detail_triggers: Vec<crate::detail::DetailTrigger>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RiverBinding {

@@ -2,9 +2,9 @@
 //! von Thünen rings), per-tract clearings, and unified `Provision` accounting.
 use super::*;
 use crate::chance::Noise;
+use crate::civilization::catalogues::{craft_slot, smooth, Living};
 use crate::civilization::catalogues::{ways::LivingFacts, GroundReader, PointGround};
 use crate::civilization::chronicle::PlaceStatus;
-use crate::civilization::catalogues::{craft_slot, smooth, Living};
 use crate::civilization::peoples::{CultureLookup, Pattern, Ways};
 use crate::civilization::settlements::{dist_m, Order, Settlement};
 use crate::crafts::Craft;
@@ -96,9 +96,12 @@ struct TractCtx<'a> {
 
 fn working_mesh_m(inputs: &WorkingLandInputs<'_>) -> f64 {
     let sp = span(inputs.frame);
+    let raw_base = inputs
+        .terrain
+        .map_or(0., crate::elevation::Terrain::reading_m);
     match inputs.detail {
-        Detail::World => (sp / 220.).clamp(18_000., 35_000.).max(inputs.mesh_m),
-        _ => (sp / 130.).clamp(2_500., 8_000.).max(inputs.mesh_m),
+        Detail::World => (sp / 220.).clamp(18_000., 35_000.).max(raw_base),
+        _ => (sp / 130.).clamp(2_500., 8_000.).max(raw_base),
     }
 }
 
@@ -106,20 +109,19 @@ fn working_mesh_m(inputs: &WorkingLandInputs<'_>) -> f64 {
 /// and `outline`, minus `Wildlife::dangerous` and `Magic` `WildZone`s.
 fn build_peopled_ground(inputs: &WorkingLandInputs<'_>) -> Result<Option<Geometry>, String> {
     let k = inputs.kernel;
+    let outline_mask = k.prepare_area(inputs.outline)?;
     let mut dry_parts = vec![];
     for m in &inputs.continents.land {
         let local =
             atlas_publication::features::chart::working(&m.geometry, inputs.frame, inputs.wrap, k)?;
-        if let Some(cut) = k
-            .overlay(&local, inputs.outline, Overlay::Intersection)?
-            .and_then(polygon)
-        {
+        if let Some(cut) = outline_mask.intersection(&local)?.and_then(polygon) {
             dry_parts.extend(poly_parts(&cut));
         }
     }
     let Some(dry) = crate::spatial::gather(k, dry_parts)? else {
         return Ok(None);
     };
+    let dry_mask = k.prepare_area(&dry)?;
     let mut peopled_parts = vec![];
     for land in &inputs.cultures.lands {
         let local = atlas_publication::features::chart::working(
@@ -128,39 +130,30 @@ fn build_peopled_ground(inputs: &WorkingLandInputs<'_>) -> Result<Option<Geometr
             inputs.wrap,
             k,
         )?;
-        if let Some(cut) = k
-            .overlay(&local, &dry, Overlay::Intersection)?
-            .and_then(polygon)
-        {
+        if let Some(cut) = dry_mask.intersection(&local)?.and_then(polygon) {
             peopled_parts.extend(poly_parts(&cut));
         }
     }
-    let Some(mut ground) = crate::spatial::gather(k, peopled_parts)? else {
+    let Some(ground) = crate::spatial::gather(k, peopled_parts)? else {
         return Ok(None);
     };
+    let mut cutouts = Vec::new();
     if let Some(wl) = inputs.wildlife {
-        for d in &wl.dangerous {
-            let Some(next) = k
-                .overlay(&ground, &d.geometry, Overlay::Difference)?
-                .and_then(polygon)
-            else {
-                return Ok(None);
-            };
-            ground = next;
-        }
+        cutouts.extend(wl.dangerous.iter().map(|d| d.geometry.clone()));
     }
     for ls in inputs.magic.landscapes() {
         if ls.kind == crate::crafts::LandscapeKind::WildZone {
-            let Some(next) = k
-                .overlay(&ground, &ls.geometry, Overlay::Difference)?
-                .and_then(polygon)
-            else {
-                return Ok(None);
-            };
-            ground = next;
+            cutouts.push(ls.geometry.clone());
         }
     }
-    Ok(Some(ground))
+    if cutouts.is_empty() {
+        return Ok(Some(ground));
+    }
+    let Some(excluded) = k.union_all(&cutouts)? else {
+        return Ok(Some(ground));
+    };
+    Ok(k.overlay(&ground, &excluded, Overlay::Difference)?
+        .and_then(polygon))
 }
 
 fn build_catchment_seeds(
@@ -246,10 +239,12 @@ fn form_catchments(
             0.
         }
     };
+    let detail = inputs.terrain.map(crate::elevation::Terrain::detail);
     let style = Style {
         purpose: "working land catchments",
         seed,
         mesh_m,
+        detail: detail.as_ref(),
         sample: &sample,
         favour: &favour,
         toll: &toll,

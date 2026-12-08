@@ -9,7 +9,7 @@
 //! where a limit only weakens a regime chance may still keep the place's.
 use super::admit::SEA_WIND_M;
 use super::*;
-use crate::forming::{corridor, level, shore, Contour, Edge};
+use crate::forming::{corridor, level, shore, Contour};
 use atlas_map::spatial::Overlay;
 
 /// The flattest a valley floor reads, metres a metre: what keeps a river's wooded banks
@@ -42,8 +42,7 @@ impl Belting<'_> {
     /// Every belt of the map's natural regions.
     pub fn belts(&self) -> Result<Vec<Patch<Regime>>, String> {
         let terrain = self.d.terrain.evaluator(self.d.k)?;
-        let mesh_m = self.d.fidelity();
-        let height = |p: Point| terrain.height(p, mesh_m);
+        let height = |p: Point| terrain.height(p, self.d.detail_map().at(p));
         let mut coast: Option<Option<Geometry>> = None;
         let mut out = vec![];
         for r in 0..self.natural.regions.len() {
@@ -139,7 +138,7 @@ impl Belting<'_> {
             above,
             mesh_m: self.d.fidelity(),
         };
-        let edge = Edge::of_map(id_seed(id), "biome belts", self.d.fidelity());
+        let edge = self.d.edge(id_seed(id), "biome belts");
         let Some(ground) = level(self.d.k, g, height, contour, &edge)? else {
             return Ok(None);
         };
@@ -173,7 +172,7 @@ impl Belting<'_> {
         }
         let k = self.d.k;
         let (g, _, id) = self.natural.shape(place);
-        let edge = Edge::of_map(id_seed(id), "wooded banks", self.d.fidelity());
+        let edge = self.d.edge(id_seed(id), "wooded banks");
         let across_m = reach_m / floor.slope.max(FLATTEST_FLOOR);
         let mut banks = vec![];
         for river in self.d.supports(&[SupportKind::River]) {
@@ -211,7 +210,7 @@ impl Belting<'_> {
             return Ok(None);
         };
         let seed = id_seed(self.d.lineage.own("coastal belts", "edges"));
-        let edge = Edge::of_map(seed, "coastal belts", self.d.fidelity());
+        let edge = self.d.edge(seed, "coastal belts");
         shore(k, &land, &|_, _| SEA_WIND_M, true, &edge)
     }
     /// Heath or salt marsh along a place's coast, where the coast admits it and the place's
@@ -251,7 +250,7 @@ impl Belting<'_> {
                 above: false,
                 mesh_m: self.d.fidelity(),
             };
-            let edge = Edge::of_map(id_seed(id), "salt marsh", self.d.fidelity());
+            let edge = self.d.edge(id_seed(id), "salt marsh");
             let Some(floor_ground) = level(k, &ground, height, contour, &edge)? else {
                 return Ok(None);
             };

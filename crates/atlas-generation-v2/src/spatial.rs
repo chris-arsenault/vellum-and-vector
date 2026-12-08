@@ -314,6 +314,28 @@ impl<A> Graph<A> {
     }
 }
 
+/// Points along `line` no more than `step` metres apart, its vertices among them.
+pub fn points_along(line: &Geometry, step: f64) -> Vec<Point> {
+    let step = step.max(1e-3);
+    let mut out = vec![];
+    for path in trace_paths(line) {
+        let course: Vec<Point> = path.into_iter().map(xy).collect();
+        out.extend(course.first().copied());
+        for w in course.windows(2) {
+            let length = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
+            let n = (length / step).ceil().max(1.) as usize;
+            for s in 1..=n {
+                let t = s as f64 / n as f64;
+                out.push([
+                    w[0][0] + t * (w[1][0] - w[0][0]),
+                    w[0][1] + t * (w[1][1] - w[0][1]),
+                ]);
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

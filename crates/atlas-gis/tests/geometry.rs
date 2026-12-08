@@ -240,6 +240,9 @@ fn indexed_queries_preserve_input_order_and_use_geometry_distance_not_envelope_d
     let index = spatial.index(&values).unwrap();
     assert_eq!(index.query(Bounds(-5.0, -5.0, 5.0, 5.0)).unwrap(), [0, 1]);
     assert_eq!(index.query(Bounds(0.0, 0.0, 0.0, 0.0)).unwrap(), [0]);
+    assert!(index.covering(Position::xy(0.0, 0.0)).unwrap().is_empty());
+    assert_eq!(index.covering(Position::xy(4.5, 0.0)).unwrap(), [0]);
+    assert_eq!(index.covering(Position::xy(1.0, 0.0)).unwrap(), [1]);
     assert_eq!(index.nearest(Position::xy(0.0, 0.0)).unwrap(), Some(1));
     assert_eq!(
         index

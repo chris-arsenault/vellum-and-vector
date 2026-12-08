@@ -79,7 +79,7 @@ impl<'a> WaterEnv<'a> {
             noise,
             frame: inputs.frame,
             wrap: inputs.wrap,
-            mesh_m: inputs.mesh_m,
+            mesh_m: inputs.terrain.reading_m(),
         }
     }
 
@@ -150,12 +150,13 @@ pub(super) fn realize_river(
     if pts.len() < 2 {
         return Ok(None);
     }
+    let geom = split_wrapped_line(&pts, inputs.frame, inputs.wrap);
     Ok(Some((
         Way {
             id,
             from: corr.from,
             to: corr.to,
-            geometry: line(&pts),
+            geometry: geom,
             mode: Passage::RiverRoute,
             use_weight: corr.use_weight,
             crossings: vec![],
@@ -170,11 +171,8 @@ fn trace_river_chain(inputs: &WaysInputs<'_>, start: Point, goal: Point) -> Opti
     if reaches.is_empty() {
         return None;
     }
-    let id_to_idx: BTreeMap<Id, usize> = reaches
-        .iter()
-        .enumerate()
-        .map(|(i, r)| (r.id, i))
-        .collect();
+    let id_to_idx: BTreeMap<Id, usize> =
+        reaches.iter().enumerate().map(|(i, r)| (r.id, i)).collect();
     let r_start = nearest_reach(reaches, start)?;
     let r_goal = nearest_reach(reaches, goal)?;
 
@@ -635,6 +633,8 @@ fn split_wrapped_line(pts: &[Point], frame: Bounds, wrap: Option<f64>) -> Geomet
 fn reach_points(g: &Geometry) -> Vec<Point> {
     crate::spatial::trace_paths(g)
         .into_iter()
+        .max_by_key(|run| run.len())
+        .into_iter()
         .flatten()
         .map(xy)
         .collect()
@@ -644,7 +644,12 @@ fn pts_bounds(pts: &[Point]) -> Option<Bounds> {
     if pts.is_empty() {
         return None;
     }
-    let mut b = Bounds(f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+    let mut b = Bounds(
+        f64::INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NEG_INFINITY,
+    );
     for &p in pts {
         b.0 = b.0.min(p[0]);
         b.1 = b.1.min(p[1]);

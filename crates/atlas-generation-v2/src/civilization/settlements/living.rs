@@ -876,6 +876,7 @@ fn halo_footprint(
         pull_m: (radius * 0.14).clamp(15., 350.),
         scale_m: (radius * 0.60).clamp(60., 1_500.),
         mesh_m: (radius * 0.08).clamp(10., 200.),
+        detail: None,
     };
     let fallback = || {
         let r = radius.min(200.) * 0.5;

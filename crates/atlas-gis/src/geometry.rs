@@ -2,14 +2,17 @@
 use atlas_map::spatial::{Overlay, Predicate, SpatialIndex, SpatialKernel, SpatialResult};
 use atlas_map::{Bounds, Geometry, Position};
 use geos::{CoordSeq, Geom, Geometry as Native, GeometryTypes, Precision};
+mod cache;
 mod coordinates;
 
 #[derive(yoke::Yokeable)]
-struct Prepared<'a>(geos::PreparedGeometry<'a>);
+pub(crate) struct Prepared<'a>(pub(crate) geos::PreparedGeometry<'a>);
 
 struct NativeAreaMask {
     // The prepared GEOS index borrows the native polygon for its entire lifetime.
     prepared: yoke::Yoke<Prepared<'static>, Box<Native>>,
+    area_points: usize,
+    area_extent: [f64; 4],
     kernel: NativeGeos,
 }
 
@@ -36,11 +39,29 @@ impl atlas_map::spatial::AreaMask for NativeAreaMask {
         if !area.intersects(&input).map_err(|e| e.to_string())? {
             return Ok(None);
         }
-        let clipped = input
-            .intersection_prec(self.prepared.backing_cart().as_ref(), self.kernel.precision)
-            .map_err(|e| e.to_string())?;
+        let area_native = self.prepared.backing_cart().as_ref();
+        let clipped = match self.kernel.preclip_for_intersection(
+            area_native,
+            self.area_points,
+            self.area_extent,
+            &input,
+        )? {
+            Preclip::Empty => return Ok(None),
+            Preclip::Trimmed(trimmed) => input
+                .intersection_prec(&trimmed, self.kernel.precision)
+                .map_err(|e| e.to_string())?,
+            Preclip::Unchanged => input
+                .intersection_prec(area_native, self.kernel.precision)
+                .map_err(|e| e.to_string())?,
+        };
         self.kernel.overlay_result(clipped)
     }
+}
+
+enum Preclip {
+    Empty,
+    Trimmed(Native),
+    Unchanged,
 }
 
 pub struct NativeGeos {
@@ -68,10 +89,20 @@ impl NativeGeos {
     /// is published goes through `read_exact`, as PostGIS repeats that reduction.
     #[track_caller]
     pub(crate) fn read(&self, value: &Geometry) -> SpatialResult<Native> {
-        match self.on_grid(value)? {
-            Some(rounded) => Ok(rounded),
-            None => self.read_exact(value),
+        let cacheable = cache::large_polygon(value);
+        if cacheable {
+            if let Some(hit) = cache::get(self.precision, value) {
+                return Ok(hit);
+            }
         }
+        let native = match self.on_grid(value)? {
+            Some(rounded) => rounded,
+            None => self.read_exact(value)?,
+        };
+        if cacheable {
+            cache::put(self.precision, value, &native);
+        }
+        Ok(native)
     }
     /// The shape reduced to the precision grid by GEOS's snap rounding, refused when invalid or
     /// when it collapses.
@@ -174,8 +205,14 @@ impl NativeGeos {
                     .then_some(Geometry::GeometryCollection { geometries: parts }))
             }
             Geometry::Polygon { .. } => {
-                let snapped = coordinates::read(&value)
-                    .and_then(|part| part.set_precision(self.precision, Precision::ValidOutput))
+                let part = coordinates::read(&value).map_err(|e| e.to_string())?;
+                let area = part.area().map_err(|e| e.to_string())?;
+                let perimeter = part.length().map_err(|e| e.to_string())?;
+                if area > 4.0 * self.precision * perimeter {
+                    return Ok(Some(value));
+                }
+                let snapped = part
+                    .set_precision(self.precision, Precision::ValidOutput)
                     .map_err(|e| e.to_string())?;
                 if snapped.is_empty().map_err(|e| e.to_string())? {
                     return Ok(None);
@@ -240,6 +277,52 @@ impl NativeGeos {
             .unary_union()
             .map_err(|e| e.to_string())
     }
+    fn extent_of(value: &Native) -> SpatialResult<[f64; 4]> {
+        let ext = value.get_extent().map_err(|e| e.to_string())?;
+        Ok([ext[0], ext[1], ext[2], ext[3]])
+    }
+    /// Trims a large polygonal operand to the other operand's padded bounding box before
+    /// fixed-precision intersection so GEOS's snap-rounding noder does not index distant
+    /// vertices. Because the rectangle strictly contains `other` with margin `>= 16 * precision`,
+    /// `(big ∩ R) ∩ other == big ∩ other` identically.
+    fn preclip_for_intersection(
+        &self,
+        big: &Native,
+        big_points: usize,
+        big_extent: [f64; 4],
+        other: &Native,
+    ) -> SpatialResult<Preclip> {
+        if big_points < 512 {
+            return Ok(Preclip::Unchanged);
+        }
+        if !matches!(
+            big.geometry_type().map_err(|e| e.to_string())?,
+            GeometryTypes::Polygon | GeometryTypes::MultiPolygon
+        ) {
+            return Ok(Preclip::Unchanged);
+        }
+        let ext = Self::extent_of(other)?;
+        let pad = (self.precision * 16.0).max(1e-3);
+        let (x0, y0, x1, y1) = (ext[0] - pad, ext[1] - pad, ext[2] + pad, ext[3] + pad);
+        if x1 < big_extent[0] || x0 > big_extent[2] || y1 < big_extent[1] || y0 > big_extent[3] {
+            return Ok(Preclip::Empty);
+        }
+        if x0 <= big_extent[0] && y0 <= big_extent[1] && x1 >= big_extent[2] && y1 >= big_extent[3]
+        {
+            return Ok(Preclip::Unchanged);
+        }
+        let Ok(clipped) = big.clip_by_rect(x0, y0, x1, y1) else {
+            return Ok(Preclip::Unchanged);
+        };
+        if clipped.is_empty().map_err(|e| e.to_string())? {
+            return Ok(Preclip::Empty);
+        }
+        if clipped.is_valid().unwrap_or(false) {
+            Ok(Preclip::Trimmed(clipped))
+        } else {
+            Ok(Preclip::Unchanged)
+        }
+    }
 }
 impl SpatialKernel for NativeGeos {
     fn prepare_area(
@@ -247,11 +330,15 @@ impl SpatialKernel for NativeGeos {
         area: &Geometry,
     ) -> SpatialResult<std::rc::Rc<dyn atlas_map::spatial::AreaMask>> {
         let native = Box::new(self.read(area)?);
+        let area_points = native.get_num_coordinates().map_err(|e| e.to_string())?;
+        let area_extent = Self::extent_of(&native)?;
         let prepared =
             yoke::Yoke::try_attach_to_cart(native, |area| area.to_prepared_geom().map(Prepared))
                 .map_err(|e| e.to_string())?;
         Ok(std::rc::Rc::new(NativeAreaMask {
             prepared,
+            area_points,
+            area_extent,
             kernel: Self {
                 precision: self.precision,
             },
@@ -294,7 +381,27 @@ impl SpatialKernel for NativeGeos {
         let a = self.read(a)?;
         let b = self.read(b)?;
         let result = match operation {
-            Overlay::Intersection => a.intersection_prec(&b, self.precision),
+            Overlay::Intersection => {
+                let a_pts = a.get_num_coordinates().map_err(|e| e.to_string())?;
+                let b_pts = b.get_num_coordinates().map_err(|e| e.to_string())?;
+                if a_pts >= 512 && a_pts >= b_pts {
+                    let ext = Self::extent_of(&a)?;
+                    match self.preclip_for_intersection(&a, a_pts, ext, &b)? {
+                        Preclip::Empty => return Ok(None),
+                        Preclip::Trimmed(trimmed) => trimmed.intersection_prec(&b, self.precision),
+                        Preclip::Unchanged => a.intersection_prec(&b, self.precision),
+                    }
+                } else if b_pts >= 512 {
+                    let ext = Self::extent_of(&b)?;
+                    match self.preclip_for_intersection(&b, b_pts, ext, &a)? {
+                        Preclip::Empty => return Ok(None),
+                        Preclip::Trimmed(trimmed) => a.intersection_prec(&trimmed, self.precision),
+                        Preclip::Unchanged => a.intersection_prec(&b, self.precision),
+                    }
+                } else {
+                    a.intersection_prec(&b, self.precision)
+                }
+            }
             Overlay::Difference => a.difference_prec(&b, self.precision),
             Overlay::Union => a.union_prec(&b, self.precision),
         }

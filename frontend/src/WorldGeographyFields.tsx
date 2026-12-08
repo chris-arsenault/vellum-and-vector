@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import type { GeologyStart, Geography, Quality, MapEditing } from "@atlas/map";
+import type { AdaptiveMultiplier, GeologyStart, Geography, Quality, MapEditing } from "@atlas/map";
 import { ErrorMessage } from "./ErrorMessage";
 
 const bands = { northern: [10, 70], both: [-70, 70], poles: [-90, 90] } as const;
@@ -85,18 +85,17 @@ type SamplingProps = {
   width: number;
   height: number;
   quality?: Quality;
+  adaptive?: AdaptiveMultiplier;
   change(q: Quality): void;
+  changeAdaptive(m: AdaptiveMultiplier | undefined): void;
 };
 const fmt = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
-export function SamplingFields({
-  editing,
-  start,
-  local,
-  width,
-  height,
-  quality,
-  change,
-}: SamplingProps) {
+const adaptiveChoices: readonly AdaptiveMultiplier[] = [1, 2, 4, 8, 16, 32];
+function parseAdaptive(raw: string): AdaptiveMultiplier | undefined {
+  return raw === "auto" ? undefined : (Number(raw) as AdaptiveMultiplier);
+}
+export function SamplingFields(props: SamplingProps) {
+  const { editing, start, local, width, height, quality, adaptive, change, changeAdaptive } = props;
   const action = {
     action: "estimate",
     frame: [0, 0, width * 1000, height * 1000],
@@ -105,6 +104,7 @@ export function SamplingFields({
     centeredWidth: start.centeredWidth,
     local,
     quality,
+    adaptive,
   } satisfies Parameters<MapEditing["geology"]>[0];
   const estimate = useQuery({
     queryKey: ["geology-sampling", action],
@@ -126,9 +126,25 @@ export function SamplingFields({
           <option value="fine">Fine</option>
         </select>
       </label>
+      <label>
+        Adaptive detail
+        <select
+          value={adaptive === undefined ? "auto" : String(adaptive)}
+          onChange={(e) => changeAdaptive(parseAdaptive(e.target.value))}
+        >
+          <option value="auto">Automatic ({data ? `${data.adaptive}×` : "by resolution"})</option>
+          {adaptiveChoices.map((m) => (
+            <option key={m} value={String(m)}>
+              {m === 1 ? "1× (Off)" : `${m}×`}
+            </option>
+          ))}
+        </select>
+      </label>
       {data && (
         <p>
           {fmt.format(data.spacing)} m spacing ·{" "}
+          {data.adaptive > 1 &&
+            `${fmt.format(data.finestSpacing)} m adaptive (${data.adaptive}×) · `}
           {data.cellArea >= 1e6
             ? fmt.format(data.cellArea / 1e6) + " km²"
             : fmt.format(data.cellArea) + " m²"}{" "}

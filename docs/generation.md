@@ -672,17 +672,24 @@ and working-land evidence for access, holdings, buildings and local services. Em
 ground can remain unoccupied.
 
 Later works can revise earlier geography within their footprint. Ice, then running water,
-solution and weathering, reshape the terrain in one pass each, with no feedback loop. Each
-works on the drainage stations: it wears ground by its work and the rock's erodibility,
-carries the material down its flow, and lays it where that flow slackens or ends, as
-fans, plains, filled basins, till and outwash. What it carries is conserved. Material
-either settles on land, or leaves at the coast, where some of it builds deltas. Relict
-ice presses the land down. The result is a displacement field on the station lattice,
-with fractal texture below station spacing. The terrain reads that field at any
+solution and weathering, reshape the terrain in one pass each, with no feedback loop. The
+drainage station lattice (`hydrology::Mesh` and `StationGrid`) is strictly private to
+`hydrology`; no later stage lays or reads it. Each hydrological pass works on its stations
+at `1×` watershed spacing to conserve catchment water balance and lake fills: it wears
+ground by its work and the rock's erodibility, carries the material down its flow, and lays
+it where that flow slackens or ends, as fans, plains, filled basins, till and outwash. What
+it carries is conserved. Material either settles on land, or leaves at the coast, where
+some of it builds deltas. Relict ice presses the land down. When adaptive detail (`M > 1×`)
+is active, rivers then run `1..=log₂ M` telescoping curvilinear valley-ribbon passes over
+the post-ice fine terrain so channels thread sub-cell gorges and saddles and re-anchor
+tributary streams while preserving `1×` discharge, attach localized `FinePatch` valley
+incision and alluvium overlays to the `Reshaping` displacement field, and append
+`SurfaceChange::Detail` triggers for later stages. The terrain reads `Reshaping` (station
+field, sub-station fractal texture, and feather-blended fine valley patches) at any
 resolution, so a refined region sees the same reshaped ground. The fields also publish
-landforms and deposit kinds. Ground worn below sea level where it opens to the sea
-becomes sea. Ground an author protects, or that lies outside a confined footprint, keeps
-its height. Ice reshapes the ground before water routes over it.
+landforms and deposit kinds. Ground worn below sea level where it opens to the sea becomes
+sea. Ground an author protects, or that lies outside a confined footprint, keeps its
+height. Ice reshapes the ground before water routes over it.
 Working land and building foundations can clear vegetation. A permitted
 dam can impound water, and a permitted millrace can divert part of a stream and return
 it downstream. The finished map records the causing product and the revised features.
@@ -713,9 +720,13 @@ point or sampled into tiles at the requested fidelity.
 
 World setup defaults to a cylindrical map covering both hemispheres. Choose open east–west edges, a northern or pole-to-pole extent, or custom south and north latitudes. Equal-area spacing interpolates the sine of latitude. Even-degree spacing interpolates latitude directly. Both preserve longitude at the polar edges. Regional capture retains the world's latitude reference and joins a selection across the longitude seam in a compact local frame.
 
-Draft, Standard and Fine set physical sampling distance. Setup estimates cell area, spacing and count for the selected extent. A region inherits the parent's quality unless the creator chooses another. Its scale level advances with selection depth and area. On small continental maps, the elevation grid retains enough samples across the extent to describe bays and mountain flanks. The setup estimate includes this adjustment. Street and ground derive sampling distance from the chosen hex size.
+Draft, Standard and Fine set base physical sampling distance and default dyadic adaptive detail (`Scale.adaptive`: `M ∈ {1, 2, 4, 8, 16, 32}`, defaulting to `Draft = 4×`, `Standard = 8×`, `Fine = 16×` on World, Region and City maps, and `1×` on hex Street and Ground maps unless overridden in setup or `--adaptive`). Setup estimates base cell area, finest adaptive spacing and active sample budget for the selected extent. A region inherits the parent's quality unless the creator chooses another. Its scale level advances with selection depth and area. On small continental maps, the elevation grid retains enough samples across the extent to describe bays and mountain flanks. The setup estimate includes this adjustment. Street and ground derive sampling distance from the chosen hex size.
 
-Continental growth uses the selected resolution to size its Voronoi cells. Changing resolution can change which ground each continent occupies, even with the same seed. Coastal roughness reaches down to the growth cell, so a finer resolution adds bends to a jagged coast rather than smoothing it. Shorelines, geological contacts, crest profiles and elevation each use the selected scale for their own sampling.
+`Terrain::detail` builds a `2:1`-balanced quadtree `DetailMap` over the frame (`depth 0..=log₂ M ≤ 5`) whose octave trigger bands narrow proportionally to `base_m / 2^k`, keeping feature refinement `O(M)` along 1D coasts, straits, terrane sutures, fault traces, scarps, crater rims, glacier margins and river channels:
+
+- **Continents and structure** separate straits in physical metres and refine jagged shores, fjords, island rims and `2:1`-graded terrane contacts across `1..=log₂ M` dyadic passes while locking macro block ownership so continent and province layout remain coherent across quality tiers.
+- **Elevation and surface tiles** unlock fine `Evaluator` octaves down to `detail.at(p)` and materialize recursive multi-depth `Surface` quadtree tiles with shared split boundary edges for `C⁰` continuity across T-junctions. Published uniform World and Region GeoTIFF rasters cap their grid upscale at `min(M, 4)×` (`≤ 3,400 px` on the long side) while vector features, `Surface` queries, hydrology, `forming` and regional captures retain full `M×` precision.
+- **Place forming** (`forming::Edge::of_detail`, `FieldTracer`, `level`/`band`, and `form`/`form_by_seed`) subdivides crossed contour and tolled interface squares dyadically inside `DetailMap` trigger bands with canonical shared-edge profiles, so language families, magical crafts, ecology and civilization processes pass `&Terrain` / `&DetailMap` and manage zero resolution scalars.
 
 ### How a world is constructed
 
@@ -869,12 +880,14 @@ structure built once rather than by the geometry engine per point:
   point through an index of province envelopes and each outline prepared once. Terrain
   height, drainage stations, ecology and Fire use it for the province's crust;
   `structure::Lithology` adds the rock its arrangement lays at the point.
-- **The outline of a field over the lattice.** Lakes, glaciers, landforms and old
-  shores, and ecology's contours (climate lines, a range's foot, the
-  shelf's edge, the low-sea shore), trace their boundary from the lattice faces
-  directly, the field read again where it crosses: edges two inside faces share cancel, and the rest
-  chain into rings, split where a ring passes a vertex twice. A hole belongs to the
-  smallest shell holding a point of its own edge. No union of cell pieces.
+- **The outline of a field.** Inside `hydrology`, lakes, glaciers, hydrological landforms
+  and old shores trace their boundary directly from the private station lattice's faces.
+  Downstream, `forming::FieldTracer` (range feet, shelf edges, climate contours) and
+  `forming`'s `level`, `band` and `form` tracers subdivide crossed coarse quads dyadically
+  down to `DetailMap` (`2..=64` shared-edge intervals) where a contour or tolled border
+  runs: edges two inside faces share cancel, and the rest chain into rings, split where a
+  ring passes a vertex twice. A hole belongs to the smallest shell holding a point of its
+  own edge. No union of cell pieces.
 - **The land a process sees.** The land after ice, water and the crafts changed its
   coasts is derived once per set of revisions it depends on and kept on the checkpoint
   (`stage::Derived`), so every later process and every reply reads the same land. Each

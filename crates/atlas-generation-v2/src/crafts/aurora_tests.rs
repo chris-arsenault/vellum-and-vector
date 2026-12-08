@@ -127,3 +127,45 @@ fn fire_over_charged_ice_cracks_a_rim() {
     assert!(rim(&charged(&k, true)));
     assert!(!rim(&charged(&k, false)));
 }
+
+#[test]
+fn mixed_dimension_snapped_ice_and_protection_overlays_never_fail() {
+    use atlas_map::Position;
+    let k = NativeGeos::new(0.01).unwrap();
+    let d = domain(&k, |p| site(p, 400., climate(p)));
+    let g = Ground::new(&d, 3, d.spacing).unwrap();
+    let mut mixed_ice = ice();
+    let sliver = Geometry::LineString {
+        coordinates: vec![
+            Position::XY([250_000., 300_000.]),
+            Position::XY([260_000., 300_000.]),
+        ],
+    };
+    let speck = Geometry::Point {
+        coordinates: Position::XY([255_000., 305_000.]),
+    };
+    mixed_ice.records[0].geometry = Geometry::GeometryCollection {
+        geometries: vec![rectangle(CAP), sliver.clone(), speck.clone()],
+    };
+    mixed_ice.records[2].geometry = Geometry::GeometryCollection {
+        geometries: vec![rectangle(RELICT), sliver.clone()],
+    };
+    let mut controls = CraftControls::default();
+    controls.protected.push(Geometry::GeometryCollection {
+        geometries: vec![
+            rectangle(Bounds(120_000., 310_000., 160_000., 340_000.)),
+            sliver,
+            speck,
+        ],
+    });
+    let fire = fire();
+    let inputs = Inputs {
+        sources: &[],
+        ice: &mixed_ice,
+        fire: Some(&fire),
+    };
+    let mut out = gather(&g, &inputs, &controls).expect("mixed-dimension ice overlay succeeds");
+    out.protect(&k, &controls)
+        .expect("mixed-dimension protection mask succeeds");
+    assert!(!of(&out, LandscapeKind::ChargedIce).is_empty());
+}

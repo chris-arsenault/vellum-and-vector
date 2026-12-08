@@ -13,6 +13,7 @@ use atlas_gis::geometry::NativeGeos;
 use atlas_map::regions::rectangle;
 use std::sync::Arc;
 
+#[allow(clippy::too_many_arguments)]
 fn rect_region(
     name: &str,
     b: Bounds,
@@ -552,8 +553,10 @@ fn loci_and_graph_respect_geography_straits_and_veil_doors() {
         .loci
         .iter()
         .any(|l| l.tags.contains(&LocusKind::CraftConfluence)));
+    assert_veil_door_shortcut(&c);
+}
 
-    // Paired Veil door creates a direct Mode::Door shortcut edge of DOOR_PASSAGE_M.
+fn assert_veil_door_shortcut(c: &WorldChronicle) {
     let door_idx = c
         .loci
         .iter()
@@ -597,6 +600,21 @@ fn chronicle_controls_move_outcomes_and_regions_inherit() {
     );
 
     assert!(stormy.peoples.len() >= calm.peoples.len());
+    assert_calm_vs_stormy_counts(&calm, &stormy);
+
+    // Printable summary is compact and lists places.
+    let summary = stormy.summary();
+    assert!(summary.contains("WORLD CHRONICLE"));
+    assert!(summary.lines().count() <= 60);
+
+    // Region refinement inherits parent chronicle verbatim (same IDs, positions, events).
+    let inherited = w.run(&k, 99, &ChronicleControls::default(), Some(&stormy));
+    assert_eq!(inherited.places.len(), stormy.places.len());
+    assert_eq!(inherited.events, stormy.events);
+    assert_stormy_contract(&stormy);
+}
+
+fn assert_calm_vs_stormy_counts(calm: &WorldChronicle, stormy: &WorldChronicle) {
     let ruins = |c: &WorldChronicle| {
         c.places
             .iter()
@@ -625,31 +643,18 @@ fn chronicle_controls_move_outcomes_and_regions_inherit() {
             })
             .count()
     };
-    assert_eq!(ruins(&calm), 0);
-    assert!(ruins(&stormy) > 0, "high upheaval should create ruins");
-    assert_eq!(forts(&calm), 0);
+    assert_eq!(ruins(calm), 0);
+    assert!(ruins(stormy) > 0, "high upheaval should create ruins");
+    assert_eq!(forts(calm), 0);
+    assert!(forts(stormy) > 0, "high rivalry should create keeps");
+    assert_eq!(wonders(calm), 0);
     assert!(
-        forts(&stormy) > 0,
-        "high rivalry should create keeps/watch-fortresses"
+        wonders(stormy) > 0,
+        "high wonders should create curiosities"
     );
-    assert_eq!(wonders(&calm), 0);
-    assert!(
-        wonders(&stormy) > 0,
-        "high wonders should create rare curiosities"
-    );
+}
 
-    // Printable summary is compact and lists places.
-    let summary = stormy.summary();
-    assert!(summary.contains("WORLD CHRONICLE"));
-    assert!(summary.lines().count() <= 60);
-
-    // Region refinement inherits parent chronicle verbatim (same IDs, positions, events).
-    let inherited = w.run(&k, 99, &ChronicleControls::default(), Some(&stormy));
-    assert_eq!(inherited.places.len(), stormy.places.len());
-    assert_eq!(inherited.events, stormy.events);
-
-    // S1 contract: places carry normalized presence layers, active corridors exist,
-    // and historic realms carry seats and relations.
+fn assert_stormy_contract(stormy: &WorldChronicle) {
     let with_presence = stormy
         .places
         .iter()
@@ -867,4 +872,209 @@ fn region_refinement_preserves_world_places_and_activates_unused_loci() {
         refined.len() > world_in_frame,
         "region should activate unused candidate loci inside its frame"
     );
+}
+
+#[test]
+fn threat_matching_ignores_harmless_groves_and_weighs_proximity_against_severity() {
+    let k = NativeGeos::new(1.).unwrap();
+    let mut w = TestWorld::build();
+    let treant_id = Id::from_name("peaceful-treant");
+    let gryphon_id = Id::from_name("far-gryphon");
+    let dragon_id = Id::from_name("near-dragon");
+    let base_sp = |id, kingdom, role, size_m, traits| crate::ecology::Species {
+        id,
+        lineage: id,
+        band: None,
+        kingdom,
+        role,
+        form: crate::ecology::Form::Flyer,
+        leaf: None,
+        dispersal: crate::ecology::Dispersal::Flight,
+        grouping: crate::ecology::Grouping::Solitary,
+        season: crate::ecology::Season::Resident,
+        size_m,
+        traits,
+        tolerance: crate::ecology::Tolerance {
+            winter_min_c: -20.,
+            summer_max_c: 40.,
+            water: [0., 2.],
+            salinity_max: 1.,
+            wet: false,
+        },
+        families: vec![crate::ecology::Family::Open],
+        arenas: vec![0],
+        abundance: 0.1,
+        counted: None,
+        origin: [0., 0.],
+        voice: None,
+        pinned: false,
+        favoured: false,
+    };
+    w.wildlife.species = vec![
+        base_sp(
+            treant_id,
+            crate::ecology::Kingdom::Plant,
+            crate::ecology::Role::Producer,
+            20.,
+            vec![crate::ecology::Trait::Waking],
+        ),
+        base_sp(
+            gryphon_id,
+            crate::ecology::Kingdom::Animal,
+            crate::ecology::Role::Predator,
+            3.5,
+            vec![],
+        ),
+        base_sp(
+            dragon_id,
+            crate::ecology::Kingdom::Animal,
+            crate::ecology::Role::Predator,
+            24.,
+            vec![crate::ecology::Trait::Breath],
+        ),
+    ];
+    let at = [1_000_000., 1_000_000.];
+    // Close peaceful grove (5 km) + distant gryphon lair (250 km) + close volcano (18 km).
+    w.wildlife.lairs = vec![
+        Lair {
+            id: Id::from_name("grove-1"),
+            lineage: treant_id,
+            species: treant_id,
+            at: [1_005_000., 1_000_000.],
+            geometry: rectangle(Bounds(1_000_000., 995_000., 1_010_000., 1_005_000.)),
+            salience: 1.,
+            holder: crate::ecology::Kingdom::Plant,
+            prey: vec![],
+            favoured: false,
+        },
+        Lair {
+            id: Id::from_name("gryphon-crag"),
+            lineage: gryphon_id,
+            species: gryphon_id,
+            at: [1_250_000., 1_000_000.],
+            geometry: rectangle(Bounds(1_240_000., 990_000., 1_260_000., 1_010_000.)),
+            salience: 1.,
+            holder: crate::ecology::Kingdom::Animal,
+            prey: vec![],
+            favoured: false,
+        },
+    ];
+    let volc_cause = Id::from_name("mt-ash");
+    w.natural.bodies.push(Body {
+        id: Id::from_name("volc-body"),
+        kind: BodyKind::Volcano,
+        cause: volc_cause,
+        geometry: rectangle(Bounds(1_015_000., 997_000., 1_021_000., 1_003_000.)),
+        area_km2: 36.,
+        region: Some(0),
+        conditions: Conditions::default(),
+    });
+    let height = |_: Point| Ok(100.);
+    {
+        let magic = w.magic();
+        let inputs = ChronicleInputs {
+            kernel: &k,
+            frame: w.frame,
+            wrap: None,
+            continents: &w.continents,
+            natural: &w.natural,
+            water: &w.water,
+            resources: &w.resources,
+            wildlife: &w.wildlife,
+            magic: &magic,
+            families: None,
+            height: &height,
+        };
+        let (_, cause, tid) = eras::match_upstream_threat(&inputs, at, &[], 0);
+        assert_eq!(cause, "volcanic eruption");
+        assert_eq!(tid, Some(volc_cause));
+    }
+
+    // Adding a breath-weapon dragon lair right next to the city (10 km) beats the volcano.
+    w.wildlife.lairs.push(Lair {
+        id: Id::from_name("dragon-peak"),
+        lineage: dragon_id,
+        species: dragon_id,
+        at: [1_010_000., 1_000_000.],
+        geometry: rectangle(Bounds(1_005_000., 995_000., 1_015_000., 1_005_000.)),
+        salience: 1.,
+        holder: crate::ecology::Kingdom::Animal,
+        prey: vec![],
+        favoured: false,
+    });
+    let magic = w.magic();
+    let inputs = ChronicleInputs {
+        kernel: &k,
+        frame: w.frame,
+        wrap: None,
+        continents: &w.continents,
+        natural: &w.natural,
+        water: &w.water,
+        resources: &w.resources,
+        wildlife: &w.wildlife,
+        magic: &magic,
+        families: None,
+        height: &height,
+    };
+    let (_, cause, tid) = eras::match_upstream_threat(&inputs, at, &[], 0);
+    assert_eq!(cause, "dragon awakening");
+    assert_eq!(tid, Some(Id::from_name("dragon-peak")));
+}
+
+#[test]
+fn offshore_loci_with_positive_raw_height_snap_inside_effective_land() {
+    let k = NativeGeos::new(1.).unwrap();
+    let mut w = TestWorld::build();
+    // Move door-west 6 km south of Continent A's y = 500_000 shoreline while giving raw
+    // height +15 m everywhere (simulating post-Ice drowned ground or Coast erosion).
+    w.veil.tears[0].point = [450_000., 494_000.];
+    let req = SettlementRequest {
+        id: Id::from_name("drowned-shelf-town"),
+        name: "Shelfport".into(),
+        center: [900_000., 495_000.],
+        radius_m: 20_000.,
+        role: Some(SettlementRole::Port),
+        census: None,
+        envelope: None,
+        siting: super::super::settlements::Siting::Anywhere,
+    };
+    let magic = w.magic();
+    let positive_everywhere = |_: Point| Ok(15.);
+    let inputs = ChronicleInputs {
+        kernel: &k,
+        frame: w.frame,
+        wrap: None,
+        continents: &w.continents,
+        natural: &w.natural,
+        water: &w.water,
+        resources: &w.resources,
+        wildlife: &w.wildlife,
+        magic: &magic,
+        families: None,
+        height: &positive_everywhere,
+    };
+    let c = WorldChronicle::generate(
+        &inputs,
+        Lineage::of_world(42),
+        42,
+        &ChronicleControls {
+            requests: vec![req],
+            ..Default::default()
+        },
+        None,
+    )
+    .unwrap();
+    for place in &c.places {
+        let pt = geom_point(place.at);
+        let on_land = w
+            .continents
+            .land
+            .iter()
+            .any(|m| k.relation(&m.geometry, &pt, Predicate::Covers).unwrap());
+        assert!(
+            on_land,
+            "place {:?} ({:?}) at {:?} must sit inside effective_land",
+            place.id, place.primary_role, place.at
+        );
+    }
 }

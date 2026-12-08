@@ -211,8 +211,8 @@ impl RegionalPlaces {
                 let base = census.max(2_500.);
                 let salience = match p.kind {
                     PlaceKind::GreatWork => {
-                        let prestige = great_work_for_purpose(&p.purpose)
-                            .map_or(1.0, |spec| spec.prestige);
+                        let prestige =
+                            great_work_for_purpose(&p.purpose).map_or(1.0, |spec| spec.prestige);
                         base * prestige
                     }
                     PlaceKind::Fortress => {
@@ -232,10 +232,7 @@ impl RegionalPlaces {
                     }
                     PlaceKind::Ruin => {
                         if p.purpose.contains("catastrophe")
-                            || self
-                                .mass_burials
-                                .iter()
-                                .any(|m| p.evidence.contains(&m.id))
+                            || self.mass_burials.iter().any(|m| p.evidence.contains(&m.id))
                         {
                             base.max(20_000.) * 1.35
                         } else {
@@ -806,7 +803,10 @@ impl Founding<'_, '_> {
 
     /// The hall a craft's town keeps at the nearest matching `Magic` medium.
     fn crafts(&mut self, town: &Settlement, major: bool) -> Result<(), String> {
-        for hall in CRAFT_HALLS.iter().filter(|h| town.functions.contains(&h.role)) {
+        for hall in CRAFT_HALLS
+            .iter()
+            .filter(|h| town.functions.contains(&h.role))
+        {
             if self.is_world()
                 && place_spec(hall.kind).world_scope == WorldScope::MajorSeat
                 && !major
@@ -858,19 +858,21 @@ impl Founding<'_, '_> {
         Ok(())
     }
 
-    fn works_for(&self, town: &Settlement) -> Result<Vec<&'static super::catalogues::places::GreatWorkSpec>, String> {
+    fn works_for(
+        &self,
+        town: &Settlement,
+    ) -> Result<Vec<&'static super::catalogues::places::GreatWorkSpec>, String> {
         let capital = self.is_capital(town.id);
-        let stone = self
-            .cultures_ix
-            .at(town.center)?
-            .is_some_and(|h| {
-                matches!(
-                    h.people.ways.building,
-                    super::peoples::Building::Stone | super::peoples::Building::Earth
-                )
-            });
+        let stone = self.cultures_ix.at(town.center)?.is_some_and(|h| {
+            matches!(
+                h.people.ways.building,
+                super::peoples::Building::Stone | super::peoples::Building::Earth
+            )
+        });
         let relief = self.local_relief_m(town)?;
-        let lake = self.nearest_lake_point(town.center, town.reach_m.max(15_000.))?.is_some();
+        let lake = self
+            .nearest_lake_point(town.center, town.reach_m.max(15_000.))?
+            .is_some();
         let floodplain = self
             .nearest_large_river_point(town.center, town.reach_m.max(15_000.))?
             .is_some();
@@ -988,10 +990,7 @@ impl Founding<'_, '_> {
     fn nearest_lake_point(&self, from: Point, max_m: f64) -> Result<Option<Point>, String> {
         let mut best: Option<(f64, Point)> = None;
         for lake in &self.inputs.water.lakes {
-            let [_, q] = self
-                .d
-                .kernel
-                .nearest_points(&point(from), &lake.geometry)?;
+            let [_, q] = self.d.kernel.nearest_points(&point(from), &lake.geometry)?;
             let pt = xy(q);
             let d = dist(from, pt);
             if d <= max_m && best.is_none_or(|(b, _)| d < b) {

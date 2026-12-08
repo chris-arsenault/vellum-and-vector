@@ -251,8 +251,7 @@ fn floodplain_polygon(
     let Some(land) = dry_land else {
         return Ok(Some(plain));
     };
-    Ok(d
-        .kernel
+    Ok(d.kernel
         .overlay(&plain, land, Overlay::Intersection)?
         .and_then(atlas_map::regions::polygon))
 }

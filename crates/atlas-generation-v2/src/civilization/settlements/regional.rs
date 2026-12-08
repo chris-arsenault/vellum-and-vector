@@ -5,12 +5,12 @@ use super::occupation::{in_bounds, point_rural_density, LandMask, TravelGraph};
 use super::*;
 use crate::chance::order as chance_order;
 use crate::civilization::catalogues::GroundReader;
+use crate::civilization::catalogues::Living;
 use crate::civilization::chronicle::{
     CandidateLocus, ChronicleEvent, Era, EventKind, LocusKind, PlaceCause, PlacePresence,
     PlaceRole, PlaceStatus, PresenceOrigin, SiteQuality, MOUNTAIN_HOLD_SLOPE,
     REGION_NAVIGABLE_DEPTH_M, REGION_SNAP_M, SITE_SLOPE,
 };
-use crate::civilization::catalogues::Living;
 use crate::civilization::peoples::{CultureLookup, Pattern};
 use crate::crafts::{Craft, LandscapeKind};
 use crate::ecology::{BodyKind, ResourceKind};

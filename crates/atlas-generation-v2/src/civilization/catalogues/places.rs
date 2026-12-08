@@ -548,10 +548,7 @@ pub fn burial_spec(rite: Rite) -> (Option<&'static str>, &'static str) {
         Rite::Pyre => (Some("Burning Ground"), "burning ground"),
         Rite::Salt => (Some("Barrows"), "salt barrows tended by rakers"),
         Rite::Ice => (Some("Ice Tombs"), "ice tombs the readers keep"),
-        Rite::Exposure => (
-            Some("Sky Field"),
-            "high ground where the dead are laid out",
-        ),
+        Rite::Exposure => (Some("Sky Field"), "high ground where the dead are laid out"),
     }
 }
 
@@ -564,12 +561,14 @@ pub fn great_work_for_purpose(purpose: &str) -> Option<&'static GreatWorkSpec> {
 pub fn place_title(p: &Place) -> Option<&'static str> {
     let purpose = p.purpose.as_str();
     match p.kind {
-        PlaceKind::GreatWork => great_work_for_purpose(purpose).map(|w| w.title).or_else(|| {
-            GREAT_WORKS
-                .iter()
-                .find(|w| purpose.contains(w.id))
-                .map(|w| w.title)
-        }),
+        PlaceKind::GreatWork => great_work_for_purpose(purpose)
+            .map(|w| w.title)
+            .or_else(|| {
+                GREAT_WORKS
+                    .iter()
+                    .find(|w| purpose.contains(w.id))
+                    .map(|w| w.title)
+            }),
         PlaceKind::Palace => [
             Form::Kingdom,
             Form::Confederacy,

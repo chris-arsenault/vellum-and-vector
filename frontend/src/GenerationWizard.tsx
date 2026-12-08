@@ -9,7 +9,7 @@ import { MapDimensions, WizardForm } from "./WizardForm";
 import { hexSizes } from "./realScale";
 import type { HexSize } from "@atlas/context";
 import { SamplingFields, WorldGeographyFields } from "./WorldGeographyFields";
-import type { Geography, Quality } from "@atlas/map";
+import type { AdaptiveMultiplier, Geography, Quality } from "@atlas/map";
 import { NumberField } from "./WorkflowFields";
 
 interface Props {
@@ -83,6 +83,7 @@ function useBrief(props: FormProps) {
   const [width, setWidth] = useState(6000),
     [height, setHeight] = useState(3000);
   const [quality, setQuality] = useState<Quality | undefined>(props.start.quality);
+  const [adaptive, setAdaptive] = useState<AdaptiveMultiplier | undefined>(props.start.adaptive);
   const [geography, setGeography] = useState<Geography>(
     props.start.geography ?? { cylindrical: true, south: -70, north: 70, projection: "equalArea" }
   );
@@ -101,6 +102,7 @@ function useBrief(props: FormProps) {
           local: props.local,
           controls,
           quality,
+          adaptive,
           ...(world && { geography }),
           ...(world && { frame: [0, 0, width * 1000, height * 1000] }),
         },
@@ -112,6 +114,8 @@ function useBrief(props: FormProps) {
     setName,
     quality,
     setQuality,
+    adaptive,
+    setAdaptive,
     geography,
     setGeography,
     width,
@@ -204,7 +208,9 @@ function MapForm(props: FormProps) {
               width={width}
               height={height}
               quality={brief.quality}
+              adaptive={brief.adaptive}
               change={brief.setQuality}
+              changeAdaptive={brief.setAdaptive}
             />
           </div>
           <div hidden={step !== steps[1]} onInvalidCapture={() => setStep(steps[1])}>

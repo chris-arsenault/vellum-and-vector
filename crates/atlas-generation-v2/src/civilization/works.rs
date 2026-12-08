@@ -428,8 +428,7 @@ impl DamPlanner<'_, '_> {
                     && town.census.unwrap_or(0) >= 30_000
                     && town.development >= 0.50 + 0.35 * self.controls.rarity
             } else {
-                town.order >= Order::Town
-                    && town.development >= 0.45 + 0.40 * self.controls.rarity
+                town.order >= Order::Town && town.development >= 0.45 + 0.40 * self.controls.rarity
             };
             if !qualified
                 || self.built.dams.iter().any(|d| {

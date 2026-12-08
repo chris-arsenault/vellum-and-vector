@@ -471,7 +471,7 @@ fn landscapes(w: &Warmth<'_>, ice: &IceGeography, out: &mut CraftProduct) -> Res
     // Ice over ground warm enough melts away.
     for (h, warm) in w.ground_beneath(MELT_C)? {
         for body in &bodies {
-            let Some(geometry) = areal(k.overlay(&body.geometry, &warm, Overlay::Intersection)?)?
+            let Some(geometry) = areal_overlay(k, &body.geometry, &warm, Overlay::Intersection)?
             else {
                 continue;
             };
@@ -498,7 +498,7 @@ fn landscapes(w: &Warmth<'_>, ice: &IceGeography, out: &mut CraftProduct) -> Res
         return Ok(());
     };
     for (h, warm) in w.ground(THAW_C, true)? {
-        let Some(geometry) = areal(k.overlay(&warm, &beside, Overlay::Intersection)?)? else {
+        let Some(geometry) = areal_overlay(k, &warm, &beside, Overlay::Intersection)? else {
             continue;
         };
         out.landscapes.push(Landscape {

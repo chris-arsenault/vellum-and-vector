@@ -159,7 +159,14 @@ impl Structure {
                 .iter()
                 .any(|d| d.outcome == crate::intent::GeographicOutcome::Island && d.id == mass.id)
             {
-                crust::compose(k, mass, seed, settings.structure, &mut added)?;
+                crust::compose(
+                    k,
+                    mass,
+                    seed,
+                    settings.structure,
+                    settings.scale,
+                    &mut added,
+                )?;
             }
         }
         self.adopt(k, &added, land)
@@ -189,9 +196,7 @@ impl Structure {
         land: &Continents,
         seed: u64,
         controls: StructureControls,
-        // Province contacts are drawn at a share of each band's width, not at the
-        // map's sampling distance.
-        _scale: crate::scale::Scale,
+        scale: crate::scale::Scale,
     ) -> Result<Self, String> {
         if !controls.orientation.is_finite()
             || !(0.05..=1.).contains(&controls.spacing)
@@ -201,7 +206,7 @@ impl Structure {
         }
         let mut provinces = vec![];
         for mass in &land.land {
-            crust::compose(kernel, mass, seed, controls, &mut provinces)?;
+            crust::compose(kernel, mass, seed, controls, scale, &mut provinces)?;
         }
         let belts = tectonics::compose(kernel, world, land, &mut provinces, seed, controls)?;
         Ok(Self { provinces, belts })
@@ -319,6 +324,7 @@ impl Structure {
                 let reach = ragged::Reach {
                     base: length * 0.12,
                     spread: 0.6,
+                    detail_m: regional_detail_m(sampling, bounds),
                     chance: local_draw.nth(9),
                 };
                 if let Some((geometry, remainder)) =
@@ -408,5 +414,13 @@ impl Structure {
             self.provinces = next;
         }
         Ok(())
+    }
+}
+
+fn regional_detail_m(sampling: crate::scale::Scale, bounds: Bounds) -> f64 {
+    if sampling.adaptive_multiplier(None) > 1 {
+        sampling.measures(bounds, None).finest_spacing()
+    } else {
+        0.
     }
 }

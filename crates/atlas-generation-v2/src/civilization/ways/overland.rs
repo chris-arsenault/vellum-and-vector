@@ -53,7 +53,10 @@ impl TrunkGrid {
     }
 
     fn key(&self, p: Point) -> (i64, i64) {
-        ((p[0] / self.cell_m).floor() as i64, (p[1] / self.cell_m).floor() as i64)
+        (
+            (p[0] / self.cell_m).floor() as i64,
+            (p[1] / self.cell_m).floor() as i64,
+        )
     }
 
     pub(super) fn contains(&self, p: Point) -> bool {
@@ -90,7 +93,9 @@ pub(super) struct OverlandSurface<'a> {
     arid: Vec<(Bounds, &'a Geometry)>,
     noise: &'a Noise,
     detail: Detail,
+    detail_map: crate::detail::DetailMap,
     mesh_m: f64,
+    wrap: Option<f64>,
 }
 
 impl<'a> OverlandSurface<'a> {
@@ -112,26 +117,28 @@ impl<'a> OverlandSurface<'a> {
             .iter()
             .filter_map(|l| geometry_bounds(&l.geometry).map(|b| (b, &l.geometry)))
             .collect();
-        let reaches = inputs
+        let mut reaches = Vec::new();
+        for r in inputs
             .water
             .reaches
             .iter()
-            .filter(|r| r.runoff_m3_s >= CROSSING_MIN_M3_S)
-            .filter_map(|r| {
-                let pts: Vec<Point> = crate::spatial::trace_paths(&r.geometry)
-                    .into_iter()
-                    .flatten()
-                    .map(xy)
-                    .collect();
-                let b = points_bounds(&pts)?;
-                Some(ReachPoly {
-                    id: r.id,
-                    bounds: b,
-                    discharge: r.runoff_m3_s,
-                    pts,
-                })
-            })
-            .collect();
+            .filter(|r| r.runoff_m3_s >= CROSSING_MIN_M3_S && r.width_m >= 4.)
+        {
+            for run in crate::spatial::trace_paths(&r.geometry) {
+                let pts: Vec<Point> = run.into_iter().map(xy).collect();
+                if pts.len() < 2 {
+                    continue;
+                }
+                if let Some(b) = points_bounds(&pts) {
+                    reaches.push(ReachPoly {
+                        id: r.id,
+                        bounds: b,
+                        discharge: r.runoff_m3_s,
+                        pts,
+                    });
+                }
+            }
+        }
 
         let WildlifeIndex {
             lairs,
@@ -158,13 +165,7 @@ impl<'a> OverlandSurface<'a> {
                 res.sites
                     .iter()
                     .filter(|s| s.kind == ResourceKind::Spring)
-                    .filter_map(|s| {
-                        inputs
-                            .kernel
-                            .interior_position(&s.geometry)
-                            .ok()
-                            .map(xy)
-                    })
+                    .filter_map(|s| inputs.kernel.interior_position(&s.geometry).ok().map(xy))
                     .collect()
             })
             .unwrap_or_default();
@@ -183,6 +184,8 @@ impl<'a> OverlandSurface<'a> {
             .filter_map(|r| geometry_bounds(&r.geometry).map(|b| (b, &r.geometry)))
             .collect();
 
+        let detail_map = inputs.terrain.detail();
+        let mesh_m = detail_map.base_m();
         Ok(Self {
             evaluator,
             land,
@@ -197,7 +200,9 @@ impl<'a> OverlandSurface<'a> {
             arid,
             noise,
             detail: inputs.detail,
-            mesh_m: inputs.mesh_m,
+            detail_map,
+            mesh_m,
+            wrap: inputs.wrap,
         })
     }
 
@@ -465,9 +470,10 @@ fn route_overland_path(
         path_indices = astar_patch(&frame, &cells, surface, style, start_idx, goal_idx);
     }
 
-    let lair_near_chord = surface.lairs.iter().any(|&(lp, r)| {
-        point_seg_dist(lp, start, goal) < r * 0.9
-    });
+    let lair_near_chord = surface
+        .lairs
+        .iter()
+        .any(|&(lp, r)| point_seg_dist(lp, start, goal) < r * 0.9);
     let mut flags = 0u8;
     let mut raw_pts = Vec::with_capacity(path_indices.len());
     for (k, &idx) in path_indices.iter().enumerate() {
@@ -501,7 +507,7 @@ fn sample_patch_cells(
         for ix in 0..=frame.nx {
             let pt = frame.world_point(ix, iy);
             let is_end = (ix == 0 || ix == frame.nx) && iy == frame.half_w as usize;
-            let height_m = surface.height(pt, fidelity);
+            let height_m = surface.height(pt, fidelity.min(surface.detail_map.at(pt)));
             let passable = is_end || surface.on_dry_land(pt, height_m);
             let (mult, flags) = if passable {
                 cell_multiplier(surface, trunks, pt, style, required, (lateral, frame.step))
@@ -681,11 +687,7 @@ fn overland_step_cost(
     let grade = ((b.height_m - a.height_m).abs() / dist).min(1.5);
     let slope_mult = (style.slope_factor * grade).exp().clamp(1., 18.);
     let q = surface.crossing_discharge(a.pt, b.pt);
-    let cross_mult = if q > 0. {
-        1.0 + 0.045 * q.sqrt()
-    } else {
-        1.0
-    };
+    let cross_mult = if q > 0. { 1.0 + 0.045 * q.sqrt() } else { 1.0 };
     dist * 0.5 * (a.mult + b.mult) * slope_mult * cross_mult
 }
 
@@ -695,16 +697,23 @@ fn detect_crossings(surface: &OverlandSurface<'_>, pts: &[Point], mode: Passage)
     }
     let mut out: Vec<Crossing> = vec![];
     let mut seen_reaches: BTreeSet<Id> = BTreeSet::new();
+    let max_seg_span = surface.wrap.map_or(500_000., |w| w * 0.45);
     for seg in pts.windows(2) {
+        if (seg[1][0] - seg[0][0]).abs() > max_seg_span {
+            continue;
+        }
         let sb = seg_bounds(seg[0], seg[1]);
         for r in &surface.reaches {
             if seen_reaches.contains(&r.id) || !boxes_overlap(sb, r.bounds) {
                 continue;
             }
-            let hit = r
-                .pts
-                .windows(2)
-                .find_map(|rw| segments_intersect(seg[0], seg[1], rw[0], rw[1]));
+            let hit = r.pts.windows(2).find_map(|rw| {
+                if (rw[1][0] - rw[0][0]).abs() > max_seg_span {
+                    None
+                } else {
+                    segments_intersect(seg[0], seg[1], rw[0], rw[1])
+                }
+            });
             let Some(pt) = hit else { continue };
             seen_reaches.insert(r.id);
             let bridge = match mode {
@@ -734,8 +743,10 @@ fn detect_passes(
     if !matches!(mode, Passage::Highway | Passage::Road | Passage::Track) || pts.len() < 3 {
         return vec![];
     }
-    let fidelity = surface.mesh_m.max(2_000.);
-    let heights: Vec<f64> = pts.iter().map(|&p| surface.height(p, fidelity)).collect();
+    let heights: Vec<f64> = pts
+        .iter()
+        .map(|&p| surface.height(p, surface.detail_map.at(p).max(500.)))
+        .collect();
     let mut out = vec![];
     let mut last_pass: Option<Point> = None;
     for k in 1..(pts.len() - 1) {
@@ -818,14 +829,24 @@ fn in_padded(p: Point, b: Bounds, pad: f64) -> bool {
 }
 
 fn seg_bounds(a: Point, b: Point) -> Bounds {
-    Bounds(a[0].min(b[0]), a[1].min(b[1]), a[0].max(b[0]), a[1].max(b[1]))
+    Bounds(
+        a[0].min(b[0]),
+        a[1].min(b[1]),
+        a[0].max(b[0]),
+        a[1].max(b[1]),
+    )
 }
 
 fn points_bounds(pts: &[Point]) -> Option<Bounds> {
     if pts.is_empty() {
         return None;
     }
-    let mut b = Bounds(f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+    let mut b = Bounds(
+        f64::INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NEG_INFINITY,
+    );
     for &p in pts {
         b.0 = b.0.min(p[0]);
         b.1 = b.1.min(p[1]);

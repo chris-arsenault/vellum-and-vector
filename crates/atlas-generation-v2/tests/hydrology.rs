@@ -30,12 +30,14 @@ fn mountain<'a>(k: &'a NativeGeos, temperature: f64, rain: f64) -> Domain<'a> {
         bounds,
         outline: rectangle(bounds),
         spacing: 300.,
+        adaptive: 1,
         lineage: Lineage::of_world(42),
         detail: Detail::World,
         wrap: None,
         protected: vec![],
         coast_distance: None,
         bed_height: None,
+        fine_height: None,
         sample: Box::new(move |[x, y]| {
             // Tributary slopes fall toward a main valley running east to the coast.
             let coast = 6550. - x;

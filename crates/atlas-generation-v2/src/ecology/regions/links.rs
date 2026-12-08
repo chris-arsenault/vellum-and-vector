@@ -101,4 +101,4 @@ fn lowest(
     }
     best.ok_or_else(|| "A shared edge has no course".into())
 }
-pub(super) use super::trace::along;
+pub(super) use crate::spatial::points_along as along;

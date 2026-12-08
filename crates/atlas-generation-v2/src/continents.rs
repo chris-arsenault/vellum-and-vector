@@ -74,21 +74,40 @@ pub fn polygons(shape: &Geometry) -> Result<&[Vec<Vec<Position>>], String> {
     }
 }
 pub(crate) fn lobe(center: Point, radii: Point, angle: f64, seed: u64, roughness: f64) -> Geometry {
+    lobe_at_scale(center, radii, angle, seed, roughness, 0.)
+}
+
+pub(crate) fn lobe_at_scale(
+    center: Point,
+    radii: Point,
+    angle: f64,
+    seed: u64,
+    roughness: f64,
+    finest_m: f64,
+) -> Geometry {
     let (s, c) = angle.sin_cos();
+    let max_r = radii[0].max(radii[1]);
+    let samples = if finest_m > 0. && max_r > 0. {
+        ((TAU * max_r / finest_m.max(50.)).ceil() as usize).clamp(192, 1536)
+    } else {
+        192
+    };
+    let octaves = if samples > 192 { 8 } else { 5 };
     let coast = Fractal::new(
         Chance::for_seed(seed, "coast.lobe"),
         1.,
-        5,
+        octaves,
         2.,
         0.75,
         FractalShape::Fbm,
     )
     .expect("fixed positive coast spectrum");
-    let mut ring: Vec<_> = (0..192)
+    let step = TAU / samples as f64;
+    let mut ring: Vec<_> = (0..samples)
         .map(|i| {
-            let t = TAU * i as f64 / 192.;
+            let t = step * i as f64;
             let q = [t.cos(), t.sin()];
-            let k = 1. + roughness * coast.sample(q, TAU / 192.);
+            let k = 1. + roughness * coast.sample(q, step);
             let (x, y) = (k * radii[0] * q[0], k * radii[1] * q[1]);
             Position::xy(center[0] + c * x - s * y, center[1] + s * x + c * y)
         })
@@ -178,9 +197,20 @@ impl Continents {
             }
             _ => world,
         };
-        let (mut result, ocean) = growth::assemble(kernel, world, scale, seed, controls, pins)?;
+        let growth::Assembled {
+            continents: mut result,
+            ocean,
+            triggers,
+        } = growth::assemble(kernel, world, scale, seed, controls, pins)?;
         if result.land.iter().any(|p| !p.pinned) {
-            breakup::islands(kernel, world, seed, controls, &mut result, ocean.as_ref())?;
+            breakup::islands(
+                kernel,
+                (world, scale),
+                seed,
+                controls,
+                &mut result,
+                ocean.as_ref(),
+            )?;
         }
         growth::finish(
             kernel,
@@ -190,6 +220,7 @@ impl Continents {
             seed,
             controls.roughness,
             ocean.as_ref(),
+            &triggers,
         )?;
         if world.bounds != chart.bounds {
             result.chop(kernel, chart)?;
@@ -363,7 +394,7 @@ impl Continents {
                 boundary.as_ref(),
                 &coast,
                 seed ^ (mass.id.0 as u64 >> 2),
-                roughness,
+                (roughness, scale),
             )? {
                 parts.push(island);
             }
@@ -495,12 +526,17 @@ fn coastal_island(
     border: Option<&crate::spatial::Boundary>,
     coast: &CoastIndex,
     seed: u64,
-    roughness: f64,
+    (roughness, scale): (f64, Scale),
 ) -> Result<Option<Vec<Vec<Position>>>, String> {
     let radius = span(frame) * 0.009 * roughness;
     if radius <= 0. {
         return Ok(None);
     }
+    let finest_m = if scale.adaptive_multiplier(None) > 1 {
+        scale.measures(frame, None).finest_spacing()
+    } else {
+        0.
+    };
     for ring in parts.iter().filter_map(|p| p.first()) {
         for (i, w) in ring.windows(2).enumerate() {
             if Chance::for_seed(seed, "coast.regional.island").indexed(i as u64) > 0.06 {
@@ -522,12 +558,13 @@ fn coastal_island(
                     None => edge_distance(frame, p),
                 };
                 if room > radius * 3. && coast.distance(p)? < -radius * 2. {
-                    let shape = lobe(
+                    let shape = lobe_at_scale(
                         p,
                         [radius * 1.35, radius * 0.62],
                         (b[1] - a[1]).atan2(b[0] - a[0]),
                         seed,
                         roughness,
+                        finest_m,
                     );
                     return Ok(Some(polygons(&shape)?[0].clone()));
                 }
@@ -544,6 +581,9 @@ fn refine_ring(
     roughness: f64,
     scale: Scale,
 ) -> Result<Vec<Position>, String> {
+    let mult = f64::from(scale.adaptive_multiplier(None));
+    let finest_m = scale.measures(frame, None).finest_spacing().max(25.);
+    let target_step = (scale.trace_step(span(frame), 120.) / mult.sqrt()).max(finest_m * 0.75);
     let mut result = vec![];
     for pair in ring.windows(2) {
         let (a, b) = (xy(pair[0]), xy(pair[1]));
@@ -565,9 +605,7 @@ fn refine_ring(
             let pos = |t: f64| [a[0] + d[0] * t, a[1] + d[1] * t];
             let inside = edge_distance(frame, pos((cut[0] + cut[1]) / 2.)) > 0.;
             let steps = if inside {
-                ((cut[1] - cut[0]) * len / scale.trace_step(span(frame), 120.))
-                    .ceil()
-                    .max(1.) as usize
+                ((cut[1] - cut[0]) * len / target_step).ceil().max(1.) as usize
             } else {
                 1
             };
@@ -583,7 +621,17 @@ fn refine_ring(
                 if inside && room > 0. {
                     let reach = span(frame) / 45.;
                     let amplitude = room.min(reach * 0.28) * roughness;
-                    let offset = |key| amplitude * sampled_band(key, p, reach, 1.);
+                    let offset = |key| {
+                        let base = sampled_band(key, p, reach, 1.);
+                        let fine = if mult > 1. {
+                            0.32 * sampled_band(key ^ 0x51a7, p, reach * 0.34, finest_m)
+                                + 0.11 * sampled_band(key ^ 0x9c43, p, reach * 0.12, finest_m)
+                                + 0.04 * sampled_band(key ^ 0xd2f1, p, reach * 0.045, finest_m)
+                        } else {
+                            0.
+                        };
+                        amplitude * (base + fine)
+                    };
                     p = [p[0] + offset(seed), p[1] + offset(seed ^ 0xa39f)];
                 }
                 result.push(Position::XY(p));
@@ -630,7 +678,11 @@ mod coast_roughness {
             crate::scale::Quality::Standard,
             crate::scale::Quality::Fine,
         ] {
-            let scale = Scale { quality, level: 1 };
+            let scale = Scale {
+                quality,
+                level: 1,
+                adaptive: None,
+            };
             let refined = refine_ring(&shore, frame, None, 42, 0.8, scale).unwrap();
             let bends = refined
                 .iter()
@@ -712,6 +764,7 @@ mod chart_band {
                 Scale {
                     quality: Quality::Draft,
                     level: 0,
+                    adaptive: None,
                 },
             )
             .unwrap();

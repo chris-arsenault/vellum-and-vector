@@ -144,6 +144,7 @@ fn form_by_seed_respects_per_seed_tolerances_and_leaves_unpeopled_empty() {
         purpose: "seed-favour-test",
         seed: 9,
         mesh_m: 20_000.,
+        detail: None,
         sample: &|p| Ok((p[0] >= 350_000., (280_000. ..320_000.).contains(&p[0]))),
         favour: &|&(_, danger)| if danger { 0. } else { 1. },
         toll: &|_, _| 0.,

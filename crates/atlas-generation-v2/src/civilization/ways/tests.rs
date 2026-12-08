@@ -12,8 +12,8 @@ use crate::{
     continents::{Continents, LandOrigin, Landmass},
     crafts::{CraftProduct, Magic},
     ecology::{
-        Atmosphere, Character, Conditions, Kingdom, Lair, NaturalRegion, NaturalRegions,
-        RangeKind, Relief, Warmth, Wetness, WildRange, Wildlife,
+        Atmosphere, Character, Conditions, Kingdom, Lair, NaturalRegion, NaturalRegions, RangeKind,
+        Relief, Warmth, Wetness, WildRange, Wildlife,
     },
     elevation::{HeightAnchor, Terrain},
     hydrology::{Outlet, OutletKind, Reach, WaterNetwork},
@@ -41,6 +41,7 @@ fn flat_terrain(frame: Bounds, continents: Continents, anchors: Vec<HeightAnchor
         earthworks: vec![],
         geography: None,
         sampling_metres: Some(4_000.),
+        adaptive_multiplier: None,
         constructed: false,
         local: false,
         frame,
@@ -151,8 +152,20 @@ fn overland_road_detours_around_dragon_lair_and_protected_zone() {
         least_km2: 10_000.,
         links: vec![],
     };
-    let a = make_town("west", [80_000., 200_000.], 80_000, SettlementRole::Market, None);
-    let b = make_town("east", [520_000., 200_000.], 80_000, SettlementRole::Market, None);
+    let a = make_town(
+        "west",
+        [80_000., 200_000.],
+        80_000,
+        SettlementRole::Market,
+        None,
+    );
+    let b = make_town(
+        "east",
+        [520_000., 200_000.],
+        80_000,
+        SettlementRole::Market,
+        None,
+    );
     let settlements = Settlements {
         centers: vec![a.clone(), b.clone()],
         ..Default::default()
@@ -195,7 +208,6 @@ fn overland_road_detours_around_dragon_lair_and_protected_zone() {
         wrap: None,
         outline: &outline,
         detail: Detail::World,
-        mesh_m: 10_000.,
         terrain: &terrain,
         continents: &continents,
         natural: &natural,
@@ -279,8 +291,20 @@ fn surveyed_causeway_runs_straighter_than_winding_herd_track() {
         least_km2: 10_000.,
         links: vec![],
     };
-    let a = make_town("a", [80_000., 200_000.], 60_000, SettlementRole::Market, None);
-    let b = make_town("b", [520_000., 200_000.], 60_000, SettlementRole::Market, None);
+    let a = make_town(
+        "a",
+        [80_000., 200_000.],
+        60_000,
+        SettlementRole::Market,
+        None,
+    );
+    let b = make_town(
+        "b",
+        [520_000., 200_000.],
+        60_000,
+        SettlementRole::Market,
+        None,
+    );
     let settlements = Settlements {
         centers: vec![a.clone(), b.clone()],
         ..Default::default()
@@ -309,7 +333,6 @@ fn surveyed_causeway_runs_straighter_than_winding_herd_track() {
         wrap: None,
         outline: &outline,
         detail: Detail::World,
-        mesh_m: 10_000.,
         terrain: &terrain,
         continents: &continents,
         natural: &natural,
@@ -439,12 +462,41 @@ fn river_route_follows_meander_and_overland_road_places_bridge_and_pass() {
         ..Default::default()
     };
 
-    let p_south = make_town("south-port", [250_000., 60_000.], 80_000, SettlementRole::RiverPort, None);
-    let p_north = make_town("north-port", [250_000., 340_000.], 80_000, SettlementRole::RiverPort, None);
-    let p_west = make_town("west-city", [80_000., 200_000.], 90_000, SettlementRole::Market, None);
-    let p_east = make_town("east-city", [420_000., 200_000.], 90_000, SettlementRole::Market, None);
+    let p_south = make_town(
+        "south-port",
+        [250_000., 60_000.],
+        80_000,
+        SettlementRole::RiverPort,
+        None,
+    );
+    let p_north = make_town(
+        "north-port",
+        [250_000., 340_000.],
+        80_000,
+        SettlementRole::RiverPort,
+        None,
+    );
+    let p_west = make_town(
+        "west-city",
+        [80_000., 200_000.],
+        90_000,
+        SettlementRole::Market,
+        None,
+    );
+    let p_east = make_town(
+        "east-city",
+        [420_000., 200_000.],
+        90_000,
+        SettlementRole::Market,
+        None,
+    );
     let settlements = Settlements {
-        centers: vec![p_south.clone(), p_north.clone(), p_west.clone(), p_east.clone()],
+        centers: vec![
+            p_south.clone(),
+            p_north.clone(),
+            p_west.clone(),
+            p_east.clone(),
+        ],
         ..Default::default()
     };
     let economy = Economy {
@@ -479,7 +531,6 @@ fn river_route_follows_meander_and_overland_road_places_bridge_and_pass() {
         wrap: None,
         outline: &outline,
         detail: Detail::World,
-        mesh_m: 8_000.,
         terrain: &terrain,
         continents: &continents,
         natural: &natural,
@@ -514,7 +565,10 @@ fn river_route_follows_meander_and_overland_road_places_bridge_and_pass() {
         .find(|w| w.mode.overland())
         .expect("overland highway generated");
     assert!(
-        land_way.crossings.iter().any(|c| c.water == river_id && c.bridge),
+        land_way
+            .crossings
+            .iter()
+            .any(|c| c.water == river_id && c.bridge),
         "busy road crossing 420 m3/s river should place a bridge: {:?}",
         land_way.crossings
     );
@@ -555,9 +609,27 @@ fn sea_lane_rounds_headland_and_short_strait_is_ferry() {
         least_km2: 10_000.,
         links: vec![],
     };
-    let p_west = make_town("p-west", [160_000., 400_000.], 80_000, SettlementRole::Port, None);
-    let p_east = make_town("p-east", [740_000., 400_000.], 80_000, SettlementRole::Port, None);
-    let p_isle = make_town("p-isle", [198_000., 400_000.], 20_000, SettlementRole::Port, None);
+    let p_west = make_town(
+        "p-west",
+        [160_000., 400_000.],
+        80_000,
+        SettlementRole::Port,
+        None,
+    );
+    let p_east = make_town(
+        "p-east",
+        [740_000., 400_000.],
+        80_000,
+        SettlementRole::Port,
+        None,
+    );
+    let p_isle = make_town(
+        "p-isle",
+        [198_000., 400_000.],
+        20_000,
+        SettlementRole::Port,
+        None,
+    );
     let settlements = Settlements {
         centers: vec![p_west.clone(), p_east.clone(), p_isle.clone()],
         ..Default::default()
@@ -595,7 +667,6 @@ fn sea_lane_rounds_headland_and_short_strait_is_ferry() {
         wrap: None,
         outline: &outline,
         detail: Detail::World,
-        mesh_m: 12_000.,
         terrain: &terrain,
         continents: &continents,
         natural: &natural,
@@ -656,8 +727,20 @@ fn controls_move_classes_monotonically_and_region_inheritance_deduplicates() {
         least_km2: 10_000.,
         links: vec![],
     };
-    let a = make_town("a", [120_000., 200_000.], 60_000, SettlementRole::Market, None);
-    let b = make_town("b", [420_000., 200_000.], 40_000, SettlementRole::Market, Some(a.id));
+    let a = make_town(
+        "a",
+        [120_000., 200_000.],
+        60_000,
+        SettlementRole::Market,
+        None,
+    );
+    let b = make_town(
+        "b",
+        [420_000., 200_000.],
+        40_000,
+        SettlementRole::Market,
+        Some(a.id),
+    );
     let settlements = Settlements {
         centers: vec![a.clone(), b.clone()],
         ..Default::default()
@@ -707,7 +790,6 @@ fn controls_move_classes_monotonically_and_region_inheritance_deduplicates() {
         wrap: None,
         outline: &outline,
         detail: Detail::World,
-        mesh_m: 10_000.,
         terrain: &terrain,
         continents: &continents,
         natural: &natural,
@@ -760,17 +842,14 @@ fn controls_move_classes_monotonically_and_region_inheritance_deduplicates() {
     // Region inheritance must NOT draw a duplicate segment for (a, b).
     let reg_inputs = WaysInputs {
         detail: Detail::Region,
-        mesh_m: 4_000.,
         ..inputs
     };
-    let reg = RegionalWays::generate(&reg_inputs, 31, &WayControls::default(), Some(&high_d))
-        .unwrap();
+    let reg =
+        RegionalWays::generate(&reg_inputs, 31, &WayControls::default(), Some(&high_d)).unwrap();
     let ab_count = reg
         .segments
         .iter()
-        .filter(|w| {
-            (w.from == a.id && w.to == b.id) || (w.from == b.id && w.to == a.id)
-        })
+        .filter(|w| (w.from == a.id && w.to == b.id) || (w.from == b.id && w.to == a.id))
         .count();
     assert_eq!(
         ab_count, 1,
@@ -784,5 +863,139 @@ fn controls_move_classes_monotonically_and_region_inheritance_deduplicates() {
         CurrentControls::default(),
         std::any::type_name::<Wind>(),
         std::any::type_name::<Ocean>(),
+    );
+}
+
+#[test]
+fn seam_split_multilinestring_river_and_unpublished_creek_spawn_zero_phantom_bridges() {
+    let k = NativeGeos::new(0.001).unwrap();
+    let frame = Bounds(0., 0., 600_000., 400_000.);
+    let outline = rectangle(frame);
+    let continents = Continents { land: vec![] };
+    let terrain = flat_terrain(frame, continents.clone(), vec![]);
+    let natural = NaturalRegions {
+        regions: vec![plain_region("midland", frame, 0.)],
+        bodies: vec![],
+        least_km2: 10_000.,
+        links: vec![],
+    };
+    let seam_river = Reach {
+        id: Id::from_name("seam-river"),
+        pinned: false,
+        downstream: None,
+        outlet: Outlet {
+            kind: OutletKind::Ocean,
+            position: [15_000., 200_000.],
+            id: Id::NIL,
+        },
+        geometry: Geometry::MultiLineString {
+            coordinates: vec![
+                vec![
+                    Position::XY([570_000., 200_000.]),
+                    Position::XY([598_000., 200_000.]),
+                ],
+                vec![
+                    Position::XY([2_000., 200_000.]),
+                    Position::XY([30_000., 200_000.]),
+                ],
+            ],
+        },
+        contributing_area_m2: 1e10,
+        runoff_m3_s: 320.,
+        perennial: true,
+        width_m: 110.,
+        depth_m: 3.0,
+        stages_m: [2.0, 4.0],
+        slope: 0.0005,
+        metric: false,
+    };
+    let narrow_stream = Reach {
+        id: Id::from_name("narrow-creek"),
+        pinned: false,
+        downstream: None,
+        outlet: Outlet {
+            kind: OutletKind::Ocean,
+            position: [450_000., 200_000.],
+            id: Id::NIL,
+        },
+        geometry: line(&[[150_000., 200_000.], [450_000., 200_000.]]),
+        contributing_area_m2: 2e7,
+        runoff_m3_s: 20.,
+        perennial: true,
+        width_m: 2.5,
+        depth_m: 0.4,
+        stages_m: [0.3, 0.7],
+        slope: 0.004,
+        metric: false,
+    };
+    let water = WaterNetwork {
+        reaches: vec![seam_river, narrow_stream],
+        ..Default::default()
+    };
+    let south = make_town(
+        "south",
+        [300_000., 70_000.],
+        80_000,
+        SettlementRole::Market,
+        None,
+    );
+    let north = make_town(
+        "north",
+        [300_000., 330_000.],
+        80_000,
+        SettlementRole::Market,
+        None,
+    );
+    let settlements = Settlements {
+        centers: vec![south.clone(), north.clone()],
+        ..Default::default()
+    };
+    let economy = Economy {
+        exchanges: vec![Exchange {
+            id: Id::from_name("ns"),
+            from: south.id,
+            to: north.id,
+            cargo: Good::Grain,
+            volume: 2_200.,
+            mode: Mode::Land,
+        }],
+        ..Default::default()
+    };
+    let veil = CraftProduct::default();
+    let magic = Magic::from_products(vec![("magic-veil", &veil)]);
+    let cultures = Cultures::default();
+    let realms = Realms::default();
+    let inputs = WaysInputs {
+        kernel: &k,
+        frame,
+        wrap: Some(600_000.),
+        outline: &outline,
+        detail: Detail::World,
+        terrain: &terrain,
+        continents: &continents,
+        natural: &natural,
+        water: &water,
+        ice: None,
+        wind: None,
+        ocean: None,
+        wildlife: None,
+        resources: None,
+        magic: &magic,
+        cultures: &cultures,
+        chronicle: None,
+        settlements: &settlements,
+        economy: &economy,
+        realms: &realms,
+    };
+    let ways = RegionalWays::generate(&inputs, 19, &WayControls::default(), None).unwrap();
+    let road = ways
+        .segments
+        .iter()
+        .find(|w| w.mode.overland())
+        .expect("north-south road built");
+    assert!(
+        road.crossings.is_empty(),
+        "mid-continent highway must not cross seam-split river chord or <4m creek: {:?}",
+        road.crossings
     );
 }

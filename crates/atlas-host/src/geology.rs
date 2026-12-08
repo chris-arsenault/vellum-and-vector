@@ -129,6 +129,7 @@ pub enum Action {
     Estimate {
         adopt: Option<MapRef>,
         quality: Option<Quality>,
+        adaptive: Option<u8>,
         frame: Option<Bounds>,
         selection: Option<Box<RegionSelection>>,
         local: Option<LocalScale>,
@@ -145,6 +146,7 @@ pub enum Action {
         local: Option<LocalScale>,
         centered_width: Option<f64>,
         quality: Option<Quality>,
+        adaptive: Option<u8>,
         geography: Option<Geography>,
         seed: Option<i32>,
         adopt: Option<MapRef>,
@@ -365,9 +367,11 @@ fn sampling_estimate(
     store: &dyn MapAccess,
     root: &Path,
     quality: Option<Quality>,
+    adaptive: Option<u8>,
     ground: EstimateGround<'_>,
     local: Option<LocalScale>,
 ) -> io::Result<Value> {
+    let adaptive = Scale::validate_adaptive(adaptive).map_err(error)?;
     let (scale, area, bounds, local) = match ground {
         EstimateGround::Selection {
             selection,
@@ -379,7 +383,7 @@ fn sampling_estimate(
             let area = kernel.area(&shape).map_err(error)?;
             let (prior, parent_local) = storage::sampling(root, &selection.parent)?;
             (
-                prior.child(area, selection.region_path.len(), quality),
+                prior.child_with_adaptive(area, selection.region_path.len(), quality, adaptive),
                 area,
                 kernel.bounds(&shape).map_err(error)?,
                 child_local(parent_local, local),
@@ -395,6 +399,7 @@ fn sampling_estimate(
                 Scale {
                     quality: quality.unwrap_or_default(),
                     level: map.region_scale.level,
+                    adaptive,
                 },
                 area,
                 map.bounds,
@@ -410,6 +415,7 @@ fn sampling_estimate(
                 Scale {
                     quality: quality.unwrap_or_default(),
                     level: 0,
+                    adaptive,
                 },
                 (frame.2 - frame.0) * (frame.3 - frame.1),
                 frame,
@@ -419,9 +425,15 @@ fn sampling_estimate(
     };
     let measure = scale.measures(bounds, local);
     let spacing = measure.spacing;
-    Ok(
-        json!({"quality":scale.quality,"level":scale.level,"spacing":spacing,"cellArea":spacing.powi(2),"cells":measure.cells_in(area)}),
-    )
+    Ok(json!({
+        "quality": scale.quality,
+        "level": scale.level,
+        "spacing": spacing,
+        "adaptive": measure.adaptive,
+        "finestSpacing": measure.finest_spacing(),
+        "cellArea": spacing.powi(2),
+        "cells": measure.cells_in(area),
+    }))
 }
 #[derive(Default)]
 pub struct Workspace {
@@ -441,6 +453,7 @@ impl Workspace {
             Action::Estimate {
                 adopt,
                 quality,
+                adaptive,
                 frame,
                 selection,
                 local,
@@ -449,6 +462,7 @@ impl Workspace {
                 store,
                 root,
                 quality,
+                adaptive,
                 EstimateGround::of(selection.as_deref(), centered_width, adopt.as_ref(), frame),
                 local,
             ),
@@ -460,6 +474,7 @@ impl Workspace {
                 local,
                 centered_width,
                 quality,
+                adaptive,
                 geography,
                 seed,
                 adopt,
@@ -468,6 +483,7 @@ impl Workspace {
                 selection,
                 all_stages,
             } => {
+                let adaptive = Scale::validate_adaptive(adaptive).map_err(error)?;
                 if local.is_some() && selection.is_none()
                     || centered_width.is_some() && local.is_none()
                 {
@@ -500,10 +516,11 @@ impl Workspace {
                     let local = child_local(ancestor.settings.local, local);
                     let kernel = ancestor.kernel()?;
                     let shape = selection_chart(&selection, &parent, &kernel, centered_width)?;
-                    let scale = ancestor.settings.scale.child(
+                    let scale = ancestor.settings.scale.child_with_adaptive(
                         kernel.area(&shape).map_err(error)?,
                         selection.region_path.len(),
                         quality,
+                        adaptive,
                     );
                     selection.geometry = atlas_map::regions::as_region(shape).map_err(error)?;
                     Draft {
@@ -569,6 +586,7 @@ impl Workspace {
                             scale: Scale {
                                 quality: quality.unwrap_or_default(),
                                 level: 0,
+                                adaptive,
                             },
                             ..Default::default()
                         },

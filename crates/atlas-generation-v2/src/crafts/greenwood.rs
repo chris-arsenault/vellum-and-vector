@@ -19,7 +19,7 @@ use crate::{
     geography::Upstream,
     hydrology::{IceGeography, WaterNetwork},
 };
-use atlas_map::{spatial::Overlay, Bounds, Position};
+use atlas_map::{spatial::Overlay, Position};
 #[cfg(test)]
 #[path = "greenwood_tests.rs"]
 mod tests;
@@ -163,10 +163,7 @@ impl<'a> Rooting<'a> {
         })
     }
     fn within(index: &dyn atlas_map::spatial::SpatialIndex, p: Point) -> Result<bool, String> {
-        Ok(index
-            .distances(Bounds(p[0], p[1], p[0], p[1]), Position::XY(p))?
-            .iter()
-            .any(|(_, d)| *d <= 0.))
+        Ok(!index.covering(Position::XY(p))?.is_empty())
     }
     /// How well the soil roots growth at `p` in its climate, from nought to one.
     fn soil(&self, g: &Ground<'_>, p: Point) -> Result<f64, String> {
@@ -260,6 +257,7 @@ fn spread(
             purpose: "greenwood",
             seed: g.seed,
             mesh_m,
+            detail: Some(g.detail()),
             sample: &sample,
             favour: &favour,
             toll: &toll,
@@ -313,8 +311,8 @@ fn landscapes(
     let meadows = union(k, &meadows)?;
     let minus = |a: &Geometry, b: Option<&Geometry>| -> Result<Option<Geometry>, String> {
         match b {
-            Some(b) => areal(k.overlay(a, b, Overlay::Difference)?),
-            None => Ok(Some(a.clone())),
+            Some(b) => areal_overlay(k, a, b, Overlay::Difference),
+            None => Ok(atlas_map::regions::polygon(a.clone())),
         }
     };
     for (cause, vitality, ground) in living {
@@ -329,7 +327,7 @@ fn landscapes(
             None => None,
         };
         let well = match (&dry, &meadows) {
-            (Some(d), Some(m)) => areal(k.overlay(d, m, Overlay::Intersection)?)?,
+            (Some(d), Some(m)) => areal_overlay(k, d, m, Overlay::Intersection)?,
             _ => None,
         };
         let oasis = match &dry {
@@ -452,7 +450,7 @@ fn scalded(
         let Some(about) = halo(k, at, &|_| reach, &g.edge("scalded springs"))? else {
             continue;
         };
-        let Some(geometry) = areal(k.overlay(&about, &fire.geometry, Overlay::Intersection)?)?
+        let Some(geometry) = areal_overlay(k, &about, &fire.geometry, Overlay::Intersection)?
         else {
             continue;
         };

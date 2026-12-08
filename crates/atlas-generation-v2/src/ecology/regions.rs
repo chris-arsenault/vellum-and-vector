@@ -147,17 +147,9 @@ pub struct Places<'a> {
 }
 impl Places<'_> {
     pub fn at(&self, p: Point) -> Result<Option<Place>, String> {
-        let [x, y] = p;
-        let inside = |index: &dyn SpatialIndex| -> Result<Vec<usize>, String> {
-            Ok(index
-                .distances(Bounds(x, y, x, y), Position::XY(p))?
-                .into_iter()
-                .filter(|(_, d)| *d == 0.)
-                .map(|(i, _)| i)
-                .collect())
-        };
+        let pos = Position::XY(p);
         let bodies = &self.natural.bodies;
-        if let Some(b) = inside(self.bodies.as_ref())?.into_iter().min_by(|&a, &b| {
+        if let Some(b) = self.bodies.covering(pos)?.into_iter().min_by(|&a, &b| {
             bodies[a]
                 .area_km2
                 .total_cmp(&bodies[b].area_km2)
@@ -165,7 +157,9 @@ impl Places<'_> {
         }) {
             return Ok(Some(Place::Body(b)));
         }
-        Ok(inside(self.regions.as_ref())?
+        Ok(self
+            .regions
+            .covering(pos)?
             .into_iter()
             .min()
             .map(Place::Region))
@@ -330,7 +324,8 @@ fn joined_to(
 }
 /// What finds a range's foot: the terrain's height and a tracer for its contours.
 struct Feet<'a> {
-    tracer: trace::Tracer<'a>,
+    tracer: crate::forming::FieldTracer<'a>,
+    detail: &'a crate::detail::DetailMap,
     height: &'a dyn Fn(Point) -> Result<f64, String>,
     step: f64,
     /// The parent map's least region, or infinity on a world.
@@ -351,7 +346,8 @@ impl Feet<'_> {
         let crest = form.geometry();
         // Where the range runs into other high ground its reach is its edge, so the reach
         // carries the world's noise like any other edge.
-        let edge = crate::forming::Edge::of_map(super::id_seed(form.id), "range reach", self.step);
+        let edge =
+            crate::forming::Edge::of_detail(super::id_seed(form.id), "range reach", self.detail);
         let reach_m = form.width * RANGE_REACH;
         let reach = crate::forming::corridor(k, &crest, &|_, _| reach_m, &edge)?
             .and_then(atlas_map::regions::polygon);
@@ -403,9 +399,10 @@ impl NaturalRegions {
         let sizes = (least_km2, parent.map_or(f64::INFINITY, |p| p.least_km2));
         let terrain = d.terrain.evaluator(k)?;
         let fidelity = d.fidelity();
-        let height = |p: Point| terrain.height(p, fidelity);
+        let height = |p: Point| terrain.height(p, d.detail_map().at(p));
         let feet = Feet {
-            tracer: trace::Tracer::over(d)?,
+            tracer: d.field_tracer()?,
+            detail: d.detail_map(),
             height: &height,
             step: fidelity,
             parent_least: sizes.1,
@@ -566,7 +563,7 @@ impl NaturalRegions {
     /// crosses.
     fn climate(
         d: &Domain<'_>,
-        tracer: &trace::Tracer<'_>,
+        tracer: &crate::forming::FieldTracer<'_>,
         pieces: Vec<Piece>,
     ) -> Result<Vec<Piece>, String> {
         let frame = d.frame;

@@ -176,7 +176,7 @@ fn salted(
         }
     }
     if let Some(seeped) = seep(g, &basin.ground, held, rain, PAN_SEEP, c)? {
-        let seeped = areal(g.k().overlay(&seeped, &basin.ground, Overlay::Difference)?)?;
+        let seeped = areal_overlay(g.k(), &seeped, &basin.ground, Overlay::Difference)?;
         formed.extend(seeped.map(|s| salt(basin, LandscapeKind::BrineSeep, s, held)));
     }
     Ok(formed)
@@ -201,7 +201,7 @@ fn burn(
     let burnt = union(g.k(), &burnt)?;
     for mut s in formed {
         if let Some(burnt) = &burnt {
-            let Some(kept) = areal(g.k().overlay(&s.geometry, burnt, Overlay::Difference)?)? else {
+            let Some(kept) = areal_overlay(g.k(), &s.geometry, burnt, Overlay::Difference)? else {
                 continue;
             };
             s.geometry = kept;
@@ -347,7 +347,7 @@ fn dust(
     let Some(carried) = carried.map(|s| g.ashore(&s)).transpose()?.flatten() else {
         return Ok(None);
     };
-    areal(g.k().overlay(&carried, from, Overlay::Difference)?)
+    areal_overlay(g.k(), &carried, from, Overlay::Difference)
 }
 /// Low dry coast behind Pressure's still water dries to a sabkha: a dead lagoon, and so a
 /// pan of its own.

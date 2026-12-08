@@ -536,6 +536,7 @@ impl Stage<'_> {
             _ => Product::Height(Arc::new(Terrain {
                 earthworks: vec![],
                 sampling_metres: Some(s.scale.measures(self.frame, s.local).spacing),
+                adaptive_multiplier: Some(s.scale.adaptive_multiplier(s.local)),
                 geography: s.geography,
                 constructed: true,
                 local: s.local.is_some(),

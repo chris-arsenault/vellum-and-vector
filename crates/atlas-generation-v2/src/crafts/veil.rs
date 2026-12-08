@@ -186,7 +186,7 @@ fn strained(g: &Ground<'_>, a: &[&Landscape], b: &[&Landscape]) -> Result<Vec<Fr
             let Some(near_y) = around(k, &y.geometry, &|_, _| FRONT_M, &edge)? else {
                 continue;
             };
-            if let Some(ground) = areal(k.overlay(&near_x, &near_y, Overlay::Intersection)?)? {
+            if let Some(ground) = areal_overlay(k, &near_x, &near_y, Overlay::Intersection)? {
                 out.push(Front {
                     ground,
                     strain: FULL_STRAIN * (x.strength * y.strength).sqrt(),
@@ -229,7 +229,7 @@ fn torn(
     let Some(near) = around(k, front, &|_, _| reach_m / 3., &edge)? else {
         return Ok(None);
     };
-    areal(k.overlay(&about, &near, Overlay::Intersection)?)
+    areal_overlay(k, &about, &near, Overlay::Intersection)
 }
 /// Stable tears pair into doors in an order chance gives them; a stable tear left
 /// without a partner stays a wild zone.

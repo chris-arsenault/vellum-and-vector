@@ -233,8 +233,8 @@ fn league_trade_graph(
             }
             let same_people = realms.polities[merchants[i]].people.is_some()
                 && realms.polities[merchants[i]].people == realms.polities[merchants[j]].people;
-            let open = openness[i] >= OPEN_LEAGUE_MIN_OPENNESS
-                && openness[j] >= OPEN_LEAGUE_MIN_OPENNESS;
+            let open =
+                openness[i] >= OPEN_LEAGUE_MIN_OPENNESS && openness[j] >= OPEN_LEAGUE_MIN_OPENNESS;
             if same_people || open {
                 adj[i].push(j);
                 adj[j].push(i);
@@ -321,7 +321,10 @@ fn apply_league(inputs: &RealmsInputs<'_>, members: &[usize], realms: &mut Realm
     realms.polities[head].causes.push(polity_cause(
         "maritime-league",
         None,
-        format!("Heads a trade league of {} allied port cities", members.len()),
+        format!(
+            "Heads a trade league of {} allied port cities",
+            members.len()
+        ),
     ));
 
     for &member in members {
@@ -444,7 +447,8 @@ impl DiplomacyMatrix {
                     && !is_member_pair(realms, a, b)
                     && self.faith_of[a].is_some()
                     && self.faith_of[a] == self.faith_of[b]
-                    && ((self.contested_km2[a][b] > 0. && self.trade_val[a][b] >= MIN_ALLY_TRADE_VALUE)
+                    && ((self.contested_km2[a][b] > 0.
+                        && self.trade_val[a][b] >= MIN_ALLY_TRADE_VALUE)
                         || self.trade_val[a][b] >= STRONG_ALLY_TRADE_VALUE)
             })
             .map(|b| (b, self.trade_val[a][b]))
@@ -503,7 +507,12 @@ impl DiplomacyMatrix {
                 )),
             ));
         }
-        if !polity_contains(&realms.polities[b].claim, self.claim_bounds[b], cap_q, realms.wrap) {
+        if !polity_contains(
+            &realms.polities[b].claim,
+            self.claim_bounds[b],
+            cap_q,
+            realms.wrap,
+        ) {
             return None;
         }
         let hegemon = self.area_km2[b] > self.area_km2[a].max(1.) * TRIBUTARY_AREA_RATIO
@@ -540,10 +549,18 @@ fn compute_contested_areas(
         for j in (i + 1)..n {
             let mut km2 = 0.;
             if bounds_overlap(realms.polities[i].bounds, claim_bounds[j]) {
-                km2 += intersection_km2(kernel, &realms.polities[i].territory, &realms.polities[j].claim)?;
+                km2 += intersection_km2(
+                    kernel,
+                    &realms.polities[i].territory,
+                    &realms.polities[j].claim,
+                )?;
             }
             if bounds_overlap(realms.polities[j].bounds, claim_bounds[i]) {
-                km2 += intersection_km2(kernel, &realms.polities[j].territory, &realms.polities[i].claim)?;
+                km2 += intersection_km2(
+                    kernel,
+                    &realms.polities[j].territory,
+                    &realms.polities[i].claim,
+                )?;
             }
             contested[i][j] = km2;
             contested[j][i] = km2;
@@ -634,11 +651,7 @@ fn bounds_overlap(a: Option<Bounds>, b: Option<Bounds>) -> bool {
     a.0 <= b.2 && a.2 >= b.0 && a.1 <= b.3 && a.3 >= b.1
 }
 
-fn intersection_km2(
-    kernel: &dyn SpatialKernel,
-    a: &Geometry,
-    b: &Geometry,
-) -> Result<f64, String> {
+fn intersection_km2(kernel: &dyn SpatialKernel, a: &Geometry, b: &Geometry) -> Result<f64, String> {
     let Some(g) = kernel
         .overlay(a, b, Overlay::Intersection)?
         .and_then(polygonal_only)

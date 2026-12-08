@@ -6,6 +6,7 @@ import type {
   Quality,
   StageStatus,
 } from "./generatedGeography";
+export type AdaptiveMultiplier = 1 | 2 | 4 | 8 | 16 | 32;
 export type GeologyProduct =
   "landmass-topology" | "geological-provinces" | "landform-definitions" | "elevation";
 export interface GeologyControls {
@@ -44,7 +45,7 @@ export interface GeologyPreview {
   stages?: StageStatus[];
   geography?: Geography | null;
   latitudeBounds?: [number, number] | null;
-  scale?: { quality: Quality; level: number };
+  scale?: { quality: Quality; level: number; adaptive?: AdaptiveMultiplier | null };
   instructions?: { instruction: GeographicIntent; inherited: boolean; status: string }[];
   candidate: string;
   /** The map revision that shows this geology, once it has been published. */
@@ -97,6 +98,7 @@ export type GeologyChange =
 export type GeologyStart = {
   action: "start";
   quality?: Quality;
+  adaptive?: AdaptiveMultiplier;
   geography?: Geography;
   controls?: GeologyControls;
   viewer?: boolean;
@@ -117,7 +119,7 @@ export type GeologyAction =
   | (GeologyStart & { publishAs: string })
   | ({ action: "estimate" } & Pick<
       GeologyStart,
-      "frame" | "adopt" | "quality" | "selection" | "local" | "centeredWidth"
+      "frame" | "adopt" | "quality" | "adaptive" | "selection" | "local" | "centeredWidth"
     >)
   | { action: "defaults"; local?: GeologyStart["local"] }
   // With `publishAs`, the change becomes the map's next revision and its candidate closes.
@@ -130,7 +132,15 @@ export type GeologyReply<A extends GeologyAction> = A extends
   { action: "accept" } | { action: "start"; publishAs: string }
   ? MapRef
   : A extends { action: "estimate" }
-    ? { quality: Quality; level: number; spacing: number; cellArea: number; cells: number }
+    ? {
+        quality: Quality;
+        level: number;
+        spacing: number;
+        adaptive: AdaptiveMultiplier;
+        finestSpacing: number;
+        cellArea: number;
+        cells: number;
+      }
     : A extends { action: "defaults" }
       ? GeologyControls
       : A extends { action: "discard" }

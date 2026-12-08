@@ -1,5 +1,5 @@
 //! Indexed geometry queries and site construction use standard R-tree and GEOS operations.
-use crate::geometry::NativeGeos;
+use crate::geometry::{NativeGeos, Prepared};
 use atlas_map::spatial::{SpatialIndex, SpatialResult};
 use atlas_map::{Bounds, Geometry, Position};
 use geos::{Geom, Geometry as Native};
@@ -10,20 +10,31 @@ use rstar::{
 use std::collections::BTreeMap;
 
 type EnvelopeItem = GeomWithData<Rectangle<[f64; 2]>, usize>;
+type IndexedShape = yoke::Yoke<Prepared<'static>, Box<Native>>;
+
+fn prepare_shape(spatial: &NativeGeos, value: &Geometry) -> SpatialResult<IndexedShape> {
+    let shape = Box::new(spatial.read(value)?);
+    yoke::Yoke::try_attach_to_cart(shape, |g| g.to_prepared_geom().map(Prepared))
+        .map_err(|e| e.to_string())
+}
+
 pub(crate) struct NativeIndex<'a> {
     spatial: &'a NativeGeos,
     tree: RTree<EnvelopeItem>,
-    geometries: Vec<Native>,
+    shapes: Vec<IndexedShape>,
 }
 impl<'a> NativeIndex<'a> {
     pub(crate) fn new(spatial: &'a NativeGeos, values: &[Geometry]) -> SpatialResult<Self> {
-        let geometries = values
+        let shapes = values
             .iter()
-            .map(|v| spatial.read(v))
+            .map(|v| prepare_shape(spatial, v))
             .collect::<SpatialResult<Vec<_>>>()?;
-        let mut entries = Vec::new();
-        for (i, shape) in geometries.iter().enumerate() {
-            let e = shape.get_extent().map_err(|e| e.to_string())?;
+        let mut entries = Vec::with_capacity(shapes.len());
+        for (i, shape) in shapes.iter().enumerate() {
+            let e = shape
+                .backing_cart()
+                .get_extent()
+                .map_err(|e| e.to_string())?;
             entries.push(GeomWithData::new(
                 Rectangle::from_corners([e[0], e[1]], [e[2], e[3]]),
                 i,
@@ -32,8 +43,26 @@ impl<'a> NativeIndex<'a> {
         Ok(Self {
             spatial,
             tree: RTree::bulk_load(entries),
-            geometries,
+            shapes,
         })
+    }
+
+    fn covers_point(&self, i: usize, point: &Native) -> SpatialResult<bool> {
+        self.shapes[i]
+            .get()
+            .0
+            .covers(point)
+            .map_err(|e| e.to_string())
+    }
+
+    fn point_distance(&self, i: usize, point: &Native) -> SpatialResult<f64> {
+        if self.covers_point(i, point)? {
+            return Ok(0.);
+        }
+        self.shapes[i]
+            .backing_cart()
+            .distance(point)
+            .map_err(|e| e.to_string())
     }
 }
 fn envelope(bounds: Bounds) -> SpatialResult<AABB<[f64; 2]>> {
@@ -60,16 +89,23 @@ impl SpatialIndex for NativeIndex<'_> {
         hits.sort_unstable();
         Ok(hits)
     }
+    fn covering(&self, position: Position) -> SpatialResult<Vec<usize>> {
+        let point = self.spatial.native_point(position)?;
+        let x = point.get_x().map_err(|e| e.to_string())?;
+        let y = point.get_y().map_err(|e| e.to_string())?;
+        let mut hits = Vec::new();
+        for i in self.query(Bounds(x, y, x, y))? {
+            if self.covers_point(i, &point)? {
+                hits.push(i);
+            }
+        }
+        Ok(hits)
+    }
     fn distances(&self, bounds: Bounds, position: Position) -> SpatialResult<Vec<(usize, f64)>> {
         let point = self.spatial.native_point(position)?;
         self.query(bounds)?
             .into_iter()
-            .map(|i| {
-                let distance = self.geometries[i]
-                    .distance(&point)
-                    .map_err(|e| e.to_string())?;
-                Ok((i, distance))
-            })
+            .map(|i| Ok((i, self.point_distance(i, &point)?)))
             .collect()
     }
     fn nearest_with_distance(&self, position: Position) -> SpatialResult<Option<(usize, f64)>> {
@@ -85,9 +121,7 @@ impl SpatialIndex for NativeIndex<'_> {
             if candidate.distance_2(&xy) > distance * distance {
                 break;
             }
-            let actual = self.geometries[candidate.data]
-                .distance(&point)
-                .map_err(|e| e.to_string())?;
+            let actual = self.point_distance(candidate.data, &point)?;
             if actual == 0. {
                 return Ok(Some((candidate.data, actual)));
             }
@@ -205,20 +239,15 @@ fn site_cell(
     position: Position,
     clip: &Native,
 ) -> SpatialResult<Option<Geometry>> {
-    let point = spatial.native_point(position)?;
-    let x = point.get_x().map_err(|e| e.to_string())?;
-    let y = point.get_y().map_err(|e| e.to_string())?;
-    for i in index.query(Bounds(x, y, x, y))? {
-        let cell = &index.geometries[i];
-        if cell.intersects(&point).map_err(|e| e.to_string())? {
-            // A cell is an area. Where it meets the clip along an edge the overlay can add
-            // that edge as a line, and a later overlay refuses an operand of mixed dimension.
-            return Ok(NativeGeos::json(
-                cell.intersection_prec(clip, spatial.precision)
-                    .map_err(|e| e.to_string())?,
-            )?
-            .and_then(atlas_map::regions::polygon));
-        }
+    if let Some(i) = index.covering(position)?.into_iter().next() {
+        let cell = index.shapes[i].backing_cart().as_ref();
+        // A cell is an area. Where it meets the clip along an edge the overlay can add
+        // that edge as a line, and a later overlay refuses an operand of mixed dimension.
+        return Ok(NativeGeos::json(
+            cell.intersection_prec(clip, spatial.precision)
+                .map_err(|e| e.to_string())?,
+        )?
+        .and_then(atlas_map::regions::polygon));
     }
     Ok(None)
 }

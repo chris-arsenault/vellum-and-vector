@@ -34,14 +34,16 @@ pub(super) fn languages(
         None
     } else {
         k.union_all(&land_geoms)?
+            .and_then(atlas_map::regions::polygon)
     };
+    let detail = terrain.detail();
     let inputs = LanguageInputs {
         kernel: k,
         frame: terrain.frame,
         wrap: terrain.coordinates().width(),
         outline: &d.outline,
         land: land_union.as_ref(),
-        mesh_m: terrain.reading_m(),
+        detail: Some(&detail),
         lineage,
         seed,
         sample: &|p| (d.sample)(p),
@@ -65,7 +67,7 @@ pub(super) fn craft(
     let terrain = g.terrain_before(k, Some(id))?;
     let climate = physical::station_climate(up)?;
     let d = Domain::new(k, &terrain, stage.settings, lineage, &climate)?;
-    let ground = Ground::new(&d, seed, terrain.reading_m())?;
+    let ground = Ground::of_terrain(&d, &terrain, seed)?;
     macro_rules! run {
         ($variant:ident, $ty:ty) => {{
             let c = stage.controls::<$ty>()?;

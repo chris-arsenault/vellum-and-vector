@@ -12,12 +12,14 @@ fn domain<'a>(k: &'a NativeGeos, site: impl Fn(Point) -> Site + 'a) -> Domain<'a
         bounds,
         outline: rectangle(bounds),
         spacing: SPACING,
+        adaptive: 1,
         lineage: Lineage::of_world(7),
         detail: Detail::World,
         wrap: None,
         protected: vec![],
         coast_distance: None,
         bed_height: None,
+        fine_height: None,
         sample: Box::new(move |p| Ok(site(p))),
     }
 }

@@ -30,6 +30,7 @@ struct Crust<'a> {
     scale: f64,
     draw: Chance,
     controls: StructureControls,
+    sampling: crate::scale::Scale,
 }
 impl Crust<'_> {
     fn province(
@@ -153,6 +154,7 @@ pub(super) fn compose(
     mass: &Landmass,
     seed: u64,
     controls: StructureControls,
+    sampling: crate::scale::Scale,
     provinces: &mut Vec<Arc<Province>>,
 ) -> Result<(), String> {
     let draw = Chance::for_seed(seed, "crustal setting").about(&mass.id.to_bytes());
@@ -165,6 +167,13 @@ pub(super) fn compose(
         scale,
         draw,
         controls,
+        sampling,
+    };
+    let bounds = k.bounds(&mass.geometry)?;
+    let detail_m = if sampling.adaptive_multiplier(None) > 1 {
+        sampling.measures(bounds, None).finest_spacing()
+    } else {
+        0.
     };
     let width = scale * draw.between([0., 0.], [0.028, 0.09]);
     if matches!(
@@ -197,6 +206,7 @@ pub(super) fn compose(
         ragged::Reach {
             base: width,
             spread: 0.8,
+            detail_m,
             chance: draw.nth(7),
         },
     )?;
@@ -209,8 +219,8 @@ pub(super) fn compose(
         ),
         None => (None, Some(mass.geometry.clone())),
     };
-    crust.margin(margin, interior.as_ref(), width, provinces)?;
-    crust.interior(interior, provinces)
+    crust.margin(margin, interior.as_ref(), width, detail_m, provinces)?;
+    crust.interior(interior, detail_m, provinces)
 }
 impl Crust<'_> {
     fn margin(
@@ -218,6 +228,7 @@ impl Crust<'_> {
         mut margin: Option<Geometry>,
         interior: Option<&Geometry>,
         width: f64,
+        detail_m: f64,
         provinces: &mut Vec<Arc<Province>>,
     ) -> Result<(), String> {
         let Crust {
@@ -245,6 +256,7 @@ impl Crust<'_> {
                 let reach = ragged::Reach {
                     base: width * 1.2,
                     spread: 0.5,
+                    detail_m,
                     chance: arc.nth(9),
                 };
                 if let Some(belt) = ragged::band(k, &ragged::paths(&graph.geometry()), reach)? {
@@ -279,6 +291,7 @@ impl Crust<'_> {
     fn interior(
         &self,
         mut interior: Option<Geometry>,
+        detail_m: f64,
         provinces: &mut Vec<Arc<Province>>,
     ) -> Result<(), String> {
         let Crust {
@@ -318,6 +331,7 @@ impl Crust<'_> {
             let band = ragged::Reach {
                 base: reach * local.between([4., 2.], [0.7, 2.1]),
                 spread: 0.6,
+                detail_m,
                 chance: local.nth(9),
             };
             if let Some(belt) = ragged::band(k, &ragged::paths(&graph.geometry()), band)? {
@@ -351,6 +365,7 @@ impl Crust<'_> {
             bearing,
             controls,
             scale,
+            sampling,
             ..
         } = *self;
         let Some(rock) = interior.take() else {
@@ -360,7 +375,24 @@ impl Crust<'_> {
         // shield; the others take the rock their history left, as diversity allows.
         // Their contacts stay in place as material diversity or activity changes.
         let count = 3 + (4. / controls.spacing).round() as usize;
-        let terranes = terranes::partition(k, &rock, bearing, scale, count, draw.nth(100))?;
+        let bounds = k.bounds(&rock)?;
+        let octaves = sampling.adaptive_multiplier(None).ilog2().min(5) as usize;
+        let floor_m = sampling
+            .measures(bounds, None)
+            .finest_spacing()
+            .max(if sampling.level == 0 { 1_200. } else { 80. });
+        let terranes = terranes::partition(
+            k,
+            &rock,
+            terranes::TerraneSpec {
+                bearing,
+                scale,
+                count,
+                octaves,
+                floor_m,
+            },
+            draw.nth(100),
+        )?;
         if terranes.is_empty() {
             provinces.push(self.province(
                 u64::MAX,

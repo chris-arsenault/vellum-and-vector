@@ -261,7 +261,7 @@ pub struct WorkingLandInputs<'a> {
     pub outline: &'a Geometry,
     pub detail: Detail,
     pub lineage: Lineage,
-    pub mesh_m: f64,
+    pub terrain: Option<&'a crate::elevation::Terrain>,
     pub continents: &'a Continents,
     pub natural: &'a NaturalRegions,
     pub biomes: Option<&'a Biomes>,
@@ -381,6 +381,7 @@ impl WorkingLand {
         ])?;
         let ground = GroundReader::new(&GroundInputs {
             kernel: inputs.kernel,
+            terrain: inputs.terrain,
             natural: inputs.natural,
             biomes: inputs.biomes,
             cover: inputs.cover,

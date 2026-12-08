@@ -50,9 +50,11 @@ const FOG_RISE_M: f64 = 600.;
 const FOG: f64 = 0.08;
 const FOG_MM: f64 = 350.;
 const FOG_COOLING_C: f64 = 1.5;
-/// Wake and storm strength that mark their ground.
+/// Wake and storm strength that mark their ground, and the elevation scale over which
+/// inland terrain weakens a marine pressure storm.
 const WAKE: f64 = 0.15;
 const STORM: f64 = 0.15;
+const STORM_RISE_M: f64 = 1_200.;
 
 /// Degrees warmer and millimetres wetter a Pressure landscape makes the air over it: fog
 /// cools it and wets it.
@@ -118,12 +120,18 @@ pub(super) fn press(
             })
             .collect();
         coasts(g, &sea, src.id, &rays, i.wind, &mut out)?;
+        let mut storm_starts = std::collections::BTreeMap::new();
         for route in i
             .routes
             .iter()
             .filter(|r| r.pressure_source == Some(src.id))
         {
-            let wake = Course::along(&route.points, route.strength * c.strength);
+            let wake = Course {
+                fade_m: RAY_REACH_M * c.extent,
+                ..Course::along(&route.points, route.strength * c.strength)
+            };
+            let route_len = g.k().length(&wake.line)?;
+            storm_starts.insert(Id::v5(route.id, b"pressure storm"), wake.at(route_len));
             if let Some(ground) = wake
                 .beam(g, WAKE)?
                 .map(|b| g.at_sea(&b))
@@ -140,13 +148,22 @@ pub(super) fn press(
             }
         }
         for track in i.storms.iter().filter(|s| s.source == src.id) {
-            if let Some(ground) = Course::along(&track.points, pressure).beam(g, STORM)? {
+            let arriving = storm_starts
+                .get(&track.id)
+                .copied()
+                .unwrap_or(pressure)
+                .min(pressure);
+            let course = Course {
+                fade_m: RAY_REACH_M * c.extent,
+                ..Course::along(&track.points, arriving)
+            };
+            if let Some(ground) = course.storm_beam(g, STORM)? {
                 push(
                     &mut out,
                     track.id,
                     LandscapeKind::StormTrack,
                     ground,
-                    pressure,
+                    arriving,
                 );
             }
         }
@@ -218,6 +235,19 @@ impl Course {
         };
         corridor(g.k(), &self.line, &width, &g.edge("pressure beams"))
     }
+    /// Storm swathe attenuated both by distance along the track and by rising land relief.
+    fn storm_beam(&self, g: &Ground<'_>, mark: f64) -> Result<Option<Geometry>, String> {
+        let width = |p: Point, along: f64| {
+            let rise = g.site(p).map_or(0., |s| s.height.max(0.));
+            let here = self.at(along) * (-rise / STORM_RISE_M).exp();
+            if here <= mark {
+                0.
+            } else {
+                SWATHE_M * (here / mark).ln().sqrt()
+            }
+        };
+        corridor(g.k(), &self.line, &width, &g.edge("pressure beams"))
+    }
     /// The force where the course passes nearest `g`.
     fn reaching(
         &self,
@@ -256,7 +286,7 @@ impl Sea {
         };
         let open = level(k, &offshore, &height, deep, &edge)?;
         let shelf = match &open {
-            Some(open) => areal(k.overlay(&offshore, open, Overlay::Difference)?)?,
+            Some(open) => areal_overlay(k, &offshore, open, Overlay::Difference)?,
             None => Some(offshore),
         };
         Ok(Self { open, shelf })
@@ -336,13 +366,13 @@ fn landings(
     }
     for (a, first) in halves.iter().enumerate() {
         for second in &halves[a + 1..] {
-            shapes.extend(areal(k.overlay(first, second, Overlay::Intersection)?)?);
+            shapes.extend(areal_overlay(k, first, second, Overlay::Intersection)?);
         }
     }
     let Some(all) = union(k, &shapes)? else {
         return Ok(vec![]);
     };
-    Ok(areal(k.overlay(&all, water, Overlay::Intersection)?)?
+    Ok(areal_overlay(k, &all, water, Overlay::Intersection)?
         .map(pieces)
         .unwrap_or_default())
 }
@@ -373,7 +403,7 @@ fn reached(
     let Some(coast) = shore(k, land, &|_, _| inland_m, true, &g.edge("worn coast"))? else {
         return Ok(None);
     };
-    areal(k.overlay(&near, &coast, Overlay::Intersection)?)
+    areal_overlay(k, &near, &coast, Overlay::Intersection)
 }
 /// Fog off the cold water welling up where a shelf breaks the force, carried inland on
 /// the wind, thinning as it goes, until the ground rises out of it.
@@ -399,7 +429,7 @@ fn fog(
     let Some(carried) = plume(k, &starts, &downwind, carry, &g.edge("fog"))? else {
         return Ok(None);
     };
-    let Some(ashore) = areal(k.overlay(&carried, land, Overlay::Intersection)?)? else {
+    let Some(ashore) = areal_overlay(k, &carried, land, Overlay::Intersection)? else {
         return Ok(None);
     };
     let height = |p: Point| Ok(g.site(p)?.height);

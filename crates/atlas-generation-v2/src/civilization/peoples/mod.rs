@@ -14,6 +14,7 @@
 //!   cross cultural borders, form `Syncretic Faiths` on non-exclusive overlap, and split
 //!   into `Schisms` only for explicit spatial or conquest causes.
 use super::ancestries::Ancestry;
+use super::catalogues::Living;
 use super::catalogues::{
     devotion::DevotionFacts,
     folk::{FolkKind, EMERGENT_NICHE_FIT},
@@ -21,7 +22,6 @@ use super::catalogues::{
     GroundInputs, GroundReader, PointGround,
 };
 use super::chronicle::{EventKind, PlaceRole, WorldChronicle, TRADE_HORIZON_M};
-use super::catalogues::Living;
 use super::*;
 use crate::{
     chance::{ticket, Chance},
@@ -54,14 +54,17 @@ pub const RURAL_HOMELAND_KM2: f64 = 650_000.;
 pub const CULTURE_LAND_KM2: f64 = 380_000.;
 pub const CULTURE_REACH_M: f64 = 750_000.;
 /// World-fixed `forming` pace and edge-warp swells for culture & faith shapes.
-pub const CULTURE_PACE_STRENGTH: f64 = 0.28;
-pub const CULTURE_PACE_SCALE_M: f64 = 300_000.;
-pub const CULTURE_WARP_STRENGTH_M: f64 = 18_000.;
-pub const CULTURE_WARP_SCALE_M: f64 = 200_000.;
+pub const CULTURE_PACE_STRENGTH: f64 = 0.40;
+pub const CULTURE_PACE_SCALE_M: f64 = 185_000.;
+pub const CULTURE_WARP_STRENGTH_M: f64 = 36_000.;
+pub const CULTURE_WARP_SCALE_M: f64 = 150_000.;
 /// Minimum working mesh spacing (m) on continental worlds.
 pub const CULTURE_WORLD_MESH_FLOOR_M: f64 = 20_000.;
 /// Physical barrier tolls (m) paid by advancing culture and faith fronts.
 pub const CREST_TOLL_M: f64 = 250_000.;
+pub const UPLAND_TOLL_M: f64 = 75_000.;
+pub const RIVER_TOLL_M: f64 = 155_000.;
+pub const REGION_TOLL_M: f64 = 48_000.;
 pub const ARID_TOLL_M: f64 = 160_000.;
 pub const DANGER_TOLL_M: f64 = 400_000.;
 /// Minimum own-folk share inside an isolationist `Heartland` (`openness <= 0.25`).
@@ -397,6 +400,7 @@ pub struct CultureInputs<'a> {
     pub kernel: &'a dyn SpatialKernel,
     pub frame: Bounds,
     pub wrap: Option<f64>,
+    pub terrain: Option<&'a crate::elevation::Terrain>,
     pub continents: &'a Continents,
     pub natural: &'a NaturalRegions,
     pub biomes: Option<&'a Biomes>,
@@ -406,7 +410,6 @@ pub struct CultureInputs<'a> {
     pub magic: &'a Magic<'a>,
     pub families: Option<&'a LanguageFamilies>,
     pub chronicle: Option<&'a WorldChronicle>,
-    pub mesh_m: f64,
     pub lineage: Lineage,
     pub seed: u64,
 }
@@ -479,6 +482,7 @@ impl Cultures {
         }
         let reader = GroundReader::new(&GroundInputs {
             kernel: inputs.kernel,
+            terrain: inputs.terrain,
             natural: inputs.natural,
             biomes: inputs.biomes,
             cover: inputs.cover,
@@ -884,10 +888,14 @@ fn collect_extents(c: &Cultures) -> Vec<Extent> {
 
 pub(super) fn effective_mesh_m(inputs: &CultureInputs<'_>) -> f64 {
     let span = (inputs.frame.2 - inputs.frame.0).min(inputs.frame.3 - inputs.frame.1);
+    let raw_base = inputs.terrain.map_or_else(
+        || (span / 30.).clamp(12_000., 45_000.),
+        crate::elevation::Terrain::reading_m,
+    );
     if span >= 1_500_000. {
-        inputs.mesh_m.max(CULTURE_WORLD_MESH_FLOOR_M)
+        raw_base.max(CULTURE_WORLD_MESH_FLOOR_M)
     } else {
-        inputs.mesh_m.max(10_000.)
+        raw_base.max(10_000.)
     }
 }
 
@@ -897,21 +905,30 @@ pub(super) fn culture_swells(inputs: &CultureInputs<'_>, mesh_m: f64) -> (Swell,
         strength: CULTURE_PACE_STRENGTH,
         scale_m: CULTURE_PACE_SCALE_M.min((span * 0.4).max(mesh_m * 4.)),
     };
-    let warp = if span < 1_000_000. {
-        Swell {
-            strength: (CULTURE_WARP_STRENGTH_M * 0.35).min(span * 0.02),
-            scale_m: (CULTURE_WARP_SCALE_M * 0.4).min(span * 0.3),
-        }
+    let warp_scale = CULTURE_WARP_SCALE_M.min((span * 0.3).max(mesh_m * 3.5));
+    let warp_str = if span < 1_000_000. {
+        (CULTURE_WARP_STRENGTH_M * 0.35)
+            .max(mesh_m * 1.1)
+            .min(warp_scale * 0.22)
     } else {
-        Swell {
-            strength: CULTURE_WARP_STRENGTH_M,
-            scale_m: CULTURE_WARP_SCALE_M,
-        }
+        CULTURE_WARP_STRENGTH_M
+            .max(mesh_m * 1.4)
+            .min(warp_scale * 0.24)
+    };
+    let warp = Swell {
+        strength: warp_str,
+        scale_m: warp_scale,
     };
     (pace, warp)
 }
 
-pub(super) fn capped_edge(seed: u64, purpose: &str, width_m: f64, mesh_m: f64) -> FormEdge<'_> {
+pub(super) fn capped_edge<'a>(
+    seed: u64,
+    purpose: &'a str,
+    width_m: f64,
+    mesh_m: f64,
+    detail: Option<&'a crate::detail::DetailMap>,
+) -> FormEdge<'a> {
     let pull = (1.5 * mesh_m).min(0.35 * width_m);
     FormEdge {
         seed,
@@ -919,6 +936,7 @@ pub(super) fn capped_edge(seed: u64, purpose: &str, width_m: f64, mesh_m: f64) -
         pull_m: pull,
         scale_m: (pull * 4.).max(mesh_m * 2.),
         mesh_m: mesh_m.min(width_m * 0.5).max(2_000.),
+        detail,
     }
 }
 

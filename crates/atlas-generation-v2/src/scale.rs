@@ -12,6 +12,19 @@ pub enum Quality {
     Standard,
     Fine,
 }
+impl Quality {
+    /// Default dyadic adaptive detail multiplier for continental, regional, and city maps.
+    pub fn default_adaptive(self) -> u8 {
+        match self {
+            Self::Draft => 4,
+            Self::Standard => 8,
+            Self::Fine => 16,
+        }
+    }
+}
+
+/// Supported power-of-two adaptive detail multipliers (`1×` = off, up to `32×`).
+pub const ADAPTIVE_MULTIPLIERS: [u8; 6] = [1, 2, 4, 8, 16, 32];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -152,10 +165,14 @@ impl WorldFrame {
         }
     }
 }
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Scale {
     pub quality: Quality,
     pub level: u32,
+    /// Optional power-of-two adaptive resolution multiplier (`1, 2, 4, 8, 16, 32`);
+    /// defaults by `Quality` (`Draft=4×`, `Standard=8×`, `Fine=16×`, or `1×` on tabletop hex maps).
+    #[serde(default)]
+    pub adaptive: Option<u8>,
 }
 /// Map-relative distances are fractions of the short axis. Areas use the full
 /// rectangular footprint and volumes take a physical thickness in metres.
@@ -163,8 +180,12 @@ pub struct Scale {
 pub struct Measures {
     pub bounds: Bounds,
     pub spacing: f64,
+    pub adaptive: u8,
 }
 impl Measures {
+    pub fn finest_spacing(self) -> f64 {
+        self.spacing / f64::from(self.adaptive.max(1))
+    }
     pub fn length(self, fraction: f64) -> f64 {
         crate::spatial::span(self.bounds) * fraction
     }
@@ -183,6 +204,26 @@ impl Measures {
     }
 }
 impl Scale {
+    pub fn validate_adaptive(multiplier: Option<u8>) -> Result<Option<u8>, &'static str> {
+        match multiplier {
+            None => Ok(None),
+            Some(m) if ADAPTIVE_MULTIPLIERS.contains(&m) => Ok(Some(m)),
+            Some(_) => Err("Choose an adaptive detail multiplier of 1, 2, 4, 8, 16 or 32"),
+        }
+    }
+    pub fn adaptive_multiplier(self, local: Option<LocalScale>) -> u8 {
+        if let Some(m) = self.adaptive {
+            return m.clamp(1, 32).next_power_of_two().min(32);
+        }
+        if matches!(
+            local,
+            Some(LocalScale::Ground { .. } | LocalScale::Street { .. })
+        ) {
+            1
+        } else {
+            self.quality.default_adaptive()
+        }
+    }
     pub fn measures(self, bounds: Bounds, local: Option<LocalScale>) -> Measures {
         let nominal = self.spacing(local);
         // Small continental maps still need samples across a bay or mountain flank.
@@ -201,14 +242,34 @@ impl Scale {
             };
             nominal.min(long / stations)
         };
-        Measures { bounds, spacing }
+        let adaptive = self.adaptive_multiplier(local);
+        Measures {
+            bounds,
+            spacing,
+            adaptive,
+        }
     }
     const REGION_AREA: f64 = 4e6 * 3e6 * 0.35;
     pub fn child(self, area: f64, depth: usize, quality: Option<Quality>) -> Self {
+        self.child_with_adaptive(area, depth, quality, None)
+    }
+    pub fn child_with_adaptive(
+        self,
+        area: f64,
+        depth: usize,
+        quality: Option<Quality>,
+        adaptive: Option<u8>,
+    ) -> Self {
         let extent_level = ((Self::REGION_AREA / area.max(1.)).log(7.)).round() as u32;
+        let inherited = if quality.is_some() && quality != Some(self.quality) {
+            None
+        } else {
+            self.adaptive
+        };
         Self {
             quality: quality.unwrap_or(self.quality),
             level: extent_level.max(self.level.saturating_add(depth.max(1) as u32)),
+            adaptive: adaptive.or(inherited),
         }
     }
     pub fn hex_edges(self) -> u32 {

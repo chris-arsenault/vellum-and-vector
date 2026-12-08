@@ -243,7 +243,7 @@ pub struct LanguageInputs<'a> {
     pub wrap: Option<f64>,
     pub outline: &'a Geometry,
     pub land: Option<&'a Geometry>,
-    pub mesh_m: f64,
+    pub detail: Option<&'a crate::detail::DetailMap>,
     pub lineage: Lineage,
     pub seed: u64,
     pub sample: &'a dyn Fn(Point) -> Result<Site, String>,
@@ -323,8 +323,8 @@ impl<'a> LanguageLookup<'a> {
     fn pick(index: Option<&(dyn SpatialIndex + 'a)>, p: Point) -> Option<usize> {
         let ix = index?;
         let pos = Position::XY(p);
-        if let Ok(hits) = ix.distances(Bounds(p[0], p[1], p[0], p[1]), pos) {
-            if let Some((i, _)) = hits.into_iter().find(|&(_, d)| d <= 1.) {
+        if let Ok(hits) = ix.covering(pos) {
+            if let Some(i) = hits.into_iter().next() {
                 return Some(i);
             }
         }
@@ -458,10 +458,14 @@ pub(super) struct LangEnv<'a> {
 impl<'a> LangEnv<'a> {
     fn new(inputs: &'a LanguageInputs<'a>) -> Result<Self, String> {
         let span = (inputs.frame.2 - inputs.frame.0).min(inputs.frame.3 - inputs.frame.1);
+        let raw_base = inputs.detail.map_or_else(
+            || (span / 60.).clamp(10_000., 24_000.),
+            crate::detail::DetailMap::base_m,
+        );
         let mesh_m = if span >= 1_500_000. {
-            inputs.mesh_m.max(LANG_WORLD_MESH_FLOOR_M)
+            raw_base.max(LANG_WORLD_MESH_FLOOR_M)
         } else {
-            inputs.mesh_m.max(10_000.)
+            raw_base.max(10_000.)
         };
         let land_union = match inputs.land {
             Some(g) => g.clone(),
@@ -527,12 +531,9 @@ impl<'a> LangEnv<'a> {
 }
 
 fn derive_land_mask(inputs: &LanguageInputs<'_>, mesh_m: f64) -> Result<Geometry, String> {
-    let edge = forming::Edge {
-        seed: inputs.seed,
-        purpose: "language coast",
-        pull_m: 0.,
-        scale_m: 0.,
-        mesh_m,
+    let edge = match inputs.detail {
+        Some(dm) => forming::Edge::still_detail(inputs.seed, "language coast", dm),
+        None => forming::Edge::still(inputs.seed, "language coast", mesh_m),
     };
     let mask = forming::level(
         inputs.kernel,
@@ -790,6 +791,7 @@ pub(super) fn run_partition(
         purpose,
         seed: env.inputs.seed ^ salt,
         mesh_m: env.mesh_m,
+        detail: env.inputs.detail,
         sample: &|p| {
             let s = (env.inputs.sample)(p)?;
             Ok((s, env.near_river(p)))

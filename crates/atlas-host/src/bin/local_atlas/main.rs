@@ -171,10 +171,10 @@ fn main() {
     }
 }
 const USAGE: &str = "Local atlas · Generation V2
-  world [--quality draft|standard|fine] [--fresh] [--name NAME] [--seed INTEGER] [--width METRES] [--height METRES] [--through STAGE]
+  world [--quality draft|standard|fine] [--adaptive 1|2|4|8|16|32] [--fresh] [--name NAME] [--seed INTEGER] [--width METRES] [--height METRES] [--through STAGE]
   region --at X,Y (--width METRES [--height METRES] | --outline --choice N)
          --name NAME [--parent MAP_FOLDER] [--seed INTEGER]
-         [--level region|city|street|ground] [--hex-size SIZE]
+         [--level region|city|street|ground] [--hex-size SIZE] [--quality draft|standard|fine] [--adaptive 1|2|4|8|16|32]
   geology '<action JSON>'
   summary|history MAP_FOLDER
   raster MAP_FOLDER LAYER...
@@ -208,11 +208,11 @@ fn run() -> io::Result<()> {
     let args = &options.positionals;
     let permits: &[&str] = match command.as_str() {
         "world" => &[
-            "fresh", "name", "seed", "width", "height", "quality", "through",
+            "fresh", "name", "seed", "width", "height", "quality", "adaptive", "through",
         ],
         "region" => &[
             "at", "width", "height", "outline", "choice", "name", "parent", "seed", "level",
-            "hex-size", "quality",
+            "hex-size", "quality", "adaptive",
         ],
         _ => &[],
     };
@@ -300,6 +300,13 @@ fn positive(options: &Options, key: &str, default: f64) -> io::Result<f64> {
         )))
     }
 }
+fn adaptive_opt(options: &Options) -> io::Result<Option<u8>> {
+    options
+        .get("adaptive")
+        .map(str::parse::<u8>)
+        .transpose()
+        .map_err(io::Error::other)
+}
 fn seed(options: &Options) -> io::Result<Option<i32>> {
     options
         .get("seed")
@@ -362,7 +369,7 @@ fn world(h: &Harness, options: &Options) -> io::Result<()> {
     let reference = generate(
         h,
         name,
-        json!({"action":"start","allStages":through.is_none(),"quality":options.get("quality"),"frame":frame,"seed":seed(options)?}),
+        json!({"action":"start","allStages":through.is_none(),"quality":options.get("quality"),"adaptive":adaptive_opt(options)?,"frame":frame,"seed":seed(options)?}),
         through,
     )?;
     if options.get("name").is_none() {
@@ -425,7 +432,7 @@ fn region(h: &Harness, o: &Options) -> io::Result<()> {
             "Choose --level region, city, street or ground. Street and ground accept --hex-size.",
         )),
     };
-    generate(h,name,json!({"action":"start","allStages":true,"quality":o.get("quality"),"local":local,"seed":roll,"selection":{"parent":parent,"spaceId":space,"geometry":geometry,"featureIds":[],"regionPath":path}}), None).map(drop)
+    generate(h,name,json!({"action":"start","allStages":true,"quality":o.get("quality"),"adaptive":adaptive_opt(o)?,"local":local,"seed":roll,"selection":{"parent":parent,"spaceId":space,"geometry":geometry,"featureIds":[],"regionPath":path}}), None).map(drop)
 }
 /// Keeps the map in the server library, as Save map does.
 fn save(harness: &Harness, reference: &MapRef) -> io::Result<()> {

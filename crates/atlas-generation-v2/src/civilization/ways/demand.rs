@@ -104,11 +104,7 @@ pub(super) fn build_demand(
         .iter()
         .filter(|s| s.status != PlaceStatus::Ruined)
         .collect();
-    let index: BTreeMap<Id, usize> = places
-        .iter()
-        .enumerate()
-        .map(|(i, s)| (s.id, i))
-        .collect();
+    let index: BTreeMap<Id, usize> = places.iter().enumerate().map(|(i, s)| (s.id, i)).collect();
 
     let mut graph = DemandGraph::build(inputs, controls, places, index)?;
     graph.add_trade(inputs, controls);
@@ -136,7 +132,14 @@ impl<'a> DemandGraph<'a> {
         let regions = place_regions(inputs, &places);
         let landmasses = place_landmasses(inputs, &places);
 
-        add_overland_edges(inputs, controls, &places, &regions, &landmasses, &mut edge_map)?;
+        add_overland_edges(
+            inputs,
+            controls,
+            &places,
+            &regions,
+            &landmasses,
+            &mut edge_map,
+        )?;
         add_river_edges(inputs, &places, &mut edge_map);
         add_sea_edges(inputs, &places, &mut edge_map)?;
         add_door_edges(inputs, &places, &mut edge_map);
@@ -168,7 +171,11 @@ impl<'a> DemandGraph<'a> {
         })
     }
 
-    fn shortest(&self, from: usize, allowed: &dyn Fn(&DemandEdge) -> bool) -> (Vec<f64>, Vec<usize>) {
+    fn shortest(
+        &self,
+        from: usize,
+        allowed: &dyn Fn(&DemandEdge) -> bool,
+    ) -> (Vec<f64>, Vec<usize>) {
         let n = self.places.len();
         let mut cost = vec![f64::INFINITY; n];
         let mut via = vec![usize::MAX; n];
@@ -355,14 +362,19 @@ impl<'a> DemandGraph<'a> {
         }
     }
 
-    fn add_required(&mut self, inputs: &WaysInputs<'_>, controls: &WayControls) -> Result<(), String> {
+    fn add_required(
+        &mut self,
+        inputs: &WaysInputs<'_>,
+        controls: &WayControls,
+    ) -> Result<(), String> {
         for &(a, b) in &controls.required {
             let (Some(&u), Some(&v)) = (self.index.get(&a), self.index.get(&b)) else {
                 return Err("A required route needs two settlements on this map".into());
             };
             if !self.lay((u, v), REQUIRED_LOAD, Purpose::Trade, &|_| true, true) {
                 // Guarantee direct connectivity for an explicitly authored required route.
-                let d = dist_m(self.places[u].center, self.places[v].center, inputs.wrap).max(1_000.);
+                let d =
+                    dist_m(self.places[u].center, self.places[v].center, inputs.wrap).max(1_000.);
                 let idx = self.edges.len();
                 self.edges.push(DemandEdge {
                     a: u,
@@ -502,7 +514,8 @@ fn add_overland_edges(
     let mut raw = vec![];
     for i in 0..n {
         for j in (i + 1)..n {
-            if landmasses[i].is_some() && landmasses[j].is_some() && landmasses[i] != landmasses[j] {
+            if landmasses[i].is_some() && landmasses[j].is_some() && landmasses[i] != landmasses[j]
+            {
                 continue;
             }
             let d = dist_m(places[i].center, places[j].center, inputs.wrap);
@@ -523,22 +536,17 @@ fn add_overland_edges(
             };
             let Some(pass_m) = pass_m else { continue };
             let cost = overland_edge_cost(
-                inputs,
-                controls,
-                places[i],
-                places[j],
-                regions[i],
-                regions[j],
-                pass_m,
-                d,
+                inputs, controls, places[i], places[j], regions[i], regions[j], pass_m, d,
             )?;
             raw.push((i, j, cost));
         }
     }
 
     // Gabriel-style pruning: drop redundant long chords shadowed by an intermediate town.
-    let pair_cost: BTreeMap<(usize, usize), f64> =
-        raw.iter().map(|&(a, b, c)| ((a.min(b), a.max(b)), c)).collect();
+    let pair_cost: BTreeMap<(usize, usize), f64> = raw
+        .iter()
+        .map(|&(a, b, c)| ((a.min(b), a.max(b)), c))
+        .collect();
     for (i, j, c) in raw {
         let shadowed = (0..n).any(|m| {
             m != i
@@ -604,11 +612,7 @@ fn are_rivals(realms: &Realms, a: Point, b: Point) -> bool {
             .any(|&(t, r)| t == pb.id && r == Relation::Rival)
 }
 
-fn add_river_edges(
-    inputs: &WaysInputs<'_>,
-    places: &[&Settlement],
-    map: &mut EdgeMap,
-) {
+fn add_river_edges(inputs: &WaysInputs<'_>, places: &[&Settlement], map: &mut EdgeMap) {
     let min_depth = if inputs.detail == Detail::World {
         NAVIGABLE_DEPTH_M
     } else {
@@ -659,7 +663,9 @@ fn link_downstream_reach(
     let mut cur = inputs.water.reaches[nav[&rid]].downstream;
     for _ in 0..20 {
         let Some(next_id) = cur else { break };
-        let Some(&nidx) = nav.get(&next_id) else { break };
+        let Some(&nidx) = nav.get(&next_id) else {
+            break;
+        };
         if let Some(next_list) = on_reach.get(&next_id) {
             if let Some(&(first_p, first_along)) =
                 next_list.iter().min_by(|a, b| a.1.total_cmp(&b.1))
@@ -768,9 +774,12 @@ fn is_sea_port(inputs: &WaysInputs<'_>, s: &Settlement, coast_lines: &[Geometry]
         return false;
     }
     let pt = point(s.center);
-    coast_lines
-        .iter()
-        .any(|c| inputs.kernel.distance(&pt, c).is_ok_and(|d| d <= COAST_PORT_MAX_M))
+    coast_lines.iter().any(|c| {
+        inputs
+            .kernel
+            .distance(&pt, c)
+            .is_ok_and(|d| d <= COAST_PORT_MAX_M)
+    })
 }
 
 fn sea_direction_factors(inputs: &WaysInputs<'_>, a: Point, b: Point) -> (f64, f64) {
@@ -798,11 +807,7 @@ fn sea_direction_factors(inputs: &WaysInputs<'_>, a: Point, b: Point) -> (f64, f
     ((1. - push).clamp(0.65, 1.55), (1. + push).clamp(0.65, 1.55))
 }
 
-fn add_door_edges(
-    inputs: &WaysInputs<'_>,
-    places: &[&Settlement],
-    map: &mut EdgeMap,
-) {
+fn add_door_edges(inputs: &WaysInputs<'_>, places: &[&Settlement], map: &mut EdgeMap) {
     let tears: BTreeMap<Id, Point> = inputs
         .magic
         .crafts()
@@ -835,7 +840,9 @@ fn apply_chronicle_corridors(
     index: &BTreeMap<Id, usize>,
     map: &mut EdgeMap,
 ) {
-    let Some(chron) = inputs.chronicle else { return };
+    let Some(chron) = inputs.chronicle else {
+        return;
+    };
     for corr in &chron.corridors {
         if !matches!(
             corr.kind,
@@ -860,14 +867,7 @@ fn apply_chronicle_corridors(
     }
 }
 
-fn upsert_edge(
-    map: &mut EdgeMap,
-    u: usize,
-    v: usize,
-    mode: Mode,
-    cost_uv: f64,
-    cost_vu: f64,
-) {
+fn upsert_edge(map: &mut EdgeMap, u: usize, v: usize, mode: Mode, cost_uv: f64, cost_vu: f64) {
     if u == v {
         return;
     }
@@ -885,42 +885,41 @@ fn upsert_edge(
 }
 
 pub(super) fn reach_length(g: &Geometry) -> f64 {
-    let pts: Vec<Point> = crate::spatial::trace_paths(g)
+    crate::spatial::trace_paths(g)
         .into_iter()
-        .flatten()
-        .map(xy)
-        .collect();
-    pts.windows(2)
-        .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+        .map(|run| {
+            let pts: Vec<Point> = run.into_iter().map(xy).collect();
+            pts.windows(2)
+                .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+                .sum::<f64>()
+        })
         .sum()
 }
 
 pub(super) fn distance_along_line(g: &Geometry, p: Point) -> (f64, f64) {
-    let pts: Vec<Point> = crate::spatial::trace_paths(g)
-        .into_iter()
-        .flatten()
-        .map(xy)
-        .collect();
     let mut along = 0.;
     let mut best_d = f64::INFINITY;
     let mut best_along = 0.;
-    for w in pts.windows(2) {
-        let (a, b) = (w[0], w[1]);
-        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-        let len2 = dx * dx + dy * dy;
-        let len = len2.sqrt();
-        let t = if len2 > 0. {
-            (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2).clamp(0., 1.)
-        } else {
-            0.
-        };
-        let proj = [a[0] + t * dx, a[1] + t * dy];
-        let d = (p[0] - proj[0]).hypot(p[1] - proj[1]);
-        if d < best_d {
-            best_d = d;
-            best_along = along + t * len;
+    for run in crate::spatial::trace_paths(g) {
+        let pts: Vec<Point> = run.into_iter().map(xy).collect();
+        for w in pts.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+            let len2 = dx * dx + dy * dy;
+            let len = len2.sqrt();
+            let t = if len2 > 0. {
+                (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2).clamp(0., 1.)
+            } else {
+                0.
+            };
+            let proj = [a[0] + t * dx, a[1] + t * dy];
+            let d = (p[0] - proj[0]).hypot(p[1] - proj[1]);
+            if d < best_d {
+                best_d = d;
+                best_along = along + t * len;
+            }
+            along += len;
         }
-        along += len;
     }
     (best_d, best_along)
 }

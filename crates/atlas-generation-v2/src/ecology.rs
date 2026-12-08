@@ -8,13 +8,9 @@
 //! links, cover stands on each place and dates the great scars, fauna feeds each place's
 //! animals and sets the lairs, and resources record what each place offers and
 //! threatens. A question at a point finds the place holding it. Ecology keeps no lattice
-//! of its own; the landscape survey (landscape.rs, stations.rs) is civilization's, which
-//! reads ecology by point at its stations.
+//! of its own.
 use crate::{
-    chance::Chance,
-    elevation::Terrain,
-    hydrology::{Mesh, Reshaping},
-    spatial::{xy, Point},
+    chance::Chance, detail::DetailMap, elevation::Terrain, hydrology::Reshaping, spatial::Point,
     stage::ProcessFeature,
 };
 use atlas_map::{
@@ -31,20 +27,16 @@ mod cover;
 mod danger;
 mod fauna;
 mod habitats;
-mod landscape;
 mod lineages;
 mod regions;
 mod resources;
 mod signatures;
 mod soils;
 mod species;
-mod stations;
-mod trace;
 pub use cover::*;
 pub use danger::{Danger, Dangerous};
 pub use fauna::*;
 pub use habitats::*;
-pub use landscape::*;
 pub use regions::{
     Body, BodyKind, Character, Conditions, Edge, Level, Link, NaturalRegion, NaturalRegions, Place,
     Places, RegionControls, Relief, Warmth, Wetness, POSITIONS,
@@ -52,7 +44,6 @@ pub use regions::{
 pub use resources::*;
 pub use soils::*;
 pub use species::*;
-pub(crate) use stations::Stations;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Detail {
@@ -172,6 +163,7 @@ impl Support {
 pub struct Domain<'a> {
     k: &'a dyn SpatialKernel,
     terrain: &'a Terrain,
+    detail_map: DetailMap,
     detail: Detail,
     lineage: Lineage,
     frame: Bounds,
@@ -195,9 +187,11 @@ impl<'a> Domain<'a> {
             .as_ref()
             .map(as_geometry)
             .unwrap_or_else(|| rectangle(frame));
+        let detail_map = t.detail();
         Ok(Self {
             k,
             terrain: t,
+            detail_map,
             detail,
             lineage,
             frame,
@@ -212,9 +206,30 @@ impl<'a> Domain<'a> {
         self.deposits = fields;
         self
     }
-    /// Metres between terrain samples on this map.
+    /// Metres between base terrain samples on this map.
     fn fidelity(&self) -> f64 {
         self.terrain.reading_m()
+    }
+    pub(crate) fn detail_map(&self) -> &DetailMap {
+        &self.detail_map
+    }
+    pub(crate) fn edge<'b>(&'b self, seed: u64, purpose: &'b str) -> crate::forming::Edge<'b> {
+        crate::forming::Edge::of_detail(seed, purpose, &self.detail_map)
+    }
+    pub(crate) fn field_tracer(&self) -> Result<crate::forming::FieldTracer<'_>, String> {
+        let wrap = self
+            .terrain
+            .coordinates()
+            .width()
+            .filter(|_| self.detail == Detail::World);
+        crate::forming::FieldTracer::over(
+            self.k,
+            self.frame,
+            &self.outline,
+            wrap,
+            &self.detail_map,
+            self.station_seed(),
+        )
     }
     fn id(&self, role: &str, i: usize) -> Id {
         self.lineage.own(role, &i.to_string())
@@ -263,13 +278,12 @@ impl<'a, T> PatchQuery<'a, T> {
         })
     }
     fn patch(&self, p: Point) -> Result<Option<&'a Patch<T>>, String> {
-        let [x, y] = p;
-        let matches = self.index.distances(Bounds(x, y, x, y), Position::XY(p))?;
-        Ok(matches
+        Ok(self
+            .index
+            .covering(Position::XY(p))?
             .into_iter()
-            .filter(|(_, dist)| *dist == 0.)
-            .max_by_key(|(i, _)| (self.patches[*i].pinned, *i))
-            .map(|(i, _)| &self.patches[i]))
+            .max_by_key(|&i| (self.patches[i].pinned, i))
+            .map(|i| &self.patches[i]))
     }
 }
 /// Authored areas found by a point, the latest first.
@@ -289,13 +303,10 @@ impl<'a, T: Copy> Zones<'a, T> {
         if self.zones.is_empty() {
             return Ok(None);
         }
-        let [x, y] = p;
         Ok(self
             .index
-            .distances(Bounds(x, y, x, y), Position::XY(p))?
+            .covering(Position::XY(p))?
             .into_iter()
-            .filter(|(_, d)| *d == 0.)
-            .map(|(i, _)| i)
             .max()
             .map(|i| &self.zones[i]))
     }
@@ -368,12 +379,10 @@ pub fn heart(
     let shapes: Vec<Geometry> = held.iter().map(|&n| regions[n].geometry.clone()).collect();
     let index = k.index(&shapes)?;
     let sample = |p: Point| -> Result<f64, String> {
-        let [x, y] = p;
         Ok(index
-            .distances(Bounds(x, y, x, y), Position::XY(p))?
+            .covering(Position::XY(p))?
             .into_iter()
-            .filter(|(_, d)| *d == 0.)
-            .map(|(i, _)| (weight(held[i]) / most).clamp(0., 1.))
+            .map(|i| (weight(held[i]) / most).clamp(0., 1.))
             .fold(0., f64::max))
     };
     let favour = |w: &f64| *w;
@@ -389,6 +398,7 @@ pub fn heart(
             purpose: "the heart of a feature",
             seed: id_seed(cause),
             mesh_m,
+            detail: Some(d.detail_map()),
             sample: &sample,
             favour: &favour,
             toll: &toll,

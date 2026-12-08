@@ -1,4 +1,6 @@
-//! Requested terrain windows, with independent interior and shared boundary sampling.
+//! Requested terrain windows, with independent interior and shared boundary sampling,
+//! plus dyadic quadtree subdivision inside [`DetailMap`] bands.
+use crate::detail::DetailMap;
 use crate::spatial::{at, contains, intersects, mix, valid, Point, Sample};
 use atlas_map::Bounds;
 use serde::{Deserialize, Serialize};
@@ -6,51 +8,241 @@ use std::{collections::BTreeMap, sync::Arc};
 
 const INTERVALS: usize = 16;
 type Key = (i64, i64);
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Tile {
     bounds: Bounds,
     intervals: usize,
     heights: Vec<f64>,
     // Each neighbour reconstructs this physical edge from the same fine samples.
-    edges: [[f64; INTERVALS + 1]; 4],
+    edges: [Vec<f64>; 4],
+    #[serde(default)]
+    children: Option<Box<[Tile; 4]>>,
 }
+
 fn linear(values: &[f64], t: f64) -> f64 {
+    if values.len() < 2 {
+        return values.first().copied().unwrap_or(0.);
+    }
     let u = t.clamp(0., 1.) * (values.len() - 1) as f64;
     let i = (u as usize).min(values.len() - 2);
     mix(values[i], values[i + 1], u - i as f64)
 }
+
+fn edge_bounds(b: Bounds, side: usize) -> Bounds {
+    match side {
+        0 => Bounds(b.0, b.1, b.2, b.1),
+        1 => Bounds(b.0, b.3, b.2, b.3),
+        2 => Bounds(b.0, b.1, b.0, b.3),
+        _ => Bounds(b.2, b.1, b.2, b.3),
+    }
+}
+
+fn sample_edge(
+    bounds: Bounds,
+    side: usize,
+    count: usize,
+    fidelity: f64,
+    sample: &dyn Fn(Point, f64) -> f64,
+) -> Vec<f64> {
+    let n = count.max(1);
+    (0..=n)
+        .map(|i| {
+            let t = i as f64 / n as f64;
+            let (u, v) = [(t, 0.), (t, 1.), (0., t), (1., t)][side];
+            sample(at(bounds, u, v), fidelity)
+        })
+        .collect()
+}
+
+fn split_edge_vec(edge: &[f64]) -> (Vec<f64>, Vec<f64>) {
+    let mid = edge.len() / 2;
+    (edge[..=mid].to_vec(), edge[mid..].to_vec())
+}
+
 impl Tile {
     fn new(bounds: Bounds, tolerance: f64, sample: &impl Fn(Point) -> f64) -> Self {
-        let edge = |side: usize| {
-            std::array::from_fn(|i| {
-                let t = i as f64 / INTERVALS as f64;
-                let (u, v) = [(t, 0.), (t, 1.), (0., t), (1., t)][side];
-                sample(at(bounds, u, v))
-            })
-        };
+        let base_step =
+            ((bounds.2 - bounds.0).min(bounds.3 - bounds.1) / INTERVALS as f64).max(1e-6);
+        let adapt = |p: Point, _: f64| sample(p);
+        let edges =
+            std::array::from_fn(|side| sample_edge(bounds, side, INTERVALS, base_step, &adapt));
+        Self::build_node(bounds, edges, tolerance, base_step, 0, None, &adapt)
+    }
+
+    fn new_adaptive(
+        bounds: Bounds,
+        base_fidelity: f64,
+        tolerance: f64,
+        detail: &DetailMap,
+        sample: &dyn Fn(Point, f64) -> f64,
+    ) -> Self {
+        let finest_tile = detail.finest_in(bounds).max(1e-6);
+        let tile_mult = ((base_fidelity / finest_tile).round() as usize)
+            .next_power_of_two()
+            .clamp(1, 32);
+        let max_depth = tile_mult.ilog2() as usize;
+        let edges = std::array::from_fn(|side| {
+            let eb = edge_bounds(bounds, side);
+            let finest_e = detail.finest_in(eb).max(1e-6);
+            let mult = ((base_fidelity / finest_e).round() as usize)
+                .next_power_of_two()
+                .clamp(1, 32);
+            sample_edge(bounds, side, INTERVALS * mult, finest_e, sample)
+        });
+        Self::build_node(
+            bounds,
+            edges,
+            tolerance,
+            base_fidelity,
+            max_depth,
+            Some(detail),
+            sample,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn build_node(
+        bounds: Bounds,
+        edges: [Vec<f64>; 4],
+        tolerance: f64,
+        node_fidelity: f64,
+        remaining_depth: usize,
+        detail: Option<&DetailMap>,
+        sample: &dyn Fn(Point, f64) -> f64,
+    ) -> Self {
+        let local_fid = detail
+            .map_or(node_fidelity, |d| d.finest_in(bounds).min(node_fidelity))
+            .max(1e-6);
         let mut tile = Self {
             bounds,
             intervals: 1,
             heights: vec![],
-            edges: std::array::from_fn(edge),
+            edges,
+            children: None,
         };
+        let needs_sub = remaining_depth > 0
+            && detail.is_some_and(|d| d.finest_in(bounds) < node_fidelity * 0.85);
+        if needs_sub {
+            tile.subdivide(tolerance, node_fidelity, remaining_depth, detail, sample);
+            return tile;
+        }
+        let min_step = detail.map_or(node_fidelity, |d| d.finest_in(bounds));
         loop {
             let n = tile.intervals;
             tile.heights.clear();
             tile.heights.extend((0..(n + 1) * (n + 1)).map(|i| {
-                sample(at(
-                    bounds,
-                    (i % (n + 1)) as f64 / n as f64,
-                    (i / (n + 1)) as f64 / n as f64,
-                ))
+                sample(
+                    at(
+                        bounds,
+                        (i % (n + 1)) as f64 / n as f64,
+                        (i / (n + 1)) as f64 / n as f64,
+                    ),
+                    local_fid,
+                )
             }));
-            if n == INTERVALS || tile.within_error(tolerance, sample) {
+            let cell_step = (bounds.2 - bounds.0).min(bounds.3 - bounds.1) / n as f64;
+            let can_converge = cell_step <= min_step * 1.05 || detail.is_none();
+            if (can_converge && tile.within_error(tolerance, local_fid, sample)) || n == INTERVALS {
                 return tile;
             }
             tile.intervals *= 2;
         }
     }
-    fn within_error(&self, tolerance: f64, sample: &impl Fn(Point) -> f64) -> bool {
+
+    fn subdivide(
+        &mut self,
+        tolerance: f64,
+        node_fidelity: f64,
+        remaining_depth: usize,
+        detail: Option<&DetailMap>,
+        sample: &dyn Fn(Point, f64) -> f64,
+    ) {
+        let b = self.bounds;
+        let mx = 0.5 * (b.0 + b.2);
+        let my = 0.5 * (b.1 + b.3);
+        let child_fid = node_fidelity * 0.5;
+        let h_fid = detail
+            .map_or(child_fid, |d| {
+                d.finest_in(Bounds(b.0, my, b.2, my)).min(child_fid)
+            })
+            .max(1e-6);
+        let v_fid = detail
+            .map_or(child_fid, |d| {
+                d.finest_in(Bounds(mx, b.1, mx, b.3)).min(child_fid)
+            })
+            .max(1e-6);
+        let h_mult = ((node_fidelity / h_fid).round() as usize)
+            .next_power_of_two()
+            .clamp(2, 64);
+        let v_mult = ((node_fidelity / v_fid).round() as usize)
+            .next_power_of_two()
+            .clamp(2, 64);
+        let mid_h = (0..=INTERVALS * h_mult)
+            .map(|i| {
+                let t = i as f64 / (INTERVALS * h_mult) as f64;
+                sample([mix(b.0, b.2, t), my], h_fid)
+            })
+            .collect::<Vec<_>>();
+        let mid_v = (0..=INTERVALS * v_mult)
+            .map(|i| {
+                let t = i as f64 / (INTERVALS * v_mult) as f64;
+                sample([mx, mix(b.1, b.3, t)], v_fid)
+            })
+            .collect::<Vec<_>>();
+        let (s0, s1) = split_edge_vec(&self.edges[0]);
+        let (n0, n1) = split_edge_vec(&self.edges[1]);
+        let (w0, w1) = split_edge_vec(&self.edges[2]);
+        let (e0, e1) = split_edge_vec(&self.edges[3]);
+        let (mh0, mh1) = split_edge_vec(&mid_h);
+        let (mv0, mv1) = split_edge_vec(&mid_v);
+        let next_d = remaining_depth - 1;
+        let sw = Self::build_node(
+            Bounds(b.0, b.1, mx, my),
+            [s0, mh0.clone(), w0, mv0.clone()],
+            tolerance,
+            child_fid,
+            next_d,
+            detail,
+            sample,
+        );
+        let se = Self::build_node(
+            Bounds(mx, b.1, b.2, my),
+            [s1, mh1.clone(), mv0, e0],
+            tolerance,
+            child_fid,
+            next_d,
+            detail,
+            sample,
+        );
+        let nw = Self::build_node(
+            Bounds(b.0, my, mx, b.3),
+            [mh0, n0, w1, mv1.clone()],
+            tolerance,
+            child_fid,
+            next_d,
+            detail,
+            sample,
+        );
+        let ne = Self::build_node(
+            Bounds(mx, my, b.2, b.3),
+            [mh1, n1, mv1, e1],
+            tolerance,
+            child_fid,
+            next_d,
+            detail,
+            sample,
+        );
+        self.heights.clear();
+        self.children = Some(Box::new([sw, se, nw, ne]));
+    }
+
+    fn within_error(
+        &self,
+        tolerance: f64,
+        local_fid: f64,
+        sample: &dyn Fn(Point, f64) -> f64,
+    ) -> bool {
         let n = self.intervals;
         (0..n * n).all(|i| {
             [
@@ -66,10 +258,48 @@ impl Tile {
                     ((i % n) as f64 + dx) / n as f64,
                     ((i / n) as f64 + dy) / n as f64,
                 );
-                (self.height(u, v) - sample(at(self.bounds, u, v))).abs() <= tolerance
+                (self.height(u, v) - sample(at(self.bounds, u, v), local_fid)).abs() <= tolerance
             })
         })
     }
+
+    fn sample_at(&self, p: Point) -> f64 {
+        if let Some(children) = &self.children {
+            let mx = 0.5 * (self.bounds.0 + self.bounds.2);
+            let my = 0.5 * (self.bounds.1 + self.bounds.3);
+            let idx = usize::from(p[0] >= mx) + 2 * usize::from(p[1] >= my);
+            return children[idx].sample_at(p);
+        }
+        let b = self.bounds;
+        self.height((p[0] - b.0) / (b.2 - b.0), (p[1] - b.1) / (b.3 - b.1))
+    }
+
+    fn sample_count(&self) -> usize {
+        let own = self.heights.len() + self.edges.iter().map(Vec::len).sum::<usize>();
+        own + self
+            .children
+            .as_ref()
+            .map_or(0, |ch| ch.iter().map(Self::sample_count).sum())
+    }
+
+    #[cfg(test)]
+    fn leaf_count(&self) -> usize {
+        self.children
+            .as_ref()
+            .map_or(1, |ch| ch.iter().map(Self::leaf_count).sum())
+    }
+
+    fn finest_step(&self) -> f64 {
+        if let Some(children) = &self.children {
+            return children
+                .iter()
+                .map(Self::finest_step)
+                .fold(f64::INFINITY, f64::min);
+        }
+        let span = (self.bounds.2 - self.bounds.0).min(self.bounds.3 - self.bounds.1);
+        span / INTERVALS as f64
+    }
+
     fn height(&self, u: f64, v: f64) -> f64 {
         let n = self.intervals;
         let (x, y) = (u * n as f64, v * n as f64);
@@ -98,6 +328,7 @@ impl Tile {
 pub struct Surface {
     domain: Bounds,
     fidelity: f64,
+    min_fidelity: f64,
     tolerance: f64,
     tiles: BTreeMap<Key, Arc<Tile>>,
 }
@@ -138,9 +369,13 @@ impl Surface {
         Ok(Self {
             domain,
             fidelity,
+            min_fidelity: fidelity,
             tolerance,
             tiles: Default::default(),
         })
+    }
+    pub fn fidelity(&self) -> f64 {
+        self.fidelity
     }
     fn key(&self, p: Point) -> Key {
         let step = self.fidelity * INTERVALS as f64;
@@ -173,6 +408,29 @@ impl Surface {
             }
         }
     }
+    pub fn materialize_adaptive(
+        &mut self,
+        window: Bounds,
+        detail: &DetailMap,
+        sample: &dyn Fn(Point, f64) -> f64,
+    ) {
+        if !intersects(self.domain, window) {
+            return;
+        }
+        self.min_fidelity = self.min_fidelity.min(detail.finest_m());
+        let (west, south) = self.key([self.domain.0.max(window.0), self.domain.1.max(window.1)]);
+        let (east, north) = self.key([window.2, window.3]);
+        for j in south..=north {
+            for i in west..=east {
+                let bounds = self.bounds((i, j));
+                let fid = self.fidelity;
+                let tol = self.tolerance;
+                self.tiles.entry((i, j)).or_insert_with(|| {
+                    Arc::new(Tile::new_adaptive(bounds, fid, tol, detail, sample))
+                });
+            }
+        }
+    }
     pub fn invalidate(&mut self, affected: Bounds) {
         self.tiles
             .retain(|_, tile| !intersects(tile.bounds, affected));
@@ -181,6 +439,7 @@ impl Surface {
         if tile.bounds != self.bounds(key) {
             return Err("Stored tile belongs to another terrain window".into());
         }
+        self.min_fidelity = self.min_fidelity.min(tile.finest_step());
         self.tiles.insert(key, tile);
         Ok(())
     }
@@ -188,11 +447,7 @@ impl Surface {
         self.tiles.iter()
     }
     pub fn storage(&self) -> (usize, usize, usize) {
-        let samples = self
-            .tiles
-            .values()
-            .map(|t| t.heights.len() + t.edges.len() * (INTERVALS + 1))
-            .sum::<usize>();
+        let samples = self.tiles.values().map(|t| t.sample_count()).sum::<usize>();
         (
             self.tiles.len(),
             self.tiles
@@ -206,18 +461,18 @@ impl Surface {
 impl Sample for Surface {
     type Value = f64;
     fn sample(&self, p: Point, fidelity: f64) -> Result<Option<f64>, String> {
-        if fidelity < self.fidelity || !contains(self.domain, p) {
+        if fidelity < self.min_fidelity * 0.999 || !contains(self.domain, p) {
             return Ok(None);
         }
-        Ok(self.tiles.get(&self.key(p)).map(|tile| {
-            let b = tile.bounds;
-            tile.height((p[0] - b.0) / (b.2 - b.0), (p[1] - b.1) / (b.3 - b.1))
-        }))
+        Ok(self.tiles.get(&self.key(p)).map(|tile| tile.sample_at(p)))
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::detail::DetailTrigger;
+    use crate::scale::WorldFrame;
+
     #[test]
     fn neighbouring_resolutions_share_a_curved_edge_and_local_edits_share_distant_tiles() {
         let field = |[x, y]: Point| (y * 0.2).sin() + (x - 16.).max(0.).powi(2) * (y * 0.7).cos();
@@ -236,5 +491,59 @@ mod tests {
         assert!(Arc::ptr_eq(&edited.tiles[&(0, 0)], &terrain.tiles[&(0, 0)]));
         assert!(edited.sample([18., 4.], 1.).unwrap().is_none());
         assert!(terrain.sample([18., 4.], 1.).unwrap().is_some());
+    }
+
+    #[test]
+    fn adaptive_quadtree_tiles_resolve_sub_cell_crater_rim_with_c0_shared_edges() {
+        let domain = Bounds(0., 0., 32_000., 16_000.);
+        let world = WorldFrame {
+            bounds: domain,
+            geography: None,
+        };
+        let crater_c = [16_000., 8_000.];
+        let crater_r = 900.;
+        let detail = DetailMap::build(
+            world,
+            domain,
+            1_000.,
+            8,
+            vec![DetailTrigger::crater(crater_c, crater_r)],
+        );
+        // Sub-kilometre crater ring crossing the x = 16 km tile boundary.
+        let field = |p: Point, _fid: f64| {
+            let d = (p[0] - crater_c[0]).hypot(p[1] - crater_c[1]);
+            let rim = (-((d - crater_r) / 220.).powi(2)).exp() * 450.;
+            let bowl = if d < crater_r {
+                -280. * (1. - (d / crater_r).powi(2))
+            } else {
+                0.
+            };
+            100. + rim + bowl
+        };
+        let mut coarse = Surface::new(domain, 1_000., 2.0).unwrap();
+        coarse.materialize(domain, &|p| field(p, 1_000.));
+        let mut adaptive = Surface::new(domain, 1_000., 2.0).unwrap();
+        adaptive.materialize_adaptive(domain, &detail, &field);
+
+        // Adaptive tiles subdivide around the crater while leaving distant corners unsplit.
+        assert!(adaptive.tiles[&(0, 0)].leaf_count() > 1);
+        assert!(adaptive.tiles[&(1, 0)].leaf_count() > 1);
+        let rim_pt = [crater_c[0] + crater_r, crater_c[1]];
+        let h_true = field(rim_pt, 125.);
+        let h_coarse = coarse.sample(rim_pt, 1_000.).unwrap().unwrap();
+        let h_adapt = adaptive.sample(rim_pt, 125.).unwrap().unwrap();
+        assert!(
+            (h_adapt - h_true).abs() < 40. && (h_coarse - h_true).abs() > 400.,
+            "adaptive surface ({h_adapt:.1} m vs true {h_true:.1} m) must resolve 900 m crater rim missed by 1x ({h_coarse:.1} m)"
+        );
+        // C0 continuity across the x = 16 km tile seam and y = 8 km quadrant seam.
+        for y in [3_100., 7_250., 8_000., 8_900., 12_400.] {
+            let left = adaptive.sample([16_000. - 1e-3, y], 125.).unwrap().unwrap();
+            let right = adaptive.sample([16_000. + 1e-3, y], 125.).unwrap().unwrap();
+            assert!(
+                (left - right).abs() < 0.5,
+                "C0 crack across x=16 km seam at y={y}: {left} vs {right}"
+            );
+        }
     }
 }

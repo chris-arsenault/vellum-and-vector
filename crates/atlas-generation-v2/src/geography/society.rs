@@ -1,9 +1,9 @@
 use super::*;
 use crate::{
     civilization::{
-        chronicle::ChronicleInputs,
-        CivilInputs, CultureInputs, Detail, Domain, EconomyInputs, Opportunity, OpportunityKind,
-        PlacesInputs, RealmsInputs, SettlementInputs, Waterway, WaysInputs, WorkingLandInputs,
+        chronicle::ChronicleInputs, CivilInputs, CultureInputs, Detail, Domain, EconomyInputs,
+        Opportunity, OpportunityKind, PlacesInputs, RealmsInputs, SettlementInputs, Waterway,
+        WaysInputs, WorkingLandInputs,
     },
     crafts::{Craft, Magic},
     ecology::{NaturalRegions, ResourceKind, Wildlife},
@@ -128,8 +128,8 @@ pub(super) fn chronicle(
     let magic = Magic::read(up)?;
     let water = magic.effective_water(k, up.get()?)?;
     let sampler = terrain.evaluator(k)?;
-    let fidelity = terrain.sampling_metres.unwrap_or(100.);
-    let height = |p: crate::spatial::Point| sampler.height(p, fidelity);
+    let detail_map = terrain.detail();
+    let height = |p: crate::spatial::Point| sampler.height(p, detail_map.at(p));
     let inputs = ChronicleInputs {
         kernel: k,
         frame: terrain.frame,
@@ -164,11 +164,11 @@ pub(super) fn cultures(
     let water = magic.effective_water(k, up.get()?)?;
     up.declares(Cover::ID)?;
     let vegetation = g.effective_cover(k, Some(owner))?;
-    let mesh_m = terrain.sampling_metres.unwrap_or(20_000.);
     let inputs = CultureInputs {
         kernel: k,
         frame: terrain.frame,
         wrap: terrain.coordinates().width(),
+        terrain: Some(&terrain),
         continents: &terrain.continents,
         natural: up.get::<NaturalRegions>()?,
         biomes: up.optional::<Biomes>()?,
@@ -178,7 +178,6 @@ pub(super) fn cultures(
         magic: &magic,
         families: up.optional::<LanguageFamilies>()?,
         chronicle: up.optional::<WorldChronicle>()?,
-        mesh_m,
         lineage,
         seed,
     };
@@ -212,8 +211,8 @@ pub(super) fn settlements(
         .map(atlas_map::regions::as_geometry)
         .unwrap_or_else(|| atlas_map::regions::rectangle(terrain.frame));
     let sampler = terrain.evaluator(k)?;
-    let fidelity = terrain.sampling_metres.unwrap_or(100.);
-    let height = |p: crate::spatial::Point| sampler.height(p, fidelity);
+    let detail_map = terrain.detail();
+    let height = |p: crate::spatial::Point| sampler.height(p, detail_map.at(p));
     let inputs = SettlementInputs {
         kernel: k,
         frame: terrain.frame,
@@ -221,7 +220,6 @@ pub(super) fn settlements(
         outline: &outline,
         detail,
         lineage,
-        mesh_m: fidelity,
         continents: &terrain.continents,
         natural: up.get::<NaturalRegions>()?,
         biomes: up.optional::<Biomes>()?,
@@ -272,7 +270,7 @@ pub(super) fn working_land(
         outline: &outline,
         detail,
         lineage,
-        mesh_m: terrain.sampling_metres.unwrap_or(100.),
+        terrain: Some(&terrain),
         continents: &terrain.continents,
         natural: up.get::<NaturalRegions>()?,
         biomes: up.optional::<Biomes>()?,
@@ -363,7 +361,7 @@ pub(super) fn realms(
         wrap: terrain.coordinates().width(),
         outline: &outline,
         detail,
-        mesh_m: terrain.sampling_metres.unwrap_or(100.),
+        terrain: Some(&terrain),
         continents: &terrain.continents,
         natural: up.get::<NaturalRegions>()?,
         biomes: up.optional::<Biomes>()?,
@@ -415,7 +413,6 @@ pub(super) fn ways(
         wrap: terrain.coordinates().width(),
         outline: &outline,
         detail,
-        mesh_m: terrain.sampling_metres.unwrap_or(100.),
         terrain: &terrain,
         continents: &terrain.continents,
         natural: up.get::<NaturalRegions>()?,

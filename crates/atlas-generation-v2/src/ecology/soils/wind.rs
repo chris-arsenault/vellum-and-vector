@@ -11,7 +11,7 @@
 //! it — not on arid ground, which lets it blow on, nor on water — and covers its source
 //! where that ground holds it. Sheets that meet are one.
 use super::*;
-use crate::forming::{plume, Carry, Edge};
+use crate::forming::{plume, Carry};
 
 /// How far dust spreads across the wind for each metre it is carried along it: a fifth.
 const LOESS_SPREAD: f64 = 0.2;
@@ -156,10 +156,9 @@ impl Sheets<'_> {
             width_m: SEED_SPACING * source.reach_m,
             spread: LOESS_SPREAD,
         };
-        let edge = Edge::of_map(
+        let edge = self.d.edge(
             id_seed(self.d.lineage.own("loess sheets", "edges")),
             "loess sheets",
-            mesh_m,
         );
         let starts = self.downwind(g, source)?;
         let mut shapes: Vec<Geometry> = vec![];
@@ -273,7 +272,7 @@ impl Sheets<'_> {
             return Ok(vec![]);
         };
         // The downwind edge: where a step along the wind leaves the ground.
-        let points = trace::along(&edge, step);
+        let points = crate::spatial::points_along(&edge, step);
         let probes: Vec<Position> = points
             .iter()
             .map(|p| Position::XY([p[0] + hx * step, p[1] + hy * step]))
@@ -299,7 +298,7 @@ impl Sheets<'_> {
         let Some(edge) = k.boundary(g)? else {
             return Ok(0.);
         };
-        let along: Vec<f64> = trace::along(&edge, self.d.fidelity())
+        let along: Vec<f64> = crate::spatial::points_along(&edge, self.d.fidelity())
             .into_iter()
             .map(|p| p[0] * heading[0] + p[1] * heading[1])
             .collect();

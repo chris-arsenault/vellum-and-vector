@@ -250,7 +250,7 @@ pub const UNICORN: Entry = Entry {
     grouping: Grouping::Solitary,
     size_m: [2., 2.6],
     territory_km2: 1_500.,
-    rarity: Rarity::Rare,
+    rarity: Rarity::Uncommon,
     traits: &[Healing],
     species: &[Known {
         name: "unicorn",

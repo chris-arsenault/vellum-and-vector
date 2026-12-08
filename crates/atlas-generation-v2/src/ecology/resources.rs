@@ -131,10 +131,10 @@ impl HazardQuery<'_> {
     pub fn at(&self, [x, y]: Point) -> Result<f64, String> {
         Ok(self
             .index
-            .distances(Bounds(x, y, x, y), Position::xy(x, y))?
+            .covering(Position::xy(x, y))?
             .into_iter()
-            .filter(|(i, d)| *d == 0. && self.sites[*i].kind.hazard())
-            .map(|(i, _)| self.sites[i].severity)
+            .filter(|&i| self.sites[i].kind.hazard())
+            .map(|i| self.sites[i].severity)
             .fold(0., f64::max))
     }
 }

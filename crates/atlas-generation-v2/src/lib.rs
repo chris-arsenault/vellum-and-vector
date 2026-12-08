@@ -5,6 +5,7 @@ pub mod civilization;
 pub mod climate;
 pub mod continents;
 pub mod crafts;
+pub mod detail;
 pub mod ecology;
 pub mod elevation;
 pub mod forming;

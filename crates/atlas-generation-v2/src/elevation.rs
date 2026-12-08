@@ -11,8 +11,106 @@ use atlas_map::{
     Bounds, Id, Position,
 };
 use serde::{Deserialize, Serialize};
-use std::{cell::RefCell, sync::Arc};
+use std::{
+    cell::RefCell,
+    sync::{Arc, Mutex, OnceLock},
+};
 mod relief;
+
+#[derive(Clone, PartialEq, Eq)]
+struct DetailCacheKey {
+    continents_ptr: usize,
+    structure_ptr: usize,
+    forms_ptr: usize,
+    anchors_len: usize,
+    first_anchor_id: u128,
+    frame_bits: [u64; 4],
+    base_bits: u64,
+    multiplier: u8,
+    detail_groups: Vec<(usize, u64)>,
+}
+
+fn hash_detail_triggers(triggers: &[crate::detail::DetailTrigger]) -> u64 {
+    use crate::detail::DetailTrigger;
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut mix = |v: u64| {
+        h ^= v;
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    };
+    mix(triggers.len() as u64);
+    for t in triggers {
+        match t {
+            DetailTrigger::Disc {
+                center,
+                radius_m,
+                max_octaves,
+            } => {
+                mix(1);
+                mix(center[0].to_bits());
+                mix(center[1].to_bits());
+                mix(radius_m.to_bits());
+                mix(u64::from(*max_octaves));
+            }
+            DetailTrigger::Crater {
+                center,
+                radius_m,
+                max_octaves,
+            } => {
+                mix(2);
+                mix(center[0].to_bits());
+                mix(center[1].to_bits());
+                mix(radius_m.to_bits());
+                mix(u64::from(*max_octaves));
+            }
+            DetailTrigger::Path {
+                points,
+                extra_half_width_m,
+                max_octaves,
+            } => {
+                mix(3);
+                mix(points.len() as u64);
+                mix(extra_half_width_m.to_bits());
+                mix(u64::from(*max_octaves));
+                if let Some(&first) = points.first() {
+                    mix(first[0].to_bits());
+                    mix(first[1].to_bits());
+                }
+                if let Some(&mid) = points.get(points.len() / 2) {
+                    mix(mid[0].to_bits());
+                    mix(mid[1].to_bits());
+                }
+                if let Some(&last) = points.last() {
+                    mix(last[0].to_bits());
+                    mix(last[1].to_bits());
+                }
+            }
+        }
+    }
+    h
+}
+
+fn detail_cache() -> &'static Mutex<Vec<(DetailCacheKey, crate::detail::DetailMap)>> {
+    static CACHE: OnceLock<Mutex<Vec<(DetailCacheKey, crate::detail::DetailMap)>>> =
+        OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(Vec::with_capacity(8)))
+}
+
+fn lookup_cached_detail(key: &DetailCacheKey) -> Option<crate::detail::DetailMap> {
+    let guard = detail_cache().lock().ok()?;
+    guard.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone())
+}
+
+fn store_cached_detail(key: DetailCacheKey, map: crate::detail::DetailMap) {
+    if let Ok(mut guard) = detail_cache().lock() {
+        if guard.iter().any(|(k, _)| *k == key) {
+            return;
+        }
+        if guard.len() >= 8 {
+            guard.remove(0);
+        }
+        guard.push((key, map));
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct HeightAnchor {
@@ -53,6 +151,8 @@ pub enum SurfaceChange {
     /// Ground ice or water wore down, laid on or pressed down over a whole map.
     Reshaping(Arc<crate::hydrology::Reshaping>),
     Grading(Arc<[crate::street::Grade]>),
+    /// Localized dyadic resolution triggers contributed by downstream physical stages.
+    Detail(Arc<[crate::detail::DetailTrigger]>),
 }
 enum AppliedSurface<'a> {
     Displacement(crate::hydrology::Earthworks<'a>),
@@ -68,6 +168,8 @@ pub struct Terrain {
     pub geography: Option<crate::scale::Geography>,
     #[serde(default)]
     pub sampling_metres: Option<f64>,
+    #[serde(default)]
+    pub adaptive_multiplier: Option<u8>,
     #[serde(default)]
     pub constructed: bool,
     #[serde(default)]
@@ -92,6 +194,7 @@ pub struct Terrain {
 /// Spatial indexes exist only while evaluating a particular immutable product version.
 pub struct Evaluator<'a> {
     earthworks: Vec<AppliedSurface<'a>>,
+    detail: crate::detail::DetailMap,
     boundary: Option<crate::spatial::Boundary>,
     source: Terrain,
     coasts: CoastIndex,
@@ -391,12 +494,131 @@ impl Terrain {
         self.coordinates()
             .sample(p, |q| sampled_band(seed, q, wavelength, fidelity))
     }
-    /// Metres between the terrain's readings: what the processes that place features on
-    /// this map form them at, so a feature is as fine as the ground it lies on.
+    /// Metres between the terrain's base (`1×`) readings in quiet interiors.
     pub fn reading_m(&self) -> f64 {
         self.sampling_metres
             .unwrap_or(crate::spatial::span(self.frame) * 0.002)
             .max(0.1)
+    }
+    /// Configured dyadic adaptive detail multiplier (`1, 2, 4, 8, 16, 32`).
+    pub fn adaptive_multiplier(&self) -> u8 {
+        self.adaptive_multiplier.unwrap_or(1).clamp(1, 32)
+    }
+    /// Spatial `2:1`-balanced resolution field combining geological and downstream
+    /// `SurfaceChange::Detail` triggers, cached across stages sharing the same `Terrain`
+    /// pointers and `Detail` amendments.
+    pub fn detail(&self) -> crate::detail::DetailMap {
+        let base_m = self.reading_m();
+        let m = self.adaptive_multiplier();
+        if m <= 1 {
+            return crate::detail::DetailMap::uniform(self.frame, base_m);
+        }
+        let key = self.detail_cache_key(base_m, m);
+        if let Some(hit) = lookup_cached_detail(&key) {
+            return hit;
+        }
+        let mut triggers = self.geological_triggers(base_m);
+        for group in &self.earthworks {
+            if let SurfaceChange::Detail(extra) = group {
+                triggers.extend_from_slice(extra);
+            }
+        }
+        let built =
+            crate::detail::DetailMap::build(self.coordinates(), self.frame, base_m, m, triggers);
+        store_cached_detail(key, built.clone());
+        built
+    }
+    fn detail_cache_key(&self, base_m: f64, m: u8) -> DetailCacheKey {
+        let detail_groups: Vec<(usize, u64)> = self
+            .earthworks
+            .iter()
+            .filter_map(|g| match g {
+                SurfaceChange::Detail(extra) => Some((extra.len(), hash_detail_triggers(extra))),
+                _ => None,
+            })
+            .collect();
+        DetailCacheKey {
+            continents_ptr: Arc::as_ptr(&self.continents) as usize,
+            structure_ptr: Arc::as_ptr(&self.structure) as usize,
+            forms_ptr: Arc::as_ptr(&self.forms) as usize,
+            anchors_len: self.anchors.len(),
+            first_anchor_id: self.anchors.first().map(|a| a.id.0).unwrap_or(0),
+            frame_bits: [
+                self.frame.0.to_bits(),
+                self.frame.1.to_bits(),
+                self.frame.2.to_bits(),
+                self.frame.3.to_bits(),
+            ],
+            base_bits: base_m.to_bits(),
+            multiplier: m,
+            detail_groups,
+        }
+    }
+    fn geological_triggers(&self, base_m: f64) -> Vec<crate::detail::DetailTrigger> {
+        use crate::detail::{DetailTrigger, MAX_ADAPTIVE_OCTAVES};
+        let mut out = Vec::new();
+        for mass in &self.continents.land {
+            out.extend(DetailTrigger::from_geometry(
+                &mass.geometry,
+                0.35 * base_m,
+                MAX_ADAPTIVE_OCTAVES,
+            ));
+        }
+        for p in &self.structure.provinces {
+            if p.crust.marine() {
+                continue;
+            }
+            out.extend(DetailTrigger::from_geometry(
+                &p.geometry,
+                0.25 * base_m,
+                MAX_ADAPTIVE_OCTAVES,
+            ));
+            if !p.corridors.edges.is_empty() {
+                out.extend(DetailTrigger::from_geometry(
+                    &p.corridors.geometry(),
+                    0.5 * base_m,
+                    MAX_ADAPTIVE_OCTAVES,
+                ));
+            }
+        }
+        for belt in &self.structure.belts {
+            if belt.axis.len() >= 2 {
+                out.push(DetailTrigger::path(
+                    belt.axis.clone(),
+                    (belt.width * 0.35).min(1.5 * base_m),
+                ));
+            }
+        }
+        self.append_landform_triggers(base_m, &mut out);
+        for a in &self.anchors {
+            out.push(DetailTrigger::disc(a.point, a.radius.min(2.5 * base_m)));
+        }
+        out
+    }
+    fn append_landform_triggers(&self, base_m: f64, out: &mut Vec<crate::detail::DetailTrigger>) {
+        use crate::detail::{DetailTrigger, MAX_ADAPTIVE_OCTAVES};
+        for f in &self.forms.forms {
+            let r = f.length.max(f.width).max(base_m * 0.5);
+            match f.kind {
+                Shape::Crater | Shape::Caldera => {
+                    out.push(DetailTrigger::crater(f.center, r));
+                }
+                Shape::Volcano | Shape::CinderCone | Shape::ShieldVolcano => {
+                    out.push(DetailTrigger::disc(f.center, (f.width * 1.1).max(base_m)));
+                }
+                Shape::Escarpment | Shape::FaultBlocks | Shape::Cuesta | Shape::Range => {
+                    out.extend(DetailTrigger::from_geometry(
+                        &f.geometry(),
+                        (f.width * 0.45).min(1.5 * base_m),
+                        MAX_ADAPTIVE_OCTAVES,
+                    ));
+                }
+                _ if f.pinned => {
+                    out.push(DetailTrigger::disc(f.center, r.min(2. * base_m)));
+                }
+                _ => {}
+            }
+        }
     }
     pub fn evaluator<'a>(&'a self, kernel: &'a dyn SpatialKernel) -> Result<Evaluator<'a>, String> {
         let parent = self
@@ -420,12 +642,13 @@ impl Terrain {
             source.structure = Arc::new(self.structure.in_chart(kernel, bounds, w, true)?);
             source.forms = Arc::new(self.forms.in_chart(bounds, w, true));
         }
-        let mut evaluator = source.indexed(kernel, parent)?;
+        let detail = self.detail();
+        let mut evaluator = source.indexed(kernel, parent, detail)?;
         evaluator.earthworks = self
             .earthworks
             .iter()
             .filter_map(|group| match group {
-                SurfaceChange::OriginalCoast(_) => None,
+                SurfaceChange::OriginalCoast(_) | SurfaceChange::Detail(_) => None,
                 SurfaceChange::Displacement(ops) => Some(
                     crate::hydrology::Earthworks::new(kernel, ops)
                         .map(AppliedSurface::Displacement),
@@ -444,6 +667,7 @@ impl Terrain {
         self,
         kernel: &'a dyn SpatialKernel,
         parent: Option<Box<Evaluator<'a>>>,
+        detail: crate::detail::DetailMap,
     ) -> Result<Evaluator<'a>, String> {
         let coasts = self.continents.index_in(kernel, Some(self.coordinates()))?;
         let seafloor = Seafloor::new(kernel, &self, &coasts)?;
@@ -502,6 +726,7 @@ impl Terrain {
             };
         Ok(Evaluator {
             earthworks: vec![],
+            detail,
             grades: self
                 .grades
                 .iter()
@@ -739,6 +964,9 @@ impl Evaluator<'_> {
             smooth(distance / self.shore_reach(p, fidelity)) * inland
         })
     }
+    pub fn detail(&self) -> &crate::detail::DetailMap {
+        &self.detail
+    }
     pub fn height(&self, p: Point, fidelity: f64) -> Result<f64, String> {
         let mut height = self.base_height(p, fidelity)?;
         for group in &self.earthworks {
@@ -752,7 +980,12 @@ impl Evaluator<'_> {
     }
     fn base_height(&self, mut p: Point, fidelity: f64) -> Result<f64, String> {
         let terrain = &self.source;
-        let fidelity = fidelity.max(terrain.sampling_metres.unwrap_or(0.));
+        let floor = if terrain.sampling_metres.is_some() {
+            self.detail.at(p)
+        } else {
+            0.
+        };
+        let fidelity = fidelity.max(floor);
         if terrain.parent.is_none() {
             if let Some(w) = terrain.coordinates().width() {
                 p[0] = terrain.frame.0 + (p[0] - terrain.frame.0).rem_euclid(w);
@@ -814,12 +1047,22 @@ impl Evaluator<'_> {
     }
     pub fn fill(&self, surface: &mut Surface, window: Bounds, fidelity: f64) -> Result<(), String> {
         let error = RefCell::new(None);
-        surface.materialize(window, &|p| {
-            self.height(p, fidelity).unwrap_or_else(|e| {
-                *error.borrow_mut() = Some(e);
-                0.
-            })
-        });
+        let target = fidelity.max(self.detail.finest_m());
+        if self.source.adaptive_multiplier() > 1 && surface.fidelity() > target * 1.15 {
+            surface.materialize_adaptive(window, &self.detail, &|p, local_fid| {
+                self.height(p, fidelity.max(local_fid)).unwrap_or_else(|e| {
+                    *error.borrow_mut() = Some(e);
+                    0.
+                })
+            });
+        } else {
+            surface.materialize(window, &|p| {
+                self.height(p, fidelity).unwrap_or_else(|e| {
+                    *error.borrow_mut() = Some(e);
+                    0.
+                })
+            });
+        }
         if let Some(e) = error.into_inner() {
             surface.invalidate(window);
             return Err(e);
@@ -837,5 +1080,95 @@ impl crate::spatial::Sample for Evaluator<'_> {
             return Err("Specify a positive finite sampling distance".into());
         }
         self.height(p, fidelity).map(Some)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::continents::Landmass;
+    use crate::detail::DetailTrigger;
+    use crate::structure::Province;
+    use atlas_gis::geometry::NativeGeos;
+    use atlas_map::regions::rectangle;
+    use atlas_materials::Crust;
+
+    #[test]
+    fn adaptive_evaluator_unlocks_sub_cell_octaves_inside_detail_band_only() {
+        let k = NativeGeos::new(0.01).unwrap();
+        let frame = Bounds(0., 0., 400_000., 400_000.);
+        let land_poly = rectangle(Bounds(40_000., 40_000., 360_000., 360_000.));
+        let make = |mult: u8| Terrain {
+            earthworks: vec![SurfaceChange::Detail(Arc::from([DetailTrigger::disc(
+                [200_000., 200_000.],
+                20_000.,
+            )]))],
+            geography: None,
+            sampling_metres: Some(16_000.),
+            adaptive_multiplier: Some(mult),
+            constructed: true,
+            local: false,
+            frame,
+            footprint: None,
+            wavelength: 90_000.,
+            belt_width: None,
+            seed: 33,
+            roughness: 0.75,
+            continents: Arc::new(Continents {
+                land: vec![Arc::new(Landmass {
+                    id: Id::from_name("land"),
+                    origin: Default::default(),
+                    geometry: land_poly.clone(),
+                    pinned: false,
+                })],
+            }),
+            structure: Arc::new(Structure {
+                provinces: vec![Arc::new(Province {
+                    id: Id::from_name("prov"),
+                    parent: Id::from_name("land"),
+                    pinned: false,
+                    geometry: land_poly.clone(),
+                    center: [200_000., 200_000.],
+                    crust: Crust::Metamorphic,
+                    bearing: 0.2,
+                    length: 150_000.,
+                    corridors: Default::default(),
+                })],
+                belts: vec![],
+            }),
+            forms: Arc::new(Landforms { forms: vec![] }),
+            anchors: vec![],
+            grades: vec![],
+            parent: None,
+        };
+        let t1 = make(1);
+        let t16 = make(16);
+        let e1 = t1.evaluator(&k).unwrap();
+        let e16 = t16.evaluator(&k).unwrap();
+        // Measure sub-16 km curvature inside the [200 km, 200 km] trigger disc vs far outside.
+        let fine_roughness = |ev: &Evaluator<'_>, cx: f64, cy: f64| -> f64 {
+            (0..20)
+                .map(|i| {
+                    let x = cx - 10_000. + f64::from(i) * 1_000.;
+                    let h0 = ev.height([x - 1_000., cy], 1_000.).unwrap();
+                    let h1 = ev.height([x, cy], 1_000.).unwrap();
+                    let h2 = ev.height([x + 1_000., cy], 1_000.).unwrap();
+                    (h2 - 2. * h1 + h0).abs()
+                })
+                .sum()
+        };
+        let inside_1x = fine_roughness(&e1, 200_000., 200_000.);
+        let inside_16x = fine_roughness(&e16, 200_000., 200_000.);
+        assert!(
+            inside_16x > inside_1x * 1.35,
+            "16x evaluator curvature inside trigger ({inside_16x:.2}) must exceed 1x ({inside_1x:.2})"
+        );
+        // Far from coasts and triggers ([110 km, 110 km]), 16x keeps the exact 1x coarse height.
+        let h1_quiet = e1.height([110_000., 110_000.], 1_000.).unwrap();
+        let h16_quiet = e16.height([110_000., 110_000.], 1_000.).unwrap();
+        assert!(
+            (h1_quiet - h16_quiet).abs() < 1e-9,
+            "quiet interior height must match 1x exactly ({h1_quiet} vs {h16_quiet})"
+        );
     }
 }

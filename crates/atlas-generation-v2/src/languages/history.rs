@@ -206,6 +206,7 @@ fn expansion_wave(
         purpose: "language expansion",
         seed: env.inputs.seed ^ ((k as u64 + 1) * 0x517c_c1b7_2722_0a95),
         mesh_m: env.mesh_m,
+        detail: env.inputs.detail,
         sample: &|p| {
             let s = (env.inputs.sample)(p)?;
             Ok((s, env.near_river(p)))

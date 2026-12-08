@@ -112,16 +112,6 @@ impl Mesh {
     pub fn area(&self) -> f64 {
         self.step[0] * self.step[1]
     }
-    /// The grid a field over these stations reads by; `width` is the world's when its
-    /// longitude wraps.
-    pub fn grid(&self, width: Option<f64>) -> StationGrid {
-        StationGrid {
-            bounds: self.bounds,
-            cols: self.nx,
-            rows: self.ny,
-            wrap: width.filter(|_| self.wrap),
-        }
-    }
     /// The station whose cell holds `p`, if that station is active.
     pub fn station(&self, p: Point) -> Option<usize> {
         let b = self.bounds;

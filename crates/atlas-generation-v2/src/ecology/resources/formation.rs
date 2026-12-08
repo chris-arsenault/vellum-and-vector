@@ -84,9 +84,9 @@ impl Formations<'_> {
         }
         Ok(())
     }
-    /// The noise that moves a formation's edge, on this map's terrain readings.
-    pub(super) fn edge(&self, purpose: &'static str) -> crate::forming::Edge<'static> {
-        crate::forming::Edge::of_map(self.seed, purpose, self.d.fidelity())
+    /// The adaptive noise that moves a formation's edge.
+    pub(super) fn edge<'b>(&'b self, purpose: &'b str) -> crate::forming::Edge<'b> {
+        self.d.edge(self.seed, purpose)
     }
     /// A long-tailed richness for `cause`'s system, scaled by the abundance control, and
     /// nought where it falls below what the diversity control keeps: most settings come

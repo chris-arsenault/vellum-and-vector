@@ -302,7 +302,6 @@ pub struct SettlementInputs<'a> {
     pub outline: &'a Geometry,
     pub detail: Detail,
     pub lineage: Lineage,
-    pub mesh_m: f64,
     pub continents: &'a Continents,
     pub natural: &'a NaturalRegions,
     pub biomes: Option<&'a Biomes>,
@@ -469,6 +468,7 @@ impl Settlements {
         ])?;
         let ground = GroundReader::new(&GroundInputs {
             kernel: inputs.kernel,
+            terrain: None,
             natural: inputs.natural,
             biomes: inputs.biomes,
             cover: inputs.cover,

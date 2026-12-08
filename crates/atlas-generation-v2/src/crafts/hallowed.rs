@@ -339,8 +339,7 @@ fn hold_back(
                 areas.push((rim, Reaction::WardEdge));
             }
             for (area, reaction) in areas {
-                let Some(shared) =
-                    areal(k.overlay(&other.geometry, area, Overlay::Intersection)?)?
+                let Some(shared) = areal_overlay(k, &other.geometry, area, Overlay::Intersection)?
                 else {
                     continue;
                 };

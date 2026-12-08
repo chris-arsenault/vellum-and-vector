@@ -1626,34 +1626,74 @@ fn weighted_pick(
     0
 }
 
-fn match_upstream_threat(
+pub(super) fn match_upstream_threat(
     inputs: &ChronicleInputs<'_>,
     at: Point,
     old_capitals: &[(usize, Id)],
     place_idx: usize,
 ) -> (f64, String, Option<Id>) {
-    if let Some(lair) = inputs
-        .wildlife
-        .lairs
-        .iter()
-        .filter(|l| dist_m(at, l.at, inputs.wrap) <= THREAT_REACH_M)
-        .min_by(|a, b| dist_m(at, a.at, inputs.wrap).total_cmp(&dist_m(at, b.at, inputs.wrap)))
-    {
-        return (2.4, "dragon or great-beast awakening".into(), Some(lair.id));
+    let proximity = |d: f64| 1.0 - 0.55 * (d / THREAT_REACH_M).clamp(0.0, 1.0);
+    let mut best: Option<(f64, String, Option<Id>)> = None;
+    let mut consider = |score: f64, cause: String, id: Option<Id>| {
+        if best.as_ref().is_none_or(|b| score > b.0) {
+            best = Some((score, cause, id));
+        }
+    };
+
+    for lair in &inputs.wildlife.lairs {
+        let d = dist_m(at, lair.at, inputs.wrap);
+        if d <= THREAT_REACH_M {
+            if let Some((base, cause)) = lair_threat_cause(inputs, lair) {
+                consider(base * proximity(d), cause.into(), Some(lair.id));
+            }
+        }
     }
-    if let Some(volc) = nearest_volcano(inputs, at) {
-        return (2.0, "volcanic eruption".into(), Some(volc));
+    if let Some((volc, d)) = nearest_volcano(inputs, at) {
+        consider(2.25 * proximity(d), "volcanic eruption".into(), Some(volc));
     }
-    if let Some((reason, id)) = nearest_magic_threat(inputs, at) {
-        return (1.7, reason, Some(id));
+    if let Some((reason, id, d)) = nearest_magic_threat(inputs, at) {
+        consider(2.05 * proximity(d), reason, Some(id));
     }
     if let Some(&(_, realm_id)) = old_capitals.iter().find(|&&(pi, _)| pi == place_idx) {
-        return (1.5, "imperial collapse and sack".into(), Some(realm_id));
+        consider(1.55, "imperial collapse and sack".into(), Some(realm_id));
     }
-    (0.8, "ancient war and decline".into(), None)
+    best.unwrap_or_else(|| (0.8, "ancient war and decline".into(), None))
 }
 
-fn nearest_volcano(inputs: &ChronicleInputs<'_>, at: Point) -> Option<Id> {
+fn lair_threat_cause(
+    inputs: &ChronicleInputs<'_>,
+    lair: &crate::ecology::Lair,
+) -> Option<(f64, &'static str)> {
+    if lair.holder != crate::ecology::Kingdom::Animal {
+        return None;
+    }
+    if let Some(sp) = inputs
+        .wildlife
+        .species
+        .iter()
+        .find(|s| s.id == lair.species)
+    {
+        if sp.peril() != Some(crate::ecology::Peril::Kills) {
+            return None;
+        }
+        return if sp.has(crate::ecology::Trait::Breath) {
+            Some((2.4, "dragon awakening"))
+        } else {
+            Some((2.1, "great-beast awakening"))
+        };
+    }
+    if inputs
+        .wildlife
+        .dangerous
+        .iter()
+        .any(|d| d.species == lair.species && d.peril == crate::ecology::Peril::Kills)
+    {
+        return Some((2.4, "dragon or great-beast awakening"));
+    }
+    None
+}
+
+fn nearest_volcano(inputs: &ChronicleInputs<'_>, at: Point) -> Option<(Id, f64)> {
     inputs
         .natural
         .bodies
@@ -1665,27 +1705,32 @@ fn nearest_volcano(inputs: &ChronicleInputs<'_>, at: Point) -> Option<Id> {
             (d <= THREAT_REACH_M).then_some((b.cause, d))
         })
         .min_by(|a, b| a.1.total_cmp(&b.1))
-        .map(|(id, _)| id)
 }
 
-fn nearest_magic_threat(inputs: &ChronicleInputs<'_>, at: Point) -> Option<(String, Id)> {
+fn nearest_magic_threat(inputs: &ChronicleInputs<'_>, at: Point) -> Option<(String, Id, f64)> {
+    let pt_geom = atlas_map::regions::point(Position::XY(at));
+    let mut best: Option<(String, Id, f64)> = None;
     for ls in inputs.magic.landscapes() {
         if !matches!(ls.kind, LandscapeKind::WildZone | LandscapeKind::SaltPan) {
             continue;
         }
-        let Ok(pos) = inputs.kernel.interior_position(&ls.geometry) else {
-            continue;
-        };
-        if dist_m(at, xy(pos), inputs.wrap) <= THREAT_REACH_M {
+        let mut d = inputs
+            .kernel
+            .distance(&ls.geometry, &pt_geom)
+            .unwrap_or(f64::INFINITY);
+        if let Ok(pos) = inputs.kernel.interior_position(&ls.geometry) {
+            d = d.min(dist_m(at, xy(pos), inputs.wrap));
+        }
+        if d <= THREAT_REACH_M && best.as_ref().is_none_or(|b| d < b.2) {
             let reason = if ls.kind == LandscapeKind::WildZone {
                 "Veil wild-zone rupture"
             } else {
                 "encroaching salt blight"
             };
-            return Some((reason.into(), ls.id));
+            best = Some((reason.into(), ls.id, d));
         }
     }
-    None
+    best
 }
 
 /// Populate the typed `WorldChronicle` output contract (`place.presence`, `corridors`,

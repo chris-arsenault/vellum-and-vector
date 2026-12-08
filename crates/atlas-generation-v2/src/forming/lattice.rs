@@ -52,7 +52,7 @@ impl Lattice {
         style: &Style<'_, S>,
         fields: &Fields,
     ) -> Result<Self, String> {
-        Self::laid(k, part, style.mesh_m, fields.jitter)
+        Self::laid(k, part, style.base_mesh_m(), fields.jitter)
     }
     /// The lattice over `part` at `step` metres, jittered by `jitter` at world positions.
     pub fn laid(

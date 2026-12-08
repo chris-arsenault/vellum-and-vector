@@ -25,7 +25,6 @@ mod water_forms;
 mod work;
 pub(crate) use contours::{polygons_of, Outline};
 pub use ice::*;
-pub(crate) use mesh::Mesh;
 pub use network::*;
 pub use reshaping::*;
 pub use water::WaterControls;
@@ -41,6 +40,7 @@ pub struct HydroClimate {
 }
 pub type Forcing<'a> = dyn Fn(Point, f64) -> Result<HydroClimate, String> + 'a;
 pub type CoastDistance<'a> = dyn Fn(Point) -> Result<f64, String> + 'a;
+pub type FineHeight<'a> = dyn Fn(Point, f64) -> Result<f64, String> + 'a;
 
 #[derive(Clone, Copy)]
 pub struct Site {
@@ -62,12 +62,14 @@ pub struct Domain<'a> {
     pub bounds: Bounds,
     pub outline: Geometry,
     pub spacing: f64,
+    pub adaptive: u8,
     pub lineage: Lineage,
     pub detail: Detail,
     pub wrap: Option<f64>,
     pub protected: Vec<Geometry>,
     pub coast_distance: Option<Box<CoastDistance<'a>>>,
     pub bed_height: Option<Box<CoastDistance<'a>>>,
+    pub fine_height: Option<Box<FineHeight<'a>>>,
     pub sample: Box<dyn Fn(Point) -> Result<Site, String> + 'a>,
 }
 impl<'a> Domain<'a> {
@@ -103,6 +105,13 @@ impl<'a> Domain<'a> {
     ) -> Result<Self, String> {
         let evaluator = std::rc::Rc::new(terrain.evaluator(k)?);
         let bed = evaluator.clone();
+        let fine_eval = evaluator.clone();
+        let adaptive = if metric {
+            1
+        } else {
+            terrain.adaptive_multiplier()
+        };
+        let finest_fidelity = (fidelity / f64::from(adaptive.max(1))).max(0.1);
         let world = terrain.coordinates();
         let coasts = std::rc::Rc::new(terrain.continents.index_for(k, world, terrain.frame)?);
         let shore = coasts.clone();
@@ -143,7 +152,7 @@ impl<'a> Domain<'a> {
                     }
                 }
             }
-            let height = evaluator.height(p, fidelity)?;
+            let height = evaluator.height(p, finest_fidelity)?;
             Ok(Site {
                 height,
                 coast,
@@ -170,14 +179,26 @@ impl<'a> Domain<'a> {
                 .unwrap_or_else(|| rectangle(terrain.frame)),
             // Resolve basin-scale drainage on a coarser support than terrain raster pixels.
             spacing: fidelity * 3.,
+            adaptive,
             lineage,
             detail,
             wrap: world.width(),
             protected,
             coast_distance: Some(Box::new(move |p| shore.distance(p))),
-            bed_height: Some(Box::new(move |p| bed.height(p, fidelity))),
+            bed_height: Some(Box::new(move |p| bed.height(p, finest_fidelity))),
+            fine_height: Some(Box::new(move |p, fid| fine_eval.height(p, fid))),
             sample: Box::new(sample),
         })
+    }
+    /// Sample unreshaped terrain elevation at `p` down to `fidelity`.
+    pub(crate) fn height_at(&self, p: Point, fidelity: f64) -> Result<f64, String> {
+        if let Some(fine) = &self.fine_height {
+            return fine(p, fidelity);
+        }
+        if let Some(bed) = &self.bed_height {
+            return bed(p);
+        }
+        Ok((self.sample)(p)?.height)
     }
     /// Signed metres to the coast at `p`, positive on land, without sampling the rest of
     /// the site.

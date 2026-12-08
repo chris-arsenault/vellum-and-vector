@@ -24,11 +24,12 @@ pub(super) fn meet(
             )? {
                 continue;
             }
-            let shared = areal(k.overlay(
+            let shared = areal_overlay(
+                k,
                 &a.geometry,
                 &b.geometry,
                 atlas_map::spatial::Overlay::Intersection,
-            )?)?;
+            )?;
             let Some(geometry) = shared else { continue };
             let id = Id::v5(a.id, format!("{reaction:?} {}", b.id).as_bytes());
             out.meetings.push(Meeting {

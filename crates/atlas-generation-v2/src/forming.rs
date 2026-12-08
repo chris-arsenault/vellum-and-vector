@@ -30,9 +30,12 @@ pub use forms::{
 };
 mod lattice;
 mod outline;
+mod refine;
 mod stats;
+mod tracer;
 pub use outline::without_specks;
 pub use stats::{statistics, Statistics};
+pub use tracer::FieldTracer;
 
 /// The ground places may take: its area, and the parts it is already divided into — a
 /// parent map's places, or lines a process holds as edges outright. A place grows inside
@@ -94,8 +97,10 @@ pub struct Style<'a, S> {
     /// What the places are, naming the chance they draw.
     pub purpose: &'a str,
     pub seed: u64,
-    /// The working mesh's spacing: the map's terrain fidelity.
+    /// The working mesh's coarse spacing; if zero and `detail` is set, uses `detail.base_m()`.
     pub mesh_m: f64,
+    /// Optional dyadic adaptive detail map refining tolled interface squares and edge warps.
+    pub detail: Option<&'a crate::detail::DetailMap>,
     pub sample: Sample<'a, S>,
     pub favour: Favour<'a, S>,
     pub toll: Toll<'a, S>,
@@ -120,6 +125,16 @@ pub struct Place {
     pub cause: Option<Id>,
     pub key: u64,
     pub neighbours: Vec<(usize, u32)>,
+}
+
+impl<S> Style<'_, S> {
+    pub(crate) fn base_mesh_m(&self) -> f64 {
+        if self.mesh_m.is_finite() && self.mesh_m > 0. {
+            self.mesh_m
+        } else {
+            self.detail.map_or(0., crate::detail::DetailMap::base_m)
+        }
+    }
 }
 
 /// The places `style` forms on `ground`.
@@ -148,28 +163,37 @@ fn form_inner<S>(
     style: &Style<'_, S>,
     seed_favour: Option<SeedFavour<'_, S>>,
 ) -> Result<Vec<Place>, String> {
-    if !(style.mesh_m.is_finite() && style.mesh_m > 0.) {
+    let base_mesh = style.base_mesh_m();
+    if !(base_mesh.is_finite() && base_mesh > 0.) {
         return Err("A working mesh needs a finite positive spacing".into());
     }
     let whole = [ground.area.clone()];
-    let parts: &[Geometry] = if ground.parts.is_empty() {
-        &whole
-    } else {
-        ground.parts
-    };
+    let single_area = ground.parts.is_empty();
+    let parts: &[Geometry] = if single_area { &whole } else { ground.parts };
+    let area_mask = (!single_area)
+        .then(|| k.prepare_area(ground.area))
+        .transpose()?;
     let fields = Fields::new(style);
     let mut out: Vec<Place> = vec![];
     for part in parts {
-        let Some(part) = k
-            .overlay(part, ground.area, atlas_map::spatial::Overlay::Intersection)?
-            .and_then(atlas_map::regions::polygon)
-        else {
+        let clipped = match area_mask.as_ref() {
+            Some(mask) => mask.intersection(part)?,
+            None => Some(part.clone()),
+        };
+        let Some(part) = clipped.and_then(atlas_map::regions::polygon) else {
             continue;
         };
         let base = out.len();
         let mesh = lattice::Lattice::over(k, &part, style, &fields)?;
-        let grown = grow::grow(&mesh, style, &fields, seed_favour)?;
-        for mut place in outline::places(k, &part, &mesh, &grown, style.extent, &fields)? {
+        let (grown, samples) = grow::grow(&mesh, style, &fields, seed_favour)?;
+        for mut place in outline::places(
+            k,
+            &part,
+            &mesh,
+            (&grown, &samples),
+            (style, seed_favour),
+            &fields,
+        )? {
             for n in place.neighbours.iter_mut() {
                 n.0 += base;
             }
@@ -189,9 +213,10 @@ pub(crate) struct Fields {
 }
 impl Fields {
     fn new<S>(style: &Style<'_, S>) -> Self {
+        let mesh_m = style.base_mesh_m();
         let chance = Chance::for_seed(style.seed, style.purpose);
         let octaves =
-            |scale: f64| ((scale / style.mesh_m).log2().floor() as i64 + 1).clamp(1, 8) as usize;
+            |scale: f64| ((scale / mesh_m).log2().floor() as i64 + 1).clamp(1, 8) as usize;
         let pace = (style.pace.strength > 0. && style.pace.scale_m > 0.).then(|| {
             Noise::new(
                 chance.nth(1),
@@ -200,8 +225,9 @@ impl Fields {
             )
         });
         let warp = (style.warp.strength > 0. && style.warp.scale_m > 0.).then(|| {
-            // Swells down to the mesh step, five at most: the slope `WARP_SLOPE` holds for.
-            let octaves = ((style.warp.scale_m / style.mesh_m).log2().floor() as i64 + 1)
+            // Swells down to the mesh step, five at most: the slope `WARP_SLOPE` holds
+            // globally injective while keeping macro warp invariant across adaptive multipliers.
+            let octaves = ((style.warp.scale_m / mesh_m).log2().floor() as i64 + 1)
                 .clamp(1, WARP_SWELLS) as usize;
             (
                 Warp::new([chance.nth(2), chance.nth(3)], style.warp.scale_m, octaves),

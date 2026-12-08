@@ -15,6 +15,7 @@ fn edge() -> Edge<'static> {
         pull_m: 4. * KM,
         scale_m: 60. * KM,
         mesh_m: 5. * KM,
+        detail: None,
     }
 }
 fn line(points: &[[f64; 2]]) -> Geometry {
@@ -227,5 +228,88 @@ fn a_plume_runs_with_its_field_widening_and_turning() {
         n / KM > 600.,
         "a turning plume reaches {:.0} km north",
         n / KM
+    );
+}
+
+#[test]
+fn adaptive_edge_and_level_resolve_sub_cell_contours_and_corridors() {
+    use atlas_generation_v2::detail::{DetailMap, DetailTrigger};
+    use atlas_generation_v2::scale::WorldFrame;
+    let k = NativeGeos::new(0.01).unwrap();
+    let frame = Bounds(0., 0., 200. * KM, 200. * KM);
+    let world = WorldFrame {
+        bounds: frame,
+        geography: None,
+    };
+    let area = rectangle(frame);
+    let base_m = 20. * KM;
+    let gorge_line = vec![[100. * KM, 20. * KM], [100. * KM, 180. * KM]];
+    let triggers = vec![DetailTrigger::Path {
+        points: gorge_line,
+        extra_half_width_m: 8. * KM,
+        max_octaves: 3,
+    }];
+    let dm1 = DetailMap::build(world, frame, base_m, 1, triggers.clone());
+    let dm8 = DetailMap::build(world, frame, base_m, 8, triggers);
+
+    // Narrow 3 km half-width canyon below a 20 km coarse mesh: 1x misses or aliases it,
+    // while 8x adaptive level resolves the 6 km x 140 km (~840 km2) trough cleanly.
+    let canyon = |p: [f64; 2]| -> Result<f64, String> {
+        let in_y = (30. * KM..=170. * KM).contains(&p[1]);
+        let dx = (p[0] - 100. * KM).abs();
+        Ok(if in_y && dx < 3. * KM { -40. } else { 50. })
+    };
+    let contour = Contour {
+        level: 0.,
+        above: false,
+        mesh_m: base_m,
+    };
+    let c1 = level(
+        &k,
+        &area,
+        &canyon,
+        contour,
+        &Edge::still_detail(9, "canyon", &dm1),
+    )
+    .unwrap();
+    let c8 = level(
+        &k,
+        &area,
+        &canyon,
+        contour,
+        &Edge::still_detail(9, "canyon", &dm8),
+    )
+    .unwrap()
+    .expect("8x level resolves sub-cell canyon");
+    let a1 = c1.as_ref().map_or(0., |g| km2(&k, g));
+    let a8 = km2(&k, &c8);
+    assert!(
+        (a8 - 840.).abs() < 260. && (a1 - 840.).abs() > (a8 - 840.).abs() + 180.,
+        "8x contour area {a8:.0} km2 must track 840 km2 canyon far closer than 1x ({a1:.0} km2)"
+    );
+
+    // Narrow 2 km half-width riparian corridor (< 0.25 * 20 km = 5 km 1x cutoff, >= 0.25 * 2.5 km 8x cutoff).
+    let stream = line(&[[100., 30.], [100., 170.]]);
+    let r1 = corridor(
+        &k,
+        &stream,
+        &|_, _| 3. * KM,
+        &Edge::of_detail(9, "riparian", &dm1),
+    )
+    .unwrap();
+    let r8 = corridor(
+        &k,
+        &stream,
+        &|_, _| 3. * KM,
+        &Edge::of_detail(9, "riparian", &dm8),
+    )
+    .unwrap();
+    assert!(
+        r1.is_none(),
+        "1x drops sub-cutoff 3 km corridor on 20 km base mesh"
+    );
+    assert!(
+        r8.is_some_and(|g| km2(&k, &g) > 200.),
+        "8x adaptive Edge resolves narrow corridor inside DetailMap trigger band"
     );
 }

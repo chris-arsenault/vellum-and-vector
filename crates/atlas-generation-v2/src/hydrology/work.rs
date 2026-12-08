@@ -294,12 +294,14 @@ mod tests {
             bounds,
             outline: atlas_map::regions::rectangle(bounds),
             spacing: 10_000.,
+            adaptive: 1,
             lineage: Lineage::of_world(3),
             detail: Detail::World,
             wrap: None,
             protected: vec![],
             coast_distance: None,
             bed_height: None,
+            fine_height: None,
             sample: Box::new(|[x, _]| {
                 Ok(Site {
                     height: 1000. - x * 0.009,
@@ -368,12 +370,14 @@ mod tests {
             bounds,
             outline: atlas_map::regions::rectangle(bounds),
             spacing: 10_000.,
+            adaptive: 1,
             lineage: Lineage::of_world(3),
             detail: Detail::World,
             wrap: None,
             protected: vec![],
             coast_distance: None,
             bed_height: None,
+            fine_height: None,
             sample: Box::new(move |[x, _]| {
                 Ok(Site {
                     height: if x < shore { -100. } else { 100. },

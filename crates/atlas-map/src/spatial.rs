@@ -87,6 +87,16 @@ pub enum Overlay {
 /// Owned native index; dropping it releases handles and never invalidates source GeoJSON.
 pub trait SpatialIndex {
     fn query(&self, bounds: Bounds) -> SpatialResult<Vec<usize>>;
+    /// Indices of retained geometries that cover `position` at the kernel's precision, in input order.
+    fn covering(&self, position: Position) -> SpatialResult<Vec<usize>> {
+        let [x, y, _] = position.coordinates();
+        Ok(self
+            .distances(Bounds(x, y, x, y), position)?
+            .into_iter()
+            .filter(|(_, d)| *d == 0.)
+            .map(|(i, _)| i)
+            .collect())
+    }
     /// Compute exact distances against the retained geometries in the requested envelope.
     fn distances(&self, bounds: Bounds, position: Position) -> SpatialResult<Vec<(usize, f64)>>;
     fn nearest_with_distance(&self, position: Position) -> SpatialResult<Option<(usize, f64)>>;
