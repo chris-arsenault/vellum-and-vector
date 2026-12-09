@@ -24,6 +24,33 @@ impl std::fmt::Debug for NativeAreaMask {
 
 impl atlas_map::spatial::AreaMask for NativeAreaMask {
     fn covers(&self, value: &Geometry) -> SpatialResult<bool> {
+        let pad = self.kernel.precision * 2.0;
+        if let Geometry::Point { coordinates } = value {
+            let [x, y, z] = coordinates.coordinates();
+            if ![x, y, z].iter().all(|v| v.is_finite()) {
+                return Err("Point coordinates must be finite".into());
+            }
+            let gx = coordinates::on_grid(x, self.kernel.precision);
+            let gy = coordinates::on_grid(y, self.kernel.precision);
+            if gx < self.area_extent[0] - pad
+                || gx > self.area_extent[2] + pad
+                || gy < self.area_extent[1] - pad
+                || gy > self.area_extent[3] + pad
+            {
+                return Ok(false);
+            }
+            return self
+                .prepared
+                .get()
+                .0
+                .covers(&self.kernel.native_point(*coordinates)?)
+                .map_err(|e| e.to_string());
+        }
+        if let Some(ext) = coordinates::bounds(value, self.kernel.precision)? {
+            if !extent_covers(self.area_extent, ext, pad) {
+                return Ok(false);
+            }
+        }
         self.prepared
             .get()
             .0
@@ -31,6 +58,12 @@ impl atlas_map::spatial::AreaMask for NativeAreaMask {
             .map_err(|e| e.to_string())
     }
     fn intersection(&self, value: &Geometry) -> SpatialResult<Option<Geometry>> {
+        let pad = (self.kernel.precision * 16.0).max(1e-3);
+        if let Some(ext) = coordinates::bounds(value, self.kernel.precision)? {
+            if !extent_overlaps(self.area_extent, ext, pad) {
+                return Ok(None);
+            }
+        }
         let input = self.kernel.read(value)?;
         let area = &self.prepared.get().0;
         if area.covers(&input).map_err(|e| e.to_string())? {
@@ -57,6 +90,19 @@ impl atlas_map::spatial::AreaMask for NativeAreaMask {
         self.kernel.overlay_result(clipped)
     }
 }
+
+fn extent_overlaps(a: [f64; 4], b: [f64; 4], pad: f64) -> bool {
+    !(a[2] + pad < b[0] || b[2] + pad < a[0] || a[3] + pad < b[1] || b[3] + pad < a[1])
+}
+
+fn extent_covers(outer: [f64; 4], inner: [f64; 4], pad: f64) -> bool {
+    inner[0] >= outer[0] - pad
+        && inner[1] >= outer[1] - pad
+        && inner[2] <= outer[2] + pad
+        && inner[3] <= outer[3] + pad
+}
+
+type IndexedPolygons = (Vec<([f64; 4], Geometry)>, atlas_map::spatial::BoundsIndex);
 
 enum Preclip {
     Empty,
@@ -157,22 +203,30 @@ impl NativeGeos {
             .map_err(|e| e.to_string())
     }
     pub(crate) fn overlay_result(&self, geometry: Native) -> SpatialResult<Option<Geometry>> {
-        // Re-enter GEOS at floating precision, as an exported fragment will on its next read.
-        // A fixed-precision overlay may retain a ring whose vertices snap onto one segment.
-        let bytes = geometry.to_wkb().map_err(|e| e.to_string())?;
-        let fresh = Native::new_from_wkb(&bytes).map_err(|e| e.to_string())?;
-        let result = match Self::json(fresh)? {
-            Some(shape) => match self.on_grid(&shape)? {
-                Some(rounded) => Self::json(rounded)?,
-                None => Self::json(
-                    Native::new_from_wkb(&bytes)
-                        .and_then(|fresh| {
-                            fresh.set_precision(self.precision, Precision::ValidOutput)
-                        })
+        if geometry.is_empty().map_err(|e| e.to_string())? {
+            return Ok(None);
+        }
+        // Re-validate exported coordinates at floating precision once, as a downstream read
+        // will, without redundant WKB roundtrips or double normalization.
+        let Some(shape) = Self::json(geometry)? else {
+            return Ok(None);
+        };
+        let result = match self.on_grid(&shape)? {
+            Some(rounded) => {
+                if coordinates::is_on_grid(&shape, self.precision) {
+                    Some(shape)
+                } else {
+                    Self::json(rounded)?
+                }
+            }
+            None => {
+                let fresh = coordinates::read(&shape).map_err(|e| e.to_string())?;
+                Self::json(
+                    fresh
+                        .set_precision(self.precision, Precision::ValidOutput)
                         .map_err(|e| e.to_string())?,
-                )?,
-            },
-            None => None,
+                )?
+            }
         };
         let Some(result) = result else {
             return Ok(None);
@@ -204,13 +258,12 @@ impl NativeGeos {
                 Ok((!parts.is_empty())
                     .then_some(Geometry::GeometryCollection { geometries: parts }))
             }
-            Geometry::Polygon { .. } => {
-                let part = coordinates::read(&value).map_err(|e| e.to_string())?;
-                let area = part.area().map_err(|e| e.to_string())?;
-                let perimeter = part.length().map_err(|e| e.to_string())?;
+            Geometry::Polygon { ref coordinates } => {
+                let (area, perimeter) = coordinates::polygon_metrics(coordinates);
                 if area > 4.0 * self.precision * perimeter {
                     return Ok(Some(value));
                 }
+                let part = coordinates::read(&value).map_err(|e| e.to_string())?;
                 let snapped = part
                     .set_precision(self.precision, Precision::ValidOutput)
                     .map_err(|e| e.to_string())?;
@@ -323,6 +376,200 @@ impl NativeGeos {
             Ok(Preclip::Unchanged)
         }
     }
+    fn union_raw(&self, values: &[Geometry]) -> SpatialResult<Option<Geometry>> {
+        // A union can lose any or all of its area components on the map's grid.
+        let geometry = Geometry::GeometryCollection {
+            geometries: values.to_vec(),
+        };
+        let collection = match self.on_grid(&geometry)? {
+            Some(collection) => collection,
+            None => self.reduce(&geometry, true)?,
+        };
+        Self::json(
+            collection
+                .unary_union_prec(self.precision)
+                .map_err(|e| e.to_string())?,
+        )
+    }
+    fn push_polygons(value: Geometry, out: &mut Vec<atlas_map::Polygon>) {
+        match value {
+            Geometry::Polygon { coordinates } => out.push(coordinates),
+            Geometry::MultiPolygon { coordinates } => out.extend(coordinates),
+            Geometry::GeometryCollection { geometries } => {
+                for g in geometries {
+                    Self::push_polygons(g, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    fn pack_polygons(mut parts: Vec<atlas_map::Polygon>) -> Option<Geometry> {
+        match parts.len() {
+            0 => None,
+            1 => Some(Geometry::Polygon {
+                coordinates: parts.remove(0),
+            }),
+            _ => Some(Geometry::MultiPolygon { coordinates: parts }),
+        }
+    }
+    fn disjoint_polygon_union(&self, values: &[&Geometry]) -> SpatialResult<Option<Geometry>> {
+        let mut parts = Vec::new();
+        for g in values {
+            if let Some(clean) = self.overlay_result(self.read(g)?)? {
+                Self::push_polygons(clean, &mut parts);
+            }
+        }
+        Ok(Self::pack_polygons(parts))
+    }
+    fn collect_polygon_items(
+        &self,
+        values: &[Geometry],
+        pad: f64,
+    ) -> SpatialResult<Option<IndexedPolygons>> {
+        let mut items = Vec::with_capacity(values.len());
+        let mut index = atlas_map::spatial::BoundsIndex::default();
+        let mut push_poly = |poly: &atlas_map::Polygon| -> SpatialResult<()> {
+            if let Some(ext) = coordinates::polygon_bounds(poly, self.precision)? {
+                index.push(Bounds(
+                    ext[0] - pad,
+                    ext[1] - pad,
+                    ext[2] + pad,
+                    ext[3] + pad,
+                ));
+                items.push((
+                    ext,
+                    Geometry::Polygon {
+                        coordinates: poly.clone(),
+                    },
+                ));
+            }
+            Ok(())
+        };
+        for g in values {
+            match g {
+                Geometry::Polygon { coordinates } => push_poly(coordinates)?,
+                Geometry::MultiPolygon { coordinates } => {
+                    for poly in coordinates {
+                        push_poly(poly)?;
+                    }
+                }
+                _ => return Ok(None),
+            }
+        }
+        Ok(Some((items, index)))
+    }
+    fn group_overlapping(
+        items: Vec<([f64; 4], Geometry)>,
+        index: &atlas_map::spatial::BoundsIndex,
+    ) -> std::collections::BTreeMap<usize, Vec<Geometry>> {
+        let mut parent: Vec<usize> = (0..items.len()).collect();
+        fn find(p: &mut [usize], mut i: usize) -> usize {
+            while p[i] != i {
+                p[i] = p[p[i]];
+                i = p[i];
+            }
+            i
+        }
+        let mut hits = Vec::new();
+        for (i, (ext, _)) in items.iter().enumerate() {
+            index.query_into(Bounds(ext[0], ext[1], ext[2], ext[3]), &mut hits);
+            for &j in &hits {
+                if j > i {
+                    let (ri, rj) = (find(&mut parent, i), find(&mut parent, j));
+                    if ri != rj {
+                        parent[rj] = ri;
+                    }
+                }
+            }
+        }
+        let mut clusters: std::collections::BTreeMap<usize, Vec<Geometry>> =
+            std::collections::BTreeMap::new();
+        for (i, (_, g)) in items.into_iter().enumerate() {
+            let r = find(&mut parent, i);
+            clusters.entry(r).or_default().push(g);
+        }
+        clusters
+    }
+    /// Runs `unary_union_prec` only on bounding-box-overlapping polygon clusters so
+    /// disjoint landmasses, plains, or lakes never enter GEOS's snap-rounding `KdTree` together.
+    fn clustered_polygon_union(&self, values: &[Geometry]) -> SpatialResult<Option<Geometry>> {
+        let pad = (self.precision * 16.0).max(1e-3);
+        let Some((items, index)) = self.collect_polygon_items(values, pad)? else {
+            return self.union_raw(values);
+        };
+        if items.is_empty() {
+            return Ok(None);
+        }
+        let mut out = Vec::new();
+        for (_, cluster) in Self::group_overlapping(items, &index) {
+            if cluster.len() == 1 {
+                if let Some(rounded) = self.on_grid(&cluster[0])? {
+                    if let Some(clean) = Self::json(rounded)? {
+                        Self::push_polygons(clean, &mut out);
+                    }
+                    continue;
+                }
+            }
+            if let Some(merged) = self.union_raw(&cluster)? {
+                Self::push_polygons(merged, &mut out);
+            }
+        }
+        Ok(Self::pack_polygons(out))
+    }
+    /// Runs `difference_prec` only on the member polygons of a `MultiPolygon` whose bounds
+    /// overlap `b`, keeping distant members out of GEOS's snap-rounding `KdTree`.
+    fn multipolygon_difference(
+        &self,
+        polygons: &[atlas_map::Polygon],
+        b_ext: [f64; 4],
+        pad: f64,
+        b: &Geometry,
+    ) -> SpatialResult<Option<Geometry>> {
+        let mut kept = Vec::new();
+        let mut overlapping = Vec::new();
+        for poly in polygons {
+            let Some(ext) = coordinates::polygon_bounds(poly, self.precision)? else {
+                continue;
+            };
+            if extent_overlaps(ext, b_ext, pad) {
+                overlapping.push(poly.clone());
+            } else {
+                kept.push(poly.clone());
+            }
+        }
+        if overlapping.is_empty() {
+            let full = Geometry::MultiPolygon {
+                coordinates: polygons.to_vec(),
+            };
+            return self.overlay_result(self.read(&full)?);
+        }
+        if kept.is_empty() {
+            let a = Geometry::MultiPolygon {
+                coordinates: overlapping,
+            };
+            let result = self
+                .read(&a)?
+                .difference_prec(&self.read(b)?, self.precision)
+                .map_err(|e| e.to_string())?;
+            return self.overlay_result(result);
+        }
+        let target = Self::pack_polygons(overlapping).expect("non-empty");
+        let diff = self
+            .read(&target)?
+            .difference_prec(&self.read(b)?, self.precision)
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::with_capacity(kept.len() + 1);
+        for poly in kept {
+            let g = Geometry::Polygon { coordinates: poly };
+            if let Some(clean) = self.overlay_result(self.read(&g)?)? {
+                Self::push_polygons(clean, &mut out);
+            }
+        }
+        if let Some(clean) = self.overlay_result(diff)? {
+            Self::push_polygons(clean, &mut out);
+        }
+        Ok(Self::pack_polygons(out))
+    }
 }
 impl SpatialKernel for NativeGeos {
     fn prepare_area(
@@ -355,10 +602,25 @@ impl SpatialKernel for NativeGeos {
         self.read(value)?.length().map_err(|e| e.to_string())
     }
     fn bounds(&self, value: &Geometry) -> SpatialResult<Bounds> {
+        if let Some(ext) = coordinates::bounds(value, self.precision)? {
+            return Ok(Bounds(ext[0], ext[1], ext[2], ext[3]));
+        }
         let extent = self.read(value)?.get_extent().map_err(|e| e.to_string())?;
         Ok(Bounds(extent[0], extent[1], extent[2], extent[3]))
     }
     fn relation(&self, a: &Geometry, b: &Geometry, predicate: Predicate) -> SpatialResult<bool> {
+        let pad = (self.precision * 16.0).max(1e-3);
+        if let (Some(ba), Some(bb)) = (
+            coordinates::bounds(a, self.precision)?,
+            coordinates::bounds(b, self.precision)?,
+        ) {
+            if !extent_overlaps(ba, bb, pad) {
+                return Ok(false);
+            }
+            if matches!(predicate, Predicate::Covers) && !extent_covers(ba, bb, pad) {
+                return Ok(false);
+            }
+        }
         let a = self.read(a)?;
         let b = self.read(b)?;
         match predicate {
@@ -378,6 +640,31 @@ impl SpatialKernel for NativeGeos {
         b: &Geometry,
         operation: Overlay,
     ) -> SpatialResult<Option<Geometry>> {
+        let pad = (self.precision * 16.0).max(1e-3);
+        if let (Some(ba), Some(bb)) = (
+            coordinates::bounds(a, self.precision)?,
+            coordinates::bounds(b, self.precision)?,
+        ) {
+            if !extent_overlaps(ba, bb, pad) {
+                match operation {
+                    Overlay::Intersection => return Ok(None),
+                    Overlay::Difference => return self.overlay_result(self.read(a)?),
+                    Overlay::Union => {
+                        if matches!(a, Geometry::Polygon { .. } | Geometry::MultiPolygon { .. })
+                            && matches!(b, Geometry::Polygon { .. } | Geometry::MultiPolygon { .. })
+                        {
+                            return self.disjoint_polygon_union(&[a, b]);
+                        }
+                    }
+                }
+            } else if matches!(operation, Overlay::Difference) {
+                if let Geometry::MultiPolygon { coordinates } = a {
+                    if coordinates.len() > 1 {
+                        return self.multipolygon_difference(coordinates, bb, pad, b);
+                    }
+                }
+            }
+        }
         let a = self.read(a)?;
         let b = self.read(b)?;
         let result = match operation {
@@ -412,19 +699,17 @@ impl SpatialKernel for NativeGeos {
         if values.is_empty() {
             return Err("Union requires at least one geometry".into());
         }
-        // A union can lose any or all of its area components on the map's grid.
-        let geometry = Geometry::GeometryCollection {
-            geometries: values.to_vec(),
-        };
-        let collection = match self.on_grid(&geometry)? {
-            Some(collection) => collection,
-            None => self.reduce(&geometry, true)?,
-        };
-        Self::json(
-            collection
-                .unary_union_prec(self.precision)
-                .map_err(|e| e.to_string())?,
-        )
+        if values.len() == 1 {
+            if let Some(rounded) = self.on_grid(&values[0])? {
+                return Self::json(rounded);
+            }
+        } else if values
+            .iter()
+            .all(|v| matches!(v, Geometry::Polygon { .. } | Geometry::MultiPolygon { .. }))
+        {
+            return self.clustered_polygon_union(values);
+        }
+        self.union_raw(values)
     }
     fn buffer(&self, value: &Geometry, metres: f64) -> SpatialResult<Option<Geometry>> {
         if !metres.is_finite() {
@@ -661,5 +946,38 @@ mod tests {
         assert!(kernel.read(&input).is_ok());
         let result = kernel.overlay_result(raw).unwrap();
         assert!(result.is_none_or(|geometry| kernel.read(&geometry).is_ok()));
+    }
+    #[test]
+    fn clustered_union_and_partial_multipolygon_difference_match_exact_areas() {
+        let k = NativeGeos::new(0.01).unwrap();
+        let rect = |x0: f64, y0: f64, x1: f64, y1: f64| Geometry::Polygon {
+            coordinates: vec![vec![
+                Position::xy(x0, y0),
+                Position::xy(x1, y0),
+                Position::xy(x1, y1),
+                Position::xy(x0, y1),
+                Position::xy(x0, y0),
+            ]],
+        };
+        let a = rect(0., 0., 10., 10.);
+        let b = rect(5., 0., 15., 10.); // overlaps a -> union area 150
+        let c = rect(100., 100., 110., 110.); // disjoint -> area 100
+        let merged = k.union_all(&[a, b, c]).unwrap().unwrap();
+        assert!((k.area(&merged).unwrap() - 250.).abs() < 1e-6);
+        assert_eq!(k.bounds(&merged).unwrap(), Bounds(0., 0., 110., 110.));
+        // Subtract a small square from only the first cluster, leaving the disjoint island intact.
+        let hole = rect(2., 2., 4., 4.);
+        let diff = k
+            .overlay(&merged, &hole, Overlay::Difference)
+            .unwrap()
+            .unwrap();
+        assert!((k.area(&diff).unwrap() - 246.).abs() < 1e-6);
+        // Disjoint intersection returns None without error.
+        let far = rect(500., 500., 510., 510.);
+        assert!(k
+            .overlay(&merged, &far, Overlay::Intersection)
+            .unwrap()
+            .is_none());
+        assert!(!k.relation(&merged, &far, Predicate::Intersects).unwrap());
     }
 }

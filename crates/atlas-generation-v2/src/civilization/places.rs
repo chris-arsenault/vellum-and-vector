@@ -277,10 +277,34 @@ impl RegionalPlaces {
             }
         }
         let cultures_ix = inputs.cultures.lookup(d.kernel)?;
+        let lake_bounds = inputs
+            .water
+            .lakes
+            .iter()
+            .map(|l| d.kernel.bounds(&l.geometry))
+            .collect::<Result<Vec<_>, _>>()?;
+        let river_bounds = inputs
+            .water
+            .reaches
+            .iter()
+            .map(|r| {
+                (r.runoff_m3_s >= 40.)
+                    .then(|| d.kernel.bounds(&r.geometry))
+                    .transpose()
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let magic_bounds = inputs
+            .magic
+            .landscapes()
+            .map(|s| Ok((s.kind, d.kernel.bounds(&s.geometry)?, &s.geometry)))
+            .collect::<Result<Vec<_>, String>>()?;
         let mut b = Founding {
             d,
             inputs,
             cultures_ix,
+            lake_bounds,
+            river_bounds,
+            magic_bounds,
             controls,
             draw: Chance::for_seed(seed, "regional places"),
             seed,
@@ -333,6 +357,9 @@ struct Founding<'a, 'b> {
     d: &'a Domain<'b>,
     inputs: &'a PlacesInputs<'a>,
     cultures_ix: super::peoples::CultureLookup<'a>,
+    lake_bounds: Vec<Bounds>,
+    river_bounds: Vec<Option<Bounds>>,
+    magic_bounds: Vec<(LandscapeKind, Bounds, &'a Geometry)>,
     controls: &'a PlaceControls,
     draw: Chance,
     seed: u64,
@@ -989,8 +1016,13 @@ impl Founding<'_, '_> {
 
     fn nearest_lake_point(&self, from: Point, max_m: f64) -> Result<Option<Point>, String> {
         let mut best: Option<(f64, Point)> = None;
-        for lake in &self.inputs.water.lakes {
-            let [_, q] = self.d.kernel.nearest_points(&point(from), &lake.geometry)?;
+        let query = point(from);
+        for (lake, &b) in self.inputs.water.lakes.iter().zip(&self.lake_bounds) {
+            let limit = best.map_or(max_m, |(d, _)| d);
+            if point_bounds_dist(from, b) > limit {
+                continue;
+            }
+            let [_, q] = self.d.kernel.nearest_points(&query, &lake.geometry)?;
             let pt = xy(q);
             let d = dist(from, pt);
             if d <= max_m && best.is_none_or(|(b, _)| d < b) {
@@ -1002,14 +1034,14 @@ impl Founding<'_, '_> {
 
     fn nearest_large_river_point(&self, from: Point, max_m: f64) -> Result<Option<Point>, String> {
         let mut best: Option<(f64, Point)> = None;
-        for reach in &self.inputs.water.reaches {
-            if reach.runoff_m3_s < 40. {
+        let query = point(from);
+        for (reach, &bounds) in self.inputs.water.reaches.iter().zip(&self.river_bounds) {
+            let Some(b) = bounds else { continue };
+            let limit = best.map_or(max_m, |(d, _)| d);
+            if point_bounds_dist(from, b) > limit {
                 continue;
             }
-            let [_, q] = self
-                .d
-                .kernel
-                .nearest_points(&point(from), &reach.geometry)?;
+            let [_, q] = self.d.kernel.nearest_points(&query, &reach.geometry)?;
             let pt = xy(q);
             let d = dist(from, pt);
             if d <= max_m && best.is_none_or(|(b, _)| d < b) {
@@ -1026,13 +1058,16 @@ impl Founding<'_, '_> {
         kinds: &[LandscapeKind],
     ) -> Result<Option<Point>, String> {
         let mut best: Option<(f64, Point)> = None;
-        for ls in self
-            .inputs
-            .magic
-            .landscapes()
-            .filter(|s| kinds.contains(&s.kind))
-        {
-            let [_, q] = self.d.kernel.nearest_points(&point(from), &ls.geometry)?;
+        let query = point(from);
+        for &(kind, b, geom) in &self.magic_bounds {
+            if !kinds.contains(&kind) {
+                continue;
+            }
+            let limit = best.map_or(max_m, |(d, _)| d);
+            if point_bounds_dist(from, b) > limit {
+                continue;
+            }
+            let [_, q] = self.d.kernel.nearest_points(&query, geom)?;
             let pt = xy(q);
             let d = dist(from, pt);
             if d <= max_m && best.is_none_or(|(b, _)| d < b) {
@@ -1509,4 +1544,10 @@ impl Founding<'_, '_> {
         }
         Ok(())
     }
+}
+
+fn point_bounds_dist(p: Point, b: Bounds) -> f64 {
+    let dx = (b.0 - p[0]).max(0.).max(p[0] - b.2);
+    let dy = (b.1 - p[1]).max(0.).max(p[1] - b.3);
+    dx.hypot(dy)
 }

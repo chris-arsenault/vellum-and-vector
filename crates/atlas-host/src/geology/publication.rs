@@ -124,15 +124,15 @@ pub(super) fn output_grid(bounds: Bounds, settings: &Settings, child: bool) -> R
     }
     let measures = settings.scale.measures(bounds, settings.local);
     let [base_w, base_h] = measures.dimensions();
-    // Cap uniform GeoTIFF pixel upscaling at min(M, 4)x and <= 3,400 px on the long side so
-    // 16x/32x adaptive worlds keep compact float32 rasters while Surface tiles, Evaluator,
-    // Hydrology, forming, and Region captures run at full Mx.
+    // Upscale uniform GeoTIFF rasters by the configured adaptive multiplier up to the
+    // 3,400 px long-side cap so Draft 8x/16x and Standard 8x display their adaptive detail
+    // while keeping browser/WASM float32 rasters bounded.
     let max_long = 3_400_u32;
     let allowed = (max_long / base_w.max(base_h).max(1)).max(1);
     let upscale = if settings.local.is_some() {
         1
     } else {
-        u32::from(measures.adaptive.min(4)).min(allowed).max(1)
+        u32::from(measures.adaptive).min(allowed).max(1)
     };
     let (width, height) = (base_w * upscale, base_h * upscale);
     match seam(settings, child) {
@@ -898,16 +898,17 @@ mod tests {
         let region_1x = output_grid(bounds, &unadapted, true);
         assert_eq!([region_1x.width, region_1x.height], sampled);
 
-        // Adaptive Standard (8x) upscales output_grid by min(M, 4) = 4x (capped <= 3,400 px),
+        // Adaptive Standard (8x) upscales output_grid by M (capped <= 3,400 px on the long side),
         // wrapping cylindrical worlds and keeping cut regions unpadded.
+        let expected_scale = (3_400 / sampled[0].max(sampled[1]).max(1)).clamp(1, 8);
         assert_eq!(
             output_grid(bounds, &world, false),
-            wrapping_grid(bounds, sampled[0] * 4)
+            wrapping_grid(bounds, sampled[0] * expected_scale)
         );
         let region = output_grid(bounds, &world, true);
         assert_eq!(
             [region.width, region.height],
-            [sampled[0] * 4, sampled[1] * 4]
+            [sampled[0] * expected_scale, sampled[1] * expected_scale]
         );
         let mut extreme = world.clone();
         extreme.scale.adaptive = Some(32);

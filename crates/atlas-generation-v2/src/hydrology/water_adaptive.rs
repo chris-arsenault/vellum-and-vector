@@ -283,7 +283,7 @@ fn refine_single_path(
         if len <= floor_m * 2. {
             break;
         }
-        let target_h = ((reader.d.spacing * 0.6) / f64::from(1_u32 << pass))
+        let target_h = ((reader.d.spacing * 0.35) / f64::from(1_u32 << pass))
             .max(floor_m)
             .max(len / 1_600.);
         if target_h >= prev_h * 0.8 {

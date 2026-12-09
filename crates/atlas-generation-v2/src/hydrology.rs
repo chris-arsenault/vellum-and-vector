@@ -437,66 +437,102 @@ impl Shaping {
     }
 }
 
+/// Indexed distance shape for one amendment's axis so per-pixel queries stay off GEOS `DistanceOp`.
+enum AxisShape {
+    Point(Point),
+    Lines(crate::spatial::LineIndex),
+    Area {
+        bounds: Bounds,
+        mask: std::rc::Rc<dyn atlas_map::spatial::AreaMask>,
+        edges: crate::spatial::LineIndex,
+    },
+    Empty,
+}
+impl AxisShape {
+    fn new(k: &dyn SpatialKernel, axis: &Geometry) -> Result<Self, String> {
+        match axis {
+            Geometry::Point { coordinates } => Ok(Self::Point(crate::spatial::xy(*coordinates))),
+            Geometry::Polygon { .. } | Geometry::MultiPolygon { .. } => {
+                let mut segments = vec![];
+                for ring in crate::continents::polygons(axis)?.iter().flatten() {
+                    for w in ring.windows(2) {
+                        let (s, e) = (crate::spatial::xy(w[0]), crate::spatial::xy(w[1]));
+                        if s != e {
+                            segments.push((Id::NIL, s, e));
+                        }
+                    }
+                }
+                Ok(Self::Area {
+                    bounds: k.bounds(axis)?,
+                    mask: k.prepare_area(axis)?,
+                    edges: crate::spatial::LineIndex::new(segments),
+                })
+            }
+            _ => {
+                let mut segments = vec![];
+                for path in crate::spatial::trace_paths(axis) {
+                    for w in path.windows(2) {
+                        let (s, e) = (crate::spatial::xy(w[0]), crate::spatial::xy(w[1]));
+                        if s != e {
+                            segments.push((Id::NIL, s, e));
+                        }
+                    }
+                }
+                if segments.is_empty() {
+                    Ok(Self::Empty)
+                } else {
+                    Ok(Self::Lines(crate::spatial::LineIndex::new(segments)))
+                }
+            }
+        }
+    }
+    fn distance(&self, p: Point, here: &Geometry) -> Result<f64, String> {
+        match self {
+            Self::Point(q) => Ok((q[0] - p[0]).hypot(q[1] - p[1])),
+            Self::Lines(edges) => Ok(edges.nearest(p).map_or(f64::INFINITY, |(_, d)| d)),
+            Self::Area {
+                bounds,
+                mask,
+                edges,
+            } => {
+                if contains(*bounds, p) && mask.covers(here)? {
+                    Ok(0.)
+                } else {
+                    Ok(edges.nearest(p).map_or(f64::INFINITY, |(_, d)| d))
+                }
+            }
+            Self::Empty => Ok(f64::INFINITY),
+        }
+    }
+}
+
 /// Reuse the geometry index for every requested terrain or substrate sample.
 pub struct Earthworks<'a> {
     amendments: &'a [Amendment],
-    kernel: &'a dyn SpatialKernel,
     /// The works' supports by their bounds, and each support prepared.
     index: atlas_map::spatial::BoundsIndex,
     supports: Vec<std::rc::Rc<dyn atlas_map::spatial::AreaMask>>,
-    /// The segments of works laid along lines, each named by its work's position, and
-    /// the furthest any of them reaches.
-    lines: crate::spatial::LineIndex,
-    reach: f64,
-    /// Works about a point, by their reach, and those points.
-    points: atlas_map::spatial::BoundsIndex,
-    at_points: Vec<(usize, Point)>,
-    /// Works laid over an area, measured by the kernel.
-    areal: Vec<usize>,
+    /// Per-work indexed axis geometry (point, line R-tree, or prepared area + ring R-tree).
+    axes: Vec<AxisShape>,
+    /// Scratch buffer for support-bounds queries so per-pixel visits allocate nothing.
+    hits: std::cell::RefCell<Vec<usize>>,
 }
 impl<'a> Earthworks<'a> {
     pub fn new(k: &'a dyn SpatialKernel, amendments: &'a [Amendment]) -> Result<Self, String> {
         let mut index = atlas_map::spatial::BoundsIndex::default();
         let mut supports = Vec::with_capacity(amendments.len());
-        let mut segments = vec![];
-        let mut points = atlas_map::spatial::BoundsIndex::default();
-        let mut at_points = vec![];
-        let mut areal = vec![];
-        let mut reach: f64 = 0.;
-        for (i, a) in amendments.iter().enumerate() {
+        let mut axes = Vec::with_capacity(amendments.len());
+        for a in amendments {
             index.push(k.bounds(&a.support)?);
             supports.push(k.prepare_area(&a.support)?);
-            match &a.axis {
-                Geometry::Point { coordinates } => {
-                    let p = crate::spatial::xy(*coordinates);
-                    let r = a.radius_m;
-                    points.push(Bounds(p[0] - r, p[1] - r, p[0] + r, p[1] + r));
-                    at_points.push((i, p));
-                }
-                Geometry::Polygon { .. } | Geometry::MultiPolygon { .. } => areal.push(i),
-                axis => {
-                    reach = reach.max(a.radius_m);
-                    for path in crate::spatial::trace_paths(axis) {
-                        for w in path.windows(2) {
-                            let (s, e) = (crate::spatial::xy(w[0]), crate::spatial::xy(w[1]));
-                            if s != e {
-                                segments.push((Id(i as u128), s, e));
-                            }
-                        }
-                    }
-                }
-            }
+            axes.push(AxisShape::new(k, &a.axis)?);
         }
         Ok(Self {
             amendments,
-            kernel: k,
             index,
             supports,
-            lines: crate::spatial::LineIndex::new(segments),
-            reach,
-            points,
-            at_points,
-            areal,
+            axes,
+            hits: std::cell::RefCell::new(Vec::new()),
         })
     }
     pub fn displacement(&self, p: Point) -> Result<f64, String> {
@@ -531,37 +567,75 @@ impl<'a> Earthworks<'a> {
     /// Each work whose support holds `p` and whose axis lies within its radius, with the
     /// displacement it makes there. A work further than its radius displaces nothing.
     fn visit(&self, p: Point, mut f: impl FnMut(&Amendment, f64)) -> Result<(), String> {
-        let mut near: Vec<(usize, f64)> = vec![];
-        let mut reach = |i: usize, d: f64| {
-            if d < self.amendments[i].radius_m {
-                match near.iter_mut().find(|n| n.0 == i) {
-                    Some(n) => n.1 = n.1.min(d),
-                    None => near.push((i, d)),
-                }
-            }
-        };
-        for (id, d, _, _) in self.lines.sections(p, self.reach) {
-            reach(id.0 as usize, d.abs());
+        if self.amendments.is_empty() {
+            return Ok(());
         }
-        for n in self.points.query(Bounds(p[0], p[1], p[0], p[1])) {
-            let (i, q) = self.at_points[n];
-            reach(i, (q[0] - p[0]).hypot(q[1] - p[1]));
+        let mut hits = self.hits.borrow_mut();
+        self.index
+            .query_into(Bounds(p[0], p[1], p[0], p[1]), &mut hits);
+        if hits.is_empty() {
+            return Ok(());
         }
+        hits.sort_unstable();
         let here = point(p);
-        for i in self.index.query(Bounds(p[0], p[1], p[0], p[1])) {
-            if self.areal.contains(&i) {
-                reach(i, self.kernel.distance(&self.amendments[i].axis, &here)?);
-            }
-        }
-        near.sort_by_key(|n| n.0);
-        for (i, d) in near {
-            if !self.supports[i].covers(&here)? {
+        for &i in hits.iter() {
+            let a = &self.amendments[i];
+            let d = self.axes[i].distance(p, &here)?;
+            if d >= a.radius_m || !self.supports[i].covers(&here)? {
                 continue;
             }
-            let a = &self.amendments[i];
             let r = (d / a.radius_m).clamp(0., 1.);
             f(a, a.displacement_m * (1. - r.powi(2)).powi(2));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod earthworks_tests {
+    use super::*;
+
+    #[test]
+    fn indexed_areal_earthworks_match_interior_hole_and_exterior_falloff() {
+        let k = atlas_gis::geometry::NativeGeos::new(0.01).unwrap();
+        // Square ring with an interior hole so both exterior and hole boundaries are tested.
+        let axis = Geometry::Polygon {
+            coordinates: vec![
+                vec![
+                    Position::xy(0., 0.),
+                    Position::xy(100., 0.),
+                    Position::xy(100., 100.),
+                    Position::xy(0., 100.),
+                    Position::xy(0., 0.),
+                ],
+                vec![
+                    Position::xy(40., 40.),
+                    Position::xy(40., 60.),
+                    Position::xy(60., 60.),
+                    Position::xy(60., 40.),
+                    Position::xy(40., 40.),
+                ],
+            ],
+        };
+        let support = rectangle(Bounds(-30., -30., 130., 130.));
+        let amendments = vec![Amendment {
+            cause: Id::from_name("test-area"),
+            kind: Earthwork::ShoreScour,
+            axis,
+            support,
+            radius_m: 20.,
+            displacement_m: -40.,
+        }];
+        let works = Earthworks::new(&k, &amendments).unwrap();
+        // Inside solid polygon: distance == 0 -> full displacement.
+        assert!((works.displacement([20., 20.]).unwrap() + 40.).abs() < 1e-9);
+        // Outside exterior at d = 10 (r = 0.5) -> -40 * (1 - 0.25)^2 = -22.5.
+        assert!((works.displacement([110., 50.]).unwrap() + 22.5).abs() < 1e-9);
+        // Inside hole center at [50, 50]: d = 10 to hole rim (r = 0.5) -> -22.5.
+        assert!((works.displacement([50., 50.]).unwrap() + 22.5).abs() < 1e-9);
+        // Beyond radius (d = 25) -> 0.
+        assert_eq!(works.displacement([125., 50.]).unwrap(), 0.);
+        // Outside support -> 0.
+        assert_eq!(works.displacement([200., 200.]).unwrap(), 0.);
     }
 }

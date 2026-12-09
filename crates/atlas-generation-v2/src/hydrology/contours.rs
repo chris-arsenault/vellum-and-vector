@@ -252,11 +252,14 @@ impl super::mesh::Mesh {
         while let Some(i) = next {
             next = origins.next_set(i + 1);
             let Some(ids) = self.quad(i) else { continue };
-            let vertices = self.basin_quad(d, ids, &flooded, level);
-            refine_quad(d, vertices, level, bed, &mut outline)?;
+            let (vertices, leaks) = self.basin_quad(d, ids, &flooded, level);
+            refine_quad(d, vertices, leaks, level, bed, &mut outline)?;
         }
         match outline.geometry()? {
-            Some(g) => d.clip(&g),
+            Some(g) => match filter_lake_components(self, d, cells, g) {
+                Some(kept) => d.clip(&kept),
+                None => Ok(None),
+            },
             None => Ok(None),
         }
     }
@@ -353,22 +356,25 @@ impl super::mesh::Mesh {
         ids: [usize; 4],
         flooded: &atlas_hpc::BitSet,
         level: f64,
-    ) -> [Vertex; 4] {
+    ) -> ([Vertex; 4], [bool; 4]) {
         let mut vertices = [Vertex {
             p: [0.; 2],
             level: [0.; 2],
         }; 4];
-        for (v, &i) in vertices.iter_mut().zip(&ids) {
+        let mut leaks = [false; 4];
+        for ((v, leak), &i) in vertices.iter_mut().zip(&mut leaks).zip(&ids) {
             let mut p = self.points[i];
             if let Some(width) = d.wrap.filter(|_| self.wrap) {
                 p[0] -= ((p[0] - self.points[ids[0]][0]) / width).round() * width;
             }
             let s = self.sites[i];
-            let depth = level - s.height;
-            // Neighbouring outlets can lie below the same datum. They are on the
-            // far side of the pass and cannot contribute a second flooded lobe.
+            let raw_depth = level - s.height;
             let included = flooded.has(i);
-            let depth = if included { depth } else { -depth.abs() };
+            // Only an unflooded neighbor that also sits below `level` (across a pass or ridge)
+            // is a leak corner; normal dry banks already have `raw_depth <= 0` naturally.
+            let is_leak = !included && raw_depth > 0.;
+            *leak = is_leak;
+            let depth = if is_leak { -1e-3 } else { raw_depth };
             let land = if self.active.has(i) {
                 s.coast
             } else {
@@ -379,7 +385,7 @@ impl super::mesh::Mesh {
                 level: [depth, land.clamp(-self.step[0], self.step[0])],
             };
         }
-        vertices
+        (vertices, leaks)
     }
 }
 /// Resample a square the field's edge crosses at the terrain samples between stations.
@@ -462,21 +468,61 @@ fn refine_field(
     }
     Ok(())
 }
+fn filter_lake_components(
+    m: &super::mesh::Mesh,
+    d: &Domain<'_>,
+    cells: &[usize],
+    geometry: Geometry,
+) -> Option<Geometry> {
+    let Geometry::MultiPolygon { coordinates } = geometry else {
+        return Some(geometry);
+    };
+    let contains_cell = |rings: &[Vec<Position>]| {
+        let Some(outer) = rings.first() else {
+            return false;
+        };
+        let Some(ref_x) = outer.first().map(|p| xy(*p)[0]) else {
+            return false;
+        };
+        cells.iter().any(|&c| {
+            let mut p = m.points[c];
+            if let Some(w) = d.wrap.filter(|_| m.wrap) {
+                p[0] -= ((p[0] - ref_x) / w).round() * w;
+            }
+            encloses(outer, p) && !rings[1..].iter().any(|hole| encloses(hole, p))
+        })
+    };
+    let mut kept: Vec<_> = coordinates
+        .into_iter()
+        .filter(|rings| contains_cell(rings))
+        .collect();
+    match kept.len() {
+        0 => None,
+        1 => Some(Geometry::Polygon {
+            coordinates: kept.remove(0),
+        }),
+        _ => Some(Geometry::MultiPolygon { coordinates: kept }),
+    }
+}
+
 fn refine_quad(
     d: &Domain<'_>,
     corners: [Vertex; 4],
+    leaks: [bool; 4],
     level: f64,
     bed: &CoastDistance<'_>,
     outline: &mut Outline,
 ) -> Result<(), String> {
-    // The drainage stations are spaced at three terrain samples. Recover those
-    // intermediate elevations without changing the pass, basin or receiver.
-    const INTERVALS: usize = 3;
-    let mut vertices = Vec::with_capacity((INTERVALS + 1).pow(2));
-    for j in 0..=INTERVALS {
-        for i in 0..=INTERVALS {
-            let u = i as f64 / INTERVALS as f64;
-            let v = j as f64 / INTERVALS as f64;
+    // Subdivide quads at up to 4x adaptive terrain sampling along the true elevation contour
+    // `level - bed(p) == 0`. Only near an unflooded-below-level leak corner (`leak_w > 0.5`)
+    // is the field tapered negative so ridge-less passes stay closed while true ridges and
+    // sloping banks follow exact elevation lines with bit-for-bit shared-edge agreement.
+    let intervals = 3 * usize::from(d.adaptive.clamp(1, 4));
+    let mut vertices = Vec::with_capacity((intervals + 1).pow(2));
+    for j in 0..=intervals {
+        for i in 0..=intervals {
+            let u = i as f64 / intervals as f64;
+            let v = j as f64 / intervals as f64;
             let weights = [(1. - u) * (1. - v), u * (1. - v), u * v, (1. - u) * v];
             if let Some(k) = weights.iter().position(|w| *w == 1.) {
                 vertices.push(corners[k]);
@@ -487,21 +533,28 @@ fn refine_quad(
             let p = std::array::from_fn(|k| blend(corners.map(|c| c.p[k])));
             let land = blend(corners.map(|c| c.level[1])).min(d.coast(p)?);
             let depth = level - bed(p)?;
-            let assigned = weights
+            let leak_w: f64 = weights
                 .iter()
-                .zip(corners)
-                .any(|(&w, c)| w > 0. && c.level[0] > 0.);
+                .zip(leaks)
+                .filter(|(_, leak)| *leak)
+                .map(|(&w, _)| w)
+                .sum();
+            let value = if leak_w > 0.5 {
+                depth.min(-((leak_w - 0.5) * 4.0))
+            } else {
+                depth
+            };
             vertices.push(Vertex {
                 p,
-                level: [if assigned { depth } else { -depth.abs() }, land],
+                level: [value, land],
             });
         }
     }
-    for j in 0..INTERVALS {
-        for i in 0..INTERVALS {
-            let a = j * (INTERVALS + 1) + i;
+    for j in 0..intervals {
+        for i in 0..intervals {
+            let a = j * (intervals + 1) + i;
             let b = a + 1;
-            let c = b + INTERVALS + 1;
+            let c = b + intervals + 1;
             let e = c - 1;
             face([vertices[a], vertices[b], vertices[c]], outline);
             face([vertices[a], vertices[c], vertices[e]], outline);
@@ -696,5 +749,175 @@ mod tests {
         assert!(parts.iter().any(|p| p.len() == 2), "the hole was lost");
         assert!(k.canonical(&g).is_ok(), "invalid outline");
         assert!((k.area(&g).unwrap() - 17.).abs() < 1e-9);
+    }
+
+    #[test]
+    fn adaptive_lake_outline_refines_curved_shore_without_straight_quad_walls() {
+        let k = NativeGeos::new(0.01).unwrap();
+        let bounds = Bounds(0., 0., 120_000., 120_000.);
+        let bowl = |p: Point| {
+            let r = (p[0] - 60_000.).hypot(p[1] - 60_000.);
+            let angle = (p[1] - 60_000.).atan2(p[0] - 60_000.);
+            // Lobed circular crater bowl with 5 embayments around r = 28 km.
+            let rim = 28_000. + 4_500. * (5. * angle).sin();
+            (r - rim) * 0.01 + 100.
+        };
+        let sample = |p: Point| {
+            Ok(Site {
+                height: bowl(p),
+                coast: 50_000.,
+                inland_sea: false,
+                permeability: 0.3,
+                crater: false,
+                climate: HydroClimate::default(),
+            })
+        };
+        let make = |adaptive: u8| {
+            let d = Domain {
+                kernel: &k,
+                lineage: Lineage::of_world(11),
+                bounds,
+                outline: rectangle(bounds),
+                wrap: None,
+                spacing: 20_000.,
+                detail: Detail::World,
+                adaptive,
+                sample: Box::new(sample),
+                coast_distance: None,
+                bed_height: None,
+                fine_height: None,
+                protected: vec![],
+            };
+            let m = crate::hydrology::mesh::Mesh::sample(&d, 11).unwrap();
+            let flooded: Vec<usize> = (0..m.points.len())
+                .filter(|&i| m.sites[i].height < 100.)
+                .collect();
+            let bed: &CoastDistance<'_> = &|p| Ok(bowl(p));
+            m.lake_outline(&d, &flooded, 100., bed).unwrap().unwrap()
+        };
+        let coarse = make(1);
+        let adapted = make(4);
+        let npts = |g: &Geometry| {
+            polygons(g)
+                .into_iter()
+                .flatten()
+                .map(|r| r.len())
+                .sum::<usize>()
+        };
+        assert!(k.canonical(&adapted).is_ok());
+        assert!(
+            npts(&adapted) > npts(&coarse) * 2,
+            "adaptive lake shore ({}) must resolve finer curved embayments than 1x ({})",
+            npts(&adapted),
+            npts(&coarse)
+        );
+        // Also verify a lake with an internal mound crossing a shared edge between an
+        // all-flooded quad and a half-flooded quad produces a valid non-self-intersecting outline.
+        let mounded = |p: Point| {
+            let d_mound = (p[0] - 60_000.).hypot(p[1] - 50_000.);
+            bowl(p) + 40. * (-d_mound * d_mound / (2. * 4_500. * 4_500.)).exp()
+        };
+        let sample_m = |p: Point| {
+            Ok(Site {
+                height: mounded(p),
+                coast: 50_000.,
+                inland_sea: false,
+                permeability: 0.3,
+                crater: false,
+                climate: HydroClimate::default(),
+            })
+        };
+        let dm = Domain {
+            kernel: &k,
+            lineage: Lineage::of_world(12),
+            bounds,
+            outline: rectangle(bounds),
+            wrap: None,
+            spacing: 20_000.,
+            detail: Detail::World,
+            adaptive: 4,
+            sample: Box::new(sample_m),
+            coast_distance: None,
+            bed_height: None,
+            fine_height: None,
+            protected: vec![],
+        };
+        let mm = crate::hydrology::mesh::Mesh::sample(&dm, 12).unwrap();
+        let flooded_m: Vec<usize> = (0..mm.points.len())
+            .filter(|&i| mm.sites[i].height < 100.)
+            .collect();
+        let bed_m: &CoastDistance<'_> = &|p| Ok(mounded(p));
+        let g_m = mm
+            .lake_outline(&dm, &flooded_m, 100., bed_m)
+            .unwrap()
+            .unwrap();
+        assert!(k.canonical(&g_m).is_ok());
+
+        // Verify a lake beside a deep neighboring valley across a ridge follows the true
+        // elevation contour (`bed == level`) instead of getting sliced off near the station.
+        let ridge_bowl = |p: Point| {
+            let dx = p[0] - 50_000.;
+            let dy = p[1] - 60_000.;
+            if p[0] > 78_000. {
+                // Deep adjacent valley far below lake datum (height = 0 m vs level = 100 m).
+                0.
+            } else {
+                // Circular bowl centered at (50 km, 60 km) of radius 22 km, rising to a ridge at x = 75 km.
+                let r = dx.hypot(dy);
+                (r - 22_000.) * 0.015 + 100.
+            }
+        };
+        let sample_r = |p: Point| {
+            Ok(Site {
+                height: ridge_bowl(p),
+                coast: 50_000.,
+                inland_sea: false,
+                permeability: 0.3,
+                crater: false,
+                climate: HydroClimate::default(),
+            })
+        };
+        let dr = Domain {
+            kernel: &k,
+            lineage: Lineage::of_world(13),
+            bounds,
+            outline: rectangle(bounds),
+            wrap: None,
+            spacing: 20_000.,
+            detail: Detail::World,
+            adaptive: 4,
+            sample: Box::new(sample_r),
+            coast_distance: None,
+            bed_height: None,
+            fine_height: None,
+            protected: vec![],
+        };
+        let mr = crate::hydrology::mesh::Mesh::sample(&dr, 13).unwrap();
+        let flooded_r: Vec<usize> = (0..mr.points.len())
+            .filter(|&i| mr.points[i][0] < 75_000. && mr.sites[i].height < 100.)
+            .collect();
+        let bed_r: &CoastDistance<'_> = &|p| Ok(ridge_bowl(p));
+        let g_r = mr
+            .lake_outline(&dr, &flooded_r, 100., bed_r)
+            .unwrap()
+            .unwrap();
+        // Every shoreline vertex must sit close to the true elevation contour `ridge_bowl == 100`.
+        let max_err = polygons(&g_r)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|p| (ridge_bowl(xy(*p)) - 100.).abs())
+            .fold(0_f64, f64::max);
+        assert!(
+            max_err < 12.,
+            "lake shoreline should follow elevation contour near 100 m despite deep neighbor valley, max error {max_err:.2} m"
+        );
+        // Must not include a disconnected puddle in the eastern valley (x > 78 km).
+        let b_r = k.bounds(&g_r).unwrap();
+        assert!(
+            b_r.2 < 78_000.,
+            "far-side valley puddle leaked into lake outline: max_x = {:.1}",
+            b_r.2
+        );
     }
 }

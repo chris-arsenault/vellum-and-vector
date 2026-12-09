@@ -4,7 +4,7 @@ use geos::{CoordSeq, CoordType, GResult, Geom, Geometry as Native, GeometryTypes
 
 /// A value rounded to the grid with GEOS's arithmetic: a grid finer than one unit rounds by
 /// its whole-number scale, so a value already on the grid stays exactly as it is.
-fn on_grid(value: f64, grid: f64) -> f64 {
+pub(super) fn on_grid(value: f64, grid: f64) -> f64 {
     let round = |v: f64| (v + 0.5).floor();
     if grid > 1. {
         return round(value / grid) * grid;
@@ -17,6 +17,149 @@ fn on_grid(value: f64, grid: f64) -> f64 {
         scale
     };
     round(value * scale) / scale
+}
+
+/// Pure-Rust snapped bounding box `[min_x, min_y, max_x, max_y]`, avoiding GEOS conversion
+/// and topology validation for bounds queries and disjoint-box early exits.
+pub(super) fn bounds(value: &Geometry, grid: f64) -> Result<Option<[f64; 4]>, String> {
+    let mut extent = [
+        f64::INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NEG_INFINITY,
+    ];
+    let mut any = false;
+    fn visit(
+        value: &Geometry,
+        grid: f64,
+        extent: &mut [f64; 4],
+        any: &mut bool,
+    ) -> Result<(), String> {
+        let mut push = |p: &Position| -> Result<(), String> {
+            let [x, y, z] = p.coordinates();
+            if ![x, y, z].iter().all(|v| v.is_finite()) {
+                return Err("Coordinates must be finite".into());
+            }
+            let gx = on_grid(x, grid);
+            let gy = on_grid(y, grid);
+            extent[0] = extent[0].min(gx);
+            extent[1] = extent[1].min(gy);
+            extent[2] = extent[2].max(gx);
+            extent[3] = extent[3].max(gy);
+            *any = true;
+            Ok(())
+        };
+        match value {
+            Geometry::Point { coordinates } => push(coordinates)?,
+            Geometry::MultiPoint { coordinates } | Geometry::LineString { coordinates } => {
+                for p in coordinates {
+                    push(p)?;
+                }
+            }
+            Geometry::MultiLineString { coordinates } | Geometry::Polygon { coordinates } => {
+                for ring in coordinates {
+                    for p in ring {
+                        push(p)?;
+                    }
+                }
+            }
+            Geometry::MultiPolygon { coordinates } => {
+                for poly in coordinates {
+                    for ring in poly {
+                        for p in ring {
+                            push(p)?;
+                        }
+                    }
+                }
+            }
+            Geometry::GeometryCollection { geometries } => {
+                for g in geometries {
+                    visit(g, grid, extent, any)?;
+                }
+            }
+        }
+        Ok(())
+    }
+    visit(value, grid, &mut extent, &mut any)?;
+    Ok(any.then_some(extent))
+}
+
+/// Snapped bounding box of a single polygon's exterior and interior rings.
+pub(super) fn polygon_bounds(rings: &Polygon, grid: f64) -> Result<Option<[f64; 4]>, String> {
+    let mut extent = [
+        f64::INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NEG_INFINITY,
+    ];
+    let mut any = false;
+    for ring in rings {
+        for p in ring {
+            let [x, y, z] = p.coordinates();
+            if ![x, y, z].iter().all(|v| v.is_finite()) {
+                return Err("Coordinates must be finite".into());
+            }
+            let gx = on_grid(x, grid);
+            let gy = on_grid(y, grid);
+            extent[0] = extent[0].min(gx);
+            extent[1] = extent[1].min(gy);
+            extent[2] = extent[2].max(gx);
+            extent[3] = extent[3].max(gy);
+            any = true;
+        }
+    }
+    Ok(any.then_some(extent))
+}
+
+/// Pure-Rust shoelace area and Euclidean perimeter of a polygon (exterior minus holes).
+pub(super) fn polygon_metrics(rings: &Polygon) -> (f64, f64) {
+    let ring_area_perim = |ring: &[Position]| -> (f64, f64) {
+        if ring.len() < 2 {
+            return (0., 0.);
+        }
+        let mut twice_area = 0.;
+        let mut perim = 0.;
+        for w in ring.windows(2) {
+            let [x0, y0, _] = w[0].coordinates();
+            let [x1, y1, _] = w[1].coordinates();
+            twice_area += x0 * y1 - x1 * y0;
+            perim += (x1 - x0).hypot(y1 - y0);
+        }
+        ((twice_area * 0.5).abs(), perim)
+    };
+    let Some((exterior, holes)) = rings.split_first() else {
+        return (0., 0.);
+    };
+    let (mut area, mut perim) = ring_area_perim(exterior);
+    for hole in holes {
+        let (ha, hp) = ring_area_perim(hole);
+        area = (area - ha).max(0.);
+        perim += hp;
+    }
+    (area, perim)
+}
+
+/// Whether every horizontal coordinate in `value` already lies on `grid`.
+pub(super) fn is_on_grid(value: &Geometry, grid: f64) -> bool {
+    let check = |p: &Position| {
+        let [x, y, _] = p.coordinates();
+        on_grid(x, grid) == x && on_grid(y, grid) == y
+    };
+    match value {
+        Geometry::Point { coordinates } => check(coordinates),
+        Geometry::MultiPoint { coordinates } | Geometry::LineString { coordinates } => {
+            coordinates.iter().all(check)
+        }
+        Geometry::MultiLineString { coordinates } | Geometry::Polygon { coordinates } => {
+            coordinates.iter().all(|r| r.iter().all(check))
+        }
+        Geometry::MultiPolygon { coordinates } => coordinates
+            .iter()
+            .all(|poly| poly.iter().all(|r| r.iter().all(check))),
+        Geometry::GeometryCollection { geometries } => {
+            geometries.iter().all(|g| is_on_grid(g, grid))
+        }
+    }
 }
 /// Horizontal coordinates are rounded to the grid when one is given, as GEOS rounds them.
 fn sequence(points: &[Position], grid: Option<f64>) -> GResult<CoordSeq> {

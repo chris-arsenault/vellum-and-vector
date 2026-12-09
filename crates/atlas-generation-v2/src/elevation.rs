@@ -191,9 +191,50 @@ pub struct Terrain {
     pub grades: Vec<RegionalGrade>,
     pub parent: Option<Arc<Terrain>>,
 }
+/// Prepared masks of post-ice/water effective landmasses, queried only when reshaping
+/// pushes dry land near or below sea level.
+struct EffectiveLand {
+    bounds: BoundsIndex,
+    masks: Vec<std::rc::Rc<dyn atlas_map::spatial::AreaMask>>,
+    hits: RefCell<Vec<usize>>,
+}
+impl EffectiveLand {
+    fn new(k: &dyn SpatialKernel, continents: &Continents) -> Result<Self, String> {
+        let mut bounds = BoundsIndex::default();
+        let mut masks = Vec::with_capacity(continents.land.len());
+        for land in &continents.land {
+            bounds.push(k.bounds(&land.geometry)?);
+            masks.push(k.prepare_area(&land.geometry)?);
+        }
+        Ok(Self {
+            bounds,
+            masks,
+            hits: RefCell::default(),
+        })
+    }
+    fn covers(&self, p: Point) -> Result<bool, String> {
+        let mut hits = self.hits.borrow_mut();
+        self.bounds
+            .query_into(Bounds(p[0], p[1], p[0], p[1]), &mut hits);
+        if hits.is_empty() {
+            return Ok(false);
+        }
+        let here = atlas_map::Geometry::Point {
+            coordinates: Position::XY(p),
+        };
+        for &i in hits.iter() {
+            if self.masks[i].covers(&here)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+}
+
 /// Spatial indexes exist only while evaluating a particular immutable product version.
 pub struct Evaluator<'a> {
     earthworks: Vec<AppliedSurface<'a>>,
+    effective_land: Option<EffectiveLand>,
     detail: crate::detail::DetailMap,
     boundary: Option<crate::spatial::Boundary>,
     source: Terrain,
@@ -603,20 +644,42 @@ impl Terrain {
                 Shape::Crater | Shape::Caldera => {
                     out.push(DetailTrigger::crater(f.center, r));
                 }
-                Shape::Volcano | Shape::CinderCone | Shape::ShieldVolcano => {
-                    out.push(DetailTrigger::disc(f.center, (f.width * 1.1).max(base_m)));
+                Shape::Volcano
+                | Shape::CinderCone
+                | Shape::ShieldVolcano
+                | Shape::Seamount
+                | Shape::StructuralDome
+                | Shape::Inselberg
+                | Shape::Outcrop
+                | Shape::Ledge => {
+                    out.push(DetailTrigger::disc(
+                        f.center,
+                        (f.width * 1.1).clamp(base_m * 0.5, 2.5 * base_m),
+                    ));
                 }
-                Shape::Escarpment | Shape::FaultBlocks | Shape::Cuesta | Shape::Range => {
+                Shape::Escarpment
+                | Shape::FaultBlocks
+                | Shape::Cuesta
+                | Shape::Range
+                | Shape::FoldBelt
+                | Shape::Valley
+                | Shape::RiftFloor
+                | Shape::Trench
+                | Shape::SpreadingRidge
+                | Shape::Transform => {
                     out.extend(DetailTrigger::from_geometry(
                         &f.geometry(),
                         (f.width * 0.45).min(1.5 * base_m),
                         MAX_ADAPTIVE_OCTAVES,
                     ));
                 }
-                _ if f.pinned => {
-                    out.push(DetailTrigger::disc(f.center, r.min(2. * base_m)));
+                Shape::Plateau | Shape::LavaPlateau | Shape::Mesa | Shape::Basin => {
+                    out.extend(DetailTrigger::from_geometry(
+                        &f.geometry(),
+                        0.45 * base_m,
+                        MAX_ADAPTIVE_OCTAVES.min(3),
+                    ));
                 }
-                _ => {}
             }
         }
     }
@@ -627,6 +690,11 @@ impl Terrain {
             .map(|p| p.evaluator(kernel).map(Box::new))
             .transpose()?;
         let mut source = self.clone();
+        let has_reshaping = self
+            .earthworks
+            .iter()
+            .any(|g| matches!(g, SurfaceChange::Reshaping(_)));
+        let mut effective = has_reshaping.then(|| self.continents.clone());
         if let Some(SurfaceChange::OriginalCoast(base)) = self.earthworks.first() {
             source.continents = base.clone();
         }
@@ -639,11 +707,19 @@ impl Terrain {
                 self.frame.3,
             );
             source.continents = Arc::new(source.continents.in_chart(kernel, bounds, w, true)?);
+            if let Some(eff) = &mut effective {
+                *eff = Arc::new(eff.in_chart(kernel, bounds, w, true)?);
+            }
             source.structure = Arc::new(self.structure.in_chart(kernel, bounds, w, true)?);
             source.forms = Arc::new(self.forms.in_chart(bounds, w, true));
         }
+        let effective_land = effective
+            .as_deref()
+            .map(|c| EffectiveLand::new(kernel, c))
+            .transpose()?;
         let detail = self.detail();
         let mut evaluator = source.indexed(kernel, parent, detail)?;
+        evaluator.effective_land = effective_land;
         evaluator.earthworks = self
             .earthworks
             .iter()
@@ -726,6 +802,7 @@ impl Terrain {
             };
         Ok(Evaluator {
             earthworks: vec![],
+            effective_land: None,
             detail,
             grades: self
                 .grades
@@ -968,7 +1045,8 @@ impl Evaluator<'_> {
         &self.detail
     }
     pub fn height(&self, p: Point, fidelity: f64) -> Result<f64, String> {
-        let mut height = self.base_height(p, fidelity)?;
+        let base = self.base_height(p, fidelity)?;
+        let mut height = base;
         for group in &self.earthworks {
             height = match group {
                 AppliedSurface::Displacement(ops) => height + ops.displacement(p)?,
@@ -976,16 +1054,45 @@ impl Evaluator<'_> {
                 AppliedSurface::Grading(ops) => ops.height(p, height)?,
             };
         }
+        // Inland hollows shut off from the sea remain dry land (never painted as ocean < 0 m),
+        // while ground removed from effective_land (drowned-ground fjords) drops cleanly below 0 m.
+        if base > 0. && height < base.min(4.) {
+            if let Some(land) = &self.effective_land {
+                let mut q = p;
+                if self.source.parent.is_none() {
+                    if let Some(w) = self.source.coordinates().width() {
+                        q[0] = self.source.frame.0 + (q[0] - self.source.frame.0).rem_euclid(w);
+                    }
+                }
+                if land.covers(q)? {
+                    let s = base.min(4.);
+                    let floor = (0.15 * base).min(0.5);
+                    let span = (s - floor).max(1e-6);
+                    height = floor + span * ((height - s) / span).exp();
+                }
+            }
+        }
         Ok(height)
+    }
+    fn fidelity_floor(&self, p: Point) -> f64 {
+        let terrain = &self.source;
+        if terrain.sampling_metres.is_none() {
+            return 0.;
+        }
+        let m = terrain.adaptive_multiplier();
+        let local = self.detail.at(p);
+        if m > 1 {
+            // Keep quiet interiors textured down to base/min(M, 4) so Relief::hills
+            // does not flatten to clay on upscaled rasters, while trigger bands still
+            // unlock the finest base/M octaves.
+            local.min(terrain.reading_m() / f64::from(m.min(4)))
+        } else {
+            local
+        }
     }
     fn base_height(&self, mut p: Point, fidelity: f64) -> Result<f64, String> {
         let terrain = &self.source;
-        let floor = if terrain.sampling_metres.is_some() {
-            self.detail.at(p)
-        } else {
-            0.
-        };
-        let fidelity = fidelity.max(floor);
+        let fidelity = fidelity.max(self.fidelity_floor(p));
         if terrain.parent.is_none() {
             if let Some(w) = terrain.coordinates().width() {
                 p[0] = terrain.frame.0 + (p[0] - terrain.frame.0).rem_euclid(w);
@@ -1159,16 +1266,101 @@ mod tests {
         };
         let inside_1x = fine_roughness(&e1, 200_000., 200_000.);
         let inside_16x = fine_roughness(&e16, 200_000., 200_000.);
+        let quiet_16x = fine_roughness(&e16, 110_000., 110_000.);
         assert!(
             inside_16x > inside_1x * 1.35,
             "16x evaluator curvature inside trigger ({inside_16x:.2}) must exceed 1x ({inside_1x:.2})"
         );
-        // Far from coasts and triggers ([110 km, 110 km]), 16x keeps the exact 1x coarse height.
-        let h1_quiet = e1.height([110_000., 110_000.], 1_000.).unwrap();
-        let h16_quiet = e16.height([110_000., 110_000.], 1_000.).unwrap();
         assert!(
-            (h1_quiet - h16_quiet).abs() < 1e-9,
-            "quiet interior height must match 1x exactly ({h1_quiet} vs {h16_quiet})"
+            inside_16x > quiet_16x * 1.15,
+            "16x trigger band curvature ({inside_16x:.2}) must exceed quiet interior ({quiet_16x:.2})"
+        );
+        assert!(
+            quiet_16x > inside_1x * 1.05,
+            "16x quiet interior ({quiet_16x:.2}) should retain intermediate hill texture over 1x ({inside_1x:.2})"
+        );
+    }
+
+    #[test]
+    fn inland_reshaping_stays_above_sea_level_while_drowned_fjord_drops_below() {
+        let k = NativeGeos::new(0.01).unwrap();
+        let frame = Bounds(0., 0., 200_000., 200_000.);
+        let original_land = rectangle(Bounds(20_000., 20_000., 180_000., 180_000.));
+        // Effective land removes a western fjord notch [20..70 km, 80..120 km] while keeping
+        // the inland eastern basin [120..160 km, 80..120 km] dry land.
+        let fjord = rectangle(Bounds(20_000., 80_000., 70_000., 120_000.));
+        let effective_poly = k
+            .overlay(
+                &original_land,
+                &fjord,
+                atlas_map::spatial::Overlay::Difference,
+            )
+            .unwrap()
+            .unwrap();
+        let mut reshaping = crate::hydrology::Reshaping::empty(frame, 10, 10, None, 7);
+        for v in &mut reshaping.moved {
+            *v = -1_500.;
+        }
+        let terrain = Terrain {
+            earthworks: vec![
+                SurfaceChange::OriginalCoast(Arc::new(Continents {
+                    land: vec![Arc::new(Landmass {
+                        id: Id::from_name("land"),
+                        origin: Default::default(),
+                        geometry: original_land.clone(),
+                        pinned: false,
+                    })],
+                })),
+                SurfaceChange::Reshaping(Arc::new(reshaping)),
+            ],
+            geography: None,
+            sampling_metres: Some(10_000.),
+            adaptive_multiplier: Some(4),
+            constructed: true,
+            local: false,
+            frame,
+            footprint: None,
+            wavelength: 60_000.,
+            belt_width: None,
+            seed: 9,
+            roughness: 0.4,
+            continents: Arc::new(Continents {
+                land: vec![Arc::new(Landmass {
+                    id: Id::from_name("land"),
+                    origin: Default::default(),
+                    geometry: effective_poly,
+                    pinned: false,
+                })],
+            }),
+            structure: Arc::new(Structure {
+                provinces: vec![Arc::new(Province {
+                    id: Id::from_name("prov"),
+                    parent: Id::from_name("land"),
+                    pinned: false,
+                    geometry: original_land,
+                    center: [100_000., 100_000.],
+                    crust: Crust::Sedimentary,
+                    bearing: 0.,
+                    length: 100_000.,
+                    corridors: Default::default(),
+                })],
+                belts: vec![],
+            }),
+            forms: Arc::new(Landforms { forms: vec![] }),
+            anchors: vec![],
+            grades: vec![],
+            parent: None,
+        };
+        let ev = terrain.evaluator(&k).unwrap();
+        let inland_h = ev.height([140_000., 100_000.], 1_000.).unwrap();
+        let fjord_h = ev.height([45_000., 100_000.], 1_000.).unwrap();
+        assert!(
+            inland_h > 0.4 && inland_h < 2.0,
+            "inland non-drowned basin should floor smoothly above sea level, got {inland_h}"
+        );
+        assert!(
+            fjord_h < -100.,
+            "drowned fjord removed from effective_land must drop cleanly below sea level, got {fjord_h}"
         );
     }
 }

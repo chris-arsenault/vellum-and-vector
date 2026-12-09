@@ -642,8 +642,8 @@ fn refine_jagged_outline(
     if triggers.is_empty() {
         return Ok(base);
     }
-    let m = scale.adaptive_multiplier(None).min(4);
-    let h_fine = (cell_m / f64::from(m)).max(1_500.);
+    let m = scale.adaptive_multiplier(None).min(8);
+    let h_fine = (cell_m / f64::from(m)).max(1_200.);
     let tracer_base = cell_m.max(12_000.);
     let tracer_mult = ((2. * tracer_base / h_fine).round() as u8)
         .next_power_of_two()
@@ -890,56 +890,73 @@ pub(super) fn finish(
         if m.pinned {
             continue;
         }
-        let warp = |p: Point| {
-            // All reaches share this smooth displacement, including both sides
-            // of an opening. Fine dyadic octaves roll in smoothly inside DetailMap bands.
-            let cap = coord.margin(p).clamp(0., wavelength * 0.16) * roughness;
-            let local_fidelity = detail.at(p);
-            let bend = |key| shore_bend(key, coord, p, wavelength, local_fidelity, adaptive);
-            let x = p[0] + cap * bend(seed ^ 177);
-            [
-                if coord.width().is_some() {
-                    x
+        let base_rings = polygons(&m.geometry)?.to_vec();
+        let mut resampled_rings = Vec::with_capacity(base_rings.len());
+        for poly in &base_rings {
+            let mut out_poly = Vec::with_capacity(poly.len());
+            for ring in poly {
+                let line = Geometry::LineString {
+                    coordinates: ring.clone(),
+                };
+                let Geometry::LineString { coordinates } =
+                    k.resample_trace(&line, 0., Some(base_step))?
+                else {
+                    return Err("Resampling a shore requires a line".into());
+                };
+                let pts = if adaptive {
+                    adaptive_resample_ring(&coordinates, base_step, &detail)
                 } else {
-                    x.clamp(frame.0, frame.2)
-                },
-                (p[1] + cap * bend(seed ^ 973)).clamp(frame.1, frame.3),
-            ]
-        };
-        let mut rings = polygons(&m.geometry)?.to_vec();
-        for ring in rings.iter_mut().flatten() {
-            let line = Geometry::LineString {
-                coordinates: std::mem::take(ring),
-            };
-            let Geometry::LineString { coordinates } =
-                k.resample_trace(&line, 0., Some(base_step))?
-            else {
-                return Err("Resampling a shore requires a line".into());
-            };
-            let pts = if adaptive {
-                adaptive_resample_ring(&coordinates, base_step, &detail)
-            } else {
-                coordinates.into_iter().map(xy).collect()
-            };
-            *ring = pts.into_iter().map(|p| Position::XY(warp(p))).collect();
+                    coordinates.into_iter().map(xy).collect()
+                };
+                out_poly.push(pts);
+            }
+            resampled_rings.push(out_poly);
         }
-        let Ok(candidate) = k.canonical(&Geometry::MultiPolygon { coordinates: rings }) else {
-            continue;
-        };
-        if !polygons(&candidate)?
-            .iter()
-            .map(Vec::len)
-            .eq(polygons(&m.geometry)?.iter().map(Vec::len))
-        {
-            continue;
-        }
-        let clear = has_clearance(k, m.id, &candidate, world, passages, coord)?;
-        if clear {
-            world.land[i] = Arc::new(Landmass {
-                origin: warped_origin(&m.origin, warp),
-                geometry: candidate,
-                ..(**m).clone()
-            });
+        let scales: &[f64] = if adaptive { &[1.0, 0.5, 0.0] } else { &[0.0] };
+        for &fine_scale in scales {
+            let warp = |p: Point| {
+                // All reaches share this smooth displacement, including both sides
+                // of an opening. Fine dyadic octaves roll in smoothly inside DetailMap bands.
+                let cap = coord.margin(p).clamp(0., wavelength * 0.16) * roughness;
+                let local_fidelity = detail.at(p);
+                let bend = |key| shore_bend(key, coord, p, wavelength, local_fidelity, fine_scale);
+                let x = p[0] + cap * bend(seed ^ 177);
+                [
+                    if coord.width().is_some() {
+                        x
+                    } else {
+                        x.clamp(frame.0, frame.2)
+                    },
+                    (p[1] + cap * bend(seed ^ 973)).clamp(frame.1, frame.3),
+                ]
+            };
+            let rings: Vec<Vec<Vec<Position>>> = resampled_rings
+                .iter()
+                .map(|poly| {
+                    poly.iter()
+                        .map(|pts| pts.iter().map(|&p| Position::XY(warp(p))).collect())
+                        .collect()
+                })
+                .collect();
+            let Ok(candidate) = k.canonical(&Geometry::MultiPolygon { coordinates: rings }) else {
+                continue;
+            };
+            if !polygons(&candidate)?
+                .iter()
+                .map(Vec::len)
+                .eq(polygons(&m.geometry)?.iter().map(Vec::len))
+            {
+                continue;
+            }
+            let clear = has_clearance(k, m.id, &candidate, world, passages, coord)?;
+            if clear {
+                world.land[i] = Arc::new(Landmass {
+                    origin: warped_origin(&m.origin, warp),
+                    geometry: candidate,
+                    ..(**m).clone()
+                });
+                break;
+            }
         }
     }
     Ok(())
@@ -951,21 +968,21 @@ fn shore_bend(
     p: Point,
     wavelength: f64,
     local_fidelity: f64,
-    adaptive: bool,
+    fine_scale: f64,
 ) -> f64 {
     coord.sample(p, |q| {
         let coarse = sampled_band(key, q, wavelength, 1.)
             + 0.28 * sampled_band(key ^ 39, q, wavelength * 0.31, 1.)
             + 0.07 * sampled_band(key ^ 71, q, wavelength * 0.10, 1.);
-        if !adaptive {
+        if fine_scale <= 0. {
             return coarse;
         }
-        coarse
-            + 0.024 * sampled_band(key ^ 0x13b, q, wavelength * 0.045, local_fidelity)
-            + 0.011 * sampled_band(key ^ 0x29d, q, wavelength * 0.020, local_fidelity)
-            + 0.005 * sampled_band(key ^ 0x47f, q, wavelength * 0.009, local_fidelity)
-            + 0.0023 * sampled_band(key ^ 0x6c1, q, wavelength * 0.004, local_fidelity)
-            + 0.0010 * sampled_band(key ^ 0x8e3, q, wavelength * 0.0018, local_fidelity)
+        let fine = 0.036 * sampled_band(key ^ 0x13b, q, wavelength * 0.045, local_fidelity)
+            + 0.018 * sampled_band(key ^ 0x29d, q, wavelength * 0.020, local_fidelity)
+            + 0.009 * sampled_band(key ^ 0x47f, q, wavelength * 0.009, local_fidelity)
+            + 0.0045 * sampled_band(key ^ 0x6c1, q, wavelength * 0.004, local_fidelity)
+            + 0.0022 * sampled_band(key ^ 0x8e3, q, wavelength * 0.0018, local_fidelity);
+        coarse + fine_scale * fine
     })
 }
 
@@ -1011,7 +1028,13 @@ fn coast_detail_map(
                     MAX_ADAPTIVE_OCTAVES,
                 ));
             }
-            LandOrigin::Continental => {}
+            LandOrigin::Continental => {
+                triggers.extend(DetailTrigger::from_geometry(
+                    &m.geometry,
+                    0.5 * base_m,
+                    MAX_ADAPTIVE_OCTAVES,
+                ));
+            }
         }
     }
     DetailMap::build(coord, frame, base_m, mult, triggers)

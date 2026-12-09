@@ -7,8 +7,8 @@ use geos::{Geom, Geometry as Native};
 use std::collections::VecDeque;
 use std::sync::{Mutex, OnceLock};
 
-const MIN_VERTICES: usize = 1_024;
-const CAPACITY: usize = 16;
+const MIN_VERTICES: usize = 256;
+const CAPACITY: usize = 64;
 
 struct Entry {
     precision_bits: u64,

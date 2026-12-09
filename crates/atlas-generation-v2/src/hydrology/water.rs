@@ -119,6 +119,11 @@ impl<'d, 'a> Drainage<'d, 'a> {
                 };
                 Ok(h + shaped(p)?)
             });
+        // Re-contour inherited World lakes onto the fine Regional elevation surface before
+        // watershed routing so regional shores hug elevation contours and tributaries meet them.
+        if d.detail == Detail::Region && !water.lakes.is_empty() {
+            refine_parent_lakes(d, &m, &*bed, &mut water.lakes)?;
+        }
         let f = Watershed::route(d, &m, seed, &water.reaches, &water.lakes)?;
         let dry_land = dry_land_outline(d, &m)?;
         Ok(Self {
@@ -690,12 +695,49 @@ fn cap_closed_basin(m: &Mesh, c: &WaterControls, max_cells: usize, fill: &mut Fi
     if m.sites[fill.bed].climate.rainfall_mm_year > 350. {
         return false;
     }
-    fill.flooded
-        .sort_by(|&a, &b| m.sites[a].height.total_cmp(&m.sites[b].height));
-    let above = m.sites[fill.flooded[max_cells]].height;
-    fill.flooded.truncate(max_cells);
-    let top = *fill.flooded.last().unwrap();
-    fill.level = 0.5 * (m.sites[top].height + above);
+    let mut allowed = BitSet::new(m.points.len());
+    for &i in &fill.flooded {
+        allowed.add(i);
+    }
+    if !allowed.has(fill.bed) {
+        return false;
+    }
+    // Grow the capped core contiguously from `fill.bed` by lowest-height frontier so the
+    // retained lake is always one connected topographic bowl rather than scattered cells.
+    let mut kept = Vec::with_capacity(max_cells);
+    let mut visited = BitSet::new(m.points.len());
+    let mut frontier = vec![fill.bed];
+    visited.add(fill.bed);
+    while kept.len() < max_cells && !frontier.is_empty() {
+        let best_pos = (0..frontier.len())
+            .min_by(|&a, &b| {
+                m.sites[frontier[a]]
+                    .height
+                    .total_cmp(&m.sites[frontier[b]].height)
+            })
+            .unwrap();
+        let cell = frontier.swap_remove(best_pos);
+        kept.push(cell);
+        for nb in m.neighbors(cell) {
+            if allowed.has(nb) && !visited.has(nb) {
+                visited.add(nb);
+                frontier.push(nb);
+            }
+        }
+    }
+    let top = kept
+        .iter()
+        .map(|&i| m.sites[i].height)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let above = frontier
+        .iter()
+        .map(|&i| m.sites[i].height)
+        .fold(f64::INFINITY, f64::min);
+    if !above.is_finite() || above <= top || above - m.sites[fill.bed].height < 1.5 {
+        return false;
+    }
+    fill.flooded = kept;
+    fill.level = 0.5 * (top + above);
     fill.evaporation = fill
         .flooded
         .iter()
@@ -703,6 +745,98 @@ fn cap_closed_basin(m: &Mesh, c: &WaterControls, max_cells: usize, fill: &mut Fi
         .sum::<f64>()
         / SECONDS_YEAR;
     true
+}
+
+/// Re-contour inherited World lakes against the Region's fine terrain surface so coarse
+/// World mesh chords resolve into true regional elevation contours (`bed == stage_m`).
+fn refine_parent_lakes(
+    d: &Domain<'_>,
+    m: &Mesh,
+    bed: &CoastDistance<'_>,
+    lakes: &mut [Lake],
+) -> Result<(), String> {
+    for lake in lakes {
+        refine_one_parent_lake(d, m, bed, lake)?;
+    }
+    Ok(())
+}
+
+fn refine_one_parent_lake(
+    d: &Domain<'_>,
+    m: &Mesh,
+    bed: &CoastDistance<'_>,
+    lake: &mut Lake,
+) -> Result<(), String> {
+    let k = d.kernel;
+    let parent_area = k.area(&lake.geometry)?;
+    if parent_area <= 0. {
+        return Ok(());
+    }
+    let lb = k.bounds(&lake.geometry)?;
+    let pad = d.spacing * 1.5;
+    let reach = Bounds(lb.0 - pad, lb.1 - pad, lb.2 + pad, lb.3 + pad);
+    let seeds = collect_lake_seeds(m, &*k.prepare_area(&lake.geometry)?, lb, lake.stage_m)?;
+    if seeds.is_empty() {
+        return Ok(());
+    }
+    let flooded = grow_lake_cells(m, seeds, reach, lake.stage_m);
+    let Some(refined) = m.lake_outline(d, &flooded, lake.stage_m, bed)? else {
+        return Ok(());
+    };
+    let clipped = match k.buffer(&lake.geometry, pad)? {
+        Some(limit) => k
+            .overlay(&refined, &limit, Overlay::Intersection)?
+            .and_then(atlas_map::regions::polygon),
+        None => Some(refined),
+    };
+    if let Some(geom) = clipped {
+        if k.area(&geom)? >= parent_area * 0.1 {
+            lake.geometry = geom;
+        }
+    }
+    Ok(())
+}
+
+fn collect_lake_seeds(
+    m: &Mesh,
+    mask: &dyn atlas_map::spatial::AreaMask,
+    lb: Bounds,
+    stage_m: f64,
+) -> Result<Vec<usize>, String> {
+    let mut seeds = Vec::new();
+    for i in 0..m.points.len() {
+        if !m.active.has(i) || m.sites[i].coast < 0. || m.sites[i].height >= stage_m {
+            continue;
+        }
+        let p = m.points[i];
+        if contains(lb, p) && mask.covers(&point(p))? {
+            seeds.push(i);
+        }
+    }
+    Ok(seeds)
+}
+
+fn grow_lake_cells(m: &Mesh, mut stack: Vec<usize>, reach: Bounds, stage_m: f64) -> Vec<usize> {
+    let mut flooded = Vec::new();
+    let mut seen = BitSet::new(m.points.len());
+    for &c in &stack {
+        seen.add(c);
+    }
+    while let Some(c) = stack.pop() {
+        flooded.push(c);
+        for nb in m.neighbors(c) {
+            if !seen.has(nb)
+                && m.active.has(nb)
+                && m.sites[nb].coast >= 0.
+                && m.sites[nb].height < stage_m
+                && contains(reach, m.points[nb])
+            {
+                seen.add(nb);
+                stack.push(nb);
+            }
+        }
+    }
+    flooded
 }
 
 /// A depression on the mesh and the level its water stands at.
@@ -1595,9 +1729,15 @@ impl WaterNetwork {
                 forks: 3,
             };
             stem.grow(draw.nth(n), &bends, &mut branches);
+            if !d.holds(course[k]) {
+                continue;
+            }
             let base = (d.sample)(course[k])?.height;
             for (b, branch) in branches.into_iter().enumerate() {
                 let tip = *branch.last().unwrap();
+                if !d.holds(tip) {
+                    continue;
+                }
                 let site = (d.sample)(tip)?;
                 if site.coast < 0. || site.height <= base {
                     continue;
@@ -1755,7 +1895,7 @@ fn refine_parent_reach(
                     fine[k][0] + normal[0] * shift * frac,
                     fine[k][1] + normal[1] * shift * frac,
                 ];
-                if frac == 0.0 || on_dry_land(d, m, q)? {
+                if frac == 0.0 || (d.holds(q) && on_dry_land(d, m, q)?) {
                     out[k] = q;
                     break;
                 }

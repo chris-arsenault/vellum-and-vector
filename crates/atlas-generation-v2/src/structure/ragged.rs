@@ -19,38 +19,20 @@ impl Reach {
     pub fn width(&self, p: Point) -> f64 {
         let broad = self.chance.noise(self.base * 5., 3);
         let rough = self.chance.nth(1).noise(self.base * 0.9, 3);
-        let fine = if self.detail_m > 0. && self.detail_m < self.base * 0.35 {
-            let f = crate::chance::Fractal::new(
-                self.chance.nth(2),
-                (self.base * 0.35).max(1.),
-                5,
-                2.,
-                0.5,
-                crate::chance::FractalShape::Fbm,
-            )
-            .expect("positive ragged fine spectrum");
-            0.18 * f.sample(p, self.detail_m.max(self.base * 0.02)) / 0.08
-        } else {
-            0.
-        };
         (self.base * (3.2 * self.spread * broad.signed(p)).exp()).min(4. * self.base)
-            * (1. + 0.45 * rough.signed(p) + fine).max(0.15)
+            * (1. + 0.45 * rough.signed(p)).max(0.15)
     }
 }
 
 /// The band about `courses`: a union of short buffered steps, each as wide as the
-/// width at its ends.
+/// width at its ends. When `reach.detail_m` is finer than the coarse step, a bounded
+/// zero-mean boundary warp adds sub-width edge serration without inflating band area.
 pub(super) fn band(
     k: &dyn SpatialKernel,
     courses: &[Vec<Point>],
     reach: Reach,
 ) -> Result<Option<Geometry>, String> {
-    let coarse = reach.base * 0.4;
-    let step = if reach.detail_m > 0. {
-        coarse.min(reach.detail_m.max(reach.base * 0.08))
-    } else {
-        coarse
-    };
+    let step = reach.base * 0.4;
     let mut pieces = vec![];
     for course in courses {
         let mut points = vec![];
@@ -80,7 +62,89 @@ pub(super) fn band(
     if pieces.is_empty() {
         return Ok(None);
     }
-    k.union_all(&pieces)
+    let Some(base_band) = k.union_all(&pieces)? else {
+        return Ok(None);
+    };
+    if reach.detail_m <= 0. || reach.detail_m >= reach.base * 0.35 {
+        return Ok(Some(base_band));
+    }
+    warp_band_boundary(k, base_band, reach)
+}
+
+/// Zero-mean fine serration on a band's polygon boundary rings so adaptive passes sharpen
+/// crustal contact lines without inflating the buffered union envelope. Uses Lipschitz-bounded
+/// octave amplitudes (`amp_k ∝ λ_k`) so the warp stays injective and never folds thin necks.
+fn warp_band_boundary(
+    k: &dyn SpatialKernel,
+    base_band: Geometry,
+    reach: Reach,
+) -> Result<Option<Geometry>, String> {
+    let fine_step = reach.detail_m.max(reach.base * 0.04);
+    let mut wavelength = (reach.base * 0.45).max(fine_step * 2.5);
+    let mut octaves = Vec::new();
+    let seed = u64::from(reach.chance.seed() as u32);
+    for idx in 0..5u64 {
+        if wavelength < fine_step * 1.8 {
+            break;
+        }
+        octaves.push((
+            seed.wrapping_add(0x9e37_79b9_u64.wrapping_mul(idx + 1)),
+            wavelength,
+            wavelength * 0.16,
+        ));
+        wavelength *= 0.5;
+    }
+    if octaves.is_empty() {
+        return Ok(Some(base_band));
+    }
+    let warp_pt = |p: Point, scale: f64| {
+        let mut dx = 0.;
+        let mut dy = 0.;
+        for &(s, wl, amp) in &octaves {
+            dx += amp * crate::chance::sampled_band(s, p, wl, fine_step * 0.5);
+            dy += amp * crate::chance::sampled_band(s ^ 0x5bf0_3635, p, wl, fine_step * 0.5);
+        }
+        Position::XY([p[0] + dx * scale, p[1] + dy * scale])
+    };
+    let mut resampled = crate::continents::polygons(&base_band)?.to_vec();
+    for poly in &mut resampled {
+        for ring in poly {
+            let line = Geometry::LineString {
+                coordinates: std::mem::take(ring),
+            };
+            let Geometry::LineString { coordinates } =
+                k.resample_trace(&line, 0., Some(fine_step))?
+            else {
+                return Ok(Some(base_band));
+            };
+            *ring = coordinates;
+        }
+    }
+    for scale in [1.0, 0.5] {
+        let coords: Vec<Vec<Vec<Position>>> = resampled
+            .iter()
+            .map(|poly| {
+                poly.iter()
+                    .map(|ring| {
+                        let mut warped: Vec<Position> =
+                            ring.iter().map(|&p| warp_pt(xy(p), scale)).collect();
+                        if let Some(&first) = warped.first() {
+                            if warped.last() != Some(&first) {
+                                warped.push(first);
+                            }
+                        }
+                        warped
+                    })
+                    .collect()
+            })
+            .collect();
+        if let Ok(valid) = k.canonical(&Geometry::MultiPolygon {
+            coordinates: coords,
+        }) {
+            return Ok(Some(valid));
+        }
+    }
+    Ok(Some(base_band))
 }
 
 /// The part of `host` within a band about a traced contact, and the rest of it; none
@@ -169,6 +233,50 @@ mod tests {
             spread(&steady) < 2.5,
             "steady band spread {}",
             spread(&steady)
+        );
+    }
+
+    #[test]
+    fn adaptive_band_serrates_boundary_without_inflating_area() {
+        let k = NativeGeos::new(0.01).unwrap();
+        let course = vec![vec![[0., 0.], [2_000_000., 0.]]];
+        let coarse = band(
+            &k,
+            &course,
+            Reach {
+                base: 60_000.,
+                spread: 0.8,
+                detail_m: 0.,
+                chance: Chance::for_seed(7, "margin"),
+            },
+        )
+        .unwrap()
+        .unwrap();
+        let fine = band(
+            &k,
+            &course,
+            Reach {
+                base: 60_000.,
+                spread: 0.8,
+                detail_m: 3_000.,
+                chance: Chance::for_seed(7, "margin"),
+            },
+        )
+        .unwrap()
+        .unwrap();
+        let a_coarse = k.area(&coarse).unwrap();
+        let a_fine = k.area(&fine).unwrap();
+        let drift = ((a_fine - a_coarse) / a_coarse).abs();
+        assert!(
+            drift < 0.08,
+            "adaptive band area drifted {:.1}% ({a_coarse:.0} -> {a_fine:.0})",
+            drift * 100.
+        );
+        let p_coarse = k.length(&k.boundary(&coarse).unwrap().unwrap()).unwrap();
+        let p_fine = k.length(&k.boundary(&fine).unwrap().unwrap()).unwrap();
+        assert!(
+            p_fine > p_coarse * 1.015,
+            "adaptive band boundary ({p_fine:.0} m) must add fine serration over coarse ({p_coarse:.0} m)"
         );
     }
 }
