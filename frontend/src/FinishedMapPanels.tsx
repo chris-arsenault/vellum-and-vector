@@ -4,7 +4,7 @@ import type { AtlasContext } from "@atlas/context";
 import { ErrorMessage } from "./ErrorMessage";
 import { readPublishedHistory } from "./publishedHistory";
 
-type Context = Pick<AtlasContext<unknown>, "maps">;
+type Context = Pick<AtlasContext, "maps">;
 
 /** What the generation that made a map recorded doing. */
 export function FinishedHistory({ context, map }: { context: Context; map: MapDescriptor }) {

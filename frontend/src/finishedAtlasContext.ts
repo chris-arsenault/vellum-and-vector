@@ -4,12 +4,10 @@ import {
   RpcMapLibrary,
   RpcMapNavigation,
   RpcMapEditing,
-  RpcGeneration,
   httpMapReader,
   httpMapLibrary,
   httpMapNavigation,
   httpMapEditing,
-  HttpGeneration,
   RpcContextManagement,
   httpContextManagement,
 } from "@atlas/transport";
@@ -22,8 +20,8 @@ export function executionMode(): AtlasMode {
   return mode;
 }
 
-export function openFinishedAtlas<Configuration>(mode: AtlasMode, backendUrl?: string) {
-  return createAtlasContext<Configuration>(mode, {
+export function openFinishedAtlas(mode: AtlasMode, backendUrl?: string) {
+  return createAtlasContext(mode, {
     async browser() {
       const worker = new AtlasContextClient(
         new Worker(new URL("./atlasContext.worker.ts", import.meta.url), { type: "module" })
@@ -47,9 +45,6 @@ export function openFinishedAtlas<Configuration>(mode: AtlasMode, backendUrl?: s
         editing: new RpcMapEditing((call, options) =>
           worker.request({ service: "editing", call }, options)
         ),
-        generation: new RpcGeneration<Configuration>((call, options) =>
-          worker.request({ service: "generation", call }, options)
-        ),
         contexts: new RpcContextManagement((call, options) =>
           worker.request({ service: "contexts", call }, options)
         ),
@@ -64,7 +59,6 @@ export function openFinishedAtlas<Configuration>(mode: AtlasMode, backendUrl?: s
         library: httpMapLibrary(backendUrl),
         navigation: httpMapNavigation(backendUrl),
         editing: httpMapEditing(backendUrl),
-        generation: new HttpGeneration<Configuration>(backendUrl),
         contexts: httpContextManagement(backendUrl),
         dispose: () => Promise.resolve(),
       };

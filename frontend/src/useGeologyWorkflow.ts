@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import type { CityChoice, RealScaleChoice } from "@atlas/context";
 import type {
+  CityChoice,
   MapRef,
   MapDescriptor,
   GeologyStart,
+  RealScaleChoice,
   RegionSelection,
   SavedMapDocument,
 } from "@atlas/map";
@@ -12,16 +13,6 @@ import type { FinishedContext } from "./App";
 import { attachChild, childSelection } from "./regionalJobs";
 import { realScaleFrame } from "./realScale";
 
-interface Generation {
-  refine(
-    selection: RegionSelection,
-    name: string,
-    child?: MapRef,
-    realScale?: RealScaleChoice,
-    city?: CityChoice
-  ): Promise<void>;
-  regenerate(): Promise<void>;
-}
 function childGeology(
   selection: RegionSelection,
   real?: RealScaleChoice,
@@ -48,7 +39,6 @@ export function useGeologyWorkflow(
   context: FinishedContext,
   map: MapDescriptor | undefined,
   { open, revise }: Maps,
-  generation: Generation,
   fail: (e: unknown) => void
 ) {
   const [geology, setGeology] = useState<{ start: GeologyStart; name: string } | null>(null);
@@ -74,21 +64,22 @@ export function useGeologyWorkflow(
     }
     await revise(reference);
   };
-  const refine: Generation["refine"] = async (selection, name, child, real, city) => {
+  const refine = async (
+    selection: RegionSelection,
+    name: string,
+    child?: MapRef,
+    real?: RealScaleChoice,
+    city?: CityChoice
+  ) => {
     try {
-      if (
+      if (child) return await open(child);
+      const available =
         (!real || real.kind === "ground") &&
-        (await context.editing.geology({ action: "available", map: selection.parent }))
-      ) {
-        if (child) await open(child);
-        else {
-          const start = childGeology(selection, real, city);
-          if (!start.local && map?.profile === "local") {
-            start.local = { kind: "street", hexSize: "3m" };
-          }
-          setGeology({ start, name });
-        }
-      } else await generation.refine(selection, name, child, real, city);
+        (await context.editing.geology({ action: "available", map: selection.parent }));
+      if (!available) throw new Error("This map has no generation state to refine from.");
+      const start = childGeology(selection, real, city);
+      if (!start.local && map?.profile === "local") start.local = { kind: "street", hexSize: "3m" };
+      setGeology({ start, name });
     } catch (e) {
       fail(e);
     }
@@ -96,15 +87,15 @@ export function useGeologyWorkflow(
   const regenerate = async () => {
     try {
       if (map?.realScale?.kind === "authored" && ["world", "region"].includes(map.profile)) {
-        setGeology({
+        return setGeology({
           start: { action: "start", adopt: map.reference },
           name: map.name + " geology",
         });
-        return;
       }
       if (map && (await context.editing.geology({ action: "available", map: map.reference }))) {
-        await openGeneration(map.reference);
-      } else await generation.regenerate();
+        return await openGeneration(map.reference);
+      }
+      throw new Error("This map has no generation state to edit.");
     } catch (e) {
       fail(e);
     }

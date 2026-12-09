@@ -76,9 +76,9 @@ state or map with the historical generator.
 
 ## Consequences
 
-- The repository holds two generators. **New world** opens the current one;
-  **Historical generation** opens the other. Its retirement is tracked by
-  [ADR 0021](0021-historical-generator-removed.md).
+- The historical generator was retired and removed under
+  [ADR 0021](0021-historical-generator-removed.md); the repository holds only the current
+  generator.
 - ADRs 0004–0014 and 0018 describe the historical generator and set no requirements
   for current generation.
 - A domain enters current generation through its catalogue rows first. Rows marked

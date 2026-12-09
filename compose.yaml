@@ -11,7 +11,6 @@ services:
       POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256 --auth-local=trust"
       ATLAS_MAP_PASSWORD: "${ATLAS_MAP_PASSWORD:?}"
       ATLAS_MAP_READER_PASSWORD: "${ATLAS_MAP_READER_PASSWORD:?}"
-      ATLAS_GENERATION_PASSWORD: "${ATLAS_GENERATION_PASSWORD:?}"
     ports: ["127.0.0.1:54328:5432"]
     volumes: ["atlas-postgres:/var/lib/postgresql"]
     healthcheck:
@@ -35,14 +34,11 @@ services:
       ATLAS_BIND: "${ATLAS_LAN_IP:-192.168.66.3}:${ATLAS_PORT:-4123}"
       ATLAS_MAP_DATABASE_URL: "postgresql://atlas_maps:${ATLAS_MAP_PASSWORD:?}@127.0.0.1:54328/vellum_maps"
       ATLAS_MAP_READER_URL: "postgresql://atlas_map_reader:${ATLAS_MAP_READER_PASSWORD:?}@127.0.0.1:54328/vellum_maps"
-      ATLAS_GENERATION_DATABASE_URL: "postgresql://atlas_generation:${ATLAS_GENERATION_PASSWORD:?}@127.0.0.1:54328/vellum_generation"
       ATLAS_MAP_ASSETS: /data/maps
       ATLAS_GENERATION_RESOURCES: /data/generation
-      ATLAS_GENERATION_SCRATCH: /scratch
       ATLAS_FRONTEND: /opt/atlas/frontend
     volumes:
       - atlas-data:/data
-      - atlas-scratch:/scratch
     healthcheck:
       test: ["CMD-SHELL", "curl --fail --silent http://$$ATLAS_BIND/health"]
       interval: 30s
@@ -52,4 +48,3 @@ services:
 volumes:
   atlas-postgres:
   atlas-data:
-  atlas-scratch:

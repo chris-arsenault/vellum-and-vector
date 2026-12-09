@@ -1,6 +1,5 @@
 import { useState } from "react";
-import type { MapDescriptor, RegionSelection } from "@atlas/map";
-import type { CityChoice, RealScaleChoice } from "@atlas/context";
+import type { CityChoice, MapDescriptor, RealScaleChoice, RegionSelection } from "@atlas/map";
 import type { PublishedFeature } from "./publishedAppearance";
 import { citySelection, districtChoice, districtSelection } from "./cityMaps";
 

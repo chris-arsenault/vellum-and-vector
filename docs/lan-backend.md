@@ -7,10 +7,9 @@ open `http://<private-TrueNAS-name>:4123/` without a separate frontend origin.
 
 The Compose `database` service uses the custom image in `database/`, based on
 PostgreSQL 18 with PostGIS. Its first-start initializer creates `vellum_maps` with
-PostGIS and its `map` schema, and `vellum_generation` with its private `generation`
-schema. The application uses independent map-writer, map-reader and generation-writer
-logins. The reader cannot write maps or connect to the generation database. The service
-creates tables through the writers. PostgreSQL requires password authentication for
+PostGIS and its `map` schema. The application uses independent map-writer and map-reader
+logins; the reader cannot write maps. The service
+creates tables through the writer. PostgreSQL requires password authentication for
 network connections, with separate credentials for the administrator and each application role.
 The database port is bound only to host loopback at `127.0.0.1:54328`, which the
 host-networked Rust service uses. The shared TrueNAS PostgreSQL app is independent.

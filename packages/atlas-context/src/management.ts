@@ -1,5 +1,4 @@
 import type { MapRef, ReadOptions } from "@atlas/map";
-import type { GenerationStatus } from "./generated";
 
 /** Host lifecycle summaries, never numerical payloads. Map presentation uses MapReader. */
 export interface StoredContext {
@@ -20,14 +19,12 @@ export interface OrphanContext {
 }
 export interface ContextInventory {
   maps: StoredContext[];
-  jobs: GenerationStatus[];
   orphans: OrphanContext[];
   cleanup: string[];
   problems: string[];
 }
 export type DeleteContext =
   | { kind: "map"; id: string; descendants: boolean }
-  | { kind: "job"; id: string }
   | { kind: "orphan"; orphan: OrphanContext }
   | { kind: "cleanup"; id: string };
 export interface ContextManagement {

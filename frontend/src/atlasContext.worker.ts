@@ -1,7 +1,6 @@
 // Arconis: docs/architecture/subsystems.arconis#item=wasm_generator — worker that runs WASM generation beside the browser map store.
 import { initializeEngine } from "@atlas/engine";
 import { Decoder } from "cbor-x";
-import { BrowserJobs } from "./browserJobs";
 import type { AtlasCall, AtlasRequest, AtlasReply } from "./atlasContextProtocol";
 import { cborOptions, type MapCall, type ContextCall } from "@atlas/transport";
 
@@ -12,18 +11,16 @@ async function open() {
   const maps = new engine.BrowserWorkspace();
   return {
     maps,
-    jobs: new BrowserJobs(engine, maps),
     urls: new Map<string, { mediaType: string; url: string }>(),
   };
 }
 async function operate(operation: AtlasCall): Promise<unknown> {
   const workspace = await (current ??= open());
-  const { maps, jobs, urls } = workspace;
+  const { maps, urls } = workspace;
   switch (operation.service) {
     case "open":
       return;
     case "close":
-      await jobs.close();
       maps.free();
       for (const source of urls.values()) URL.revokeObjectURL(source.url);
       current = undefined;
@@ -36,15 +33,13 @@ async function operate(operation: AtlasCall): Promise<unknown> {
           decoder.decode(maps.library(JSON.stringify(operation.call)))
         )
       );
-    case "generation":
-      return jobs.call(operation.call);
     case "contexts":
       return manage(workspace, operation.call);
     default:
       return decoder.decode(await geography(workspace, operation));
   }
 }
-/** Region navigation and real-scale editing run on the working map catalog. */
+/** Region navigation, authoring and generation run on the working map catalog. */
 function geography(
   { maps }: Awaited<ReturnType<typeof open>>,
   operation: Extract<AtlasCall, { service: "navigation" | "editing" }>
@@ -55,7 +50,7 @@ function geography(
 function manage(workspace: Awaited<ReturnType<typeof open>>, call: ContextCall) {
   if (call.method !== "delete") return JSON.parse(workspace.maps.contexts(JSON.stringify(call)));
   return navigator.locks.request("atlas-context-mutation", { ifAvailable: true }, (lock) => {
-    if (!lock) throw new Error("Stop active browser generation jobs before removing stored data.");
+    if (!lock) throw new Error("Wait for active browser map saves before removing stored data.");
     return JSON.parse(workspace.maps.contexts(JSON.stringify(call)));
   });
 }

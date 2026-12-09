@@ -1,5 +1,11 @@
-import type { MapDescriptor, Position, RealScale, RegionSelection } from "@atlas/map";
-import type { HexSize, RealScaleChoice } from "@atlas/context";
+import type {
+  HexSize,
+  MapDescriptor,
+  Position,
+  RealScale,
+  RealScaleChoice,
+  RegionSelection,
+} from "@atlas/map";
 import type { LayerStyle } from "./types";
 import { vectorFamily } from "./renderFeature";
 import { occupiedCityGround } from "./cityPresentation";

@@ -27,7 +27,6 @@ path = "src/bin/local_atlas/main.rs"
 serde.workspace = true
 atlas-map.workspace = true
 atlas-gis.workspace = true
-atlas-generation.workspace = true
 atlas-generation-v2.workspace = true
 atlas-publication.workspace = true
 atlas-names.workspace = true

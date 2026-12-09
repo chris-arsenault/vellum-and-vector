@@ -4,15 +4,6 @@
 //! editing block whose kind is `Authored`. The browser workspace and the LAN service share
 //! this path, as they share structure maps.
 use crate::authored_terrain::{TerrainEdit, TerrainHistory, TerrainOutcome, LAND_LAYER};
-use atlas_generation::{
-    atlas::resolution::Profile,
-    publication::{
-        authored::Terrain,
-        catalogue::{presets, style, Catalogue, Layer},
-        layers,
-        raster::RasterGrid,
-    },
-};
 use atlas_gis::{
     authoring::EditStore, map_files::MapFiles, map_protocol::EditingCall, map_store::MapAccess,
 };
@@ -22,6 +13,13 @@ use atlas_map::{
     MapLayer, MapProperty, MapRef, MapSpace, Position, PropertyType, PublicationBatch,
     PublicationState, PublishedAsset, RealScale, RealScaleKind, RegionGeometry, RegionScale,
     VectorSource,
+};
+use atlas_publication::{
+    authored::Terrain,
+    catalogue::{presets, style, Catalogue, Layer},
+    layers,
+    raster::RasterGrid,
+    Profile,
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, io};

@@ -117,28 +117,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "atlas-generation"
-version = "0.1.0"
-dependencies = [
- "atlas-chance",
- "atlas-gis",
- "atlas-hpc",
- "atlas-map",
- "atlas-names",
- "atlas-publication",
- "bytemuck",
- "ciborium",
- "rayon",
- "serde",
- "serde_json",
- "smallvec",
- "tiff",
- "ts-rs",
- "uuid",
- "wasm-bindgen-test",
-]
-
-[[package]]
 name = "atlas-generation-v2"
 version = "0.1.0"
 dependencies = [
@@ -182,7 +160,6 @@ dependencies = [
 name = "atlas-host"
 version = "0.1.0"
 dependencies = [
- "atlas-generation",
  "atlas-generation-v2",
  "atlas-gis",
  "atlas-map",
@@ -2470,12 +2447,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "sha1_smol"
-version = "1.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bbfa15b3dddfee50a0fff136974b3e1bde555604ba463834a7eb7deb6417705d"
-
-[[package]]
 name = "sha2"
 version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2525,9 +2496,6 @@ name = "smallvec"
 version = "1.16.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "149309498a5f7334b12ddae0cad8aba81ce785fe91755068867e017cf98fee46"
-dependencies = [
- "serde",
-]
 
 [[package]]
 name = "socket2"
@@ -3148,7 +3116,6 @@ checksum = "bed99139f7dac9b5cfe5f17be4d66dc7079a34dee1d74bcc77217119240e267c"
 dependencies = [
  "getrandom 0.4.3",
  "js-sys",
- "sha1_smol",
  "wasm-bindgen",
 ]
 

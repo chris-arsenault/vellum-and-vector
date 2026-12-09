@@ -22,7 +22,6 @@ export function FinishedMapLibrary(props: LibraryProps) {
           onClick={() => {
             void library.maps.refetch();
             void library.inventory.refetch();
-            void library.jobs.refetch();
           }}
         >
           Refresh library
@@ -39,13 +38,7 @@ export function FinishedMapLibrary(props: LibraryProps) {
       {library.contents && <LibraryContents library={library} />}
       <DeleteContextPrompt state={library} />
       <ErrorMessage
-        error={
-          library.inventory.error ??
-          library.jobs.error ??
-          library.opening.error ??
-          library.resume.error ??
-          library.remove.error
-        }
+        error={library.inventory.error ?? library.opening.error ?? library.remove.error}
       />
     </dialog>
   );
@@ -53,10 +46,7 @@ export function FinishedMapLibrary(props: LibraryProps) {
 function LibraryContents({ library }: { library: LibraryState }) {
   const inventory = library.contents!;
   const [collapsed, setCollapsed] = useState(new Set<string>());
-  const tree = useMemo(
-    () => buildLibrary(inventory, library.jobs.data ?? inventory.jobs),
-    [inventory, library.jobs.data]
-  );
+  const tree = useMemo(() => buildLibrary(inventory), [inventory]);
   const state: TreeState = {
     library,
     collapsed,
@@ -70,16 +60,10 @@ function LibraryContents({ library }: { library: LibraryState }) {
   };
   return (
     <>
-      {tree.roots.length === 0 && (
-        <p>No worlds yet. Generation results and saved maps appear here.</p>
-      )}
-      <ul className="lib-tree" aria-label="Worlds, regions and generations">
+      {tree.roots.length === 0 && <p>No worlds yet. Generated and saved maps appear here.</p>}
+      <ul className="lib-tree" aria-label="Worlds and regions">
         {tree.roots.map((node) => (
-          <NodeView
-            key={node.kind === "map" ? mapKey(node.map) : node.job.jobId}
-            node={node}
-            tree={state}
-          />
+          <NodeView key={mapKey(node.map)} node={node} tree={state} />
         ))}
       </ul>
       <Leftovers library={library} superseded={tree.superseded} detached={tree.detached} />
@@ -137,7 +121,7 @@ function OrphanLine({ orphan, library }: { orphan: OrphanContext; library: Libra
         <span className="lib-name">{orphan.reference?.mapId ?? orphan.id}</span>
       </span>
       <span className="lib-kind">{orphan.kind}</span>
-      <span className="lib-status">{orphan.problem ?? "no map or job refers to it"}</span>
+      <span className="lib-status">{orphan.problem ?? "no map refers to it"}</span>
       <span className="lib-actions">
         <button
           className="lib-text"

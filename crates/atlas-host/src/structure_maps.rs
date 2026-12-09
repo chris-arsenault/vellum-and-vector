@@ -3,7 +3,6 @@
 //! each level, the street door); it needs no numerical generation, so the host that owns the
 //! map catalogue builds it directly and publishes it as a child of the ground map. The
 //! browser workspace and the LAN service share this path.
-use atlas_generation::atlas::resolution::HexSize;
 use atlas_gis::{
     map_files::MapFiles,
     map_store::{FeatureQuery, MapAccess, Page},
@@ -14,6 +13,7 @@ use atlas_map::{
     MapDescriptor, MapFeature, MapRef, PublicationBatch, PublicationState, PublishedAsset,
     Publisher, RealScaleKind,
 };
+use atlas_publication::HexSize;
 use serde::Deserialize;
 use serde_json::json;
 use std::io;

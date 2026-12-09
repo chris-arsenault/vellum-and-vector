@@ -36,14 +36,13 @@ Diagrams are in the [architecture canvas](architecture/subsystems.arconis).
 | `crates/atlas-chance`        | Chance and noise                                                                   |
 | `crates/atlas-hpc`           | Packed collections and reusable numerical work buffers                             |
 | `crates/atlas-materials`     | Rock, crust, deposit and soil catalogues: each kind's facts and functions          |
-| `crates/atlas-generation`    | The historical generator                                                           |
 | `crates/atlas-names`         | Naming                                                                             |
-| `crates/atlas-host`          | Application composition and job lifecycles for both hosts, and the MCP server      |
-| `packages/map`               | Map contracts for the frontend, generated from Rust                                |
-| `packages/atlas-context`     | Generation service contracts and the architecture suite                            |
-| `packages/transport`         | Local and remote GIS and generation facades                                        |
+| `crates/atlas-host`          | Application composition for both hosts and the MCP server                          |
+| `packages/map`               | Map and generation contracts for the frontend, generated from Rust                 |
+| `packages/atlas-context`     | Host context contracts and the architecture suite                                  |
+| `packages/transport`         | Local and remote GIS and context facades                                           |
 | `packages/engine`            | The WASM artifact and its browser binding                                          |
-| `frontend/src`               | The editor, the browser workspace client and the generation worker                 |
+| `frontend/src`               | The editor and browser workspace worker                                            |
 
 The viewer and a generator are separate clients of storage. A generator's publication
 step reads its numerical outputs and writes GIS layers and rasters through
@@ -57,7 +56,5 @@ reads and writes its separate map and generation stores through WasmFS. Browser 
 requires cross-origin isolation headers for the filesystem worker. The LAN backend runs
 the same engine natively against PostGIS; see the [LAN guide](lan-backend.md).
 
-A job reports progress and can be cancelled. It keeps one checkpoint at completed
-boundaries and resumes from it on request. Cancellation discards unpublished output.
-Refinement creates an independent child from captured parent context; later parent
-changes leave existing children intact.
+Refinement creates an independent child from the parent's published geography and retained
+checkpoint; later parent changes leave existing children intact.

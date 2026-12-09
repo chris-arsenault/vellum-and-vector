@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type {
+  CityChoice,
   Inspection,
   MapDescriptor,
   MapRef,
   MapRegion,
+  RealScaleChoice,
   RegionSelection,
   SavedMapDocument,
 } from "@atlas/map";
@@ -35,7 +37,6 @@ import { RealScaleEditor } from "./RealScaleEditor";
 import { AuthoredEditor } from "./AuthoredEditor";
 import { StructureProvider, useStructureServices } from "./structureServices";
 import { useRealScaleAuthoring, type AuthoringSession } from "./useRealScaleAuthoring";
-import type { CityChoice, RealScaleChoice } from "@atlas/context";
 import "./mapSettings.css";
 import "./finishedWorkspace.css";
 
@@ -45,10 +46,7 @@ interface Props {
     regenerate(): void;
     openRevision(reference: MapRef): Promise<void>;
   };
-  context: Pick<
-    AtlasContext<unknown>,
-    "maps" | "library" | "navigation" | "editing" | "mode" | "contexts"
-  >;
+  context: Pick<AtlasContext, "maps" | "library" | "navigation" | "editing" | "mode" | "contexts">;
   map: MapDescriptor;
   saved?: SavedMapDocument;
   /** The presentation of the map viewed before this one; layer choices carry over. */

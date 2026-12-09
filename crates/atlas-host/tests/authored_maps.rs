@@ -1,7 +1,6 @@
 #![cfg(not(target_arch = "wasm32"))]
 //! An authored map starts as open ocean, takes landmasses and places by the ordinary edit
 //! commands, and has its terrain conformed to its coasts and sculpted with undo (ADR 0019).
-use atlas_generation::publication::{authored::Terrain, raster::RasterGrid};
 use atlas_gis::{
     authoring::NoNames, map_files::MapFiles, map_protocol::EditingCall, map_store::MapStore,
     sql::Database,
@@ -11,6 +10,7 @@ use atlas_host::{
     authored_terrain::TerrainHistory,
 };
 use atlas_map::{LayerSource, MapRef, RealScaleKind};
+use atlas_publication::{authored::Terrain, raster::RasterGrid};
 use serde_json::json;
 use std::{path::PathBuf, rc::Rc};
 

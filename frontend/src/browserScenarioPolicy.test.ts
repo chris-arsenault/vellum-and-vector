@@ -1,5 +1,9 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { assertGenerationScenario, installScenarioBoundary } from "../tests/scenarioBoundary";
+import {
+  assertGenerationScenario,
+  installScenarioBoundary,
+  installSuppliedReplies,
+} from "../tests/scenarioBoundary";
 
 class WorkerStub extends EventTarget {
   messages: unknown[] = [];
@@ -10,6 +14,7 @@ class WorkerStub extends EventTarget {
 function scenario(rendering = false, generation = false) {
   vi.stubGlobal("window", { Worker: WorkerStub });
   installScenarioBoundary({ rendering, generation });
+  installSuppliedReplies();
 }
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -26,7 +31,7 @@ it("preserves numerical requests and raster metadata needed by overlay controls"
   expect(worker.messages).toEqual([source, metadata]);
 });
 
-it("requires an explicit observed boundary and never permits a real generation worker", () => {
+it("requires an explicit observed boundary and never permits unsupplied geology generation", () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   scenario();
   expect(() => assertGenerationScenario()).toThrow("openFixtureMap");
@@ -34,8 +39,16 @@ it("requires an explicit observed boundary and never permits a real generation w
   scenario(true, true);
   expect(() => assertGenerationScenario()).not.toThrow();
   expect(() => new window.Worker("raster.worker.js")).not.toThrow();
-  expect(() => new window.Worker("generation.worker.js")).toThrow("never real generation");
-  const worker = new window.Worker("workspace.worker.js") as unknown as WorkerStub;
-  worker.postMessage({ id: 1, operation: { kind: "readRasters" } });
+  const worker = new window.Worker("atlasContext.worker.js") as unknown as WorkerStub;
+  expect(() =>
+    worker.postMessage({
+      id: 1,
+      operation: {
+        service: "editing",
+        call: { method: "geology", args: [{ action: "start" }] },
+      },
+    })
+  ).toThrow("supply geology candidates");
+  worker.postMessage({ id: 2, operation: { kind: "readRasters" } });
   expect(worker.messages).toHaveLength(1);
 });

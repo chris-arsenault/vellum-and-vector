@@ -5,9 +5,6 @@ The current generator is `crates/atlas-generation-v2`.
 architecture: each process owns one geographic outcome, products are immutable
 revisions, and each affected process runs once per candidate.
 
-**Historical generation** in the app opens the earlier generator, described in the
-[historical generation guide](generation-workflows.md).
-
 ## Design catalogues
 
 The [process catalogue](design/generation-v2/processes.dataset.json) records each
@@ -614,8 +611,7 @@ publication catalogue (`atlas-publication/src/catalogue.json`) gives every deliv
 kind its layer, group and label, and a reader finds it under layer, then group. A
 generated map that publishes a kind the catalogue does not deliver fails. The layer
 registry (`atlas-publication/src/layers.rs`) declares the delivered layers in the order
-readers meet them, and keeps the historical generator's own layers apart, never offered
-on a new map.
+readers meet them.
 
 Places of a joining class (ranges, forests, deserts, marshes, fungal canopies) that lie
 within the class's distance of each other join into one named place. A record with none

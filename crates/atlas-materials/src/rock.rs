@@ -1,7 +1,5 @@
-//! The bedrock kinds. Strength, jointing, bedding, solubility and porosity are the
-//! historical generator's rock catalogue (crates/atlas-generation/src/rock/catalogue.rs),
-//! kept with its codes' order; quartz, bases and the magic that makes a rock are added
-//! here for the soils each rock weathers into.
+//! The bedrock kinds: strength, jointing, bedding, solubility, porosity, quartz, bases
+//! and magic affinities, kept in a stable code order for the soils each rock weathers into.
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]

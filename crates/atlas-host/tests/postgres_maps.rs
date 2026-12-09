@@ -6,7 +6,6 @@ use atlas_gis::{
     map_store::{FeatureQuery, SaveRequest},
     postgres_maps::PostgresMaps,
 };
-use atlas_host::private_inputs::PrivateInputs;
 use atlas_map::{Id, MapDescriptor, MapRef, PublicationBatch, Publisher};
 use serde_json::{json, Value};
 use std::io;
@@ -70,7 +69,6 @@ fn postgis_publication_queries_saves_and_reader_boundary() -> Result<(), Box<dyn
     upgrade::check(&mut admin, &url)?;
     let mut store = PostgresMaps::connect(&url)?;
     store.initialize()?;
-    PrivateInputs::connect(&url)?.initialize()?;
     let original = complete(&mut store, "original", None)?;
     assert_eq!(store.list_saved(None)?.items[0].reference, original);
     assert_eq!(store.find_saved(id("island"))?.unwrap().summary.version, 0);
@@ -91,9 +89,6 @@ fn postgis_publication_queries_saves_and_reader_boundary() -> Result<(), Box<dyn
         .iter()
         .any(|map| map.head && map.complete));
     let mut restricted = postgres::Client::connect(&reader_url, postgres::NoTls)?;
-    assert!(restricted
-        .query("SELECT * FROM generation.inputs", &[])
-        .is_err());
     assert!(restricted.execute("DELETE FROM map.heads", &[]).is_err());
     http_facade(&url, &reader_url)?;
     let child = store.find_head(id("child"))?.unwrap();
@@ -122,68 +117,25 @@ fn rows(admin: &mut postgres::Client, r: &MapRef) -> Result<(), Box<dyn std::err
 fn context_deletion(url: &str, child: &MapRef) -> Result<(), Box<dyn std::error::Error>> {
     use atlas_host::{
         context_inventory::{Call, Target},
-        job_files::JobFiles,
         native_jobs::{Jobs, Settings},
-        record_store::Workspace,
     };
     let root = std::env::temp_dir().join(format!("atlas-contexts-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&root)?;
     let resources = root.join("resources");
-    let files = JobFiles::new(&resources.join(".jobs"), "finished-job")?;
-    files.write("status.json", &json!({"jobId":"finished-job","state":"completed","step":"Map published","progress":1,"result":child,"message":null,"details":null}))?;
-    let records = Workspace::create(root.join("records.sqlite"))?;
-    let inputs = PrivateInputs::connect(url)?;
-    let document = serde_json::from_value(
-        json!({"world":{"version":1,"fields":[]},"scope":{"worldId":id("world"),"areaId":child.map_id,"spaceId":id("surface"),"footprint":shape(),"crsId":id("planar-metres"),"resolution":1,"revision":1,"time":"present"},"coverage":[],"fieldPatches":[]}),
-    )?;
-    {
-        use atlas_generation::features::FeatureWorkspace;
-        let feature = json!({"id":id("ford"),"name":"Ford","kind":"crossing","layerId":"roads",
-            "areaId":child.map_id,"geometry":{"type":"Point","coordinates":[1,2]},"detail":{},
-            "attributes":{"depth":0.5},"relations":[],"state":"generated","protected":false,
-            "actor":"generator","generationId":null,"causes":[],"generationDomain":null});
-        records.features().put(serde_json::from_value(feature)?)?;
-    }
-    inputs.store(
-        child,
-        &document,
-        &records.features(),
-        &records.networks(),
-        &[],
-    )?;
-    // Retained records come back from their binary rows.
-    let loaded = Workspace::create(root.join("loaded.sqlite"))?;
-    inputs.load_records(child, &mut loaded.features(), &mut loaded.networks())?;
-    {
-        use atlas_generation::features::FeatureReader;
-        let ford = loaded.features().get(id("ford"))?.unwrap();
-        assert_eq!(ford.attributes["depth"], 0.5);
-    }
-    drop(loaded);
     let jobs = Jobs::new(Settings {
         database_url: url.into(),
-        generation_url: url.into(),
         resources,
-        scratch: root.join("scratch"),
         assets: atlas_gis::map_files::MapFiles::new(root.join("assets")),
-        memory: atlas_generation::storage::MemoryBudget::new(1024 * 1024),
     })?;
-    jobs.contexts(Call::Delete(Target::Job {
-        id: "finished-job".into(),
-    }))?;
-    assert!(PostgresMaps::connect(url)?.open(child).is_ok());
-    assert!(inputs.document(child).is_ok());
     jobs.contexts(Call::Delete(Target::Map {
         id: child.map_id,
         descendants: false,
     }))?;
     assert!(PostgresMaps::connect(url)?.open(child).is_err());
-    assert!(inputs.document(child).is_err());
     assert!(jobs.contexts(Call::List)?["cleanup"]
         .as_array()
         .unwrap()
         .is_empty());
-    drop(records);
     drop(jobs);
     std::fs::remove_dir_all(root)?;
     Ok(())

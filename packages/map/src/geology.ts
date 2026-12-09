@@ -1,12 +1,20 @@
-import type { Bounds, Geometry, MapRef, RegionSelection } from "./generated";
+import type { Bounds, Geometry, MapRef, RealScaleKind, RegionSelection } from "./generated";
 import type {
   GeographicIntent,
   Geography,
+  HexSize,
   ProcessPanel,
   Quality,
   StageStatus,
 } from "./generatedGeography";
 export type AdaptiveMultiplier = 1 | 2 | 4 | 8 | 16 | 32;
+export type RealScaleChoice = {
+  kind: RealScaleKind;
+  hexSize: HexSize;
+  /** How many hexes span the map from west to east; the map is a 4:3 frame. */
+  hexesAcross: number;
+};
+export type CityChoice = { settlement: string };
 export type GeologyProduct =
   "landmass-topology" | "geological-provinces" | "landform-definitions" | "elevation";
 export interface GeologyControls {

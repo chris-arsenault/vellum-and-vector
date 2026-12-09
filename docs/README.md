@@ -37,25 +37,8 @@
 
 ## Historical generator
 
-These describe `crates/atlas-generation`, opened from **Historical generation** in the
-app. [ADR 0021](adr/0021-historical-generator-removed.md) records the pending retirement
-and gives the reference commit for the historical implementation and its decisions.
+The historical generator (`crates/atlas-generation`) and its documents have been removed
+from the working tree. [ADR 0021](adr/0021-historical-generator-removed.md) names
+reference commit `4ed62500` where the historical crate, guides, process catalogue, design
+findings and full texts of ADRs 0004–0014 and 0018 are preserved.
 
-| Document                                                              | Contents                                                                            |
-| --------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| [Historical generation workflows](generation-workflows.md)            | Setup wizard, refinement, publication, working state, process contract, epochs      |
-| [Generation modules](generation-modules.md)                           | Feature modules, recipes, process contracts, validity ledger and publication        |
-| [Process contracts](design/process-contracts/README.md)               | Process requirements, map-scale strategies, society decisions and district types    |
-| [Materials and processes](../MATERIALS-AND-PROCESSES-ARCHITECTURE.md) | Method for analysing interactions between materials and processes                   |
-| [Generation findings](design/generation-findings.md)                  | Land, water, coasts, climate, places and real-scale ground: defects and designs     |
-| [People and refinement](design/people-and-refinement.md)              | Society, towns as population, roads, people on refined maps, child and parent maps  |
-| [Settlements and cities](design/settlements-and-cities.md)            | City and Street maps, districts, walls, the town model and its place families       |
-| [Settlement feedback design](settlement-feedback-design.md)           | How established places shape settlement growth                                      |
-| [Neighborhood effects](settlement-neighborhood-effects-spec.md)       | Resources and verbs through which a place affects its neighbors                     |
-| [Founding templates](settlement-template-design.md)                   | Fourteen founding templates and how they pair with major works                      |
-| [Major works](settlement-major-works.md)                              | Major-work types and possible instances                                             |
-| [Settlement clearing study](design/settlement-clearing-study.md)      | Study of per-pass allocation of goods, shifts and services, with its example script |
-| [How settlements grow](settlement-growth-research.md)                 | Research note on settlement growth                                                  |
-| [Settlement lore research](settlement-lore-research.md)               | What the seven magic systems permit a settlement to do                              |
-| [Settlement reference research](settlement-reference-research.md)     | Fantasy cities, cards and wonders as design references                              |
-| [Rust and TypeScript comparison](RUST-TYPESCRIPT-BENCHMARK.md)        | Timing comparison of the historical generator in native Rust and TypeScript         |

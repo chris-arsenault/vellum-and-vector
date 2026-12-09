@@ -1,6 +1,11 @@
 import { useState } from "react";
-import type { Inspection, MapDescriptor, RegionSelection } from "@atlas/map";
-import type { HexSize, RealScaleChoice } from "@atlas/context";
+import type {
+  HexSize,
+  Inspection,
+  MapDescriptor,
+  RealScaleChoice,
+  RegionSelection,
+} from "@atlas/map";
 import { formatDistance, hexSizes, mapSizes, pointSelection, realScaleFrame } from "./realScale";
 
 interface Props {

@@ -30,7 +30,7 @@ test-architecture:
 
 contracts:
 	cargo run -p atlas-host --bin export_contracts
-	pnpm exec prettier --write packages/map/src/generated.ts packages/map/src/generatedEditing.ts packages/map/src/generatedStructure.ts packages/map/src/generatedGeography.ts packages/atlas-context/src/generated.ts
+	pnpm exec prettier --write packages/map/src/generated.ts packages/map/src/generatedEditing.ts packages/map/src/generatedStructure.ts packages/map/src/generatedGeography.ts packages/map/src/generatedAuthoring.ts
 
 wasm-engine:
 	@command -v em++ >/dev/null || { echo 'Activate Emscripten SDK 6.0.10 before building the browser engine.' >&2; exit 1; }
@@ -98,10 +98,6 @@ local-sql:
 
 local-world:
 	scripts/local-atlas.sh world
-
-.PHONY: city-views
-city-views:
-	bash scripts/city-reference.sh views "$(or $(CITY),nishi)" "$(INPUT)" "$(COMPARE)" "$(OUT)"
 
 local-region:
 	@scripts/local-atlas.sh region --at "$(AT)" --width "$(WIDTH)" --name "$(NAME)" $(if $(PARENT),--parent "$(PARENT)")

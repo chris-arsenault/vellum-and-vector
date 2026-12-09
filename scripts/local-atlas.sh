@@ -31,7 +31,7 @@ credentials() {
   if [[ ! -f "$home/credentials.env" ]]; then
     (
       umask 077
-      for name in POSTGRES MAP MAP_READER GENERATION; do
+      for name in POSTGRES MAP MAP_READER; do
         echo "ATLAS_LOCAL_${name}_PASSWORD=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
       done >"$home/credentials.env"
     )
@@ -54,7 +54,6 @@ database_up() {
       -e POSTGRES_PASSWORD="$ATLAS_LOCAL_POSTGRES_PASSWORD" \
       -e ATLAS_MAP_PASSWORD="$ATLAS_LOCAL_MAP_PASSWORD" \
       -e ATLAS_MAP_READER_PASSWORD="$ATLAS_LOCAL_MAP_READER_PASSWORD" \
-      -e ATLAS_GENERATION_PASSWORD="$ATLAS_LOCAL_GENERATION_PASSWORD" \
       -p "127.0.0.1:$database_port:5432" \
       -v "$volume:/var/lib/postgresql" \
       vellum-database:local >/dev/null
@@ -158,27 +157,18 @@ server_up() {
     (cd "$root" && cargo build --release -p atlas-host --bin atlas_server --bin local_atlas)
   fi
   require_v2_harness
-  local pid running
+  local pid
   if [[ -s "$runtime/server.pid" ]] && read -r pid < "$runtime/server.pid" &&
       [[ "$(cat "/proc/$pid/comm" 2>/dev/null)" == atlas_server ]]; then
-    running="$("$root/target/release/local_atlas" server-active-jobs)" || {
-      echo "Cannot read running jobs on port $port. The server is still running." >&2
-      return 1
-    }
     if [[ "/proc/$pid/exe" -ef "$root/target/release/atlas_server" ]] &&
-        [[ "${1:-}" == --built || -n "$running" ]]; then
+        [[ "${1:-}" == --built ]]; then
       echo "Local atlas at http://$host:$port/"
       return
-    fi
-    if [[ -n "$running" ]]; then
-      printf 'Port %s is finishing these jobs on its current build:\n%s\n' "$port" "$running" >&2
-      echo "Use another ATLAS_LOCAL_PORT to run the new build alongside them." >&2
-      return 1
     fi
   fi
   server_down up
   local url="postgresql://%s:%s@127.0.0.1:$database_port/%s"
-  mkdir -p "$home/map-assets" "$home/generation-resources" "$home/scratch" "$runtime"
+  mkdir -p "$home/map-assets" "$home/generation-resources" "$runtime"
   # Earlier servers' logs are kept: the last run's final lines are the evidence of a crash.
   [[ -f "$runtime/server.log" ]] && cat "$runtime/server.log" >>"$runtime/server-history.log"
   echo "{\"event\":\"server.start\",\"at\":\"$(date -u +%FT%TZ)\"}" >"$runtime/server.log"
@@ -187,10 +177,8 @@ server_up() {
   ATLAS_BIND="$host:$port" \
     ATLAS_MAP_DATABASE_URL="$(printf "$url" atlas_maps "$ATLAS_LOCAL_MAP_PASSWORD" vellum_maps)" \
     ATLAS_MAP_READER_URL="$(printf "$url" atlas_map_reader "$ATLAS_LOCAL_MAP_READER_PASSWORD" vellum_maps)" \
-    ATLAS_GENERATION_DATABASE_URL="$(printf "$url" atlas_generation "$ATLAS_LOCAL_GENERATION_PASSWORD" vellum_generation)" \
     ATLAS_MAP_ASSETS="$home/map-assets" \
     ATLAS_GENERATION_RESOURCES="$home/generation-resources" \
-    ATLAS_GENERATION_SCRATCH="$home/scratch" \
     ATLAS_FRONTEND="$root/frontend/dist" \
     RUST_BACKTRACE=1 \
     setsid bash -c "$(declare -f kib ending supervise)"$'\nruntime=$ATLAS_SERVER_RUNTIME; supervise "$@"' \

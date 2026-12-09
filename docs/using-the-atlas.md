@@ -50,20 +50,7 @@ flexibly placed feature. For an existing range, valley or plateau, **Keep height
 rerolls** preserves its height while its shape can vary. Use **Keep through rerolls**
 to retain the whole feature.
 
-Select **Blank world** to create an empty atlas for geographic selection and
-presentation.
-
-## Historical generation
-
-**Historical generation** opens the setup workflow of the historical generator. Its
-[setup wizard](generation-workflows.md#setup-wizard) and model are described in the
-historical generation guide.
-
-### Limitations
-
-The historical generator runs the process groups registered in
-[backlog entry 37](backlog.md#world-generation). A World map starts once a group that
-forms land is registered.
+Select **New map** to create an empty authored map for hand drawing and GIS editing.
 
 ## Sidebar
 

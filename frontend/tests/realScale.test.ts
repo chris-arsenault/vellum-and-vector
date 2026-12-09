@@ -78,6 +78,45 @@ test("a real-scale map shows its hexes, units and creator layers and returns to 
 
 test("@generation a real-scale map opens from an inspected place", async ({ page }) => {
   const parent = await openFixtureMap(page);
+  const created = await fixtureChild(page);
+  await page.evaluate((result) => {
+    const controls = {
+      roughness: 0.6,
+      coasts: {
+        count: 3,
+        sizeVariation: 0.4,
+        landFraction: 0.4,
+        fragmentation: 0.3,
+        roughness: 0.3,
+      },
+      structure: { orientation: 0, diversity: 0.7, spacing: 0.3, activity: 0.5 },
+      landforms: {
+        prominence: 4,
+        width: 0.4,
+        branching: 2,
+        density: 0.7,
+        asymmetry: 0.5,
+        rarity: 0.4,
+      },
+    };
+    const base = {
+      candidate: "c1",
+      published: null,
+      bounds: [0, 0, 100, 100],
+      width: 2,
+      height: 2,
+      heights: [1, 1, 1, 1],
+      features: [],
+      coverage: null,
+      corridors: [],
+      lineage: [],
+      prior: [],
+      seed: 7,
+      materialization: { tiles: 1, sharedTiles: 0, sampleBytes: 32 },
+      controls,
+    };
+    window.geologyFixture = { first: base, second: base, local: base, result };
+  }, created);
   await page.getByRole("button", { name: "Inspect", exact: true }).click();
   await canvas(page).click();
   await page.getByRole("menuitem", { name: /^Numerical substrate/ }).click();
@@ -88,22 +127,14 @@ test("@generation a real-scale map opens from an inspected place", async ({ page
   await section.getByLabel("Hex size", { exact: true }).selectOption("1.5m");
   await section.getByLabel("Size", { exact: true }).selectOption("30");
   await expect(section).toContainText("45.0 m × 33.8 m");
-  // Like a region, the real-scale map is captured first and opened; the supplied reply
-  // publishes the prepared child, and its refinement controls open over it.
-  const created = await fixtureChild(page);
-  await page.evaluate((child) => {
-    window.generationFixtureChild = child;
-  }, created);
   await section.getByRole("button", { name: "Set up real-scale map", exact: true }).click();
-  await expect(page.getByRole("dialog")).toBeVisible();
-  const request = await page.evaluate(() => window.generationFixtureRequest);
-  expect(request?.selection).toMatchObject({ parent });
-  expect(request?.realScale).toEqual({ kind: "ground", hexSize: "1.5m", hexesAcross: 30 });
-  expect(await page.evaluate(() => window.generationFixtureInput)).toMatchObject({
-    name: "Ambush glen",
-    width: 45,
-    height: 33.75,
-  });
-  const calls = await page.evaluate(() => window.generationCalls);
-  expect(calls.filter((call) => call === "refine")).toHaveLength(1);
+  await expect(page.getByRole("button", { name: "Generate", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Generate", exact: true }).click();
+  await expect
+    .poll(() => page.evaluate(() => window.geologyFixture?.publishedAs))
+    .toBe("Ambush glen");
+  const submitted = await page.evaluate(() => window.geologyFixture?.submitted);
+  expect(submitted?.selection).toMatchObject({ parent });
+  expect(submitted?.local).toEqual({ kind: "ground", hexSize: "1.5m" });
+  expect(submitted?.centeredWidth).toBe(45);
 });

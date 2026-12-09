@@ -2,7 +2,6 @@ use atlas_gis::{map_files::MapFiles, postgres_maps::PostgresMaps};
 use atlas_host::{
     map_http::{self, Services},
     native_jobs::{Jobs, Settings},
-    private_inputs::PrivateInputs,
 };
 use std::{
     env, io,
@@ -24,18 +23,12 @@ fn main() -> io::Result<()> {
     writer.initialize()?;
     let reader = PostgresMaps::connect(&required("ATLAS_MAP_READER_URL")?)?;
     let files = MapFiles::new(required("ATLAS_MAP_ASSETS")?);
-    let jobs = match env::var("ATLAS_GENERATION_DATABASE_URL") {
-        Ok(generation_url) => {
-            PrivateInputs::connect(&generation_url)?.initialize()?;
-            Some(Jobs::new(Settings {
-                database_url: required("ATLAS_MAP_DATABASE_URL")?,
-                generation_url,
-                resources: required("ATLAS_GENERATION_RESOURCES")?.into(),
-                scratch: required("ATLAS_GENERATION_SCRATCH")?.into(),
-                assets: files.clone(),
-                memory: atlas_host::host_memory::generation_budget()?,
-            })?)
-        }
+    let jobs = match env::var("ATLAS_GENERATION_RESOURCES") {
+        Ok(resources) => Some(Jobs::new(Settings {
+            database_url: required("ATLAS_MAP_DATABASE_URL")?,
+            resources: resources.into(),
+            assets: files.clone(),
+        })?),
         Err(env::VarError::NotPresent) => None,
         Err(error) => return Err(io::Error::other(error)),
     };

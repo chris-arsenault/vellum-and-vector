@@ -197,7 +197,7 @@ fn run() -> io::Result<()> {
             return Ok(());
         }
         "world" | "region" | "geology" | "summary" | "compare" | "history" | "raster"
-        | "check-map" | "server-active-jobs" => {}
+        | "check-map" => {}
         _ => {
             return Err(io::Error::other(format!(
                 "Unsupported V2 harness command '{command}'.\n{USAGE}"
@@ -242,19 +242,6 @@ fn run() -> io::Result<()> {
             } else {
                 let reply: Value = h.geology(&action)?;
                 println!("{}", serde_json::to_string(&reply)?);
-            }
-            Ok(())
-        }
-        ("server-active-jobs", []) => {
-            // The launcher checks for existing server work before replacing its listener.
-            let jobs: Vec<atlas_generation::GenerationStatus> = h
-                .server
-                .call("generation", &json!({"method":"jobs","request":null}))?;
-            for j in jobs
-                .iter()
-                .filter(|j| j.state == atlas_generation::GenerationState::Running)
-            {
-                println!("{} {}", j.job_id, j.step);
             }
             Ok(())
         }

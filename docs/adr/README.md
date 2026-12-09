@@ -2,7 +2,7 @@
 
 A tombstone is a record reduced to its title and a pointer to the commit that holds its
 full text. [ADR 0021](0021-historical-generator-removed.md) identifies the historical
-generator's reference commit and records the pending retirement.
+generator's reference commit (`4ed62500`).
 
 | #                                                                 | Title                                                                             | Status                                           | Date       | Governs              |
 | ----------------------------------------------------------------- | --------------------------------------------------------------------------------- | ------------------------------------------------ | ---------- | -------------------- |
@@ -26,7 +26,7 @@ generator's reference commit and records the pending retirement.
 | [0018](0018-cities-refine-into-city-and-district-maps.md)         | Cities refine into city maps and district maps                                    | Superseded by ADR 0020 (tombstone)               | 2026-11-20 | Historical generator |
 | [0019](0019-authored-maps.md)                                     | Authored maps: blank ocean, GIS authority, one command set for UI and agents      | Accepted                                         | 2026-11-21 | Authoring            |
 | [0020](0020-current-generation-outcome-owning-processes.md)       | Current generation: outcome-owning processes on revisioned products               | Accepted                                         | 2026-11-30 | Generation           |
-| [0021](0021-historical-generator-removed.md)                      | Retire the historical generator and preserve a reference commit                   | Accepted, removal pending                        | 2026-12-01 | Generation           |
+| [0021](0021-historical-generator-removed.md)                      | Retire the historical generator and preserve a reference commit                   | Accepted                                         | 2026-12-01 | Generation           |
 | [0022](0022-prominence-everyday-rare-and-individuals.md)          | Prominence: everyday kinds, rare kinds and individuals                            | Accepted                                         | 2026-12-03 | Generation           |
 | [0023](0023-civilization-on-the-country.md)                       | Civilization stands on the country: peoples first, nearness by travel             | Accepted; World founding & peoples-first order superseded by 0024 | 2026-12-03 | Generation           |
 | [0024](0024-world-chronicle-and-candidate-loci.md)                | World chronicle and candidate loci before cultures                                | Accepted                                         | 2026-12-06 | Generation           |

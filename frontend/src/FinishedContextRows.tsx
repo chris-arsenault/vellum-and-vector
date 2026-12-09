@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ReactNode } from "react";
-import type { DeleteContext, GenerationStatus, StoredContext } from "@atlas/context";
+import type { DeleteContext } from "@atlas/context";
 import { mapKey, type LibraryNode, type MapNode } from "./libraryTree";
 import type { LibraryState } from "./useContextLibrary";
 
@@ -10,8 +10,6 @@ export interface TreeState {
   depth: number;
   toggle(key: string): void;
 }
-const jobName = (job: GenerationStatus) => job.details?.name ?? job.step;
-const jobKey = (job: GenerationStatus) => `job:${job.jobId}`;
 
 function TrashIcon() {
   return (
@@ -50,9 +48,9 @@ function Row({
   status: ReactNode;
   actions: ReactNode;
 }) {
-  const key = node.kind === "map" ? mapKey(node.map) : jobKey(node.job);
+  const key = mapKey(node.map);
   const open = !tree.collapsed.has(key);
-  const label = node.kind === "map" ? node.map.name : jobName(node.job);
+  const label = node.map.name;
   const row = (
     <li className="lib-row">
       <span className={`lib-lead lib-depth-${Math.min(tree.depth, 6)}`}>
@@ -81,32 +79,16 @@ function Row({
       {row}
       {open &&
         node.children.map((child) => (
-          <NodeView
-            key={child.kind === "map" ? mapKey(child.map) : jobKey(child.job)}
-            node={child}
-            tree={deeper}
-          />
+          <NodeView key={mapKey(child.map)} node={child} tree={deeper} />
         ))}
     </>
   );
 }
-function jobStatus(job: GenerationStatus): ReactNode {
-  if (job.state === "completed") return "generation complete";
-  const progress = job.progress === null ? "" : ` ${Math.round(job.progress * 100)}%`;
-  return (
-    <>
-      {job.state}
-      {progress} · {job.step}
-      {job.recovery?.checkpoint && <em> · Resume from: {job.recovery.checkpoint}</em>}
-      {job.recovery?.problem && <em role="status"> · {job.recovery.problem}</em>}
-    </>
-  );
-}
 function MapStatus({ node }: { node: MapNode }) {
-  const { map, job } = node;
+  const { map } = node;
   const parts = [
     !map.complete && "incomplete",
-    job ? jobStatus(job) : map.complete && "complete",
+    map.complete && "complete",
     map.saved && "saved view",
   ].filter(Boolean);
   return (
@@ -126,8 +108,8 @@ function MapStatus({ node }: { node: MapNode }) {
     </>
   );
 }
-function MapRow({ node, tree }: { node: MapNode; tree: TreeState }) {
-  const { map, job } = node;
+export function NodeView({ node, tree }: { node: LibraryNode; tree: TreeState }) {
+  const { map } = node;
   const { library } = tree;
   const remove = (target: DeleteContext, name: string) => library.confirmDelete({ target, name });
   return (
@@ -147,93 +129,12 @@ function MapRow({ node, tree }: { node: MapNode; tree: TreeState }) {
       }
       status={<MapStatus node={node} />}
       actions={
-        <>
-          {job && <JobActions job={job} tree={tree} map={map} />}
-          <DeleteButton
-            label={`Delete ${map.name}`}
-            ask={() =>
-              remove({ kind: "map", id: map.reference.mapId, descendants: false }, map.name)
-            }
-          />
-        </>
-      }
-    />
-  );
-}
-function JobActions({
-  job,
-  tree,
-  map,
-}: {
-  job: GenerationStatus;
-  tree: TreeState;
-  map?: StoredContext;
-}) {
-  const { library } = tree;
-  const stopped = !["running", "completed"].includes(job.state);
-  const name = jobName(job);
-  return (
-    <>
-      {stopped && (
-        <button
-          className="lib-text"
-          disabled={!!job.recovery?.problem || library.resume.isPending}
-          onClick={() => library.resume.mutate(job)}
-        >
-          {job.recovery?.checkpoint ? "Resume generation" : "Restart from beginning"}
-        </button>
-      )}
-      {!map && (
-        <button className="lib-text" onClick={() => library.props.observe(job)}>
-          {job.state === "completed" ? "Open map" : "View"}
-        </button>
-      )}
-      {map && (
         <DeleteButton
-          label={`Delete generation record of ${map.name}`}
-          disabled={job.state === "running"}
-          ask={() => library.confirmDelete({ target: { kind: "job", id: job.jobId }, name })}
+          label={`Delete ${map.name}`}
+          ask={() => remove({ kind: "map", id: map.reference.mapId, descendants: false }, map.name)}
         />
-      )}
-    </>
-  );
-}
-function JobRow({ node, tree }: { node: Extract<LibraryNode, { kind: "job" }>; tree: TreeState }) {
-  const { job } = node;
-  return (
-    <Row
-      node={node}
-      tree={tree}
-      kind="generation"
-      name={
-        <button className="lib-name" onClick={() => tree.library.props.observe(job)}>
-          {jobName(job)}
-        </button>
-      }
-      status={jobStatus(job)}
-      actions={
-        <>
-          <JobActions job={job} tree={tree} />
-          <DeleteButton
-            label={`Delete job ${jobName(job)}`}
-            disabled={job.state === "running"}
-            ask={() =>
-              tree.library.confirmDelete({
-                target: { kind: "job", id: job.jobId },
-                name: jobName(job),
-              })
-            }
-          />
-        </>
       }
     />
-  );
-}
-export function NodeView({ node, tree }: { node: LibraryNode; tree: TreeState }) {
-  return node.kind === "map" ? (
-    <MapRow node={node} tree={tree} />
-  ) : (
-    <JobRow node={node} tree={tree} />
   );
 }
 /** The confirmation is its own modal, stacked over the library dialog. */
@@ -297,7 +198,5 @@ function DeleteExplanation({ target }: { target: DeleteContext }) {
         unless selected below. Shared data needed by surviving maps is retained.
       </p>
     );
-  if (target.kind === "job")
-    return <p>Delete the job and its recovery data. Its completed map remains available.</p>;
-  return <p>Remove this unattached record and data no surviving map or job uses.</p>;
+  return <p>Remove this unattached record and data no surviving map uses.</p>;
 }

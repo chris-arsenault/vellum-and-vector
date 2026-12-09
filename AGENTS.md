@@ -40,10 +40,9 @@ mechanisms live in the documents below.
 - Generation work goes in `crates/atlas-generation-v2`. Its design authority is the three
   catalogues in `docs/design/generation-v2/`; read rows with `sulion dataset read <path>`.
   Code, builds and tests never read them.
-- `crates/atlas-generation` is the historical generator, kept as it is. ADRs 0004–0014
-  and 0018 and the documents under "Historical generator" in
-  [docs/README.md](docs/README.md) describe it. Take no requirement for current
-  generation from them.
+- The historical generator (`crates/atlas-generation`) is retired; [ADR 0021](docs/adr/0021-historical-generator-removed.md)
+  names commit `4ed62500` for its code and full ADR texts. Take no requirement for current
+  generation from it.
 - Take every draw and noise value from `crates/atlas-chance`. The architecture suite
   rejects a generation file that draws for itself.
 - Chance is deterministic from the seed and the map's lineage
@@ -121,7 +120,6 @@ mechanisms live in the documents below.
 | `crates/atlas-host`                      | Job lifecycle, native and browser composition, MCP server                |
 | `crates/atlas-names`                     | Name generation (PolyForm Noncommercial license)                         |
 | `crates/atlas-materials`                 | Rock, crust, deposit and soil catalogues, read by any generator          |
-| `crates/atlas-generation`                | Historical generator                                                     |
 | `infrastructure/terraform`               | Frontend hosting                                                         |
 
 ## Commands

@@ -39,7 +39,7 @@ pub fn serve(server: Arc<Server>, services: Arc<Services>) -> io::Result<()> {
     }
     Ok(())
 }
-// Arconis: docs/architecture/subsystems.arconis#item=j_be_http — routes HTTP requests, including POST api/generation in CBOR.
+// Arconis: docs/architecture/subsystems.arconis#item=j_be_http — routes HTTP requests in CBOR.
 fn handle(request: &mut Request, services: &Services) -> io::Result<ResponseBox> {
     let path = request
         .url()
@@ -54,7 +54,6 @@ fn handle(request: &mut Request, services: &Services) -> io::Result<ResponseBox>
                 | "/api/maps/navigation"
                 | "/api/maps/editing"
                 | "/api/maps/library"
-                | "/api/generation"
                 | "/api/contexts"
         )
     {
@@ -67,17 +66,6 @@ fn handle(request: &mut Request, services: &Services) -> io::Result<ResponseBox>
         }
         let body = match path.as_str() {
             "/api/contexts" => context_response(services, decode_request(request)?)?,
-            "/api/generation" => {
-                let call: crate::native_jobs::Call = decode_request(request)?;
-                let result = services
-                    .jobs
-                    .as_ref()
-                    .ok_or_else(|| io::Error::other("Generation is not configured on this server"))?
-                    .call(call)?;
-                let mut bytes = Vec::new();
-                ciborium::into_writer(&result, &mut bytes).map_err(io::Error::other)?;
-                bytes
-            }
             "/api/maps/read" => {
                 let call: ReadCall = decode_request(request)?;
                 call.execute(lock(&services.reader)?.access(), &services.files)?

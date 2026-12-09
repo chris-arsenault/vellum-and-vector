@@ -3,7 +3,7 @@ import type { MapDescriptor, MapRef } from "@atlas/map";
 import { ErrorMessage } from "./ErrorMessage";
 import { useStoredMaps } from "./useContextLibrary";
 
-type Context = Pick<AtlasContext<unknown>, "contexts" | "mode">;
+type Context = Pick<AtlasContext, "contexts" | "mode">;
 interface Tree {
   children: Map<string, StoredContext[]>;
   roots: StoredContext[];

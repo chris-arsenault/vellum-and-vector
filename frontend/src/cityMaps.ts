@@ -1,5 +1,10 @@
-import type { MapDescriptor, RegionGeometry, RegionSelection } from "@atlas/map";
-import type { CityChoice, RealScaleChoice } from "@atlas/context";
+import type {
+  CityChoice,
+  MapDescriptor,
+  RealScaleChoice,
+  RegionGeometry,
+  RegionSelection,
+} from "@atlas/map";
 import type { PublishedFeature } from "./publishedAppearance";
 import { pointSelection } from "./realScale";
 

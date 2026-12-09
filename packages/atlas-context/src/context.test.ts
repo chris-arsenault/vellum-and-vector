@@ -1,16 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import type { MapEditing, MapLibrary, MapReader, MapNavigation } from "@atlas/map";
-import type { GenerationService } from "./generation";
 import { createAtlasContext, type ContextServices } from "./context";
 
 // Supplied service identities: these tests observe host initialization, not map I/O.
-const suppliedServices = async (): Promise<ContextServices<{ seed: number }>> => ({
+const suppliedServices = async (): Promise<ContextServices> => ({
   maps: {} as MapReader,
   navigation: {} as MapNavigation,
   editing: {} as MapEditing,
   library: {} as MapLibrary,
-  generation: {} as GenerationService<{ seed: number }>,
-  contexts: {} as ContextServices<{ seed: number }>["contexts"],
+  contexts: {} as ContextServices["contexts"],
   dispose: async () => {},
 });
 

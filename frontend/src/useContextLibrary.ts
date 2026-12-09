@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import type { DeleteContext, GenerationStatus, StoredContext } from "@atlas/context";
+import type { DeleteContext, StoredContext } from "@atlas/context";
 import type { MapRef, MapNavigationState, SavedMapDocument } from "@atlas/map";
 import type { FinishedContext } from "./App";
 
@@ -8,7 +8,6 @@ export interface LibraryProps {
   context: FinishedContext;
   close(): void;
   open(reference: MapRef, saved?: SavedMapDocument): void;
-  observe(job: GenerationStatus): void;
   retained(mapIds: Set<string>): void;
 }
 export function useStoredMaps(context: Pick<FinishedContext, "contexts" | "mode">) {
@@ -18,7 +17,7 @@ export function useStoredMaps(context: Pick<FinishedContext, "contexts" | "mode"
   });
 }
 export function useContextLibrary(props: LibraryProps) {
-  const { context, open, observe } = props;
+  const { context, open } = props;
   const cache = useQueryClient();
   const [deleting, confirmDelete] = useState<{ target: DeleteContext; name: string } | null>(null);
   const maps = useStoredMaps(context);
@@ -29,15 +28,9 @@ export function useContextLibrary(props: LibraryProps) {
   });
   const contents = useMemo(
     () =>
-      inventory.data ??
-      (maps.data && { maps: maps.data, jobs: [], orphans: [], cleanup: [], problems: [] }),
+      inventory.data ?? (maps.data && { maps: maps.data, orphans: [], cleanup: [], problems: [] }),
     [inventory.data, maps.data]
   );
-  const jobs = useQuery({
-    queryKey: ["generation-jobs", context.mode],
-    queryFn: ({ signal }) => context.generation.jobs({ signal }),
-    refetchInterval: 2000,
-  });
   const opening = useMutation({
     mutationFn: async (map: StoredContext) => {
       const [descriptor, saved] = await Promise.all([
@@ -52,10 +45,6 @@ export function useContextLibrary(props: LibraryProps) {
     },
     onSuccess: ({ reference, saved }) => open(reference, saved),
   });
-  const resume = useMutation({
-    mutationFn: (job: GenerationStatus) => context.generation.resume(job.jobId),
-    onSuccess: observe,
-  });
   const remove = useMutation({
     mutationFn: (target: DeleteContext) => context.contexts.delete(target),
     onSuccess: (value) => {
@@ -69,7 +58,6 @@ export function useContextLibrary(props: LibraryProps) {
     onSettled: async () => {
       await Promise.all([
         inventory.refetch(),
-        jobs.refetch(),
         cache.invalidateQueries({ queryKey: ["saved-maps"] }),
         cache.invalidateQueries({ queryKey: ["related-maps"] }),
       ]);
@@ -79,11 +67,9 @@ export function useContextLibrary(props: LibraryProps) {
     maps,
     inventory,
     contents,
-    jobs,
     deleting,
     confirmDelete,
     opening,
-    resume,
     remove,
     props,
   };

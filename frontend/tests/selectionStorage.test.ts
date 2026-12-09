@@ -22,51 +22,6 @@ test("server view preferences save without a Save action", async ({ page }) => {
   expect(await page.evaluate(() => window.generationCalls)).toEqual([]);
 });
 
-test("@generation closing progress keeps the job and a completed job opens its map", async ({
-  page,
-}) => {
-  const reference = await openFixtureMap(page);
-  await page.evaluate((reference) => {
-    window.generationFixtureJobs = [
-      {
-        jobId: "running-region",
-        state: "running",
-        step: "Epoch 2",
-        progress: 0.5,
-        result: null,
-        message: null,
-        details: {
-          name: "Coastal region",
-          parent: reference,
-          startedAt: "2026-11-15T00:00:00Z",
-          finishedAt: null,
-          elapsedSeconds: 12,
-          epochs: [{ name: "Epoch 1", seconds: 8 }],
-        },
-      },
-      {
-        jobId: "completed-region",
-        state: "completed",
-        step: "Map published",
-        progress: 1,
-        result: reference,
-        message: null,
-      },
-    ];
-  }, reference);
-  await page.getByRole("button", { name: "Saved maps", exact: true }).click();
-  await page.getByRole("button", { name: /^Coastal region/ }).click();
-  await expect(page.getByText("Elapsed: 12 seconds", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Close progress", exact: true }).click();
-  expect(await page.evaluate(() => window.generationCalls)).not.toContain("cancel");
-  await page.getByRole("button", { name: "Saved maps", exact: true }).click();
-  // The completed job is the map's own row: its generation shows as complete and the name opens it.
-  await expect(page.getByText("generation complete")).toBeVisible();
-  await page.getByRole("button", { name: /^Published island/ }).click();
-  await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(page.getByRole("application", { name: "World map canvas" })).toBeVisible();
-});
-
 test("local saves retain GIS geography, selected regions and appearance across reload", async ({
   page,
 }) => {
@@ -84,43 +39,6 @@ test("local saves retain GIS geography, selected regions and appearance across r
   expect(errors).toEqual([]);
 });
 
-test("@generation interrupted refinement is found from its world and resumes explicitly", async ({
-  page,
-}) => {
-  const reference = await openFixtureMap(page);
-  await page.evaluate((parent) => {
-    window.generationFixtureJobs = [
-      {
-        jobId: "interrupted-region",
-        state: "interrupted",
-        step: "Interrupted by host restart",
-        progress: null,
-        result: null,
-        message: null,
-        recovery: { checkpoint: "Regional development round 1 complete", problem: null },
-        details: {
-          name: "Abandoned coast",
-          parent,
-          startedAt: "2026-11-15T00:00:00Z",
-          finishedAt: null,
-          elapsedSeconds: 35,
-          epochs: [],
-        },
-      },
-    ];
-  }, reference);
-  await page.getByRole("button", { name: "Saved maps", exact: true }).click();
-  await expect(page.getByText("Resume from: Regional development round 1 complete")).toBeVisible();
-  expect(await page.evaluate(() => window.generationCalls)).not.toContain("resume");
-  await page.getByRole("button", { name: "Resume generation", exact: true }).click();
-  await expect(page.getByRole("region", { name: "Generation job" })).toContainText(
-    "Resuming latest checkpoint"
-  );
-  expect(
-    await page.evaluate(() => window.generationCalls.filter((call) => call === "resume"))
-  ).toHaveLength(1);
-});
-
 test("deleting the open saved map removes it from the library across reload", async ({ page }) => {
   await openFixtureMap(page);
   await page.getByRole("button", { name: "Saved maps", exact: true }).click();
@@ -132,7 +50,7 @@ test("deleting the open saved map removes it from the library across reload", as
   await page.reload();
   await page.getByRole("button", { name: "Saved maps", exact: true }).click();
   await expect(page.getByText("No worlds yet.", { exact: false })).toBeVisible();
-  expect(await page.evaluate(() => window.generationCalls)).not.toContain("create");
+  expect(await page.evaluate(() => window.generationCalls)).not.toContain("start");
 });
 
 test("another tab opens the explicit save while working regions stay independent", async ({

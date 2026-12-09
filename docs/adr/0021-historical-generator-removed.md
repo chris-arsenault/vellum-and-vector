@@ -52,9 +52,9 @@ rows; the historical code is the source for the algorithm.
 
 ## Implementation status
 
-ADRs 0004–0014 and 0018 are tombstones that point at the reference commit. Removal is
-pending. The [workspace](../../Cargo.toml) and [host](../../crates/atlas-host/Cargo.toml)
-still include the historical crate, and the app still offers **Historical generation**.
+Complete. ADRs 0004–0014 and 0018 are tombstones pointing at reference commit `4ed62500`,
+and `crates/atlas-generation`, V1 host/frontend workflows, V1 checks, scripts and V1-only
+documents have been removed from the working tree.
 
 ## Consequences
 

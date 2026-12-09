@@ -4,11 +4,9 @@ This file is the design foundation for the map itself and the tools round it: re
 map kinds and how they are drawn, authoring tools and authored maps, the command set the
 screen and agents share, the viewer, the surface raster, storage, publication, building
 art and CI. It holds what is built, what was never exercised, the causes of defects found,
-and the designs settled and not yet built. The companion files are
-[the backlog](../backlog.md),
-[generation findings](generation-findings.md),
-[people and refinement](people-and-refinement.md) and
-[settlements and cities](settlements-and-cities.md); this one is
+and the designs settled and not yet built. The companion file is
+[the backlog](../backlog.md); historical generator design files are preserved at commit
+`4ed62500` ([ADR 0021](../adr/0021-historical-generator-removed.md)). This file is
 `docs/design/maps-authoring-and-platform.md`.
 
 ## Where the durable documents already hold this
@@ -33,13 +31,8 @@ What exists, and what has never been run for real or accepted. "Tested" means un
 and UI tests on small supplied maps.
 
 - **Real-scale frame, hex grid, layers and hex marks.** Built, reviewed in code and tested.
-- **Generated real-scale ground, caves and settlements.** The code was written in one
-  batch with no generation runs while it was written. No generated real-scale map has
-  been accepted, and none was generated after most of the fixes went in. Since 2026-11-30
-  the v1 group that forms real-scale ground, cover and caves is not registered
-  ([backlog](../backlog.md) entry 37). The findings are in
-  [generation findings](generation-findings.md) and
-  [settlements and cities](settlements-and-cities.md).
+- **Generated real-scale ground, caves and settlements.** Historical generator findings
+  are preserved at commit `4ed62500` ([ADR 0021](../adr/0021-historical-generator-removed.md)).
 - **True sizes and the map key.** Built. Never judged on a generated map.
 - **Editing on real-scale maps** (the switch at the first edit, creator layers, undo,
   junctions). Built, reviewed in code and tested. The PostGIS side of the edit store
@@ -244,8 +237,7 @@ crossings makes them read their junctions again.
 **Structure maps.**
 
 - A structure map is made from the building's published record with no generation job.
-  Generation refuses a request for one. Only a building's floors have no generated land
-  ([generation guide](../generation-workflows.md)).
+  Only a building's floors have no generated land.
 - The starting shell is one outer wall along each edge of the footprint on every level, a
   street door in the middle of the front wall, and levels from cellar to top storey. The
   frame is the footprint with a margin of two hexes.
@@ -465,8 +457,8 @@ These are built and described in no durable document.
   entirely with the ice colour once the ice was thick, and contours were skipped where
   ice was classed as water. Read from the code. Ice now tints the terrain so colour,
   hillshade and contours stay visible (product contract 7.2). Most of what the review
-  picture showed was not ice at all but lakes flooding basins under the ice; that cause
-  is in [generation findings](generation-findings.md). Two guesses were never checked:
+  picture showed was not ice at all but lakes flooding basins under the ice (recorded in
+  historical generation findings at commit `4ed62500`). Two guesses were never checked:
   that the brightness rule turns sunlit ice white, and how much of the blocky ice edge
   is the ice field's own shape.
 - **No way back from a region.** The panel buttons covered the "Parent map" link. Fixed.
@@ -592,8 +584,8 @@ Each names the fault and what replaced it.
   as JSON in the job's list of events, which grew with the town. Replies are now typed
   and a preview is a file the event points to.
 - The findings about a town's street graph and its economy keys are answered in ADR 0017
-  under "Towns". The finding about hot numeric loops belongs to
-  [generation findings](generation-findings.md) and backlog entry 36.
+  under "Towns". Hot numeric loops remain governed by `crates/atlas-hpc` and the
+  architecture suite.
 
 Other publication and storage findings:
 
@@ -620,8 +612,7 @@ Other publication and storage findings:
 ## Building art
 
 There is no art-generation tool. Building art is made during development and shipped
-with the application, and the viewer looks art up by a building's use; the
-[generation guide](../generation-workflows.md) states this. Art made with OpenAI's image
+with the application, and the viewer looks art up by a building's use. Art made with OpenAI's image
 generation during development is acceptable for now. A design that generated art as map
 assets while the application runs is withdrawn.
 

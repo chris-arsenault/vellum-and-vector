@@ -1,9 +1,8 @@
-use super::{feature, id, map, shape};
+use super::{feature, id, map};
 use atlas_gis::{map_store::codec, postgres_maps::PostgresMaps};
-use atlas_host::private_inputs::PrivateInputs;
-use atlas_map::{MapRef, Position};
+use atlas_map::Position;
 use postgres::{Client, NoTls};
-use serde_json::{json, Value};
+use serde_json::json;
 
 type Result = std::result::Result<(), Box<dyn std::error::Error>>;
 
@@ -15,10 +14,8 @@ pub(super) fn check(admin: &mut Client, url: &str) -> Result {
     admin.batch_execute("CREATE EXTENSION postgis; SET ROLE atlas_upgrade")?;
     admin.batch_execute(include_str!("legacy.sql"))?;
     seed_map(&mut admin)?;
-    seed_generation(&mut admin)?;
     let writer_url = url.replace("user=postgres", "user=atlas_upgrade");
     check_map(&writer_url)?;
-    check_generation(&writer_url)?;
     check_journals(&mut admin)
 }
 
@@ -69,25 +66,6 @@ fn seed_map(db: &mut Client) -> Result {
     Ok(())
 }
 
-fn seed_generation(db: &mut Client) -> Result {
-    let document = json!({
-        "world":{"id":"world","version":1,"areas":{"island":{"id":"island"}}},
-        "scope":{"worldId":"world","areaId":"island","spaceId":"surface","footprint":shape(),
-            "crsId":"planar-metres","resolution":1,"revision":1,"time":"present"},
-        "coverage":[],"fieldPatches":[]
-    });
-    db.execute(
-        "INSERT INTO generation.catalogs VALUES ('catalog',$1)",
-        &[&document],
-    )?;
-    db.batch_execute(
-        "INSERT INTO generation.inputs VALUES ('island','old','world','island',1,'catalog');
-         INSERT INTO generation.records VALUES ('catalog','node','node-a',
-            '{\"id\":\"node-a\",\"kind\":\"junction\",\"position\":{\"x\":5,\"y\":5,\"z\":0},\"spaceId\":\"surface\"}')",
-    )?;
-    Ok(())
-}
-
 fn check_map(url: &str) -> Result {
     let store = PostgresMaps::connect(url)?;
     store.initialize()?;
@@ -106,31 +84,9 @@ fn check_map(url: &str) -> Result {
     Ok(())
 }
 
-fn check_generation(url: &str) -> Result {
-    let inputs = PrivateInputs::connect(url)?;
-    inputs.initialize()?;
-    inputs.initialize()?;
-    let reference = MapRef {
-        map_id: id("island"),
-        revision: id("old"),
-    };
-    assert_eq!(inputs.read(&reference)?.world_id, id("world"));
-    assert_eq!(
-        inputs.document(&reference)?.scope.located.space_id,
-        id("surface")
-    );
-    Ok(())
-}
-
 fn check_journals(db: &mut Client) -> Result {
-    for table in ["map.schema_migrations", "generation.schema_migrations"] {
-        let rows = db.query(&format!("SELECT version FROM {table}"), &[])?;
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].get::<_, i32>(0), 1);
-    }
-    let row = db.query_one("SELECT kind,data FROM generation.records", &[])?;
-    assert_eq!(row.get::<_, i16>(0), 1);
-    let record: Value = codec::decode(row.get(1))?;
-    assert_eq!(record["id"], json!(id("node-a")));
+    let rows = db.query("SELECT version FROM map.schema_migrations", &[])?;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].get::<_, i32>(0), 1);
     Ok(())
 }

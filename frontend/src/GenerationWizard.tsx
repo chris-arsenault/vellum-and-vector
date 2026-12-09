@@ -7,9 +7,8 @@ import { StepFields } from "./GeologyFields";
 import { stepAbout, stepTitle, stepsOf, type GeologyScale } from "./geologySteps";
 import { MapDimensions, WizardForm } from "./WizardForm";
 import { hexSizes } from "./realScale";
-import type { HexSize } from "@atlas/context";
 import { SamplingFields, WorldGeographyFields } from "./WorldGeographyFields";
-import type { AdaptiveMultiplier, Geography, Quality } from "@atlas/map";
+import type { AdaptiveMultiplier, Geography, HexSize, Quality } from "@atlas/map";
 import { NumberField } from "./WorkflowFields";
 
 interface Props {

@@ -1,5 +1,4 @@
-//! Browser application ownership: working views, retained job results and explicit saves.
-use crate::{browser_job::BrowserJob, local_inputs::LocalInputs};
+//! Browser application ownership: working views and explicit saves.
 use atlas_gis::{
     map_files::MapFiles,
     map_protocol::{EditingCall, LibraryCall, NavigationCall, ReadCall},
@@ -7,17 +6,13 @@ use atlas_gis::{
     sql::Database,
 };
 use atlas_map::MapRef;
-use std::{cell::RefCell, collections::BTreeSet, io, path::PathBuf, rc::Rc};
+use std::{cell::RefCell, io, path::PathBuf, rc::Rc};
 use wasm_bindgen::prelude::*;
 
 const SAVED_MAPS: &str = "/atlas/maps.sqlite";
-const SAVED_INPUTS: &str = "/atlas/inputs.sqlite";
-const RESOURCES: &str = "/atlas/generation-resources";
 const ASSETS: &str = "/atlas/map-assets";
 const GEOLOGY: &str = "/atlas/geology";
-pub(crate) const JOBS: &str = "/atlas/generation-jobs";
 mod contexts;
-mod jobs;
 
 #[wasm_bindgen]
 pub struct BrowserWorkspace {
@@ -25,8 +20,6 @@ pub struct BrowserWorkspace {
     maps: MapStore,
     directory: PathBuf,
     map_path: String,
-    input_path: String,
-    running: Rc<RefCell<BTreeSet<String>>>,
 }
 #[wasm_bindgen]
 impl BrowserWorkspace {
@@ -35,10 +28,6 @@ impl BrowserWorkspace {
         let directory = PathBuf::from(format!("/tmp/atlas-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&directory).map_err(error)?;
         let map_path = directory.join("maps.sqlite").to_string_lossy().into_owned();
-        let input_path = directory
-            .join("inputs.sqlite")
-            .to_string_lossy()
-            .into_owned();
         let maps = MapStore::open_database(Rc::new(Database::open(&map_path).map_err(error)?))
             .map_err(error)?;
         MapFiles::new(ASSETS).ensure_directory().map_err(error)?;
@@ -47,8 +36,6 @@ impl BrowserWorkspace {
             maps,
             directory,
             map_path,
-            input_path,
-            running: Default::default(),
         })
     }
     pub fn read(&self, request: &str) -> Result<Vec<u8>, JsValue> {
@@ -80,7 +67,7 @@ impl BrowserWorkspace {
             .await
             .map_err(error)
     }
-    /// Real-scale authoring writes the working catalog; **Save map** keeps it across reloads.
+    /// Authoring and generation write the working catalog; **Save map** keeps it across reloads.
     pub fn edit(&self, request: &str) -> Result<Vec<u8>, JsValue> {
         let value: serde_json::Value = serde_json::from_str(request).map_err(error)?;
         if value["method"] == "geology" {
@@ -168,24 +155,6 @@ impl BrowserWorkspace {
         let call: LibraryCall = serde_json::from_str(request).map_err(error)?;
         self.library_call(call).map_err(error)
     }
-    /// Private inputs are opened only for generation or explicit retention, never map reads.
-    pub fn job(&self, reference: Option<String>) -> Result<BrowserJob, JsValue> {
-        if let Some(reference) = reference {
-            let reference: MapRef = serde_json::from_str(&reference).map_err(error)?;
-            self.ensure(&reference).map_err(error)?;
-            self.ensure_inputs(&reference).map_err(error)?;
-        }
-        let directory = self.directory.join(uuid::Uuid::new_v4().to_string());
-        std::fs::create_dir_all(&directory).map_err(error)?;
-        BrowserJob::new(
-            &self.input_path,
-            &directory.join("records.sqlite").to_string_lossy(),
-            &self.maps,
-            RESOURCES,
-            ASSETS,
-            &directory.to_string_lossy(),
-        )
-    }
 }
 impl BrowserWorkspace {
     fn saved(&self) -> io::Result<MapStore> {
@@ -206,17 +175,11 @@ impl BrowserWorkspace {
                 self.ensure(&request.reference)?;
                 let references = self.maps.save_references(&request)?;
                 for reference in &references {
-                    // A GIS-only imported map can be saved without private inputs.
-                    self.copy_available_inputs(reference)?;
                     crate::geology::copy_saved(
                         &self.directory.join("geology"),
                         std::path::Path::new(GEOLOGY),
                         reference,
                     )?;
-                }
-                if std::path::Path::new(&self.input_path).exists() {
-                    let inputs = LocalInputs::open(Rc::new(Database::open(SAVED_INPUTS)?))?;
-                    inputs.copy_from(&self.input_path, &references)?;
                 }
                 codec::encode(&saved.save_from(&self.map_path, request, now())?)
             }
@@ -236,7 +199,7 @@ impl BrowserWorkspace {
 }
 impl Drop for BrowserWorkspace {
     fn drop(&mut self) {
-        // Working catalogs are temporary. Immutable resource bytes live independently.
+        // Working catalogs are temporary. Immutable asset bytes live independently.
         let _ = std::fs::remove_dir_all(&self.directory);
     }
 }

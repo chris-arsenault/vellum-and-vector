@@ -3,7 +3,6 @@ import type {
   LibraryCall,
   NavigationCall,
   EditingCall,
-  GenerationCall,
   ContextCall,
 } from "@atlas/transport";
 export type AtlasCall =
@@ -11,7 +10,6 @@ export type AtlasCall =
   | { service: "library"; call: LibraryCall }
   | { service: "navigation"; call: NavigationCall }
   | { service: "editing"; call: EditingCall }
-  | { service: "generation"; call: GenerationCall }
   | { service: "contexts"; call: ContextCall }
   | { service: "open" | "close" };
 export interface AtlasRequest {

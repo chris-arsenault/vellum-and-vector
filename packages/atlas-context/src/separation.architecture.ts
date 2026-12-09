@@ -153,14 +153,14 @@ const mapConsumers = [
   "packages/transport/src/mapReader.ts",
 ];
 it("both application generation hosts use the Rust producer", () => {
-  const browser = readFileSync(join(root, "crates/atlas-host/src/browser_job.rs"), "utf8");
-  const native = readFileSync(join(root, "crates/atlas-host/src/native_jobs/run.rs"), "utf8");
+  const browser = readFileSync(join(root, "crates/atlas-host/src/browser_workspace.rs"), "utf8");
+  const native = readFileSync(join(root, "crates/atlas-host/src/native_jobs.rs"), "utf8");
   const worker = readFileSync(join(root, "frontend/src/atlasContext.worker.ts"), "utf8");
-  expect(browser).toContain("generation_execution::run(");
-  expect(native).toContain("native_generation_job::{NativeJob, Services}");
-  expect(native).toContain("request.run(");
-  expect(worker).toContain("new BrowserJobs(engine, maps)");
+  expect(browser).toContain("crate::geology::Workspace");
+  expect(native).toContain("crate::geology::Workspace");
+  expect(worker).toContain("new engine.BrowserWorkspace()");
   for (const path of [
+    "crates/atlas-generation",
     "packages/generation/package.json",
     "packages/application/package.json",
     "packages/name-forge/package.json",
@@ -168,13 +168,6 @@ it("both application generation hosts use the Rust producer", () => {
     "packages/storage-postgres/package.json",
   ])
     expect(existsSync(join(root, path)), path).toBe(false);
-  const hosts = [
-    "crates/atlas-host/src/browser_job.rs",
-    "crates/atlas-host/src/native_generation_job.rs",
-  ]
-    .map((path) => readFileSync(join(root, path), "utf8"))
-    .join("\n");
-  expect(hosts).not.toMatch(/rustNaming|BrowserNaming|callbacks\.name|call\("name"/);
 });
 describe("published building function", () => {
   it("renders a building with its published function throughout the real-scale style tree", () => {

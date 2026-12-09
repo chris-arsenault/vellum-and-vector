@@ -1,14 +1,12 @@
 //! The terrain of an authored map (ADR 0019): the published terrain raster read as a height
 //! grid, edited, conformed to the coast polygons and written back in place. Terrain steps
 //! keep their own undo history beside the feature steps; it lives as long as the host.
-use atlas_generation::publication::authored::{
-    HeightArea, HeightLine, HeightPeak, Rect, Stroke, Terrain,
-};
 use atlas_gis::{
     map_files::MapFiles,
     map_store::{FeatureQuery, MapAccess, Page},
 };
 use atlas_map::{Geometry, Id, LayerSource, MapDescriptor, MapRef, Position};
+use atlas_publication::authored::{HeightArea, HeightLine, HeightPeak, Rect, Stroke, Terrain};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, io, sync::Mutex};
 use ts_rs::TS;
@@ -91,7 +89,7 @@ fn load<S: MapAccess + ?Sized>(
     let LayerSource::Raster(source) = &layer.source else {
         return Err(other("The terrain layer is not a raster"));
     };
-    let grid = atlas_generation::publication::raster::RasterGrid {
+    let grid = atlas_publication::raster::RasterGrid {
         width: source.width,
         height: source.height,
         bounds: layer.bounds,
