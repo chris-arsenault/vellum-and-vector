@@ -47,6 +47,11 @@ impl Stage<'_> {
         let magic = crate::crafts::Magic::read(up)?;
         let opportunities = society::opportunities(up, &magic)?;
         let water = g.settled_water(k, &magic)?;
+        let wildlife = if id == CityProgram::ID {
+            up.optional::<crate::ecology::Wildlife>()?
+        } else {
+            None
+        };
         let input = UrbanInputs {
             kernel: k,
             selection: &selection,
@@ -56,6 +61,7 @@ impl Stage<'_> {
             ways: up.get()?,
             places: up.get()?,
             water: &water,
+            wildlife,
             opportunities: &opportunities,
             height: &height,
         };

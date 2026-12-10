@@ -17,11 +17,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 
+mod catalogue;
 mod character;
 mod layout;
 mod partition;
 mod program;
 mod ways;
+pub use catalogue::*;
 pub use character::*;
 pub use layout::*;
 pub use program::*;
@@ -35,6 +37,7 @@ pub struct UrbanInputs<'a> {
     pub ways: &'a RegionalWays,
     pub places: &'a RegionalPlaces,
     pub water: &'a WaterNetwork,
+    pub wildlife: Option<&'a crate::ecology::Wildlife>,
     pub opportunities: &'a [Opportunity],
     pub height: &'a dyn Fn(Point) -> Result<f64, String>,
 }

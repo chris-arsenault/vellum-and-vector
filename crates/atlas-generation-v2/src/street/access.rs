@@ -257,10 +257,11 @@ fn initial_ways(
             &mut fixed,
             &mut result.reserved,
         )?;
+    } else {
+        result
+            .reserved
+            .extend(i.urban.places.sites.iter().map(|p| p.geometry.clone()));
     }
-    result
-        .reserved
-        .extend(i.urban.places.sites.iter().map(|p| p.geometry.clone()));
     fixed.extend(c.fixed.iter().cloned().map(|w| (w, false)));
 
     Ok(fixed)
@@ -552,13 +553,15 @@ impl Builder<'_, '_> {
             .iter()
             .map(|t| (t.id, pt(t.access)))
             .collect();
-        destinations.extend(
-            i.urban
-                .places
-                .sites
-                .iter()
-                .map(|s| (s.id, s.geometry.clone())),
-        );
+        if i.layout.is_none() {
+            destinations.extend(
+                i.urban
+                    .places
+                    .sites
+                    .iter()
+                    .map(|s| (s.id, s.geometry.clone())),
+            );
+        }
         if let Some(program) = i.program {
             for d in &program.destinations {
                 let reserved = i.layout.and_then(|l| l.works.iter().find(|w| w.id == d.id));

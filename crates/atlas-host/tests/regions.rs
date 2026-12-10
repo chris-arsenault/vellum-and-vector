@@ -66,6 +66,7 @@ fn supplied() -> (RegionInput, RegionQuery, NativeGeos) {
             }],
             anchors: vec![],
             ocean: None,
+            breaks: vec![],
         },
         RegionQuery {
             space_id: id("surface"),
@@ -89,7 +90,7 @@ fn kept(name: &str, bounds: Bounds) -> MapRegion {
     }
 }
 #[test]
-fn whole_islands_and_their_holes_survive_selection() {
+fn interior_holes_are_filled_on_region_selection_and_drawing() {
     let (mut input, query, kernel) = supplied();
     let island = kernel
         .overlay(
@@ -101,18 +102,131 @@ fn whole_islands_and_their_holes_survive_selection() {
         .unwrap();
     input.sources[0].geometry = region(island.clone());
     let result = region_choices(&input, &query, &kernel).unwrap();
-    assert_eq!(result.candidates.len(), 1);
+    assert!(!result.candidates.is_empty());
     let selected = shape(&result.candidates[0].geometry);
     assert!(kernel
         .relation(&selected, &island, Predicate::Covers)
         .unwrap());
-    assert!(!kernel
+    // Interior holes are never preserved on refined child selections.
+    assert!(kernel
         .relation(
             &selected,
             &rectangle(23.0, 23.0, 24.0, 24.0),
-            Predicate::Intersects
+            Predicate::Covers
         )
         .unwrap());
+
+    let drawn = draw_region(
+        &input,
+        &RegionDrawing {
+            query,
+            geometry: island,
+            tolerance: 0.0,
+        },
+        &kernel,
+    )
+    .unwrap()
+    .candidate
+    .unwrap();
+    assert!(kernel
+        .relation(
+            &shape(&drawn.geometry),
+            &rectangle(23.0, 23.0, 24.0, 24.0),
+            Predicate::Covers
+        )
+        .unwrap());
+}
+
+#[test]
+fn coastal_region_includes_adjacent_ocean_instead_of_clipping_at_shoreline() {
+    let (mut input, query, kernel) = supplied();
+    // Ocean covers everything west of x=10 and south of y=10 (plus a coastal bay into the region).
+    let west_sea = rectangle(0.0, 0.0, 10.0, 100.0);
+    let south_sea = rectangle(0.0, 0.0, 100.0, 10.0);
+    let bay = rectangle(10.0, 15.0, 16.0, 25.0);
+    input.ocean = Some(
+        kernel
+            .union_all(&[west_sea, south_sea, bay])
+            .unwrap()
+            .unwrap(),
+    );
+    input.sources[0].name = "Coastal Reach".into();
+    input.sources[0].geometry = region(
+        kernel
+            .overlay(
+                &rectangle(10.0, 10.0, 30.0, 30.0),
+                &rectangle(10.0, 15.0, 16.0, 25.0),
+                Overlay::Difference,
+            )
+            .unwrap()
+            .unwrap(),
+    );
+    let result = region_choices(&input, &query, &kernel).unwrap();
+    let best = shape(&result.candidates[0].geometry);
+    // Framed coastal selection includes the bay AND offshore sea west of x=10.
+    assert!(
+        kernel
+            .relation(
+                &best,
+                &Geometry::Point {
+                    coordinates: Position::xy(13.0, 20.0)
+                },
+                Predicate::Covers
+            )
+            .unwrap(),
+        "coastal bay water should be included in framed region"
+    );
+    assert!(
+        kernel
+            .relation(
+                &best,
+                &Geometry::Point {
+                    coordinates: Position::xy(7.0, 20.0)
+                },
+                Predicate::Covers
+            )
+            .unwrap(),
+        "adjacent offshore ocean should be included instead of clipping flush at coastline"
+    );
+}
+
+#[test]
+fn inland_region_frames_to_nearby_natural_breaks_and_offers_sheet_option() {
+    let (mut input, query, kernel) = supplied();
+    input.sources[0].name = "Highland Realm".into();
+    input.sources[0].geometry = region(rectangle(30.0, 30.0, 50.0, 50.0));
+    // Adjacent small valley to the east (fits inside framing ceiling) and huge distant plain.
+    let east_valley = rectangle(50.0, 32.0, 56.0, 48.0);
+    let huge_plain = rectangle(0.0, 0.0, 30.0, 100.0);
+    input.breaks = vec![region(east_valley), region(huge_plain)];
+    let query = RegionQuery {
+        position: Some(Position::xy(40.0, 40.0)),
+        ..query
+    };
+    let result = region_choices(&input, &query, &kernel).unwrap();
+    assert!(
+        result.candidates.len() >= 2,
+        "expected both natural feature-broken frame and rectangular sheet option, got {}",
+        result.candidates.len()
+    );
+    // Top candidate uses the neighboring natural break (east_valley) without swallowing the whole map.
+    let natural = shape(&result.candidates[0].geometry);
+    assert!(
+        kernel
+            .relation(
+                &natural,
+                &Geometry::Point {
+                    coordinates: Position::xy(54.0, 40.0)
+                },
+                Predicate::Covers
+            )
+            .unwrap(),
+        "natural frame should include adjacent bordering feature break"
+    );
+    assert!(
+        result.candidates.iter().any(|c| c.name.contains("sheet")),
+        "rectangular sheet alternative should also be offered"
+    );
 }
 #[test]
 fn oversized_landmasses_offer_local_districts_and_the_whole_shape() {

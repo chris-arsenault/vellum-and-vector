@@ -144,6 +144,11 @@ export type RegionInput = {
    * None means no shoreline information; an empty collection means surveyed dry land.
    */
   ocean: Geometry | null;
+  /**
+   * Neighboring natural feature polygons (regions, landforms, basins, lakes) used as
+   * feature breaks when framing a selected region beyond its raw outline.
+   */
+  breaks: Array<RegionGeometry>;
 };
 
 export type PublicationState = "incomplete" | "complete";

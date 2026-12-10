@@ -48,6 +48,26 @@ pub enum WorldScope {
     RegionOnly,
 }
 
+/// How a regional landmark appears inside a City map's urban program.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UrbanPlaceRole {
+    /// Wonder-scale monument or strategic seat carrying a true city-scale reservation.
+    MajorWork,
+    /// Prominent urban POI acting as a route/focal anchor without carving a large void.
+    Hotspot,
+    /// Extractive, rural, or battlefield feature that remains outside urban reservations.
+    Outskirt,
+}
+
+/// Preferred city-scale siting bias for an urban work or landmark.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UrbanSitePreference {
+    Central,
+    HighGround,
+    Waterfront,
+    Edge,
+}
+
 /// Declarative specification for one [`PlaceKind`].
 #[derive(Clone, Copy, Debug)]
 pub struct PlaceKindSpec {
@@ -62,6 +82,14 @@ pub struct PlaceKindSpec {
     pub excavates: bool,
     /// Default burial-brine weight when this kind carries a mass-death record.
     pub death_brine: Option<f64>,
+    /// How this kind is classified on a City map (single source of truth for PlaceKind).
+    pub urban_role: UrbanPlaceRole,
+    /// True city-scale footprint range `[min, max]` in square metres (never world-scale symbol ovals).
+    pub urban_area_m2: [f64; 2],
+    /// Urban reach radius in metres across which this work draws traffic and prestige.
+    pub urban_influence_m: f64,
+    /// Preferred site character when sited or snapped inside a City map.
+    pub site_preference: UrbanSitePreference,
 }
 
 pub const PLACE_SPECS: &[PlaceKindSpec] = &[
@@ -74,6 +102,10 @@ pub const PLACE_SPECS: &[PlaceKindSpec] = &[
         clears_cover: false,
         excavates: false,
         death_brine: None,
+        urban_role: UrbanPlaceRole::MajorWork,
+        urban_area_m2: [8_000., 30_000.],
+        urban_influence_m: 420.,
+        site_preference: UrbanSitePreference::Waterfront,
     },
     PlaceKindSpec {
         kind: PlaceKind::Quarry,
@@ -84,6 +116,10 @@ pub const PLACE_SPECS: &[PlaceKindSpec] = &[
         clears_cover: true,
         excavates: true,
         death_brine: None,
+        urban_role: UrbanPlaceRole::Outskirt,
+        urban_area_m2: [0., 0.],
+        urban_influence_m: 0.,
+        site_preference: UrbanSitePreference::Edge,
     },
     PlaceKindSpec {
         kind: PlaceKind::Mine,
@@ -95,6 +131,10 @@ pub const PLACE_SPECS: &[PlaceKindSpec] = &[
         clears_cover: false,
         excavates: false,
         death_brine: None,
+        urban_role: UrbanPlaceRole::Outskirt,
+        urban_area_m2: [0., 0.],
+        urban_influence_m: 0.,
+        site_preference: UrbanSitePreference::Edge,
     },
     PlaceKindSpec {
         kind: PlaceKind::Sanctuary,
@@ -105,6 +145,10 @@ pub const PLACE_SPECS: &[PlaceKindSpec] = &[
         clears_cover: false,
         excavates: false,
         death_brine: None,
+        urban_role: UrbanPlaceRole::MajorWork,
+        urban_area_m2: [6_000., 22_000.],
+        urban_influence_m: 380.,
+        site_preference: UrbanSitePreference::HighGround,
     },
     PlaceKindSpec {
         kind: PlaceKind::Temple,
@@ -115,6 +159,10 @@ pub const PLACE_SPECS: &[PlaceKindSpec] = &[
         clears_cover: false,
         excavates: false,
         death_brine: None,
+        urban_role: UrbanPlaceRole::MajorWork,
+        urban_area_m2: [4_500., 18_000.],
+        urban_influence_m: 340.,
+        site_preference: UrbanSitePreference::HighGround,
     },
     PlaceKindSpec {
         kind: PlaceKind::Waystation,
@@ -125,6 +173,10 @@ pub const PLACE_SPECS: &[PlaceKindSpec] = &[
         clears_cover: false,
         excavates: false,
         death_brine: None,
+        urban_role: UrbanPlaceRole::Outskirt,
+        urban_area_m2: [0., 0.],
+        urban_influence_m: 0.,
+        site_preference: UrbanSitePreference::Edge,
     },
     PlaceKindSpec {
         kind: PlaceKind::MarketHall,
@@ -135,6 +187,10 @@ pub const PLACE_SPECS: &[PlaceKindSpec] = &[
         clears_cover: false,
         excavates: false,
         death_brine: None,
+        urban_role: UrbanPlaceRole::Hotspot,
+        urban_area_m2: [1_200., 3_500.],
+        urban_influence_m: 240.,
+        site_preference: UrbanSitePreference::Central,
     },
     PlaceKindSpec {
         kind: PlaceKind::FerryLanding,
@@ -145,6 +201,10 @@ pub const PLACE_SPECS: &[PlaceKindSpec] = &[
         clears_cover: false,
         excavates: false,
         death_brine: None,
+        urban_role: UrbanPlaceRole::Hotspot,
+        urban_area_m2: [600., 1_600.],
+        urban_influence_m: 180.,
+        site_preference: UrbanSitePreference::Waterfront,
     },
     PlaceKindSpec {
         kind: PlaceKind::BurialGround,
@@ -155,6 +215,10 @@ pub const PLACE_SPECS: &[PlaceKindSpec] = &[
         clears_cover: false,
         excavates: false,
         death_brine: Some(BURIAL_SALT_RITE_BRINE),
+        urban_role: UrbanPlaceRole::Outskirt,
+        urban_area_m2: [0., 0.],
+        urban_influence_m: 0.,
+        site_preference: UrbanSitePreference::Edge,
     },
     PlaceKindSpec {
         kind: PlaceKind::Academy,
@@ -165,6 +229,10 @@ pub const PLACE_SPECS: &[PlaceKindSpec] = &[
         clears_cover: false,
         excavates: false,
         death_brine: None,
+        urban_role: UrbanPlaceRole::Hotspot,
+        urban_area_m2: [1_500., 3_500.],
+        urban_influence_m: 260.,
+        site_preference: UrbanSitePreference::HighGround,
     },
     PlaceKindSpec {
         kind: PlaceKind::ForgeHall,
@@ -175,6 +243,10 @@ pub const PLACE_SPECS: &[PlaceKindSpec] = &[
         clears_cover: false,
         excavates: false,
         death_brine: None,
+        urban_role: UrbanPlaceRole::Hotspot,
+        urban_area_m2: [1_000., 2_800.],
+        urban_influence_m: 220.,
+        site_preference: UrbanSitePreference::Edge,
     },
     PlaceKindSpec {
         kind: PlaceKind::IceArchive,
@@ -185,6 +257,10 @@ pub const PLACE_SPECS: &[PlaceKindSpec] = &[
         clears_cover: false,
         excavates: false,
         death_brine: None,
+        urban_role: UrbanPlaceRole::Hotspot,
+        urban_area_m2: [1_200., 3_000.],
+        urban_influence_m: 240.,
+        site_preference: UrbanSitePreference::HighGround,
     },
     PlaceKindSpec {
         kind: PlaceKind::SoundingStation,
@@ -195,6 +271,10 @@ pub const PLACE_SPECS: &[PlaceKindSpec] = &[
         clears_cover: false,
         excavates: false,
         death_brine: None,
+        urban_role: UrbanPlaceRole::Hotspot,
+        urban_area_m2: [800., 2_200.],
+        urban_influence_m: 200.,
+        site_preference: UrbanSitePreference::Waterfront,
     },
     PlaceKindSpec {
         kind: PlaceKind::OathCourt,
@@ -205,6 +285,10 @@ pub const PLACE_SPECS: &[PlaceKindSpec] = &[
         clears_cover: false,
         excavates: false,
         death_brine: None,
+        urban_role: UrbanPlaceRole::Hotspot,
+        urban_area_m2: [1_000., 2_600.],
+        urban_influence_m: 220.,
+        site_preference: UrbanSitePreference::Central,
     },
     PlaceKindSpec {
         kind: PlaceKind::HealingSpring,
@@ -215,6 +299,10 @@ pub const PLACE_SPECS: &[PlaceKindSpec] = &[
         clears_cover: false,
         excavates: false,
         death_brine: None,
+        urban_role: UrbanPlaceRole::Hotspot,
+        urban_area_m2: [800., 2_400.],
+        urban_influence_m: 220.,
+        site_preference: UrbanSitePreference::Waterfront,
     },
     PlaceKindSpec {
         kind: PlaceKind::DoorHouse,
@@ -225,6 +313,10 @@ pub const PLACE_SPECS: &[PlaceKindSpec] = &[
         clears_cover: false,
         excavates: false,
         death_brine: None,
+        urban_role: UrbanPlaceRole::Hotspot,
+        urban_area_m2: [900., 2_500.],
+        urban_influence_m: 260.,
+        site_preference: UrbanSitePreference::Central,
     },
     PlaceKindSpec {
         kind: PlaceKind::Palace,
@@ -235,6 +327,10 @@ pub const PLACE_SPECS: &[PlaceKindSpec] = &[
         clears_cover: false,
         excavates: false,
         death_brine: None,
+        urban_role: UrbanPlaceRole::MajorWork,
+        urban_area_m2: [8_000., 32_000.],
+        urban_influence_m: 480.,
+        site_preference: UrbanSitePreference::HighGround,
     },
     PlaceKindSpec {
         kind: PlaceKind::Fortress,
@@ -245,6 +341,10 @@ pub const PLACE_SPECS: &[PlaceKindSpec] = &[
         clears_cover: false,
         excavates: false,
         death_brine: None,
+        urban_role: UrbanPlaceRole::MajorWork,
+        urban_area_m2: [6_000., 26_000.],
+        urban_influence_m: 440.,
+        site_preference: UrbanSitePreference::HighGround,
     },
     PlaceKindSpec {
         kind: PlaceKind::Battlefield,
@@ -255,6 +355,10 @@ pub const PLACE_SPECS: &[PlaceKindSpec] = &[
         clears_cover: false,
         excavates: false,
         death_brine: Some(BATTLEFIELD_BRINE),
+        urban_role: UrbanPlaceRole::Outskirt,
+        urban_area_m2: [0., 0.],
+        urban_influence_m: 0.,
+        site_preference: UrbanSitePreference::Edge,
     },
     PlaceKindSpec {
         kind: PlaceKind::Ruin,
@@ -265,6 +369,10 @@ pub const PLACE_SPECS: &[PlaceKindSpec] = &[
         clears_cover: false,
         excavates: false,
         death_brine: Some(CATASTROPHE_RUIN_BRINE),
+        urban_role: UrbanPlaceRole::Outskirt,
+        urban_area_m2: [0., 0.],
+        urban_influence_m: 0.,
+        site_preference: UrbanSitePreference::Edge,
     },
     PlaceKindSpec {
         kind: PlaceKind::GreatWork,
@@ -275,6 +383,10 @@ pub const PLACE_SPECS: &[PlaceKindSpec] = &[
         clears_cover: false,
         excavates: false,
         death_brine: None,
+        urban_role: UrbanPlaceRole::MajorWork,
+        urban_area_m2: [9_000., 35_000.],
+        urban_influence_m: 520.,
+        site_preference: UrbanSitePreference::Central,
     },
     PlaceKindSpec {
         kind: PlaceKind::Dam,
@@ -285,6 +397,10 @@ pub const PLACE_SPECS: &[PlaceKindSpec] = &[
         clears_cover: true,
         excavates: false,
         death_brine: None,
+        urban_role: UrbanPlaceRole::Outskirt,
+        urban_area_m2: [0., 0.],
+        urban_influence_m: 0.,
+        site_preference: UrbanSitePreference::Waterfront,
     },
 ];
 

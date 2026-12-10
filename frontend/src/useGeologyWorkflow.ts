@@ -21,11 +21,13 @@ function childGeology(
   const start: GeologyStart = { action: "start", selection };
   if (city) {
     start.local = { kind: "city" };
+    if (city.framing) start.framing = city.framing;
     // Point settlements supply only a click outline. Use the normal city-map extent.
     if (!selection.featureIds.length) start.centeredWidth = 6000;
   } else if (real) {
     const district = selection.regionPath.length > 0;
-    start.local = { kind: district ? "street" : "ground", hexSize: real.hexSize };
+    const street = district || selection.featureIds.length > 0;
+    start.local = { kind: street ? "street" : "ground", hexSize: real.hexSize };
     if (!district) start.centeredWidth = realScaleFrame(real).width;
   }
   return start;

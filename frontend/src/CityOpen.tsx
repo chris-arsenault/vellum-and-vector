@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { CityChoice, MapDescriptor, RealScaleChoice, RegionSelection } from "@atlas/map";
 import type { PublishedFeature } from "./publishedAppearance";
-import { citySelection, districtChoice, districtSelection } from "./cityMaps";
+import { citySelection, districtChoice, districtSelection, streetSelection } from "./cityMaps";
 
 interface Props {
   map: MapDescriptor;
@@ -13,28 +13,51 @@ interface Props {
     city?: CityChoice
   ): void;
 }
-/** Opens a settlement's city map, or one of a city map's districts as its own map. */
+/** Opens a city map for city-scale settlements, or directly opens Street view for smaller towns and districts. */
 export function CityOpen({ map, feature, open }: Props) {
   const [name, setName] = useState(feature.name);
+  const [countryside, setCountryside] = useState(true);
   const city = citySelection(map, feature);
+  const street = streetSelection(map, feature);
   const district = districtSelection(map, feature);
-  if (!city && !district) return null;
+  if (!city && !street && !district) return null;
+  const label = city
+    ? "Generate city map"
+    : street
+      ? "Generate street map"
+      : "Generate district map";
   return (
     <div className="city-refinement-action">
       <label>
         Map name
         <input value={name} onChange={(event) => setName(event.target.value)} />
       </label>
+      {city && (
+        <label>
+          <input
+            type="checkbox"
+            checked={countryside}
+            onChange={(event) => setCountryside(event.target.checked)}
+          />
+          Include surrounding countryside
+        </label>
+      )}
       <button
         className="primary"
         type="button"
         disabled={!name.trim()}
         onClick={() => {
-          if (city) open(city.selection, name.trim(), undefined, city.city);
-          else if (district) open(district, name.trim(), districtChoice);
+          if (city) {
+            const framing = countryside ? "sheet" : "outline";
+            open(city.selection, name.trim(), undefined, { ...city.city, framing });
+          } else if (street) {
+            open(street.selection, name.trim(), street.realScale);
+          } else if (district) {
+            open(district, name.trim(), districtChoice);
+          }
         }}
       >
-        {city ? "Generate city map" : "Generate district map"}
+        {label}
       </button>
     </div>
   );

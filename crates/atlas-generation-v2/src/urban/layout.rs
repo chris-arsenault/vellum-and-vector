@@ -269,7 +269,7 @@ fn reserve(
     let k = input.kernel;
     let mut excluded = reservation_exclusions(input, s, body, c, water, out)?;
     for d in destinations {
-        if out.iter().any(|w| w.id == d.id) {
+        if d.kind == DestinationKind::Hotspot || out.iter().any(|w| w.id == d.id) {
             continue;
         }
         let Some(g) = reservation(input, d, body, c, excluded.as_ref())? else {
@@ -282,7 +282,7 @@ fn reserve(
         out.push(CityWork {
             id: d.id,
             settlement: s.id,
-            kind: if d.park {
+            kind: if d.is_park() {
                 WorkKind::Park
             } else {
                 WorkKind::Reservation
@@ -346,13 +346,21 @@ fn reservation(
     let k = input.kernel;
     let source = input.places.sites.iter().find(|p| Some(p.id) == d.source);
     let radius =
-        (d.area_m2 * (if d.park { c.park_scale } else { 1. }) / std::f64::consts::PI).sqrt();
+        (d.area_m2 * (if d.is_park() { c.park_scale } else { 1. }) / std::f64::consts::PI).sqrt();
     if radius <= 0. {
         return Ok(None);
     }
     let geometry = match source {
-        Some(p) if k.area(&p.geometry)? > 0. => p.geometry.clone(),
-        _ => k
+        Some(p) => {
+            let src_area = k.area(&p.geometry)?;
+            if src_area > 0. && src_area <= d.area_m2 * 1.5 {
+                p.geometry.clone()
+            } else {
+                k.buffer(&point(d.center), radius)?
+                    .ok_or("City reservation lacks an extent")?
+            }
+        }
+        None => k
             .buffer(&point(d.center), radius)?
             .ok_or("City reservation lacks an extent")?,
     };

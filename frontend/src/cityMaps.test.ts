@@ -1,19 +1,24 @@
 import { describe, expect, it } from "vitest";
 import type { MapDescriptor, RegionGeometry } from "@atlas/map";
 import type { PublishedFeature } from "./publishedAppearance";
-import { citySelection, districtChoice, districtSelection } from "./cityMaps";
+import { citySelection, districtChoice, districtSelection, streetSelection } from "./cityMaps";
 
 const map = {
   reference: { mapId: "region", revision: "one" },
   realScale: null,
 } as unknown as MapDescriptor;
-function feature(kind: string, geometry: PublishedFeature["geometry"]): PublishedFeature {
+function feature(
+  kind: string,
+  geometry: PublishedFeature["geometry"],
+  attributes?: Record<string, unknown>
+): PublishedFeature {
   return {
     id: `${kind}-1`,
     spaceId: "surface",
     name: "Rivassanrema",
     kind,
     geometry,
+    attributes,
   } as unknown as PublishedFeature;
 }
 const square: RegionGeometry = {
@@ -30,23 +35,50 @@ const square: RegionGeometry = {
 };
 
 describe("city and district maps", () => {
-  it("a settlement on a regional map opens a city map at that settlement", () => {
-    const opened = citySelection(
-      map,
-      feature("settlement", { type: "Point", coordinates: [5, 7] })
+  it("a city-scale settlement on a regional map opens a city map at that settlement", () => {
+    const cityFeature = feature(
+      "settlement",
+      { type: "Point", coordinates: [5, 7] },
+      { order: "city", population: 33_800, cityMapEligible: true }
     );
+    const opened = citySelection(map, cityFeature);
     expect(opened?.city).toEqual({ settlement: "settlement-1" });
     expect(opened?.selection.parent).toEqual(map.reference);
     expect(opened?.selection.regionPath).toEqual([]);
+    expect(streetSelection(map, cityFeature)).toBeNull();
     // A real-scale map's settlements are already its towns.
     expect(
       citySelection(
         { ...map, realScale: {} } as unknown as MapDescriptor,
-        feature("settlement", { type: "Point", coordinates: [5, 7] })
+        cityFeature
       )
     ).toBeNull();
     expect(citySelection(map, feature("district", square))).toBeNull();
     expect(citySelection(map, feature("settlement", square))?.selection.geometry).toEqual(square);
+  });
+
+  it("hamlets and small towns skip the city phase and open directly in street view", () => {
+    const hamlet = feature(
+      "settlement",
+      { type: "Point", coordinates: [5, 7] },
+      { order: "village", population: 300, cityMapEligible: false }
+    );
+    expect(citySelection(map, hamlet)).toBeNull();
+    const hamletStreet = streetSelection(map, hamlet);
+    expect(hamletStreet?.realScale).toEqual({ kind: "ground", hexSize: "10m", hexesAcross: 80 });
+    expect(hamletStreet?.selection.featureIds).toEqual(["settlement-1"]);
+
+    const smallTown = feature(
+      "settlement",
+      { type: "Point", coordinates: [5, 7] },
+      { order: "marketTown", population: 3_150, cityMapEligible: false }
+    );
+    expect(citySelection(map, smallTown)).toBeNull();
+    expect(streetSelection(map, smallTown)?.realScale).toEqual({
+      kind: "ground",
+      hexSize: "30m",
+      hexesAcross: 60,
+    });
   });
 
   it("a city map's district opens a real-scale map over its own outline", () => {

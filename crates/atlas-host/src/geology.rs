@@ -116,6 +116,20 @@ impl Draft {
         self.invalidate_earthworks(&previous)
     }
 }
+/// How a refined child map frames the ground around its selected subject.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SelectionFraming {
+    /// Smart default: cities open on a surrounding-countryside sheet, districts open with
+    /// modest cross-border context, and regions keep their framed selection without holes.
+    #[default]
+    Auto,
+    /// Rectangular atlas sheet padded around the selection.
+    Sheet,
+    /// Tight hole-free outline of the selected subject (opt-out of city countryside).
+    Outline,
+}
+
 #[derive(Deserialize)]
 #[serde(
     tag = "action",
@@ -134,6 +148,8 @@ pub enum Action {
         selection: Option<Box<RegionSelection>>,
         local: Option<LocalScale>,
         centered_width: Option<f64>,
+        #[serde(default)]
+        framing: SelectionFraming,
     },
     Available {
         map: MapRef,
@@ -145,6 +161,8 @@ pub enum Action {
         viewer: bool,
         local: Option<LocalScale>,
         centered_width: Option<f64>,
+        #[serde(default)]
+        framing: SelectionFraming,
         quality: Option<Quality>,
         adaptive: Option<u8>,
         geography: Option<Geography>,
@@ -274,6 +292,8 @@ fn selection_chart(
     parent: &atlas_map::MapDescriptor,
     k: &dyn SpatialKernel,
     centered_width: Option<f64>,
+    local: Option<LocalScale>,
+    framing: SelectionFraming,
 ) -> io::Result<Geometry> {
     use atlas_publication::features::chart::{working, Chart};
     let space = parent
@@ -303,26 +323,72 @@ fn selection_chart(
     if !atlas_map::regions::contains_outline(&domain, &shape, k).map_err(error)? {
         return Err(error("Region extends beyond its parent map"));
     }
+    let shape = atlas_map::regions::without_holes(&shape, k).map_err(error)?;
     let bounds = chart.compact_bounds(&shape, k).map_err(error)?;
+    let clip_rect = |frame: Bounds| -> io::Result<Geometry> {
+        let mask = working(&domain, frame, space.periodic_width, k).map_err(error)?;
+        let clipped = k
+            .clip_by_rect(&mask, frame)
+            .map_err(error)?
+            .and_then(atlas_map::regions::polygon)
+            .ok_or_else(|| error("Local frame lies outside parent"))?;
+        atlas_map::regions::without_holes(&clipped, k).map_err(error)
+    };
     if let Some(width) = centered_width {
         if !width.is_finite() || width <= 0. {
             return Err(error("Local frame width must be finite and positive"));
         }
         let (x, y) = ((bounds.0 + bounds.2) / 2., (bounds.1 + bounds.3) / 2.);
-        let frame = Bounds(
+        return clip_rect(Bounds(
             x - width / 2.,
             y - width * 0.375,
             x + width / 2.,
             y + width * 0.375,
-        );
-        let mask = working(&domain, frame, space.periodic_width, k).map_err(error)?;
-        return k
-            .clip_by_rect(&mask, frame)
-            .map_err(error)?
-            .and_then(atlas_map::regions::polygon)
-            .ok_or_else(|| error("Local frame lies outside parent"));
+        ));
     }
-    working(&shape, bounds, space.periodic_width, k).map_err(error)
+    let span_x = bounds.2 - bounds.0;
+    let span_y = bounds.3 - bounds.1;
+    let span = span_x.max(span_y);
+    let (cx, cy) = ((bounds.0 + bounds.2) / 2., (bounds.1 + bounds.3) / 2.);
+    match (local, framing) {
+        (Some(LocalScale::City), SelectionFraming::Sheet) => {
+            let w = (span * 2.1).clamp(4_500., 18_000.);
+            let h = (span * 1.85).clamp(3_800., 15_000.);
+            return clip_rect(Bounds(cx - w / 2., cy - h / 2., cx + w / 2., cy + h / 2.));
+        }
+        (Some(LocalScale::City), SelectionFraming::Auto)
+            if !selection.feature_ids.is_empty()
+                || !selection.region_path.is_empty()
+                || span < 4_200. =>
+        {
+            let w = (span * 2.1).clamp(4_500., 18_000.);
+            let h = (span * 1.85).clamp(3_800., 15_000.);
+            return clip_rect(Bounds(cx - w / 2., cy - h / 2., cx + w / 2., cy + h / 2.));
+        }
+        (Some(LocalScale::Street { .. }), SelectionFraming::Auto | SelectionFraming::Sheet)
+            if !selection.region_path.is_empty() =>
+        {
+            let pad = (span * 0.14).clamp(60., 350.);
+            return clip_rect(Bounds(
+                bounds.0 - pad,
+                bounds.1 - pad,
+                bounds.2 + pad,
+                bounds.3 + pad,
+            ));
+        }
+        (_, SelectionFraming::Sheet) => {
+            let pad = span_x.hypot(span_y) * 0.16;
+            return clip_rect(Bounds(
+                bounds.0 - pad,
+                bounds.1 - pad,
+                bounds.2 + pad,
+                bounds.3 + pad,
+            ));
+        }
+        _ => {}
+    }
+    let framed = working(&shape, bounds, space.periodic_width, k).map_err(error)?;
+    atlas_map::regions::without_holes(&framed, k).map_err(error)
 }
 fn child_scale(
     prior: Scale,
@@ -359,6 +425,7 @@ enum EstimateGround<'a> {
     Selection {
         selection: &'a RegionSelection,
         centered_width: Option<f64>,
+        framing: SelectionFraming,
     },
     Adopted(&'a MapRef),
     World(Option<Bounds>),
@@ -368,6 +435,7 @@ impl<'a> EstimateGround<'a> {
     fn of(
         selection: Option<&'a RegionSelection>,
         centered_width: Option<f64>,
+        framing: SelectionFraming,
         adopt: Option<&'a MapRef>,
         frame: Option<Bounds>,
     ) -> Self {
@@ -375,6 +443,7 @@ impl<'a> EstimateGround<'a> {
             (Some(selection), _) => Self::Selection {
                 selection,
                 centered_width,
+                framing,
             },
             (None, Some(source)) => Self::Adopted(source),
             (None, None) => Self::World(frame),
@@ -394,13 +463,15 @@ fn sampling_estimate(
         EstimateGround::Selection {
             selection,
             centered_width,
+            framing,
         } => {
             let parent = store.open(&selection.parent)?;
             let kernel = NativeGeos::new(parent.spaces[0].precision).map_err(error)?;
-            let shape = selection_chart(selection, &parent, &kernel, centered_width)?;
-            let area = kernel.area(&shape).map_err(error)?;
             let (prior, parent_local) = storage::sampling(root, &selection.parent)?;
             let local = child_local(parent_local, local);
+            let shape =
+                selection_chart(selection, &parent, &kernel, centered_width, local, framing)?;
+            let area = kernel.area(&shape).map_err(error)?;
             let scale = child_scale(
                 prior,
                 area,
@@ -480,12 +551,19 @@ impl Workspace {
                 selection,
                 local,
                 centered_width,
+                framing,
             } => sampling_estimate(
                 store,
                 root,
                 quality,
                 adaptive,
-                EstimateGround::of(selection.as_deref(), centered_width, adopt.as_ref(), frame),
+                EstimateGround::of(
+                    selection.as_deref(),
+                    centered_width,
+                    framing,
+                    adopt.as_ref(),
+                    frame,
+                ),
                 local,
             ),
             Action::Available { map } => Ok(json!(storage::available(root, &map))),
@@ -495,6 +573,7 @@ impl Workspace {
                 viewer,
                 local,
                 centered_width,
+                framing,
                 quality,
                 adaptive,
                 geography,
@@ -537,7 +616,14 @@ impl Workspace {
                     ancestor.update_processes()?;
                     let local = child_local(ancestor.settings.local, local);
                     let kernel = ancestor.kernel()?;
-                    let shape = selection_chart(&selection, &parent, &kernel, centered_width)?;
+                    let shape = selection_chart(
+                        &selection,
+                        &parent,
+                        &kernel,
+                        centered_width,
+                        local,
+                        framing,
+                    )?;
                     let scale = child_scale(
                         ancestor.settings.scale,
                         kernel.area(&shape).map_err(error)?,
@@ -1002,4 +1088,113 @@ fn preview_corridors(
         }
     }
     Ok(corridors)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use atlas_map::regions::{as_region, rectangle};
+    use atlas_map::spatial::Overlay;
+
+    fn parent_map(bounds: Bounds) -> (atlas_map::MapDescriptor, Id) {
+        let space_id = Id::from_name("surface");
+        let parent = serde_json::from_value(json!({
+            "reference": {"mapId": Id::from_name("parent"), "revision": Id::from_name("r1")},
+            "worldId": Id::from_name("world"),
+            "name": "Parent",
+            "primarySpaceId": space_id,
+            "profile": "region",
+            "footprint": rectangle(bounds),
+            "bounds": bounds,
+            "parent": null,
+            "state": "complete",
+            "layers": [],
+            "regionScale": {"level": 1, "nextArea": 1e8, "subdivision": 7, "minimumWidth": 100.0, "enabled": true},
+            "spaces": [{
+                "id": space_id,
+                "parentSpaceId": null,
+                "bounds": bounds,
+                "metresPerUnit": 1.0,
+                "precision": 0.01,
+                "periodicWidth": null,
+                "frame": {"origin": [0, 0, 0], "rotation": 0, "floor": null}
+            }]
+        }))
+        .unwrap();
+        (parent, space_id)
+    }
+
+    #[test]
+    fn city_selection_includes_countryside_by_default_and_allows_tight_outline_opt_out() {
+        let (parent, space_id) = parent_map(Bounds(0., 0., 50_000., 50_000.));
+        let kernel = NativeGeos::new(0.01).unwrap();
+        // A 2.4 × 2.4 km settlement envelope selected as a polygon feature.
+        let city_poly = rectangle(Bounds(20_000., 20_000., 22_400., 22_400.));
+        let selection = RegionSelection {
+            parent: parent.reference.clone(),
+            space_id,
+            geometry: as_region(city_poly.clone()).unwrap(),
+            feature_ids: vec![Id::from_name("oswich")],
+            region_path: vec![],
+        };
+
+        let auto_frame = selection_chart(
+            &selection,
+            &parent,
+            &kernel,
+            None,
+            Some(LocalScale::City),
+            SelectionFraming::Auto,
+        )
+        .unwrap();
+        let auto_area = kernel.area(&auto_frame).unwrap();
+        let city_area = kernel.area(&city_poly).unwrap();
+        assert!(
+            auto_area > city_area * 3.0,
+            "default city framing must include generous surrounding countryside: city={city_area}, auto={auto_area}"
+        );
+
+        let tight = selection_chart(
+            &selection,
+            &parent,
+            &kernel,
+            None,
+            Some(LocalScale::City),
+            SelectionFraming::Outline,
+        )
+        .unwrap();
+        let tight_area = kernel.area(&tight).unwrap();
+        assert!(
+            (tight_area - city_area).abs() < 10.0,
+            "explicit Outline framing must opt out of countryside expansion: city={city_area}, tight={tight_area}"
+        );
+
+        // Interior holes in any selection are always filled.
+        let donut = kernel
+            .overlay(
+                &rectangle(Bounds(10_000., 10_000., 16_000., 16_000.)),
+                &rectangle(Bounds(12_000., 12_000., 14_000., 14_000.)),
+                Overlay::Difference,
+            )
+            .unwrap()
+            .unwrap();
+        let donut_sel = RegionSelection {
+            geometry: as_region(donut).unwrap(),
+            feature_ids: vec![],
+            ..selection
+        };
+        let framed = selection_chart(
+            &donut_sel,
+            &parent,
+            &kernel,
+            None,
+            None,
+            SelectionFraming::Outline,
+        )
+        .unwrap();
+        assert!(
+            (kernel.area(&framed).unwrap() - 36_000_000.0).abs() < 10.0,
+            "selection_chart must never emit interior holes"
+        );
+    }
 }

@@ -102,6 +102,7 @@ impl Town {
             ways: &self.ways,
             places: &self.places,
             water: &self.water,
+            wildlife: None,
             opportunities: &[],
             height: &|p| Ok(9. + 0.01 * p[1]),
         }

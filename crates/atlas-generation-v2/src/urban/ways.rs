@@ -134,8 +134,8 @@ impl WaySurvey<'_, '_> {
         for d in destinations {
             if let Some(w) = reserves.iter().find(|w| w.id == d.id) {
                 anchors.push((d.center, 1.2, w.id));
-            } else if d.area_m2 == 0. {
-                anchors.push((d.center, 1., d.id));
+            } else if let Some(weight) = unreserved_anchor_weight(d) {
+                anchors.push((d.center, weight, d.id));
             }
         }
         let origin = ds
@@ -474,4 +474,14 @@ fn shortest(
         }
     }
     vec![]
+}
+
+fn unreserved_anchor_weight(d: &Destination) -> Option<f64> {
+    if d.kind == DestinationKind::Hotspot {
+        Some(0.85)
+    } else if d.area_m2 == 0. {
+        Some(1.)
+    } else {
+        None
+    }
 }

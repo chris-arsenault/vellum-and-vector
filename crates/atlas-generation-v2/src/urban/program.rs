@@ -1,6 +1,43 @@
 use super::*;
+use crate::{
+    civilization::{
+        catalogues::places::{place_spec, UrbanPlaceRole, UrbanSitePreference},
+        PlaceKind,
+    },
+    crafts::Craft,
+};
+
+/// Maximum distance (m) from dry urban ground within which a waterfront regional place
+/// (e.g., Harbor or FerryLanding sited on the water edge) is snapped to the nearest dry bank.
+const WATERFRONT_SNAP_M: f64 = 250.;
+/// Minimum spacing (m) between hotspot POIs inside the same city.
+const HOTSPOT_SPACING_M: f64 = 120.;
+
+/// Structural kind of an intended city destination.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DestinationKind {
+    /// Wonder-scale or monumental city-wide work that reserves its own footprint.
+    #[default]
+    MajorWork,
+    /// Prominent everyday or specialized POI anchor (route/street focus, no city-scale void).
+    Hotspot,
+    /// Principal city park or green common.
+    Park,
+}
+
+/// Construction / preservation state of a major city work.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CompletionState {
+    #[default]
+    Standing,
+    UnderConstruction,
+    Ruined,
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DistrictProgram {
     pub id: Id,
     pub settlement: Id,
@@ -10,23 +47,54 @@ pub struct DistrictProgram {
     pub role: EconomicRole,
     pub social: SocialCharacter,
     pub traits: Vec<SupportedTrait>,
-    pub civic_order: f64,
+    pub civic_order: CivicOrder,
+    pub posture: OrderPosture,
     pub demand: Demand,
+    #[serde(default)]
+    pub causes: Vec<String>,
 }
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Destination {
     pub id: Id,
     pub settlement: Id,
     pub center: Point,
     pub area_m2: f64,
+    #[serde(default)]
+    pub kind: DestinationKind,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub influence_m: f64,
+    #[serde(default)]
+    pub completion: CompletionState,
+    #[serde(default)]
     pub park: bool,
     pub source: Option<Id>,
+    #[serde(default)]
+    pub cause: String,
 }
+impl Destination {
+    pub fn is_park(&self) -> bool {
+        self.kind == DestinationKind::Park || self.park
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CityProgram {
+    #[serde(default)]
+    pub charters: Vec<CityCharter>,
     pub districts: Vec<DistrictProgram>,
     pub destinations: Vec<Destination>,
 }
+impl CityProgram {
+    pub fn charter(&self, settlement: Id) -> Option<&CityCharter> {
+        self.charters.iter().find(|c| c.settlement == settlement)
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DistrictRequest {
     pub id: Id,
@@ -36,15 +104,23 @@ pub struct DistrictRequest {
     pub role: Option<EconomicRole>,
     pub social: Option<SocialCharacter>,
 }
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ProgramControls {
-    pub catchment_m: f64,
+    /// Dimensionless multiplier on physical city-scaled ward reach (default `1.0`).
+    /// Values above `1.0` pack more wards into the same city; below `1.0` yield fewer, broader wards.
+    pub catchment_scale: f64,
+    /// Optional explicit author override for ward catchment in metres.
+    pub catchment_m: Option<f64>,
     pub density: f64,
     pub use_mix: f64,
     pub diversity: f64,
-    pub civic_order: f64,
     pub trait_prevalence: f64,
+    /// Optional author lock on the city's civic order.
+    pub civic_order: Option<CivicOrder>,
+    /// Optional author lock on the city's practised magical craft.
+    pub practised_craft: Option<Craft>,
     pub districts: Vec<DistrictRequest>,
     pub pins: Vec<DistrictProgram>,
     pub destinations: Vec<Destination>,
@@ -53,12 +129,14 @@ pub struct ProgramControls {
 impl Default for ProgramControls {
     fn default() -> Self {
         Self {
-            catchment_m: 900.,
+            catchment_scale: 1.0,
+            catchment_m: None,
             density: 0.58,
             use_mix: 0.65,
             diversity: 0.72,
-            civic_order: 0.55,
             trait_prevalence: 0.45,
+            civic_order: None,
+            practised_craft: None,
             districts: vec![],
             pins: vec![],
             destinations: vec![],
@@ -73,15 +151,14 @@ impl CityProgram {
         seed: u64,
         c: &ProgramControls,
     ) -> Result<Self, String> {
-        shares(&[
-            c.density,
-            c.use_mix,
-            c.diversity,
-            c.civic_order,
-            c.trait_prevalence,
-        ])?;
-        if !c.catchment_m.is_finite() || c.catchment_m <= 0. {
-            return Err("Choose a positive district catchment in metres".into());
+        shares(&[c.density, c.use_mix, c.diversity, c.trait_prevalence])?;
+        if !c.catchment_scale.is_finite() || c.catchment_scale <= 0. {
+            return Err("Choose a positive district catchment scale".into());
+        }
+        if let Some(m) = c.catchment_m {
+            if !m.is_finite() || m <= 0. {
+                return Err("Choose a positive district catchment in metres".into());
+            }
         }
         let mut result = Self::default();
         for s in &input.settlements.centers {
@@ -89,15 +166,20 @@ impl CityProgram {
             if s.census == Some(0) {
                 continue;
             }
-            let wet = input.selected_water(&body)?;
+            let authored = c.pins.iter().any(|d| d.settlement == s.id)
+                || c.districts.iter().any(|d| d.settlement == s.id);
+            if !s.warrants_city_map() && !authored {
+                continue;
+            }
+            let wet_parts = input.selected_water(&body)?;
             let wet = union(
                 input.kernel,
-                &wet.into_iter().map(|(_, g)| g).collect::<Vec<_>>(),
+                &wet_parts.into_iter().map(|(_, g)| g).collect::<Vec<_>>(),
             )?;
-            let dry = match wet {
+            let dry = match &wet {
                 Some(w) => area_only(
                     input.kernel,
-                    input.kernel.overlay(&body, &w, Overlay::Difference)?,
+                    input.kernel.overlay(&body, w, Overlay::Difference)?,
                 )?,
                 None => Some(body),
             };
@@ -106,7 +188,9 @@ impl CityProgram {
                 input,
                 s,
                 &dry,
+                wet.as_ref(),
                 c,
+                seed,
                 Chance::for_seed(seed, "district intent").about(&s.id.to_bytes()),
             )?;
         }
@@ -129,16 +213,30 @@ impl CityProgram {
         }
         Ok(result)
     }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "City founding orchestrates charter, physical catchment, terrain/noise siting, and separated works/hotspots for one settlement"
+    )]
     fn found(
         &mut self,
         input: &UrbanInputs<'_>,
         s: &Settlement,
         body: &Geometry,
+        wet: Option<&Geometry>,
         c: &ProgramControls,
+        seed: u64,
         draw: Chance,
     ) -> Result<(), String> {
         let k = input.kernel;
         let area = k.area(body)?;
+        let radius = (area / std::f64::consts::PI).sqrt();
+        let reach = c
+            .catchment_m
+            .unwrap_or_else(|| ward_reach_m(area, c.catchment_scale));
+        let charter = character::charter(input, s, radius, c, seed)?;
+        self.charters.push(charter.clone());
+
         let mask = k.prepare_area(body)?;
         let valid = |id: Id, p: Point, ds: &[DistrictProgram]| -> Result<(), String> {
             if id == Id::NIL
@@ -160,57 +258,29 @@ impl CityProgram {
         }
         for req in c.districts.iter().filter(|d| d.settlement == s.id) {
             valid(req.id, req.center, &self.districts)?;
-            self.add(input, s, c, req, draw)?;
+            self.add(input, s, &charter, reach, c, req, draw)?;
         }
         let center = if mask.covers(&point(s.center))? {
             s.center
         } else {
             xy(k.interior_position(body)?)
         };
-        let area_target = area / (std::f64::consts::PI * c.catchment_m.powi(2));
+        let area_target = area / (std::f64::consts::PI * reach.powi(2));
         let coverage = (area / k.area(&s.envelope)?.max(area)).clamp(0., 1.);
         let pop_target = s.census.map_or(area_target, |n| {
-            n as f64 * coverage / (24_000. * (c.catchment_m / 900.).powi(2))
+            n as f64 * coverage / (16_000. * (reach / BASE_WARD_REACH_M).powi(2))
         });
-        let weight = 0.5 * area_target + 0.5 * pop_target;
+        let weight = 0.65 * area_target + 0.35 * pop_target;
         let target = weight.round().max(1.) as usize;
-        // A physical survey within the body supplies discrete reachable alternatives.
-        // Authoring a denser catchment requests more samples and more destinations.
-        let sites = survey(input, body, target.saturating_mul(14).max(20), draw)?;
-        let mut eligible = vec![];
-        let edge = k.boundary(body)?.ok_or("City body needs an exterior")?;
-        for p in sites {
-            let margin = k.distance(&point(p), &edge)? / c.catchment_m;
-            let relief =
-                ((input.height)(p)? - (input.height)(center)?).abs() / distance(p, center).max(1.);
-            let support = input.settlements.intensity(p).clamp(0., 1.);
-            eligible.push((
-                p,
-                (0.25 + margin.min(1.)) * (0.8 + 0.2 * support) / (1. + 3. * relief),
-            ));
-        }
+
+        let (mut eligible, site_heights) =
+            survey_district_sites(input, body, center, radius, reach, wet, target, draw)?;
+
         let mut ordinal = 0;
         while self.districts.len() - first < target {
             let founded = &self.districts[first..];
-            let p = if founded.is_empty() {
-                center
-            } else {
-                let best = eligible
-                    .iter()
-                    .enumerate()
-                    .map(|(i, (p, w))| {
-                        let nearest = founded
-                            .iter()
-                            .map(|d| distance(*p, d.center))
-                            .fold(f64::INFINITY, f64::min);
-                        (i, nearest * w)
-                    })
-                    .max_by(|a, b| a.1.total_cmp(&b.1));
-                let Some((i, score)) = best else { break };
-                if score < 0.01 {
-                    break;
-                }
-                eligible.swap_remove(i).0
+            let Some(p) = next_district_center(founded, center, &mut eligible) else {
+                break;
             };
             let id = loop {
                 let id = child(s.id, &format!("district {ordinal}"));
@@ -222,6 +292,8 @@ impl CityProgram {
             self.add(
                 input,
                 s,
+                &charter,
+                reach,
                 c,
                 &DistrictRequest {
                     id,
@@ -234,40 +306,82 @@ impl CityProgram {
                 draw,
             )?;
         }
-        self.capture_destinations(input, s, mask.as_ref(), c)?;
-        if !self
-            .destinations
-            .iter()
-            .any(|d| d.settlement == s.id && d.park)
-            && (target > 1 || area > 250_000.)
-        {
-            let d = self.districts[first..]
-                .iter()
-                .max_by(|a, b| a.demand.green.total_cmp(&b.demand.green))
-                .unwrap();
-            // Offset the common from the district centre to keep a usable approach.
-            let p = eligible
-                .iter()
-                .min_by(|a, b| distance(a.0, d.center).total_cmp(&distance(b.0, d.center)))
-                .map_or(d.center, |v| v.0);
-            self.destinations.push(Destination {
-                id: child(d.id, "principal common"),
-                settlement: s.id,
-                center: p,
-                area_m2: area * (0.015 + 0.03 * d.demand.green),
-                park: true,
-                source: Some(d.id),
-            });
-        }
+
+        let inherited_kinds =
+            self.capture_destinations(input, s, body, mask.as_ref(), center, area, c)?;
+        self.found_major_works(
+            input,
+            s,
+            &charter,
+            center,
+            area,
+            reach,
+            wet,
+            &site_heights,
+            &inherited_kinds,
+            seed,
+        )?;
+        self.found_hotspots(input, s, first, &charter, reach, wet, &site_heights, seed)?;
+        self.found_principal_park(s, first, area, reach, &eligible);
         Ok(())
     }
+
+    fn found_principal_park(
+        &mut self,
+        s: &Settlement,
+        first: usize,
+        area: f64,
+        reach: f64,
+        eligible: &[(Point, f64)],
+    ) {
+        if self
+            .destinations
+            .iter()
+            .any(|d| d.settlement == s.id && d.is_park())
+            || !(self.districts.len() - first > 1 || area > 250_000.)
+        {
+            return;
+        }
+        let d = self.districts[first..]
+            .iter()
+            .max_by(|a, b| a.demand.green.total_cmp(&b.demand.green))
+            .unwrap();
+        let p = eligible
+            .iter()
+            .min_by(|a, b| distance(a.0, d.center).total_cmp(&distance(b.0, d.center)))
+            .map_or(d.center, |v| v.0);
+        self.destinations.push(Destination {
+            id: child(d.id, "principal common"),
+            settlement: s.id,
+            center: p,
+            area_m2: area * (0.015 + 0.03 * d.demand.green),
+            kind: DestinationKind::Park,
+            label: "principal-common".into(),
+            influence_m: (reach * 0.5).max(160.),
+            completion: CompletionState::Standing,
+            park: true,
+            source: Some(d.id),
+            cause: format!(
+                "principal green common for {} district",
+                economic_role_spec(d.role).label
+            ),
+        });
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Capturing regional places validates dry ground, snaps water-edge harbors to dry banks, and applies city-scale sizing"
+    )]
     fn capture_destinations(
         &mut self,
         input: &UrbanInputs<'_>,
         s: &Settlement,
+        body: &Geometry,
         mask: &dyn atlas_map::spatial::AreaMask,
+        center: Point,
+        body_area: f64,
         c: &ProgramControls,
-    ) -> Result<(), String> {
+    ) -> Result<Vec<PlaceKind>, String> {
         let k = input.kernel;
         for req in c.destinations.iter().filter(|d| d.settlement == s.id) {
             if !mask.covers(&point(req.center))?
@@ -280,65 +394,332 @@ impl CityProgram {
                         .into(),
                 );
             }
-            self.destinations.push(req.clone());
+            let mut d = req.clone();
+            if d.park {
+                d.kind = DestinationKind::Park;
+            } else if d.kind == DestinationKind::Park {
+                d.park = true;
+            }
+            self.destinations.push(d);
         }
+        let mut inherited_works = Vec::new();
+        let dev = s.development.clamp(0., 1.);
         for place in input.places.sites.iter().filter(|p| p.settlement == s.id) {
-            if mask.covers(&point(place.center))? {
+            let spec = place_spec(place.kind);
+            let kind = match spec.urban_role {
+                UrbanPlaceRole::Outskirt => continue,
+                UrbanPlaceRole::MajorWork => DestinationKind::MajorWork,
+                UrbanPlaceRole::Hotspot => DestinationKind::Hotspot,
+            };
+            let Some(site_center) =
+                resolve_place_site(k, body, mask, center, place.center, spec.site_preference)?
+            else {
+                continue;
+            };
+            let [lo, hi] = spec.urban_area_m2;
+            let raw_area = lo + (hi - lo) * dev;
+            let area_m2 = if kind == DestinationKind::MajorWork {
+                inherited_works.push(place.kind);
+                raw_area.min((body_area * MAX_WORK_BODY_SHARE).max(lo * 0.5))
+            } else {
+                raw_area
+            };
+            let completion = if place.condition < 0.35 {
+                CompletionState::Ruined
+            } else if place.condition < 0.60 {
+                CompletionState::UnderConstruction
+            } else {
+                CompletionState::Standing
+            };
+            let cause = if place.purpose.is_empty() {
+                format!("inherited {}", spec.name)
+            } else {
+                format!("inherited {} ({})", spec.name, place.purpose)
+            };
+            self.destinations.push(Destination {
+                id: child(place.id, "city reservation"),
+                settlement: s.id,
+                center: site_center,
+                area_m2,
+                kind,
+                label: place.name.clone().unwrap_or_else(|| spec.name.to_string()),
+                influence_m: spec.urban_influence_m,
+                completion,
+                park: false,
+                source: Some(place.id),
+                cause,
+            });
+        }
+        Ok(inherited_works)
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Founding city-scale major works deduplicates against inherited places, respects population bands, and sites by terrain/water preference"
+    )]
+    fn found_major_works(
+        &mut self,
+        input: &UrbanInputs<'_>,
+        s: &Settlement,
+        charter: &CityCharter,
+        center: Point,
+        body_area: f64,
+        reach: f64,
+        wet: Option<&Geometry>,
+        sites: &[(Point, f64, f64)],
+        inherited_kinds: &[PlaceKind],
+        seed: u64,
+    ) -> Result<(), String> {
+        let Some(census) = s.census else {
+            return Ok(());
+        };
+        let existing_works = self
+            .destinations
+            .iter()
+            .filter(|d| d.settlement == s.id && d.kind == DestinationKind::MajorWork)
+            .count();
+        let expected = expected_major_works(census);
+        let remaining = (expected - existing_works as f64).max(0.);
+        if remaining <= 0. || sites.is_empty() {
+            return Ok(());
+        }
+        let work_draw = Chance::for_seed(seed, "city major works").about(&s.id.to_bytes());
+        let extra =
+            remaining.floor() as usize + usize::from(work_draw.unit([1., 0.]) < remaining.fract());
+        if extra == 0 {
+            return Ok(());
+        }
+        let dev = s.development.clamp(0., 1.);
+        let min_sep = (reach * 0.35).max(160.);
+        let mut chosen_kinds: Vec<UrbanWorkKind> = Vec::new();
+        for slot in 0..extra {
+            let slot_draw = work_draw.nth(slot as i32 + 1);
+            let eligible_works: Vec<&UrbanWorkSpec> = URBAN_WORKS
+                .iter()
+                .filter(|spec| {
+                    !chosen_kinds.contains(&spec.kind)
+                        && (!spec.requires_water || wet.is_some())
+                        && (!spec.requires_craft || charter.practised_craft.is_some())
+                        && !work_duplicates_inherited(spec.kind, inherited_kinds)
+                })
+                .collect();
+            let Some(spec) = slot_draw.weighted(
+                eligible_works,
+                |spec| [spec.kind as u8 as f64, slot as f64],
+                |spec| {
+                    let order_match = if spec.orders.contains(&charter.civic_order) {
+                        2.2
+                    } else {
+                        0.
+                    };
+                    let craft_match = if spec.requires_craft { 1.5 } else { 0. };
+                    1.0 + order_match + craft_match
+                },
+            ) else {
+                break;
+            };
+            let Some(p) = site_for_preference(
+                input,
+                spec.site_preference,
+                center,
+                wet,
+                sites,
+                &self.destinations,
+                s.id,
+                min_sep,
+                None,
+            )?
+            else {
+                continue;
+            };
+            chosen_kinds.push(spec.kind);
+            let [lo, hi] = spec.area_m2;
+            let area_m2 =
+                (lo + (hi - lo) * dev).min((body_area * MAX_WORK_BODY_SHARE).max(lo * 0.5));
+            let state_u = slot_draw.unit([3., 1.]);
+            let completion = if state_u < RUINED_WORK_SHARE {
+                CompletionState::Ruined
+            } else if state_u < RUINED_WORK_SHARE + UNDER_CONSTRUCTION_SHARE {
+                CompletionState::UnderConstruction
+            } else {
+                CompletionState::Standing
+            };
+            self.destinations.push(Destination {
+                id: child(s.id, &format!("major work {}", spec.label)),
+                settlement: s.id,
+                center: p,
+                area_m2,
+                kind: DestinationKind::MajorWork,
+                label: spec.label.into(),
+                influence_m: spec.influence_m,
+                completion,
+                park: false,
+                source: None,
+                cause: format!(
+                    "city {} under {}",
+                    spec.label,
+                    civic_order_spec(charter.civic_order).label
+                ),
+            });
+        }
+        Ok(())
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Founding district hotspot POIs assigns 1-2 role- and craft-aligned focal anchors per ward without carving voids"
+    )]
+    fn found_hotspots(
+        &mut self,
+        input: &UrbanInputs<'_>,
+        s: &Settlement,
+        first_district: usize,
+        charter: &CityCharter,
+        reach: f64,
+        wet: Option<&Geometry>,
+        sites: &[(Point, f64, f64)],
+        seed: u64,
+    ) -> Result<(), String> {
+        if sites.is_empty() {
+            return Ok(());
+        }
+        let dev = s.development.clamp(0., 1.);
+        let districts: Vec<DistrictProgram> = self.districts[first_district..].to_vec();
+        let base_draw = Chance::for_seed(seed, "district hotspots").about(&s.id.to_bytes());
+        for d in &districts {
+            let d_draw = base_draw.about(&d.id.to_bytes());
+            let count =
+                1 + usize::from(d_draw.unit([0., 0.]) < 0.45 * (0.5 + d.demand.trade.min(1.)));
+            let mut used_kinds: Vec<HotspotKind> = Vec::new();
+            for slot in 0..count {
+                let slot_draw = d_draw.nth(slot as i32 + 1);
+                let pool: Vec<&HotspotSpec> = HOTSPOT_SPECS
+                    .iter()
+                    .filter(|spec| {
+                        !used_kinds.contains(&spec.kind)
+                            && (!spec.requires_craft || charter.practised_craft.is_some())
+                            && (spec.site_preference != UrbanSitePreference::Waterfront
+                                || wet.is_some())
+                    })
+                    .collect();
+                let Some(spec) = slot_draw.weighted(
+                    pool,
+                    |spec| [spec.kind as u8 as f64, slot as f64],
+                    |spec| {
+                        let role_match = if spec.roles.contains(&d.role) {
+                            2.4
+                        } else {
+                            0.
+                        };
+                        let craft_match = if spec.requires_craft { 1.6 } else { 0. };
+                        0.25 + role_match + craft_match
+                    },
+                ) else {
+                    break;
+                };
+                let Some(p) = site_for_preference(
+                    input,
+                    spec.site_preference,
+                    d.center,
+                    wet,
+                    sites,
+                    &self.destinations,
+                    s.id,
+                    HOTSPOT_SPACING_M,
+                    Some((d.center, reach * 0.85)),
+                )?
+                else {
+                    continue;
+                };
+                used_kinds.push(spec.kind);
+                let [lo, hi] = spec.area_m2;
                 self.destinations.push(Destination {
-                    id: child(place.id, "city reservation"),
+                    id: child(d.id, &format!("hotspot {}", spec.label)),
                     settlement: s.id,
-                    center: place.center,
-                    area_m2: k.area(&place.geometry)?.max(36.),
+                    center: p,
+                    area_m2: lo + (hi - lo) * dev,
+                    kind: DestinationKind::Hotspot,
+                    label: spec.label.into(),
+                    influence_m: spec.influence_m,
+                    completion: CompletionState::Standing,
                     park: false,
-                    source: Some(place.id),
+                    source: Some(d.id),
+                    cause: format!(
+                        "{} serving {} district",
+                        spec.label,
+                        economic_role_spec(d.role).label
+                    ),
                 });
             }
         }
         Ok(())
     }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Adding one district composes character, orthogonal civic posture, and European mixed-use demand"
+    )]
     fn add(
         &mut self,
         input: &UrbanInputs<'_>,
         s: &Settlement,
+        charter: &CityCharter,
+        reach: f64,
         c: &ProgramControls,
         req: &DistrictRequest,
         draw: Chance,
     ) -> Result<(), String> {
-        let (role, social, traits) = character::character(
+        let resolved = character::character(
             input,
             s,
             req.center,
+            charter,
+            reach,
             c,
             &self.districts,
             draw.about(&req.id.to_bytes()),
         )?;
-        let role = req.role.unwrap_or(role);
-        let social = req.social.unwrap_or(social);
+        let role = req.role.unwrap_or(resolved.role);
+        let social = req.social.unwrap_or(resolved.social);
         self.districts.push(DistrictProgram {
             id: req.id,
             settlement: s.id,
             name: req.name.clone(),
             center: req.center,
-            catchment_m: c.catchment_m,
+            catchment_m: reach,
             role,
             social,
-            demand: Demand::compose(role, social, &traits, c.density, c.use_mix),
-            traits,
-            civic_order: c.civic_order,
+            demand: Demand::compose(
+                role,
+                social,
+                &resolved.traits,
+                charter,
+                c.density,
+                c.use_mix,
+            ),
+            traits: resolved.traits,
+            civic_order: charter.civic_order,
+            posture: charter.posture,
+            causes: resolved.causes,
         });
         Ok(())
     }
+
     pub fn features(&self) -> Vec<ProcessFeature> {
         let mut out: Vec<_> = self
             .districts
             .iter()
             .map(|d| {
+                let mut attrs = json!(d);
+                if let (Some(map), Some(ch)) = (attrs.as_object_mut(), self.charter(d.settlement)) {
+                    map.insert("charter".into(), json!(ch));
+                }
                 feature(
                     child(d.id, "program anchor"),
                     "settlements",
                     "district-program",
                     point(d.center),
-                    json!(d),
+                    attrs,
                 )
             })
             .collect();
@@ -353,6 +734,173 @@ impl CityProgram {
         }));
         out
     }
+}
+
+type SurveyedSites = (Vec<(Point, f64)>, Vec<(Point, f64, f64)>);
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "District siting survey scores dry candidates against core support, terrain relief, water, approaches, and seeded noise"
+)]
+fn survey_district_sites(
+    input: &UrbanInputs<'_>,
+    body: &Geometry,
+    center: Point,
+    radius: f64,
+    reach: f64,
+    wet: Option<&Geometry>,
+    target: usize,
+    draw: Chance,
+) -> Result<SurveyedSites, String> {
+    let k = input.kernel;
+    let sites = survey(input, body, target.saturating_mul(18).max(24), draw)?;
+    let edge = k.boundary(body)?.ok_or("City body needs an exterior")?;
+    let center_h = (input.height)(center)?;
+    let siting_noise = draw
+        .about(b"district siting")
+        .noise((radius * 0.45).max(120.), 3);
+    let mut eligible = Vec::with_capacity(sites.len());
+    let mut site_heights = Vec::with_capacity(sites.len());
+    for p in sites {
+        let margin = (k.distance(&point(p), &edge)? / reach).min(1.);
+        let h = (input.height)(p)?;
+        site_heights.push((p, h, margin));
+        let relief = (h - center_h).abs() / distance(p, center).max(1.);
+        let support = input.settlements.intensity(p).clamp(0., 1.);
+        let core_bias = 0.55 + 0.45 * support;
+        let mut approach_bonus = 0_f64;
+        for way in &input.ways.segments {
+            let d = k.distance(&point(p), &way.geometry)?;
+            approach_bonus = approach_bonus.max(0.25 * (1. - d / (reach * 0.6)).max(0.));
+        }
+        let water_bonus = match wet {
+            Some(w) => 0.20 * (1. - k.distance(&point(p), w)? / (reach * 0.4)).max(0.),
+            None => 0.,
+        };
+        let noise_factor = 1.0 + 0.25 * siting_noise.signed(p);
+        let score =
+            (0.25 + margin) * core_bias * (1. + approach_bonus + water_bonus) * noise_factor
+                / (1. + 3. * relief);
+        eligible.push((p, score));
+    }
+    Ok((eligible, site_heights))
+}
+
+fn next_district_center(
+    founded: &[DistrictProgram],
+    center: Point,
+    eligible: &mut Vec<(Point, f64)>,
+) -> Option<Point> {
+    if founded.is_empty() {
+        return Some(center);
+    }
+    let best = eligible
+        .iter()
+        .enumerate()
+        .map(|(i, (p, w))| {
+            let nearest = founded
+                .iter()
+                .map(|d| distance(*p, d.center))
+                .fold(f64::INFINITY, f64::min);
+            (i, nearest * w)
+        })
+        .max_by(|a, b| a.1.total_cmp(&b.1))?;
+    if best.1 < 0.01 {
+        return None;
+    }
+    Some(eligible.swap_remove(best.0).0)
+}
+
+fn resolve_place_site(
+    k: &dyn SpatialKernel,
+    body: &Geometry,
+    mask: &dyn atlas_map::spatial::AreaMask,
+    center: Point,
+    place_center: Point,
+    pref: UrbanSitePreference,
+) -> Result<Option<Point>, String> {
+    if mask.covers(&point(place_center))? {
+        return Ok(Some(place_center));
+    }
+    if pref != UrbanSitePreference::Waterfront
+        || k.distance(body, &point(place_center))? > WATERFRONT_SNAP_M
+    {
+        return Ok(None);
+    }
+    let bank = xy(k.nearest_points(body, &point(place_center))?[0]);
+    if mask.covers(&point(bank))? {
+        return Ok(Some(bank));
+    }
+    let dx = center[0] - bank[0];
+    let dy = center[1] - bank[1];
+    let len = dx.hypot(dy).max(1.);
+    let nudged = [bank[0] + dx / len, bank[1] + dy / len];
+    Ok(mask.covers(&point(nudged))?.then_some(nudged))
+}
+
+fn work_duplicates_inherited(work: UrbanWorkKind, inherited: &[PlaceKind]) -> bool {
+    match work {
+        UrbanWorkKind::GrandPalace => inherited.contains(&PlaceKind::Palace),
+        UrbanWorkKind::Citadel => inherited.contains(&PlaceKind::Fortress),
+        UrbanWorkKind::GrandHarbor => inherited.contains(&PlaceKind::Harbor),
+        UrbanWorkKind::Cathedral => {
+            inherited.contains(&PlaceKind::Temple) || inherited.contains(&PlaceKind::Sanctuary)
+        }
+        UrbanWorkKind::GreatLibrary => inherited.contains(&PlaceKind::Academy),
+        UrbanWorkKind::Colossus | UrbanWorkKind::ArcaneSanctum => false,
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Siting selects the best surveyed dry point for an UrbanSitePreference while respecting separation from existing destinations"
+)]
+fn site_for_preference(
+    input: &UrbanInputs<'_>,
+    pref: UrbanSitePreference,
+    anchor: Point,
+    wet: Option<&Geometry>,
+    sites: &[(Point, f64, f64)],
+    existing: &[Destination],
+    settlement: Id,
+    min_sep: f64,
+    within: Option<(Point, f64)>,
+) -> Result<Option<Point>, String> {
+    let k = input.kernel;
+    let mut best: Option<(Point, f64)> = None;
+    for &(p, h, margin) in sites {
+        if let Some((origin, max_d)) = within {
+            if distance(p, origin) > max_d {
+                continue;
+            }
+        }
+        if existing
+            .iter()
+            .any(|d| d.settlement == settlement && distance(d.center, p) < min_sep)
+        {
+            continue;
+        }
+        let score = match pref {
+            UrbanSitePreference::HighGround => h + 15. * margin.min(0.6),
+            UrbanSitePreference::Waterfront => match wet {
+                Some(w) => -k.distance(&point(p), w)?,
+                None => -distance(p, anchor),
+            },
+            UrbanSitePreference::Central => -distance(p, anchor) + 120. * margin.min(0.5),
+            UrbanSitePreference::Edge => {
+                let mut road_near = 0_f64;
+                for way in &input.ways.segments {
+                    let d = k.distance(&point(p), &way.geometry)?;
+                    road_near = road_near.max(250. / (1. + d / 120.));
+                }
+                road_near - (margin - 0.25).abs() * 300. - distance(p, anchor) * 0.2
+            }
+        };
+        if best.is_none_or(|(_, s)| score > s) {
+            best = Some((p, score));
+        }
+    }
+    Ok(best.map(|(p, _)| p))
 }
 
 pub(super) fn survey(

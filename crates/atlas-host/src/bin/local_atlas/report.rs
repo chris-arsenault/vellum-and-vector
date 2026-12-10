@@ -58,8 +58,12 @@ pub fn features(
 
 const WATER: &str = "#8fb1cf";
 const PICTURE: u32 = 2000;
-/// Width in metres of the close-up at a town's centre.
+/// Width in metres of a city-scale overview frame minimum.
 const CENTRE: f64 = 1_500.;
+/// Width in metres of the street-level close-up centred on a town's buildings.
+const STREET_CENTRE: f64 = 450.;
+/// Minimum width in metres of a whole-town street picture.
+const TOWN_MIN_SPAN: f64 = 250.;
 
 /// What the map pictures draw, in drawing order.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -198,6 +202,19 @@ fn feature_symbol(feature: &MapFeature, real_scale: bool) -> Option<Symbol> {
         "cityGate" => (Layer::Mark, 3., "#584335"),
         "majorWork" => (Layer::Mark, 14., "#1d1d1d"),
         "cityPlace" => (Layer::Mark, 4., "#853c55"),
+        "market" | "meeting-ground" => (Layer::Square, 0., "#ece2c6"),
+        "shrine" | "school" | "watchhouse" | "public-workshop" | "mill" | "well" | "sanitation" => {
+            (
+                Layer::Mark,
+                5.,
+                match feature.kind.as_str() {
+                    "shrine" | "school" | "watchhouse" => "#3e5f8a",
+                    "well" => "#2f7fa3",
+                    "sanitation" => "#6b7b57",
+                    _ => "#8b5a2b",
+                },
+            )
+        }
         "house" => (Layer::Building, 0., roof("residential")),
         "shop" | "inn" | "warehouse" | "workshop" => (Layer::Building, 0., roof("economic")),
         "institution" => (Layer::Building, 0., roof("civic")),
@@ -300,7 +317,24 @@ fn draw_feature(canvas: &mut Canvas, thing: &Drawn) {
         Layer::Block | Layer::CityTract => {
             canvas.fill(&thing.geometry, thing.colour, Some((PLOT.1, 0.6)))
         }
-        Layer::Mark => canvas.mark(&thing.geometry, thing.width, thing.colour),
+        Layer::Mark => {
+            if matches!(
+                thing.geometry,
+                Geometry::Polygon { .. } | Geometry::MultiPolygon { .. }
+            ) {
+                let mut ext = Extent::default();
+                ext.include_geometry(&thing.geometry);
+                let [w, s, e, n] = ext.0;
+                if w.is_finite() {
+                    let center = Geometry::Point {
+                        coordinates: atlas_map::Position::xy((w + e) / 2., (s + n) / 2.),
+                    };
+                    canvas.mark(&center, thing.width, thing.colour);
+                }
+            } else {
+                canvas.mark(&thing.geometry, thing.width, thing.colour);
+            }
+        }
         Layer::Field => canvas.fill(&thing.geometry, thing.colour, Some((FIELD.1, 0.6))),
         Layer::Plot | Layer::Square => {
             canvas.fill(&thing.geometry, thing.colour, Some((PLOT.1, 0.6)))
@@ -332,18 +366,27 @@ struct Town {
     extent: Extent,
     sum: [f64; 2],
 }
-/// An occupied building counted into its town.
-fn count_building(towns: &mut Vec<(String, Town)>, feature: &MapFeature) {
+/// True when `kind` is a published building (V2 typed premises or legacy `building`).
+fn is_v2_building_kind(kind: &str) -> bool {
+    matches!(
+        kind,
+        "house" | "shop" | "workshop" | "inn" | "warehouse" | "institution"
+    )
+}
+/// A building counted into its settlement's street-map summary and extent.
+fn count_building(towns: &mut Vec<(String, Town)>, feature: &MapFeature, fallback_name: &str) {
     let attribute = |name: &str| feature.attributes.get(name);
-    let (true, Some(settlement), true) = (
-        feature.kind == "building",
-        attribute("settlement").and_then(Value::as_str),
-        attribute("occupation")
+    let v2 = is_v2_building_kind(&feature.kind);
+    let legacy = feature.kind == "building"
+        && attribute("occupation")
             .and_then(Value::as_f64)
-            .is_some_and(|o| o > 0.),
-    ) else {
+            .is_some_and(|o| o > 0.);
+    if !v2 && !legacy {
         return;
-    };
+    }
+    let settlement = attribute("settlement")
+        .and_then(Value::as_str)
+        .unwrap_or(fallback_name);
     let index = match towns.iter().position(|(name, _)| name == settlement) {
         Some(index) => index,
         None => {
@@ -353,9 +396,11 @@ fn count_building(towns: &mut Vec<(String, Town)>, feature: &MapFeature) {
     };
     let town = &mut towns[index].1;
     town.buildings += 1;
-    if attribute("address").is_some_and(|a| !a.is_null())
-        && atlas_map::authoring::street_of(feature).is_some()
-    {
+    let has_v2_address = attribute("route").is_some_and(|v| !v.is_null())
+        && attribute("entrance").is_some_and(|v| !v.is_null());
+    let has_legacy_address = attribute("address").is_some_and(|a| !a.is_null())
+        && atlas_map::authoring::street_of(feature).is_some();
+    if has_v2_address || has_legacy_address {
         town.addressed += 1;
     }
     let mut extent = Extent::default();
@@ -408,12 +453,9 @@ pub fn report(server: &Server, reference: &MapRef, directory: &Path) -> io::Resu
     write_json(&directory.join("map.json"), &map)?;
     let bounds: [f64; 4] = serde_json::from_value(map["bounds"].clone())?;
     let [w, s, e, n] = bounds;
+    let map_name = text(&map["name"]);
     let mut lines = vec![
-        format!(
-            "{}  {}",
-            text(&map["name"]),
-            serde_json::to_string(reference)?
-        ),
+        format!("{map_name}  {}", serde_json::to_string(reference)?),
         format!("{:.2} × {:.2} km", (e - w) / 1000., (n - s) / 1000.),
     ];
     let spaces = map["spaces"].as_array().cloned().unwrap_or_default();
@@ -448,7 +490,7 @@ pub fn report(server: &Server, reference: &MapRef, directory: &Path) -> io::Resu
                     .include_geometry(&feature.geometry);
             }
             annals.extend(annal(&feature));
-            count_building(&mut towns, &feature);
+            count_building(&mut towns, &feature, &map_name);
             let layer = feature.layer_id.trim_start_matches("vector:");
             record_layer_feature(&feature, layer, &mut layered);
             things.extend(drawn(&feature, real_scale));
@@ -509,7 +551,7 @@ pub fn report(server: &Server, reference: &MapRef, directory: &Path) -> io::Resu
             server, reference, &map, city, &things, directory,
         )?);
     }
-    // The town with the most occupied buildings, whole and at its centre.
+    // The town with the most buildings, whole and at its centre.
     if let Some((_, town)) = towns.iter().max_by_key(|(_, town)| town.buildings) {
         let centre: Point = [
             town.sum[0] / town.buildings as f64,
@@ -517,13 +559,13 @@ pub fn report(server: &Server, reference: &MapRef, directory: &Path) -> io::Resu
         ];
         written.push(picture(
             &things,
-            Frame::around(town.extent.0, 4. / 3., 0.08, CENTRE),
+            Frame::around(town.extent.0, 4. / 3., 0.08, TOWN_MIN_SPAN),
             directory,
             "town.png",
         )?);
         written.push(picture(
             &things,
-            Frame::centred(centre, CENTRE, 4. / 3.),
+            Frame::centred(centre, STREET_CENTRE, 4. / 3.),
             directory,
             "town-centre.png",
         )?);
@@ -916,4 +958,77 @@ fn local_relief(
             as u8
     };
     tiny_skia::ColorU8::from_rgba(channel(0), channel(1), channel(2), 255).premultiply()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use atlas_map::{Id, Position};
+
+    fn sample_feature(kind: &str, attributes: &[(&str, Value)]) -> MapFeature {
+        MapFeature {
+            id: Id::from_name(kind),
+            space_id: Id::from_name("surface"),
+            layer_id: "vector:buildings".into(),
+            type_id: kind.into(),
+            kind: kind.into(),
+            name: None,
+            entity_id: None,
+            geometry: Geometry::Polygon {
+                coordinates: vec![vec![
+                    Position::xy(10., 20.),
+                    Position::xy(20., 20.),
+                    Position::xy(20., 30.),
+                    Position::xy(10., 30.),
+                    Position::xy(10., 20.),
+                ]],
+            },
+            footprint: None,
+            attributes: attributes
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), v.clone()))
+                .collect(),
+            relations: Vec::new(),
+            causes: Vec::new(),
+            catalog: atlas_map::MapFeatureCatalog {
+                values: BTreeMap::new(),
+                origin: String::new(),
+                map_only: false,
+            },
+        }
+    }
+
+    #[test]
+    fn v2_buildings_and_landmarks_populate_town_summary_and_function_colours() {
+        let mut towns = Vec::new();
+        let house = sample_feature(
+            "house",
+            &[
+                ("route", json!("r1")),
+                ("entrance", json!([10., 20.])),
+                ("buildingFunction", json!("residential")),
+            ],
+        );
+        let shop = sample_feature(
+            "shop",
+            &[
+                ("route", json!("r1")),
+                ("entrance", json!([10., 20.])),
+                ("buildingFunction", json!("economic")),
+            ],
+        );
+        let school = sample_feature("institution", &[("buildingFunction", json!("civic"))]);
+        for f in [&house, &shop, &school] {
+            count_building(&mut towns, f, "Marenabotn");
+        }
+        assert_eq!(towns.len(), 1);
+        assert_eq!(towns[0].0, "Marenabotn");
+        assert_eq!(towns[0].1.buildings, 3);
+        assert_eq!(towns[0].1.addressed, 2);
+        assert_eq!(feature_symbol(&house, true).unwrap().2, roof("residential"));
+        assert_eq!(feature_symbol(&shop, true).unwrap().2, roof("economic"));
+        assert_eq!(feature_symbol(&school, true).unwrap().2, roof("civic"));
+        let market = sample_feature("market", &[]);
+        assert!(feature_symbol(&market, true).is_some());
+    }
 }

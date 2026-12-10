@@ -2,8 +2,10 @@
 //! regionalDistricts; hosts supply scoped catalogue polygons and published shoreline geometry.
 mod candidates;
 mod districts;
+mod framing;
 mod geometry;
 mod state;
+pub use framing::{fill_holes, sheet_frame, without_holes};
 pub use geometry::{
     as_geometry, as_region, boundary_lines, contains_outline, parts, point, polygon, rectangle,
     translate,
@@ -12,7 +14,7 @@ pub use geometry::{
 use crate::spatial::{Overlay, Predicate, SpatialKernel, SpatialResult};
 use crate::{
     Geometry, MapDescriptor, MapNavigationState, MapRegion, Position, RegionCandidate,
-    RegionChoices, RegionDrawing, RegionDrawingResult, RegionQuery,
+    RegionChoices, RegionDrawing, RegionDrawingResult, RegionGeometry, RegionQuery,
 };
 use serde::{Deserialize, Serialize};
 pub use state::{change_navigation, validate_navigation};
@@ -29,6 +31,10 @@ pub struct RegionInput {
     pub anchors: Vec<Position>,
     /// None means no shoreline information; an empty collection means surveyed dry land.
     pub ocean: Option<Geometry>,
+    /// Neighboring natural feature polygons (regions, landforms, basins, lakes) used as
+    /// feature breaks when framing a selected region beyond its raw outline.
+    #[serde(default)]
+    pub breaks: Vec<RegionGeometry>,
 }
 
 pub struct RegionContext<'a> {
@@ -171,27 +177,23 @@ pub fn region_choices(
         if !source_matches(&context, &shape, &location)? {
             continue;
         }
-        let shape = if on_land {
-            kernel
-                .overlay(&shape, land.as_ref().unwrap(), Overlay::Intersection)?
-                .and_then(polygon)
-        } else {
-            Some(shape)
-        };
-        if let Some(shape) = shape {
-            sources.push(candidates::Source {
-                name: source.name.clone(),
-                shape,
-                district: false,
-            });
-        }
+        let shape = framing::without_holes(&shape, kernel)?;
+        sources.push(candidates::Source {
+            name: source.name.clone(),
+            shape,
+            district: false,
+            landmass: false,
+        });
     }
     if on_land {
-        sources.push(candidates::Source {
-            name: "Landmass".into(),
-            shape: land.unwrap(),
-            district: false,
-        });
+        if let Some(land_shape) = land {
+            sources.push(candidates::Source {
+                name: "Landmass".into(),
+                shape: framing::without_holes(&land_shape, kernel)?,
+                district: false,
+                landmass: true,
+            });
+        }
     }
     if query.cuts.is_empty() {
         sources = candidates::with_districts(&context, sources)?;
@@ -234,6 +236,7 @@ pub fn draw_region(
         let shape = context
             .available(&drawing.geometry)?
             .ok_or("Choose an outline inside the available parent region")?;
+        let shape = framing::without_holes(&shape, kernel)?;
         if 2.0 * kernel.area(&shape)? / kernel.length(&shape)?
             < input.map.region_scale.minimum_width
         {
@@ -268,6 +271,7 @@ pub fn draw_region(
                 name: source.name.clone(),
                 shape,
                 district: false,
+                landmass: false,
             });
         }
     }

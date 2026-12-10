@@ -14,7 +14,8 @@ export type RealScaleChoice = {
   /** How many hexes span the map from west to east; the map is a 4:3 frame. */
   hexesAcross: number;
 };
-export type CityChoice = { settlement: string };
+export type SelectionFraming = "auto" | "sheet" | "outline";
+export type CityChoice = { settlement: string; framing?: SelectionFraming };
 export type GeologyProduct =
   "landmass-topology" | "geological-provinces" | "landform-definitions" | "elevation";
 export interface GeologyControls {
@@ -114,6 +115,7 @@ export type GeologyStart = {
     | { kind: "city" }
     | { kind: "street" | "ground"; hexSize: "1.5m" | "3m" | "10m" | "30m" | "100m" | "300m" };
   centeredWidth?: number;
+  framing?: SelectionFraming;
   frame?: Bounds;
   adopt?: MapRef;
   seed?: number;
@@ -127,7 +129,7 @@ export type GeologyAction =
   | (GeologyStart & { publishAs: string })
   | ({ action: "estimate" } & Pick<
       GeologyStart,
-      "frame" | "adopt" | "quality" | "adaptive" | "selection" | "local" | "centeredWidth"
+      "frame" | "adopt" | "quality" | "adaptive" | "selection" | "local" | "centeredWidth" | "framing"
     >)
   | { action: "defaults"; local?: GeologyStart["local"] }
   // With `publishAs`, the change becomes the map's next revision and its candidate closes.

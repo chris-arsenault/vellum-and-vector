@@ -97,7 +97,7 @@ impl dyn MapAccess + '_ {
         }
         let ocean = (!geometries.is_empty() || map.layers.iter().any(|l| l.id == "terrain"))
             .then_some(Geometry::GeometryCollection { geometries });
-        let sources = sources
+        let sources: Vec<RegionCandidate> = sources
             .into_values()
             .filter_map(|f| {
                 as_region(f.geometry).ok().map(|geometry| RegionCandidate {
@@ -106,13 +106,72 @@ impl dyn MapAccess + '_ {
                 })
             })
             .collect();
+        let breaks = self.neighbor_breaks(reference, space, kernel.as_ref(), &sources)?;
         Ok(RegionInput {
             map,
             navigation,
             sources,
             anchors,
             ocean,
+            breaks,
         })
+    }
+
+    fn neighbor_breaks(
+        &self,
+        reference: &MapRef,
+        space: &MapSpace,
+        kernel: &dyn atlas_map::spatial::SpatialKernel,
+        sources: &[RegionCandidate],
+    ) -> io::Result<Vec<atlas_map::RegionGeometry>> {
+        let mut break_windows = Vec::new();
+        let parent_w = space.bounds.2 - space.bounds.0;
+        let parent_h = space.bounds.3 - space.bounds.1;
+        for src in sources {
+            let geom = region_geometry(&src.geometry);
+            let Bounds(w, s, e, n) = kernel.bounds(&geom).map_err(io::Error::other)?;
+            let bw = e - w;
+            let bh = n - s;
+            // Skip continent-wide sources whose neighborhood would scan the entire map.
+            if bw > parent_w * 0.75 || bh > parent_h * 0.75 {
+                continue;
+            }
+            let pad = bw.hypot(bh) * 0.28;
+            break_windows.extend(chart_windows(
+                space,
+                Bounds(
+                    w - pad,
+                    (s - pad).max(space.bounds.1),
+                    e + pad,
+                    (n + pad).min(space.bounds.3),
+                ),
+            )?);
+        }
+        let break_layers = vec![
+            "vector:natural-regions".into(),
+            "vector:geology".into(),
+            "vector:lakes".into(),
+            "vector:rivers".into(),
+        ];
+        let mut seen = BTreeMap::new();
+        for bounds in break_windows {
+            let mut request = FeatureQuery {
+                space_id: space.id,
+                bounds: Some(bounds),
+                layer_ids: Some(break_layers.clone()),
+                ..Default::default()
+            };
+            for feature in collect(|cursor| {
+                request.cursor = cursor;
+                self.features(reference, &request)
+            })? {
+                seen.insert(feature.id, feature);
+            }
+        }
+        Ok(seen
+            .into_values()
+            .filter_map(|f| as_region(f.geometry).ok())
+            .collect())
     }
 }
 #[derive(Deserialize)]

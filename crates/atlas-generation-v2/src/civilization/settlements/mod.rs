@@ -119,11 +119,15 @@ impl Order {
     }
 }
 
+/// Minimum population for a settlement to warrant a multi-district City map rather than
+/// opening directly in Street view (aligned with [`Order::City`]).
+pub const CITY_MAP_MIN_POPULATION: u64 = 20_000;
+
 /// Derive a monotonic settlement [`Order`] from population.
 pub(crate) fn order_for_pop(pop: u64) -> Order {
     match pop {
         95_000.. => Order::Metropolis,
-        20_000.. => Order::City,
+        CITY_MAP_MIN_POPULATION.. => Order::City,
         4_500.. => Order::Town,
         1_200.. => Order::MarketTown,
         _ => Order::Village,
@@ -273,6 +277,14 @@ impl Settlement {
             substrate_language: None,
         }
     }
+
+    /// True when this settlement is large enough to refine through a multi-district City map.
+    /// Hamlets, villages, market towns, and small towns skip Urban composition and open
+    /// directly in Street view.
+    pub fn warrants_city_map(&self) -> bool {
+        matches!(self.order, Order::City | Order::Metropolis)
+            || self.census.is_some_and(|n| n >= CITY_MAP_MIN_POPULATION)
+    }
 }
 
 /// Off-lattice rural carrying zone (either a `BodyKind::RiverPlain` body or a
@@ -408,6 +420,7 @@ impl Settlements {
                     "functions": s.functions,
                     "order": s.order,
                     "settlementRole": s.order.role(),
+                    "cityMapEligible": s.warrants_city_map(),
                     "status": status,
                     "fortress": s.role == SettlementRole::Stronghold,
                     "founded": founded,

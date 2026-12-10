@@ -972,6 +972,7 @@ pub static PROCESSES: &[ProcessSpec] = &[
             "resources",
             "surface-cover",
             "soils",
+            "fauna",
         ],
         strategies: [None, None, Some("district-intent"), None, None],
         district_strategy: None,

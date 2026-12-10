@@ -102,6 +102,7 @@ export function SamplingFields(props: SamplingProps) {
     selection: start.selection,
     adopt: start.adopt,
     centeredWidth: start.centeredWidth,
+    framing: start.framing,
     local,
     quality,
     adaptive,
