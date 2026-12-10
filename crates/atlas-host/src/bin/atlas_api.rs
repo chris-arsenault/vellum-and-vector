@@ -46,11 +46,18 @@ async fn build_service() -> Result<HostedService, Error> {
     let store = S3AssetStore::new(s3, bucket, prefix, tokio::runtime::Handle::current());
     let files = MapFiles::from_store(Arc::new(store));
 
+    let allowed_client_ids = env::var("ALLOWED_CLIENT_IDS")
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect();
     let config = HostedConfig {
         db: DbConfig::RdsTls { url },
         site_origin: env::var("SITE_ORIGIN").unwrap_or_else(|_| "https://maps.ahara.io".into()),
-        auth0_issuer: env::var("AUTH0_ISSUER").ok().filter(|s| !s.is_empty()),
-        api_audience: env::var("API_AUDIENCE").ok().filter(|s| !s.is_empty()),
+        jwt_issuer: env::var("JWT_ISSUER").ok().filter(|s| !s.is_empty()),
+        allowed_client_ids,
     };
     Ok(HostedService::new(config, files))
 }

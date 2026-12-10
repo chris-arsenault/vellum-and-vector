@@ -54,8 +54,8 @@ impl DbConfig {
 pub struct HostedConfig {
     pub db: DbConfig,
     pub site_origin: String,
-    pub auth0_issuer: Option<String>,
-    pub api_audience: Option<String>,
+    pub jwt_issuer: Option<String>,
+    pub allowed_client_ids: Vec<String>,
 }
 
 type WorkerJob = (
@@ -649,11 +649,11 @@ fn header_str<'a>(headers: &'a lambda_http::http::HeaderMap, name: &str) -> Opti
     headers.get(name).and_then(|v| v.to_str().ok())
 }
 
-/// Extract the authenticated Auth0 subject (`sub`) from the ALB-validated `Authorization` JWT.
+/// Extract the authenticated subject (`sub`) from the ALB-validated `Authorization` JWT.
 ///
-/// The shared Ahara ALB validates RS256 signature, expiration, issuer, and audience before
-/// forwarding the bearer token to Lambda. This helper additionally checks `iss` and `aud`
-/// when configured as defense in depth.
+/// The shared Ahara ALB validates RS256 signature, expiration, and issuer before forwarding
+/// the bearer token to Lambda. This helper additionally checks `iss` and `client_id` / `aud`
+/// when configured as defense in depth (supporting Cognito access tokens and OIDC ID tokens).
 fn extract_subject(
     headers: &lambda_http::http::HeaderMap,
     config: &HostedConfig,
@@ -674,16 +674,16 @@ fn extract_subject(
     let claims: serde_json::Value = serde_json::from_slice(&payload_bytes)
         .map_err(|_| ApiError::unauthorized("Invalid JWT claims JSON"))?;
 
-    if let Some(expected_iss) = &config.auth0_issuer {
+    if let Some(expected_iss) = &config.jwt_issuer {
         let actual_iss = claims.get("iss").and_then(serde_json::Value::as_str);
         if actual_iss != Some(expected_iss.as_str()) {
             return Err(ApiError::unauthorized("JWT issuer mismatch"));
         }
     }
-    if let Some(expected_aud) = &config.api_audience {
-        if !audience_matches(claims.get("aud"), expected_aud) {
-            return Err(ApiError::unauthorized("JWT audience mismatch"));
-        }
+    if !config.allowed_client_ids.is_empty()
+        && !client_or_audience_matches(&claims, &config.allowed_client_ids)
+    {
+        return Err(ApiError::unauthorized("JWT client or audience mismatch"));
     }
     let sub = claims
         .get("sub")
@@ -693,12 +693,17 @@ fn extract_subject(
     Ok(sub.to_owned())
 }
 
-fn audience_matches(aud: Option<&serde_json::Value>, expected: &str) -> bool {
-    match aud {
-        Some(serde_json::Value::String(s)) => s == expected,
+fn client_or_audience_matches(claims: &serde_json::Value, allowed: &[String]) -> bool {
+    if let Some(cid) = claims.get("client_id").and_then(serde_json::Value::as_str) {
+        if allowed.iter().any(|a| a == cid) {
+            return true;
+        }
+    }
+    match claims.get("aud") {
+        Some(serde_json::Value::String(s)) => allowed.iter().any(|a| a == s),
         Some(serde_json::Value::Array(arr)) => arr
             .iter()
-            .any(|v| v.as_str().is_some_and(|s| s == expected)),
+            .any(|v| v.as_str().is_some_and(|s| allowed.iter().any(|a| a == s))),
         _ => false,
     }
 }
@@ -715,37 +720,46 @@ mod tests {
     }
 
     #[test]
-    fn extract_subject_validates_issuer_and_audience_claims() {
+    fn extract_subject_validates_cognito_issuer_and_client_id_claims() {
         let cfg = HostedConfig {
             db: DbConfig::Plain { url: String::new() },
             site_origin: "https://maps.ahara.io".into(),
-            auth0_issuer: Some("https://auth.ahara.io/".into()),
-            api_audience: Some("https://api.maps.ahara.io".into()),
+            jwt_issuer: Some(
+                "https://cognito-idp.us-east-1.amazonaws.com/us-east-1_example".into(),
+            ),
+            allowed_client_ids: vec!["app-client-1".into(), "mcp-client-2".into()],
         };
         let mut headers = lambda_http::http::HeaderMap::new();
         headers.insert(
             "authorization",
             fake_jwt(json!({
-                "sub": "auth0|alice",
-                "iss": "https://auth.ahara.io/",
-                "aud": ["https://api.maps.ahara.io", "https://auth.ahara.io/userinfo"]
+                "sub": "11111111-2222-3333-4444-555555555555",
+                "iss": "https://cognito-idp.us-east-1.amazonaws.com/us-east-1_example",
+                "client_id": "app-client-1",
+                "token_use": "access"
             }))
             .parse()
             .unwrap(),
         );
-        assert_eq!(extract_subject(&headers, &cfg).unwrap(), "auth0|alice");
+        assert_eq!(
+            extract_subject(&headers, &cfg).unwrap(),
+            "11111111-2222-3333-4444-555555555555"
+        );
 
-        let mut wrong_aud = lambda_http::http::HeaderMap::new();
-        wrong_aud.insert(
+        let mut wrong_client = lambda_http::http::HeaderMap::new();
+        wrong_client.insert(
             "authorization",
             fake_jwt(json!({
-                "sub": "auth0|alice",
-                "iss": "https://auth.ahara.io/",
-                "aud": "https://other.ahara.io"
+                "sub": "11111111-2222-3333-4444-555555555555",
+                "iss": "https://cognito-idp.us-east-1.amazonaws.com/us-east-1_example",
+                "client_id": "other-app-client"
             }))
             .parse()
             .unwrap(),
         );
-        assert_eq!(extract_subject(&wrong_aud, &cfg).unwrap_err().status, 401);
+        assert_eq!(
+            extract_subject(&wrong_client, &cfg).unwrap_err().status,
+            401
+        );
     }
 }

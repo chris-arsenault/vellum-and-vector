@@ -1,5 +1,10 @@
 # Hosted Rust GIS & authoring API Lambda (`atlas_api`) behind the shared Ahara ALB.
-# Uses Auth0 JWT validation on ALB listener priority 431 (health check unauthenticated at 430).
+# Uses Cognito JWT validation on ALB listener priority 431 (health check unauthenticated at 430).
+
+locals {
+  site_origin  = "https://${local.app}"
+  api_hostname = "api.${local.app}"
+}
 
 data "aws_ssm_parameter" "app_db_username" {
   name = "/ahara/db/${local.prefix}/username"
@@ -73,17 +78,17 @@ module "api_lambda" {
   memory_size = 1024
 
   environment = {
-    DB_HOST        = module.ctx.rds.address
-    DB_PORT        = tostring(module.ctx.rds.port)
-    DB_NAME        = nonsensitive(data.aws_ssm_parameter.app_db_database.value)
-    DB_USERNAME    = nonsensitive(data.aws_ssm_parameter.app_db_username.value)
-    DB_PASSWORD    = data.aws_ssm_parameter.app_db_password.value
-    STORAGE_BUCKET = aws_s3_bucket.storage.id
-    ASSETS_PREFIX  = local.assets_prefix
-    SITE_ORIGIN    = local.site_origin
-    AUTH0_ISSUER   = local.auth0_issuer
-    API_AUDIENCE   = local.api_audience
-    RUST_LOG       = "info"
+    DB_HOST            = module.ctx.rds.address
+    DB_PORT            = tostring(module.ctx.rds.port)
+    DB_NAME            = nonsensitive(data.aws_ssm_parameter.app_db_database.value)
+    DB_USERNAME        = nonsensitive(data.aws_ssm_parameter.app_db_username.value)
+    DB_PASSWORD        = data.aws_ssm_parameter.app_db_password.value
+    STORAGE_BUCKET     = aws_s3_bucket.storage.id
+    ASSETS_PREFIX      = local.assets_prefix
+    SITE_ORIGIN        = local.site_origin
+    JWT_ISSUER         = module.ctx.cognito.issuer
+    ALLOWED_CLIENT_IDS = join(",", [module.cognito_app.client_id, module.cognito_mcp.client_id])
+    RUST_LOG           = "info"
   }
 
   depends_on = [aws_iam_role_policy.api_assets, aws_iam_role_policy_attachment.api_vpc]
@@ -154,14 +159,8 @@ resource "aws_lb_listener_rule" "api_authenticated" {
     type = "jwt-validation"
 
     jwt_validation {
-      issuer        = local.auth0_issuer
-      jwks_endpoint = "${local.auth0_sign_in}/.well-known/jwks.json"
-
-      additional_claim {
-        format = "string-array"
-        name   = "aud"
-        values = [local.api_audience]
-      }
+      issuer        = module.ctx.cognito.issuer
+      jwks_endpoint = module.ctx.cognito.jwks
     }
   }
 
@@ -221,3 +220,4 @@ resource "aws_route53_record" "api_dns" {
 }
 
 output "api_function_name" { value = module.api_lambda.function_name }
+output "api_url" { value = "https://${local.api_hostname}" }

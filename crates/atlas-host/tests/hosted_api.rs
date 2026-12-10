@@ -28,8 +28,9 @@ fn bearer(subject: &str) -> String {
     let p = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(
         serde_json::to_vec(&json!({
             "sub": subject,
-            "iss": "https://auth.ahara.io/",
-            "aud": "https://api.maps.ahara.io"
+            "iss": "https://cognito-idp.us-east-1.amazonaws.com/us-east-1_test",
+            "client_id": "vellum-app-client",
+            "token_use": "access"
         }))
         .unwrap(),
     );
@@ -111,8 +112,8 @@ async fn run_hosted_api_test(url: String) {
     let config = HostedConfig {
         db: DbConfig::Plain { url },
         site_origin: "https://maps.ahara.io".into(),
-        auth0_issuer: Some("https://auth.ahara.io/".into()),
-        api_audience: Some("https://api.maps.ahara.io".into()),
+        jwt_issuer: Some("https://cognito-idp.us-east-1.amazonaws.com/us-east-1_test".into()),
+        allowed_client_ids: vec!["vellum-app-client".into()],
     };
 
     let service1 = Arc::new(HostedService::new(
