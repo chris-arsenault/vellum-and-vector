@@ -7,6 +7,7 @@ import type {
 import type { ReadOptions } from "@atlas/map";
 import { Decoder, Encoder } from "cbor-x";
 import { cborOptions } from "./cbor";
+import { cborHeaders, type TokenProvider } from "./httpAuth";
 
 export type ContextCall =
   { method: "maps" | "list" } | { method: "delete"; request: DeleteContext };
@@ -23,7 +24,10 @@ export class RpcContextManagement implements ContextManagement {
     return (await this.send({ method: "delete", request }, options)) as ContextInventory;
   }
 }
-export function httpContextManagement(baseUrl: string): ContextManagement {
+export function httpContextManagement(
+  baseUrl: string,
+  getAccessToken?: TokenProvider
+): ContextManagement {
   const endpoint = new URL("api/contexts", baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`);
   const encoder = new Encoder({ useRecords: false });
   const decoder = new Decoder(cborOptions);
@@ -31,7 +35,7 @@ export function httpContextManagement(baseUrl: string): ContextManagement {
     const response = await fetch(endpoint, {
       method: "POST",
       signal: options?.signal,
-      headers: { "Content-Type": "application/cbor", Accept: "application/cbor" },
+      headers: await cborHeaders(getAccessToken),
       body: new Uint8Array(encoder.encode(call)),
     });
     if (!response.ok) {

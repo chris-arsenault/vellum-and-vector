@@ -1,9 +1,10 @@
 import { Decoder, Encoder } from "cbor-x";
 import { RpcMapReader } from "./mapReader";
 import { cborOptions } from "./cbor";
+import { cborHeaders, type TokenProvider } from "./httpAuth";
 
 /** Map products cross the wire; binary responses stay binary rather than JSON byte arrays. */
-export function httpMapReader(baseUrl: string) {
+export function httpMapReader(baseUrl: string, getAccessToken?: TokenProvider) {
   const encoder = new Encoder({ useRecords: false }),
     decoder = new Decoder(cborOptions);
   const endpoint = new URL("api/maps/read", baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`);
@@ -11,7 +12,7 @@ export function httpMapReader(baseUrl: string) {
     const response = await fetch(endpoint, {
       method: "POST",
       signal: options?.signal,
-      headers: { "Content-Type": "application/cbor", Accept: "application/cbor" },
+      headers: await cborHeaders(getAccessToken),
       body: new Uint8Array(encoder.encode(call)),
     });
     if (!response.ok) {

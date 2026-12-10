@@ -14,3 +14,10 @@ export { httpMapLibrary } from "./httpMapLibrary";
 export { cborOptions } from "./cbor";
 export { RpcContextManagement, httpContextManagement } from "./contexts";
 export type { ContextCall } from "./contexts";
+export type { TokenProvider } from "./httpAuth";
+export { httpGenerationJobs } from "./httpGenerationJobs";
+export type {
+  GenerationJobStatus,
+  HostedGenerationJob,
+  HostedGenerationJobsClient,
+} from "./httpGenerationJobs";

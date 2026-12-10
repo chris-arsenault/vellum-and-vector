@@ -11,6 +11,8 @@ pub mod hosted_api;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod hosted_jobs;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod hosted_mcp;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod map_http;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod mcp;

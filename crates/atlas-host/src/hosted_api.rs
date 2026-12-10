@@ -7,7 +7,12 @@ use crate::{
     authored_maps::{self, AuthoredCall, AuthoredResult},
     authored_terrain::PostgresTerrainLog,
     hosted_jobs::{GenerationJobSpec, JobOrchestrator},
+    hosted_mcp::{
+        handle_mcp_message, HostedMcpOps, JwtVerifier, OAuthMetadataConfig,
+        STREAMABLE_PROTOCOL_VERSION,
+    },
     map_http::assets::byte_range,
+    mcp::{Backend as McpBackend, Endpoint as McpEndpoint},
     store_s3::rds_tls_connector,
     structure_maps::StructureCall,
 };
@@ -71,6 +76,8 @@ type WorkerJob = (
 /// `S3AssetStore` (`Handle::block_on`) never nest Tokio runtimes.
 pub struct HostedService {
     config: HostedConfig,
+    oauth_meta: Option<OAuthMetadataConfig>,
+    mcp_verifier: Option<Arc<dyn JwtVerifier>>,
     worker: Mutex<mpsc::Sender<WorkerJob>>,
 }
 
@@ -155,6 +162,16 @@ impl HostedService {
         files: MapFiles,
         orchestrator: Option<Arc<dyn JobOrchestrator>>,
     ) -> Self {
+        Self::with_components(config, files, orchestrator, None, None)
+    }
+
+    pub fn with_components(
+        config: HostedConfig,
+        files: MapFiles,
+        orchestrator: Option<Arc<dyn JobOrchestrator>>,
+        oauth_meta: Option<OAuthMetadataConfig>,
+        mcp_verifier: Option<Arc<dyn JwtVerifier>>,
+    ) -> Self {
         let (tx, rx) = mpsc::channel::<WorkerJob>();
         let core = HostedCore {
             config: config.clone(),
@@ -172,6 +189,8 @@ impl HostedService {
             .expect("spawn hosted api worker thread");
         Self {
             config,
+            oauth_meta,
+            mcp_verifier,
             worker: Mutex::new(tx),
         }
     }
@@ -181,12 +200,12 @@ impl HostedService {
     pub async fn handle(self: &Arc<Self>, request: Request) -> Response<Body> {
         let method = request.method().as_str().to_owned();
         let path = request.uri().path().to_owned();
-        if matches!(method.as_str(), "GET" | "HEAD") && path == "/health" {
-            return text_response(&self.config.site_origin, 200, "ok");
+        if let Some(public) = self.handle_public_route(&method, &path) {
+            return public;
         }
-        let subject = match extract_subject(request.headers(), &self.config) {
+        let subject = match self.authenticate(&path, request.headers()) {
             Ok(sub) => sub,
-            Err(err) => return error_response(&self.config.site_origin, err),
+            Err(resp) => return *resp,
         };
         let content_type = header_str(request.headers(), "content-type").map(str::to_owned);
         let range = header_str(request.headers(), "range").map(str::to_owned);
@@ -200,6 +219,80 @@ impl HostedService {
             range,
             body: body_bytes,
         };
+        self.run_on_worker(req).await
+    }
+
+    fn handle_public_route(&self, method: &str, path: &str) -> Option<Response<Body>> {
+        if matches!(method, "GET" | "HEAD") && path == "/health" {
+            return Some(text_response(&self.config.site_origin, 200, "ok"));
+        }
+        if method == "HEAD" && path == "/mcp" {
+            return Some(
+                base_response(&self.config.site_origin, 200)
+                    .header("MCP-Protocol-Version", STREAMABLE_PROTOCOL_VERSION)
+                    .body(Body::Empty)
+                    .expect("valid HEAD /mcp response"),
+            );
+        }
+        if method == "GET" && path == "/mcp" {
+            return Some(
+                base_response(&self.config.site_origin, 405)
+                    .body(Body::Empty)
+                    .expect("valid 405 response"),
+            );
+        }
+        if method == "GET" {
+            let meta = self.oauth_meta.as_ref()?;
+            return match path {
+                "/.well-known/oauth-protected-resource"
+                | "/.well-known/oauth-protected-resource/mcp" => Some(json_response(
+                    &self.config.site_origin,
+                    200,
+                    meta.protected_resource(),
+                )),
+                "/.well-known/oauth-authorization-server" => Some(json_response(
+                    &self.config.site_origin,
+                    200,
+                    meta.authorization_server(),
+                )),
+                _ => None,
+            };
+        }
+        None
+    }
+
+    fn authenticate(
+        &self,
+        path: &str,
+        headers: &lambda_http::http::HeaderMap,
+    ) -> Result<String, Box<Response<Body>>> {
+        if path == "/mcp" {
+            let token =
+                extract_bearer(headers).map_err(|e| Box::new(self.mcp_unauthorized(e.message)))?;
+            if let Some(verifier) = &self.mcp_verifier {
+                return verifier
+                    .verify_subject(token)
+                    .map_err(|msg| Box::new(self.mcp_unauthorized(msg)));
+            }
+            return extract_subject(headers, &self.config)
+                .map_err(|e| Box::new(self.mcp_unauthorized(e.message)));
+        }
+        extract_subject(headers, &self.config)
+            .map_err(|err| Box::new(error_response(&self.config.site_origin, err)))
+    }
+
+    fn mcp_unauthorized(&self, message: String) -> Response<Body> {
+        let mut builder =
+            base_response(&self.config.site_origin, 401).header("Content-Type", "application/json");
+        if let Some(meta) = &self.oauth_meta {
+            builder = builder.header("WWW-Authenticate", meta.www_authenticate_header());
+        }
+        builder
+            .body(Body::Text(json!({ "message": message }).to_string()))
+            .expect("valid 401 mcp response")
+    }
+
+    async fn run_on_worker(&self, req: DispatchRequest) -> Response<Body> {
         let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
         let send_res = self
             .worker
@@ -259,6 +352,9 @@ impl HostedCore {
     }
 
     fn dispatch(&self, req: &DispatchRequest) -> Result<Response<Body>, ApiError> {
+        if req.method == "POST" && req.path == "/mcp" {
+            return self.handle_mcp(&req.subject, &req.body);
+        }
         if req.method == "POST" && is_cbor_route(&req.path) {
             if !is_cbor_content_type(req.content_type.as_deref()) {
                 return Ok(self.empty_response(415));
@@ -288,6 +384,24 @@ impl HostedCore {
         Ok(self.json_response(404, json!({ "message": "Map endpoint was not found" })))
     }
 
+    fn handle_mcp(&self, subject: &str, body: &[u8]) -> Result<Response<Body>, ApiError> {
+        let message: serde_json::Value = serde_json::from_slice(body)
+            .map_err(|e| ApiError::bad_request(format!("Invalid MCP JSON-RPC body: {e}")))?;
+        let adapter = CoreMcpAdapter {
+            core: self,
+            subject,
+        };
+        match handle_mcp_message(&adapter, &message) {
+            Some(reply) => Ok(self
+                .base_response(200)
+                .header("Content-Type", "application/json")
+                .header("MCP-Protocol-Version", STREAMABLE_PROTOCOL_VERSION)
+                .body(Body::Text(reply.to_string()))
+                .expect("valid MCP JSON-RPC response")),
+            None => Ok(self.empty_response(202)),
+        }
+    }
+
     fn dispatch_jobs(&self, req: &DispatchRequest) -> Result<Option<Response<Body>>, ApiError> {
         let segments: Vec<&str> = req.path.trim_start_matches('/').split('/').collect();
         match (req.method.as_str(), segments.as_slice()) {
@@ -304,6 +418,15 @@ impl HostedCore {
     fn create_job(&self, subject: &str, body: &[u8]) -> Result<Response<Body>, ApiError> {
         let spec: GenerationJobSpec = serde_json::from_slice(body)
             .map_err(|e| ApiError::bad_request(format!("Invalid job request: {e}")))?;
+        let record = self.enqueue_job(subject, spec)?;
+        Ok(self.json_response(202, json!(record)))
+    }
+
+    fn enqueue_job(
+        &self,
+        subject: &str,
+        spec: GenerationJobSpec,
+    ) -> Result<atlas_gis::postgres_maps::GenerationJobRecord, ApiError> {
         if spec.name.trim().is_empty() {
             return Err(ApiError::bad_request("Job request requires a map name"));
         }
@@ -335,7 +458,7 @@ impl HostedCore {
             Ok(arn) => {
                 let _ = self.with_db(|db| Ok(db.set_job_execution_arn(job_id, &arn)?));
                 record.execution_arn = Some(arn);
-                Ok(self.json_response(202, json!(record)))
+                Ok(record)
             }
             Err(err) => {
                 let _ = self.with_db(|db| Ok(db.fail_job(job_id, 0, &err.to_string())?));
@@ -356,7 +479,16 @@ impl HostedCore {
         let job_id: Id = decode_segment(id_seg)?
             .parse()
             .map_err(|e| ApiError::bad_request(format!("Invalid jobId: {e}")))?;
-        let job = self.with_db(|db| {
+        let job = self.read_owned_job(subject, job_id)?;
+        Ok(self.json_response(200, json!(job)))
+    }
+
+    fn read_owned_job(
+        &self,
+        subject: &str,
+        job_id: Id,
+    ) -> Result<atlas_gis::postgres_maps::GenerationJobRecord, ApiError> {
+        self.with_db(|db| {
             let Some(job) = db.get_job(job_id)? else {
                 return Err(ApiError::not_found("Generation job was not found"));
             };
@@ -364,14 +496,22 @@ impl HostedCore {
                 return Err(ApiError::forbidden("Job access is denied for this subject"));
             }
             Ok(job)
-        })?;
-        Ok(self.json_response(200, json!(job)))
+        })
     }
 
     fn cancel_job(&self, subject: &str, id_seg: &str) -> Result<Response<Body>, ApiError> {
         let job_id: Id = decode_segment(id_seg)?
             .parse()
             .map_err(|e| ApiError::bad_request(format!("Invalid jobId: {e}")))?;
+        let job = self.cancel_owned_job(subject, job_id)?;
+        Ok(self.json_response(200, json!(job)))
+    }
+
+    fn cancel_owned_job(
+        &self,
+        subject: &str,
+        job_id: Id,
+    ) -> Result<atlas_gis::postgres_maps::GenerationJobRecord, ApiError> {
         let job = self.with_db(|db| {
             let Some(job) = db.cancel_job(job_id, subject)? else {
                 return Err(ApiError::not_found("Generation job was not found"));
@@ -383,7 +523,7 @@ impl HostedCore {
                 tracing::warn!(job_id = %job_id, error = %err, "Failed to stop Step Functions execution");
             }
         }
-        Ok(self.json_response(200, json!(job)))
+        Ok(job)
     }
 
     fn dispatch_cbor(&self, subject: &str, path: &str, body: &[u8]) -> Result<Vec<u8>, ApiError> {
@@ -782,6 +922,84 @@ fn header_str<'a>(headers: &'a lambda_http::http::HeaderMap, name: &str) -> Opti
     headers.get(name).and_then(|v| v.to_str().ok())
 }
 
+fn extract_bearer(headers: &lambda_http::http::HeaderMap) -> Result<&str, ApiError> {
+    let auth = header_str(headers, "authorization")
+        .ok_or_else(|| ApiError::unauthorized("Missing Authorization header"))?;
+    auth.strip_prefix("Bearer ")
+        .or_else(|| auth.strip_prefix("bearer "))
+        .ok_or_else(|| ApiError::unauthorized("Expected Bearer token"))
+}
+
+struct CoreMcpAdapter<'a> {
+    core: &'a HostedCore,
+    subject: &'a str,
+}
+
+impl McpBackend for CoreMcpAdapter<'_> {
+    fn call(
+        &self,
+        endpoint: McpEndpoint,
+        body: &serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        let path = match endpoint {
+            McpEndpoint::Library => "/api/maps/library",
+            McpEndpoint::Read => "/api/maps/read",
+            McpEndpoint::Editing => "/api/maps/editing",
+        };
+        let mut encoded = Vec::new();
+        ciborium::into_writer(body, &mut encoded).map_err(|e| e.to_string())?;
+        let reply_bytes = self
+            .core
+            .dispatch_cbor(self.subject, path, &encoded)
+            .map_err(|e| e.message)?;
+        ciborium::from_reader(reply_bytes.as_slice()).map_err(|e| e.to_string())
+    }
+}
+
+impl HostedMcpOps for CoreMcpAdapter<'_> {
+    fn site_origin(&self) -> &str {
+        &self.core.config.site_origin
+    }
+
+    fn start_generation(&self, args: &serde_json::Value) -> Result<serde_json::Value, String> {
+        let spec: GenerationJobSpec =
+            serde_json::from_value(args.clone()).map_err(|e| format!("Invalid arguments: {e}"))?;
+        let rec = self
+            .core
+            .enqueue_job(self.subject, spec)
+            .map_err(|e| e.message)?;
+        serde_json::to_value(rec).map_err(|e| e.to_string())
+    }
+
+    fn job_status(&self, args: &serde_json::Value) -> Result<serde_json::Value, String> {
+        let job_id: Id = args
+            .get("jobId")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| "`jobId` is required".to_owned())?
+            .parse()
+            .map_err(|e| format!("Invalid jobId: {e}"))?;
+        let rec = self
+            .core
+            .read_owned_job(self.subject, job_id)
+            .map_err(|e| e.message)?;
+        serde_json::to_value(rec).map_err(|e| e.to_string())
+    }
+
+    fn cancel_job(&self, args: &serde_json::Value) -> Result<serde_json::Value, String> {
+        let job_id: Id = args
+            .get("jobId")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| "`jobId` is required".to_owned())?
+            .parse()
+            .map_err(|e| format!("Invalid jobId: {e}"))?;
+        let rec = self
+            .core
+            .cancel_owned_job(self.subject, job_id)
+            .map_err(|e| e.message)?;
+        serde_json::to_value(rec).map_err(|e| e.to_string())
+    }
+}
+
 /// Extract the authenticated subject (`sub`) from the ALB-validated `Authorization` JWT.
 ///
 /// The shared Ahara ALB validates RS256 signature, expiration, and issuer before forwarding
@@ -791,12 +1009,7 @@ fn extract_subject(
     headers: &lambda_http::http::HeaderMap,
     config: &HostedConfig,
 ) -> Result<String, ApiError> {
-    let auth = header_str(headers, "authorization")
-        .ok_or_else(|| ApiError::unauthorized("Missing Authorization header"))?;
-    let token = auth
-        .strip_prefix("Bearer ")
-        .or_else(|| auth.strip_prefix("bearer "))
-        .ok_or_else(|| ApiError::unauthorized("Expected Bearer token"))?;
+    let token = extract_bearer(headers)?;
     let payload_b64 = token
         .split('.')
         .nth(1)

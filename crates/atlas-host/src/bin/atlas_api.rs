@@ -8,6 +8,7 @@ use atlas_gis::map_files::MapFiles;
 use atlas_host::{
     hosted_api::{DbConfig, HostedConfig, HostedService},
     hosted_jobs::{JobOrchestrator, SfnOrchestrator},
+    hosted_mcp::{JwksVerifier, JwtVerifier, OAuthMetadataConfig},
     store_s3::S3AssetStore,
 };
 use lambda_http::{run, service_fn, Body, Error, Request, Response};
@@ -56,23 +57,42 @@ async fn build_service() -> Result<HostedService, Error> {
             Arc::new(SfnOrchestrator::new(sfn, arn, runtime)) as Arc<dyn JobOrchestrator>
         });
 
-    let allowed_client_ids = env::var("ALLOWED_CLIENT_IDS")
+    let allowed_client_ids: Vec<String> = env::var("ALLOWED_CLIENT_IDS")
         .unwrap_or_default()
         .split(',')
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
         .collect();
+    let jwt_issuer = env::var("JWT_ISSUER").ok().filter(|s| !s.is_empty());
+    let oauth_meta = match (
+        env::var("API_BASE_URL").ok().filter(|s| !s.is_empty()),
+        env::var("COGNITO_DOMAIN").ok().filter(|s| !s.is_empty()),
+        jwt_issuer.clone(),
+    ) {
+        (Some(api_base_url), Some(cognito_domain), Some(issuer)) => Some(OAuthMetadataConfig {
+            api_base_url,
+            cognito_domain,
+            jwt_issuer: issuer,
+        }),
+        _ => None,
+    };
+    let mcp_verifier: Option<Arc<dyn JwtVerifier>> = jwt_issuer.clone().map(|iss| {
+        Arc::new(JwksVerifier::new(iss, allowed_client_ids.clone())) as Arc<dyn JwtVerifier>
+    });
+
     let config = HostedConfig {
         db: DbConfig::RdsTls { url },
         site_origin: env::var("SITE_ORIGIN").unwrap_or_else(|_| "https://maps.ahara.io".into()),
-        jwt_issuer: env::var("JWT_ISSUER").ok().filter(|s| !s.is_empty()),
+        jwt_issuer,
         allowed_client_ids,
     };
-    Ok(HostedService::with_orchestrator(
+    Ok(HostedService::with_components(
         config,
         files,
         orchestrator,
+        oauth_meta,
+        mcp_verifier,
     ))
 }
 

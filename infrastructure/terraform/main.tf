@@ -35,6 +35,13 @@ module "frontend" {
   response_headers_policy_id = aws_cloudfront_response_headers_policy.browser_runtime.id
   site_directory             = "${path.module}/../../frontend/dist"
   encrypt                    = false
+  runtime_config = {
+    apiBaseUrl        = "https://${local.api_hostname}"
+    cognitoDomain     = module.ctx.cognito.domain
+    cognitoUserPoolId = module.ctx.cognito.user_pool_id
+    cognitoClientId   = module.cognito_app.client_id
+    mcpUrl            = "https://${local.api_hostname}/mcp"
+  }
 }
 
 resource "aws_cloudfront_response_headers_policy" "browser_runtime" {

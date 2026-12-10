@@ -10,6 +10,7 @@
 use atlas_gis::{map_files::MapFiles, postgres_maps::PostgresMaps};
 use atlas_host::{
     hosted_api::{DbConfig, HostedConfig, HostedService},
+    hosted_mcp::OAuthMetadataConfig,
     store_s3::MemoryAssetStore,
 };
 use atlas_map::MapRef;
@@ -125,12 +126,24 @@ async fn run_hosted_api_test(url: String) {
 
     // Simulate a cold Lambda invocation: drop service1, create a brand-new service2.
     drop(service1);
-    let service2 = Arc::new(HostedService::new(config, MapFiles::from_store(assets)));
+    let oauth_meta = OAuthMetadataConfig {
+        api_base_url: "https://api.maps.ahara.io".into(),
+        cognito_domain: "auth.services.ahara.io".into(),
+        jwt_issuer: "https://cognito-idp.us-east-1.amazonaws.com/us-east-1_test".into(),
+    };
+    let service2 = Arc::new(HostedService::with_components(
+        config,
+        MapFiles::from_store(assets),
+        None,
+        Some(oauth_meta),
+        None,
+    ));
     let terrain_asset_id = verify_cold_start_inspect(&service2, &map_ref).await;
     verify_cold_start_terrain_undo(&service2, &map_ref).await;
     let asset_url = atlas_gis::map_files::asset_path(&map_ref, &terrain_asset_id);
     verify_range_reads(&service2, &asset_url).await;
     verify_bob_isolation(&service2, &map_ref, &asset_url).await;
+    verify_streamable_mcp(&service2).await;
 }
 
 async fn assert_health_and_unauth(service: &Arc<HostedService>) {
@@ -343,4 +356,90 @@ async fn verify_bob_isolation(service: &Arc<HostedService>, map_ref: &MapRef, as
         )
         .await;
     assert_eq!(bob_asset.status().as_u16(), 403);
+}
+
+async fn verify_streamable_mcp(service: &Arc<HostedService>) {
+    let meta = service
+        .handle(
+            lambda_http::http::Request::builder()
+                .method("GET")
+                .uri("/.well-known/oauth-protected-resource")
+                .body(Body::Empty)
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(meta.status().as_u16(), 200);
+
+    let head = service
+        .handle(
+            lambda_http::http::Request::builder()
+                .method("HEAD")
+                .uri("/mcp")
+                .body(Body::Empty)
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(head.status().as_u16(), 200);
+    assert!(head.headers().get("mcp-protocol-version").is_some());
+
+    let unauth = service
+        .handle(
+            lambda_http::http::Request::builder()
+                .method("POST")
+                .uri("/mcp")
+                .header("content-type", "application/json")
+                .body(Body::Text(
+                    json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(unauth.status().as_u16(), 401);
+    assert!(unauth.headers().get("www-authenticate").is_some());
+
+    verify_mcp_create_map_and_isolation(service).await;
+}
+
+async fn verify_mcp_create_map_and_isolation(service: &Arc<HostedService>) {
+    let create = service
+        .handle(
+            lambda_http::http::Request::builder()
+                .method("POST")
+                .uri("/mcp")
+                .header("content-type", "application/json")
+                .header("authorization", bearer("auth0|alice"))
+                .body(Body::Text(
+                    json!({
+                        "jsonrpc": "2.0",
+                        "id": 2,
+                        "method": "tools/call",
+                        "params": {
+                            "name": "create_map",
+                            "arguments": { "name": "Agent Coast", "profile": "world", "width": 800.0, "height": 400.0 }
+                        }
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(create.status().as_u16(), 200);
+    let body_text = std::str::from_utf8(create.body().as_ref()).unwrap();
+    let rpc: Value = serde_json::from_str(body_text).unwrap();
+    let tool_json: Value =
+        serde_json::from_str(rpc["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    let map_id = tool_json["map"]["mapId"].as_str().unwrap();
+    assert_eq!(
+        tool_json["url"],
+        format!("https://maps.ahara.io/?map={map_id}")
+    );
+
+    let bob_read = service
+        .handle(cbor_request(
+            "/api/maps/read",
+            Some("auth0|bob"),
+            &json!({"method": "open", "args": [&tool_json["map"]]}),
+        ))
+        .await;
+    assert_eq!(bob_read.status().as_u16(), 403);
 }

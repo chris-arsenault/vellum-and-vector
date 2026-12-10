@@ -86,6 +86,8 @@ module "api_lambda" {
     STORAGE_BUCKET               = aws_s3_bucket.storage.id
     ASSETS_PREFIX                = local.assets_prefix
     SITE_ORIGIN                  = local.site_origin
+    API_BASE_URL                 = "https://${local.api_hostname}"
+    COGNITO_DOMAIN               = module.ctx.cognito.domain
     JWT_ISSUER                   = module.ctx.cognito.issuer
     ALLOWED_CLIENT_IDS           = join(",", [module.cognito_app.client_id, module.cognito_mcp.client_id])
     GENERATION_STATE_MACHINE_ARN = aws_sfn_state_machine.generation.arn
@@ -141,9 +143,33 @@ resource "aws_lb_listener_rule" "api_health" {
   }
 }
 
-resource "aws_lb_listener_rule" "api_authenticated" {
+# Streamable HTTP MCP and OAuth discovery bypass ALB jwt-validation so HEAD /mcp,
+# /.well-known/*, and 401 WWW-Authenticate discovery headers work; POST /mcp verifies
+# Cognito RS256 JWTs cryptographically against JWKS inside atlas_api.
+resource "aws_lb_listener_rule" "api_mcp" {
   listener_arn = module.ctx.alb.listener_arn
   priority     = 431
+
+  condition {
+    host_header {
+      values = [local.api_hostname]
+    }
+  }
+  condition {
+    path_pattern {
+      values = ["/mcp", "/.well-known/*"]
+    }
+  }
+
+  action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.api.arn
+  }
+}
+
+resource "aws_lb_listener_rule" "api_authenticated" {
+  listener_arn = module.ctx.alb.listener_arn
+  priority     = 432
 
   condition {
     host_header {

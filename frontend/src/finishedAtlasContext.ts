@@ -10,6 +10,7 @@ import {
   httpMapEditing,
   RpcContextManagement,
   httpContextManagement,
+  type TokenProvider,
 } from "@atlas/transport";
 import { AtlasContextClient } from "./AtlasContextClient";
 
@@ -20,7 +21,11 @@ export function executionMode(): AtlasMode {
   return mode;
 }
 
-export function openFinishedAtlas(mode: AtlasMode, backendUrl?: string) {
+export function openFinishedAtlas(
+  mode: AtlasMode,
+  backendUrl?: string,
+  getAccessToken?: TokenProvider
+) {
   return createAtlasContext(mode, {
     async browser() {
       const worker = new AtlasContextClient(
@@ -52,14 +57,14 @@ export function openFinishedAtlas(mode: AtlasMode, backendUrl?: string) {
       };
     },
     async backend() {
-      if (!backendUrl) throw new Error("Configure the LAN backend address.");
-      const maps = httpMapReader(backendUrl);
+      if (!backendUrl) throw new Error("Configure the backend address.");
+      const maps = httpMapReader(backendUrl, getAccessToken);
       return {
         maps,
-        library: httpMapLibrary(backendUrl),
-        navigation: httpMapNavigation(backendUrl),
-        editing: httpMapEditing(backendUrl),
-        contexts: httpContextManagement(backendUrl),
+        library: httpMapLibrary(backendUrl, getAccessToken),
+        navigation: httpMapNavigation(backendUrl, getAccessToken),
+        editing: httpMapEditing(backendUrl, getAccessToken),
+        contexts: httpContextManagement(backendUrl, getAccessToken),
         dispose: () => Promise.resolve(),
       };
     },

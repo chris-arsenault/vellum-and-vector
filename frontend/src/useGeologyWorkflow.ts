@@ -12,6 +12,7 @@ import type {
 import type { FinishedContext } from "./App";
 import { attachChild, childSelection } from "./regionalJobs";
 import { realScaleFrame } from "./realScale";
+import type { HostedJobsController } from "./useHostedJobs";
 
 function childGeology(
   selection: RegionSelection,
@@ -41,7 +42,8 @@ export function useGeologyWorkflow(
   context: FinishedContext,
   map: MapDescriptor | undefined,
   { open, revise }: Maps,
-  fail: (e: unknown) => void
+  fail: (e: unknown) => void,
+  hostedJobs?: HostedJobsController | null
 ) {
   const [geology, setGeology] = useState<{ start: GeologyStart; name: string } | null>(null);
   const cache = useQueryClient();
@@ -52,6 +54,11 @@ export function useGeologyWorkflow(
       name: "New world",
     });
   const generateGeology = async (start: GeologyStart, name: string) => {
+    if (hostedJobs) {
+      await hostedJobs.submit(start, name);
+      setGeology(null);
+      return;
+    }
     const reference = await context.editing.geology({ ...start, publishAs: name });
     await attachChild(context, cache, start.selection ?? null, reference).catch(fail);
     await openGeneration(reference);

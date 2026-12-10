@@ -1,8 +1,9 @@
 import { Decoder, Encoder } from "cbor-x";
 import { RpcMapLibrary } from "./mapLibrary";
 import { cborOptions } from "./cbor";
+import { cborHeaders, type TokenProvider } from "./httpAuth";
 
-export function httpMapLibrary(baseUrl: string) {
+export function httpMapLibrary(baseUrl: string, getAccessToken?: TokenProvider) {
   const encoder = new Encoder({ useRecords: false }),
     decoder = new Decoder(cborOptions);
   const endpoint = new URL("api/maps/library", baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`);
@@ -10,7 +11,7 @@ export function httpMapLibrary(baseUrl: string) {
     const response = await fetch(endpoint, {
       method: "POST",
       signal: options?.signal,
-      headers: { "Content-Type": "application/cbor", Accept: "application/cbor" },
+      headers: await cborHeaders(getAccessToken),
       body: new Uint8Array(encoder.encode(call)),
     });
     if (!response.ok) {
