@@ -6,15 +6,16 @@
 use crate::{
     authored_maps::{self, AuthoredCall, AuthoredResult},
     authored_terrain::PostgresTerrainLog,
+    hosted_jobs::{GenerationJobSpec, JobOrchestrator},
     map_http::assets::byte_range,
     store_s3::rds_tls_connector,
     structure_maps::StructureCall,
 };
 use atlas_gis::{
-    map_files::MapFiles,
+    map_files::{asset_path, MapFiles},
     map_protocol::{EditingCall, LibraryCall, NavigationCall, ReadCall},
     map_store::{codec, MapAccess},
-    postgres_maps::PostgresMaps,
+    postgres_maps::{NewGenerationJob, PostgresMaps},
 };
 use atlas_map::{Id, MapRef};
 use base64::Engine;
@@ -76,6 +77,7 @@ pub struct HostedService {
 struct HostedCore {
     config: HostedConfig,
     files: MapFiles,
+    orchestrator: Option<Arc<dyn JobOrchestrator>>,
     db: Mutex<Option<PostgresMaps>>,
 }
 
@@ -119,6 +121,12 @@ impl ApiError {
             message: msg.into(),
         }
     }
+    fn not_found(msg: impl Into<String>) -> Self {
+        Self {
+            status: 404,
+            message: msg.into(),
+        }
+    }
     fn not_implemented(msg: impl Into<String>) -> Self {
         Self {
             status: 501,
@@ -129,16 +137,29 @@ impl ApiError {
 
 impl From<io::Error> for ApiError {
     fn from(e: io::Error) -> Self {
-        Self::bad_request(e.to_string())
+        if e.kind() == io::ErrorKind::PermissionDenied {
+            Self::forbidden(e.to_string())
+        } else {
+            Self::bad_request(e.to_string())
+        }
     }
 }
 
 impl HostedService {
     pub fn new(config: HostedConfig, files: MapFiles) -> Self {
+        Self::with_orchestrator(config, files, None)
+    }
+
+    pub fn with_orchestrator(
+        config: HostedConfig,
+        files: MapFiles,
+        orchestrator: Option<Arc<dyn JobOrchestrator>>,
+    ) -> Self {
         let (tx, rx) = mpsc::channel::<WorkerJob>();
         let core = HostedCore {
             config: config.clone(),
             files,
+            orchestrator,
             db: Mutex::new(None),
         };
         std::thread::Builder::new()
@@ -245,6 +266,9 @@ impl HostedCore {
             let bytes = self.dispatch_cbor(&req.subject, &req.path, &req.body)?;
             return Ok(self.cbor_response(bytes));
         }
+        if let Some(resp) = self.dispatch_jobs(req)? {
+            return Ok(resp);
+        }
         if matches!(req.method.as_str(), "GET" | "HEAD") {
             let segments: Vec<&str> = req.path.trim_start_matches('/').split('/').collect();
             if let ["api", "maps", map, revision, "assets", asset] = segments.as_slice() {
@@ -262,6 +286,104 @@ impl HostedCore {
             }
         }
         Ok(self.json_response(404, json!({ "message": "Map endpoint was not found" })))
+    }
+
+    fn dispatch_jobs(&self, req: &DispatchRequest) -> Result<Option<Response<Body>>, ApiError> {
+        let segments: Vec<&str> = req.path.trim_start_matches('/').split('/').collect();
+        match (req.method.as_str(), segments.as_slice()) {
+            ("POST", ["api", "jobs"]) => self.create_job(&req.subject, &req.body).map(Some),
+            ("GET", ["api", "jobs"]) => self.list_jobs(&req.subject).map(Some),
+            ("GET", ["api", "jobs", id_seg]) => self.get_job(&req.subject, id_seg).map(Some),
+            ("POST", ["api", "jobs", id_seg, "cancel"]) => {
+                self.cancel_job(&req.subject, id_seg).map(Some)
+            }
+            _ => Ok(None),
+        }
+    }
+
+    fn create_job(&self, subject: &str, body: &[u8]) -> Result<Response<Body>, ApiError> {
+        let spec: GenerationJobSpec = serde_json::from_slice(body)
+            .map_err(|e| ApiError::bad_request(format!("Invalid job request: {e}")))?;
+        if spec.name.trim().is_empty() {
+            return Err(ApiError::bad_request("Job request requires a map name"));
+        }
+        let orchestrator = self.orchestrator.as_ref().ok_or_else(|| {
+            ApiError::not_implemented("Generation orchestrator is not configured")
+        })?;
+        let job_id = Id::from_bytes(*uuid::Uuid::new_v4().as_bytes());
+        let request_value =
+            serde_json::to_value(&spec).map_err(|e| ApiError::bad_request(e.to_string()))?;
+        let mut record = self.with_db(|db| {
+            if let Some(ref_id) = spec.referenced_map_id() {
+                require_owner(db, ref_id, subject)?;
+            }
+            let parent = spec.parent_ref();
+            let new_job = NewGenerationJob {
+                job_id,
+                subject: subject.to_owned(),
+                map_id: spec.map.as_ref().map(|m| m.map_id),
+                parent_map_id: parent.map(|p| p.map_id),
+                parent_revision: parent.map(|p| p.revision),
+                kind: spec.kind().to_owned(),
+                target_through: spec.target_through.unwrap_or(0) as i32,
+                request: request_value,
+            };
+            Ok(db.create_job(&new_job)?)
+        })?;
+
+        match orchestrator.start_execution(job_id) {
+            Ok(arn) => {
+                let _ = self.with_db(|db| Ok(db.set_job_execution_arn(job_id, &arn)?));
+                record.execution_arn = Some(arn);
+                Ok(self.json_response(202, json!(record)))
+            }
+            Err(err) => {
+                let _ = self.with_db(|db| Ok(db.fail_job(job_id, 0, &err.to_string())?));
+                Err(ApiError {
+                    status: 500,
+                    message: format!("Failed to start generation execution: {err}"),
+                })
+            }
+        }
+    }
+
+    fn list_jobs(&self, subject: &str) -> Result<Response<Body>, ApiError> {
+        let jobs = self.with_db(|db| Ok(db.list_jobs_for_subject(subject, 50)?))?;
+        Ok(self.json_response(200, json!({ "jobs": jobs })))
+    }
+
+    fn get_job(&self, subject: &str, id_seg: &str) -> Result<Response<Body>, ApiError> {
+        let job_id: Id = decode_segment(id_seg)?
+            .parse()
+            .map_err(|e| ApiError::bad_request(format!("Invalid jobId: {e}")))?;
+        let job = self.with_db(|db| {
+            let Some(job) = db.get_job(job_id)? else {
+                return Err(ApiError::not_found("Generation job was not found"));
+            };
+            if job.subject != subject {
+                return Err(ApiError::forbidden("Job access is denied for this subject"));
+            }
+            Ok(job)
+        })?;
+        Ok(self.json_response(200, json!(job)))
+    }
+
+    fn cancel_job(&self, subject: &str, id_seg: &str) -> Result<Response<Body>, ApiError> {
+        let job_id: Id = decode_segment(id_seg)?
+            .parse()
+            .map_err(|e| ApiError::bad_request(format!("Invalid jobId: {e}")))?;
+        let job = self.with_db(|db| {
+            let Some(job) = db.cancel_job(job_id, subject)? else {
+                return Err(ApiError::not_found("Generation job was not found"));
+            };
+            Ok(job)
+        })?;
+        if let (Some(orch), Some(arn)) = (&self.orchestrator, &job.execution_arn) {
+            if let Err(err) = orch.stop_execution(arn) {
+                tracing::warn!(job_id = %job_id, error = %err, "Failed to stop Step Functions execution");
+            }
+        }
+        Ok(self.json_response(200, json!(job)))
     }
 
     fn dispatch_cbor(&self, subject: &str, path: &str, body: &[u8]) -> Result<Vec<u8>, ApiError> {
@@ -319,6 +441,17 @@ impl HostedCore {
         let map_id = call.reference().map_id;
         self.with_db(|db| {
             require_owner(db, map_id, subject)?;
+            if let ReadCall::Source(r, asset_id) = call {
+                let a = db.access().asset(&r, &asset_id)?;
+                self.files.validate_location(&a.location)?;
+                let url = self
+                    .files
+                    .presign_get(&a.location, 900)?
+                    .unwrap_or_else(|| asset_path(&r, &asset_id));
+                return Ok(codec::encode(
+                    &json!({ "mediaType": a.media_type, "url": url }),
+                )?);
+            }
             Ok(call.execute(db.access(), &self.files)?)
         })
     }
@@ -427,10 +560,10 @@ impl HostedCore {
             }
             crate::geology::Action::Available { map } => self.with_db(|db| {
                 require_owner(db, map.map_id, subject)?;
-                Ok(codec::encode(&false)?)
+                Ok(codec::encode(&db.has_generated_job(map.map_id)?)?)
             }),
             _ => Err(ApiError::not_implemented(
-                "Asynchronous serverless generation jobs are scheduled in Phase 3",
+                "Use POST /api/jobs for asynchronous hosted generation",
             )),
         }
     }

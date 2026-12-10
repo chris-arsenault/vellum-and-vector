@@ -7,6 +7,7 @@
 use atlas_gis::map_files::MapFiles;
 use atlas_host::{
     hosted_api::{DbConfig, HostedConfig, HostedService},
+    hosted_jobs::{JobOrchestrator, SfnOrchestrator},
     store_s3::S3AssetStore,
 };
 use lambda_http::{run, service_fn, Body, Error, Request, Response};
@@ -43,8 +44,17 @@ async fn build_service() -> Result<HostedService, Error> {
     let prefix = env::var("ASSETS_PREFIX").unwrap_or_else(|_| "assets".into());
     let aws_cfg = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
     let s3 = aws_sdk_s3::Client::new(&aws_cfg);
-    let store = S3AssetStore::new(s3, bucket, prefix, tokio::runtime::Handle::current());
+    let runtime = tokio::runtime::Handle::current();
+    let store = S3AssetStore::new(s3, bucket, prefix, runtime.clone());
     let files = MapFiles::from_store(Arc::new(store));
+
+    let orchestrator: Option<Arc<dyn JobOrchestrator>> = env::var("GENERATION_STATE_MACHINE_ARN")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .map(|arn| {
+            let sfn = aws_sdk_sfn::Client::new(&aws_cfg);
+            Arc::new(SfnOrchestrator::new(sfn, arn, runtime)) as Arc<dyn JobOrchestrator>
+        });
 
     let allowed_client_ids = env::var("ALLOWED_CLIENT_IDS")
         .unwrap_or_default()
@@ -59,7 +69,11 @@ async fn build_service() -> Result<HostedService, Error> {
         jwt_issuer: env::var("JWT_ISSUER").ok().filter(|s| !s.is_empty()),
         allowed_client_ids,
     };
-    Ok(HostedService::new(config, files))
+    Ok(HostedService::with_orchestrator(
+        config,
+        files,
+        orchestrator,
+    ))
 }
 
 fn required(name: &str) -> Result<String, Error> {

@@ -123,6 +123,71 @@ impl Publisher for PostgresMaps {
     }
 }
 impl PostgresMaps {
+    /// Atomically complete a staged publication and advance `map.heads` + `map.jobs` ONLY if the
+    /// owning job is still `'running'` at `guard.attempt`. Returns `Ok(false)` without touching
+    /// `map.heads` if the job was canceled or superseded while this stage computed.
+    pub fn finish_for_job(
+        &mut self,
+        reference: &MapRef,
+        guard: &super::hosted::JobCommitGuard,
+    ) -> io::Result<bool> {
+        self.open.replace(None);
+        self.transaction(|| {
+            let job_row = self
+                .query(
+                    "SELECT status, attempt FROM map.jobs WHERE job_id = $1 FOR UPDATE",
+                    &[&uuid(guard.job_id)],
+                )?
+                .into_iter()
+                .next();
+            let Some(job_row) = job_row else {
+                return Ok(false);
+            };
+            let status: String = job_row.try_get("status").map_err(io::Error::other)?;
+            let attempt: i32 = job_row.try_get("attempt").map_err(io::Error::other)?;
+            if status != "running" || attempt != guard.attempt {
+                return Ok(false);
+            }
+
+            self.lock(reference.map_id)?;
+            let (map, expected) = self.pending(reference)?;
+            let current = self.find_head(reference.map_id)?.map(|r| r.revision);
+            if current != Some(reference.revision) && current != expected {
+                return Err(io::Error::other("The map changed during publication"));
+            }
+            if let Some(revision) = expected {
+                crate::authoring::refuse_authored(&self.open(&MapRef {
+                    map_id: reference.map_id,
+                    revision,
+                })?)?;
+            }
+            self.require_assets(&map)?;
+            self.complete_revision(reference)?;
+            self.set_head(reference)?;
+            self.execute(
+                "INSERT INTO map.owners (map_id, subject) VALUES ($1, $2) ON CONFLICT (map_id) DO NOTHING",
+                &[&uuid(reference.map_id), &guard.subject],
+            )?;
+            let next_status = if guard.done { "succeeded" } else { "running" };
+            let mid = uuid(reference.map_id);
+            let rev = uuid(reference.revision);
+            self.execute(
+                "UPDATE map.jobs SET map_id = $2, published_map_id = $2, published_revision = $3, \
+                 stage_through = $4, target_through = $5, status = $6, error = NULL, updated_at = now() \
+                 WHERE job_id = $1",
+                &[
+                    &uuid(guard.job_id),
+                    &mid,
+                    &rev,
+                    &guard.stage_through,
+                    &guard.target_through,
+                    &next_status,
+                ],
+            )?;
+            Ok(true)
+        })
+    }
+
     /// A retry may replace its own incomplete publication. A streamed revision that replaced
     /// the head it expected puts that head back, so the resumed job finds its starting revision.
     pub fn restart_publication(&self, reference: &MapRef) -> io::Result<()> {

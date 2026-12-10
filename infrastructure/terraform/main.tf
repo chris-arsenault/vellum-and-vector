@@ -3,7 +3,6 @@ terraform {
   required_providers {
     aws    = { source = "hashicorp/aws", version = "~> 6.22" }
     random = { source = "hashicorp/random", version = "~> 3.7" }
-    auth0  = { source = "auth0/auth0", version = "1.59.0" }
   }
   backend "s3" {
     region       = "us-east-1"

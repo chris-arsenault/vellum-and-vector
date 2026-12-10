@@ -2,8 +2,14 @@
 //! server-side `MapRasters`, plus verified TLS connectors for AWS RDS PostgreSQL.
 #![cfg(not(target_arch = "wasm32"))]
 
+use atlas_generation_v2::store::ByteStore;
 use atlas_gis::map_files::{validate_location, AssetStore, ReadSeek};
-use aws_sdk_s3::{presigning::PresigningConfig, primitives::ByteStream, Client as S3Client};
+use aws_sdk_s3::{
+    presigning::PresigningConfig,
+    primitives::ByteStream,
+    types::{Delete, ObjectIdentifier},
+    Client as S3Client,
+};
 use std::{
     collections::BTreeMap,
     io::{self, Read, Seek, SeekFrom},
@@ -233,6 +239,227 @@ impl AssetStore for S3AssetStore {
                 .await
                 .map_err(|e| io::Error::other(format!("S3 presign {key}: {e}")))?;
             Ok(Some(presigned.uri().to_owned()))
+        })
+    }
+}
+
+/// Private V2 generation pack store backed by S3 under the `generation/` prefix (ADR 0026).
+///
+/// Only the generation worker Lambda (`atlas_worker`) holds IAM access to this prefix.
+/// Range reads clamp at EOF so optimistic header/directory prefetches succeed in one S3 GET.
+#[derive(Clone)]
+pub struct S3ByteStore {
+    client: S3Client,
+    bucket: String,
+    prefix: String,
+    runtime: Handle,
+}
+
+impl S3ByteStore {
+    pub fn new(client: S3Client, bucket: String, prefix: String, runtime: Handle) -> Self {
+        Self {
+            client,
+            bucket,
+            prefix: prefix.trim_matches('/').to_owned(),
+            runtime,
+        }
+    }
+
+    fn key(&self, relative: &str) -> Result<String, String> {
+        let trimmed = relative.trim_start_matches('/');
+        if trimmed.is_empty()
+            || trimmed.contains('\\')
+            || trimmed
+                .split('/')
+                .any(|seg| seg.is_empty() || seg == "." || seg == "..")
+        {
+            return Err(format!("Invalid generation store key: {relative}"));
+        }
+        if self.prefix.is_empty() {
+            Ok(trimmed.to_owned())
+        } else {
+            Ok(format!("{}/{trimmed}", self.prefix))
+        }
+    }
+
+    fn prefix_key(&self, relative: &str) -> Result<String, String> {
+        let trimmed = relative.trim_matches('/');
+        if trimmed.contains('\\') || trimmed.split('/').any(|seg| seg == "." || seg == "..") {
+            return Err(format!("Invalid generation store prefix: {relative}"));
+        }
+        if self.prefix.is_empty() {
+            Ok(format!("{trimmed}/"))
+        } else if trimmed.is_empty() {
+            Ok(format!("{}/", self.prefix))
+        } else {
+            Ok(format!("{}/{trimmed}/", self.prefix))
+        }
+    }
+}
+
+impl ByteStore for S3ByteStore {
+    fn put(&self, key: &str, bytes: &[u8]) -> Result<(), String> {
+        let full = self.key(key)?;
+        let body = ByteStream::from(bytes.to_vec());
+        self.runtime.block_on(async {
+            self.client
+                .put_object()
+                .bucket(&self.bucket)
+                .key(&full)
+                .content_type("application/octet-stream")
+                .body(body)
+                .send()
+                .await
+                .map_err(|e| format!("S3 put_object {full}: {e}"))?;
+            Ok(())
+        })
+    }
+
+    fn get(&self, key: &str) -> Result<Vec<u8>, String> {
+        let full = self.key(key)?;
+        self.runtime.block_on(async {
+            let out = self
+                .client
+                .get_object()
+                .bucket(&self.bucket)
+                .key(&full)
+                .send()
+                .await
+                .map_err(|e| format!("S3 get_object {full}: {e}"))?;
+            let data = out
+                .body
+                .collect()
+                .await
+                .map_err(|e| format!("S3 read body {full}: {e}"))?;
+            Ok(data.into_bytes().to_vec())
+        })
+    }
+
+    fn get_range(&self, key: &str, offset: u64, len: usize) -> Result<Vec<u8>, String> {
+        if len == 0 {
+            return Ok(Vec::new());
+        }
+        let full = self.key(key)?;
+        let end = offset.saturating_add(len as u64).saturating_sub(1);
+        let range = format!("bytes={offset}-{end}");
+        self.runtime.block_on(async {
+            match self
+                .client
+                .get_object()
+                .bucket(&self.bucket)
+                .key(&full)
+                .range(range)
+                .send()
+                .await
+            {
+                Ok(out) => {
+                    let data = out
+                        .body
+                        .collect()
+                        .await
+                        .map_err(|e| format!("S3 range body {full}: {e}"))?;
+                    Ok(data.into_bytes().to_vec())
+                }
+                Err(err) => {
+                    // S3 returns 416 InvalidRange when offset >= object length; ByteStore clamps to empty.
+                    let is_eof = err
+                        .raw_response()
+                        .is_some_and(|r| r.status().as_u16() == 416);
+                    if is_eof {
+                        Ok(Vec::new())
+                    } else {
+                        Err(format!("S3 get_range {full}: {err}"))
+                    }
+                }
+            }
+        })
+    }
+
+    fn exists(&self, key: &str) -> Result<bool, String> {
+        let full = self.key(key)?;
+        self.runtime.block_on(async {
+            match self
+                .client
+                .head_object()
+                .bucket(&self.bucket)
+                .key(&full)
+                .send()
+                .await
+            {
+                Ok(_) => Ok(true),
+                Err(err) => {
+                    let not_found = err
+                        .raw_response()
+                        .is_some_and(|r| r.status().as_u16() == 404);
+                    if not_found {
+                        Ok(false)
+                    } else {
+                        Err(format!("S3 head_object {full}: {err}"))
+                    }
+                }
+            }
+        })
+    }
+
+    fn delete(&self, key: &str) -> Result<(), String> {
+        let full = self.key(key)?;
+        self.runtime.block_on(async {
+            self.client
+                .delete_object()
+                .bucket(&self.bucket)
+                .key(&full)
+                .send()
+                .await
+                .map_err(|e| format!("S3 delete_object {full}: {e}"))?;
+            Ok(())
+        })
+    }
+
+    fn delete_prefix(&self, prefix: &str) -> Result<(), String> {
+        let full_prefix = self.prefix_key(prefix)?;
+        self.runtime.block_on(async {
+            let mut token: Option<String> = None;
+            loop {
+                let mut req = self
+                    .client
+                    .list_objects_v2()
+                    .bucket(&self.bucket)
+                    .prefix(&full_prefix);
+                if let Some(t) = &token {
+                    req = req.continuation_token(t);
+                }
+                let page = req
+                    .send()
+                    .await
+                    .map_err(|e| format!("S3 list_objects_v2 {full_prefix}: {e}"))?;
+                let ids: Vec<ObjectIdentifier> = page
+                    .contents()
+                    .iter()
+                    .filter_map(|obj| obj.key())
+                    .map(|k| ObjectIdentifier::builder().key(k).build())
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|e| format!("S3 object identifier: {e}"))?;
+                if !ids.is_empty() {
+                    let delete = Delete::builder()
+                        .set_objects(Some(ids))
+                        .quiet(true)
+                        .build()
+                        .map_err(|e| format!("S3 delete batch: {e}"))?;
+                    self.client
+                        .delete_objects()
+                        .bucket(&self.bucket)
+                        .delete(delete)
+                        .send()
+                        .await
+                        .map_err(|e| format!("S3 delete_objects {full_prefix}: {e}"))?;
+                }
+                if page.is_truncated() == Some(true) {
+                    token = page.next_continuation_token().map(str::to_owned);
+                } else {
+                    break;
+                }
+            }
+            Ok(())
         })
     }
 }

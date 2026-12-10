@@ -178,6 +178,7 @@ dependencies = [
  "atlas-publication",
  "aws-config",
  "aws-sdk-s3",
+ "aws-sdk-sfn",
  "base64 0.22.1",
  "cc",
  "chrono",
@@ -392,6 +393,29 @@ dependencies = [
  "sha2",
  "tracing",
  "url",
+]
+
+[[package]]
+name = "aws-sdk-sfn"
+version = "1.131.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ae012637ec00a50adca032f651747b8e179bc7535e90eb29072ae7b8f13400a4"
+dependencies = [
+ "arc-swap",
+ "aws-credential-types",
+ "aws-runtime",
+ "aws-smithy-async",
+ "aws-smithy-http",
+ "aws-smithy-json",
+ "aws-smithy-observability",
+ "aws-smithy-runtime",
+ "aws-smithy-runtime-api",
+ "aws-smithy-schema",
+ "aws-smithy-types",
+ "aws-types",
+ "fastrand",
+ "regex-lite",
+ "tracing",
 ]
 
 [[package]]

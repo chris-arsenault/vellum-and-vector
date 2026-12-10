@@ -28,20 +28,36 @@ pub(super) fn sampling(
     atlas_generation_v2::scale::Scale,
     Option<atlas_generation_v2::geology::LocalScale>,
 )> {
-    let manifest = ledger::read_manifest(fs_store(root), r).map_err(error)?;
+    sampling_with(fs_store(root), r)
+}
+
+pub(super) fn sampling_with(
+    store: Arc<dyn ByteStore>,
+    r: &MapRef,
+) -> io::Result<(
+    atlas_generation_v2::scale::Scale,
+    Option<atlas_generation_v2::geology::LocalScale>,
+)> {
+    let manifest = ledger::read_manifest(store, r).map_err(error)?;
     Ok((manifest.settings.scale, manifest.settings.local))
 }
 
 pub fn available(root: &Path, r: &MapRef) -> bool {
-    ledger::available(fs_store(root).as_ref(), r).unwrap_or(false)
+    available_with(fs_store(root).as_ref(), r)
+}
+
+pub fn available_with(store: &dyn ByteStore, r: &MapRef) -> bool {
+    ledger::available(store, r).unwrap_or(false)
 }
 
 pub(super) fn write(root: &Path, r: &MapRef, d: &Draft) -> io::Result<()> {
-    let store = fs_store(root);
-    let products =
-        ledger::write_geology_products(store.as_ref(), r.map_id, &d.geology).map_err(error)?;
+    write_with(fs_store(root).as_ref(), r, d)
+}
+
+pub(super) fn write_with(store: &dyn ByteStore, r: &MapRef, d: &Draft) -> io::Result<()> {
+    let products = ledger::write_geology_products(store, r.map_id, &d.geology).map_err(error)?;
     let surface = match &d.published {
-        Some(surface) => Some(ledger::write_surface(store.as_ref(), r, surface).map_err(error)?),
+        Some(surface) => Some(ledger::write_surface(store, r, surface).map_err(error)?),
         None => d.surface_key.clone(),
     };
     let mut prior = Vec::with_capacity(d.prior.len());
@@ -54,10 +70,9 @@ pub(super) fn write(root: &Path, r: &MapRef, d: &Draft) -> io::Result<()> {
                     map_id: r.map_id,
                     revision: prior_geo.id,
                 };
-                if !ledger::available(store.as_ref(), &prior_ref).map_err(error)? {
-                    let prior_products =
-                        ledger::write_geology_products(store.as_ref(), r.map_id, prior_geo)
-                            .map_err(error)?;
+                if !ledger::available(store, &prior_ref).map_err(error)? {
+                    let prior_products = ledger::write_geology_products(store, r.map_id, prior_geo)
+                        .map_err(error)?;
                     let prior_manifest = RevisionManifest {
                         frame: d.frame,
                         space: d.space,
@@ -70,8 +85,7 @@ pub(super) fn write(root: &Path, r: &MapRef, d: &Draft) -> io::Result<()> {
                         prior: prior.clone(),
                         surface: None,
                     };
-                    ledger::write_manifest(store.as_ref(), &prior_ref, &prior_manifest)
-                        .map_err(error)?;
+                    ledger::write_manifest(store, &prior_ref, &prior_manifest).map_err(error)?;
                 }
                 prior.push(PriorRef {
                     checkpoint: prior_geo.id,
@@ -92,7 +106,7 @@ pub(super) fn write(root: &Path, r: &MapRef, d: &Draft) -> io::Result<()> {
         prior,
         surface,
     };
-    ledger::write_manifest(store.as_ref(), r, &manifest).map_err(error)
+    ledger::write_manifest(store, r, &manifest).map_err(error)
 }
 
 fn read_ancestor(
@@ -120,7 +134,10 @@ fn read_ancestor(
 }
 
 pub(super) fn read(root: &Path, r: &MapRef) -> io::Result<Draft> {
-    let store = fs_store(root);
+    read_with(fs_store(root), r)
+}
+
+pub(super) fn read_with(store: Arc<dyn ByteStore>, r: &MapRef) -> io::Result<Draft> {
     let m = ledger::read_manifest(store.clone(), r).map_err(error)?;
     let ancestor = match &m.parent {
         Some(parent) => Some(Arc::new(read_ancestor(store.clone(), parent, m.frame)?)),
@@ -156,11 +173,22 @@ pub(super) fn load_surface(
     root: &Path,
     key: &str,
 ) -> io::Result<atlas_generation_v2::surface::Surface> {
-    ledger::load_surface(fs_store(root), key.to_owned(), None).map_err(error)
+    load_surface_with(fs_store(root), key)
+}
+
+pub(super) fn load_surface_with(
+    store: Arc<dyn ByteStore>,
+    key: &str,
+) -> io::Result<atlas_generation_v2::surface::Surface> {
+    ledger::load_surface(store, key.to_owned(), None).map_err(error)
 }
 
 pub(super) fn remove_revision(root: &Path, r: &MapRef) -> io::Result<()> {
-    ledger::remove_manifest(fs_store(root).as_ref(), r).map_err(error)
+    remove_revision_with(fs_store(root).as_ref(), r)
+}
+
+pub(super) fn remove_revision_with(store: &dyn ByteStore, r: &MapRef) -> io::Result<()> {
+    ledger::remove_manifest(store, r).map_err(error)
 }
 
 pub fn copy_saved(source: &Path, target: &Path, r: &MapRef) -> io::Result<()> {
@@ -168,5 +196,9 @@ pub fn copy_saved(source: &Path, target: &Path, r: &MapRef) -> io::Result<()> {
 }
 
 pub fn delete_map(root: &Path, id: Id) -> io::Result<()> {
-    ledger::delete_map(fs_store(root).as_ref(), id).map_err(error)
+    delete_map_with(fs_store(root).as_ref(), id)
+}
+
+pub fn delete_map_with(store: &dyn ByteStore, id: Id) -> io::Result<()> {
+    ledger::delete_map(store, id).map_err(error)
 }

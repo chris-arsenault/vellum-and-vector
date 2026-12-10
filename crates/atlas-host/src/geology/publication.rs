@@ -615,6 +615,25 @@ pub fn publish(
     reference: &MapRef,
     name: &str,
 ) -> io::Result<()> {
+    write_pending(store, files, draft, scratch, reference, name)?;
+    let result = store.finish(reference);
+    if result.is_err() {
+        let _ = store.discard(reference);
+    }
+    result
+}
+
+/// Write a new pending revision, its vector/raster layers, and its S3/FS assets without
+/// committing `map.heads`. Caller commits via `store.finish(reference)` or a guarded
+/// `PostgresMaps::finish_for_job(reference, &guard)` (and discards on refusal).
+pub fn write_pending(
+    store: &mut dyn MapAccess,
+    files: &MapFiles,
+    draft: &Draft,
+    scratch: &mut Scratch,
+    reference: &MapRef,
+    name: &str,
+) -> io::Result<()> {
     let g = &draft.geology;
     let k = &draft.kernel()?;
     let (mut map, profile) = map_descriptor(draft, reference, name);
@@ -776,11 +795,10 @@ pub fn publish(
                 published_seam(&map),
             )?,
         )?;
-        publish_climate(store, files, &map, g, grid, coverage.as_deref())?;
-        store.finish(reference)
+        publish_climate(store, files, &map, g, grid, coverage.as_deref())
     })();
     if result.is_err() {
-        store.discard(reference)?;
+        let _ = store.discard(reference);
     }
     result
 }

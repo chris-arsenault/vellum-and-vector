@@ -120,9 +120,21 @@ async fn run_hosted_api_test(url: String) {
         config.clone(),
         MapFiles::from_store(assets.clone()),
     ));
+    assert_health_and_unauth(&service1).await;
+    let map_ref = create_and_sculpt_alice_map(&service1).await;
 
-    // Unauthenticated /health succeeds; unauthenticated API call returns 401.
-    let health = service1
+    // Simulate a cold Lambda invocation: drop service1, create a brand-new service2.
+    drop(service1);
+    let service2 = Arc::new(HostedService::new(config, MapFiles::from_store(assets)));
+    let terrain_asset_id = verify_cold_start_inspect(&service2, &map_ref).await;
+    verify_cold_start_terrain_undo(&service2, &map_ref).await;
+    let asset_url = atlas_gis::map_files::asset_path(&map_ref, &terrain_asset_id);
+    verify_range_reads(&service2, &asset_url).await;
+    verify_bob_isolation(&service2, &map_ref, &asset_url).await;
+}
+
+async fn assert_health_and_unauth(service: &Arc<HostedService>) {
+    let health = service
         .handle(
             lambda_http::http::Request::builder()
                 .method("GET")
@@ -132,7 +144,7 @@ async fn run_hosted_api_test(url: String) {
         )
         .await;
     assert_eq!(health.status().as_u16(), 200);
-    let unauth = service1
+    let unauth = service
         .handle(cbor_request(
             "/api/maps/library",
             None,
@@ -140,9 +152,10 @@ async fn run_hosted_api_test(url: String) {
         ))
         .await;
     assert_eq!(unauth.status().as_u16(), 401);
+}
 
-    // 1. Alice creates an authored map and draws an island.
-    let created = service1
+async fn create_and_sculpt_alice_map(service: &Arc<HostedService>) -> MapRef {
+    let created = service
         .handle(cbor_request(
             "/api/maps/editing",
             Some("auth0|alice"),
@@ -152,7 +165,7 @@ async fn run_hosted_api_test(url: String) {
     assert_eq!(created.status().as_u16(), 200);
     let map_ref: MapRef = serde_json::from_value(decode_cbor(created.body())).unwrap();
 
-    let island = service1
+    let island = service
         .handle(cbor_request(
             "/api/maps/editing",
             Some("auth0|alice"),
@@ -172,8 +185,7 @@ async fn run_hosted_api_test(url: String) {
         .await;
     assert_eq!(island.status().as_u16(), 200);
 
-    // 2. Alice applies a terrain stroke (raising the center of the island).
-    let stroke = service1
+    let stroke = service
         .handle(cbor_request(
             "/api/maps/editing",
             Some("auth0|alice"),
@@ -194,22 +206,16 @@ async fn run_hosted_api_test(url: String) {
         ))
         .await;
     assert_eq!(stroke.status().as_u16(), 200);
-    let stroke_out = decode_cbor(stroke.body());
-    assert_eq!(stroke_out["canUndo"], json!(true));
+    assert_eq!(decode_cbor(stroke.body())["canUndo"], json!(true));
+    map_ref
+}
 
-    // 3. Simulate a cold Lambda invocation: drop service1, create a brand-new service2!
-    drop(service1);
-    let service2 = Arc::new(HostedService::new(
-        config,
-        MapFiles::from_store(assets.clone()),
-    ));
-
-    // Alice inspects the raised point on the fresh invocation (exercises MapRasters over AssetStore).
-    let opened = service2
+async fn verify_cold_start_inspect(service: &Arc<HostedService>, map_ref: &MapRef) -> String {
+    let opened = service
         .handle(cbor_request(
             "/api/maps/read",
             Some("auth0|alice"),
-            &json!({"method": "open", "args": [&map_ref]}),
+            &json!({"method": "open", "args": [map_ref]}),
         ))
         .await;
     assert_eq!(opened.status().as_u16(), 200);
@@ -225,13 +231,13 @@ async fn run_hosted_api_test(url: String) {
         .unwrap()
         .to_owned();
 
-    let inspected = service2
+    let inspected = service
         .handle(cbor_request(
             "/api/maps/read",
             Some("auth0|alice"),
             &json!({
                 "method": "inspect",
-                "args": [&map_ref, {
+                "args": [map_ref, {
                     "spaceId": space_id,
                     "position": [500.0, 250.0],
                     "tolerance": 10.0,
@@ -241,35 +247,37 @@ async fn run_hosted_api_test(url: String) {
         ))
         .await;
     assert_eq!(inspected.status().as_u16(), 200);
+    terrain_asset_id
+}
 
-    // Alice undoes and redoes the terrain stroke on the fresh cold invocation (persisted in map.terrain_history!).
-    let undone = service2
+async fn verify_cold_start_terrain_undo(service: &Arc<HostedService>, map_ref: &MapRef) {
+    let undone = service
         .handle(cbor_request(
             "/api/maps/editing",
             Some("auth0|alice"),
-            &json!({"method": "undoTerrain", "args": [&map_ref]}),
+            &json!({"method": "undoTerrain", "args": [map_ref]}),
         ))
         .await;
     assert_eq!(undone.status().as_u16(), 200);
     assert_eq!(decode_cbor(undone.body())["canRedo"], json!(true));
 
-    let redone = service2
+    let redone = service
         .handle(cbor_request(
             "/api/maps/editing",
             Some("auth0|alice"),
-            &json!({"method": "redoTerrain", "args": [&map_ref]}),
+            &json!({"method": "redoTerrain", "args": [map_ref]}),
         ))
         .await;
     assert_eq!(redone.status().as_u16(), 200);
     assert_eq!(decode_cbor(redone.body())["canUndo"], json!(true));
+}
 
-    // 4. Alice performs HEAD + partial Range read of the real terrain GeoTIFF asset.
-    let asset_url = atlas_gis::map_files::asset_path(&map_ref, &terrain_asset_id);
-    let head = service2
+async fn verify_range_reads(service: &Arc<HostedService>, asset_url: &str) {
+    let head = service
         .handle(
             lambda_http::http::Request::builder()
                 .method("HEAD")
-                .uri(&asset_url)
+                .uri(asset_url)
                 .header("authorization", bearer("auth0|alice"))
                 .body(Body::Empty)
                 .unwrap(),
@@ -278,11 +286,11 @@ async fn run_hosted_api_test(url: String) {
     assert_eq!(head.status().as_u16(), 200);
     assert_eq!(head.headers().get("accept-ranges").unwrap(), "bytes");
 
-    let range = service2
+    let range = service
         .handle(
             lambda_http::http::Request::builder()
                 .method("GET")
-                .uri(&asset_url)
+                .uri(asset_url)
                 .header("authorization", bearer("auth0|alice"))
                 .header("range", "bytes=0-127")
                 .body(Body::Empty)
@@ -298,9 +306,10 @@ async fn run_hosted_api_test(url: String) {
         .to_str()
         .unwrap()
         .starts_with("bytes 0-127/"));
+}
 
-    // 5. Subject Bob has zero access to Alice's map, library, edits, or terrain asset!
-    let bob_list = service2
+async fn verify_bob_isolation(service: &Arc<HostedService>, map_ref: &MapRef, asset_url: &str) {
+    let bob_list = service
         .handle(cbor_request(
             "/api/maps/library",
             Some("auth0|bob"),
@@ -313,20 +322,20 @@ async fn run_hosted_api_test(url: String) {
         .unwrap()
         .is_empty());
 
-    let bob_open = service2
+    let bob_open = service
         .handle(cbor_request(
             "/api/maps/read",
             Some("auth0|bob"),
-            &json!({"method": "open", "args": [&map_ref]}),
+            &json!({"method": "open", "args": [map_ref]}),
         ))
         .await;
     assert_eq!(bob_open.status().as_u16(), 403);
 
-    let bob_asset = service2
+    let bob_asset = service
         .handle(
             lambda_http::http::Request::builder()
                 .method("GET")
-                .uri(&asset_url)
+                .uri(asset_url)
                 .header("authorization", bearer("auth0|bob"))
                 .header("range", "bytes=0-127")
                 .body(Body::Empty)

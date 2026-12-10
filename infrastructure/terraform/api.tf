@@ -78,17 +78,18 @@ module "api_lambda" {
   memory_size = 1024
 
   environment = {
-    DB_HOST            = module.ctx.rds.address
-    DB_PORT            = tostring(module.ctx.rds.port)
-    DB_NAME            = nonsensitive(data.aws_ssm_parameter.app_db_database.value)
-    DB_USERNAME        = nonsensitive(data.aws_ssm_parameter.app_db_username.value)
-    DB_PASSWORD        = data.aws_ssm_parameter.app_db_password.value
-    STORAGE_BUCKET     = aws_s3_bucket.storage.id
-    ASSETS_PREFIX      = local.assets_prefix
-    SITE_ORIGIN        = local.site_origin
-    JWT_ISSUER         = module.ctx.cognito.issuer
-    ALLOWED_CLIENT_IDS = join(",", [module.cognito_app.client_id, module.cognito_mcp.client_id])
-    RUST_LOG           = "info"
+    DB_HOST                      = module.ctx.rds.address
+    DB_PORT                      = tostring(module.ctx.rds.port)
+    DB_NAME                      = nonsensitive(data.aws_ssm_parameter.app_db_database.value)
+    DB_USERNAME                  = nonsensitive(data.aws_ssm_parameter.app_db_username.value)
+    DB_PASSWORD                  = data.aws_ssm_parameter.app_db_password.value
+    STORAGE_BUCKET               = aws_s3_bucket.storage.id
+    ASSETS_PREFIX                = local.assets_prefix
+    SITE_ORIGIN                  = local.site_origin
+    JWT_ISSUER                   = module.ctx.cognito.issuer
+    ALLOWED_CLIENT_IDS           = join(",", [module.cognito_app.client_id, module.cognito_mcp.client_id])
+    GENERATION_STATE_MACHINE_ARN = aws_sfn_state_machine.generation.arn
+    RUST_LOG                     = "info"
   }
 
   depends_on = [aws_iam_role_policy.api_assets, aws_iam_role_policy_attachment.api_vpc]

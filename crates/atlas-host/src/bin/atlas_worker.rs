@@ -1,55 +1,101 @@
 //! Hosted Atlas generation stage worker Lambda (`provided.al2023`, invoked by Step Functions).
 //!
-//! Phase 1 establishes native Lambda packaging and the step-execution envelope; Phase 3 wires
-//! ADR 0026 `S3ByteStore`, PostGIS publication, and stage-group resumption onto this worker.
+//! Each invocation runs one stage group against ADR 0026 `S3ByteStore` (`generation/`),
+//! writes published GeoTIFF/GeoJSON assets to `S3AssetStore` (`assets/`), and commits the
+//! resulting GIS revision + `map.jobs` progress atomically over verified TLS PostgreSQL.
 #![cfg(not(target_arch = "wasm32"))]
 
-use atlas_map::Id;
+use atlas_gis::map_files::MapFiles;
+use atlas_host::{
+    hosted_api::DbConfig,
+    hosted_jobs::{execute_job_step, mark_job_failed, StageStepEvent, StageStepResult},
+    store_s3::{S3AssetStore, S3ByteStore},
+};
 use lambda_runtime::{run, service_fn, Error, LambdaEvent};
-use serde::{Deserialize, Serialize};
+use std::{env, sync::Arc};
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct StageStepEvent {
-    job_id: Id,
-    #[serde(default)]
-    stage_through: usize,
-    #[serde(default)]
-    target_through: usize,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct StageStepResult {
-    job_id: Id,
-    stage_through: usize,
-    target_through: usize,
-    done: bool,
+struct WorkerEnv {
+    db: DbConfig,
+    files: MapFiles,
+    gen_store: Arc<S3ByteStore>,
 }
 
 #[tokio::main]
 async fn main() -> Result<(), Error> {
+    let _ = rustls::crypto::ring::default_provider().install_default();
     tracing_subscriber::fmt()
         .json()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .without_time()
         .init();
 
-    run(service_fn(handle_event)).await
+    let worker = Arc::new(build_env().await?);
+    run(service_fn(move |event: LambdaEvent<StageStepEvent>| {
+        let env = Arc::clone(&worker);
+        async move { handle_event(env, event.payload).await }
+    }))
+    .await
 }
 
-async fn handle_event(event: LambdaEvent<StageStepEvent>) -> Result<StageStepResult, Error> {
-    let payload = event.payload;
-    tracing::info!(
-        job_id = %payload.job_id,
-        stage_through = payload.stage_through,
-        target_through = payload.target_through,
-        "Received generation worker step event"
+async fn build_env() -> Result<WorkerEnv, Error> {
+    let host = required("DB_HOST")?;
+    let port = env::var("DB_PORT").unwrap_or_else(|_| "5432".into());
+    let name = required("DB_NAME")?;
+    let user = required("DB_USERNAME")?;
+    let password = required("DB_PASSWORD")?;
+    let url = format!(
+        "host={host} port={port} user={user} password={password} dbname={name} sslmode=require"
     );
-    Ok(StageStepResult {
-        job_id: payload.job_id,
-        stage_through: payload.stage_through,
-        target_through: payload.target_through,
-        done: payload.stage_through >= payload.target_through,
+
+    let bucket = required("STORAGE_BUCKET")?;
+    let assets_prefix = env::var("ASSETS_PREFIX").unwrap_or_else(|_| "assets".into());
+    let generation_prefix = env::var("GENERATION_PREFIX").unwrap_or_else(|_| "generation".into());
+    let aws_cfg = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
+    let s3 = aws_sdk_s3::Client::new(&aws_cfg);
+    let runtime = tokio::runtime::Handle::current();
+
+    let asset_store = S3AssetStore::new(s3.clone(), bucket.clone(), assets_prefix, runtime.clone());
+    let gen_store = Arc::new(S3ByteStore::new(s3, bucket, generation_prefix, runtime));
+
+    Ok(WorkerEnv {
+        db: DbConfig::RdsTls { url },
+        files: MapFiles::from_store(Arc::new(asset_store)),
+        gen_store,
     })
+}
+
+async fn handle_event(
+    env: Arc<WorkerEnv>,
+    payload: StageStepEvent,
+) -> Result<StageStepResult, Error> {
+    // Run sync PostGIS + S3 ByteStore work on a dedicated OS thread outside the Tokio runtime
+    // so `postgres::Client` never nests a Tokio runtime inside Lambda's Tokio runtime.
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    std::thread::Builder::new()
+        .name("atlas-worker-step".into())
+        .spawn(move || {
+            let outcome = run_blocking(&env, payload);
+            let _ = tx.send(outcome);
+        })
+        .map_err(|e| Error::from(format!("Failed to spawn worker thread: {e}")))?;
+
+    rx.await
+        .map_err(|_| Error::from("Worker thread exited unexpectedly"))?
+        .map_err(|e| Error::from(e.to_string()))
+}
+
+fn run_blocking(env: &WorkerEnv, payload: StageStepEvent) -> std::io::Result<StageStepResult> {
+    let mut db = env.db.connect()?;
+    if payload.mark_failed {
+        let reason = payload
+            .error
+            .as_deref()
+            .unwrap_or("Generation stage execution failed");
+        return mark_job_failed(&db, payload.job_id, reason);
+    }
+    execute_job_step(&mut db, &env.files, env.gen_store.clone(), payload.job_id)
+}
+
+fn required(name: &str) -> Result<String, Error> {
+    env::var(name).map_err(|_| format!("Missing required environment variable {name}").into())
 }
