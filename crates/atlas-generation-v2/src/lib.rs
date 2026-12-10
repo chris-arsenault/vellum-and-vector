@@ -24,6 +24,7 @@ pub mod prominence;
 pub mod scale;
 pub mod spatial;
 pub mod stage;
+pub mod store;
 pub mod street;
 pub mod structure;
 pub mod summits;

@@ -220,6 +220,85 @@ impl Geology {
             _ => Err("Invalid elevation revision".into()),
         }
     }
+    /// Number of products currently loaded into memory (excluding still-lazy manifest entries).
+    pub fn loaded_count(&self) -> usize {
+        self.products.len()
+    }
+    /// Restrict future lazy product faults on this checkpoint to chunks intersecting `bounds`.
+    pub fn set_slice_bounds(&mut self, bounds: Bounds) {
+        if let Some(backing) = self.backing.as_mut() {
+            Arc::make_mut(backing).slice_bounds = Some(bounds);
+        }
+    }
+    /// Fault in a single product revision from [`crate::store::ByteStore`] if it is still lazy.
+    pub fn ensure_loaded(&mut self, owner: &str) -> Result<(), String> {
+        if self.products.contains_key(owner) {
+            return Ok(());
+        }
+        let Some(stored) = self.stored.get(owner).cloned() else {
+            return Ok(());
+        };
+        let backing = self
+            .backing
+            .clone()
+            .ok_or_else(|| format!("Missing ByteStore backing for lazy product {owner}"))?;
+        let reattach = if owner == HEIGHT {
+            self.ensure_loaded(LAND)?;
+            self.ensure_loaded(ROCK)?;
+            self.ensure_loaded(FORMS)?;
+            Some(crate::store::ledger::TerrainContext {
+                continents: self.land()?.clone(),
+                structure: self.rock()?.clone(),
+                forms: self.forms()?.clone(),
+                parent: backing.parent_terrain.clone(),
+            })
+        } else {
+            None
+        };
+        let rev = crate::store::ledger::load_product_pack(
+            backing.store.clone(),
+            &stored,
+            backing.slice_bounds,
+            reattach,
+        )?;
+        self.products.insert(owner.to_owned(), Arc::new(rev));
+        self.stored.remove(owner);
+        Ok(())
+    }
+    /// Ensure the four core geology products (`LAND`, `ROCK`, `FORMS`, `HEIGHT`) are loaded.
+    pub fn ensure_geology_loaded(&mut self) -> Result<(), String> {
+        for owner in [LAND, ROCK, FORMS, HEIGHT] {
+            self.ensure_loaded(owner)?;
+        }
+        Ok(())
+    }
+    /// Load only the upstream products declared in `ProcessSpec::reads` for `owner`.
+    pub fn ensure_reads_for(&mut self, owner: &str) -> Result<(), String> {
+        let Some(spec) = crate::processes::PROCESSES.iter().find(|s| s.id == owner) else {
+            return Ok(());
+        };
+        for &dep in spec.reads {
+            self.ensure_loaded(dep)?;
+        }
+        Ok(())
+    }
+    /// Fault in every remaining lazy product (used before full-map GIS publication or preview).
+    pub fn ensure_all_loaded(&mut self) -> Result<(), String> {
+        let keys: Vec<String> = [LAND, ROCK, FORMS, HEIGHT]
+            .into_iter()
+            .map(str::to_owned)
+            .chain(
+                self.stored
+                    .keys()
+                    .filter(|k| !crate::store::ledger::is_geology_owner(k))
+                    .cloned(),
+            )
+            .collect();
+        for key in keys {
+            self.ensure_loaded(&key)?;
+        }
+        Ok(())
+    }
 }
 pub struct Stage<'a> {
     pub frame: Bounds,
@@ -318,7 +397,7 @@ impl Stage<'_> {
             // An unchanged roll keeps the actual seed pinned in the accepted product.
             let seed = previous_settings
                 .filter(|old| old.seed == s.seed && old.rolls[i] == s.rolls[i])
-                .and_then(|_| base.products.get(p.product))
+                .and_then(|_| base.origin_of(p.product))
                 .map_or_else(
                     || {
                         u64::from(
@@ -327,7 +406,7 @@ impl Stage<'_> {
                                 .seed() as u32,
                         )
                     },
-                    |r| r.origin.seed,
+                    |o| o.seed,
                 );
             let origin = Origin {
                 notices: Default::default(),
@@ -338,8 +417,8 @@ impl Stage<'_> {
                 instructions: self.instruction(i)?,
                 inputs: self
                     .parent
-                    .and_then(|parent| parent.products.get(p.product))
-                    .map(|r| vec![r.id])
+                    .and_then(|parent| parent.revision_id(p.product))
+                    .map(|id| vec![id])
                     .unwrap_or_default(),
                 base: None,
                 cause: if i == 0 {
@@ -349,26 +428,29 @@ impl Stage<'_> {
                 },
                 change: Change::Whole,
             };
-            if base.products.get(p.product).is_none_or(|r| {
-                r.origin.seed != seed
-                    || r.origin.instructions != origin.instructions
-                    || r.origin.strategy != origin.strategy
-                    || !r.origin.inputs.starts_with(&origin.inputs)
+            if base.origin_of(p.product).is_none_or(|o| {
+                o.seed != seed
+                    || o.instructions != origin.instructions
+                    || o.strategy != origin.strategy
+                    || !o.inputs.starts_with(&origin.inputs)
             }) {
                 changed.push(p.product);
             }
             origins.push(origin);
         }
-        let available: Vec<_> = candidate
+        let available: Vec<String> = candidate
             .checkpoint
             .products
             .keys()
-            .map(String::as_str)
+            .chain(candidate.checkpoint.stored.keys())
+            .cloned()
             .collect();
-        for owner in schedule(&PROCESSES[start..], &available, &changed)? {
+        let available_refs: Vec<&str> = available.iter().map(String::as_str).collect();
+        for owner in schedule(&PROCESSES[start..], &available_refs, &changed)? {
             let i = PROCESSES.iter().position(|p| p.product == owner).unwrap();
             let mut origin = origins[i - start].clone();
             for input in PROCESSES[i].reads {
+                candidate.checkpoint.ensure_loaded(input)?;
                 origin.inputs.push(candidate.checkpoint.products[*input].id);
             }
             let mut value = self.produce(kernel, &candidate.checkpoint, i, origin.seed)?;

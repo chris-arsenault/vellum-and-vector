@@ -11,7 +11,7 @@ export read published GIS storage and work with private generation resources abs
 | Editor         | React, OpenLayers, geographic selection, refinement and inspection                                |
 | Domain         | Rust spatial identity, constraints and operations; generated TypeScript contracts                 |
 | Generation     | Rust generators on the chosen host that publish finished maps through one publication contract   |
-| Storage        | Published GIS maps in SQLite or PostGIS; private generation inputs in a separate schema and store |
+| Storage        | Published GIS maps in SQLite or PostGIS; private generation resources in a separate store          |
 
 Every area has a geographic parent, footprint and coordinate frame. Features keep their
 identity as finer representations are authored. Layer views compose the same geography.
@@ -21,8 +21,9 @@ The decisions behind this structure are in the [ADR index](adr/README.md):
 [spatial model](adr/0001-spatial-authority.md),
 [finished maps and execution hosts](adr/0015-finished-maps-and-execution-hosts.md),
 [GIS-native storage](adr/0017-gis-native-storage-and-rust-native-data.md),
-[real-scale maps](adr/0016-real-scale-maps.md), [authored maps](adr/0019-authored-maps.md)
-and [current generation](adr/0020-current-generation-outcome-owning-processes.md).
+[real-scale maps](adr/0016-real-scale-maps.md), [authored maps](adr/0019-authored-maps.md),
+[current generation](adr/0020-current-generation-outcome-owning-processes.md) and
+[persistent generation containers](adr/0026-curated-persistent-generation-containers.md).
 Diagrams are in the [architecture canvas](architecture/subsystems.arconis).
 
 ## Components

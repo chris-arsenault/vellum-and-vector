@@ -100,8 +100,8 @@ pub struct Marine {
 pub struct Ocean {
     pub routes: Vec<CurrentRoute>,
     pub storms: Vec<StormTrack>,
-    field: Field<8>,
-    water: Option<Geometry>,
+    pub(crate) field: Field<8>,
+    pub(crate) water: Option<Geometry>,
 }
 impl Ocean {
     fn read([x, y, exposure, upwelling, warm_wake, _, temperature_c, _]: [f64; 8]) -> Marine {

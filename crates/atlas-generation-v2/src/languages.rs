@@ -223,6 +223,7 @@ pub enum Refuge {
 #[serde(rename_all = "camelCase")]
 pub struct FamilyExtent {
     pub family: u16,
+    #[serde(with = "crate::store::compact_geometry")]
     pub geometry: Geometry,
     pub area_km2: f64,
 }
@@ -232,6 +233,7 @@ pub struct FamilyExtent {
 #[serde(rename_all = "camelCase")]
 pub struct BranchExtent {
     pub branch: u16,
+    #[serde(with = "crate::store::compact_geometry")]
     pub geometry: Geometry,
     pub area_km2: f64,
 }

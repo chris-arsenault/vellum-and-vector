@@ -160,6 +160,8 @@ describe("Rust crate dependency boundary", () => {
         "atlas-map",
         "atlas-materials",
         "atlas-publication",
+        "ciborium",
+        "flate2",
         "rstar",
         "serde",
         "serde_json",
@@ -188,5 +190,24 @@ describe("Rust crate dependency boundary", () => {
       "The drainage station lattice (hydrology::Mesh and StationGrid) is private to hydrology; " +
         "downstream processes read published WaterNetwork features, Reshaping accessors, and DetailMap."
     ).toEqual([]);
+  });
+  it("persists every V2 Outcome through ADR 0026 curated containers without host CBOR bypass", () => {
+    const productsMod = readFileSync(
+      join(root, "crates/atlas-generation-v2/src/store/products/mod.rs"),
+      "utf8"
+    );
+    const kindMatch = /pub fn outcome_container_kind[\s\S]*?\n\}/.exec(productsMod)?.[0] ?? "";
+    const writeMatch = /fn write_outcome[\s\S]*?\n\}/.exec(productsMod)?.[0] ?? "";
+    expect(kindMatch.length).toBeGreaterThan(0);
+    expect(writeMatch.length).toBeGreaterThan(0);
+    expect(kindMatch).not.toMatch(/\b_\s*=>/);
+    expect(writeMatch).not.toMatch(/\b(?:_|other)\s*=>/);
+
+    const hostStorage = readFileSync(
+      join(root, "crates/atlas-host/src/geology/storage.rs"),
+      "utf8"
+    );
+    expect(hostStorage).not.toMatch(/\bciborium\b/);
+    expect(hostStorage).toContain("atlas_generation_v2");
   });
 });

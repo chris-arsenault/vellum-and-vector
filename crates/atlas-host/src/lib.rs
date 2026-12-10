@@ -12,5 +12,6 @@ pub mod map_http;
 pub mod mcp;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod native_jobs;
+pub mod store_fs;
 pub mod structure_maps;
 pub mod town_names;

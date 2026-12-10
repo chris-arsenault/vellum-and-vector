@@ -238,7 +238,7 @@ pub struct Biomes {
     /// The regime each natural region holds, by the region's identity: what a refined
     /// map keeps.
     #[serde(default)]
-    held: Vec<(Id, Habitat)>,
+    pub(crate) held: Vec<(Id, Habitat)>,
 }
 /// Regimes found by a point: the regime of the belt holding it, else of the place.
 pub struct BiomeQuery<'a> {

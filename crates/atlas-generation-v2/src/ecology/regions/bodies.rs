@@ -45,10 +45,13 @@ pub(super) const SHELF_EDGE_M: f64 = 200.;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Body {
+    #[serde(with = "crate::store::compact_id")]
     pub id: Id,
     pub kind: BodyKind,
     /// The earlier feature that is this body.
+    #[serde(with = "crate::store::compact_id")]
     pub cause: Id,
+    #[serde(with = "crate::store::compact_geometry")]
     pub geometry: Geometry,
     pub area_km2: f64,
     /// The region holding most of it, by its place in the map's list.

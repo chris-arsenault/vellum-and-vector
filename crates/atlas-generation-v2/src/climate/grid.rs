@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 /// Owner-selected stations in physical coordinates. All four corners of a query
 /// participate in its reconstruction; longitude wraps only on the full world.
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub(super) struct Grid {
+pub(crate) struct Grid {
     pub bounds: Bounds,
     pub cols: usize,
     pub rows: usize,
@@ -110,10 +110,10 @@ impl Grid {
     serialize = "[f32;N]: Serialize",
     deserialize = "[f32;N]: Deserialize<'de>"
 ))]
-pub(super) struct Field<const N: usize> {
+pub(crate) struct Field<const N: usize> {
     pub grid: Grid,
     pub values: Vec<[f32; N]>,
-    boundary: Option<Box<(Field<N>, Vec<f32>)>>,
+    pub(crate) boundary: Option<Box<(Field<N>, Vec<f32>)>>,
 }
 impl<const N: usize> Field<N> {
     pub fn from_fn(grid: &Grid, mut f: impl FnMut(usize, Point) -> [f64; N]) -> Self {

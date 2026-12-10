@@ -42,8 +42,8 @@ pub struct Rainfall {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Moisture {
-    field: Field<4>,
-    anchors: Vec<ClimateAnchor>,
+    pub(crate) field: Field<4>,
+    pub(crate) anchors: Vec<ClimateAnchor>,
 }
 impl Moisture {
     pub fn sample(&self, p: Point) -> Option<Rainfall> {

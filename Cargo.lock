@@ -127,6 +127,8 @@ dependencies = [
  "atlas-map",
  "atlas-materials",
  "atlas-publication",
+ "ciborium",
+ "flate2",
  "rstar",
  "serde",
  "serde_json",

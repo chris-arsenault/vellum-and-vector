@@ -52,7 +52,7 @@ pub struct Streamline {
 /// it holds shelter, seasonal reversal and the pressure of the deep circulation.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Wind {
-    field: Field<6>,
+    pub(crate) field: Field<6>,
     pub streamlines: Vec<Streamline>,
 }
 impl Wind {

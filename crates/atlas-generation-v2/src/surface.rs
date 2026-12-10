@@ -61,6 +61,55 @@ fn split_edge_vec(edge: &[f64]) -> (Vec<f64>, Vec<f64>) {
 }
 
 impl Tile {
+    pub fn bounds(&self) -> Bounds {
+        self.bounds
+    }
+    pub(crate) fn write_binary(&self, w: &mut crate::store::pack::BinWriter) -> Result<(), String> {
+        w.write_bounds(self.bounds);
+        w.write_u32(u32::try_from(self.intervals).map_err(|_| "Tile intervals overflow")?);
+        w.write_f64_slice(&self.heights)?;
+        for edge in &self.edges {
+            w.write_f64_slice(edge)?;
+        }
+        match &self.children {
+            Some(children) => {
+                w.write_u8(1);
+                for child in children.iter() {
+                    child.write_binary(w)?;
+                }
+            }
+            None => w.write_u8(0),
+        }
+        Ok(())
+    }
+    pub(crate) fn read_binary(r: &mut crate::store::pack::BinReader<'_>) -> Result<Self, String> {
+        let bounds = r.read_bounds()?;
+        let intervals = r.read_u32()? as usize;
+        let heights = r.read_f64_slice()?;
+        let edges = [
+            r.read_f64_slice()?,
+            r.read_f64_slice()?,
+            r.read_f64_slice()?,
+            r.read_f64_slice()?,
+        ];
+        let children = match r.read_u8()? {
+            0 => None,
+            1 => Some(Box::new([
+                Self::read_binary(r)?,
+                Self::read_binary(r)?,
+                Self::read_binary(r)?,
+                Self::read_binary(r)?,
+            ])),
+            tag => return Err(format!("Unknown tile children tag {tag}")),
+        };
+        Ok(Self {
+            bounds,
+            intervals,
+            heights,
+            edges,
+            children,
+        })
+    }
     fn new(bounds: Bounds, tolerance: f64, sample: &impl Fn(Point) -> f64) -> Self {
         let base_step =
             ((bounds.2 - bounds.0).min(bounds.3 - bounds.1) / INTERVALS as f64).max(1e-6);
@@ -376,6 +425,12 @@ impl Surface {
     }
     pub fn fidelity(&self) -> f64 {
         self.fidelity
+    }
+    pub fn domain(&self) -> Bounds {
+        self.domain
+    }
+    pub fn tolerance(&self) -> f64 {
+        self.tolerance
     }
     fn key(&self, p: Point) -> Key {
         let step = self.fidelity * INTERVALS as f64;

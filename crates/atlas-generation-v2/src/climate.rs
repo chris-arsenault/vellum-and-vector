@@ -1,16 +1,16 @@
 //! Long-term climate on the accepted geography, in the map's east/north metre frame.
 //! Each product keeps its stations private to its own module and is read through
 //! named accessors; the owners run wind, currents, temperature, then moisture.
-mod currents;
-mod grid;
-mod moisture;
+pub(crate) mod currents;
+pub(crate) mod grid;
+pub(crate) mod moisture;
 mod publication;
 #[cfg(test)]
 pub(crate) mod testing;
 #[cfg(test)]
 mod tests;
-mod thermal;
-mod wind;
+pub(crate) mod thermal;
+pub(crate) mod wind;
 
 use crate::spatial::{smooth, Point};
 use atlas_map::Id;

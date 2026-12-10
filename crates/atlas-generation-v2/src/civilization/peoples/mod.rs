@@ -297,7 +297,9 @@ pub enum RangeKind {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LandExtent {
+    #[serde(with = "crate::store::compact_id")]
     pub culture: Id,
+    #[serde(with = "crate::store::compact_geometry")]
     pub geometry: Geometry,
     pub area_km2: f64,
 }
@@ -305,38 +307,48 @@ pub struct LandExtent {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HeartlandExtent {
+    #[serde(with = "crate::store::compact_id")]
     pub culture: Id,
     pub openness: f64,
+    #[serde(with = "crate::store::compact_geometry")]
     pub geometry: Geometry,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CultureRange {
+    #[serde(with = "crate::store::compact_id")]
     pub id: Id,
+    #[serde(with = "crate::store::compact_id")]
     pub culture: Id,
     pub kind: RangeKind,
     pub strength: f64,
     pub cause: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cause_id: Option<Id>,
+    #[serde(with = "crate::store::compact_geometry")]
     pub geometry: Geometry,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommonTongue {
+    #[serde(with = "crate::store::compact_id")]
     pub id: Id,
+    #[serde(with = "crate::store::compact_id")]
     pub hub: Id,
     pub voice: Voice,
     pub cause: String,
+    #[serde(with = "crate::store::compact_geometry")]
     pub geometry: Geometry,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FaithExtent {
+    #[serde(with = "crate::store::compact_id")]
     pub faith: Id,
+    #[serde(with = "crate::store::compact_geometry")]
     pub geometry: Geometry,
     pub area_km2: f64,
 }
@@ -344,8 +356,10 @@ pub struct FaithExtent {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Extent {
+    #[serde(with = "crate::store::compact_id")]
     pub id: Id,
     pub kind: Affiliation,
+    #[serde(with = "crate::store::compact_geometry")]
     pub geometry: Geometry,
 }
 

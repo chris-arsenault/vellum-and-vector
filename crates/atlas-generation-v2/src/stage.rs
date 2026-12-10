@@ -99,6 +99,12 @@ pub fn schedule<'a>(
 pub struct Checkpoint<T> {
     pub id: Id,
     pub products: BTreeMap<String, Arc<Revision<T>>>,
+    /// Manifest metadata for persisted products not yet faulted in from `backing`.
+    #[serde(skip)]
+    pub stored: BTreeMap<String, crate::store::StoredProduct>,
+    /// Lazy [`ByteStore`] backing handle when opened from persistent storage.
+    #[serde(skip)]
+    pub backing: Option<Arc<crate::store::LazyBacking>>,
     /// Values derived from the products, made once and shared by every branch.
     #[serde(skip)]
     pub derived: Derived,
@@ -108,8 +114,49 @@ impl<T> Default for Checkpoint<T> {
         Self {
             id: Id::NIL,
             products: BTreeMap::new(),
+            stored: BTreeMap::new(),
+            backing: None,
             derived: Derived::default(),
         }
+    }
+}
+impl<T> Checkpoint<T> {
+    /// Deterministic checkpoint ID combining resident and still-unloaded product revisions.
+    pub(crate) fn compute_id(
+        base: Id,
+        products: &BTreeMap<String, Arc<Revision<T>>>,
+        stored: &BTreeMap<String, crate::store::StoredProduct>,
+    ) -> Id {
+        let mut by_owner: BTreeMap<&str, Id> = BTreeMap::new();
+        for (owner, meta) in stored {
+            by_owner.insert(owner.as_str(), meta.id);
+        }
+        for (owner, rev) in products {
+            by_owner.insert(owner.as_str(), rev.id);
+        }
+        let mut ids = Vec::with_capacity(by_owner.len() * 16);
+        for id in by_owner.values() {
+            ids.extend(id.to_bytes());
+        }
+        Id::v5(base, &ids)
+    }
+    pub fn revision_id(&self, owner: &str) -> Option<Id> {
+        self.products
+            .get(owner)
+            .map(|r| r.id)
+            .or_else(|| self.stored.get(owner).map(|s| s.id))
+    }
+    pub fn origin_of(&self, owner: &str) -> Option<&Origin> {
+        self.products
+            .get(owner)
+            .map(|r| &r.origin)
+            .or_else(|| self.stored.get(owner).map(|s| &s.origin))
+    }
+    pub fn has_product(&self, owner: &str) -> bool {
+        self.products.contains_key(owner) || self.stored.contains_key(owner)
+    }
+    pub fn is_empty(&self) -> bool {
+        self.products.is_empty() && self.stored.is_empty()
     }
 }
 /// Values derived from revisions, kept under the identities of the revisions they derive
@@ -180,14 +227,14 @@ impl<T: Clone> Checkpoint<T> {
 impl<T> Candidate<T> {
     /// Remove an owner's product, as for a stage that has not been run.
     pub fn withdraw(&mut self, owner: &str) {
-        if self.checkpoint.products.remove(owner).is_some() {
-            let ids: Vec<u8> = self
-                .checkpoint
-                .products
-                .values()
-                .flat_map(|r| r.id.to_bytes())
-                .collect();
-            self.checkpoint.id = Id::v5(self.base, &ids);
+        let removed_loaded = self.checkpoint.products.remove(owner).is_some();
+        let removed_stored = self.checkpoint.stored.remove(owner).is_some();
+        if removed_loaded || removed_stored {
+            self.checkpoint.id = Checkpoint::compute_id(
+                self.base,
+                &self.checkpoint.products,
+                &self.checkpoint.stored,
+            );
         }
     }
     /// Validate the effective products as a group before installing any related changes.
@@ -197,26 +244,31 @@ impl<T> Candidate<T> {
         validate: impl FnOnce(&BTreeMap<String, Arc<Revision<T>>>) -> Result<(), String>,
     ) -> Result<(), String> {
         let mut next = self.checkpoint.products.clone();
+        let mut next_stored = self.checkpoint.stored.clone();
         let mut owners = BTreeSet::new();
         for revision in revisions {
             if !owners.insert(revision.origin.owner.clone()) {
                 return Err("Duplicate product revision".into());
             }
             if let Some(base) = revision.origin.base {
-                if next.get(&revision.origin.owner).map(|r| r.id) != Some(base) {
+                let current = next
+                    .get(&revision.origin.owner)
+                    .map(|r| r.id)
+                    .or_else(|| next_stored.get(&revision.origin.owner).map(|s| s.id));
+                if current != Some(base) {
                     return Err("Amendment base is stale".into());
                 }
             }
+            next_stored.remove(&revision.origin.owner);
             next.insert(revision.origin.owner.clone(), Arc::new(revision));
         }
         validate(&next)?;
-        let mut ids = vec![];
-        for rev in next.values() {
-            ids.extend(rev.id.to_bytes());
-        }
+        let id = Checkpoint::compute_id(self.base, &next, &next_stored);
         self.checkpoint = Checkpoint {
-            id: Id::v5(self.base, &ids),
+            id,
             products: next,
+            stored: next_stored,
+            backing: self.checkpoint.backing.clone(),
             derived: self.checkpoint.derived.clone(),
         };
         Ok(())

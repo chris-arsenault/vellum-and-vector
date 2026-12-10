@@ -108,7 +108,9 @@ pub struct Character {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NaturalRegion {
+    #[serde(with = "crate::store::compact_id")]
     pub id: Id,
+    #[serde(with = "crate::store::compact_geometry")]
     pub geometry: Geometry,
     pub area_km2: f64,
     /// The character of most of its ground.

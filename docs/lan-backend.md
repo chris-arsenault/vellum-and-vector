@@ -58,11 +58,11 @@ installation has no public proxy route, cloud database or RDS dependency.
 
 The `atlas-postgres` volume retains the PostgreSQL cluster across container recreation.
 Initialization runs only on an empty volume.
-Back up both atlas databases together with the `atlas-data` volume. `maps/` contains
+Back up the `vellum_maps` database together with the `atlas-data` volume. `maps/` contains
 published GIS assets; `generation/` contains the private immutable resources needed for
-later refinement. Scratch is disposable and is not a checkpoint. Stopping the service
-ends running jobs; completed maps remain available, and a stopped job can be resumed
-from its latest checkpoint. Presentation and navigation preferences save automatically.
+later refinement. Scratch is disposable. Stopping the service ends in-flight work;
+completed published stage revisions remain available. Presentation and navigation
+preferences save automatically.
 
 The saved-map dialog also lists the server's generation jobs. Another device can open
 the same job to see progress, cancel it, or open its completed map. This list lasts for

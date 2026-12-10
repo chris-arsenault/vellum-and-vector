@@ -47,8 +47,8 @@ impl Temperature {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Thermal {
     // Dry ground and local terrain and source effects let a finer terrain add its delta once.
-    field: Field<4>,
-    anchors: Vec<ClimateAnchor>,
+    pub(crate) field: Field<4>,
+    pub(crate) anchors: Vec<ClimateAnchor>,
 }
 impl Thermal {
     /// The ground the temperature field describes.

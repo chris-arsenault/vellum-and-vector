@@ -289,7 +289,9 @@ ADR superseded in full becomes a tombstone.
     translation of SQLite or a second copy of the authoring rules. Use scoped
     SQL, indexed predicates and bulk transactions, never per-cell RPC or whole
     `World` rebuilds. Keep binary formats and partition ids identical across
-    OPFS and S3, with short-lived scoped resource access and a private bucket.
+    OPFS and S3 per [ADR 0026](adr/0026-curated-persistent-generation-containers.md)
+    (`ByteStore` range-readable packs and curated persistent containers), with
+    short-lived scoped resource access and a private bucket.
     Authorize at the service boundary: the shared load balancer validates the
     token issuer and signature, the service checks the token's purpose and
     this application's client id, and the token subject owns the data; no

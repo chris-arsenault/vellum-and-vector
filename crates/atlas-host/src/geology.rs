@@ -29,26 +29,88 @@ fn error(e: impl std::fmt::Display) -> io::Error {
 fn new_id() -> Id {
     Id::from_bytes(*uuid::Uuid::new_v4().as_bytes())
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone)]
+pub(super) enum PriorEntry {
+    InMemory(Arc<(Geology, Settings)>),
+    Stored(atlas_generation_v2::store::PriorRef),
+}
+impl PriorEntry {
+    pub(super) fn checkpoint(&self) -> Id {
+        match self {
+            Self::InMemory(v) => v.0.id,
+            Self::Stored(p) => p.checkpoint,
+        }
+    }
+}
+#[derive(Clone)]
 struct Draft {
-    #[serde(skip)]
     viewer: bool,
     frame: Bounds,
     space: Id,
     world: Id,
     base: Option<MapRef>,
+    base_checkpoint: Option<Id>,
     parent: Option<MapRef>,
     footprint: Option<RegionGeometry>,
     ancestor: Option<Arc<Geology>>,
     settings: Settings,
     geology: Geology,
-    prior: Vec<Arc<(Geology, Settings)>>,
-    #[serde(skip)]
+    prior: Vec<PriorEntry>,
     surface: Option<Surface>,
-    #[serde(skip)]
     published: Option<Surface>,
+    surface_key: Option<String>,
 }
 impl Draft {
+    fn prepare_preview(&mut self, root: &Path) -> io::Result<()> {
+        self.geology.ensure_all_loaded().map_err(error)?;
+        if self.viewer {
+            self.ensure_published_surface(root)?;
+        }
+        Ok(())
+    }
+    fn prior_entry(&self) -> PriorEntry {
+        match (&self.base, self.base_checkpoint) {
+            (Some(reference), Some(saved)) if saved == self.geology.id => {
+                PriorEntry::Stored(atlas_generation_v2::store::PriorRef {
+                    checkpoint: self.geology.id,
+                    reference: reference.clone(),
+                })
+            }
+            _ => PriorEntry::InMemory(Arc::new((self.geology.clone(), self.settings.clone()))),
+        }
+    }
+    fn ensure_published_surface(&mut self, root: &Path) -> io::Result<()> {
+        if self.published.is_none() {
+            if let Some(key) = &self.surface_key {
+                self.published = Some(storage::load_surface(root, key)?);
+            }
+        }
+        Ok(())
+    }
+    fn restore_prior(&mut self, checkpoint: Id, root: &Path) -> io::Result<()> {
+        let i = self
+            .prior
+            .iter()
+            .position(|v| v.checkpoint() == checkpoint)
+            .ok_or_else(|| error("Unknown earlier checkpoint"))?;
+        match self.prior[i].clone() {
+            PriorEntry::InMemory(snap) => {
+                (self.geology, self.settings) = (*snap).clone();
+                self.surface_key = None;
+            }
+            PriorEntry::Stored(prior_ref) => {
+                let restored = storage::read(root, &prior_ref.reference)?;
+                self.geology = restored.geology;
+                self.settings = restored.settings;
+                self.surface_key = restored.surface_key;
+            }
+        }
+        self.prior.truncate(i);
+        self.base_checkpoint = None;
+        self.surface = None;
+        self.published = None;
+        self.update_processes()
+    }
     fn stage(&self) -> Stage<'_> {
         Stage {
             frame: self.frame,
@@ -71,9 +133,8 @@ impl Draft {
         for (from, to) in [(previous, &self.geology), (&self.geology, previous)] {
             for (owner, operations) in from.changed_surfaces() {
                 if to
-                    .products
-                    .get(owner)
-                    .is_some_and(|r| r.id == from.products[owner].id)
+                    .revision_id(owner)
+                    .is_some_and(|id| Some(id) == from.revision_id(owner))
                 {
                     continue;
                 }
@@ -85,6 +146,7 @@ impl Draft {
                     {
                         surface.invalidate(extent);
                     }
+                    self.surface_key = None;
                 }
             }
         }
@@ -103,11 +165,10 @@ impl Draft {
         let mut next = stage
             .generate(&kernel, &self.geology, previous_settings)
             .map_err(error)?;
-        if self.geology.products.get(HEIGHT).map(|r| r.id)
-            != next.checkpoint.products.get(HEIGHT).map(|r| r.id)
-        {
+        if self.geology.revision_id(HEIGHT) != next.checkpoint.revision_id(HEIGHT) {
             self.surface = None;
             self.published = None;
+            self.surface_key = None;
         }
         self.stage()
             .generate_processes(&kernel, &mut next)
@@ -606,6 +667,7 @@ impl Workspace {
                     }
                     let mut d = storage::read(root, &r)?;
                     d.base = Some(r);
+                    d.base_checkpoint = Some(d.geology.id);
                     d
                 } else if let Some(mut selection) = selection {
                     let parent = store.open(&selection.parent)?;
@@ -633,14 +695,20 @@ impl Workspace {
                         local,
                     );
                     selection.geometry = atlas_map::regions::as_region(shape).map_err(error)?;
+                    let frame = kernel
+                        .bounds(&atlas_map::regions::as_geometry(&selection.geometry))
+                        .map_err(error)?;
+                    ancestor.geology.set_slice_bounds(
+                        atlas_generation_v2::store::ledger::refinement_slice_bounds(frame),
+                    );
+                    ancestor.geology.ensure_all_loaded().map_err(error)?;
                     Draft {
                         viewer,
-                        frame: kernel
-                            .bounds(&atlas_map::regions::as_geometry(&selection.geometry))
-                            .map_err(error)?,
+                        frame,
                         space: ancestor.space,
                         world: ancestor.world,
                         base: None,
+                        base_checkpoint: None,
                         parent: Some(selection.parent),
                         footprint: Some(selection.geometry),
                         settings: Settings {
@@ -673,6 +741,7 @@ impl Workspace {
                         prior: vec![],
                         surface: None,
                         published: None,
+                        surface_key: None,
                     }
                 } else {
                     let frame = frame.unwrap_or(Bounds(0., 0., 6_000_000., 3_000_000.));
@@ -687,6 +756,7 @@ impl Workspace {
                         space: new_id(),
                         world: new_id(),
                         base: None,
+                        base_checkpoint: None,
                         parent: None,
                         footprint: None,
                         ancestor: None,
@@ -704,11 +774,12 @@ impl Workspace {
                         prior: vec![],
                         surface: None,
                         published: None,
+                        surface_key: None,
                     }
                 };
                 draft.viewer = viewer;
                 if let Some(controls) = controls {
-                    if !draft.geology.products.is_empty() {
+                    if !draft.geology.is_empty() {
                         return Err(error("Use a stage change to edit an existing map"));
                     }
                     controls.install(&mut draft.settings);
@@ -716,10 +787,10 @@ impl Workspace {
                 if let Some(source) = adopt {
                     adopt_coasts(&mut draft, store, source)?;
                 }
-                if all_stages && draft.geology.products.is_empty() {
+                if all_stages && draft.geology.is_empty() {
                     draft.settings.through = draft.stage().process_stages().len();
                 }
-                if draft.geology.products.is_empty() {
+                if draft.geology.is_empty() {
                     draft.regenerate(None)?;
                 } else {
                     draft.update_processes()?;
@@ -728,7 +799,7 @@ impl Workspace {
                     return Ok(json!(self.publish(&mut draft, &name, store, files, root)?));
                 }
                 let published = draft.base.clone().filter(|_| opened);
-                self.preview(draft, published)
+                self.preview(draft, published, root)
             }
             Action::Vary {
                 candidate,
@@ -736,10 +807,12 @@ impl Workspace {
                 publish_as,
             } => {
                 let mut draft = self.get(candidate)?.clone();
-                let previous = (draft.geology.clone(), draft.settings.clone());
-                edits::apply(&mut draft, *change, &previous.1)?;
-                if previous.0.id != draft.geology.id {
-                    draft.prior.push(Arc::new(previous));
+                let previous_settings = draft.settings.clone();
+                let previous_id = draft.geology.id;
+                let previous_entry = draft.prior_entry();
+                edits::apply(&mut draft, *change, &previous_settings)?;
+                if previous_id != draft.geology.id {
+                    draft.prior.push(previous_entry);
                 }
                 let change = Changed {
                     draft,
@@ -754,16 +827,7 @@ impl Workspace {
                 publish_as,
             } => {
                 let mut draft = self.get(candidate)?.clone();
-                let i = draft
-                    .prior
-                    .iter()
-                    .position(|v| v.0.id == checkpoint)
-                    .ok_or_else(|| error("Unknown earlier checkpoint"))?;
-                (draft.geology, draft.settings) = (*draft.prior[i]).clone();
-                draft.prior.truncate(i);
-                draft.surface = None;
-                draft.published = None;
-                draft.update_processes()?;
+                draft.restore_prior(checkpoint, root)?;
                 let change = Changed {
                     draft,
                     from: candidate,
@@ -799,11 +863,12 @@ impl Workspace {
             publish_as,
         } = change;
         let Some(name) = publish_as else {
-            return self.preview(draft, None);
+            return self.preview(draft, None, root);
         };
         let reference = self.publish(&mut draft, &name, store, files, root)?;
         draft.base = Some(reference.clone());
-        let reply = self.preview(draft, Some(reference))?;
+        draft.base_checkpoint = Some(draft.geology.id);
+        let reply = self.preview(draft, Some(reference), root)?;
         self.drafts.remove(&from);
         Ok(reply)
     }
@@ -818,6 +883,8 @@ impl Workspace {
         if name.trim().is_empty() {
             return Err(error("Name this map"));
         }
+        draft.geology.ensure_all_loaded().map_err(error)?;
+        draft.ensure_published_surface(root)?;
         let kernel = draft.kernel()?;
         let grid = publication::output_grid(draft.frame, &draft.settings, draft.parent.is_some());
         let fidelity = grid.pixel_span().into_iter().fold(f64::INFINITY, f64::min);
@@ -855,7 +922,13 @@ impl Workspace {
             .ok_or_else(|| error("This geology candidate has closed"))
     }
     /// `published` is the map revision that already shows this geology, when one does.
-    fn preview(&mut self, mut d: Draft, published: Option<MapRef>) -> io::Result<Value> {
+    fn preview(
+        &mut self,
+        mut d: Draft,
+        published: Option<MapRef>,
+        root: &Path,
+    ) -> io::Result<Value> {
+        d.prepare_preview(root)?;
         let (size, tolerance) = if d.viewer { (512, 12.) } else { (144, 20.) };
         let grid = if d.viewer {
             publication::output_grid(d.frame, &d.settings, d.parent.is_some())
@@ -992,7 +1065,11 @@ impl Workspace {
         {
             lineage.push(json!({"id": revision.id, "origin": revision.origin}));
         }
-        let prior = d.prior.iter().map(|v| v.0.id).collect::<Vec<_>>();
+        let prior = d
+            .prior
+            .iter()
+            .map(PriorEntry::checkpoint)
+            .collect::<Vec<_>>();
         let result = json!({"published":published,"coverage":coverage,"corridors":corridors,"candidate":id,"prior":prior,"materialization":{"tiles":tiles,"sharedTiles":reused,"sampleBytes":sample_bytes},"bounds":d.frame,"width":grid.width,"height":grid.height,"heights":heights,"features":features,"lineage":lineage,"seed":s.seed,"controls":{"coasts":s.coasts,"structure":s.structure,"landforms":s.landforms,"roughness":s.roughness}});
         let mut result = result;
         result["processes"] = json!(d.stage().panels(&d.geology).map_err(error)?);

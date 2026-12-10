@@ -536,10 +536,14 @@ impl LandscapeKind {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Landscape {
+    #[serde(with = "crate::store::compact_id")]
     pub id: Id,
+    #[serde(with = "crate::store::compact_id")]
     pub source: Id,
+    #[serde(with = "crate::store::compact_id")]
     pub carrier: Id,
     pub kind: LandscapeKind,
+    #[serde(with = "crate::store::compact_geometry")]
     pub geometry: Geometry,
     pub strength: f64,
     pub reach_m: f64,

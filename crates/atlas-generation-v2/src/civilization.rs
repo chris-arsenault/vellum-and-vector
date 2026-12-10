@@ -35,6 +35,7 @@ pub use chronicle::{ChronicleControls, WorldChronicle};
 pub use livelihood::*;
 pub use peoples::*;
 pub use places::*;
+pub(crate) use provisioning::TractMeta;
 pub use provisioning::*;
 pub use settlements::*;
 pub use ways::*;

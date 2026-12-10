@@ -249,8 +249,10 @@ impl<'a> Domain<'a> {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Patch<T> {
+    #[serde(with = "crate::store::compact_id")]
     pub id: Id,
     pub source: Option<Id>,
+    #[serde(with = "crate::store::compact_geometry")]
     pub geometry: Geometry,
     pub value: T,
     pub scale_m: f64,

@@ -4,13 +4,15 @@ pub(super) fn apply(d: &mut Draft, edit: Edit, previous_settings: &Settings) -> 
         let inherited = match &edit {
             Edit::Reroll { owner } => owner == LAND || owner == ROCK,
             Edit::Structure { .. } | Edit::Coast { .. } => true,
-            Edit::Pin { feature } => !d
-                .geology
-                .forms()
-                .map_err(error)?
-                .forms
-                .iter()
-                .any(|f| f.id == *feature),
+            Edit::Pin { feature } => {
+                d.geology.ensure_loaded(FORMS).map_err(error)?;
+                !d.geology
+                    .forms()
+                    .map_err(error)?
+                    .forms
+                    .iter()
+                    .any(|f| f.id == *feature)
+            }
             Edit::Controls(c) => {
                 c.coasts != d.settings.coasts || c.structure != d.settings.structure
             }
@@ -29,6 +31,7 @@ pub(super) fn apply(d: &mut Draft, edit: Edit, previous_settings: &Settings) -> 
     if matches!(edit, Edit::Advance) {
         return d.update_processes();
     }
+    d.geology.ensure_geology_loaded().map_err(error)?;
     let kernel = d.kernel()?;
     let editing_intent = matches!(edit, Edit::Declare { .. } | Edit::Forget { .. });
     let s = &mut d.settings;
@@ -360,7 +363,7 @@ fn redraw_instruction(d: &mut Draft, previous: &Settings) -> io::Result<()> {
     d.regenerate(Some(previous))?;
     if [LAND, ROCK]
         .iter()
-        .any(|&owner| old.products[owner].id != d.geology.products[owner].id)
+        .any(|&owner| old.revision_id(owner) != d.geology.revision_id(owner))
     {
         return Ok(());
     }
@@ -493,6 +496,7 @@ fn keep_height(d: &mut Draft, feature: Id, height: f64) -> io::Result<()> {
     Ok(())
 }
 fn declare(d: &mut Draft, instructions: Vec<GeographicIntent>) -> io::Result<()> {
+    d.geology.ensure_all_loaded().map_err(error)?;
     let s = &mut d.settings;
     if instructions.is_empty() {
         return Err(error("Specify at least one instruction"));

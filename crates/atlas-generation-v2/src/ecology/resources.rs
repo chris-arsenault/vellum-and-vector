@@ -68,9 +68,12 @@ use atlas_materials::Setting;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResourceSite {
+    #[serde(with = "crate::store::compact_id")]
     pub id: Id,
+    #[serde(with = "crate::store::compact_id")]
     pub source: Id,
     pub kind: ResourceKind,
+    #[serde(with = "crate::store::compact_geometry")]
     pub geometry: Geometry,
     pub grade: f64,
     pub access: f64,

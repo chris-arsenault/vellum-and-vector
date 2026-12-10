@@ -134,4 +134,36 @@ pub(super) fn run() {
         surface.bulk_into(&points, 1., out).unwrap();
         black_box(out).len()
     });
+    store_workload(&surface);
+}
+
+fn store_workload(surface: &Surface) {
+    use atlas_generation_v2::store::{AdaptiveSurface, MemoryStore, PersistentProduct};
+    let store = MemoryStore::new();
+    let key = "bench/surface.avpk";
+    let packed = AdaptiveSurface::from_surface(surface);
+    benchmark(
+        "adaptive surface pack write",
+        1,
+        || (),
+        |_| {
+            packed.write_to(store.as_ref(), key).unwrap();
+            store.object_len(key).unwrap()
+        },
+    );
+    benchmark(
+        "adaptive surface slice read",
+        1,
+        || (),
+        |_| {
+            let opened = AdaptiveSurface::open(store.clone(), key.into()).unwrap();
+            black_box(
+                opened
+                    .load_surface_bounds(Bounds(0., 0., 48., 48.))
+                    .unwrap()
+                    .tiles()
+                    .count(),
+            )
+        },
+    );
 }

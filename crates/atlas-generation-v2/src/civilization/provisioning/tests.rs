@@ -142,14 +142,16 @@ impl ProvisionFixture {
             }],
             ..Default::default()
         };
-        let mut biota = Biota::default();
-        biota.species = vec![
-            make_species("wheat", Kingdom::Plant, Role::Producer, Form::Grass, 0.8),
-            make_species("lentil", Kingdom::Plant, Role::Producer, Form::Herb, 0.4),
-            make_species("apple", Kingdom::Plant, Role::Producer, Form::Canopy, 6.0),
-            make_species("ox", Kingdom::Animal, Role::Grazer, Form::Walker, 2.2),
-            make_species("fowl", Kingdom::Animal, Role::Grazer, Form::Walker, 0.4),
-        ];
+        let biota = Biota {
+            species: vec![
+                make_species("wheat", Kingdom::Plant, Role::Producer, Form::Grass, 0.8),
+                make_species("lentil", Kingdom::Plant, Role::Producer, Form::Herb, 0.4),
+                make_species("apple", Kingdom::Plant, Role::Producer, Form::Canopy, 6.0),
+                make_species("ox", Kingdom::Animal, Role::Grazer, Form::Walker, 2.2),
+                make_species("fowl", Kingdom::Animal, Role::Grazer, Form::Walker, 0.4),
+            ],
+            ..Default::default()
+        };
 
         let fam = Id::from_name("fam-1");
         let folk_id = Id::from_name("folk-1");

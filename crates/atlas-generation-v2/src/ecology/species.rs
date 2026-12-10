@@ -610,11 +610,11 @@ pub struct Biota {
     pub arenas: Vec<Arena>,
     /// Each place's arena, one past its index; nought where it has none.
     #[serde(default)]
-    arena: Vec<u16>,
+    pub(crate) arena: Vec<u16>,
     /// The places of the living kinds whose ground is narrower than their regimes: a
     /// dragon's high fire country, a creature of one island.
     #[serde(default)]
-    haunts: BTreeMap<Id, Vec<u32>>,
+    pub(crate) haunts: BTreeMap<Id, Vec<u32>>,
     /// The author's areas favouring a creature the world holds, each by the creature's
     /// lineage: fauna holds more of its territories there.
     #[serde(default)]

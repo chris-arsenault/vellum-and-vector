@@ -21,10 +21,13 @@ pub enum Corridor {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Province {
+    #[serde(with = "crate::store::compact_id")]
     pub id: Id,
     #[serde(default)]
     pub pinned: bool,
+    #[serde(with = "crate::store::compact_id")]
     pub parent: Id,
+    #[serde(with = "crate::store::compact_geometry")]
     pub geometry: Geometry,
     pub center: Point,
     pub crust: Crust,

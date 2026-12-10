@@ -202,9 +202,11 @@ pub struct Community {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Settlement {
+    #[serde(with = "crate::store::compact_id")]
     pub id: Id,
     pub name: Option<String>,
     pub center: Point,
+    #[serde(with = "crate::store::compact_geometry")]
     pub envelope: Geometry,
     pub role: SettlementRole,
     #[serde(default)]

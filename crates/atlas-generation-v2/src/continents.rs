@@ -50,9 +50,11 @@ impl Default for CoastControls {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Landmass {
+    #[serde(with = "crate::store::compact_id")]
     pub id: Id,
     #[serde(default)]
     pub origin: LandOrigin,
+    #[serde(with = "crate::store::compact_geometry")]
     pub geometry: Geometry,
     pub pinned: bool,
 }

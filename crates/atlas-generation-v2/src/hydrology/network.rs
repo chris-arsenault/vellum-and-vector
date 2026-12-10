@@ -15,12 +15,14 @@ pub struct Outlet {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Reach {
+    #[serde(with = "crate::store::compact_id")]
     pub id: Id,
     #[serde(default)]
     pub pinned: bool,
     /// The next connected reach; an inherited reach may continue outside this map.
     pub downstream: Option<Id>,
     pub outlet: Outlet,
+    #[serde(with = "crate::store::compact_geometry")]
     pub geometry: Geometry,
     pub contributing_area_m2: f64,
     pub runoff_m3_s: f64,
@@ -33,7 +35,9 @@ pub struct Reach {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Lake {
+    #[serde(with = "crate::store::compact_id")]
     pub id: Id,
+    #[serde(with = "crate::store::compact_geometry")]
     pub geometry: Geometry,
     pub stage_m: f64,
     pub bed_m: f64,

@@ -215,12 +215,16 @@ pub struct PolityCause {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Polity {
+    #[serde(with = "crate::store::compact_id")]
     pub id: Id,
+    #[serde(with = "crate::store::compact_id")]
     pub capital: Id,
     pub center: Point,
     /// The ground it holds directly.
+    #[serde(with = "crate::store::compact_geometry")]
     pub territory: Geometry,
     /// The ground it claims, held or not (may overlap neighbours' territory/claims).
+    #[serde(with = "crate::store::compact_geometry")]
     pub claim: Geometry,
     #[serde(default = "kingdom")]
     pub form: Form,
