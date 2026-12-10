@@ -69,6 +69,7 @@ impl Formation for Systems {
             .commodity
             .map_or(District::Field, |c| c.facts().district);
         let edge = w.edge("mineral districts");
+        let b = w.d.frame;
         let g = match (district, &site.line) {
             (District::Belt, Some(line)) => {
                 let along = w
@@ -76,19 +77,72 @@ impl Formation for Systems {
                     .between([3., 0.], [0.2, 0.8]);
                 let centre = crate::spatial::xy(k.line_at(line, along)?);
                 let width = BELT.1 * site.size_m * full;
-                let band = corridor(k, line, &|_, _| width, &edge)?;
                 let reach_m = BELT.0 * site.size_m * full;
-                let near = halo(k, centre, &|_| reach_m, &edge)?;
-                match (band, near) {
-                    (Some(b), Some(n)) => k.overlay(&b, &n, Overlay::Intersection)?,
-                    _ => None,
+                let h_margin = reach_m + edge.pull_m;
+                if centre[0] + h_margin < b.0
+                    || b.2 < centre[0] - h_margin
+                    || centre[1] + h_margin < b.1
+                    || b.3 < centre[1] - h_margin
+                {
+                    None
+                } else {
+                    let c_margin = width + edge.pull_m;
+                    let local_line = k.clip_by_rect(
+                        line,
+                        Bounds(
+                            b.0 - c_margin,
+                            b.1 - c_margin,
+                            b.2 + c_margin,
+                            b.3 + c_margin,
+                        ),
+                    )?;
+                    let c_edge = crate::forming::Edge {
+                        mesh_m: edge.mesh_m.max(width * 0.25),
+                        ..edge
+                    };
+                    let band = match local_line {
+                        Some(ref ll) => corridor(k, ll, &|_, _| width, &c_edge)?,
+                        None => None,
+                    };
+                    let h_edge = crate::forming::Edge {
+                        mesh_m: edge.mesh_m.max(reach_m / 64.),
+                        ..edge
+                    };
+                    let near = halo(k, centre, &|_| reach_m, &h_edge)?;
+                    match (band, near) {
+                        (Some(b), Some(n)) => k
+                            .overlay(&b, &n, Overlay::Intersection)?
+                            .and_then(atlas_map::regions::polygon),
+                        _ => None,
+                    }
                 }
             }
             (District::Floor, _) if self.0 == Setting::ClosedBasin => Some(site.ground.clone()),
-            (District::Floor, _) => floor(w, &site.ground)?,
+            (District::Floor, _) => {
+                let local_ground = k
+                    .overlay(&site.ground, &w.d.outline, Overlay::Intersection)?
+                    .and_then(atlas_map::regions::polygon);
+                match local_ground {
+                    Some(lg) => floor(w, &lg)?,
+                    None => None,
+                }
+            }
             _ => {
                 let reach_m = FIELD * site.size_m * full;
-                halo(k, site.at, &|_| reach_m, &edge)?
+                let margin = reach_m + edge.pull_m;
+                if site.at[0] + margin < b.0
+                    || b.2 < site.at[0] - margin
+                    || site.at[1] + margin < b.1
+                    || b.3 < site.at[1] - margin
+                {
+                    None
+                } else {
+                    let h_edge = crate::forming::Edge {
+                        mesh_m: edge.mesh_m.max(reach_m / 64.),
+                        ..edge
+                    };
+                    halo(k, site.at, &|_| reach_m, &h_edge)?
+                }
             }
         };
         Ok(match g {
@@ -140,9 +194,15 @@ fn sites(w: &Formations<'_>, setting: Setting) -> Result<Vec<Site>, String> {
         Setting::ActiveVolcano => volcanoes(w)?,
         Setting::CraftLandscape => crafts(w)?,
     };
-    Ok(found
-        .into_iter()
-        .map(|f| Site {
+    let k = w.d.k;
+    let b = w.d.frame;
+    let mut sites = Vec::with_capacity(found.len());
+    for f in found {
+        let fb = k.bounds(&f.ground)?;
+        if fb.2 < b.0 || b.2 < fb.0 || fb.3 < b.1 || b.3 < fb.1 {
+            continue;
+        }
+        sites.push(Site {
             cause: f.cause,
             ground: f.ground,
             line: f.line,
@@ -152,12 +212,14 @@ fn sites(w: &Formations<'_>, setting: Setting) -> Result<Vec<Site>, String> {
             width_m: 0.,
             setting: Some(setting),
             commodity: None,
-        })
-        .collect())
+        });
+    }
+    Ok(sites)
 }
 /// The volcanic arcs: each belt's axis and the ground within its width.
 fn arcs(w: &Formations<'_>) -> Result<Vec<Found>, String> {
     let k = w.d.k;
+    let frame = w.d.frame;
     let mut out = vec![];
     for b in &w.d.terrain.structure.belts {
         if b.kind != crate::structure::BeltKind::VolcanicArc || b.axis.len() < 2 {
@@ -166,6 +228,14 @@ fn arcs(w: &Formations<'_>) -> Result<Vec<Found>, String> {
         let line = Geometry::LineString {
             coordinates: b.axis.iter().map(|&p| Position::XY(p)).collect(),
         };
+        let lb = k.bounds(&line)?;
+        if lb.2 + b.width < frame.0
+            || frame.2 < lb.0 - b.width
+            || lb.3 + b.width < frame.1
+            || frame.3 < lb.1 - b.width
+        {
+            continue;
+        }
         let Some(ground) = k.buffer(&line, b.width)? else {
             continue;
         };
@@ -182,12 +252,21 @@ fn arcs(w: &Formations<'_>) -> Result<Vec<Found>, String> {
 /// The fold belts: each range's or fold belt's crests and the ground within its width.
 fn fold_belts(w: &Formations<'_>) -> Result<Vec<Found>, String> {
     let k = w.d.k;
+    let frame = w.d.frame;
     let mut out = vec![];
     for f in &w.d.terrain.forms.forms {
         if !matches!(f.kind, Shape::Range | Shape::FoldBelt | Shape::FaultBlocks) {
             continue;
         }
         let line = f.geometry();
+        let lb = k.bounds(&line)?;
+        if lb.2 + f.width < frame.0
+            || frame.2 < lb.0 - f.width
+            || lb.3 + f.width < frame.1
+            || frame.3 < lb.1 - f.width
+        {
+            continue;
+        }
         let Some(ground) = k.buffer(&line, f.width)? else {
             continue;
         };
@@ -203,9 +282,15 @@ fn fold_belts(w: &Formations<'_>) -> Result<Vec<Found>, String> {
 }
 /// The fault corridors: each land province's corridors, its ground the province.
 fn fault_corridors(w: &Formations<'_>) -> Result<Vec<Found>, String> {
+    let k = w.d.k;
+    let frame = w.d.frame;
     let mut out = vec![];
     for p in &w.d.terrain.structure.provinces {
         if p.crust.marine() || p.corridors.edges.is_empty() {
+            continue;
+        }
+        let pb = k.bounds(&p.geometry)?;
+        if pb.2 < frame.0 || frame.2 < pb.0 || pb.3 < frame.1 || frame.3 < pb.1 {
             continue;
         }
         let segment = |e: &crate::spatial::Edge<crate::structure::Corridor>| {
@@ -229,6 +314,7 @@ fn fault_corridors(w: &Formations<'_>) -> Result<Vec<Found>, String> {
 /// The provinces of one crust, each about its heart.
 fn cores(w: &Formations<'_>, crust: Crust) -> Result<Vec<Found>, String> {
     let k = w.d.k;
+    let frame = w.d.frame;
     let mut out = vec![];
     for p in
         w.d.terrain
@@ -237,6 +323,10 @@ fn cores(w: &Formations<'_>, crust: Crust) -> Result<Vec<Found>, String> {
             .iter()
             .filter(|p| p.crust == crust)
     {
+        let pb = k.bounds(&p.geometry)?;
+        if pb.2 < frame.0 || frame.2 < pb.0 || pb.3 < frame.1 || frame.3 < pb.1 {
+            continue;
+        }
         out.push(Found {
             cause: p.id,
             ground: p.geometry.clone(),
@@ -250,6 +340,7 @@ fn cores(w: &Formations<'_>, crust: Crust) -> Result<Vec<Found>, String> {
 /// The basins on sedimentary rock.
 fn basins(w: &Formations<'_>) -> Result<Vec<Found>, String> {
     let k = w.d.k;
+    let frame = w.d.frame;
     let sedimentary: Vec<&Geometry> =
         w.d.terrain
             .structure
@@ -266,6 +357,11 @@ fn basins(w: &Formations<'_>) -> Result<Vec<Found>, String> {
             .iter()
             .filter(|f| f.kind == Shape::Basin)
     {
+        let ground = f.geometry();
+        let fb = k.bounds(&ground)?;
+        if fb.2 < frame.0 || frame.2 < fb.0 || fb.3 < frame.1 || frame.3 < fb.1 {
+            continue;
+        }
         let mut on = false;
         for g in &sedimentary {
             on |= k.covers_points(g, &[Position::XY(f.center)])?[0];
@@ -273,7 +369,7 @@ fn basins(w: &Formations<'_>) -> Result<Vec<Found>, String> {
         if on {
             out.push(Found {
                 cause: f.id,
-                ground: f.geometry(),
+                ground,
                 line: None,
                 at: f.center,
                 size_m: f.length,
@@ -302,6 +398,7 @@ fn pans(w: &Formations<'_>) -> Result<Vec<Found>, String> {
 /// The volcanoes that still stir, each with the ground within its width.
 fn volcanoes(w: &Formations<'_>) -> Result<Vec<Found>, String> {
     let k = w.d.k;
+    let frame = w.d.frame;
     let mut out = vec![];
     for f in &w.d.terrain.forms.forms {
         let volcano = matches!(
@@ -311,7 +408,16 @@ fn volcanoes(w: &Formations<'_>) -> Result<Vec<Found>, String> {
         if !volcano || f.extinct() {
             continue;
         }
-        let Some(ground) = k.buffer(&f.geometry(), f.width)? else {
+        let geom = f.geometry();
+        let fb = k.bounds(&geom)?;
+        if fb.2 + f.width < frame.0
+            || frame.2 < fb.0 - f.width
+            || fb.3 + f.width < frame.1
+            || frame.3 < fb.1 - f.width
+        {
+            continue;
+        }
+        let Some(ground) = k.buffer(&geom, f.width)? else {
             continue;
         };
         out.push(Found {

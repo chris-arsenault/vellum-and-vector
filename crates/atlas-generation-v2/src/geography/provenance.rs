@@ -122,8 +122,12 @@ impl Geology {
         let mut bases = BTreeMap::new();
         let mut revisions = vec![];
         for ((owner, producer), features) in grouped {
-            let cause = &self.products[producer];
-            let base = *bases.entry(owner).or_insert(self.products[owner].id);
+            let (Some(cause), Some(owner_rev)) =
+                (self.products.get(producer), self.products.get(owner))
+            else {
+                continue;
+            };
+            let base = *bases.entry(owner).or_insert(owner_rev.id);
             let mut extent = k.bounds(features[0].1)?;
             for (_, g) in features.iter().skip(1) {
                 let b = k.bounds(g)?;

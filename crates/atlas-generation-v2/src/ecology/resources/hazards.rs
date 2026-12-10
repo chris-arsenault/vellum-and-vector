@@ -122,6 +122,8 @@ impl Formation for VolcanicFields {
         let k = w.d.k;
         let mut fields = vec![];
         let mut causes = vec![];
+        let b = w.d.frame;
+        let base_edge = w.edge("volcanic fields");
         for f in &w.d.terrain.forms.forms {
             let volcano = matches!(
                 f.kind,
@@ -137,7 +139,19 @@ impl Formation for VolcanicFields {
                 continue;
             }
             let reach = runout(f.kind, f.width);
-            if let Some(g) = halo(k, f.center, &|_| reach, &w.edge("volcanic fields"))? {
+            let margin = reach + base_edge.pull_m;
+            if f.center[0] + margin < b.0
+                || b.2 < f.center[0] - margin
+                || f.center[1] + margin < b.1
+                || b.3 < f.center[1] - margin
+            {
+                continue;
+            }
+            let edge = crate::forming::Edge {
+                mesh_m: base_edge.mesh_m.max(reach / 64.),
+                ..base_edge
+            };
+            if let Some(g) = halo(k, f.center, &|_| reach, &edge)? {
                 fields.push(g);
                 causes.push(f.id);
             }
@@ -310,8 +324,25 @@ impl Formation for StormCoasts<'_> {
         };
         let k = w.d.k;
         let mut out = vec![];
+        let b = w.d.frame;
         for t in &ocean.storms {
             if t.points.len() < 2 {
+                continue;
+            }
+            let (mut x0, mut y0, mut x1, mut y1) = (
+                f64::INFINITY,
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                f64::NEG_INFINITY,
+            );
+            for p in &t.points {
+                x0 = x0.min(p[0]);
+                y0 = y0.min(p[1]);
+                x1 = x1.max(p[0]);
+                y1 = y1.max(p[1]);
+            }
+            let margin = t.width_metres * (0.5 + STORM_INLAND);
+            if x1 + margin < b.0 || b.2 < x0 - margin || y1 + margin < b.1 || b.3 < y0 - margin {
                 continue;
             }
             let line = Geometry::LineString {
@@ -391,7 +422,25 @@ impl Formation for Blights {
         richness: f64,
     ) -> Result<Option<Geometry>, String> {
         let reach = BLIGHT_M * richness;
-        around(w.d.k, &s.ground, &|_, _| reach, &w.edge("blights"))
+        let base_edge = w.edge("blights");
+        let margin = reach + base_edge.pull_m;
+        let b = w.d.frame;
+        let sb = w.d.k.bounds(&s.ground)?;
+        if sb.2 + margin < b.0 || b.2 < sb.0 - margin || sb.3 + margin < b.1 || b.3 < sb.1 - margin
+        {
+            return Ok(None);
+        }
+        let clipped =
+            w.d.k
+                .clip_by_rect(
+                    &s.ground,
+                    Bounds(b.0 - margin, b.1 - margin, b.2 + margin, b.3 + margin),
+                )?
+                .and_then(atlas_map::regions::polygon);
+        let Some(local_ground) = clipped else {
+            return Ok(None);
+        };
+        around(w.d.k, &local_ground, &|_, _| reach, &base_edge)
     }
     fn record(&self, _: &Formations<'_>, s: &Site, richness: f64) -> Record {
         drawn(ResourceKind::MagicalHazard, s, richness)

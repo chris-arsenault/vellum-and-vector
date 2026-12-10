@@ -215,6 +215,23 @@ fn bodies(
     };
     let mut out = vec![];
     for form in &d.terrain.forms.forms {
+        let reach_m = form.width * RANGE_REACH;
+        let pad = if matches!(
+            form.kind,
+            Shape::Range | Shape::FoldBelt | Shape::FaultBlocks
+        ) {
+            reach_m * 1.5
+        } else {
+            form.width
+        };
+        let fb = k.bounds(&form.geometry())?;
+        if fb.2 + pad < d.frame.0
+            || d.frame.2 < fb.0 - pad
+            || fb.3 + pad < d.frame.1
+            || d.frame.3 < fb.1 - pad
+        {
+            continue;
+        }
         if let Some((geometry, relief)) = body(k, form, feet)? {
             if fits(&geometry)? {
                 out.push(Divider {
@@ -343,12 +360,18 @@ impl Feet<'_> {
         k: &dyn SpatialKernel,
         form: &crate::landforms::Form,
     ) -> Result<Option<Geometry>, String> {
+        let reach_m = form.width * RANGE_REACH;
+        // A range whose reach circle alone already exceeds the parent's least region is
+        // already held by the parent — skip tracing a huge continental corridor on a small map.
+        if std::f64::consts::PI * reach_m * reach_m / 1e6 >= self.parent_least {
+            return Ok(None);
+        }
         let crest = form.geometry();
         // Where the range runs into other high ground its reach is its edge, so the reach
         // carries the world's noise like any other edge.
-        let edge =
+        let mut edge =
             crate::forming::Edge::of_detail(super::id_seed(form.id), "range reach", self.detail);
-        let reach_m = form.width * RANGE_REACH;
+        edge.mesh_m = edge.mesh_m.max(reach_m / 32.);
         let reach = crate::forming::corridor(k, &crest, &|_, _| reach_m, &edge)?
             .and_then(atlas_map::regions::polygon);
         // A range great enough for the parent's map is the parent's region already.
@@ -494,22 +517,38 @@ impl NaturalRegions {
             }
         })
     }
+    fn clipped_crusts(d: &Domain<'_>) -> Result<Vec<(Crust, Geometry)>, String> {
+        let k = d.k;
+        let ob = k.bounds(&d.outline)?;
+        let mut crusts: Vec<(Crust, Vec<Geometry>)> = vec![];
+        for p in &d.terrain.structure.provinces {
+            let pb = k.bounds(&p.geometry)?;
+            if pb.2 < ob.0 || ob.2 < pb.0 || pb.3 < ob.1 || ob.3 < pb.1 {
+                continue;
+            }
+            let Some(clipped) = areal(k, &p.geometry, &d.outline, Overlay::Intersection)? else {
+                continue;
+            };
+            match crusts.iter_mut().find(|c| c.0 == p.crust) {
+                Some(c) => c.1.push(clipped),
+                None => crusts.push((p.crust, vec![clipped])),
+            }
+        }
+        let mut out = vec![];
+        for (crust, shapes) in crusts {
+            if let Some(g) = k.union_all(&shapes)?.and_then(atlas_map::regions::polygon) {
+                out.push((crust, g));
+            }
+        }
+        Ok(out)
+    }
     /// Each landmass cut where its rock changes: one piece for each crust it holds, and
     /// the ground no province holds.
     fn rock(d: &Domain<'_>) -> Result<Vec<Piece>, String> {
         let k = d.k;
-        let mut crusts: Vec<(Crust, Vec<Geometry>)> = vec![];
-        for p in &d.terrain.structure.provinces {
-            match crusts.iter_mut().find(|c| c.0 == p.crust) {
-                Some(c) => c.1.push(p.geometry.clone()),
-                None => crusts.push((p.crust, vec![p.geometry.clone()])),
-            }
-        }
         let mut rocks = vec![];
-        for (crust, shapes) in crusts {
-            if let Some(g) = k.union_all(&shapes)?.and_then(atlas_map::regions::polygon) {
-                rocks.push((Some(crust), k.bounds(&g)?, g));
-            }
+        for (crust, g) in Self::clipped_crusts(d)? {
+            rocks.push((Some(crust), k.bounds(&g)?, g));
         }
         let mut out = vec![];
         for land in &d.terrain.continents.land {

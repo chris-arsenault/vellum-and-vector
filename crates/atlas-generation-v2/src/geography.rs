@@ -663,4 +663,37 @@ mod staging {
         assert!(precedes(WaterNetwork::ID, eco));
         assert!(!precedes(Soils::ID, eco));
     }
+
+    #[test]
+    fn geographic_amendments_skip_targets_whose_stage_has_not_run() {
+        let k = atlas_gis::geometry::NativeGeos::new(0.01).unwrap();
+        let mut g = Geology::default();
+        let mut farms = WorkingLand::default();
+        farms.clearings.push(crate::ecology::CoverChange {
+            cause: atlas_map::Id::from_name("clearing"),
+            footprint: atlas_map::regions::rectangle(atlas_map::Bounds(0., 0., 10., 10.)),
+            kind: crate::ecology::CoverKind::Clearing,
+        });
+        let rev = crate::stage::Revision::create(
+            crate::stage::Origin {
+                notices: Default::default(),
+                owner: WorkingLand::ID.into(),
+                producer: WorkingLand::ID.into(),
+                strategy: "test".into(),
+                seed: 1,
+                instructions: atlas_map::Id::NIL,
+                inputs: vec![],
+                base: None,
+                cause: None,
+                change: crate::stage::Change::Whole,
+            },
+            crate::geology::Product::Geography(std::sync::Arc::new(Outcome::WorkingLand(farms))),
+        )
+        .unwrap();
+        g.products
+            .insert(WorkingLand::ID.into(), std::sync::Arc::new(rev));
+        // Cover has not run yet (geology-only stage): must return empty, not panic.
+        let revisions = g.geographic_amendments(&k, None).unwrap();
+        assert!(revisions.is_empty());
+    }
 }

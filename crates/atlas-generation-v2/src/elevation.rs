@@ -271,14 +271,32 @@ impl Seafloor {
         if !terrain.structure.provinces.iter().any(|p| p.crust.marine()) {
             return Ok(None);
         }
+        let pad = terrain.wavelength * 0.35;
+        let search = Bounds(
+            terrain.frame.0 - pad,
+            terrain.frame.1 - pad,
+            terrain.frame.2 + pad,
+            terrain.frame.3 + pad,
+        );
         let collect = |crust| -> Result<Option<atlas_map::Geometry>, String> {
-            let shapes: Vec<_> = terrain
+            let mut shapes = Vec::new();
+            for p in terrain
                 .structure
                 .provinces
                 .iter()
                 .filter(|p| p.crust == crust)
-                .map(|p| p.geometry.clone())
-                .collect();
+            {
+                let pb = k.bounds(&p.geometry)?;
+                if pb.2 < search.0 || search.2 < pb.0 || pb.3 < search.1 || search.3 < pb.1 {
+                    continue;
+                }
+                if let Some(clipped) = k
+                    .clip_by_rect(&p.geometry, search)?
+                    .and_then(atlas_map::regions::polygon)
+                {
+                    shapes.push(clipped);
+                }
+            }
             if shapes.is_empty() {
                 Ok(None)
             } else {

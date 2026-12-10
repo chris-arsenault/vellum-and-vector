@@ -262,3 +262,62 @@ fn a_cross_river_journey_requires_a_viable_span() {
         );
     }
 }
+
+#[test]
+fn district_boundaries_follow_a_curved_terrain_ridge_instead_of_a_straight_bisector() {
+    let mut city = City::new();
+    city.ways.segments.clear();
+    let ridge = |p: Point| {
+        let ridge_x = 2000. + 550. * ((p[1] - 2000.) / 1200.).sin();
+        Ok(40. + 180. * (-((p[0] - ridge_x) / 220.).powi(2)).exp())
+    };
+    let mut input = city.inputs();
+    input.height = &ridge;
+    let s = &input.settlements.centers[0];
+    let west_id = child(s.id, "west ward");
+    let east_id = child(s.id, "east ward");
+    let c = ProgramControls {
+        catchment_m: 3400.,
+        districts: [(west_id, [1000., 2000.]), (east_id, [3000., 2000.])]
+            .into_iter()
+            .map(|(id, center)| DistrictRequest {
+                id,
+                settlement: s.id,
+                center,
+                name: None,
+                role: Some(EconomicRole::Market),
+                social: Some(SocialCharacter::Tenements),
+            })
+            .collect(),
+        ..Default::default()
+    };
+    let program = CityProgram::generate(&input, 11, &c).unwrap();
+    let open = LayoutControls {
+        enclosure: 0.,
+        park_scale: 0.,
+        ..Default::default()
+    };
+    let layout = run_layout(&input, &program, 11, &open).unwrap();
+    let west = layout.districts.iter().find(|d| d.id == west_id).unwrap();
+    let east = layout.districts.iter().find(|d| d.id == east_id).unwrap();
+    // Ridge bends east to x≈2460 at y=3200 -> west district claims past the x=2000 bisector.
+    assert!(
+        city.k
+            .relation(&west.geometry, &point([2250., 3200.]), Predicate::Covers)
+            .unwrap(),
+        "west district should follow ridge east at y=3200"
+    );
+    // Ridge bends west to x≈1540 at y=800 -> east district claims past the x=2000 bisector.
+    assert!(
+        city.k
+            .relation(&east.geometry, &point([1750., 800.]), Predicate::Covers)
+            .unwrap(),
+        "east district should follow ridge west at y=800"
+    );
+    assert!(
+        city.k
+            .intersection_areas(&west.geometry, std::slice::from_ref(&east.geometry))
+            .unwrap()[0]
+            < 0.1
+    );
+}

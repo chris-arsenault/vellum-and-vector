@@ -324,6 +324,24 @@ fn selection_chart(
     }
     working(&shape, bounds, space.periodic_width, k).map_err(error)
 }
+fn child_scale(
+    prior: Scale,
+    area: f64,
+    depth: usize,
+    quality: Option<Quality>,
+    adaptive: Option<u8>,
+    local: Option<LocalScale>,
+) -> Scale {
+    let mut scale = prior.child_with_adaptive(area, depth, quality, adaptive);
+    if matches!(
+        local,
+        Some(LocalScale::Ground { .. } | LocalScale::Street { .. })
+    ) {
+        scale.adaptive = None;
+    }
+    scale
+}
+
 fn child_local(parent: Option<LocalScale>, requested: Option<LocalScale>) -> Option<LocalScale> {
     requested.or_else(|| {
         parent.map(|level| match level {
@@ -382,12 +400,16 @@ fn sampling_estimate(
             let shape = selection_chart(selection, &parent, &kernel, centered_width)?;
             let area = kernel.area(&shape).map_err(error)?;
             let (prior, parent_local) = storage::sampling(root, &selection.parent)?;
-            (
-                prior.child_with_adaptive(area, selection.region_path.len(), quality, adaptive),
+            let local = child_local(parent_local, local);
+            let scale = child_scale(
+                prior,
                 area,
-                kernel.bounds(&shape).map_err(error)?,
-                child_local(parent_local, local),
-            )
+                selection.region_path.len(),
+                quality,
+                adaptive,
+                local,
+            );
+            (scale, area, kernel.bounds(&shape).map_err(error)?, local)
         }
         EstimateGround::Adopted(source) => {
             let map = store.open(source)?;
@@ -516,11 +538,13 @@ impl Workspace {
                     let local = child_local(ancestor.settings.local, local);
                     let kernel = ancestor.kernel()?;
                     let shape = selection_chart(&selection, &parent, &kernel, centered_width)?;
-                    let scale = ancestor.settings.scale.child_with_adaptive(
+                    let scale = child_scale(
+                        ancestor.settings.scale,
                         kernel.area(&shape).map_err(error)?,
                         selection.region_path.len(),
                         quality,
                         adaptive,
+                        local,
                     );
                     selection.geometry = atlas_map::regions::as_region(shape).map_err(error)?;
                     Draft {

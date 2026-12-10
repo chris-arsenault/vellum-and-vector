@@ -212,17 +212,16 @@ impl Scale {
         }
     }
     pub fn adaptive_multiplier(self, local: Option<LocalScale>) -> u8 {
-        if let Some(m) = self.adaptive {
-            return m.clamp(1, 32).next_power_of_two().min(32);
-        }
         if matches!(
             local,
             Some(LocalScale::Ground { .. } | LocalScale::Street { .. })
         ) {
-            1
-        } else {
-            self.quality.default_adaptive()
+            return 1;
         }
+        if let Some(m) = self.adaptive {
+            return m.clamp(1, 32).next_power_of_two().min(32);
+        }
+        self.quality.default_adaptive()
     }
     pub fn measures(self, bounds: Bounds, local: Option<LocalScale>) -> Measures {
         let nominal = self.spacing(local);
@@ -307,5 +306,34 @@ impl Scale {
             Quality::Fine => minimum_segments * 2.,
         };
         (reach / minimum).min(self.spacing(None) * 0.5)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use atlas_publication::HexSize;
+
+    #[test]
+    fn street_and_ground_scales_never_inherit_adaptive_multiplier() {
+        let scale = Scale {
+            quality: Quality::Standard,
+            level: 6,
+            adaptive: Some(8),
+        };
+        assert_eq!(scale.adaptive_multiplier(None), 8);
+        assert_eq!(scale.adaptive_multiplier(Some(LocalScale::City)), 8);
+        assert_eq!(
+            scale.adaptive_multiplier(Some(LocalScale::Street {
+                hex_size: HexSize::TenMetres,
+            })),
+            1
+        );
+        assert_eq!(
+            scale.adaptive_multiplier(Some(LocalScale::Ground {
+                hex_size: HexSize::OneAndHalfMetres,
+            })),
+            1
+        );
     }
 }

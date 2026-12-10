@@ -102,7 +102,114 @@ fn extent_covers(outer: [f64; 4], inner: [f64; 4], pad: f64) -> bool {
         && inner[3] <= outer[3] + pad
 }
 
-type IndexedPolygons = (Vec<([f64; 4], Geometry)>, atlas_map::spatial::BoundsIndex);
+type PolygonItem = ([f64; 4], Geometry);
+
+struct SweepCluster {
+    active: bool,
+    min_y: f64,
+    max_y: f64,
+    max_x: f64,
+    geoms: Vec<Geometry>,
+}
+
+#[derive(Default)]
+struct SweepClusters {
+    clusters: Vec<SweepCluster>,
+    active_by_y: std::collections::BTreeMap<(u64, usize), usize>,
+    expiry: std::collections::BinaryHeap<std::cmp::Reverse<(u64, usize)>>,
+}
+
+impl SweepClusters {
+    fn expire_before(&mut self, x0_key: u64) {
+        while let Some(&std::cmp::Reverse((ex_key, cid))) = self.expiry.peek() {
+            if ex_key >= x0_key {
+                break;
+            }
+            self.expiry.pop();
+            let c = &mut self.clusters[cid];
+            if c.active && float_order_key(c.max_x) == ex_key {
+                c.active = false;
+                self.active_by_y.remove(&(float_order_key(c.min_y), cid));
+            }
+        }
+    }
+    fn collect_touching(&self, y0: f64, y1: f64, out: &mut Vec<((u64, usize), usize)>) {
+        out.clear();
+        let (y0_key, y1_key) = (float_order_key(y0), float_order_key(y1));
+        if let Some((&k, &cid)) = self.active_by_y.range(..=(y0_key, usize::MAX)).next_back() {
+            if self.clusters[cid].max_y >= y0 {
+                out.push((k, cid));
+            }
+        }
+        for (&k, &cid) in self.active_by_y.range((y0_key, 0)..=(y1_key, usize::MAX)) {
+            if out.last().is_none_or(|&(_, prev)| prev != cid) {
+                out.push((k, cid));
+            }
+        }
+    }
+    fn insert(&mut self, ext: [f64; 4], geom: Geometry, touching: &mut Vec<((u64, usize), usize)>) {
+        let [x0, y0, x1, y1] = ext;
+        self.expire_before(float_order_key(x0));
+        self.collect_touching(y0, y1, touching);
+        if touching.is_empty() {
+            let cid = self.clusters.len();
+            self.clusters.push(SweepCluster {
+                active: true,
+                min_y: y0,
+                max_y: y1,
+                max_x: x1,
+                geoms: vec![geom],
+            });
+            self.active_by_y.insert((float_order_key(y0), cid), cid);
+            self.expiry
+                .push(std::cmp::Reverse((float_order_key(x1), cid)));
+            return;
+        }
+        let best = touching
+            .iter()
+            .map(|&(_, cid)| cid)
+            .max_by_key(|&cid| self.clusters[cid].geoms.len())
+            .unwrap();
+        let (mut min_y, mut max_y, mut max_x) = (y0, y1, x1);
+        for &(k, cid) in touching.iter() {
+            self.active_by_y.remove(&k);
+            let c = &self.clusters[cid];
+            min_y = min_y.min(c.min_y);
+            max_y = max_y.max(c.max_y);
+            max_x = max_x.max(c.max_x);
+            if cid != best {
+                self.clusters[cid].active = false;
+                let moved = std::mem::take(&mut self.clusters[cid].geoms);
+                self.clusters[best].geoms.extend(moved);
+            }
+        }
+        let target = &mut self.clusters[best];
+        target.geoms.push(geom);
+        target.min_y = min_y;
+        target.max_y = max_y;
+        target.max_x = max_x;
+        self.active_by_y
+            .insert((float_order_key(min_y), best), best);
+        self.expiry
+            .push(std::cmp::Reverse((float_order_key(max_x), best)));
+    }
+    fn finish(self) -> Vec<Vec<Geometry>> {
+        self.clusters
+            .into_iter()
+            .filter(|c| !c.geoms.is_empty())
+            .map(|c| c.geoms)
+            .collect()
+    }
+}
+
+fn float_order_key(v: f64) -> u64 {
+    let bits = (v + 0.0).to_bits();
+    if bits & (1u64 << 63) != 0 {
+        !bits
+    } else {
+        bits ^ (1u64 << 63)
+    }
+}
 
 enum Preclip {
     Empty,
@@ -370,7 +477,11 @@ impl NativeGeos {
         if clipped.is_empty().map_err(|e| e.to_string())? {
             return Ok(Preclip::Empty);
         }
-        if clipped.is_valid().unwrap_or(false) {
+        if matches!(
+            clipped.geometry_type().map_err(|e| e.to_string())?,
+            GeometryTypes::Polygon | GeometryTypes::MultiPolygon
+        ) && clipped.is_valid().unwrap_or(false)
+        {
             Ok(Preclip::Trimmed(clipped))
         } else {
             Ok(Preclip::Unchanged)
@@ -425,19 +536,12 @@ impl NativeGeos {
         &self,
         values: &[Geometry],
         pad: f64,
-    ) -> SpatialResult<Option<IndexedPolygons>> {
+    ) -> SpatialResult<Option<Vec<PolygonItem>>> {
         let mut items = Vec::with_capacity(values.len());
-        let mut index = atlas_map::spatial::BoundsIndex::default();
         let mut push_poly = |poly: &atlas_map::Polygon| -> SpatialResult<()> {
             if let Some(ext) = coordinates::polygon_bounds(poly, self.precision)? {
-                index.push(Bounds(
-                    ext[0] - pad,
-                    ext[1] - pad,
-                    ext[2] + pad,
-                    ext[3] + pad,
-                ));
                 items.push((
-                    ext,
+                    [ext[0] - pad, ext[1] - pad, ext[2] + pad, ext[3] + pad],
                     Geometry::Polygon {
                         coordinates: poly.clone(),
                     },
@@ -456,52 +560,32 @@ impl NativeGeos {
                 _ => return Ok(None),
             }
         }
-        Ok(Some((items, index)))
+        Ok(Some(items))
     }
-    fn group_overlapping(
-        items: Vec<([f64; 4], Geometry)>,
-        index: &atlas_map::spatial::BoundsIndex,
-    ) -> std::collections::BTreeMap<usize, Vec<Geometry>> {
-        let mut parent: Vec<usize> = (0..items.len()).collect();
-        fn find(p: &mut [usize], mut i: usize) -> usize {
-            while p[i] != i {
-                p[i] = p[p[i]];
-                i = p[i];
-            }
-            i
+    /// O(N log N) sweep-line clustering by padded bounding boxes. Active clusters keep
+    /// pairwise-disjoint Y intervals in a BTreeMap, so overlapping piles merge into one
+    /// active entry in O(log N) instead of O(N^2) per-item R-tree queries.
+    fn group_overlapping(mut items: Vec<PolygonItem>) -> Vec<Vec<Geometry>> {
+        items.sort_by(|a, b| a.0[0].total_cmp(&b.0[0]));
+        let mut sweep = SweepClusters::default();
+        let mut touching = Vec::new();
+        for (ext, geom) in items {
+            sweep.insert(ext, geom, &mut touching);
         }
-        let mut hits = Vec::new();
-        for (i, (ext, _)) in items.iter().enumerate() {
-            index.query_into(Bounds(ext[0], ext[1], ext[2], ext[3]), &mut hits);
-            for &j in &hits {
-                if j > i {
-                    let (ri, rj) = (find(&mut parent, i), find(&mut parent, j));
-                    if ri != rj {
-                        parent[rj] = ri;
-                    }
-                }
-            }
-        }
-        let mut clusters: std::collections::BTreeMap<usize, Vec<Geometry>> =
-            std::collections::BTreeMap::new();
-        for (i, (_, g)) in items.into_iter().enumerate() {
-            let r = find(&mut parent, i);
-            clusters.entry(r).or_default().push(g);
-        }
-        clusters
+        sweep.finish()
     }
     /// Runs `unary_union_prec` only on bounding-box-overlapping polygon clusters so
     /// disjoint landmasses, plains, or lakes never enter GEOS's snap-rounding `KdTree` together.
     fn clustered_polygon_union(&self, values: &[Geometry]) -> SpatialResult<Option<Geometry>> {
         let pad = (self.precision * 16.0).max(1e-3);
-        let Some((items, index)) = self.collect_polygon_items(values, pad)? else {
+        let Some(items) = self.collect_polygon_items(values, pad)? else {
             return self.union_raw(values);
         };
         if items.is_empty() {
             return Ok(None);
         }
         let mut out = Vec::new();
-        for (_, cluster) in Self::group_overlapping(items, &index) {
+        for cluster in Self::group_overlapping(items) {
             if cluster.len() == 1 {
                 if let Some(rounded) = self.on_grid(&cluster[0])? {
                     if let Some(clean) = Self::json(rounded)? {
@@ -979,5 +1063,44 @@ mod tests {
             .unwrap()
             .is_none());
         assert!(!k.relation(&merged, &far, Predicate::Intersects).unwrap());
+    }
+
+    #[test]
+    fn sweep_union_merges_overlapping_chains_and_preclip_ignores_mixed_dimension_grazing() {
+        let k = NativeGeos::new(0.01).unwrap();
+        let rect = |x0: f64, y0: f64, x1: f64, y1: f64| Geometry::Polygon {
+            coordinates: vec![vec![
+                Position::xy(x0, y0),
+                Position::xy(x1, y0),
+                Position::xy(x1, y1),
+                Position::xy(x0, y1),
+                Position::xy(x0, y0),
+            ]],
+        };
+        // 60 overlapping 10x10 squares shifted by 5 -> total width 305, area 3050, plus 20 disjoint islands of 100.
+        let mut polys: Vec<_> = (0..60)
+            .map(|i| rect(i as f64 * 5., 0., i as f64 * 5. + 10., 10.))
+            .collect();
+        polys.extend((0..20).map(|i| rect(i as f64 * 20., 50., i as f64 * 20. + 10., 60.)));
+        let merged = k.union_all(&polys).unwrap().unwrap();
+        assert!((k.area(&merged).unwrap() - 5050.).abs() < 1e-3);
+
+        // Dense (>= 512 vertex) polygon whose clip_by_rect against a touching box produces a boundary line + area.
+        let mut ring = Vec::with_capacity(600);
+        for i in 0..300 {
+            ring.push(Position::xy(i as f64, 0.));
+        }
+        ring.push(Position::xy(300., 10.));
+        for i in (0..=300).rev() {
+            ring.push(Position::xy(i as f64, 10.));
+        }
+        ring.push(Position::xy(0., 0.));
+        let dense = Geometry::Polygon {
+            coordinates: vec![ring],
+        };
+        let touching = rect(100., 10., 200., 20.);
+        // Must not fail with mixed-dimension GEOS error even when preclipping is triggered.
+        let clipped = k.overlay(&dense, &touching, Overlay::Intersection).unwrap();
+        assert!(clipped.is_none_or(|g| k.area(&g).unwrap() <= 1e-6));
     }
 }

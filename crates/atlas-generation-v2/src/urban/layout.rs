@@ -190,6 +190,7 @@ impl CityLayout {
                 &body,
                 &districts,
                 c,
+                seed,
                 &water,
                 &result.works[start..],
             )?;

@@ -121,4 +121,29 @@ mod tests {
         let sources = MagicSources::default();
         let _ = Upstream::of(MagicSources::ID).with(&sources);
     }
+    #[test]
+    fn every_street_process_declares_all_shared_local_reads() {
+        let required = [
+            "natural-regions",
+            "soils",
+            "surface-cover",
+            "resources",
+            "productive-land",
+            "settlements",
+            "economy",
+            "cultures",
+            "regional-ways",
+            "regional-places",
+            "rivers-lakes",
+        ];
+        for spec in PROCESSES.iter().filter(|p| p.stage == "Street composition") {
+            for dep in required {
+                assert!(
+                    spec.reads.contains(&dep),
+                    "{} must declare {dep} for StreetInputs ground queries",
+                    spec.id
+                );
+            }
+        }
+    }
 }
