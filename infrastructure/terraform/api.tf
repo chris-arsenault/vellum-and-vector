@@ -1,5 +1,5 @@
 # Hosted Rust GIS & authoring API Lambda (`atlas_api`) behind the shared Ahara ALB.
-# Uses Cognito JWT validation on ALB listener priority 431 (health check unauthenticated at 430).
+# Uses Cognito JWT validation on ALB listener priority 431 (health check at 430, MCP/OAuth discovery at 429).
 
 locals {
   site_origin  = "https://${local.app}"
@@ -148,7 +148,7 @@ resource "aws_lb_listener_rule" "api_health" {
 # Cognito RS256 JWTs cryptographically against JWKS inside atlas_api.
 resource "aws_lb_listener_rule" "api_mcp" {
   listener_arn = module.ctx.alb.listener_arn
-  priority     = 431
+  priority     = 429
 
   condition {
     host_header {
@@ -169,7 +169,7 @@ resource "aws_lb_listener_rule" "api_mcp" {
 
 resource "aws_lb_listener_rule" "api_authenticated" {
   listener_arn = module.ctx.alb.listener_arn
-  priority     = 432
+  priority     = 431
 
   condition {
     host_header {
