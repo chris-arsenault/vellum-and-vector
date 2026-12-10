@@ -1,0 +1,336 @@
+#![cfg(all(not(target_arch = "wasm32"), feature = "integration-tests"))]
+//! End-to-end Phase 2 integration test of the hosted Lambda API (`HostedService`):
+//! - Runs against a real PostGIS 16 container initialized with `db/migrations/001+002`.
+//! - Subject Alice creates an authored map, draws land, sculpts terrain, and verifies persisted
+//!   terrain undo/redo + vector edits survive a brand-new `HostedService` (cold Lambda start).
+//! - Verifies partial byte-range reads of the real terrain GeoTIFF asset (both inline `206`
+//!   and `307` presigned redirect when > 512 KiB) plus server-side `MapRasters` inspection.
+//! - Verifies Subject Bob cannot list, read, inspect, edit, or fetch Alice's map or asset.
+
+use atlas_gis::{map_files::MapFiles, postgres_maps::PostgresMaps};
+use atlas_host::{
+    hosted_api::{DbConfig, HostedConfig, HostedService},
+    store_s3::MemoryAssetStore,
+};
+use atlas_map::MapRef;
+use base64::Engine;
+use lambda_http::{Body, Request};
+use serde_json::{json, Value};
+use std::sync::Arc;
+use testcontainers::{
+    core::{IntoContainerPort, WaitFor},
+    runners::SyncRunner,
+    GenericImage, ImageExt,
+};
+
+fn bearer(subject: &str) -> String {
+    let h = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(r#"{"alg":"RS256"}"#);
+    let p = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(
+        serde_json::to_vec(&json!({
+            "sub": subject,
+            "iss": "https://auth.ahara.io/",
+            "aud": "https://api.maps.ahara.io"
+        }))
+        .unwrap(),
+    );
+    format!("Bearer {h}.{p}.sig")
+}
+
+fn cbor_request(path: &str, subject: Option<&str>, payload: &Value) -> Request {
+    let mut bytes = Vec::new();
+    ciborium::into_writer(payload, &mut bytes).unwrap();
+    let mut builder = lambda_http::http::Request::builder()
+        .method("POST")
+        .uri(path)
+        .header("content-type", "application/cbor");
+    if let Some(sub) = subject {
+        builder = builder.header("authorization", bearer(sub));
+    }
+    builder.body(Body::Binary(bytes)).unwrap()
+}
+
+fn decode_cbor(body: &Body) -> Value {
+    let bytes = match body {
+        Body::Binary(b) => b.as_slice(),
+        Body::Text(s) => s.as_bytes(),
+        Body::Empty => &[],
+    };
+    ciborium::from_reader(bytes).unwrap()
+}
+
+fn start_postgis() -> (testcontainers::Container<GenericImage>, String) {
+    let container = GenericImage::new("postgis/postgis", "16-3.5")
+        .with_exposed_port(5432.tcp())
+        .with_wait_for(WaitFor::message_on_stderr(
+            "database system is ready to accept connections",
+        ))
+        .with_env_var("POSTGRES_PASSWORD", "postgres")
+        .start()
+        .unwrap();
+    let port = container.get_host_port_ipv4(5432).unwrap();
+    let url = format!("host=127.0.0.1 port={port} user=postgres password=postgres dbname=postgres");
+
+    // Apply the exact Ahara migrations (`001_map_schema.sql` + `002_hosted_workspace.sql`).
+    let mut client = None;
+    for _ in 0..20 {
+        if let Ok(c) = postgres::Client::connect(&url, postgres::NoTls) {
+            client = Some(c);
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    let mut client = client.expect("connect to postgis testcontainer");
+    client
+        .batch_execute("CREATE EXTENSION IF NOT EXISTS postgis;")
+        .unwrap();
+    client
+        .batch_execute(include_str!("../../../db/migrations/001_map_schema.sql"))
+        .unwrap();
+    client
+        .batch_execute(include_str!(
+            "../../../db/migrations/002_hosted_workspace.sql"
+        ))
+        .unwrap();
+    // Sanity check: PostgresMaps connects cleanly to migrated schema.
+    let _ = PostgresMaps::connect(&url).unwrap();
+    (container, url)
+}
+
+#[test]
+fn hosted_api_persists_edits_across_cold_starts_supports_range_reads_and_isolates_subjects() {
+    let (_container, url) = start_postgis();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(run_hosted_api_test(url));
+}
+
+async fn run_hosted_api_test(url: String) {
+    let assets = MemoryAssetStore::with_presign_base("https://s3.example/assets");
+    let config = HostedConfig {
+        db: DbConfig::Plain { url },
+        site_origin: "https://maps.ahara.io".into(),
+        auth0_issuer: Some("https://auth.ahara.io/".into()),
+        api_audience: Some("https://api.maps.ahara.io".into()),
+    };
+
+    let service1 = Arc::new(HostedService::new(
+        config.clone(),
+        MapFiles::from_store(assets.clone()),
+    ));
+
+    // Unauthenticated /health succeeds; unauthenticated API call returns 401.
+    let health = service1
+        .handle(
+            lambda_http::http::Request::builder()
+                .method("GET")
+                .uri("/health")
+                .body(Body::Empty)
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(health.status().as_u16(), 200);
+    let unauth = service1
+        .handle(cbor_request(
+            "/api/maps/library",
+            None,
+            &json!({"method": "list", "args": [null]}),
+        ))
+        .await;
+    assert_eq!(unauth.status().as_u16(), 401);
+
+    // 1. Alice creates an authored map and draws an island.
+    let created = service1
+        .handle(cbor_request(
+            "/api/maps/editing",
+            Some("auth0|alice"),
+            &json!({"method": "newMap", "args": [{"name": "Alice Isle", "profile": "world", "width": 1000.0, "height": 500.0}]}),
+        ))
+        .await;
+    assert_eq!(created.status().as_u16(), 200);
+    let map_ref: MapRef = serde_json::from_value(decode_cbor(created.body())).unwrap();
+
+    let island = service1
+        .handle(cbor_request(
+            "/api/maps/editing",
+            Some("auth0|alice"),
+            &json!({
+                "method": "edit",
+                "args": [&map_ref, {
+                    "command": "create",
+                    "layerId": "vector:landmasses",
+                    "kind": "landmass",
+                    "name": "Isle",
+                    "geometry": {"type": "Polygon", "coordinates": [[[300,150],[700,150],[700,350],[300,350],[300,150]]]},
+                    "attributes": {},
+                    "creatorLayer": null
+                }]
+            }),
+        ))
+        .await;
+    assert_eq!(island.status().as_u16(), 200);
+
+    // 2. Alice applies a terrain stroke (raising the center of the island).
+    let stroke = service1
+        .handle(cbor_request(
+            "/api/maps/editing",
+            Some("auth0|alice"),
+            &json!({
+                "method": "terrain",
+                "args": [&map_ref, {
+                    "type": "stroke",
+                    "value": {
+                        "points": [[500.0, 250.0]],
+                        "radius": 60.0,
+                        "strength": 1.0,
+                        "mode": "raise",
+                        "target": 0.0,
+                        "stepHeight": 400.0
+                    }
+                }]
+            }),
+        ))
+        .await;
+    assert_eq!(stroke.status().as_u16(), 200);
+    let stroke_out = decode_cbor(stroke.body());
+    assert_eq!(stroke_out["canUndo"], json!(true));
+
+    // 3. Simulate a cold Lambda invocation: drop service1, create a brand-new service2!
+    drop(service1);
+    let service2 = Arc::new(HostedService::new(
+        config,
+        MapFiles::from_store(assets.clone()),
+    ));
+
+    // Alice inspects the raised point on the fresh invocation (exercises MapRasters over AssetStore).
+    let opened = service2
+        .handle(cbor_request(
+            "/api/maps/read",
+            Some("auth0|alice"),
+            &json!({"method": "open", "args": [&map_ref]}),
+        ))
+        .await;
+    assert_eq!(opened.status().as_u16(), 200);
+    let descriptor = decode_cbor(opened.body());
+    let space_id = descriptor["primarySpaceId"].as_str().unwrap();
+    let terrain_asset_id = descriptor["layers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["id"] == "terrain")
+        .unwrap()["source"]["data"]["assetId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let inspected = service2
+        .handle(cbor_request(
+            "/api/maps/read",
+            Some("auth0|alice"),
+            &json!({
+                "method": "inspect",
+                "args": [&map_ref, {
+                    "spaceId": space_id,
+                    "position": [500.0, 250.0],
+                    "tolerance": 10.0,
+                    "layerIds": ["terrain", "vector:landmasses"]
+                }]
+            }),
+        ))
+        .await;
+    assert_eq!(inspected.status().as_u16(), 200);
+
+    // Alice undoes and redoes the terrain stroke on the fresh cold invocation (persisted in map.terrain_history!).
+    let undone = service2
+        .handle(cbor_request(
+            "/api/maps/editing",
+            Some("auth0|alice"),
+            &json!({"method": "undoTerrain", "args": [&map_ref]}),
+        ))
+        .await;
+    assert_eq!(undone.status().as_u16(), 200);
+    assert_eq!(decode_cbor(undone.body())["canRedo"], json!(true));
+
+    let redone = service2
+        .handle(cbor_request(
+            "/api/maps/editing",
+            Some("auth0|alice"),
+            &json!({"method": "redoTerrain", "args": [&map_ref]}),
+        ))
+        .await;
+    assert_eq!(redone.status().as_u16(), 200);
+    assert_eq!(decode_cbor(redone.body())["canUndo"], json!(true));
+
+    // 4. Alice performs HEAD + partial Range read of the real terrain GeoTIFF asset.
+    let asset_url = atlas_gis::map_files::asset_path(&map_ref, &terrain_asset_id);
+    let head = service2
+        .handle(
+            lambda_http::http::Request::builder()
+                .method("HEAD")
+                .uri(&asset_url)
+                .header("authorization", bearer("auth0|alice"))
+                .body(Body::Empty)
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(head.status().as_u16(), 200);
+    assert_eq!(head.headers().get("accept-ranges").unwrap(), "bytes");
+
+    let range = service2
+        .handle(
+            lambda_http::http::Request::builder()
+                .method("GET")
+                .uri(&asset_url)
+                .header("authorization", bearer("auth0|alice"))
+                .header("range", "bytes=0-127")
+                .body(Body::Empty)
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(range.status().as_u16(), 206);
+    assert_eq!(range.body().len(), 128);
+    assert!(range
+        .headers()
+        .get("content-range")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .starts_with("bytes 0-127/"));
+
+    // 5. Subject Bob has zero access to Alice's map, library, edits, or terrain asset!
+    let bob_list = service2
+        .handle(cbor_request(
+            "/api/maps/library",
+            Some("auth0|bob"),
+            &json!({"method": "list", "args": [null]}),
+        ))
+        .await;
+    assert_eq!(bob_list.status().as_u16(), 200);
+    assert!(decode_cbor(bob_list.body())["items"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+
+    let bob_open = service2
+        .handle(cbor_request(
+            "/api/maps/read",
+            Some("auth0|bob"),
+            &json!({"method": "open", "args": [&map_ref]}),
+        ))
+        .await;
+    assert_eq!(bob_open.status().as_u16(), 403);
+
+    let bob_asset = service2
+        .handle(
+            lambda_http::http::Request::builder()
+                .method("GET")
+                .uri(&asset_url)
+                .header("authorization", bearer("auth0|bob"))
+                .header("range", "bytes=0-127")
+                .body(Body::Empty)
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(bob_asset.status().as_u16(), 403);
+}

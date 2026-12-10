@@ -1,31 +1,60 @@
 //! Hosted Atlas HTTP API Lambda (`provided.al2023`, behind the shared Ahara ALB).
 //!
-//! Phase 1 establishes native Lambda packaging and health reporting; Phase 2 mounts the
-//! async PostGIS, S3 range-read asset, and authoring endpoints on this entry point.
+//! Serves subject-scoped GIS reads, authoring, persisted terrain undo, and S3 range-read
+//! assets over verified TLS PostgreSQL (`rustls` + RDS CA bundle) and private S3 (`assets/`).
 #![cfg(not(target_arch = "wasm32"))]
 
+use atlas_gis::map_files::MapFiles;
+use atlas_host::{
+    hosted_api::{DbConfig, HostedConfig, HostedService},
+    store_s3::S3AssetStore,
+};
 use lambda_http::{run, service_fn, Body, Error, Request, Response};
+use std::{env, sync::Arc};
 
 #[tokio::main]
 async fn main() -> Result<(), Error> {
+    let _ = rustls::crypto::ring::default_provider().install_default();
     tracing_subscriber::fmt()
         .json()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .without_time()
         .init();
 
-    run(service_fn(handle_request)).await
+    let service = Arc::new(build_service().await?);
+    run(service_fn(move |request: Request| {
+        let svc = Arc::clone(&service);
+        async move { Ok::<Response<Body>, Error>(svc.handle(request).await) }
+    }))
+    .await
 }
 
-async fn handle_request(request: Request) -> Result<Response<Body>, Error> {
-    match (request.method().as_str(), request.uri().path()) {
-        ("GET" | "HEAD", "/health") => Ok(Response::builder()
-            .status(200)
-            .header("Content-Type", "text/plain; charset=utf-8")
-            .body(Body::Text("ok".to_string()))?),
-        _ => Ok(Response::builder()
-            .status(404)
-            .header("Content-Type", "application/json")
-            .body(Body::Text(r#"{"message":"Not found"}"#.to_string()))?),
-    }
+async fn build_service() -> Result<HostedService, Error> {
+    let host = required("DB_HOST")?;
+    let port = env::var("DB_PORT").unwrap_or_else(|_| "5432".into());
+    let name = required("DB_NAME")?;
+    let user = required("DB_USERNAME")?;
+    let password = required("DB_PASSWORD")?;
+    let url = format!(
+        "host={host} port={port} user={user} password={password} dbname={name} sslmode=require"
+    );
+
+    let bucket = required("STORAGE_BUCKET")?;
+    let prefix = env::var("ASSETS_PREFIX").unwrap_or_else(|_| "assets".into());
+    let aws_cfg = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
+    let s3 = aws_sdk_s3::Client::new(&aws_cfg);
+    let store = S3AssetStore::new(s3, bucket, prefix, tokio::runtime::Handle::current());
+    let files = MapFiles::from_store(Arc::new(store));
+
+    let config = HostedConfig {
+        db: DbConfig::RdsTls { url },
+        site_origin: env::var("SITE_ORIGIN").unwrap_or_else(|_| "https://maps.ahara.io".into()),
+        auth0_issuer: env::var("AUTH0_ISSUER").ok().filter(|s| !s.is_empty()),
+        api_audience: env::var("API_AUDIENCE").ok().filter(|s| !s.is_empty()),
+    };
+    Ok(HostedService::new(config, files))
+}
+
+fn required(name: &str) -> Result<String, Error> {
+    env::var(name).map_err(|_| format!("Missing required environment variable {name}").into())
 }

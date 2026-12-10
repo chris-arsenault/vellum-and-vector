@@ -746,8 +746,7 @@ pub fn publish(
     let location = format!("{}.geojson", reference.revision);
     store.begin(&map, draft.base.as_ref(), false)?;
     let result = (|| {
-        files.ensure_directory()?;
-        std::fs::write(files.path(&location)?, &bytes)?;
+        files.write(&location, &bytes)?;
         let assets = vec![PublishedAsset {
             id: asset_id,
             media_type: "application/geo+json".into(),

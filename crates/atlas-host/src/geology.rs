@@ -264,7 +264,7 @@ pub struct Controls {
     roughness: f64,
 }
 impl Controls {
-    fn for_scale(local: Option<LocalScale>) -> Self {
+    pub(crate) fn for_scale(local: Option<LocalScale>) -> Self {
         let s = Settings::default();
         let mut landforms = s.landforms;
         if local.is_some() {

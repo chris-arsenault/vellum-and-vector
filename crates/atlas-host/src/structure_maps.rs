@@ -185,8 +185,7 @@ fn write_asset(files: &MapFiles, id: &str, features: &[MapFeature]) -> io::Resul
     });
     let bytes = serde_json::to_vec(&collection)?;
     let location = format!("{}.geojson", uuid::Uuid::new_v4());
-    files.ensure_directory()?;
-    std::fs::write(files.path(&location)?, &bytes)?;
+    files.write(&location, &bytes)?;
     Ok(PublishedAsset {
         id: id.into(),
         media_type: "application/geo+json".into(),

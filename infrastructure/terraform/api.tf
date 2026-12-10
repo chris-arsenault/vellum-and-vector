@@ -1,0 +1,223 @@
+# Hosted Rust GIS & authoring API Lambda (`atlas_api`) behind the shared Ahara ALB.
+# Uses Auth0 JWT validation on ALB listener priority 431 (health check unauthenticated at 430).
+
+data "aws_ssm_parameter" "app_db_username" {
+  name = "/ahara/db/${local.prefix}/username"
+}
+
+data "aws_ssm_parameter" "app_db_password" {
+  name = "/ahara/db/${local.prefix}/password"
+}
+
+data "aws_ssm_parameter" "app_db_database" {
+  name = "/ahara/db/${local.prefix}/database"
+}
+
+data "aws_iam_policy_document" "api_assume" {
+  statement {
+    effect = "Allow"
+    principals {
+      type        = "Service"
+      identifiers = ["lambda.amazonaws.com"]
+    }
+    actions = ["sts:AssumeRole"]
+  }
+}
+
+resource "aws_iam_role" "api" {
+  name               = "${local.prefix}-api"
+  assume_role_policy = data.aws_iam_policy_document.api_assume.json
+}
+
+resource "aws_iam_role_policy_attachment" "api_basic" {
+  role       = aws_iam_role.api.name
+  policy_arn = "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+}
+
+resource "aws_iam_role_policy_attachment" "api_vpc" {
+  role       = aws_iam_role.api.name
+  policy_arn = "arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
+}
+
+# Scoped strictly to published GIS assets (`assets/*`); private generation packs (`generation/*`)
+# remain inaccessible to the interactive HTTP API Lambda.
+data "aws_iam_policy_document" "api_assets" {
+  statement {
+    actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
+    resources = ["${aws_s3_bucket.storage.arn}/${local.assets_prefix}/*"]
+  }
+  statement {
+    actions   = ["s3:ListBucket"]
+    resources = [aws_s3_bucket.storage.arn]
+    condition {
+      test     = "StringLike"
+      variable = "s3:prefix"
+      values   = ["${local.assets_prefix}/*"]
+    }
+  }
+}
+
+resource "aws_iam_role_policy" "api_assets" {
+  name   = "${local.prefix}-api-assets"
+  role   = aws_iam_role.api.id
+  policy = data.aws_iam_policy_document.api_assets.json
+}
+
+module "api_lambda" {
+  source      = "git::https://github.com/chris-arsenault/ahara-tf-patterns.git//modules/lambda?ref=34287b1925e1b5681281c1fb3ee9199211202ec9"
+  name        = "${local.prefix}-api"
+  binary      = "${path.module}/../../target/lambda/atlas_api/bootstrap"
+  role_arn    = aws_iam_role.api.arn
+  vpc         = module.ctx.vpc
+  timeout     = 30
+  memory_size = 1024
+
+  environment = {
+    DB_HOST        = module.ctx.rds.address
+    DB_PORT        = tostring(module.ctx.rds.port)
+    DB_NAME        = nonsensitive(data.aws_ssm_parameter.app_db_database.value)
+    DB_USERNAME    = nonsensitive(data.aws_ssm_parameter.app_db_username.value)
+    DB_PASSWORD    = data.aws_ssm_parameter.app_db_password.value
+    STORAGE_BUCKET = aws_s3_bucket.storage.id
+    ASSETS_PREFIX  = local.assets_prefix
+    SITE_ORIGIN    = local.site_origin
+    AUTH0_ISSUER   = local.auth0_issuer
+    API_AUDIENCE   = local.api_audience
+    RUST_LOG       = "info"
+  }
+
+  depends_on = [aws_iam_role_policy.api_assets, aws_iam_role_policy_attachment.api_vpc]
+}
+
+resource "aws_lb_target_group" "api" {
+  name        = "${local.prefix}-api-tg"
+  target_type = "lambda"
+}
+
+resource "aws_lambda_permission" "api_alb" {
+  statement_id  = "AllowALBInvoke"
+  action        = "lambda:InvokeFunction"
+  function_name = module.api_lambda.function_name
+  principal     = "elasticloadbalancing.amazonaws.com"
+  source_arn    = aws_lb_target_group.api.arn
+}
+
+resource "aws_lb_target_group_attachment" "api" {
+  target_group_arn = aws_lb_target_group.api.arn
+  target_id        = module.api_lambda.function_arn
+  depends_on       = [aws_lambda_permission.api_alb]
+}
+
+# Listener priorities 430-439 reserved for vellum-and-vector on the shared ALB.
+resource "aws_lb_listener_rule" "api_health" {
+  listener_arn = module.ctx.alb.listener_arn
+  priority     = 430
+
+  condition {
+    host_header {
+      values = [local.api_hostname]
+    }
+  }
+  condition {
+    path_pattern {
+      values = ["/health"]
+    }
+  }
+  condition {
+    http_request_method {
+      values = ["GET", "HEAD"]
+    }
+  }
+
+  action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.api.arn
+  }
+}
+
+resource "aws_lb_listener_rule" "api_authenticated" {
+  listener_arn = module.ctx.alb.listener_arn
+  priority     = 431
+
+  condition {
+    host_header {
+      values = [local.api_hostname]
+    }
+  }
+  condition {
+    path_pattern {
+      values = ["/*"]
+    }
+  }
+
+  action {
+    type = "jwt-validation"
+
+    jwt_validation {
+      issuer        = local.auth0_issuer
+      jwks_endpoint = "${local.auth0_sign_in}/.well-known/jwks.json"
+
+      additional_claim {
+        format = "string-array"
+        name   = "aud"
+        values = [local.api_audience]
+      }
+    }
+  }
+
+  action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.api.arn
+  }
+}
+
+resource "aws_acm_certificate" "api" {
+  domain_name       = local.api_hostname
+  validation_method = "DNS"
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
+resource "aws_route53_record" "api_cert_validation" {
+  for_each = {
+    for dvo in aws_acm_certificate.api.domain_validation_options :
+    dvo.domain_name => {
+      name  = dvo.resource_record_name
+      type  = dvo.resource_record_type
+      value = dvo.resource_record_value
+    }
+  }
+
+  zone_id         = module.ctx.route53_zone_id
+  name            = each.value.name
+  type            = each.value.type
+  ttl             = 60
+  records         = [each.value.value]
+  allow_overwrite = true
+}
+
+resource "aws_acm_certificate_validation" "api" {
+  certificate_arn         = aws_acm_certificate.api.arn
+  validation_record_fqdns = [for r in aws_route53_record.api_cert_validation : r.fqdn]
+}
+
+resource "aws_lb_listener_certificate" "api" {
+  listener_arn    = module.ctx.alb.listener_arn
+  certificate_arn = aws_acm_certificate_validation.api.certificate_arn
+}
+
+resource "aws_route53_record" "api_dns" {
+  zone_id = module.ctx.route53_zone_id
+  name    = local.api_hostname
+  type    = "A"
+
+  alias {
+    name                   = module.ctx.alb.dns_name
+    zone_id                = module.ctx.alb.zone_id
+    evaluate_target_health = true
+  }
+}
+
+output "api_function_name" { value = module.api_lambda.function_name }

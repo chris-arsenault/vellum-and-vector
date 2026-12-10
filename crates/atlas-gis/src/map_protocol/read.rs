@@ -97,7 +97,7 @@ impl ReadCall {
             }
             Self::Source(r, id) => {
                 let a = maps.asset(&r, &id)?;
-                files.path(&a.location)?;
+                files.validate_location(&a.location)?;
                 codec::encode(
                     &serde_json::json!({"mediaType":a.media_type,"url":asset_path(&r,&id)}),
                 )

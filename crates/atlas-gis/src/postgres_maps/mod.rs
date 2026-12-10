@@ -4,6 +4,7 @@ mod access;
 mod description;
 mod edits;
 mod features;
+mod hosted;
 mod inventory;
 mod library;
 mod migration;
@@ -30,6 +31,20 @@ impl PostgresMaps {
     pub fn connect(url: &str) -> io::Result<Self> {
         Ok(Self {
             db: RefCell::new(Client::connect(url, NoTls).map_err(io::Error::other)?),
+            geometry: NativeMapGeometry,
+            open: RefCell::new(None),
+            geometry_type: RefCell::new(None),
+        })
+    }
+    pub fn connect_tls<T>(url: &str, tls: T) -> io::Result<Self>
+    where
+        T: postgres::tls::MakeTlsConnect<postgres::Socket> + 'static + Send,
+        T::TlsConnect: Send,
+        T::Stream: Send,
+        <T::TlsConnect as postgres::tls::TlsConnect<postgres::Socket>>::Future: Send,
+    {
+        Ok(Self {
+            db: RefCell::new(Client::connect(url, tls).map_err(io::Error::other)?),
             geometry: NativeMapGeometry,
             open: RefCell::new(None),
             geometry_type: RefCell::new(None),

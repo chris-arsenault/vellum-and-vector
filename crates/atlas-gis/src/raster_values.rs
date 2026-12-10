@@ -2,14 +2,14 @@
 //! channel is a raster layer whose `value` band holds it; a pixel without coverage holds no
 //! value. Only the tile under a point is decoded, and a reader keeps the tiles it decoded
 //! for the next points, so reading along a wall or under a footprint decodes each tile once.
-use crate::{map_files::MapFiles, map_store::MapAccess};
+use crate::{
+    map_files::{MapFiles, ReadSeek},
+    map_store::MapAccess,
+};
 use atlas_map::{BandValue, Bounds, Id, LayerSource, MapDescriptor, MapLayer, Position};
 // hpc-exempt: a few decoded tiles and open files per reading, keyed by chunk and asset.
 use std::collections::BTreeMap;
-use std::{
-    fs::File,
-    io::{self, BufReader, Read, Seek},
-};
+use std::io::{self, Read, Seek};
 use tiff::decoder::{Decoder, DecodingResult};
 
 fn other(error: impl std::fmt::Display) -> io::Error {
@@ -111,7 +111,7 @@ pub fn layer_value<R: Read + Seek>(
 /// Readers for a map's published rasters, each opened when a layer first needs it.
 pub struct MapRasters<'a> {
     files: &'a MapFiles,
-    open: BTreeMap<String, Raster<BufReader<File>>>,
+    open: BTreeMap<String, Raster<Box<dyn ReadSeek>>>,
 }
 impl<'a> MapRasters<'a> {
     pub fn new(files: &'a MapFiles) -> Self {
@@ -141,8 +141,8 @@ impl<'a> MapRasters<'a> {
             };
             let location = maps.asset(&map.reference, &source.asset_id)?.location;
             if !self.open.contains_key(&location) {
-                let file = BufReader::new(self.files.open(&location)?);
-                self.open.insert(location.clone(), Raster::new(file)?);
+                let reader = self.files.open_reader(&location)?;
+                self.open.insert(location.clone(), Raster::new(reader)?);
             }
             let raster = self.open.get_mut(&location).expect("Opened above");
             values.extend(layer_value(raster, layer, position)?);

@@ -57,10 +57,16 @@ futures = { version = "0.3", default-features = false, features = ["executor", "
 testcontainers = { version = "0.28", features = ["blocking"], optional = true }
 # The local atlas harness draws its map and town pictures.
 tiny-skia = "0.11"
-# AWS Lambda runtimes for the hosted API and async generation worker (Phase 1+).
+# AWS Lambda runtimes and hosted PostgreSQL TLS / S3 adapters (Phase 1+).
+aws-config = "1"
+aws-sdk-s3 = "1"
+base64 = "0.22"
 lambda_http = "0.14"
 lambda_runtime = "0.13"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-pemfile = "2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+tokio-postgres-rustls = "0.13"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 

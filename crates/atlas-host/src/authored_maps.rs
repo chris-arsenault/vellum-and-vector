@@ -3,7 +3,10 @@
 //! the profile's vector layers (every catalogue kind placeable), one terrain raster and an
 //! editing block whose kind is `Authored`. The browser workspace and the LAN service share
 //! this path, as they share structure maps.
-use crate::authored_terrain::{TerrainEdit, TerrainHistory, TerrainOutcome, LAND_LAYER};
+use crate::authored_terrain::{
+    edit_with as edit_terrain_with, reconform_with, step_with as step_terrain_with, TerrainEdit,
+    TerrainHistory, TerrainLog, TerrainOutcome, LAND_LAYER,
+};
 use atlas_gis::{
     authoring::EditStore, map_files::MapFiles, map_protocol::EditingCall, map_store::MapAccess,
 };
@@ -103,16 +106,24 @@ impl AuthoredCall {
         files: &MapFiles,
         history: &TerrainHistory,
     ) -> io::Result<AuthoredResult> {
+        self.execute_with(store, files, history)
+    }
+    pub fn execute_with<S: MapAccess + ?Sized>(
+        self,
+        store: &mut S,
+        files: &MapFiles,
+        log: &dyn TerrainLog,
+    ) -> io::Result<AuthoredResult> {
         Ok(match self {
             Self::NewMap((request,)) => AuthoredResult::Map(new_map(store, files, &request)?),
             Self::Terrain(r, edit) => {
-                AuthoredResult::Terrain(history.edit(&*store, files, &r, &edit)?)
+                AuthoredResult::Terrain(edit_terrain_with(&*store, files, log, &r, &edit)?)
             }
             Self::UndoTerrain((r,)) => {
-                AuthoredResult::Terrain(history.step(&*store, files, &r, false)?)
+                AuthoredResult::Terrain(step_terrain_with(&*store, files, log, &r, false)?)
             }
             Self::RedoTerrain((r,)) => {
-                AuthoredResult::Terrain(history.step(&*store, files, &r, true)?)
+                AuthoredResult::Terrain(step_terrain_with(&*store, files, log, &r, true)?)
             }
         })
     }
@@ -356,8 +367,7 @@ pub(crate) fn publish_raster<S: MapAccess + ?Sized>(
     let id = format!("{}:{layer_id}", reference.map_id);
     encoded.source.asset_id = id.clone();
     let location = format!("{}.tiff", uuid::Uuid::new_v4());
-    files.ensure_directory()?;
-    std::fs::write(files.path(&location)?, &encoded.bytes)?;
+    files.write(&location, &encoded.bytes)?;
     let asset = PublishedAsset {
         id,
         media_type: "image/tiff".into(),
@@ -390,8 +400,7 @@ fn shared_asset(files: &MapFiles, reference: &MapRef) -> io::Result<PublishedAss
     let bytes =
         serde_json::to_vec(&serde_json::json!({"type": "FeatureCollection", "features": []}))?;
     let location = format!("{}.geojson", uuid::Uuid::new_v4());
-    files.ensure_directory()?;
-    std::fs::write(files.path(&location)?, &bytes)?;
+    files.write(&location, &bytes)?;
     Ok(PublishedAsset {
         id: format!("{}:authored", reference.map_id),
         media_type: "application/geo+json".into(),
@@ -410,11 +419,21 @@ pub fn edit(
     names: &dyn atlas_gis::authoring::TownNames,
     history: &TerrainHistory,
 ) -> io::Result<Vec<u8>> {
+    edit_with(call, store, files, names, history)
+}
+/// Run an authoring call with any [`TerrainLog`] backend (in-memory or PostGIS-backed).
+pub fn edit_with(
+    call: EditingCall,
+    store: &dyn EditStore,
+    files: &MapFiles,
+    names: &dyn atlas_gis::authoring::TownNames,
+    log: &dyn TerrainLog,
+) -> io::Result<Vec<u8>> {
     let reference = call.reference().clone();
     let touches = authored(store, &reference)? && moves_land(store, &reference, &call)?;
     let bytes = call.execute(store, files, names)?;
     if touches {
-        crate::authored_terrain::reconform(store, files, history, &reference)?;
+        reconform_with(store, files, log, &reference)?;
     }
     Ok(bytes)
 }

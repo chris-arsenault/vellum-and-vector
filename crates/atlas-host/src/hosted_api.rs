@@ -1,0 +1,751 @@
+//! Hosted AWS Lambda HTTP API handler (`lambda_http`) backed by TLS PostGIS,
+//! S3 range-readable assets (`MapFiles` + `S3AssetStore`), Auth0 subject isolation
+//! (`map.owners`), and persisted terrain undo (`map.terrain_history`).
+#![cfg(not(target_arch = "wasm32"))]
+
+use crate::{
+    authored_maps::{self, AuthoredCall, AuthoredResult},
+    authored_terrain::PostgresTerrainLog,
+    map_http::assets::byte_range,
+    store_s3::rds_tls_connector,
+    structure_maps::StructureCall,
+};
+use atlas_gis::{
+    map_files::MapFiles,
+    map_protocol::{EditingCall, LibraryCall, NavigationCall, ReadCall},
+    map_store::{codec, MapAccess},
+    postgres_maps::PostgresMaps,
+};
+use atlas_map::{Id, MapRef};
+use base64::Engine;
+use lambda_http::{Body, Request, Response};
+use serde_json::json;
+use std::{
+    collections::BTreeSet,
+    io,
+    sync::{mpsc, Arc, Mutex},
+};
+
+/// Inline S3 responses stay well under ALB's 1 MiB Lambda payload limit; larger ranges or
+/// full-file downloads redirect to a short-lived S3 presigned URL.
+const INLINE_ASSET_LIMIT: u64 = 512 * 1024;
+const PRESIGN_TTL_SECS: u64 = 300;
+
+/// Database connection mode for the hosted API.
+#[derive(Clone)]
+pub enum DbConfig {
+    /// AWS RDS PostgreSQL over verified `rustls` TLS (`sslmode=require`).
+    RdsTls { url: String },
+    /// Plain TCP PostgreSQL for local/Docker integration tests.
+    Plain { url: String },
+}
+
+impl DbConfig {
+    pub fn connect(&self) -> io::Result<PostgresMaps> {
+        match self {
+            Self::RdsTls { url } => PostgresMaps::connect_tls(url, rds_tls_connector()?),
+            Self::Plain { url } => PostgresMaps::connect(url),
+        }
+    }
+}
+
+/// Runtime configuration for [`HostedService`].
+#[derive(Clone)]
+pub struct HostedConfig {
+    pub db: DbConfig,
+    pub site_origin: String,
+    pub auth0_issuer: Option<String>,
+    pub api_audience: Option<String>,
+}
+
+type WorkerJob = (
+    DispatchRequest,
+    tokio::sync::oneshot::Sender<Result<Response<Body>, ApiError>>,
+);
+
+/// Shared state across Lambda invocations on one warm execution environment.
+///
+/// Blocking GIS/PostGIS operations execute on a dedicated OS thread outside the Tokio
+/// runtime so `postgres::Client` (which manages its own internal runtime) and
+/// `S3AssetStore` (`Handle::block_on`) never nest Tokio runtimes.
+pub struct HostedService {
+    config: HostedConfig,
+    worker: Mutex<mpsc::Sender<WorkerJob>>,
+}
+
+struct HostedCore {
+    config: HostedConfig,
+    files: MapFiles,
+    db: Mutex<Option<PostgresMaps>>,
+}
+
+struct DispatchRequest {
+    subject: String,
+    method: String,
+    path: String,
+    content_type: Option<String>,
+    range: Option<String>,
+    body: Vec<u8>,
+}
+
+struct AssetTarget<'a> {
+    map: &'a str,
+    revision: &'a str,
+    asset: &'a str,
+}
+
+#[derive(Debug)]
+struct ApiError {
+    status: u16,
+    message: String,
+}
+
+impl ApiError {
+    fn unauthorized(msg: impl Into<String>) -> Self {
+        Self {
+            status: 401,
+            message: msg.into(),
+        }
+    }
+    fn forbidden(msg: impl Into<String>) -> Self {
+        Self {
+            status: 403,
+            message: msg.into(),
+        }
+    }
+    fn bad_request(msg: impl Into<String>) -> Self {
+        Self {
+            status: 400,
+            message: msg.into(),
+        }
+    }
+    fn not_implemented(msg: impl Into<String>) -> Self {
+        Self {
+            status: 501,
+            message: msg.into(),
+        }
+    }
+}
+
+impl From<io::Error> for ApiError {
+    fn from(e: io::Error) -> Self {
+        Self::bad_request(e.to_string())
+    }
+}
+
+impl HostedService {
+    pub fn new(config: HostedConfig, files: MapFiles) -> Self {
+        let (tx, rx) = mpsc::channel::<WorkerJob>();
+        let core = HostedCore {
+            config: config.clone(),
+            files,
+            db: Mutex::new(None),
+        };
+        std::thread::Builder::new()
+            .name("hosted-api-worker".into())
+            .spawn(move || {
+                while let Ok((req, reply)) = rx.recv() {
+                    let _ = reply.send(core.dispatch(&req));
+                }
+            })
+            .expect("spawn hosted api worker thread");
+        Self {
+            config,
+            worker: Mutex::new(tx),
+        }
+    }
+
+    /// Handle one `lambda_http::Request` asynchronously, dispatching blocking GIS/PostGIS work
+    /// onto the dedicated non-Tokio worker thread.
+    pub async fn handle(self: &Arc<Self>, request: Request) -> Response<Body> {
+        let method = request.method().as_str().to_owned();
+        let path = request.uri().path().to_owned();
+        if matches!(method.as_str(), "GET" | "HEAD") && path == "/health" {
+            return text_response(&self.config.site_origin, 200, "ok");
+        }
+        let subject = match extract_subject(request.headers(), &self.config) {
+            Ok(sub) => sub,
+            Err(err) => return error_response(&self.config.site_origin, err),
+        };
+        let content_type = header_str(request.headers(), "content-type").map(str::to_owned);
+        let range = header_str(request.headers(), "range").map(str::to_owned);
+        let body_bytes = request.into_body().to_vec();
+
+        let req = DispatchRequest {
+            subject,
+            method,
+            path,
+            content_type,
+            range,
+            body: body_bytes,
+        };
+        let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+        let send_res = self
+            .worker
+            .lock()
+            .map_err(|_| "Worker lock poisoned".to_owned())
+            .and_then(|tx| {
+                tx.send((req, reply_tx))
+                    .map_err(|_| "Worker exited".to_owned())
+            });
+        if let Err(msg) = send_res {
+            return error_response(
+                &self.config.site_origin,
+                ApiError {
+                    status: 500,
+                    message: msg,
+                },
+            );
+        }
+
+        match reply_rx.await {
+            Ok(Ok(response)) => response,
+            Ok(Err(err)) => error_response(&self.config.site_origin, err),
+            Err(_) => error_response(
+                &self.config.site_origin,
+                ApiError {
+                    status: 500,
+                    message: "Hosted worker dropped response".into(),
+                },
+            ),
+        }
+    }
+}
+
+impl HostedCore {
+    /// Execute a closure with a live PostgreSQL connection, reconnecting once if a warm Lambda
+    /// invocation wakes up with a stale socket.
+    fn with_db<T>(
+        &self,
+        f: impl FnOnce(&mut PostgresMaps) -> Result<T, ApiError>,
+    ) -> Result<T, ApiError> {
+        let mut slot = self
+            .db
+            .lock()
+            .map_err(|_| ApiError::bad_request("Database connection lock poisoned"))?;
+        if slot.is_none() {
+            *slot = Some(self.config.db.connect()?);
+        }
+        let db = slot.as_mut().expect("connected above");
+        let res = f(db);
+        if res.is_err() {
+            // Drop potentially broken connection so the next request reconnects cleanly.
+            if db.find_head(Id::NIL).is_err() {
+                *slot = None;
+            }
+        }
+        res
+    }
+
+    fn dispatch(&self, req: &DispatchRequest) -> Result<Response<Body>, ApiError> {
+        if req.method == "POST" && is_cbor_route(&req.path) {
+            if !is_cbor_content_type(req.content_type.as_deref()) {
+                return Ok(self.empty_response(415));
+            }
+            let bytes = self.dispatch_cbor(&req.subject, &req.path, &req.body)?;
+            return Ok(self.cbor_response(bytes));
+        }
+        if matches!(req.method.as_str(), "GET" | "HEAD") {
+            let segments: Vec<&str> = req.path.trim_start_matches('/').split('/').collect();
+            if let ["api", "maps", map, revision, "assets", asset] = segments.as_slice() {
+                let target = AssetTarget {
+                    map,
+                    revision,
+                    asset,
+                };
+                return self.serve_asset(
+                    &req.subject,
+                    req.method == "HEAD",
+                    target,
+                    req.range.as_deref(),
+                );
+            }
+        }
+        Ok(self.json_response(404, json!({ "message": "Map endpoint was not found" })))
+    }
+
+    fn dispatch_cbor(&self, subject: &str, path: &str, body: &[u8]) -> Result<Vec<u8>, ApiError> {
+        match path {
+            "/api/maps/library" => self.handle_library(subject, decode_cbor(body)?),
+            "/api/maps/read" => self.handle_read(subject, decode_cbor(body)?),
+            "/api/maps/navigation" => self.handle_navigation(subject, decode_cbor(body)?),
+            "/api/maps/editing" => self.handle_editing(subject, decode_cbor(body)?),
+            "/api/contexts" => self.handle_contexts(subject, decode_cbor(body)?),
+            _ => Err(ApiError::bad_request("Unsupported CBOR route")),
+        }
+    }
+
+    fn handle_library(&self, subject: &str, call: LibraryCall) -> Result<Vec<u8>, ApiError> {
+        self.with_db(|db| match call {
+            LibraryCall::List((cursor,)) => {
+                let owned = db.owned_map_ids(subject)?;
+                let items = collect_owned_saved(db.access(), cursor, &owned)?;
+                Ok(codec::encode(&atlas_gis::map_store::Page {
+                    items,
+                    next: None,
+                })?)
+            }
+            LibraryCall::Open((id,)) => {
+                require_owner(db, id, subject)?;
+                Ok(codec::encode(&db.access().open_saved(id)?)?)
+            }
+            LibraryCall::Find((id,)) => {
+                require_owner(db, id, subject)?;
+                Ok(codec::encode(&db.access().find_saved(id)?)?)
+            }
+            LibraryCall::Save((request,)) => {
+                require_owner(db, request.reference.map_id, subject)?;
+                let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+                Ok(codec::encode(&db.access().save(request, now)?)?)
+            }
+            LibraryCall::Related((r,)) => {
+                require_owner(db, r.map_id, subject)?;
+                let owned = db.owned_map_ids(subject)?;
+                let mut rel = db.access().related(&r)?;
+                rel.children.retain(|c| owned.contains(&c.map_id));
+                if rel
+                    .parent
+                    .as_ref()
+                    .is_some_and(|p| !owned.contains(&p.map_id))
+                {
+                    rel.parent = None;
+                }
+                Ok(codec::encode(&rel)?)
+            }
+        })
+    }
+
+    fn handle_read(&self, subject: &str, call: ReadCall) -> Result<Vec<u8>, ApiError> {
+        let map_id = call.reference().map_id;
+        self.with_db(|db| {
+            require_owner(db, map_id, subject)?;
+            Ok(call.execute(db.access(), &self.files)?)
+        })
+    }
+
+    fn handle_navigation(&self, subject: &str, call: NavigationCall) -> Result<Vec<u8>, ApiError> {
+        let map_id = call.reference().map_id;
+        self.with_db(|db| {
+            require_owner(db, map_id, subject)?;
+            Ok(futures::executor::block_on(
+                call.execute(db.access(), &self.files),
+            )?)
+        })
+    }
+
+    fn handle_editing(&self, subject: &str, value: serde_json::Value) -> Result<Vec<u8>, ApiError> {
+        if value["method"] == "geology" {
+            return self.handle_geology_read_only(subject, value["args"][0].clone());
+        }
+        if let Some(call) = StructureCall::parse_value(value.clone()) {
+            let parent_id = call.reference().map_id;
+            return self.with_db(|db| {
+                require_owner(db, parent_id, subject)?;
+                let opened = call.execute(db, &self.files)?;
+                db.register_owner(opened.map_id, subject)?;
+                encode_cbor_value(&opened)
+            });
+        }
+        if let Some(call) = AuthoredCall::parse_value(value.clone()) {
+            return self.handle_authored_call(subject, call);
+        }
+        let call: EditingCall =
+            serde_json::from_value(value).map_err(|e| ApiError::bad_request(e.to_string()))?;
+        let map_id = call.reference().map_id;
+        self.with_db(|db| {
+            require_owner(db, map_id, subject)?;
+            let log = PostgresTerrainLog(db);
+            Ok(authored_maps::edit_with(
+                call,
+                db.edits(),
+                &self.files,
+                &crate::town_names::AtlasNames,
+                &log,
+            )?)
+        })
+    }
+
+    fn handle_authored_call(&self, subject: &str, call: AuthoredCall) -> Result<Vec<u8>, ApiError> {
+        let target_id = call.reference().map(|r| r.map_id);
+        self.with_db(|db| {
+            if let Some(id) = target_id {
+                require_owner(db, id, subject)?;
+            }
+            let result = match call {
+                AuthoredCall::NewMap(_) => {
+                    call.execute_with(db, &self.files, crate::authored_terrain::history())?
+                }
+                AuthoredCall::Terrain(r, edit) => {
+                    let log = PostgresTerrainLog(db);
+                    AuthoredResult::Terrain(crate::authored_terrain::edit_with(
+                        db,
+                        &self.files,
+                        &log,
+                        &r,
+                        &edit,
+                    )?)
+                }
+                AuthoredCall::UndoTerrain((r,)) => {
+                    let log = PostgresTerrainLog(db);
+                    AuthoredResult::Terrain(crate::authored_terrain::step_with(
+                        db,
+                        &self.files,
+                        &log,
+                        &r,
+                        false,
+                    )?)
+                }
+                AuthoredCall::RedoTerrain((r,)) => {
+                    let log = PostgresTerrainLog(db);
+                    AuthoredResult::Terrain(crate::authored_terrain::step_with(
+                        db,
+                        &self.files,
+                        &log,
+                        &r,
+                        true,
+                    )?)
+                }
+            };
+            if let AuthoredResult::Map(ref created) = result {
+                db.register_owner(created.map_id, subject)?;
+            }
+            encode_cbor_value(&result)
+        })
+    }
+
+    fn handle_geology_read_only(
+        &self,
+        subject: &str,
+        arg: serde_json::Value,
+    ) -> Result<Vec<u8>, ApiError> {
+        let action: crate::geology::Action =
+            serde_json::from_value(arg).map_err(|e| ApiError::bad_request(e.to_string()))?;
+        match action {
+            crate::geology::Action::Defaults { local } => {
+                let controls = crate::geology::Controls::for_scale(local);
+                Ok(codec::encode(&controls)?)
+            }
+            crate::geology::Action::Available { map } => self.with_db(|db| {
+                require_owner(db, map.map_id, subject)?;
+                Ok(codec::encode(&false)?)
+            }),
+            _ => Err(ApiError::not_implemented(
+                "Asynchronous serverless generation jobs are scheduled in Phase 3",
+            )),
+        }
+    }
+
+    fn handle_contexts(
+        &self,
+        subject: &str,
+        call: crate::context_inventory::Call,
+    ) -> Result<Vec<u8>, ApiError> {
+        if !matches!(call, crate::context_inventory::Call::Maps) {
+            return Err(ApiError::not_implemented(
+                "Context management is not enabled on the hosted API",
+            ));
+        }
+        self.with_db(|db| {
+            let owned = db.owned_map_ids(subject)?;
+            let mut maps = db.map_index()?;
+            maps.retain(|m| owned.contains(&m.reference.map_id));
+            encode_cbor_value(&maps)
+        })
+    }
+
+    fn serve_asset(
+        &self,
+        subject: &str,
+        head_only: bool,
+        target: AssetTarget<'_>,
+        range_header: Option<&str>,
+    ) -> Result<Response<Body>, ApiError> {
+        let reference = MapRef {
+            map_id: decode_segment(target.map)?
+                .parse()
+                .map_err(|e| ApiError::bad_request(format!("Invalid mapId: {e}")))?,
+            revision: decode_segment(target.revision)?
+                .parse()
+                .map_err(|e| ApiError::bad_request(format!("Invalid revision: {e}")))?,
+        };
+        let asset_id = decode_segment(target.asset)?;
+        let asset = self.with_db(|db| {
+            require_owner(db, reference.map_id, subject)?;
+            Ok(db.access().asset(&reference, &asset_id)?)
+        })?;
+        let size = asset.byte_length;
+        let parsed_range = match byte_range(range_header, size) {
+            Ok(r) => r,
+            Err(_) => {
+                return Ok(self
+                    .base_response(416)
+                    .header("Content-Range", format!("bytes */{size}"))
+                    .body(Body::Empty)
+                    .expect("valid 416 response"));
+            }
+        };
+        if head_only {
+            return Ok(self
+                .base_response(200)
+                .header("Content-Type", &asset.media_type)
+                .header("Content-Length", size.to_string())
+                .header("Accept-Ranges", "bytes")
+                .header("Cache-Control", "private, max-age=31536000, immutable")
+                .body(Body::Empty)
+                .expect("valid HEAD response"));
+        }
+        let (start, end, status) = match parsed_range {
+            Some((s, e)) => (s, e, 206u16),
+            None => (0, size.saturating_sub(1), 200u16),
+        };
+        let span = if size == 0 { 0 } else { end - start + 1 };
+        if span > INLINE_ASSET_LIMIT {
+            if let Some(url) = self.files.presign_get(&asset.location, PRESIGN_TTL_SECS)? {
+                return Ok(self
+                    .base_response(307)
+                    .header("Location", url)
+                    .header("Cache-Control", "no-store")
+                    .body(Body::Empty)
+                    .expect("valid 307 response"));
+            }
+        }
+        let bytes = if span == 0 {
+            Vec::new()
+        } else {
+            self.files.read_range(&asset.location, start, end)?
+        };
+        let mut builder = self
+            .base_response(status)
+            .header("Content-Type", &asset.media_type)
+            .header("Accept-Ranges", "bytes")
+            .header("Cache-Control", "private, max-age=31536000, immutable");
+        if status == 206 {
+            builder = builder.header("Content-Range", format!("bytes {start}-{end}/{size}"));
+        }
+        Ok(builder
+            .body(Body::Binary(bytes))
+            .expect("valid asset response"))
+    }
+
+    fn base_response(&self, status: u16) -> lambda_http::http::response::Builder {
+        base_response(&self.config.site_origin, status)
+    }
+
+    fn empty_response(&self, status: u16) -> Response<Body> {
+        self.base_response(status)
+            .body(Body::Empty)
+            .expect("valid empty response")
+    }
+
+    fn cbor_response(&self, bytes: Vec<u8>) -> Response<Body> {
+        self.base_response(200)
+            .header("Content-Type", "application/cbor")
+            .header("Cache-Control", "no-store")
+            .body(Body::Binary(bytes))
+            .expect("valid cbor response")
+    }
+
+    fn json_response(&self, status: u16, value: serde_json::Value) -> Response<Body> {
+        json_response(&self.config.site_origin, status, value)
+    }
+}
+
+fn base_response(origin: &str, status: u16) -> lambda_http::http::response::Builder {
+    Response::builder()
+        .status(status)
+        .header("Access-Control-Allow-Origin", origin)
+        .header("Vary", "Origin")
+        .header(
+            "Access-Control-Expose-Headers",
+            "Accept-Ranges, Content-Length, Content-Range",
+        )
+}
+
+fn text_response(origin: &str, status: u16, text: &str) -> Response<Body> {
+    base_response(origin, status)
+        .header("Content-Type", "text/plain; charset=utf-8")
+        .body(Body::Text(text.to_owned()))
+        .expect("valid text response")
+}
+
+fn json_response(origin: &str, status: u16, value: serde_json::Value) -> Response<Body> {
+    base_response(origin, status)
+        .header("Content-Type", "application/json")
+        .body(Body::Text(value.to_string()))
+        .expect("valid json response")
+}
+
+fn error_response(origin: &str, err: ApiError) -> Response<Body> {
+    json_response(origin, err.status, json!({ "message": err.message }))
+}
+
+fn require_owner(db: &PostgresMaps, map_id: Id, subject: &str) -> Result<(), ApiError> {
+    if db.is_owner(map_id, subject)? {
+        Ok(())
+    } else {
+        Err(ApiError::forbidden("Map access is denied for this subject"))
+    }
+}
+
+fn collect_owned_saved(
+    maps: &dyn MapAccess,
+    mut cursor: Option<Id>,
+    owned: &BTreeSet<Id>,
+) -> io::Result<Vec<atlas_gis::map_store::SavedMap>> {
+    let mut out = Vec::new();
+    loop {
+        let page = maps.list_saved(cursor)?;
+        for item in page.items {
+            if owned.contains(&item.reference.map_id) {
+                out.push(item);
+            }
+        }
+        if page.next.is_none() {
+            return Ok(out);
+        }
+        cursor = page.next;
+    }
+}
+
+fn is_cbor_route(path: &str) -> bool {
+    matches!(
+        path,
+        "/api/maps/read"
+            | "/api/maps/navigation"
+            | "/api/maps/editing"
+            | "/api/maps/library"
+            | "/api/contexts"
+    )
+}
+
+fn is_cbor_content_type(ct: Option<&str>) -> bool {
+    ct.is_some_and(|v| {
+        v.split(';')
+            .next()
+            .is_some_and(|m| m.trim().eq_ignore_ascii_case("application/cbor"))
+    })
+}
+
+fn decode_cbor<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, ApiError> {
+    let value: serde_json::Value =
+        ciborium::from_reader(body).map_err(|e| ApiError::bad_request(e.to_string()))?;
+    serde_json::from_value(value).map_err(|e| ApiError::bad_request(e.to_string()))
+}
+
+fn encode_cbor_value<T: serde::Serialize>(value: &T) -> Result<Vec<u8>, ApiError> {
+    let mut bytes = Vec::new();
+    ciborium::into_writer(value, &mut bytes).map_err(|e| ApiError::bad_request(e.to_string()))?;
+    Ok(bytes)
+}
+
+fn decode_segment(raw: &str) -> Result<String, ApiError> {
+    percent_encoding::percent_decode_str(raw)
+        .decode_utf8()
+        .map(|s| s.into_owned())
+        .map_err(|e| ApiError::bad_request(e.to_string()))
+}
+
+fn header_str<'a>(headers: &'a lambda_http::http::HeaderMap, name: &str) -> Option<&'a str> {
+    headers.get(name).and_then(|v| v.to_str().ok())
+}
+
+/// Extract the authenticated Auth0 subject (`sub`) from the ALB-validated `Authorization` JWT.
+///
+/// The shared Ahara ALB validates RS256 signature, expiration, issuer, and audience before
+/// forwarding the bearer token to Lambda. This helper additionally checks `iss` and `aud`
+/// when configured as defense in depth.
+fn extract_subject(
+    headers: &lambda_http::http::HeaderMap,
+    config: &HostedConfig,
+) -> Result<String, ApiError> {
+    let auth = header_str(headers, "authorization")
+        .ok_or_else(|| ApiError::unauthorized("Missing Authorization header"))?;
+    let token = auth
+        .strip_prefix("Bearer ")
+        .or_else(|| auth.strip_prefix("bearer "))
+        .ok_or_else(|| ApiError::unauthorized("Expected Bearer token"))?;
+    let payload_b64 = token
+        .split('.')
+        .nth(1)
+        .ok_or_else(|| ApiError::unauthorized("Malformed JWT"))?;
+    let payload_bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(payload_b64)
+        .map_err(|_| ApiError::unauthorized("Invalid JWT payload encoding"))?;
+    let claims: serde_json::Value = serde_json::from_slice(&payload_bytes)
+        .map_err(|_| ApiError::unauthorized("Invalid JWT claims JSON"))?;
+
+    if let Some(expected_iss) = &config.auth0_issuer {
+        let actual_iss = claims.get("iss").and_then(serde_json::Value::as_str);
+        if actual_iss != Some(expected_iss.as_str()) {
+            return Err(ApiError::unauthorized("JWT issuer mismatch"));
+        }
+    }
+    if let Some(expected_aud) = &config.api_audience {
+        if !audience_matches(claims.get("aud"), expected_aud) {
+            return Err(ApiError::unauthorized("JWT audience mismatch"));
+        }
+    }
+    let sub = claims
+        .get("sub")
+        .and_then(serde_json::Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| ApiError::unauthorized("JWT missing subject claim"))?;
+    Ok(sub.to_owned())
+}
+
+fn audience_matches(aud: Option<&serde_json::Value>, expected: &str) -> bool {
+    match aud {
+        Some(serde_json::Value::String(s)) => s == expected,
+        Some(serde_json::Value::Array(arr)) => arr
+            .iter()
+            .any(|v| v.as_str().is_some_and(|s| s == expected)),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fake_jwt(claims: serde_json::Value) -> String {
+        let h = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(r#"{"alg":"RS256"}"#);
+        let p = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .encode(serde_json::to_vec(&claims).unwrap());
+        format!("Bearer {h}.{p}.sig")
+    }
+
+    #[test]
+    fn extract_subject_validates_issuer_and_audience_claims() {
+        let cfg = HostedConfig {
+            db: DbConfig::Plain { url: String::new() },
+            site_origin: "https://maps.ahara.io".into(),
+            auth0_issuer: Some("https://auth.ahara.io/".into()),
+            api_audience: Some("https://api.maps.ahara.io".into()),
+        };
+        let mut headers = lambda_http::http::HeaderMap::new();
+        headers.insert(
+            "authorization",
+            fake_jwt(json!({
+                "sub": "auth0|alice",
+                "iss": "https://auth.ahara.io/",
+                "aud": ["https://api.maps.ahara.io", "https://auth.ahara.io/userinfo"]
+            }))
+            .parse()
+            .unwrap(),
+        );
+        assert_eq!(extract_subject(&headers, &cfg).unwrap(), "auth0|alice");
+
+        let mut wrong_aud = lambda_http::http::HeaderMap::new();
+        wrong_aud.insert(
+            "authorization",
+            fake_jwt(json!({
+                "sub": "auth0|alice",
+                "iss": "https://auth.ahara.io/",
+                "aud": "https://other.ahara.io"
+            }))
+            .parse()
+            .unwrap(),
+        );
+        assert_eq!(extract_subject(&wrong_aud, &cfg).unwrap_err().status, 401);
+    }
+}
