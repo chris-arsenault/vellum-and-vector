@@ -195,11 +195,9 @@ describe("published map dependency boundary", () => {
   it("does not revive retired backend implementations or deployment paths", () => {
     for (const path of [
       "backend",
-      "db/migrations",
       "infrastructure/backend-prototype",
       "scripts/build-backend.sh",
       "scripts/test-stack.sh",
-      "scripts/deploy.sh",
     ])
       expect(existsSync(join(root, path)), path).toBe(false);
   });
@@ -265,5 +263,25 @@ describe("published map dependency boundary", () => {
     ).toEqual(["@atlas/generation"]);
     expect(allowed("../../generation", "/map/src/nested/view.ts", "/map/src", "map")).toBe(false);
     expect(allowed("../generated", "/map/src/nested/view.ts", "/map/src", "map")).toBe(true);
+  });
+});
+
+describe("Ahara deployment migration invariants", () => {
+  it("PostGIS migrations stay in the map schema with no role, grant, or extension DDL", () => {
+    const dir = join(root, "db/migrations");
+    const files = readdirSync(dir)
+      .filter((name) => name.endsWith(".sql"))
+      .sort();
+    expect(files.length).toBeGreaterThan(0);
+    for (const file of files) {
+      const sql = readFileSync(join(dir, file), "utf8");
+      const tables = [...sql.matchAll(/CREATE TABLE IF NOT EXISTS ([\w.]+)/g)].map((m) => m[1]);
+      expect(
+        tables.every((name) => name.startsWith("map.")),
+        `${file}: ${tables.join(", ")}`
+      ).toBe(true);
+      expect(sql, file).not.toMatch(/\bCREATE\s+(?:ROLE|USER|DATABASE|EXTENSION)\b/i);
+      expect(sql, file).not.toMatch(/\bGRANT\b/i);
+    }
   });
 });

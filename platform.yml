@@ -3,6 +3,7 @@ prefix: vellum-and-vector
 stack: [rust, typescript, terraform]
 rust_dir: .
 typescript_dir: frontend
+migrations: db/migrations
 # Browser scenarios remain available locally; CI uses the shared Rust/TypeScript job.
 browser_tests: false
 truenas: true
@@ -10,6 +11,9 @@ images:
   - atlas
   - database
 rust_artifacts:
+  lambdas:
+    - atlas_api
+    - atlas_worker
   binaries:
     - bin: atlas_server
       image: atlas
