@@ -1,0 +1,791 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="Vellum & Vector agent research design seed: qualitative procedural generation and semantic spatial synthesis"><title>Vellum & Vector — Qualitative Cultural Generation & Semantic Spatial Synthesis</title><style>
+:root{--paper:#f6f4eb;--white:#fffcf5;--ink:#28352f;--muted:#5b675d;--line:#d5d1c2;--teal:#246a64;--accent:#9c6534;--purple:#6c5885}*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:28px}body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.65 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}a{color:var(--teal);text-decoration-thickness:1px;text-underline-offset:3px}a:hover{color:var(--accent)}.wrap{display:grid;grid-template-columns:260px minmax(0,1fr);max-width:1580px;margin:auto}.side{position:sticky;top:0;height:100vh;overflow:auto;padding:34px 18px 24px 25px;border-right:1px solid var(--line);background:#eeece1}.side .brand{font:600 13px/1.4 system-ui;letter-spacing:.17em;text-transform:uppercase;color:var(--teal);margin-bottom:18px}.side a{display:block;text-decoration:none;font-size:12px;line-height:1.35;padding:7px 5px;border-bottom:1px solid #dedbce}.side .sidefoot{font-size:11px;color:var(--muted);margin-top:20px}.main{max-width:1150px;width:100%;padding:42px 56px 76px;margin:auto}.hero{border-top:5px solid var(--teal);padding:28px 0 25px;border-bottom:1px solid var(--line);margin-bottom:40px}.kicker{font-weight:700;font-size:12px;letter-spacing:.17em;text-transform:uppercase;color:var(--teal)}.hero h1{font:normal clamp(34px,5vw,64px)/1.04 Georgia,serif;letter-spacing:-.035em;margin:18px 0 18px;border:0;padding:0}.subtitle{font-size:20px;color:var(--muted);max-width:850px;line-height:1.5}.meta{display:flex;gap:18px;flex-wrap:wrap;font-size:12px;margin-top:22px;color:var(--muted)}.meta span{border-left:2px solid var(--accent);padding-left:10px}.quick{margin-top:20px;display:flex;gap:16px;flex-wrap:wrap;font-size:13px}.main>h1{font:normal 34px/1.17 Georgia,serif;color:var(--ink);border-top:2px solid var(--teal);padding-top:18px;margin:58px 0 22px;letter-spacing:-.02em}.main>h2{font:600 23px/1.25 Georgia,serif;color:var(--teal);margin:33px 0 12px}.main>h3{font-size:17px;line-height:1.4;margin-top:24px}p{margin:0 0 15px}strong{font-weight:680}blockquote{margin:18px 0;padding:14px 22px;border-left:4px solid var(--accent);background:#f0eadb;font:17px/1.6 Georgia,serif}blockquote p:last-child{margin-bottom:0}ul,ol{padding-left:25px;margin:10px 0 22px}li{padding:3px 0}table{width:100%;border-collapse:collapse;margin:20px 0 26px;font-size:14px;line-height:1.5;background:var(--white);overflow-wrap:anywhere}thead th{text-align:left;background:#dce8df;color:#254d42;font-size:12px;letter-spacing:.035em}td,th{padding:10px 13px;border-bottom:1px solid var(--line);vertical-align:top}tbody tr:nth-child(even){background:#f1eee4}td:first-child{font-weight:600}figure{margin:24px 0 28px;border:1px solid var(--line);background:var(--white);padding:16px;border-radius:5px;break-inside:avoid}.figtitle{font-size:14px;font-weight:700;color:var(--teal);margin-bottom:14px;letter-spacing:.02em}.diagram svg{display:block;width:100%;height:auto;background:#faf9f2;border-radius:4px}figcaption{font-size:12px;color:var(--muted);line-height:1.5;margin-top:10px}.imagegrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.imagegrid figure{margin:10px 0 20px}.external img{width:100%;max-height:390px;object-fit:contain;background:#eeece4;display:block;border-radius:2px}.external a:first-child{display:block}.unavailable{padding:30px 12px;background:#e9e6da;text-align:center;color:var(--muted);font-size:13px}.phase{border:1px solid var(--line);border-left:4px solid var(--teal);background:var(--white);padding:20px 23px;margin:18px 0;break-inside:avoid}.phasehead{display:flex;justify-content:space-between;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--teal);font-weight:700}.phase h3{font:600 22px/1.3 Georgia,serif;margin:12px 0}.accept{padding:12px 15px;background:#eeeee3;border-left:2px solid var(--accent);font-size:14px}.accept p{margin:5px 0 0}.reference{display:flex;gap:13px;border-bottom:1px solid var(--line);padding:10px 0;font-size:14px}.refnum{font:600 12px/1.7 monospace;color:var(--accent);width:30px;flex-shrink:0}.reference p{margin:4px 0;color:var(--muted)}.note{border:1px solid var(--line);background:#eeece1;padding:13px 17px;font-size:13px;color:var(--muted);margin:20px 0}.footer{border-top:1px solid var(--line);padding:24px 0;margin-top:40px;color:var(--muted);font-size:12px}.contents-mobile{display:none} @media(max-width:900px){.wrap{display:block}.side{display:none}.main{padding:24px 22px}.contents-mobile{display:block;border:1px solid var(--line);padding:12px 15px;margin-bottom:25px}.contents-mobile a{display:block;font-size:13px}.imagegrid{grid-template-columns:1fr}.main>h1{font-size:29px}table{font-size:12px}td,th{padding:8px}}@media print{.wrap{display:block}.side,.quick,.contents-mobile{display:none}.main{max-width:none;padding:0}.main>h1{break-before:page;font-size:26px}.hero h1{font-size:46px}body{font-size:11pt;background:white}a{color:inherit}table{font-size:9pt}.diagram,.phase{break-inside:avoid}.reference{break-inside:avoid}}
+</style></head><body><div class="wrap"><aside class="side"><div class="brand">Vellum &amp; Vector<br>Research design · 2026</div><nav aria-label="Contents"><a href="#s01">01 · Purpose and design position</a><a href="#s02">02 · Research landscape and precedent</a><a href="#s03">03 · Generating cultural, political and religious semantics</a><a href="#s04">04 · Spatial meaning and analytical mechanisms</a><a href="#s05">05 · Polity and regional layout (priority)</a><a href="#s06">06 · Cultural city programs and urban form (priority)</a><a href="#s07">07 · Architectural traditions and aesthetics</a><a href="#s08">08 · Functional interiors and sacred spatial synthesis</a><a href="#s09">09 · Mines and subterranean mapping</a><a href="#s10">10 · Ruins and historical spatial transformation</a><a href="#s11">11 · Worked cross-scale example: the Ascending Houses</a><a href="#s12">12 · Morphological distillation, refinement and authoring</a><a href="#s13">13 · Research implementation and evaluation</a><a href="#s14">14 · Sulion research plan and acceptance</a><a href="#s15">15 · References and further reading</a><a href="#s16">16 · Conversation provenance and decision boundaries</a></nav><div class="sidefoot">Agent seed · exploratory design<br><a href="https://sulion.services.ahara.io/?plan=8dcdc6de-7fa5-44c1-b23d-c1fb6d20f92f">Authoritative Sulion plan ↗</a></div></aside><main class="main"><header class="hero"><div class="kicker">Research design dossier / 01</div><h1>Qualitative cultural generation<br>&amp; semantic spatial synthesis</h1><div class="subtitle">Cultural meaning as a generative cause of political geography, urban form, architecture, functional interiors and historical remains.</div><div class="meta"><span>Vellum &amp; Vector · Generation V2</span><span>11 December 2026</span><span>Design-level research · agent seed</span><span>Priority: polity &amp; city maps</span></div><div class="quick"><a href="#s14">Nine-phase research plan</a><a href="#s15">Bibliography</a><a href="#s16">Conversation provenance</a></div></header><details class="contents-mobile"><summary>Contents</summary><a href="#s01">01 · Purpose and design position</a><a href="#s02">02 · Research landscape and precedent</a><a href="#s03">03 · Generating cultural, political and religious semantics</a><a href="#s04">04 · Spatial meaning and analytical mechanisms</a><a href="#s05">05 · Polity and regional layout (priority)</a><a href="#s06">06 · Cultural city programs and urban form (priority)</a><a href="#s07">07 · Architectural traditions and aesthetics</a><a href="#s08">08 · Functional interiors and sacred spatial synthesis</a><a href="#s09">09 · Mines and subterranean mapping</a><a href="#s10">10 · Ruins and historical spatial transformation</a><a href="#s11">11 · Worked cross-scale example: the Ascending Houses</a><a href="#s12">12 · Morphological distillation, refinement and authoring</a><a href="#s13">13 · Research implementation and evaluation</a><a href="#s14">14 · Sulion research plan and acceptance</a><a href="#s15">15 · References and further reading</a><a href="#s16">16 · Conversation provenance and decision boundaries</a></details><div class="note"><strong>Reading and reuse:</strong> All textual content and original vector diagrams are embedded in this HTML. External reference images use credited source URLs and require network access; if a host blocks them, the source and image links remain available. The external images are reference material, not V&amp;V-generated output. No source-code audit or experimental results are claimed.</div><h1 id="s01">01 · Purpose and design position</h1>
+<p><strong>North star:</strong> A worldbuilder should be able to recognize the cultural origins, institutional purpose, and historical character of a place from its map, even without reading its description. A ruined temple should retain evidence of the faith and civilization that built it; a provincial capital should express the organization of its polity; a mine should express its geology, extraction technology, ownership and builder traditions. The same civilization should remain recognizable across independently generated sites, scales and local rerolls.</p>
+<p>This is a research design seed for implementing agents, not a slide deck, a production specification, or a commitment to a universal architecture. The objective is to investigate qualitative procedural generation of the built world alongside V2 outcome-based generation and the morphological-distillation research. <strong>Polity and city layouts have priority.</strong> Temples, residences, civic interiors, garrisons, mines and ruins are substantive research deliverables, not an incidental list of POI types.</p>
+<p>The motivating user requests, from the December 10–11, 2026 conversation:</p>
+<blockquote>
+<p>“i especially like the mark johnson resource. generally we want things to be coherent in a way that is difficult to get with noise / outcome based procedural generation.”</p>
+</blockquote>
+<blockquote>
+<p>“i'm mostly intresting in cities/polity layouts, but it would be awesome to be able to procedrual genrate ruins, temples, building interiors, mine interios, garrions, faithsful to a coherent set of cultural ideals and astecits.”</p>
+</blockquote>
+<p>The earlier survey deliberately explored culture, governance and faith independently of V&amp;V, taking CK3 as a reference for substantive compositional identities. The subsequent synthesis connected those mechanisms to mapping. The third turn created the <a href="https://sulion.services.ahara.io/?plan=8dcdc6de-7fa5-44c1-b23d-c1fb6d20f92f">Sulion research plan</a>; this document preserves the reasoning, examples, alternatives and research directions behind that plan. The conversation examples are deliberately illustrative, not discovered historical societies or generated experiment results.</p>
+<h2>What success looks like</h2>
+<ul>
+<li>Cultural identity causes spatial relationships, not merely metadata or a decorative palette. A temple's restricted threshold, a city's independent guild courts, and a lineage mine's separate workings are intelligible consequences of practices and institutions.</li>
+<li>Culture, faith, governance, ancestry and locality are separable, interacting sources of meaning. Distinct faiths may share architecture; different institutions may occupy one city; conquest may change authority without replacing the existing fabric.</li>
+<li>Maps are both coherent and distinctive: organic where appropriate, geometrically formal when meaningful, context-sensitive and varied rather than generic or rigidly stereotyped.</li>
+<li>Exaggerated realism remains a positive design principle: giant sacred waterfalls, living architecture, subterranean civilizations and impossible-in-Earth-but-coherent magical industrial works are welcome. Terrestrial cases supply mechanisms, not a ceiling on scale or imagination.</li>
+<li>Accepted geographic identity and real boundary conditions survive refinement. No need to precompute every interior or generate the world at meter resolution.</li>
+</ul>
+<h2>Relationship to active V2 work</h2>
+<p>The two active plans inspected during the conversation were <a href="https://sulion.services.ahara.io/?plan=80d971bb-2d9b-4dd7-a08b-3084eb6da119">Outcome-based city and street generation</a> and <a href="https://sulion.services.ahara.io/?plan=33983a94-43ad-4f1c-aac3-a7e1457c7783">Feature-conditioned noise profiles and morphological distillation</a>. The former already introduces CityCharter (CivicOrder + CityCraft), district intent, major works vs hotspot POIs, curved graded routes, organic city bodies, holdings, premises and local services. The latter explores higher-order and conditional structure, graph and curve grammars, shared stochastic realizations, cultural trait linkage and inheritance, offline teachers and efficient samplers. Neither should be discarded or duplicated.</p>
+<p>Preserve ADR 0020's one-pass outcome ownership, typed products, pins/locks, named randomness and bounded internal search; no cross-process feedback rounds or shared lattice. Preserve the small-settlement direct-to-Street path and large-settlement City → district Street refinement with appropriate boundaries. Read ADRs 0024/0025, WorldChronicle, FolkKind/ways/devotion and Walk vows, process/strategy/numerical-representation datasets, directions and city-and-street guidance before integration. The earlier conversation inspected plans, not all code and ADRs: the responsible agent must validate actual current contracts and identify targeted upstream gaps. Existing urban visual acceptance fixtures include Marenabotn, Belmonteberg, Oswich/Sudbury and Ottercoombe. They are useful baselines, not the only allowable fixtures.</p>
+<figure class="diagram"><div class="figtitle">Three responsibilities, not three mandatory processes</div><svg role="img" aria-label="Three responsibilities, not three mandatory processes" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 178"><title>Three responsibilities, not three mandatory processes</title><rect x="18" y="38" width="260" height="105" rx="7" fill="#faf9f3" stroke="#79658f" stroke-width="2"/><text x="148" y="69" fill="#79658f" text-anchor="middle" font-size="20" font-weight="600">Semantic</text><text x="148" y="95" fill="#79658f" text-anchor="middle" font-size="11" font-weight="400">Institutions • beliefs • practices • roles</text><text x="148" y="120" fill="#343d39" text-anchor="middle" font-size="13" font-weight="400">What &amp; why</text><path d="M280 90 h18 m-6 -5 l6 5 -6 5" stroke="#343d39" stroke-width="1.8" fill="none" /><rect x="300" y="38" width="260" height="105" rx="7" fill="#faf9f3" stroke="#2c7771" stroke-width="2"/><text x="430" y="69" fill="#2c7771" text-anchor="middle" font-size="20" font-weight="600">Structural</text><text x="430" y="95" fill="#2c7771" text-anchor="middle" font-size="11" font-weight="400">Adjacency • access • hierarchy • circulation</text><text x="430" y="120" fill="#343d39" text-anchor="middle" font-size="13" font-weight="400">Relations in space</text><path d="M562 90 h18 m-6 -5 l6 5 -6 5" stroke="#343d39" stroke-width="1.8" fill="none" /><rect x="582" y="38" width="260" height="105" rx="7" fill="#faf9f3" stroke="#ad733a" stroke-width="2"/><text x="712" y="69" fill="#ad733a" text-anchor="middle" font-size="20" font-weight="600">Geometric</text><text x="712" y="95" fill="#ad733a" text-anchor="middle" font-size="11" font-weight="400">Terrain • shape • dimensions • material • variation</text><text x="712" y="120" fill="#343d39" text-anchor="middle" font-size="13" font-weight="400">Physical realization</text></svg><figcaption>Semantic relationships are preserved across structural realization and geometric variation. · Original conceptual illustration; not a generated experiment result.</figcaption></figure>
+<p>These are conceptual responsibilities, not three mandatory processes or an execution pipeline. Semantic generation establishes what exists and why it relates; structural generation translates those relationships into topology, access and arrangement; geometry realizes physical forms and variations. All may be deterministic or stochastic. Outcome-based ownership is compatible with sophisticated semantic inputs and bounded internal algorithms. Noise is not intrinsically superficial: graph grammars and higher-order stochastic models may encode real structure, but a statistically similar structure is not necessarily semantically equivalent.</p>
+<h1 id="s02">02 · Research landscape and precedent</h1>
+<h2>Games and procedural worldbuilding</h2>
+<table>
+<thead>
+<tr>
+  <th>System</th>
+  <th>Relevant capability</th>
+  <th>Limitation / lesson</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Crusader Kings III</td>
+  <td>Culture composed from heritage, language, ethos, traditions, martial customs, aesthetics, innovations and acceptance; divergence, hybridization and reformation. Faith has families, tenets, doctrines, clergy, holy sites, moral categories; government is independent.</td>
+  <td>Content is largely authored; composition and transformation are powerful but do not create wholly novel institutional concepts automatically. Do not copy a fixed slot count.</td>
+</tr>
+<tr>
+  <td>Dwarf Fortress</td>
+  <td>Historical entities, civilizations, ethics/values, religious organizations, deities with spheres, settlements, artifacts and conflicts.</td>
+  <td>Historical specificity is valuable; a long chronicle alone does not yield a rich worldview.</td>
+</tr>
+<tr>
+  <td>Ultima Ratio Regum</td>
+  <td>Qualitative PCG: norms, religion, political affiliation, generated material culture, cities, buildings, tombs, relics and interpretable clues.</td>
+  <td>Closest practical precedent for this research; its particular implementation need not be copied.</td>
+</tr>
+<tr>
+  <td>Caves of Qud</td>
+  <td>Mythic biographies and historical explanation via state machines and replacement grammars; can generate significant events first and establish causation retrospectively.</td>
+  <td>Distinguish what happened from what a society remembers. Avoid requiring full historical simulation.</td>
+</tr>
+<tr>
+  <td>Azgaar's Fantasy Map Generator</td>
+  <td>Geography-conditioned cultural centers, expansion, terrain preferences, religion spread including folk, organized, cult and heresy.</td>
+  <td>Excellent spatial differentiation is not the same as substantive ideological/institutional generation.</td>
+</tr>
+</tbody>
+</table>
+<h2>Mark R. Johnson: qualitative procedural generation</h2>
+<p>The key contribution is that generated cultural information becomes interpretable in the physical world. In <a href="https://www.cs.kent.ac.uk/events/2015/AISB2015/proceedings/aiAndGames/AI-games-15_submission_01--MarkJohnson-modelling.pdf">Modelling Cultural, Religious and Political Affiliation in AI Decision-Making (2015)</a>, Johnson considers how qualitative affiliations inform decisions. <a href="https://www.markrjohnsongames.com/games/ultima-ratio-regum/">Ultima Ratio Regum</a> uses cultural and religious artifacts as information relevant to investigation. The <a href="https://www.markrjohnsongames.com/2021/05/20/procedural-cult-generation/">procedural cult generation article</a> is a particularly pertinent lead: different religious organizations can produce domestic/public shrines rather than a universal church type. Relics, places of worship, symbolism and architectural elements become evidence of related beliefs. The earlier discussion also noted halls reflecting worship structure and consistent external/interior entrances; verify specific implementation details against the original development posts rather than treating this summary as a code audit.</p>
+<p>Johnson's <a href="https://www.markrjohnsongames.com/2026/05/11/ultima-ratio-regum-0-11-update-59-local-map-clues-implementation-part-1/">local map clues part 1 (2026)</a> and <a href="https://www.markrjohnsongames.com/2026/05/25/ultima-ratio-regum-0-11-update-60-local-map-clues-implementation-part-2/">part 2</a> illustrate the challenge of making clue generation agree with locations generated later. For V&amp;V, investigate compact persistent structural descriptions, stable feature identity and deterministic deferred realization rather than requiring all geometries in advance. This is an architectural hypothesis, not an assertion that URR uses the same model.</p>
+<div class="imagegrid"><figure class="external"><a href="https://www.indiedb.com/games/ultima-ratio-regum/news/ultima-ratio-regum-city-districts"><img loading="lazy" src="https://media.indiedb.com/images/articles/1/154/153097/Districts.png" alt="URR district generation" onerror="this.style.display='none';this.nextElementSibling.hidden=false"><span class="unavailable" hidden>External image unavailable — open source</span></a><figcaption><strong>URR district generation</strong><br>Mark R. Johnson / IndieDB. Examples of different procedural district arrangements. <a href="https://www.indiedb.com/games/ultima-ratio-regum/news/ultima-ratio-regum-city-districts">Source page ↗</a> · <a href="https://media.indiedb.com/images/articles/1/154/153097/Districts.png">Image ↗</a></figcaption></figure><figure class="external"><a href="https://www.moddb.com/games/ultima-ratio-regum/news/a-full-urr-city-procedurally-generated-population-300000"><img loading="lazy" src="https://media.indiedb.com/images/articles/1/174/173604/auto/A-City.png" alt="URR city-scale map" onerror="this.style.display='none';this.nextElementSibling.hidden=false"><span class="unavailable" hidden>External image unavailable — open source</span></a><figcaption><strong>URR city-scale map</strong><br>Mark R. Johnson / ModDB. City-wide generated district fabric; a reference, not a V&amp;V target geometry. <a href="https://www.moddb.com/games/ultima-ratio-regum/news/a-full-urr-city-procedurally-generated-population-300000">Source page ↗</a> · <a href="https://media.indiedb.com/images/articles/1/174/173604/auto/A-City.png">Image ↗</a></figcaption></figure></div>
+<h2>Scientific traditions and their roles</h2>
+<table>
+<thead>
+<tr>
+  <th>Field</th>
+  <th>Contribution</th>
+  <th>Caution</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Cultural evolution</td>
+  <td>Transmission, selection, drift, innovation, inheritance, contact</td>
+  <td>Explains change more readily than substantive semantic content</td>
+</tr>
+<tr>
+  <td>Cultural phylogenetics</td>
+  <td>Shared ancestry, differential retention, divergence, borrowing</td>
+  <td>Trees alone cannot represent horizontal exchange</td>
+</tr>
+<tr>
+  <td>Computational anthropology</td>
+  <td>Kinship, norms, practices, material culture, group boundaries</td>
+  <td>Avoid flattening actual peoples into fixed correlations</td>
+</tr>
+<tr>
+  <td>Cultural attraction</td>
+  <td>Reconstructive transmission and semantic transformation</td>
+  <td>Meaning is not simply a categorical allele</td>
+</tr>
+<tr>
+  <td>Institutional economics</td>
+  <td>Rules, rights, obligations, enforcement and polycentric authority</td>
+  <td>Institutional structures are not government labels</td>
+</tr>
+<tr>
+  <td>Cliodynamics</td>
+  <td>Macro-scale state formation, competition, fragmentation, elite dynamics</td>
+  <td>State scale does not determine its internal legal or ritual order</td>
+</tr>
+<tr>
+  <td>Cognitive science of religion</td>
+  <td>Religious cognition, transmission, ritual and commitment</td>
+  <td>No universal evolutionary path or single explanation of religion</td>
+</tr>
+<tr>
+  <td>Architectural research</td>
+  <td>Spatial syntax, pattern languages, functional programming and shape grammars</td>
+  <td>Similar forms can have different causes</td>
+</tr>
+<tr>
+  <td>PCG / generative design</td>
+  <td>Constraint realization, grammars, stochastic search, deterministic refinement</td>
+  <td>Novelty and controllability must be assessed in actual maps</td>
+</tr>
+</tbody>
+</table>
+<p>Microscopic individual simulation and macroscopic population/institutional models are both research traditions. V&amp;V need not simulate individual lives to produce rich cultural outcomes. Historical simulation and historical explanation are also distinct: present structures can be generated and retrospectively contextualized where appropriate, preserving established chronological facts and meaningful causes.</p>
+<h1 id="s03">03 · Generating cultural, political and religious semantics</h1>
+<h2>Culture: inheritance, identity and substantive content</h2>
+<p>Cavalli-Sforza/Feldman and Boyd/Richerson provide foundations for trait transmission: vertical (parents), horizontal (peers), oblique (elders/institutions), conformist, prestige, payoff and content biases, drift and innovation. Axelrod's 1997 model demonstrates how local convergence can leave global cultural boundaries: for F features, similarity S(i,j) is the fraction of matching features; interacting neighbors probabilistically copy one differing feature. Its abstract categorical vector generates territories but does not distinguish a pottery motif from a succession law. Use as a possible diffusion/identity experiment, not a complete cultural generator.</p>
+<p>Cultural phylogenetics can be inverted for generation: descendants inherit recognizable traditions, vocabulary and conceptual structures while different traits change at different rates. Borrowed clothing, ritual practice or legal norms may change independently from ancestral identity. A tree is insufficient where unrelated cultures exchange elements. Consider typed lineage and contact relationships, distinct proximities (geographic, genealogical, linguistic, commercial, political, religious), selective retention and transformation. Barth's boundary theory is useful: similar cultures can insist on separate identities, and a federation or diaspora can hold shared identity despite internal variation. Keep cultural similarity, ancestry, identity, acceptance, assimilation and ethnogenesis distinguishable.</p>
+<p>Sperber's cultural attraction suggests reconstruction, not copying alone. A legendary navigator may become a founding ancestor, divine guide of stars, guardian of drowned souls, prophet crossing the material/spiritual boundary, or symbol of exile for inland descendants. Related faiths can share this conceptual ancestry without identical categorical traits. A generator can transform a role, relationship or meaning rather than randomly replace the whole concept.</p>
+<p>Cultural dimensions (Schwartz embeddedness/autonomy, hierarchy/egalitarianism, mastery/harmony; Gelfand tightness/looseness; Douglas group/grid; Inglehart–Welzel; Hofstede; moral foundations) are potential latent dispositions, not universal laws or complete cultural descriptions. Hofstede especially has contextual/methodological limitations. A strict communal decentralized society differs from a strict centralized one, but neither is adequately described by three scalar dimensions. Substantive kinship, authority, practices, language, aesthetics and symbols matter.</p>
+<figure class="diagram"><div class="figtitle">One concept, multiple cultural manifestations</div><svg role="img" aria-label="One concept, multiple cultural manifestations" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 278"><title>One concept, multiple cultural manifestations</title><line x1="430" y1="48" x2="155" y2="133" stroke="#a29e8e" stroke-width="1.5" /><line x1="430" y1="48" x2="430" y2="133" stroke="#a29e8e" stroke-width="1.5" /><line x1="430" y1="48" x2="705" y2="133" stroke="#a29e8e" stroke-width="1.5" /><line x1="155" y1="133" x2="430" y2="133" stroke="#a29e8e" stroke-width="1.5" /><line x1="155" y1="133" x2="155" y2="235" stroke="#a29e8e" stroke-width="1.5" /><line x1="430" y1="133" x2="155" y2="235" stroke="#a29e8e" stroke-width="1.5" /><line x1="430" y1="133" x2="430" y2="235" stroke="#a29e8e" stroke-width="1.5" /><line x1="705" y1="133" x2="430" y2="235" stroke="#a29e8e" stroke-width="1.5" /><line x1="705" y1="133" x2="705" y2="235" stroke="#a29e8e" stroke-width="1.5" /><rect x="351.0" y="29" width="158" height="38" rx="6" fill="#faf9f3" stroke="#79658f" stroke-width="1.7"/><text x="430" y="52" fill="#79658f" text-anchor="middle" font-size="12" font-weight="600">Sacred water</text><rect x="76.0" y="114" width="158" height="38" rx="6" fill="#faf9f3" stroke="#2c7771" stroke-width="1.7"/><text x="155" y="137" fill="#2c7771" text-anchor="middle" font-size="12" font-weight="600">Custodial property</text><rect x="351.0" y="114" width="158" height="38" rx="6" fill="#faf9f3" stroke="#2c7771" stroke-width="1.7"/><text x="430" y="137" fill="#2c7771" text-anchor="middle" font-size="12" font-weight="600">Water councils</text><rect x="626.0" y="114" width="158" height="38" rx="6" fill="#faf9f3" stroke="#2c7771" stroke-width="1.7"/><text x="705" y="137" fill="#2c7771" text-anchor="middle" font-size="12" font-weight="600">Purification</text><rect x="76.0" y="216" width="158" height="38" rx="6" fill="#faf9f3" stroke="#2c7771" stroke-width="1.7"/><text x="155" y="239" fill="#2c7771" text-anchor="middle" font-size="12" font-weight="600">Canal sanctuaries</text><rect x="351.0" y="216" width="158" height="38" rx="6" fill="#faf9f3" stroke="#2c7771" stroke-width="1.7"/><text x="430" y="239" fill="#2c7771" text-anchor="middle" font-size="12" font-weight="600">Shared waterworks</text><rect x="626.0" y="216" width="158" height="38" rx="6" fill="#faf9f3" stroke="#2c7771" stroke-width="1.7"/><text x="705" y="239" fill="#2c7771" text-anchor="middle" font-size="12" font-weight="600">Flood festivals</text></svg><figcaption>Illustrative dependencies are neither exhaustive nor deterministic; other cultural systems can intersect or conflict. · Original conceptual illustration; not a generated experiment result.</figcaption></figure>
+<p>A cultural network can express conceptual dependencies, partial associations, tensions, historical remnants and borrowed features. A sacred-water tradition may influence custodial property, purification, council jurisdiction, water temples and flood festivals. It need not determine every custom; that would create a contrived monoculture. Generate several interacting conceptual systems. Conditional graphical models can sample P(inheritance | kinship, property, authority) with genuine impossibilities distinguished from soft associations. Consider semantic graphs, probabilistic factors, typed grammars, and structured transition rules. Do not collapse all meanings into one latent vector or mandate one implementation.</p>
+<p>Generative grammars can create practices by composing participants, occasions, symbolic concepts, actions, material expressions and social consequences. An ancestral mask initiation could become a rite of adulthood in one descendant and entry into a guild in another. Language offers an instructive mature precedent: phonology, morphology, syntax, lexicon, writing, register and sound-change relationships produce related but recognizable languages and meaningful names, sacred terms, titles and toponyms. Linguistic mechanisms differ from institutional or theological change; share primitives without pretending all mutation is the same.</p>
+<h2>Governance: composition rather than government types</h2>
+<p>Monarchy, republic, theocracy, tribal and feudal are useful descriptions of recognizable configurations but insufficient as exclusive categories. An elected monarchy, oligarchic republic, decentralized theocracy, or kingdom containing autonomous merchant courts and temple estates are all intelligible. Investigate the dimensions below as a possibility space, not a mandatory schema.</p>
+<table>
+<thead>
+<tr>
+  <th>Dimension</th>
+  <th>Illustrative configurations</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Legitimacy</td>
+  <td>Descent, election, sacred mandate, conquest, expertise, custom</td>
+</tr>
+<tr>
+  <td>Power distribution</td>
+  <td>Centralized, federated, confederated, overlapping, local</td>
+</tr>
+<tr>
+  <td>Succession</td>
+  <td>Hereditary, elective, appointed, rotational, competitive</td>
+</tr>
+<tr>
+  <td>Administration</td>
+  <td>Bureaucratic, personal, patrimonial, communal</td>
+</tr>
+<tr>
+  <td>Membership</td>
+  <td>Citizenship, residence, lineage, property, faith</td>
+</tr>
+<tr>
+  <td>Territorial control</td>
+  <td>Direct rule, vassalage, tribute, protectorate</td>
+</tr>
+<tr>
+  <td>Legal authority</td>
+  <td>Customary, religious, codified, arbitration, mixed jurisdiction</td>
+</tr>
+<tr>
+  <td>Property/economic authority</td>
+  <td>Private, common, estate, state monopoly, custodial rights</td>
+</tr>
+<tr>
+  <td>Social organization</td>
+  <td>Estates, classes, clans, castes, guilds, status orders</td>
+</tr>
+<tr>
+  <td>Accountability</td>
+  <td>Assemblies, courts, councils, tradition, sanctions</td>
+</tr>
+<tr>
+  <td>Military organization</td>
+  <td>Retinues, levies, professional army, militia, contracted forces</td>
+</tr>
+<tr>
+  <td>Religious relationship</td>
+  <td>Patronage, integration, separation, competition, subordination</td>
+</tr>
+</tbody>
+</table>
+<p>Crawford and Ostrom's Institutional Grammar (ADICO) is particularly useful: Attribute (who), Deontic (may/must/must not), Aim (action), Condition (when), Or else (consequence). Example: members of a ruling lineage may nominate a successor upon death of the incumbent with assembly approval; otherwise nomination has no legal standing. This expresses descent-based eligibility plus election without inventing a government enum. Similar rules describe inheritance, land use, taxation, officeholding, worship, military obligations and adjudication. Distinguish rule representation from mechanisms determining which rules emerge or persist.</p>
+<p>Polycentric governance allows independent and overlapping authorities. One city answers to an imperial ruler for external defense, a merchant council for commercial regulation, a temple for marriage law and families for inheritance. Institutional jurisdictions may be territorial, personal, functional or network-based. Their physical expressions need not align. Evolutionary game theory offers mechanisms for institutional emergence (reciprocity, reputation, partner selection, enforcement, common-resource management, competition and coordination). A water network may be governed by rotating councils, hereditary custodians or temples: the same coordination problem admits multiple solutions. Cliodynamic research, e.g. Turchin et al.'s 2013 spatial model, shows how competition, geography and diffusion can produce macro-scale polities; the study reported 65% explained variance for its full model versus 16% without military technology diffusion in its historical dataset. This is evidence for that model, not a V&amp;V performance target or proof of a universal political mechanism.</p>
+<h2>Faith: coherent worldview, ritual and institution</h2>
+<p>Ninian Smart's seven dimensions distinguish doctrine/philosophy, myth/narrative, ethical/legal, ritual/practical, experiential/emotional, social/institutional and material religion. A faith need not have a pantheon, a scripture, a central church or a uniform set of rituals. Two faiths can share cosmology but differ in material practice, or preserve a common ritual while changing its interpretation.</p>
+<table>
+<thead>
+<tr>
+  <th>Cosmological question</th>
+  <th>Generative possibilities</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Origin</td>
+  <td>Creation, emergence, emanation, eternal or recurring existence</td>
+</tr>
+<tr>
+  <td>Structure</td>
+  <td>Unified, dualistic, layered, cyclic or interconnected realms</td>
+</tr>
+<tr>
+  <td>Divinity</td>
+  <td>Personal gods, impersonal forces, ancestors, collective consciousness</td>
+</tr>
+<tr>
+  <td>Divine organization</td>
+  <td>Pantheon, supreme being, competing or distributed agency</td>
+</tr>
+<tr>
+  <td>Consciousness</td>
+  <td>Material, spiritual, divisible, collective, reincarnating</td>
+</tr>
+<tr>
+  <td>Nature</td>
+  <td>Living cosmos, sacred creation, prison, neutral substrate</td>
+</tr>
+<tr>
+  <td>Purpose</td>
+  <td>Service, liberation, enlightenment, harmony, continuity, discovery</td>
+</tr>
+<tr>
+  <td>Death</td>
+  <td>Dissolution, judgment, rebirth, ancestorhood, spiritual migration</td>
+</tr>
+<tr>
+  <td>Suffering</td>
+  <td>Disorder, ignorance, moral failure, cosmic conflict, natural condition</td>
+</tr>
+<tr>
+  <td>Destiny</td>
+  <td>Restoration, annihilation, transcendence, eternal recurrence</td>
+</tr>
+</tbody>
+</table>
+<p>Dwarf Fortress's deity spheres are a useful starting point. Generate concept associations and relationships rather than arbitrary combinations. A deity of memory, secrets, moonlight, broken oaths, dreams and the dead might be the Veiled Witness, preserving truths the living forget. One tradition interprets it as judge, another as guardian of historians, another as guide to the afterlife. Divine genealogy, rivalry, authority, overlapping domains, emanations, local manifestations, merging or fragmentation can become meaningful. Syncretism can identify two lunar deities as the same entity without erasing distinct mythologies.</p>
+<p>Cognitive science of religion (Boyer, Barrett) suggests minimally counterintuitive concepts: ordinary categories with limited extraordinary properties, e.g. a mountain that remembers speech or an ancestor that continues to observe the living. This can be a structured transformation, not a random list of magical attributes. Whitehouse's modes of religiosity contrast rare, emotionally intense imagistic rites that can foster close-knit groups with repeated doctrinal practices that can support standardized transmission across broader networks. Modes coexist; they are tendencies, not exhaustive classes. Ritual organization can affect geography: localized initiation sites versus schools, monasteries and transregional teaching networks. Costly signaling and credibility-enhancing displays suggest affiliation, belief, observance, commitment and institutional authority are distinct variables; a widespread nominal faith and a small highly committed sect may have different material and political effects.</p>
+<p>Religious change can take the form of schism over authority/practice, syncretism, reform, revival, canonization, universalization, localization, institutionalization, esoteric differentiation, secularization. Consider an ancestral solar faith with local Dawn Keepers, a universal Radiant Church and Ashen Mystics; later a church schism yields Orthodox Radiance and a syncretic Church of Embers drawing from mystics. Their sacred architecture might share solar orientation while differing in thresholds, gathering spaces, clergy estates or iconography. Similarity is not acceptance: close rivals may contest the same legitimacy and holy places.</p>
+<p>Religious geography includes sacred landscapes (rivers, caves, trees, mountains, burial grounds), pilgrimage networks, institutions (monasteries, schools, estates, missionary settlements), household and neighborhood shrines, shared and contested sacred sites. Membership maps need not coincide with institutional land or holy routes. The Modeling Religion Project's ERICA (ritual competence), NoRM, CRED/charisma, Agent_Xeno and NAHUM are leads for exploring transmission and organization, not required runtime models. Research on moralizing gods and social complexity is contested; the 2019 study discussed earlier was retracted in 2021 over data-treatment disputes. Do not encode a universal path from moralizing gods to complex society or vice versa.</p>
+<h2>Coevolution without collapsing domains</h2>
+<p>Culture, governance and faith exert reciprocal influences: customary law, social hierarchy and identity; worldview, ritual and moral norms; legitimacy, patronage, jurisdiction and religious authority. Matrilineal descent does not imply female rule; it may influence inheritance, succession eligibility, obligations and household structure in distinct ways. A 2022 comparative study of Austronesian societies (see bibliography) supports investigation of reciprocal religious/political authority, not a universal merger or separation. A merchant diaspora can retain language and marriage customs, practice a universal faith, live under a foreign empire and join transnational guilds. Model meaningful asymmetry: some societies have many religious orders but no centralized government, others have bureaucracies without formal priesthoods. Do not force every society to fill equivalent institutional slots.</p>
+<h1 id="s04">04 · Spatial meaning and analytical mechanisms</h1>
+<h2>From ideals to relationships</h2>
+<table>
+<thead>
+<tr>
+  <th>Ideal</th>
+  <th>Potential manifestation (not deterministic mapping)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Monumentality</td>
+  <td>Oversized public works, ceremonial approaches, landmark prominence</td>
+</tr>
+<tr>
+  <td>Privacy</td>
+  <td>Screened entry, secluded courts, indirect circulation, separate guest/service areas</td>
+</tr>
+<tr>
+  <td>Communal life</td>
+  <td>Shared halls, courts, neighborhood infrastructure</td>
+</tr>
+<tr>
+  <td>Sacred separation</td>
+  <td>Restricted precincts, graded thresholds, distinct ritual routes</td>
+</tr>
+<tr>
+  <td>Civic visibility</td>
+  <td>Public assemblies, accessible civic seats, open squares</td>
+</tr>
+<tr>
+  <td>Cosmological alignment</td>
+  <td>Celestial axes, cardinal orientation, meaningful geometry</td>
+</tr>
+<tr>
+  <td>Defensive autonomy</td>
+  <td>Fortified compounds, redundant local stores and defenses</td>
+</tr>
+<tr>
+  <td>Hospitality</td>
+  <td>Guest quarters, reception spaces, communal meals</td>
+</tr>
+<tr>
+  <td>Ancestral continuity</td>
+  <td>Preserved foundations, lineage tombs and inherited compounds</td>
+</tr>
+<tr>
+  <td>Nature integration</td>
+  <td>Sacred groves, living structures, open courts, framed landscape</td>
+</tr>
+</tbody>
+</table>
+<p>A private domestic culture may maintain enormous open markets. An imperial society may prefer an inaccessible palace or one whose public façade dominates daily civic life. Generate role-sensitive rules, not blanket modifiers. Spatial conventions specify what should be seen, approached, shared, segregated, elevated, centered or connected, and by whom. Some are strong authored or functional constraints, others are preferences or inherited habits. Context may produce exceptions.</p>
+<div class="imagegrid"><figure class="external"><a href="https://www.chenarch.com/Lecture-20-H2.html"><img loading="lazy" src="https://chenarch.com/images/arc3313/slides-20/05-01-03-forbidden-city.jpg" alt="Forbidden City: axial hierarchy" onerror="this.style.display='none';this.nextElementSibling.hidden=false"><span class="unavailable" hidden>External image unavailable — open source</span></a><figcaption><strong>Forbidden City: axial hierarchy</strong><br>Richard Chenoweth, architectural lecture illustration. Successive precincts and gates. <a href="https://www.chenarch.com/Lecture-20-H2.html">Source page ↗</a> · <a href="https://chenarch.com/images/arc3313/slides-20/05-01-03-forbidden-city.jpg">Image ↗</a></figcaption></figure><figure class="external"><a href="https://auroville.today/articles/3711/vaastu-shastra-yantra-and-auroville/"><img loading="lazy" src="https://auroville.today/attachments/attv86p7Fd9RLcLPA/1920w.jpeg" alt="Srirangam: nested sacred courts" onerror="this.style.display='none';this.nextElementSibling.hidden=false"><span class="unavailable" hidden>External image unavailable — open source</span></a><figcaption><strong>Srirangam: nested sacred courts</strong><br>Historic plan from Fergusson, Burgess and Spiers, via Auroville Today. Nested precincts and diverse functions. <a href="https://auroville.today/articles/3711/vaastu-shastra-yantra-and-auroville/">Source page ↗</a> · <a href="https://auroville.today/attachments/attv86p7Fd9RLcLPA/1920w.jpeg">Image ↗</a></figcaption></figure></div>
+<p>Historical precedents: the Forbidden City illustrates successive imperial thresholds and axes; Siena's civic spaces illustrate the public relationship of urban institutions; courtyard houses illustrate one solution to household privacy; Srirangam's nested sacred enclosures illustrate hierarchical access; Fujian tulou illustrate collective housing and shared boundaries. These examples must not become cultural stereotypes or exclusive mappings. The same ideal can produce several physical solutions; similar forms can arise for unrelated reasons.</p>
+<h2>Space syntax</h2>
+<p>Hillier and Hanson's <a href="https://doi.org/10.1017/CBO9780511597237">The Social Logic of Space</a> examines relations constituted through spatial configuration. A building can be represented as a graph of spaces and openings, rooted in an entrance or outside. Topological depth, integration, choice/betweenness, connectivity, visibility, permeability, segregation and route redundancy provide analytic lenses. Actor-specific access changes the effective graph: a priest and pilgrim may inhabit different accessible versions of the same plan. Distinguish visual reach from physical movement and public visibility from legal access. For a graph G and actor a, permitted edges induce G_a; reachability and depth can be evaluated there, while sightlines need geometric analysis. The exact measures, normalization and algorithms should fit the domain rather than mechanically applying all metrics to every scale.</p>
+<figure class="diagram"><div class="figtitle">Three spatial topologies with different social consequences</div><svg role="img" aria-label="Three spatial topologies with different social consequences" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 245"><title>Three spatial topologies with different social consequences</title><g transform="translate(0,12)"><text x="135" y="10" fill="#343d39" text-anchor="middle" font-size="16" font-weight="600">Hierarchical</text><line x1="130" y1="55" x2="130" y2="110" stroke="#a29e8e" stroke-width="2" /><line x1="130" y1="110" x2="40" y2="110" stroke="#a29e8e" stroke-width="2" /><line x1="130" y1="110" x2="220" y2="110" stroke="#a29e8e" stroke-width="2" /><line x1="130" y1="110" x2="130" y2="165" stroke="#a29e8e" stroke-width="2" /><rect x="89.0" y="36" width="82" height="38" rx="6" fill="#faf9f3" stroke="#343d39" stroke-width="1.7"/><text x="130" y="59" fill="#343d39" text-anchor="middle" font-size="12" font-weight="600">Inner seat</text><rect x="89.0" y="91" width="82" height="38" rx="6" fill="#faf9f3" stroke="#343d39" stroke-width="1.7"/><text x="130" y="114" fill="#343d39" text-anchor="middle" font-size="12" font-weight="600">Reception</text><rect x="-1.0" y="91" width="82" height="38" rx="6" fill="#faf9f3" stroke="#343d39" stroke-width="1.7"/><text x="40" y="114" fill="#343d39" text-anchor="middle" font-size="12" font-weight="600">Office</text><rect x="179.0" y="91" width="82" height="38" rx="6" fill="#faf9f3" stroke="#343d39" stroke-width="1.7"/><text x="220" y="114" fill="#343d39" text-anchor="middle" font-size="12" font-weight="600">Office</text><rect x="89.0" y="146" width="82" height="38" rx="6" fill="#faf9f3" stroke="#343d39" stroke-width="1.7"/><text x="130" y="169" fill="#343d39" text-anchor="middle" font-size="12" font-weight="600">Entry</text></g><g transform="translate(286,12)"><text x="135" y="10" fill="#343d39" text-anchor="middle" font-size="16" font-weight="600">Communal</text><line x1="130" y1="113" x2="42" y2="56" stroke="#a29e8e" stroke-width="2" /><line x1="130" y1="113" x2="218" y2="56" stroke="#a29e8e" stroke-width="2" /><line x1="130" y1="113" x2="42" y2="169" stroke="#a29e8e" stroke-width="2" /><line x1="130" y1="113" x2="218" y2="169" stroke="#a29e8e" stroke-width="2" /><line x1="130" y1="113" x2="130" y2="210" stroke="#a29e8e" stroke-width="2" /><rect x="89.0" y="94" width="82" height="38" rx="6" fill="#faf9f3" stroke="#2c7771" stroke-width="1.7"/><text x="130" y="117" fill="#2c7771" text-anchor="middle" font-size="12" font-weight="600">Shared court</text><rect x="1.0" y="37" width="82" height="38" rx="6" fill="#faf9f3" stroke="#343d39" stroke-width="1.7"/><text x="42" y="60" fill="#343d39" text-anchor="middle" font-size="12" font-weight="600">House A</text><rect x="177.0" y="37" width="82" height="38" rx="6" fill="#faf9f3" stroke="#343d39" stroke-width="1.7"/><text x="218" y="60" fill="#343d39" text-anchor="middle" font-size="12" font-weight="600">House B</text><rect x="1.0" y="150" width="82" height="38" rx="6" fill="#faf9f3" stroke="#343d39" stroke-width="1.7"/><text x="42" y="173" fill="#343d39" text-anchor="middle" font-size="12" font-weight="600">House C</text><rect x="177.0" y="150" width="82" height="38" rx="6" fill="#faf9f3" stroke="#343d39" stroke-width="1.7"/><text x="218" y="173" fill="#343d39" text-anchor="middle" font-size="12" font-weight="600">House D</text><rect x="89.0" y="191" width="82" height="38" rx="6" fill="#faf9f3" stroke="#343d39" stroke-width="1.7"/><text x="130" y="214" fill="#343d39" text-anchor="middle" font-size="12" font-weight="600">Entry</text></g><g transform="translate(572,12)"><text x="135" y="10" fill="#343d39" text-anchor="middle" font-size="16" font-weight="600">Compartmentalized</text><line x1="40" y1="194" x2="130" y2="194" stroke="#a29e8e" stroke-width="2" /><line x1="130" y1="194" x2="130" y2="136" stroke="#a29e8e" stroke-width="2" /><line x1="130" y1="136" x2="218" y2="136" stroke="#a29e8e" stroke-width="2" /><line x1="218" y1="136" x2="218" y2="69" stroke="#a29e8e" stroke-width="2" /><line x1="130" y1="136" x2="40" y2="69" stroke="#a29e8e" stroke-width="2" /><rect x="-1.0" y="175" width="82" height="38" rx="6" fill="#faf9f3" stroke="#343d39" stroke-width="1.7"/><text x="40" y="198" fill="#343d39" text-anchor="middle" font-size="12" font-weight="600">Entry</text><rect x="89.0" y="175" width="82" height="38" rx="6" fill="#faf9f3" stroke="#343d39" stroke-width="1.7"/><text x="130" y="198" fill="#343d39" text-anchor="middle" font-size="12" font-weight="600">Lobby</text><rect x="89.0" y="117" width="82" height="38" rx="6" fill="#faf9f3" stroke="#343d39" stroke-width="1.7"/><text x="130" y="140" fill="#343d39" text-anchor="middle" font-size="12" font-weight="600">Passage</text><rect x="177.0" y="117" width="82" height="38" rx="6" fill="#faf9f3" stroke="#2c7771" stroke-width="1.7"/><text x="218" y="140" fill="#2c7771" text-anchor="middle" font-size="12" font-weight="600">Private court</text><rect x="177.0" y="50" width="82" height="38" rx="6" fill="#faf9f3" stroke="#343d39" stroke-width="1.7"/><text x="218" y="73" fill="#343d39" text-anchor="middle" font-size="12" font-weight="600">Household</text><rect x="-1.0" y="50" width="82" height="38" rx="6" fill="#faf9f3" stroke="#343d39" stroke-width="1.7"/><text x="40" y="73" fill="#343d39" text-anchor="middle" font-size="12" font-weight="600">Service</text></g></svg><figcaption>Graph topology distinguishes controlled depth, shared access and compartmentalized circulation independently of room shape. · Original conceptual illustration; not a generated experiment result.</figcaption></figure>
+<p>A palace can have a restricted inner seat; a neighborhood can have screened communal access; a city can distinguish ceremonial and trade routes; a polity can distribute authority among several nodes. Shared vocabulary does not imply identical physical graphs or algorithms. These metrics can guide generation or diagnose results, but should not become a substitute for evaluating map quality or meaningful social relations. A high graph-centrality score alone does not prove a civic center is culturally appropriate.</p>
+<h2>Candidate structural realization mechanisms</h2>
+<p>A typed relational program could describe entities (institutions, actors, activities, spatial units), relationships (adjacency, access, containment, visibility, procession, ownership, service, hierarchy, precedence), preferences and anchors. Distinguish an institution's authority graph from its physical circulation graph: they interact but need not be isomorphic. Embedding and geometry must respect physical feasibility and contextual relationships; not every relation becomes a road or an adjacent room. Candidate techniques include stochastic graph rewrites, constraint satisfaction, weighted site assignment, graph embedding, terrain-weighted routing, geometric subdivision/packing, constructive heuristics, bounded local search, probabilistic programs and conditional profiles. Choose through evidence. For example, an illustrative partition objective E = E_travel + E_terrain + E_institution + E_history is only a sketch; defining meaningful institutional terms and alternative forms of jurisdiction is the actual research.</p>
+<h1 id="s05">05 · Polity and regional layout (priority)</h1>
+<p>A plausible political outline based on settlements, transport and terrain does not specify how a polity exercises authority. Compare comparable land, population and settlement opportunities with different institutional networks. The following are experiments, not four prebuilt nation templates.</p>
+<figure class="diagram"><div class="figtitle">Comparable territory, contrasting institutional networks</div><svg role="img" aria-label="Comparable territory, contrasting institutional networks" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 864 220"><title>Comparable territory, contrasting institutional networks</title><g transform="translate(0,0)"><text x="108" y="23" fill="#343d39" text-anchor="middle" font-size="13" font-weight="600">Centralized kingdom</text><path d="M20 55 L85 36 L172 50 L199 113 L175 174 L83 198 L22 155 Z" stroke="#a29e8e" stroke-width="1.6" fill="#eeeadc" /><line x1="106" y1="116" x2="45" y2="75" stroke="#ad733a" stroke-width="1.8" /><circle cx="45" cy="75" r="5" fill="#ad733a" stroke="none"/><line x1="106" y1="116" x2="145" y2="68" stroke="#ad733a" stroke-width="1.8" /><circle cx="145" cy="68" r="5" fill="#ad733a" stroke="none"/><line x1="106" y1="116" x2="177" y2="117" stroke="#ad733a" stroke-width="1.8" /><circle cx="177" cy="117" r="5" fill="#ad733a" stroke="none"/><line x1="106" y1="116" x2="132" y2="164" stroke="#ad733a" stroke-width="1.8" /><circle cx="132" cy="164" r="5" fill="#ad733a" stroke="none"/><line x1="106" y1="116" x2="61" y2="157" stroke="#ad733a" stroke-width="1.8" /><circle cx="61" cy="157" r="5" fill="#ad733a" stroke="none"/><line x1="106" y1="116" x2="36" y2="120" stroke="#ad733a" stroke-width="1.8" /><circle cx="36" cy="120" r="5" fill="#ad733a" stroke="none"/><circle cx="106" cy="116" r="13" fill="#ad733a" stroke="none"/><circle cx="106" cy="116" r="20" fill="none" stroke="#ad733a"/></g><g transform="translate(216,0)"><text x="108" y="23" fill="#343d39" text-anchor="middle" font-size="13" font-weight="600">Federated republic</text><path d="M20 55 L85 36 L172 50 L199 113 L175 174 L83 198 L22 155 Z" stroke="#a29e8e" stroke-width="1.6" fill="#eeeadc" /><line x1="52" y1="76" x2="150" y2="69" stroke="#2c7771" stroke-width="1.5" /><line x1="150" y1="69" x2="154" y2="150" stroke="#2c7771" stroke-width="1.5" /><line x1="154" y1="150" x2="60" y2="159" stroke="#2c7771" stroke-width="1.5" /><line x1="60" y1="159" x2="52" y2="76" stroke="#2c7771" stroke-width="1.5" /><line x1="52" y1="76" x2="154" y2="150" stroke="#2c7771" stroke-width="1.5" /><line x1="150" y1="69" x2="60" y2="159" stroke="#2c7771" stroke-width="1.5" /><circle cx="52" cy="76" r="8" fill="#2c7771" stroke="none"/><circle cx="150" cy="69" r="8" fill="#2c7771" stroke="none"/><circle cx="154" cy="150" r="8" fill="#2c7771" stroke="none"/><circle cx="60" cy="159" r="8" fill="#2c7771" stroke="none"/><path d="M106 41 L106 185 M24 116 H194" stroke="#a29e8e" stroke-width="1" fill="none" stroke-dasharray="5 4"/></g><g transform="translate(432,0)"><text x="108" y="23" fill="#343d39" text-anchor="middle" font-size="13" font-weight="600">Sacred commonwealth</text><path d="M20 55 L85 36 L172 50 L199 113 L175 174 L83 198 L22 155 Z" stroke="#a29e8e" stroke-width="1.6" fill="#eeeadc" /><path d="M45 66 Q156 75 104 113 T145 174" stroke="#79658f" stroke-width="2.5" fill="none" stroke-dasharray="5 4"/><circle cx="45" cy="66" r="25" fill="#e7e0ef" stroke="#79658f"/><circle cx="45" cy="66" r="7" fill="#79658f" stroke="none"/><circle cx="104" cy="113" r="25" fill="#e7e0ef" stroke="#79658f"/><circle cx="104" cy="113" r="7" fill="#79658f" stroke="none"/><circle cx="145" cy="174" r="25" fill="#e7e0ef" stroke="#79658f"/><circle cx="145" cy="174" r="7" fill="#79658f" stroke="none"/><circle cx="153" cy="63" r="4" fill="#a29e8e" stroke="none"/><circle cx="47" cy="147" r="4" fill="#a29e8e" stroke="none"/><circle cx="181" cy="126" r="4" fill="#a29e8e" stroke="none"/></g><g transform="translate(648,0)"><text x="108" y="23" fill="#343d39" text-anchor="middle" font-size="13" font-weight="600">Clan confederation</text><path d="M20 55 L85 36 L172 50 L199 113 L175 174 L83 198 L22 155 Z" stroke="#a29e8e" stroke-width="1.6" fill="#eeeadc" stroke-dasharray="5 4"/><circle cx="57" cy="77" r="31" fill="#dbe7ea" stroke="#527b9c"/><circle cx="57" cy="77" r="5" fill="#527b9c" stroke="none"/><circle cx="138" cy="66" r="31" fill="#dbe7ea" stroke="#527b9c"/><circle cx="138" cy="66" r="5" fill="#527b9c" stroke="none"/><circle cx="167" cy="124" r="31" fill="#dbe7ea" stroke="#527b9c"/><circle cx="167" cy="124" r="5" fill="#527b9c" stroke="none"/><circle cx="87" cy="158" r="31" fill="#dbe7ea" stroke="#527b9c"/><circle cx="87" cy="158" r="5" fill="#527b9c" stroke="none"/><circle cx="42" cy="124" r="31" fill="#dbe7ea" stroke="#527b9c"/><circle cx="42" cy="124" r="5" fill="#527b9c" stroke="none"/><path d="M57 77 Q86 37 138 66 T167 124 Q142 175 87 158 T42 124 Z" stroke="#527b9c" stroke-width="1.5" fill="none" stroke-dasharray="5 4"/></g></svg><figcaption>Central seats, peers, religious estates and overlapping customary jurisdictions are illustrative relational organizations, not border templates. · Original conceptual illustration; not a generated experiment result.</figcaption></figure>
+<table>
+<thead>
+<tr>
+  <th>Institutional relation</th>
+  <th>Spatial consequence to investigate</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Direct administration</td>
+  <td>Hierarchical administrative seats and subordinate catchments</td>
+</tr>
+<tr>
+  <td>Tribute</td>
+  <td>Relatively autonomous local authority linked to tribute centers</td>
+</tr>
+<tr>
+  <td>Estate ownership</td>
+  <td>Distributed holdings, estate seats, service settlements</td>
+</tr>
+<tr>
+  <td>Federal representation</td>
+  <td>Multiple civic centers, assembly locations, peer connections</td>
+</tr>
+<tr>
+  <td>Religious jurisdiction</td>
+  <td>Temple estates, holy routes, overlapping boundaries</td>
+</tr>
+<tr>
+  <td>Chartered autonomy</td>
+  <td>Free cities, independent courts and infrastructure</td>
+</tr>
+<tr>
+  <td>Military obligations</td>
+  <td>Fortified seats, military districts, muster places</td>
+</tr>
+<tr>
+  <td>Shared-resource governance</td>
+  <td>Watershed councils, commons, irrigation works</td>
+</tr>
+</tbody>
+</table>
+<p>Centralized kingdoms might have a dominant seat, standard provincial complexes and official post roads; federated republics may have peer centers and lateral exchanges; sacred commonwealths may concentrate authority in estates and pilgrimage networks; clan confederations may have overlapping customary territories and seasonal gatherings. These are conditional outcomes, not guaranteed mappings. A centralized kingdom may be polycentric economically; a federation may depend on one religious center. Distinguish political control, administrative responsibility, ownership, trade, travel, ethnic identity and religious affiliation. Administrative regions may follow catchments, clan territories, estates, religious jurisdiction, watershed management, military districts or historical boundaries. Not all should be exclusive polygons. Generate actual institution relationships, then meaningful physical manifestations with terrain and settlement constraints. Avoid arbitrary boundary coloring or simply placing a different capital icon.</p>
+<h3>Experiment</h3>
+<p>Hold terrain, resource opportunities and population comparable; generate different institutional configurations and measure seat distribution, jurisdiction overlap, accessibility, infrastructure/network relationships, service responsibilities and within-profile variation. Evaluate actual maps without labels first, then inspect provenance. Test islands, mountainous areas and asymmetric networks; do not force radial graphs or perfect partitions. Where existing regional products cannot represent necessary semantics, propose a targeted upstream change rather than a competing runtime pipeline.</p>
+<h1 id="s06">06 · Cultural city programs and urban form (priority)</h1>
+<p>Existing V2 CityCharter and city-program are natural starting points for research. A city's institutional and activity program specifies what places exist, their relative importance, users, relationship to terrain and other spaces, and their public/private/ceremonial roles. It can guide physical composition without replacing existing urban algorithms wholesale.</p>
+<table>
+<thead>
+<tr>
+  <th>Aspect</th>
+  <th>Imperial capital</th>
+  <th>Mercantile city</th>
+  <th>Sacred city</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Anchors</td>
+  <td>Palace, administration</td>
+  <td>Exchanges, guildhalls</td>
+  <td>Sanctuaries, sacred landscape</td>
+</tr>
+<tr>
+  <td>Centrality</td>
+  <td>Hierarchical tendencies</td>
+  <td>Multiple commercial centers</td>
+  <td>Ritual hierarchy</td>
+</tr>
+<tr>
+  <td>Routes</td>
+  <td>Administrative, ceremonial</td>
+  <td>Trade and everyday circulation</td>
+  <td>Processional, pilgrimage</td>
+</tr>
+<tr>
+  <td>Districts</td>
+  <td>Standing, service, authority</td>
+  <td>Trade, guilds, residence</td>
+  <td>Institutions, pilgrims, residence</td>
+</tr>
+<tr>
+  <td>Public spaces</td>
+  <td>Monumental plazas</td>
+  <td>Market squares, exchanges</td>
+  <td>Ritual courts, festival grounds</td>
+</tr>
+<tr>
+  <td>Boundaries</td>
+  <td>Controlled precincts</td>
+  <td>Commercial jurisdictions</td>
+  <td>Sacred/profane thresholds</td>
+</tr>
+</tbody>
+</table>
+<p>These can coexist within one city. Its imperial core might sit next to an autonomous merchant quarter and a much older pilgrimage center. A historic sacred site can retain prominence even if its congregation is now a minority. Cultural organization can determine meaningful urban anchors and relationships while allowing irregular terrain-adapted geometry.</p>
+<figure class="diagram"><div class="figtitle">Urban program with overlapping authority</div><svg role="img" aria-label="Urban program with overlapping authority" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 348"><title>Urban program with overlapping authority</title><line x1="430" y1="34" x2="430" y2="100" stroke="#79658f" stroke-width="2.4" /><line x1="430" y1="100" x2="430" y2="190" stroke="#79658f" stroke-width="2.4" /><line x1="430" y1="190" x2="430" y2="285" stroke="#79658f" stroke-width="2.4" /><line x1="430" y1="100" x2="185" y2="100" stroke="#a29e8e" stroke-width="2.4" stroke-dasharray="5 4"/><line x1="430" y1="100" x2="675" y2="100" stroke="#a29e8e" stroke-width="2.4" stroke-dasharray="5 4"/><line x1="155" y1="190" x2="430" y2="190" stroke="#2c7771" stroke-width="2.4" /><line x1="430" y1="190" x2="705" y2="190" stroke="#2c7771" stroke-width="2.4" /><line x1="155" y1="190" x2="155" y2="285" stroke="#2c7771" stroke-width="2.4" /><line x1="705" y1="190" x2="705" y2="285" stroke="#2c7771" stroke-width="2.4" /><line x1="155" y1="285" x2="430" y2="285" stroke="#a29e8e" stroke-width="2.4" stroke-dasharray="5 4"/><line x1="430" y1="285" x2="705" y2="285" stroke="#a29e8e" stroke-width="2.4" stroke-dasharray="5 4"/><rect x="355.0" y="15" width="150" height="38" rx="6" fill="#faf9f3" stroke="#79658f" stroke-width="1.7"/><text x="430" y="38" fill="#79658f" text-anchor="middle" font-size="12" font-weight="600">Sacred hill</text><rect x="355.0" y="81" width="150" height="38" rx="6" fill="#faf9f3" stroke="#79658f" stroke-width="1.7"/><text x="430" y="104" fill="#79658f" text-anchor="middle" font-size="12" font-weight="600">Temple precinct</text><rect x="110.0" y="81" width="150" height="38" rx="6" fill="#faf9f3" stroke="#79658f" stroke-width="1.7"/><text x="185" y="104" fill="#79658f" text-anchor="middle" font-size="12" font-weight="600">Clergy estates</text><rect x="600.0" y="81" width="150" height="38" rx="6" fill="#faf9f3" stroke="#79658f" stroke-width="1.7"/><text x="675" y="104" fill="#79658f" text-anchor="middle" font-size="12" font-weight="600">Pilgrim halls</text><rect x="80.0" y="171" width="150" height="38" rx="6" fill="#faf9f3" stroke="#2c7771" stroke-width="1.7"/><text x="155" y="194" fill="#2c7771" text-anchor="middle" font-size="12" font-weight="600">West market</text><rect x="355.0" y="171" width="150" height="38" rx="6" fill="#faf9f3" stroke="#2c7771" stroke-width="1.7"/><text x="430" y="194" fill="#2c7771" text-anchor="middle" font-size="12" font-weight="600">Civic square</text><rect x="630.0" y="171" width="150" height="38" rx="6" fill="#faf9f3" stroke="#2c7771" stroke-width="1.7"/><text x="705" y="194" fill="#2c7771" text-anchor="middle" font-size="12" font-weight="600">Guild court</text><rect x="80.0" y="266" width="150" height="38" rx="6" fill="#faf9f3" stroke="#343d39" stroke-width="1.7"/><text x="155" y="289" fill="#343d39" text-anchor="middle" font-size="12" font-weight="600">West gate</text><rect x="355.0" y="266" width="150" height="38" rx="6" fill="#faf9f3" stroke="#343d39" stroke-width="1.7"/><text x="430" y="289" fill="#343d39" text-anchor="middle" font-size="12" font-weight="600">River landing</text><rect x="630.0" y="266" width="150" height="38" rx="6" fill="#faf9f3" stroke="#343d39" stroke-width="1.7"/><text x="705" y="289" fill="#343d39" text-anchor="middle" font-size="12" font-weight="600">East gate</text><text x="430" y="330" fill="#343d39" text-anchor="middle" font-size="12" font-weight="400">Purple: sacred circulation  ·  Teal: civic and commercial  ·  Dashed: other relationships</text></svg><figcaption>An abstract relationship graph. Locations and route geometries are determined later by terrain and context. · Original conceptual illustration; not a generated experiment result.</figcaption></figure>
+<p>In the illustrated city, the sacred hill and precinct relate to clergy estates and pilgrim halls; civic square, markets and guild court relate to regional gates and river landing. The abstract relation graph is not map coordinates. Realize it differently on a riverbank, hillside, island or plain. Consider typed graph grammars for programs, constrained site assignment, graph embedding, terrain routing, space syntax diagnostics, existing district/road/holding algorithms, and stochastic character profiles. Distinguish necessary connectivity from optional ceremonial alignment. A sacred route may be winding, terraced or bridged rather than a straight axis. A commercial corridor may cross jurisdictions without requiring political unity.</p>
+<h3>Urban integration questions</h3>
+<ul>
+<li>What does CityCharter already express, and which missing upstream concepts genuinely affect the city? Read current artifacts before extending it.</li>
+<li>What semantic decisions are needed before layout and which belong with premises or local works? Major works and hotspots remain distinct. Avoid injecting raw world-scale blobs as city features.</li>
+<li>How do compound ownership, access, shared courts and street frontage influence holdings without hardcoding district-specific logic in general algorithms? District-specific response remains with the relevant district/domain semantics.</li>
+<li>Can local routes preserve regional approaches and district border conditions while generating distinct cultural street character? Small towns bypass City/District where appropriate; do not add a mandatory extra refinement tier.</li>
+<li>Preserve established corrections: no circular city outlines, uniform inset walls, hardcoded district counts, straight Delaunay spokes, fixed-depth fishbone parcels with hollow interiors, or random building sparsity. Do not replace those with rigid cultural stencils. Use morphology, terrain and semantic structure together.</li>
+</ul>
+<p>Compare actual maps against current and morphology-only controls. Holding terrain and scale constant while varying institutions should produce visible differences in spatial structure, not just roof colors. Holding identity constant while rerolling should preserve meaningful anchors and relationships but vary geometry. Inspect multiple seeds, cramped and large sites, combinations of cultural and religious character, and town versus large-city contexts. Existing plan acceptance remains applicable; research is not a reason to undo delivered work.</p>
+<h1 id="s07">07 · Architectural traditions and aesthetics</h1>
+<p>Christopher Alexander's <a href="https://www.patternlanguage.com/">A Pattern Language</a> provides a way to think about recurring contextual problems, forces and spatial solutions across scales. Patterns compose rather than specifying finished buildings. Stiny and Mitchell's <a href="https://doi.org/10.1068/b050005">Palladian Grammar</a> demonstrates parametric rules generating recognizable villa families; Müller et al.'s CGA shape grammar extends hierarchical procedural architectural composition. These are mechanisms for recognizable variation, not a requirement for Palladian architecture or a specific DSL.</p>
+<div class="imagegrid"><figure class="external"><a href="https://levelvan.ru/pcontent/palladio-3/villy"><img loading="lazy" src="https://levelvan.ru/upload/media/n-1001460752197-7084.jpg" alt="Palladian villa plan comparison" onerror="this.style.display='none';this.nextElementSibling.hidden=false"><span class="unavailable" hidden>External image unavailable — open source</span></a><figcaption><strong>Palladian villa plan comparison</strong><br>Comparative schematized plans via Levelvan; repeated composition principles with varying arrangements. <a href="https://levelvan.ru/pcontent/palladio-3/villy">Source page ↗</a> · <a href="https://levelvan.ru/upload/media/n-1001460752197-7084.jpg">Image ↗</a></figcaption></figure></div>
+<table>
+<thead>
+<tr>
+  <th>Example convention</th>
+  <th>Shared generative meaning</th>
+  <th>Potential sites</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Ascending courts</td>
+  <td>Increasing elevation signifies importance</td>
+  <td>Palace, temple, university, fortress, tomb</td>
+</tr>
+<tr>
+  <td>Ancestral centers</td>
+  <td>Institutions commemorate founders at significant nodes</td>
+  <td>Family estate, guildhall, garrison, mine</td>
+</tr>
+<tr>
+  <td>Sheltered public circulation</td>
+  <td>Important paths are protected or arcaded</td>
+  <td>Commercial streets, compounds, temple courts</td>
+</tr>
+<tr>
+  <td>Framed natural landmarks</td>
+  <td>Significant spaces orient to culturally meaningful terrain</td>
+  <td>Halls, shrines, plazas, residences</td>
+</tr>
+</tbody>
+</table>
+<p>Architecture has multiple interrelated dimensions: spatial (privacy, access, adjacency, circulation); morphological (proportions, symmetry, massing, footprint); constructional (materials, spans, supports, excavation, roofing); ornamental (motifs, colors, iconography); environmental (terrain, light, water, climate); symbolic (sacred numbers, orientation, geometry); developmental (how structures grow, subdivide and age). They need not be inherited or transformed together. A culture could preserve spatial organization, borrow a neighboring construction technique and adopt a faith's new ornament. Conquered cities may retain old urban fabric while displaying new state insignia.</p>
+<p>Generate motif families through geometric transformations: tessellation, radial or rotational symmetry, interlace, branching, stylized flora/fauna, stepped geometries and variation. Motifs can derive from meaningful concepts, transform through history and express local materials. Apply ornament according to role: lineage marks at household entrances, prescribed civic emblems in offices, sacred symbols at ritual thresholds, not everywhere indiscriminately. Visual style must not override functional relationships. Consider how the map rendering and feature products retain semantic distinction without making one aesthetic package mandatory. Evaluate multiple building functions, cultural borrowing, related styles, exceptions and unusual fantastical forms.</p>
+<h1 id="s08">08 · Functional interiors and sacred spatial synthesis</h1>
+<p>Merrell, Schkufza and Koltun's <a href="https://vladlen.info/publications/computer-generated-residential-building-layouts/">Computer-Generated Residential Building Layouts (2010)</a> separates a synthesized architectural program from physical layout using probabilistic modeling and stochastic optimization. <a href="https://vcc.tech/research/2020/Graph2Plan">Graph2Plan (2020)</a> illustrates boundary- and graph-conditioned layouts; neural methods are research references, not mandatory runtime. Dormans's <a href="https://pcgworkshop.com/archive/dormans2010adventures.pdf">Adventures in Level Design (2010)</a> separates logical mission structure from spatial realization; a V&amp;V equivalent is an activity or institution rather than a game mission. Karavolos, Bouwer and Bidarra extend mission/space grammar approaches. Investigate constructive and graph-based non-neural solutions alongside other methods where useful.</p>
+<p>A functional program can define spatial units with capacity, area range, shape/environmental requirements, actor-specific access, desired adjacency/separation, visibility, circulation and anchors. Geometry may be produced through graph-constrained packing, polygon subdivision, recursive decomposition, shape grammars, constructive placement and bounded optimization. Hard requirements include established doorway/stair positions, fixed footprint boundaries, valid circulation and applicable physical constraints. Preferences include symmetry, visibility and proportion where not explicitly required. A layout can use varied footprints and still realize the same relations. For multilevel buildings consider vertical connectivity explicitly; do not require a universal 2D floor-plan solver for caves, irregular excavations or massive magical complexes.</p>
+<h2>Temples: theology as spatial program</h2>
+<p>A temple is not necessarily a hall with an altar. It enables actual religious practices, which may be domestic, open-air, processional, meditative, instructional, congregational or esoteric. A pilgrimage could involve arrival/gathering → purification/water court → preparation/offering chambers → sacred encounter/sanctuary → reflection/departure/garden. It may be realized linearly, as concentric enclosures, as terraces on a hill, as courtyard-connected buildings or as separate outdoor sites. Not every faith has this sequence. Generate the ritual from the religion, then derive spatial affordances rather than assigning a temple stencil.</p>
+<figure class="diagram"><div class="figtitle">Three beliefs, three functional spatial arrangements</div><svg role="img" aria-label="Three beliefs, three functional spatial arrangements" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 305"><title>Three beliefs, three functional spatial arrangements</title><g transform="translate(12,0)"><text x="130" y="22" fill="#343d39" text-anchor="middle" font-size="15" font-weight="600">Celestial order</text><rect x="24" y="42" width="212" height="234" rx="3" fill="#efebdf" stroke="#343d39" stroke-width="3"/><rect x="64" y="76" width="132" height="136" rx="3" fill="#e7ebdc" stroke="#2c7771" stroke-width="2"/><circle cx="130" cy="142" r="27" fill="#d9b97d" stroke="#ad733a"/><circle cx="130" cy="142" r="7" fill="#ad733a" stroke="none"/><circle cx="76" cy="68" r="3" fill="#343d39" stroke="none"/><circle cx="76" cy="220" r="3" fill="#343d39" stroke="none"/><circle cx="99" cy="68" r="3" fill="#343d39" stroke="none"/><circle cx="99" cy="220" r="3" fill="#343d39" stroke="none"/><circle cx="122" cy="68" r="3" fill="#343d39" stroke="none"/><circle cx="122" cy="220" r="3" fill="#343d39" stroke="none"/><circle cx="145" cy="68" r="3" fill="#343d39" stroke="none"/><circle cx="145" cy="220" r="3" fill="#343d39" stroke="none"/><circle cx="168" cy="68" r="3" fill="#343d39" stroke="none"/><circle cx="168" cy="220" r="3" fill="#343d39" stroke="none"/><text x="130" y="106" fill="#343d39" text-anchor="middle" font-size="11" font-weight="400">Open sky court</text><text x="130" y="183" fill="#343d39" text-anchor="middle" font-size="11" font-weight="400">Celestial altar</text><text x="130" y="251" fill="#343d39" text-anchor="middle" font-size="11" font-weight="400">Gathering</text><path d="M130 291 V168" stroke="#ad733a" stroke-width="1.8" fill="none" stroke-dasharray="5 4"/></g><g transform="translate(297,0)"><text x="130" y="22" fill="#343d39" text-anchor="middle" font-size="15" font-weight="600">Ancestral continuity</text><rect x="12" y="42" width="236" height="234" rx="3" fill="#efebdf" stroke="#343d39" stroke-width="3"/><rect x="81" y="89" width="98" height="114" rx="3" fill="#e0eadd" stroke="#2c7771" stroke-width="2"/><rect x="91" y="53" width="78" height="28" rx="3" fill="#dbc19c" stroke="#ad733a" stroke-width="1.5"/><text x="130" y="71" fill="#343d39" text-anchor="middle" font-size="10" font-weight="400">Founder</text><rect x="24" y="54" width="46" height="38" rx="3" fill="#f8f5ea" stroke="#343d39" stroke-width="1.4"/><rect x="34" y="66" width="26" height="14" rx="3" fill="#bdb5a1" stroke="#a29e8e" stroke-width="1.5"/><rect x="24" y="105" width="46" height="38" rx="3" fill="#f8f5ea" stroke="#343d39" stroke-width="1.4"/><rect x="34" y="117" width="26" height="14" rx="3" fill="#bdb5a1" stroke="#a29e8e" stroke-width="1.5"/><rect x="24" y="156" width="46" height="38" rx="3" fill="#f8f5ea" stroke="#343d39" stroke-width="1.4"/><rect x="34" y="168" width="26" height="14" rx="3" fill="#bdb5a1" stroke="#a29e8e" stroke-width="1.5"/><rect x="24" y="207" width="46" height="38" rx="3" fill="#f8f5ea" stroke="#343d39" stroke-width="1.4"/><rect x="34" y="219" width="26" height="14" rx="3" fill="#bdb5a1" stroke="#a29e8e" stroke-width="1.5"/><rect x="190" y="54" width="46" height="38" rx="3" fill="#f8f5ea" stroke="#343d39" stroke-width="1.4"/><rect x="200" y="66" width="26" height="14" rx="3" fill="#bdb5a1" stroke="#a29e8e" stroke-width="1.5"/><rect x="190" y="105" width="46" height="38" rx="3" fill="#f8f5ea" stroke="#343d39" stroke-width="1.4"/><rect x="200" y="117" width="26" height="14" rx="3" fill="#bdb5a1" stroke="#a29e8e" stroke-width="1.5"/><rect x="190" y="156" width="46" height="38" rx="3" fill="#f8f5ea" stroke="#343d39" stroke-width="1.4"/><rect x="200" y="168" width="26" height="14" rx="3" fill="#bdb5a1" stroke="#a29e8e" stroke-width="1.5"/><rect x="190" y="207" width="46" height="38" rx="3" fill="#f8f5ea" stroke="#343d39" stroke-width="1.4"/><rect x="200" y="219" width="26" height="14" rx="3" fill="#bdb5a1" stroke="#a29e8e" stroke-width="1.5"/><rect x="82" y="215" width="96" height="43" rx="3" fill="#f8f5ea" stroke="#343d39" stroke-width="1.5"/><text x="130" y="238" fill="#343d39" text-anchor="middle" font-size="11" font-weight="400">Assembly</text><text x="130" y="142" fill="#343d39" text-anchor="middle" font-size="11" font-weight="400">Ancestral</text><text x="130" y="156" fill="#343d39" text-anchor="middle" font-size="11" font-weight="400">court</text><path d="M130 291 V203 M130 89 V81" stroke="#2c7771" stroke-width="1.8" fill="none" stroke-dasharray="5 4"/></g><g transform="translate(582,0)"><text x="130" y="22" fill="#343d39" text-anchor="middle" font-size="15" font-weight="600">Hidden revelation</text><path d="M44 276 V205 H17 V130 H51 V61 H99 V42 H229 V98 H248 V276 Z" stroke="#343d39" stroke-width="3" fill="#efebdf" /><rect x="103" y="49" width="121" height="67" rx="3" fill="#e5d9eb" stroke="#79658f" stroke-width="2"/><rect x="56" y="130" width="84" height="56" rx="3" fill="#f8f5ea" stroke="#343d39" stroke-width="1.5"/><rect x="157" y="130" width="81" height="56" rx="3" fill="#f8f5ea" stroke="#343d39" stroke-width="1.5"/><rect x="91" y="219" width="104" height="44" rx="3" fill="#f8f5ea" stroke="#343d39" stroke-width="1.5"/><circle cx="165" cy="72" r="9" fill="#79658f" stroke="none"/><text x="165" y="101" fill="#343d39" text-anchor="middle" font-size="11" font-weight="400">Hidden sanctum</text><text x="98" y="154" fill="#343d39" text-anchor="middle" font-size="10" font-weight="400">Revelation</text><text x="197" y="154" fill="#343d39" text-anchor="middle" font-size="10" font-weight="400">Preparation</text><text x="143" y="246" fill="#343d39" text-anchor="middle" font-size="11" font-weight="400">Initiates’ hall</text><path d="M143 291 V241 H199 V157 H98 V130 H165 V116" stroke="#79658f" stroke-width="2" fill="none" stroke-dasharray="5 4"/></g></svg><figcaption>Open-sky worship, lineage commemoration and progressively restricted initiation generate different programs. Dashed lines indicate conceptual ritual movement. · Original conceptual illustration; not a generated experiment result.</figcaption></figure>
+<p>Three hypothetical contrasting faiths: celestial order favors astronomical observation and open sky; ancestral continuity favors lineage chambers, founder shrines and communal assembly; hidden revelation favors preparation, controlled thresholds and concealed sanctuaries. A syncretic branch could align ancestral chambers to constellations; an esoteric sect could conceal them underground while retaining alignment where its cosmology permits. Religious differences should cause different arrangements rather than recolor the same plan. Use actual route/access checks and role-specific functions; consider public worshippers, clergy, initiates, service workers and visitors where appropriate, not necessarily simulated individuals. A sanctum's location can be restricted without requiring universal physical centrality.</p>
+<h2>Domestic, civic and military interiors</h2>
+<table>
+<thead>
+<tr>
+  <th>Institution</th>
+  <th>Functional and cultural consequences</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Professional imperial garrison</td>
+  <td>Standardized barracks, central stores, administration, training courts</td>
+</tr>
+<tr>
+  <td>Clan military</td>
+  <td>Household compounds, lineage shrines, shared muster spaces</td>
+</tr>
+<tr>
+  <td>Religious military order</td>
+  <td>Communal accommodation, worship and initiation, restricted archives/sanctuaries</td>
+</tr>
+<tr>
+  <td>Merchant-funded militia</td>
+  <td>Distributed neighborhood muster/depot facilities</td>
+</tr>
+<tr>
+  <td>Magical military craft</td>
+  <td>Relevant containment, protected workshops, unusual training facilities</td>
+</tr>
+<tr>
+  <td>Household</td>
+  <td>Guest/reception, domestic, shared/private, storage, service and lineage functions as appropriate</td>
+</tr>
+<tr>
+  <td>Civic or guild institution</td>
+  <td>Assembly, office, public petition, archives, court, workshops or other actual activities</td>
+</tr>
+</tbody>
+</table>
+<p>Use functional requirements appropriate to the site rather than a universal room checklist. Shared architectural conventions should remain visible across different purposes. A garrison may share a culture's ascending courts and ancestral center while its layout is governed by training, accommodation and storage. Compare both building-first refinement (existing exterior footprint, entrances) and interior-first authoring where useful. An agent may investigate deferred structural representations that do not require immediate detailed geometry. Preserve accepted geometry when locked; diagnose unsatisfiable combinations rather than silently discarding constraints.</p>
+<h1 id="s09">09 · Mines and subterranean mapping</h1>
+<p>A mine is not a dungeon with ore decoration. Its organization is driven by deposit shape, geological structure, extraction technology, access and transport, support, water management, ventilation or a coherent magical equivalent, available labor/resources and economics. Different ownership and labor institutions can create meaningful physical differences while geology remains primary.</p>
+<table>
+<thead>
+<tr>
+  <th>Source</th>
+  <th>Influence</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Geology</td>
+  <td>Veins, lenses, strata, depth, groundwater, stability and target geometry</td>
+</tr>
+<tr>
+  <td>Technology/magic</td>
+  <td>Excavation technique, spans, shafts, haulage, support, containment</td>
+</tr>
+<tr>
+  <td>Economy</td>
+  <td>Extraction scale, processing and storage, exhausted workings</td>
+</tr>
+<tr>
+  <td>Governance</td>
+  <td>Unified operation vs separate claims, management and shared infrastructure</td>
+</tr>
+<tr>
+  <td>Culture</td>
+  <td>Worker organization, common facilities, inscriptions and construction conventions</td>
+</tr>
+<tr>
+  <td>Faith</td>
+  <td>Protective shrines, sacred deposits, prohibited workings</td>
+</tr>
+<tr>
+  <td>History</td>
+  <td>Extensions, old shafts, reworked levels, abandonments</td>
+</tr>
+</tbody>
+</table>
+<figure class="diagram"><div class="figtitle">Same approximate geology, different mining organization</div><svg role="img" aria-label="Same approximate geology, different mining organization" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 310"><title>Same approximate geology, different mining organization</title><g transform="translate(15,0)"><text x="195" y="24" fill="#343d39" text-anchor="middle" font-size="17" font-weight="600">Unified operation</text><path d="M12 62 Q85 48 170 58 T388 53" stroke="#343d39" stroke-width="2" fill="none" /><path d="M13 117 Q150 62 388 125 M13 210 Q160 147 388 214" stroke="#ad733a" stroke-width="18" fill="none" /><path d="M195 56 V270 M195 111 H77 L15 121 M195 111 H320 L387 125 M195 197 H77 L15 210 M195 197 H320 L387 214" stroke="#343d39" stroke-width="6" fill="none" /><rect x="164" y="150" width="62" height="30" rx="3" fill="#d7e5de" stroke="#2c7771" stroke-width="1.5"/><text x="195" y="168" fill="#343d39" text-anchor="middle" font-size="10" font-weight="400">Services</text><text x="196" y="290" fill="#343d39" text-anchor="middle" font-size="10" font-weight="400">Ochre: deposits  ·  Dark: workings  ·  Teal: facilities</text></g><g transform="translate(445,0)"><text x="195" y="24" fill="#343d39" text-anchor="middle" font-size="17" font-weight="600">Autonomous claims</text><path d="M12 62 Q85 48 170 58 T388 53" stroke="#343d39" stroke-width="2" fill="none" /><path d="M13 117 Q150 62 388 125 M13 210 Q160 147 388 214" stroke="#ad733a" stroke-width="18" fill="none" /><path d="M85 56 V111 H20 M85 111 V210 H20" stroke="#343d39" stroke-width="6" fill="none" /><rect x="71" y="75" width="28" height="18" rx="3" fill="#d7e5de" stroke="#2c7771" stroke-width="1.5"/><path d="M195 56 V103 H160 M195 103 V210 H160" stroke="#343d39" stroke-width="6" fill="none" /><rect x="181" y="75" width="28" height="18" rx="3" fill="#d7e5de" stroke="#2c7771" stroke-width="1.5"/><path d="M310 56 V115 H387 M310 115 V210 H387" stroke="#343d39" stroke-width="6" fill="none" /><rect x="296" y="75" width="28" height="18" rx="3" fill="#d7e5de" stroke="#2c7771" stroke-width="1.5"/><path d="M85 210 H310" stroke="#2c7771" stroke-width="1.8" fill="none" stroke-dasharray="5 4"/><text x="196" y="290" fill="#343d39" text-anchor="middle" font-size="10" font-weight="400">Ochre: deposits  ·  Dark: workings  ·  Teal: facilities</text></g></svg><figcaption>Geology remains primary; ownership and infrastructure agreements can change the network topology. · Original conceptual illustration; not a generated experiment result.</figcaption></figure>
+<p>Under comparable geology, a centralized operation may share principal shafts, haulage and service facilities; autonomous claims may use separate access and local facilities while negotiating selected interconnections. Neither is a fixed floor-plan type. Generate extraction target networks, access sites, route galleries and shafts under appropriate physical constraints; realize chambers, services and culturally meaningful features in context. Research layered or 3D spatial graphs, constrained routing, excavation growth and topology/geometry rather than relying on rectilinear house packing. Test support, drainage, access and capacity assumptions at the fidelity appropriate to the map and available technology. This is a fictional-world generator, not engineering-certified mining software.</p>
+<div class="imagegrid"><figure class="external"><a href="https://www.pinterest.com/pin/384846730650081407/"><img loading="lazy" src="https://i.pinimg.com/originals/1c/05/9b/1c059b6b5adb1c3bf887413d37e485a4.jpg" alt="Wieliczka salt mine cross-section" onerror="this.style.display='none';this.nextElementSibling.hidden=false"><span class="unavailable" hidden>External image unavailable — open source</span></a><figcaption><strong>Wieliczka salt mine cross-section</strong><br>Reference diagram via Pinterest; original illustrator not established. Prefer the linked official mine virtual tour for primary context. <a href="https://www.pinterest.com/pin/384846730650081407/">Source page ↗</a> · <a href="https://i.pinimg.com/originals/1c/05/9b/1c059b6b5adb1c3bf887413d37e485a4.jpg">Image ↗</a></figcaption></figure></div>
+<p>Wieliczka provides a real reference for sacred spaces embedded in industrial geography: the mine's official virtual tour documents miners' chapel traditions and sacred objects. The reference is useful because industrial function and religious/material identity coexist, not because every mine requires a chapel. Fantastical examples could include cultivated minerals, living roots as support, magically contained deposits and immense underground settlements. Such possibilities must retain intelligible relationships between extraction, organization, access and the world's established magic.</p>
+<h1 id="s10">10 · Ruins and historical spatial transformation</h1>
+<p>Ruins should be legible remnants of places, not independent random dungeons. Generate or reconstruct an original functional and architectural program, then transform relevant structures through history. A ruined monastery, imperial garrison, palace and mine retain different evidence even when similarly decayed. Retain enough identity, chronology and anchors to reconstruct deferred geometry deterministically where appropriate; no requirement to fully realize the original structure globally.</p>
+<table>
+<thead>
+<tr>
+  <th>Transformation</th>
+  <th>Spatial evidence</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Abandonment</td>
+  <td>Progressive decay, vegetation, obstructed circulation</td>
+</tr>
+<tr>
+  <td>Earthquake</td>
+  <td>Correlated fractures/collapse, displaced sections</td>
+</tr>
+<tr>
+  <td>Flooding</td>
+  <td>Sediment, erosion, submerged chambers, changed access</td>
+</tr>
+<tr>
+  <td>Fire</td>
+  <td>Material-dependent destruction rather than uniform removal</td>
+</tr>
+<tr>
+  <td>Dismantling</td>
+  <td>Salvaged materials, surviving foundations and altered boundaries</td>
+</tr>
+<tr>
+  <td>Repurposing</td>
+  <td>New partitions, entrances, facilities and circulation</td>
+</tr>
+<tr>
+  <td>Religious suppression/reform</td>
+  <td>Selective removal, reuse or reinterpretation of sacred features</td>
+</tr>
+<tr>
+  <td>Magical catastrophe</td>
+  <td>Coherent abnormal transformations specific to established magic</td>
+</tr>
+<tr>
+  <td>Burial/geological change</td>
+  <td>Partially preserved subterranean remains, inaccessible sections</td>
+</tr>
+</tbody>
+</table>
+<figure class="diagram"><div class="figtitle">Historical transformation of one original program</div><svg role="img" aria-label="Historical transformation of one original program" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 270"><title>Historical transformation of one original program</title><g transform="translate(12,0)"><text x="130" y="23" fill="#343d39" text-anchor="middle" font-size="16" font-weight="600">Original</text><rect x="26" y="46" width="208" height="200" rx="3" fill="#eae5d9" stroke="none" stroke-width="1.5"/><path d="M112 246 H26 V46 H234 V246 H148 M26 102 H234 M26 191 H234 M76 46 V102 M184 46 V102 M76 191 V246 M184 191 V246 M76 102 V191 M184 102 V191" stroke="#343d39" stroke-width="4" fill="none" /><rect x="116" y="61" width="28" height="15" rx="3" fill="#d9b97d" stroke="#ad733a" stroke-width="1.5"/><rect x="94" y="118" width="72" height="54" rx="3" fill="none" stroke="#2c7771" stroke-width="1.4"/><text x="130" y="147" fill="#343d39" text-anchor="middle" font-size="11" font-weight="400">Court</text><text x="130" y="91" fill="#343d39" text-anchor="middle" font-size="10" font-weight="400">Sanctuary</text></g><g transform="translate(297,0)"><text x="130" y="23" fill="#343d39" text-anchor="middle" font-size="16" font-weight="600">Abandoned</text><rect x="26" y="46" width="208" height="200" rx="3" fill="#eae5d9" stroke="none" stroke-width="1.5"/><path d="M112 246 H26 V218 M26 195 V46 H80 M104 46 H234 V89 M234 112 V164 M234 192 V246 H148 M26 102 H127 M154 102 H234 M26 191 H92 M117 191 H234 M76 46 V85 M184 46 V102 M76 191 V246 M184 191 V223 M76 122 V191 M184 102 V151" stroke="#343d39" stroke-width="4" fill="none" /><circle cx="42" cy="61" r="12" fill="#b9c8ac" stroke="#2c7771"/><circle cx="71" cy="125" r="11" fill="#b9c8ac" stroke="#2c7771"/><circle cx="178" cy="176" r="19" fill="#b9c8ac" stroke="#2c7771"/><circle cx="215" cy="216" r="16" fill="#b9c8ac" stroke="#2c7771"/><circle cx="129" cy="146" r="12" fill="#b9c8ac" stroke="#2c7771"/><path d="M83 45 l8 -4 7 8 -4 6 -9 2 Z" stroke="#a29e8e" stroke-width="1" fill="#b8b2a1" /><path d="M135 99 l8 -4 7 8 -4 6 -9 2 Z" stroke="#a29e8e" stroke-width="1" fill="#b8b2a1" /><path d="M228 173 l8 -4 7 8 -4 6 -9 2 Z" stroke="#a29e8e" stroke-width="1" fill="#b8b2a1" /><path d="M97 186 l8 -4 7 8 -4 6 -9 2 Z" stroke="#a29e8e" stroke-width="1" fill="#b8b2a1" /><path d="M20 201 l8 -4 7 8 -4 6 -9 2 Z" stroke="#a29e8e" stroke-width="1" fill="#b8b2a1" /><rect x="116" y="61" width="28" height="15" rx="3" fill="#d9b97d" stroke="#ad733a" stroke-width="1.5"/><rect x="94" y="118" width="72" height="54" rx="3" fill="none" stroke="#2c7771" stroke-width="1.4"/><text x="130" y="147" fill="#343d39" text-anchor="middle" font-size="11" font-weight="400">Court</text><text x="130" y="91" fill="#343d39" text-anchor="middle" font-size="10" font-weight="400">Sanctuary</text></g><g transform="translate(582,0)"><text x="130" y="23" fill="#343d39" text-anchor="middle" font-size="16" font-weight="600">Reoccupied</text><rect x="26" y="46" width="208" height="200" rx="3" fill="#eae5d9" stroke="none" stroke-width="1.5"/><path d="M112 246 H26 V218 M26 195 V46 H80 M104 46 H234 V89 M234 112 V164 M234 192 V246 H148 M26 102 H127 M154 102 H234 M26 191 H92 M117 191 H234 M76 46 V85 M184 46 V102 M76 191 V246 M184 191 V223 M76 122 V191 M184 102 V151" stroke="#343d39" stroke-width="4" fill="none" /><circle cx="42" cy="61" r="12" fill="#b9c8ac" stroke="#2c7771"/><circle cx="71" cy="125" r="11" fill="#b9c8ac" stroke="#2c7771"/><circle cx="178" cy="176" r="19" fill="#b9c8ac" stroke="#2c7771"/><circle cx="215" cy="216" r="16" fill="#b9c8ac" stroke="#2c7771"/><circle cx="129" cy="146" r="12" fill="#b9c8ac" stroke="#2c7771"/><path d="M83 45 l8 -4 7 8 -4 6 -9 2 Z" stroke="#a29e8e" stroke-width="1" fill="#b8b2a1" /><path d="M135 99 l8 -4 7 8 -4 6 -9 2 Z" stroke="#a29e8e" stroke-width="1" fill="#b8b2a1" /><path d="M228 173 l8 -4 7 8 -4 6 -9 2 Z" stroke="#a29e8e" stroke-width="1" fill="#b8b2a1" /><path d="M97 186 l8 -4 7 8 -4 6 -9 2 Z" stroke="#a29e8e" stroke-width="1" fill="#b8b2a1" /><path d="M20 201 l8 -4 7 8 -4 6 -9 2 Z" stroke="#a29e8e" stroke-width="1" fill="#b8b2a1" /><rect x="116" y="61" width="28" height="15" rx="3" fill="#d9b97d" stroke="#ad733a" stroke-width="1.5"/><rect x="94" y="118" width="72" height="54" rx="3" fill="none" stroke="#2c7771" stroke-width="1.4"/><text x="130" y="147" fill="#343d39" text-anchor="middle" font-size="11" font-weight="400">Court</text><text x="130" y="91" fill="#343d39" text-anchor="middle" font-size="10" font-weight="400">Sanctuary</text><rect x="30" y="107" width="42" height="80" rx="3" fill="#dfcda9" stroke="#ad733a" stroke-width="2"/><rect x="188" y="195" width="42" height="47" rx="3" fill="#dfcda9" stroke="#ad733a" stroke-width="2"/><rect x="98" y="196" width="63" height="25" rx="3" fill="#dfcda9" stroke="#ad733a" stroke-width="2"/><path d="M51 148 L130 148 L130 208 L208 218" stroke="#ad733a" stroke-width="2" fill="none" stroke-dasharray="5 4"/></g></svg><figcaption>Surviving court and sanctuary retain evidence of the original use; collapse, vegetation and later occupation alter the present map. · Original conceptual illustration; not a generated experiment result.</figcaption></figure>
+<p>A deserted observatory-temple could later be occupied by bandits or a different religious community; surviving alignments, inscriptions and court structure may indicate original identity while contemporary partitions express new use. An extinct civilization's aesthetics may remain in ruins and be recognizable elsewhere. Original function need not be perfectly inferable: incomplete or contradictory evidence is legitimate. Apply transformations to meaningful elements and correlated regions, not independent per-wall noise. Historical processes can be generated retrospectively when consistent with established facts; no full temporal simulation requirement. Compare the same original structure under different causes and histories, and distinct originals under the same transformation. Check that reoccupation changes effective access and function, and that later refinement preserves historical evidence.</p>
+<div class="imagegrid"><figure class="external"><a href="https://cambodianess.com/article/ta-prohm-how-the-tree-temple-grew-over-six-phases-of-construction"><img loading="lazy" src="https://img.cambodianess.com/uploads/news/Screenshot%20%28494%29_1766667895.png" alt="Ta Prohm historical construction phase" onerror="this.style.display='none';this.nextElementSibling.hidden=false"><span class="unavailable" hidden>External image unavailable — open source</span></a><figcaption><strong>Ta Prohm historical construction phase</strong><br>Plan by Olivier Cunin, provided by Apsara National Authority, via Cambodianess. Complex architecture evolves across construction phases. <a href="https://cambodianess.com/article/ta-prohm-how-the-tree-temple-grew-over-six-phases-of-construction">Source page ↗</a> · <a href="https://img.cambodianess.com/uploads/news/Screenshot%20%28494%29_1766667895.png">Image ↗</a></figcaption></figure><figure class="external"><a href="https://angkorwattraveltours.com/angkor-wat-temples/angkor-wat-temple-maps"><img loading="lazy" src="https://angkorwattraveltours.com/images/templemaps/ta_prohm-map.jpg" alt="Ta Prohm site map" onerror="this.style.display='none';this.nextElementSibling.hidden=false"><span class="unavailable" hidden>External image unavailable — open source</span></a><figcaption><strong>Ta Prohm site map</strong><br>Angkor Wat Travel Tours. Surviving galleries, gates and overgrowth illustrate archaeological legibility. <a href="https://angkorwattraveltours.com/angkor-wat-temples/angkor-wat-temple-maps">Source page ↗</a> · <a href="https://angkorwattraveltours.com/images/templemaps/ta_prohm-map.jpg">Image ↗</a></figcaption></figure></div>
+<h1 id="s11">11 · Worked cross-scale example: the Ascending Houses</h1>
+<p><strong>Illustrative hypothetical civilization, not a required culture or template.</strong> Large ancestral houses share authority through lineage councils. A dominant faith regards flowing water as a carrier of ancestral memory. Elevation expresses spiritual significance; enclosed courts express continuity and collective identity. Architectural traditions favor terracing, inward courts, carved branching water motifs and framed views of sacred mountains. This combines cultural, governmental, religious and aesthetic characteristics without making them inseparable.</p>
+<figure class="diagram"><div class="figtitle">The Ascending Houses: recurring meaning across map contexts</div><svg role="img" aria-label="The Ascending Houses: recurring meaning across map contexts" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 225"><title>The Ascending Houses: recurring meaning across map contexts</title><rect x="15" y="26" width="154" height="180" rx="3" fill="#faf8ef" stroke="#a29e8e" stroke-width="1.5"/><text x="92" y="47" fill="#343d39" text-anchor="middle" font-size="15" font-weight="600">Polity</text><circle cx="55" cy="86" r="27" fill="#e5eadc" stroke="#2c7771"/><circle cx="55" cy="86" r="5" fill="#2c7771" stroke="none"/><circle cx="125" cy="91" r="27" fill="#e5eadc" stroke="#2c7771"/><circle cx="125" cy="91" r="5" fill="#2c7771" stroke="none"/><circle cx="85" cy="151" r="27" fill="#e5eadc" stroke="#2c7771"/><circle cx="85" cy="151" r="5" fill="#2c7771" stroke="none"/><path d="M55 86 L125 91 L85 151 Z" stroke="#527b9c" stroke-width="2" fill="none" stroke-dasharray="5 4"/><text x="92" y="191" fill="#343d39" text-anchor="middle" font-size="9.5" font-weight="400">House seats and territories</text><rect x="185" y="26" width="154" height="180" rx="3" fill="#faf8ef" stroke="#a29e8e" stroke-width="1.5"/><text x="262" y="47" fill="#343d39" text-anchor="middle" font-size="15" font-weight="600">City</text><rect x="205" y="78" width="114" height="24" rx="3" fill="#e1ddca" stroke="#343d39" stroke-width="1.5"/><rect x="225" y="83" width="72" height="13" rx="3" fill="#c7dfd8" stroke="#2c7771" stroke-width="1.5"/><rect x="219" y="105" width="86" height="24" rx="3" fill="#e1ddca" stroke="#343d39" stroke-width="1.5"/><rect x="239" y="110" width="44" height="13" rx="3" fill="#c7dfd8" stroke="#2c7771" stroke-width="1.5"/><rect x="233" y="132" width="58" height="24" rx="3" fill="#e1ddca" stroke="#343d39" stroke-width="1.5"/><rect x="253" y="137" width="16" height="13" rx="3" fill="#c7dfd8" stroke="#2c7771" stroke-width="1.5"/><path d="M262 69 V176" stroke="#527b9c" stroke-width="3" fill="none" stroke-dasharray="5 4"/><text x="262" y="191" fill="#343d39" text-anchor="middle" font-size="9.5" font-weight="400">Terraced house precincts</text><rect x="355" y="26" width="154" height="180" rx="3" fill="#faf8ef" stroke="#a29e8e" stroke-width="1.5"/><text x="432" y="47" fill="#343d39" text-anchor="middle" font-size="15" font-weight="600">Temple</text><rect x="375" y="70" width="114" height="27" rx="3" fill="#e7ddc4" stroke="#343d39" stroke-width="1.5"/><rect x="415" y="76" width="34" height="14" rx="3" fill="#acd1d2" stroke="#527b9c" stroke-width="1.5"/><rect x="390" y="100" width="84" height="27" rx="3" fill="#e7ddc4" stroke="#343d39" stroke-width="1.5"/><rect x="423" y="106" width="18" height="14" rx="3" fill="#acd1d2" stroke="#527b9c" stroke-width="1.5"/><rect x="405" y="130" width="54" height="27" rx="3" fill="#e7ddc4" stroke="#343d39" stroke-width="1.5"/><rect x="431" y="136" width="2" height="14" rx="3" fill="#acd1d2" stroke="#527b9c" stroke-width="1.5"/><path d="M432 62 V172" stroke="#527b9c" stroke-width="2" fill="none" stroke-dasharray="5 4"/><text x="432" y="191" fill="#343d39" text-anchor="middle" font-size="9.5" font-weight="400">Ascending water courts</text><rect x="525" y="26" width="154" height="180" rx="3" fill="#faf8ef" stroke="#a29e8e" stroke-width="1.5"/><text x="602" y="47" fill="#343d39" text-anchor="middle" font-size="15" font-weight="600">Mine</text><path d="M565 65 V155 H545 M602 65 V140 H627 M645 65 V155 H666 M565 112 H645" stroke="#343d39" stroke-width="5" fill="none" /><circle cx="602" cy="112" r="9" fill="#2c7771" stroke="none"/><text x="602" y="191" fill="#343d39" text-anchor="middle" font-size="9.5" font-weight="400">Lineage workings</text><rect x="695" y="26" width="154" height="180" rx="3" fill="#faf8ef" stroke="#a29e8e" stroke-width="1.5"/><text x="772" y="47" fill="#343d39" text-anchor="middle" font-size="15" font-weight="600">Ruin</text><path d="M715 79 H767 M781 79 H829 V104 M729 111 H815 V135 M743 142 H786 M797 142 H801 V165" stroke="#343d39" stroke-width="4" fill="none" /><circle cx="731" cy="92" r="12" fill="#c3cfae" stroke="#2c7771"/><circle cx="807" cy="145" r="13" fill="#c3cfae" stroke="#2c7771"/><text x="772" y="191" fill="#343d39" text-anchor="middle" font-size="9.5" font-weight="400">Surviving stepped foundations</text></svg><figcaption>Shared lineage institutions, water symbolism and elevation conventions express themselves differently by function and scale. · Original conceptual illustration; not a generated experiment result.</figcaption></figure>
+<table>
+<thead>
+<tr>
+  <th>Context</th>
+  <th>Expression of the same identity</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>World</td>
+  <td>Related peoples recognize branches of ancestral traditions</td>
+</tr>
+<tr>
+  <td>Polity</td>
+  <td>Semi-autonomous house territories organized around lineage centers</td>
+</tr>
+<tr>
+  <td>Region</td>
+  <td>Sacred springs, estates, pilgrim routes, house-operated mines</td>
+</tr>
+<tr>
+  <td>City</td>
+  <td>Several house precincts, shared council complex, elevated sacred centers</td>
+</tr>
+<tr>
+  <td>Street</td>
+  <td>Enclosed compounds, communal courts, protected water channels</td>
+</tr>
+<tr>
+  <td>Temple</td>
+  <td>Ascending ritual courts, water sanctuaries and ancestral chambers</td>
+</tr>
+<tr>
+  <td>Residence</td>
+  <td>Shared family spaces, lineage shrines and controlled access</td>
+</tr>
+<tr>
+  <td>Garrison</td>
+  <td>House-specific quarters around a common muster court</td>
+</tr>
+<tr>
+  <td>Mine</td>
+  <td>Lineage-operated workings, shared facilities, protective water shrines</td>
+</tr>
+<tr>
+  <td>Ruin</td>
+  <td>Stepped foundations, ancestral inscriptions and damaged waterworks</td>
+</tr>
+</tbody>
+</table>
+<p>Test several perturbations: related descendants retain water motifs but change kinship rules; a new faith adopts old house architecture yet rejects water worship; a conquering polity centralizes administrative seats without erasing old courts; arid terrain encourages symbolic water substitutes or different ritual arrangements; a local reroll changes geometry but preserves meaningful court relationships. A different civilization may share the house-based governance without sharing religion, geography or aesthetics. Do not introduce an Ascending Houses special-case generator. The value lies in generalizable, composable relationships and diverse realizations.</p>
+<h1 id="s12">12 · Morphological distillation, refinement and authoring</h1>
+<table>
+<thead>
+<tr>
+  <th>Qualitative generation</th>
+  <th>Morphological distillation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Generates meaning and institutional/functional relationships</td>
+  <td>Learns/constructs distributions of forms and structures</td>
+</tr>
+<tr>
+  <td>Determines which institutions should connect and why</td>
+  <td>Characterizes network shape, branching and curves</td>
+</tr>
+<tr>
+  <td>Establishes spatial conventions and ritual requirements</td>
+  <td>Samples coherent geometric variants of those conventions</td>
+</tr>
+<tr>
+  <td>Expresses function and role</td>
+  <td>Provides plausible form and correlated character</td>
+</tr>
+<tr>
+  <td>Preserves semantic constraints</td>
+  <td>Provides conditional stochastic realization</td>
+</tr>
+</tbody>
+</table>
+<p>They overlap in graph grammars, patterns, structural motifs and conditional models. A culture may favor indirect court access; a learned profile can produce diverse physical realizations while preserving the role-specific relation. Offline teachers might use expensive constrained synthesis, author exemplars or high-budget simulations. Distill efficient conditional samplers where useful; do not lose access guarantees or identity in exchange for visual resemblance. A profile is not a whole engine per feature. Use meaningful higher-order topology, joint distributions, conditional variation and shared realizations; avoid homogenizing motifs through averaging. No requirement to use ML or fit real-world peoples as if traits were inherent. The existing noise research handles discovery, fitting and sampling; this research handles semantic causes and evaluation, coordinating overlaps rather than duplicating catalogs.</p>
+<p>Authoring can target a culture's architectural conventions, institutions or beliefs instead of manually specifying every city and building. Illustrative controls include distributed vs centralized authority, private household vs communal compound, integrated vs separated sacred space, organic vs formal architecture, intimate vs monumental public space, and traditions such as ancestral courts, sacred waterworks, ceremonial axes, living architecture or underground sanctuaries. These are examples, not a UI schema or a mandate to make everything a slider. Users may directly require temples around sacred trees or specify ownership customs. Preserve the distinction between requirements, preferences and generation freedom. Rerolling a local physical realization should not silently change its faith or polity; changing faith can legitimately change selected spatial relationships; accepted structures and authored exceptions should survive where applicable. Establish what coarse-scale identity and constraints must be retained versus what finer-scale geometry is free to develop. No requirement for global fine-resolution realization.</p>
+<h1 id="s13">13 · Research implementation and evaluation</h1>
+<p>This is a design-level plan to be adapted by the responsible implementing agent. It requires working research artifacts, actual maps and comparative evidence; it does not prescribe code layout, schema, universal DSL, broad production rewrite, rollout, UI, orchestration framework or a mandatory algorithm stack. Phases can overlap and small early vertical slices should inform foundations. Research may reject an approach, provided concrete evidence and useful findings are delivered. Preserve substantive capabilities rather than reducing everything to scalar coefficients or complete templates.</p>
+<h2>Controlled experimental matrix</h2>
+<table>
+<thead>
+<tr>
+  <th>Hold constant</th>
+  <th>Change</th>
+  <th>Observe</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Terrain, population opportunities</td>
+  <td>Governance</td>
+  <td>Authority networks, jurisdiction, infrastructure, regional and city relationships</td>
+</tr>
+<tr>
+  <td>Terrain and population</td>
+  <td>Cultural conventions</td>
+  <td>Urban anchors, circulation, compounds, prominence, accessibility</td>
+</tr>
+<tr>
+  <td>Architectural tradition</td>
+  <td>Function/site</td>
+  <td>Recognizable shared conventions without identical footprints</td>
+</tr>
+<tr>
+  <td>Culture</td>
+  <td>Faith/ritual</td>
+  <td>Sacred organization, space use and meaningful differences</td>
+</tr>
+<tr>
+  <td>Deposit and technology</td>
+  <td>Mining institution</td>
+  <td>Shared vs autonomous networks, service/access organization</td>
+</tr>
+<tr>
+  <td>Original structure</td>
+  <td>Historical cause</td>
+  <td>Distinct damage/reuse signatures and surviving identity</td>
+</tr>
+<tr>
+  <td>Cultural identity</td>
+  <td>Seed/local geography</td>
+  <td>Diversity within a coherent family; context adaptation</td>
+</tr>
+<tr>
+  <td>Geometry/appearance</td>
+  <td>Semantic program</td>
+  <td>Difference between visually similar but institutionally distinct places</td>
+</tr>
+</tbody>
+</table>
+<p>Use current generation and/or geometry-only baselines. Inspect unlabeled maps before reading the underlying semantics, then verify intended role relationships, anchors and constraints. Evaluate multiple seeds and held-out contexts, not a single handpicked exemplar. Metrics may include reachability and role-specific access, depth, integration/choice, visibility, network hierarchy, jurisdiction overlap, boundary fidelity, geometric validity, capacity, cultural-family recognizability, intra-family diversity, runtime and memory. These are candidate observations, not a mandatory benchmark suite. The visual and domain judgment is primary: statistical separation alone cannot establish an interesting city. Record failures and tradeoffs, including impossible geometry, formulaic layouts, superficial cosmetic differences, overly deterministic associations, cultural stereotypes, averaging, lost identity, excessive cost and unhelpful generalization. Revise or discard unsuccessful mechanisms. Avoid requiring every possible tradition in every phase.</p>
+<h2>Research hypotheses</h2>
+<ol>
+<li>Semantic programs produce map differences that remain recognizable without labels or cosmetic palettes; reject if maps are structurally interchangeable or differences can be achieved through trivial parameter changes.</li>
+<li>Typed relational representations permit meaningful cross-domain coherence without a universal schema; revise if they become a generic bag of edges with no domain meaning or an explosion of per-culture special cases.</li>
+<li>Shared architectural conventions produce recognizable families across disparate functions; reject overly rigid grammar families that merely reproduce fixed plans.</li>
+<li>Ritual structure can generate novel valid temple plans that materially support actual practices; reject if ritual merely selects a predefined temple layout.</li>
+<li>Functional industrial networks and cultural institutions can both influence mines without either overriding geology/technology; reject if mines resemble generic dungeons or ownership only changes labels.</li>
+<li>Historical transformations preserve legible original function while producing distinct present conditions; reject independent damage noise or inability to reconstruct consistent earlier identity.</li>
+<li>Deferred realization and conditional samplers preserve accepted anchors and semantics at useful costs; revise if they require globally fine generation or silently break constraints.</li>
+</ol>
+<h1 id="s14">14 · Sulion research plan and acceptance</h1>
+<p>Authoritative active plan: <a href="https://sulion.services.ahara.io/?plan=8dcdc6de-7fa5-44c1-b23d-c1fb6d20f92f">Qualitative cultural generation and semantic spatial synthesis</a>. Repository: vellum-and-vector. The plan was created separately with nine pending phases and explicit acceptance criteria. Existing plans and datasets were not changed. This section mirrors its design intent; consult Sulion for current status and edits rather than treating this HTML as an independently maintained plan.</p>
+<article class="phase"><div class="phasehead"><span>PHASE 01</span><a href="https://sulion.services.ahara.io/?plan=8dcdc6de-7fa5-44c1-b23d-c1fb6d20f92f&amp;phase=7088e7e7-fedb-4fd6-b383-c8a9d6bb3484">Open in Sulion ↗</a></div><h3>Research foundations and semantic-spatial hypotheses</h3><p>Study Johnson, cultural systems, institutional grammar, space syntax, architectural pattern languages, shape/graph grammars and functional layout synthesis. Read current V2 ADRs, Walk vows, WorldChronicle, Cultures, polity, faith, CityCharter and city/street contracts; identify semantic gaps and reusable mechanisms. Construct contrasting authored fixtures and geometry-only controls.</p><div class="accept"><strong>Acceptance outcome</strong><p>Working research fixtures and baseline maps; source-grounded hypotheses identify semantic gaps and candidate mechanisms, with observations that would support or reject them. Current ADRs and catalogs reviewed before consequential integration decisions.</p></div></article><article class="phase"><div class="phasehead"><span>PHASE 02</span><a href="https://sulion.services.ahara.io/?plan=8dcdc6de-7fa5-44c1-b23d-c1fb6d20f92f&amp;phase=eae1993b-4086-4f64-84c8-61d429084103">Open in Sulion ↗</a></div><h3>Generative cultural, governmental and religious semantics</h3><p>Prototype deterministic compositional ideals, institutions, authority, kinship/property, cosmology, ritual, organization and material conventions. Investigate typed relationships, dependencies, grammars, inheritance, divergence and borrowing. Preserve ancestry, identity, culture, faith, polity and local institutions, including minority affiliations and tensions.</p><div class="accept"><strong>Acceptance outcome</strong><p>Seeded samples show related but distinct cultures, independent governance/faith composition, and concrete relationships that downstream layout prototypes consume. Changing a meaningful convention changes a spatial program rather than only a label; novel combinations and exceptions remain possible.</p></div></article><article class="phase"><div class="phasehead"><span>PHASE 03</span><a href="https://sulion.services.ahara.io/?plan=8dcdc6de-7fa5-44c1-b23d-c1fb6d20f92f&amp;phase=6105e612-f4d7-4700-adcb-81774cc74a9d">Open in Sulion ↗</a></div><h3>Institutional geography and polity layout</h3><p>Generate contrasting networks, seats, jurisdiction, estates, administrative divisions, infrastructure and sacred/economic networks. Explore constrained partitioning, catchment, site assignment and overlapping/nonterritorial authority. Exercise existing regional products.</p><div class="accept"><strong>Acceptance outcome</strong><p>Actual polity/region maps under comparable conditions exhibit distinct authority and infrastructure organization, including overlapping jurisdiction where relevant. Verify institutional relationships and geography; compare with baseline and show variation within each configuration.</p></div></article><article class="phase"><div class="phasehead"><span>PHASE 04</span><a href="https://sulion.services.ahara.io/?plan=8dcdc6de-7fa5-44c1-b23d-c1fb6d20f92f&amp;phase=0b7ea11a-9795-46dc-a0bd-453470c44dc0">Open in Sulion ↗</a></div><h3>Cultural city programs and spatial composition</h3><p>Use CityCharter, city-program and regional anchors. Explore activity graphs, access, prominence, ritual routes, polycentric organization, compound and parcel conventions. Translate into terrain-responsive layouts and compare with morphology-only controls. Preserve threshold and district boundaries.</p><div class="accept"><strong>Acceptance outcome</strong><p>Actual city maps show recognizable semantic differences without labels or palette changes. Verify intended anchors, access/route relations and terrain fit; rerolls vary geometry while retaining identity. Compare with current/morphology-only baselines and preserve applicable refinement constraints.</p></div></article><article class="phase"><div class="phasehead"><span>PHASE 05</span><a href="https://sulion.services.ahara.io/?plan=8dcdc6de-7fa5-44c1-b23d-c1fb6d20f92f&amp;phase=6ff2d7ac-9899-42e1-82a3-19f11d7cffcd">Open in Sulion ↗</a></div><h3>Architectural traditions and coherent aesthetic families</h3><p>Research Alexander patterns, Palladian/CGA grammar, construction, motifs and role-sensitive ornament. Generate reusable conventions across streets, compounds and building functions. Explore stylistic inheritance, borrowing and exaggerated realism.</p><div class="accept"><strong>Acceptance outcome</strong><p>Generated architectural families span several functions and sites, with recognizable shared conventions, contextual variation and meaningful stylistic divergence. Demonstrate spatial and aesthetic coherence without hardcoded complete culture/building templates.</p></div></article><article class="phase"><div class="phasehead"><span>PHASE 06</span><a href="https://sulion.services.ahara.io/?plan=8dcdc6de-7fa5-44c1-b23d-c1fb6d20f92f&amp;phase=ea5059db-ffa4-4cfa-9568-4b2bd77fd4fa">Open in Sulion ↗</a></div><h3>Functional interiors and sacred spatial synthesis</h3><p>Prototype program-to-layout synthesis: actual function, access, adjacency, separation, visibility, capacity and anchors. Research graph-conditioned floor plans, packing, subdivision and bounded optimization. Temples provide a clean test; also generate domestic, civic and garrison interiors.</p><div class="accept"><strong>Acceptance outcome</strong><p>Usable floor-plan maps for contrasting ritual programs plus domestic, civic and military functions. Verify connectivity, role-specific access, capacity and footprint/entrance consistency where fixed. Compare alternate layouts and report solver limits and measured costs.</p></div></article><article class="phase"><div class="phasehead"><span>PHASE 07</span><a href="https://sulion.services.ahara.io/?plan=8dcdc6de-7fa5-44c1-b23d-c1fb6d20f92f&amp;phase=aacf6763-4e29-4104-9226-4bb6d8fde66d">Open in Sulion ↗</a></div><h3>Industrial and subterranean spatial generation</h3><p>Ground mines in deposits, excavation, haulage, support, drainage/ventilation, ownership, workers and local tradition. Compare unified and separate claims. Explore layered/3D graphs and relevant geometry, including fantastical mechanisms.</p><div class="accept"><strong>Acceptance outcome</strong><p>Actual mine maps respect extraction targets and feasible access/transport/support assumptions appropriate to their technology; different ownership produces meaningful organizational differences under comparable geology. Show an unfamiliar coherent variant and evaluate multilevel representation.</p></div></article><article class="phase"><div class="phasehead"><span>PHASE 08</span><a href="https://sulion.services.ahara.io/?plan=8dcdc6de-7fa5-44c1-b23d-c1fb6d20f92f&amp;phase=1436567a-d1f3-4a57-888b-4f665c3cc5a6">Open in Sulion ↗</a></div><h3>Historical transformations and ruins</h3><p>Explore reconstructible original programs and faithful abandonment, collapse, erosion, inundation, salvage, reuse, religious alteration and magical catastrophes. Test temple, mine and garrison ruins, including lazy realization.</p><div class="accept"><strong>Acceptance outcome</strong><p>Original and transformed maps show reproducible, cause-sensitive changes and recognizable surviving function/cultural evidence; reoccupation can alter access and use. Demonstrate deferred reconstruction without requiring globally realized interiors.</p></div></article><article class="phase"><div class="phasehead"><span>PHASE 09</span><a href="https://sulion.services.ahara.io/?plan=8dcdc6de-7fa5-44c1-b23d-c1fb6d20f92f&amp;phase=ad42a2ef-6726-42ea-936c-0f0d93c7b0e7">Open in Sulion ↗</a></div><h3>Cross-scale coherence and research synthesis</h3><p>Demonstrate polity, city, street, functional interiors and remnants from a coherent civilization. Compare related cultures, independent faiths and rerolls; measure validity, recognition, variation, control, refinement and runtime. Coordinate with morphological distillation.</p><div class="accept"><strong>Acceptance outcome</strong><p>Integrated map ensemble demonstrates cross-scale identity, independent faith/governance variation, meaningful local rerolls and constraint preservation. Report comparative evidence, runtime and limitations; deliver reusable research implementations and recommended integration scope without mandating a production rewrite.</p></div></article>
+<h1 id="s15">15 · References and further reading</h1>
+<p>The bibliography combines direct research precedents, sources from the earlier field survey, and research leads. It is not a systematic literature review or a source-code audit. References should be read and validated by implementing agents before consequential decisions. External reference images are separately credited alongside their figures; they illustrate observed forms or published work rather than generated V&amp;V results.</p>
+<div class="reference"><span class="refnum">01</span><div><strong>Mark R. Johnson</strong> · <a href="https://www.cs.kent.ac.uk/events/2015/AISB2015/proceedings/aiAndGames/AI-games-15_submission_01--MarkJohnson-modelling.pdf">Modelling Cultural, Religious and Political Affiliation in AI Decision-Making (2015) ↗</a><p>Primary inspiration: qualitative affiliations affect behavior and material expression.</p></div></div><div class="reference"><span class="refnum">02</span><div><strong>Johnson</strong> · <a href="https://www.markrjohnsongames.com/games/ultima-ratio-regum/">Ultima Ratio Regum ↗</a><p>Procedural cultural world as interpretable evidence.</p></div></div><div class="reference"><span class="refnum">03</span><div><strong>Johnson</strong> · <a href="https://www.markrjohnsongames.com/2021/05/20/procedural-cult-generation/">Procedural cult generation ↗</a><p>Research lead: religious organization and generated worship spaces.</p></div></div><div class="reference"><span class="refnum">04</span><div><strong>Johnson</strong> · <a href="https://www.markrjohnsongames.com/2026/05/11/ultima-ratio-regum-0-11-update-59-local-map-clues-implementation-part-1/">Local map clues, part 1 (2026) ↗</a><p>Reference for deferred, consistent spatial detail.</p></div></div><div class="reference"><span class="refnum">05</span><div><strong>Johnson</strong> · <a href="https://www.markrjohnsongames.com/2026/05/25/ultima-ratio-regum-0-11-update-60-local-map-clues-implementation-part-2/">Local map clues, part 2 (2026) ↗</a><p>Implementation challenges of linking clues and generation.</p></div></div><div class="reference"><span class="refnum">06</span><div><strong>Hillier &amp; Hanson</strong> · <a href="https://doi.org/10.1017/CBO9780511597237">The Social Logic of Space (1984) ↗</a><p>Foundational spatial configuration and social relations.</p></div></div><div class="reference"><span class="refnum">07</span><div><strong>Alexander et al.</strong> · <a href="https://www.patternlanguage.com/">A Pattern Language (1977) ↗</a><p>Recurring contextual spatial patterns across scales.</p></div></div><div class="reference"><span class="refnum">08</span><div><strong>Stiny &amp; Mitchell</strong> · <a href="https://doi.org/10.1068/b050005">The Palladian Grammar (1978) ↗</a><p>Formal grammar for architectural family variation.</p></div></div><div class="reference"><span class="refnum">09</span><div><strong>Müller et al.</strong> · <a href="https://www.peterwonka.net/Publications/pdfs/2006.SG.Mueller.ProceduralModelingOfBuildings.final.pdf">Procedural Modeling of Buildings (2006) ↗</a><p>Hierarchical shape grammar.</p></div></div><div class="reference"><span class="refnum">10</span><div><strong>Merrell, Schkufza &amp; Koltun</strong> · <a href="https://vladlen.info/publications/computer-generated-residential-building-layouts/">Computer-Generated Residential Building Layouts (2010) ↗</a><p>Probabilistic programs and geometric realization.</p></div></div><div class="reference"><span class="refnum">11</span><div><strong>Dormans</strong> · <a href="https://pcgworkshop.com/archive/dormans2010adventures.pdf">Adventures in Level Design (2010) ↗</a><p>Logical structure versus spatial arrangement.</p></div></div><div class="reference"><span class="refnum">12</span><div><strong>Karavolos, Bouwer &amp; Bidarra</strong> · <a href="https://publications.graphics.tudelft.nl/papers/261">Mixed-initiative design of game levels ↗</a><p>Graph-based mission/space generation research lead.</p></div></div><div class="reference"><span class="refnum">13</span><div><strong>Hu et al.</strong> · <a href="https://vcc.tech/research/2020/Graph2Plan">Graph2Plan (2020) ↗</a><p>Graph and boundary-conditioned floor plans.</p></div></div><div class="reference"><span class="refnum">14</span><div><strong>Crawford &amp; Ostrom</strong> · <a href="https://institutionalgrammar.org/">Institutional Grammar research initiative ↗</a><p>Structured representation of institutional statements.</p></div></div><div class="reference"><span class="refnum">15</span><div><strong>Ostrom</strong> · <a href="https://doi.org/10.1017/CBO9780511807763">Governing the Commons (1990) ↗</a><p>Collective resource institutions and alternatives to centralization.</p></div></div><div class="reference"><span class="refnum">16</span><div><strong>Axelrod</strong> · <a href="https://doi.org/10.1177/0022002797041002001">The Dissemination of Culture (1997) ↗</a><p>Local convergence and global differentiation.</p></div></div><div class="reference"><span class="refnum">17</span><div><strong>Cultural evolution review</strong> · <a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC8126454/">Foundations of cultural evolution ↗</a><p>Cultural transmission and change.</p></div></div><div class="reference"><span class="refnum">18</span><div><strong>Cultural evolution text</strong> · <a href="https://www.cambridge.org/core/books/cultural-evolution-from-minimal-principles/dynamics-of-cultural-systems/DF8D1E2D785A10A3D92AE1819A7C362D">The Dynamics of Cultural Systems ↗</a><p>Interdependent cultural knowledge and practice.</p></div></div><div class="reference"><span class="refnum">19</span><div><strong>Grinblat &amp; Bucklew</strong> · <a href="https://www.pcgworkshop.com/archive/grinblat2017subverting.pdf">Subverting Historical Cause &amp; Effect (2017) ↗</a><p>Mythic biographies in Caves of Qud.</p></div></div><div class="reference"><span class="refnum">20</span><div><strong>Turchin et al.</strong> · <a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC3799307/">War, Space, and the Evolution of Old World Complex Societies (2013) ↗</a><p>Macro-scale political emergence.</p></div></div><div class="reference"><span class="refnum">21</span><div><strong>Comparative authority study</strong> · <a href="https://www.nature.com/articles/s41562-022-01471-y">Coevolution of religious and political authority (2022) ↗</a><p>Empirical links between institutions; avoid deterministic conclusions.</p></div></div><div class="reference"><span class="refnum">22</span><div><strong>Modeling Religion Project</strong> · <a href="https://mindandculture.org/projects/past-projects/modeling-religion-project/">Computational models of religion ↗</a><p>Ritual, commitment, charisma and religious cognition.</p></div></div><div class="reference"><span class="refnum">23</span><div><strong>Semantic network study</strong> · <a href="https://pubmed.ncbi.nlm.nih.gov/25851082/">Semantic network mapping of religious material ↗</a><p>Conceptual relationships in religious cognition.</p></div></div><div class="reference"><span class="refnum">24</span><div><strong>Pulotu</strong> · <a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC4580586/">Austronesian supernatural beliefs and practices ↗</a><p>Religious traits and ancestry; database at pulotu.com.</p></div></div><div class="reference"><span class="refnum">25</span><div><strong>D-PLACE</strong> · <a href="https://d-place.org/">Database of Places, Language, Culture and Environment ↗</a><p>Ethnography, geography and linguistic relationships; comparative data, not mandatory laws.</p></div></div><div class="reference"><span class="refnum">26</span><div><strong>Seshat</strong> · <a href="https://seshatdatabank.info/">Global History Databank ↗</a><p>Historical polity and institutional records.</p></div></div><div class="reference"><span class="refnum">27</span><div><strong>Database of Religious History</strong> · <a href="https://religiondatabase.org/">Expert-coded religious history ↗</a><p>Diverse practices, beliefs, organizations and locations.</p></div></div><div class="reference"><span class="refnum">28</span><div><strong>eHRAF</strong> · <a href="https://ehrafworldcultures.yale.edu/">World Cultures ↗</a><p>Qualitative ethnographic detail.</p></div></div><div class="reference"><span class="refnum">29</span><div><strong>Grambank</strong> · <a href="https://grambank.clld.org/">Comparative grammar database ↗</a><p>Linguistic variation and family relationships.</p></div></div><div class="reference"><span class="refnum">30</span><div><strong>WALS</strong> · <a href="https://wals.info/">World Atlas of Language Structures ↗</a><p>Comparative linguistic structure.</p></div></div><div class="reference"><span class="refnum">31</span><div><strong>Wieliczka Salt Mine</strong> · <a href="https://api.kopalnia.pl/panoramy/Wieliczka_EN/Wieliczka.html">Official virtual tour ↗</a><p>Industrial and sacred spatial functions coexist.</p></div></div><div class="reference"><span class="refnum">32</span><div><strong>Cultural heritage modeling</strong> · <a href="https://www.mdpi.com/2073-431X/8/2/38">Procedural modeling for cultural heritage ↗</a><p>Research lead for architectural grammars and historical structures.</p></div></div><h2>Additional foundational books</h2><p>Richerson & Boyd, <em>Not by Genes Alone</em>; Sperber, <em>Explaining Culture: A Naturalistic Approach</em>; Barth (ed.), <em>Ethnic Groups and Boundaries</em>; Boyer, <em>Religion Explained</em>; Whitehouse, <em>Modes of Religiosity</em>; Ninian Smart, <em>Dimensions of the Sacred</em>. Further leads: CK3 culture and faith mechanics, Dwarf Fortress religion and Legends mode, and Azgaar's culture/religion generators. Verify specific versions and implementation details before relying on them.</p>
+<h1 id="s16">16 · Conversation provenance and decision boundaries</h1>
+<table>
+<thead>
+<tr>
+  <th>Conversation step</th>
+  <th>Preserved result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>Cultural Generation Survey, Dec 10</td>
+  <td>Independent survey of culture, governance and faith; CK3 compositional approach, Johnson, Dwarf Fortress, Caves of Qud, Azgaar, cultural evolution, institutional grammar, religious dimensions, datasets and open research possibilities</td>
+</tr>
+<tr>
+  <td>Mapping synthesis, Dec 10–11</td>
+  <td>Semantic/structural/geometric distinction, space syntax, pattern languages, polity and city layouts, interiors, temples, mines, ruins, aesthetics, Ascending Houses example, relation to morphological distillation and authoring</td>
+</tr>
+<tr>
+  <td>Sulion plan creation, Dec 11</td>
+  <td>Nine-phase research design with working prototypes, comparative evidence, source leads and phase-specific acceptance; explicit priority for polity and cities</td>
+</tr>
+<tr>
+  <td>This HTML design seed</td>
+  <td>Consolidates the above with detailed examples, explanatory vector illustrations and external references for agent use. The diagrams are conceptual, not claims of implemented behavior.</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Established project constraints:</strong> outcome-owning V2, deterministic procedural techniques, semantic distinctions across culture/faith/polity, author intent, scale/refinement guarantees, no global fine precomputation, exaggerated realism. <strong>Committed work:</strong> the separate Sulion research plan and its acceptance outcomes. <strong>Exploratory directions:</strong> the exact semantic representation, graph/shape grammar, layout algorithms, profile integration, building/interior representations and historical transformation mechanisms. <strong>Not committed:</strong> universal schemas, fixed lists of traits, UI controls, template-specific engines, production rewrite, mandatory ML or full social simulation. The implementing agent should read actual current repository documentation and evidence, carry forward accepted decisions, identify conflicts, and extend or revise this research design when justified.</p>
+<footer class="footer">Vellum &amp; Vector · Research design seed · December 2026. Sulion remains authoritative for work tracking. This document records the research synthesis and is not a replacement process catalog.</footer></main></div></body></html>
