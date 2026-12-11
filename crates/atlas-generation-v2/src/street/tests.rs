@@ -326,23 +326,31 @@ fn a_required_journey_needs_a_feasible_crossing_between_real_banks() {
 #[test]
 fn a_reserved_workshop_requires_eligible_ground_and_its_own_bounded_clearance() {
     let town = Town::new();
-    let u = town.urban();
-    let mut i = town.street(&u, None);
-    let a = AccessNetwork::generate(&i, 9, &Default::default()).unwrap();
-    let h = run_holdings(&i, &a, 8, &Default::default()).unwrap();
-    let l = h
-        .lots
-        .iter()
-        .filter(|l| l.use_kind == HoldingUse::WorkYard && town.k.area(&l.geometry).unwrap() > 95.)
-        .max_by(|a, b| {
-            town.k
-                .area(&a.geometry)
-                .unwrap()
-                .total_cmp(&town.k.area(&b.geometry).unwrap())
-        })
-        .unwrap();
+    let mut u = town.urban();
+    let a;
+    let h;
+    let l;
+    {
+        let i = town.street(&u, None);
+        a = AccessNetwork::generate(&i, 9, &Default::default()).unwrap();
+        h = run_holdings(&i, &a, 8, &Default::default()).unwrap();
+        l = h
+            .lots
+            .iter()
+            .filter(|l| {
+                l.use_kind == HoldingUse::WorkYard && town.k.area(&l.geometry).unwrap() > 95.
+            })
+            .max_by(|a, b| {
+                town.k
+                    .area(&a.geometry)
+                    .unwrap()
+                    .total_cmp(&town.k.area(&b.geometry).unwrap())
+            })
+            .unwrap()
+            .clone();
+    }
     let target = Id::from_name("pottery");
-    let mut c = PremisesControls {
+    let c = PremisesControls {
         density: 0.,
         requests: vec![BuildingRequest {
             id: target,
@@ -353,14 +361,21 @@ fn a_reserved_workshop_requires_eligible_ground_and_its_own_bounded_clearance() 
         }],
         ..Default::default()
     };
+    // Physically infeasible cliff slope (> 0.45 grade) refuses a foundation.
+    u.height = &|p| Ok(9. + 0.85 * p[0] + 0.85 * p[1]);
+    {
+        let i_cliff = town.street(&u, None);
+        assert!(run_premises(&i_cliff, &a, &h, 11, &c).is_err());
+    }
+    // Feasible wooded ground clears automatically without a hidden toggle and emits bounded clearance.
+    u.height = &|p| Ok(9. + 0.01 * p[1]);
+    let mut i = town.street(&u, None);
     i.ground = &|_| {
         Ok(StreetGround {
             woodland: 0.98,
             ..Default::default()
         })
     };
-    assert!(run_premises(&i, &a, &h, 11, &c).is_err());
-    c.permit_clearance = true;
     let p = run_premises(&i, &a, &h, 11, &c).unwrap();
     assert!(p.buildings.iter().any(|b| b.id == target && b.lot == l.id));
     let (cause, cleared) = p.cover_clearance().next().unwrap();
@@ -1328,5 +1343,339 @@ fn large_dense_district_fills_without_mid_district_voids() {
         fill * 100.0,
         access.links.len(),
         holdings.lots.len()
+    );
+}
+
+#[test]
+fn dense_urban_premises_fill_buildable_lots_while_rural_cottages_stay_compact() {
+    let mut city = Town::new();
+    city.selection = rectangle(Bounds(0., 0., 280., 240.));
+    city.ways.segments.clear();
+    city.farms.tracts.clear();
+    let cid = city.population.centers[0].id;
+    let ward = rectangle(Bounds(10., 10., 270., 230.));
+    city.population.centers[0].center = [140., 120.];
+    city.population.centers[0].envelope = ward.clone();
+    let layout = CityLayout {
+        districts: vec![District {
+            id: Id::from_name("dense-ward"),
+            settlement: cid,
+            geometry: ward,
+            population: Some(6_000),
+            demand: Demand {
+                housing: 0.94,
+                trade: 0.60,
+                work: 0.45,
+                civic: 0.35,
+                density: 0.90,
+                permeability: 0.80,
+                access: 0.82,
+                ..Default::default()
+            },
+        }],
+        ..Default::default()
+    };
+    let u = city.urban();
+    let i = city.street(&u, Some(&layout));
+    let a = AccessNetwork::generate(&i, 211, &StreetControls::default()).unwrap();
+    let h = run_holdings(&i, &a, 211, &HoldingControls::default()).unwrap();
+    let p = run_premises(&i, &a, &h, 211, &PremisesControls::default()).unwrap();
+
+    let buildable: Vec<&Holding> = h
+        .lots
+        .iter()
+        .filter(|l| {
+            matches!(
+                l.use_kind,
+                HoldingUse::Dwelling
+                    | HoldingUse::Trading
+                    | HoldingUse::WorkYard
+                    | HoldingUse::Civic
+            )
+        })
+        .collect();
+    assert!(buildable.len() >= 30, "expected >= 30 buildable urban lots");
+    let occupied_lots: BTreeSet<Id> = p.buildings.iter().map(|b| b.lot).collect();
+    let occ_share = occupied_lots.len() as f64 / buildable.len() as f64;
+    assert!(
+        occ_share >= 0.85,
+        "dense urban ward should occupy >= 85% of buildable lots (no coin-flip drops), got {:.1}%",
+        occ_share * 100.0
+    );
+
+    let lot_map: BTreeMap<Id, &Holding> = h.lots.iter().map(|l| (l.id, l)).collect();
+    let mut built_area = 0.0;
+    let mut occ_lot_area = 0.0;
+    for b in &p.buildings {
+        let lot = lot_map[&b.lot];
+        assert!(
+            city.k
+                .relation(&lot.geometry, &b.geometry, Predicate::Covers)
+                .unwrap(),
+            "building {} must lie strictly inside its parcel",
+            b.id
+        );
+        built_area += city.k.area(&b.geometry).unwrap();
+    }
+    for id in &occupied_lots {
+        occ_lot_area += city.k.area(&lot_map[id].geometry).unwrap();
+    }
+    let coverage_ratio = built_area / occ_lot_area.max(1.0);
+    assert!(
+        coverage_ratio >= 0.72,
+        "dense urban built coverage across occupied lots should exceed 72%, got {:.1}%",
+        coverage_ratio * 100.0
+    );
+
+    // Zero overlaps between dense footprints.
+    let shapes: Vec<Geometry> = p.buildings.iter().map(|b| b.geometry.clone()).collect();
+    let sum_a: f64 = shapes.iter().map(|g| city.k.area(g).unwrap()).sum();
+    let union_a = city
+        .k
+        .area(&union(&city.k, shapes).unwrap().unwrap())
+        .unwrap();
+    assert!(
+        sum_a - union_a < 0.5,
+        "urban footprints must not overlap (excess {:.2} m²)",
+        sum_a - union_a
+    );
+
+    // Compare with a small standalone hamlet (census = 42): detached compact cottages + paced count.
+    let mut hamlet = Town::new();
+    hamlet.population.centers[0].census = Some(42);
+    hamlet.population.centers[0].development = 0.25;
+    hamlet.selection = rectangle(Bounds(0., 0., 360., 320.));
+    hamlet.population.centers[0].envelope = rectangle(Bounds(10., 10., 320., 300.));
+    let hu = hamlet.urban();
+    let hi = hamlet.street(&hu, None);
+    let ha = AccessNetwork::generate(&hi, 212, &StreetControls::default()).unwrap();
+    let hh = run_holdings(&hi, &ha, 212, &HoldingControls::default()).unwrap();
+    let hp = run_premises(&hi, &ha, &hh, 212, &PremisesControls::default()).unwrap();
+
+    assert!(
+        hp.unplaced.is_empty(),
+        "hamlet must house its full census: {:?}",
+        hp.unplaced
+    );
+    assert!(
+        hp.buildings.len() <= 32,
+        "42-person hamlet should pace building count rather than generating ghost rows, got {}",
+        hp.buildings.len()
+    );
+    let hlot_map: BTreeMap<Id, &Holding> = hh.lots.iter().map(|l| (l.id, l)).collect();
+    let rural_ratios: Vec<f64> = hp
+        .buildings
+        .iter()
+        .map(|b| {
+            hamlet.k.area(&b.geometry).unwrap()
+                / hamlet.k.area(&hlot_map[&b.lot].geometry).unwrap().max(1.0)
+        })
+        .collect();
+    let rural_mean = rural_ratios.iter().sum::<f64>() / rural_ratios.len().max(1) as f64;
+    assert!(
+        rural_mean < coverage_ratio - 0.25,
+        "rural hamlet cottages ({:.1}% lot fill) should stay far more compact than dense city blocks ({:.1}%)",
+        rural_mean * 100.0,
+        coverage_ratio * 100.0
+    );
+}
+
+#[test]
+fn standing_segregation_and_trade_clustering_differentiate_streets() {
+    use crate::urban::{CityCharter, CityProgram, DistrictProgram, EconomicRole};
+    let mut city = Town::new();
+    city.selection = rectangle(Bounds(0., 0., 340., 280.));
+    city.ways.segments.clear();
+    city.farms.tracts.clear();
+    let cid = city.population.centers[0].id;
+    let ward = rectangle(Bounds(10., 10., 330., 270.));
+    city.population.centers[0].center = [170., 140.];
+    city.population.centers[0].envelope = ward.clone();
+    let did = Id::from_name("market-quarter");
+    let layout = CityLayout {
+        districts: vec![District {
+            id: did,
+            settlement: cid,
+            geometry: ward,
+            population: Some(5_000),
+            demand: Demand {
+                housing: 0.45,
+                trade: 0.95,
+                work: 0.90,
+                civic: 0.35,
+                density: 0.84,
+                permeability: 0.78,
+                access: 0.80,
+                ..Default::default()
+            },
+        }],
+        ..Default::default()
+    };
+    let posture = urban::civic_order_spec(CivicOrder::Autocracy).posture;
+    let program = CityProgram {
+        charters: vec![CityCharter {
+            settlement: cid,
+            civic_order: CivicOrder::Autocracy,
+            posture,
+            practised_craft: None,
+            causes: vec![],
+        }],
+        districts: vec![DistrictProgram {
+            id: did,
+            settlement: cid,
+            name: None,
+            center: [170., 140.],
+            catchment_m: 160.,
+            role: EconomicRole::Market,
+            social: SocialCharacter::Guild,
+            traits: vec![],
+            civic_order: CivicOrder::Autocracy,
+            posture,
+            demand: layout.districts[0].demand,
+            causes: vec![],
+        }],
+        destinations: vec![],
+    };
+    let u = city.urban();
+    let mut i = city.street(&u, Some(&layout));
+    i.program = Some(&program);
+    let a = AccessNetwork::generate(&i, 223, &StreetControls::default()).unwrap();
+    let h = run_holdings(&i, &a, 223, &HoldingControls::default()).unwrap();
+
+    let clustered = run_premises(
+        &i,
+        &a,
+        &h,
+        223,
+        &PremisesControls {
+            trade_clustering: 0.95,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let unclustered = run_premises(
+        &i,
+        &a,
+        &h,
+        223,
+        &PremisesControls {
+            trade_clustering: 0.0,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    let same_street_match_rate = |p: &Premises| -> f64 {
+        let mut by_street: BTreeMap<Id, Vec<TradeSpecialty>> = BTreeMap::new();
+        for b in &p.buildings {
+            if let Some(tr) = b.trade {
+                by_street.entry(b.street).or_default().push(tr);
+            }
+        }
+        let (mut same, mut total) = (0usize, 0usize);
+        for trades in by_street.values() {
+            for a_idx in 0..trades.len() {
+                for b_idx in (a_idx + 1)..trades.len() {
+                    total += 1;
+                    if trades[a_idx] == trades[b_idx] {
+                        same += 1;
+                    }
+                }
+            }
+        }
+        same as f64 / total.max(1) as f64
+    };
+    let c_rate = same_street_match_rate(&clustered);
+    let u_rate = same_street_match_rate(&unclustered);
+    assert!(
+        c_rate > u_rate + 0.08,
+        "high trade_clustering ({:.3}) should clearly increase same-street trade pairing over 0.0 ({:.3})",
+        c_rate,
+        u_rate
+    );
+    assert!(
+        clustered
+            .buildings
+            .iter()
+            .any(|b| b.premises_kind.is_some() && b.tier >= 2),
+        "guild market quarter should elevate prime premises to tier >= 2"
+    );
+}
+
+#[test]
+fn mixed_use_occupancy_and_unique_odd_even_street_addresses() {
+    let mut city = Town::new();
+    city.selection = rectangle(Bounds(0., 0., 280., 220.));
+    city.ways.segments.clear();
+    city.farms.tracts.clear();
+    let cid = city.population.centers[0].id;
+    let ward = rectangle(Bounds(10., 10., 270., 210.));
+    city.population.centers[0].center = [140., 110.];
+    city.population.centers[0].envelope = ward.clone();
+    let layout = CityLayout {
+        districts: vec![District {
+            id: Id::from_name("craft-ward"),
+            settlement: cid,
+            geometry: ward,
+            population: Some(3_200),
+            demand: Demand {
+                housing: 0.72,
+                trade: 0.82,
+                work: 0.85,
+                civic: 0.30,
+                density: 0.84,
+                permeability: 0.76,
+                access: 0.80,
+                ..Default::default()
+            },
+        }],
+        ..Default::default()
+    };
+    let u = city.urban();
+    let i = city.street(&u, Some(&layout));
+    let a = AccessNetwork::generate(&i, 241, &StreetControls::default()).unwrap();
+    let h = run_holdings(&i, &a, 241, &HoldingControls::default()).unwrap();
+    let p = run_premises(&i, &a, &h, 241, &PremisesControls::default()).unwrap();
+
+    // Mixed-use shops and workshops carry residential upper-floor capacity and house occupants.
+    let mixed_shops = p
+        .buildings
+        .iter()
+        .filter(|b| b.use_kind == Occupation::Shop && b.capacity > 0 && b.occupants() > 0)
+        .count();
+    let mixed_workshops = p
+        .buildings
+        .iter()
+        .filter(|b| b.use_kind == Occupation::Workshop && b.capacity > 0 && b.occupants() > 0)
+        .count();
+    assert!(
+        mixed_shops >= 2 && mixed_workshops >= 2,
+        "expected mixed-use shops ({mixed_shops}) and workshops ({mixed_workshops}) to house upper-floor occupants"
+    );
+
+    // Every building has a unique positive address_number per published_way, with both odd and even sides.
+    let mut per_way: BTreeMap<Id, Vec<u32>> = BTreeMap::new();
+    for b in &p.buildings {
+        assert!(b.address_number >= 1, "missing street address on {}", b.id);
+        per_way
+            .entry(b.published_way)
+            .or_default()
+            .push(b.address_number);
+    }
+    let mut has_both_parities = false;
+    for (way, nums) in &per_way {
+        let unique: BTreeSet<u32> = nums.iter().copied().collect();
+        assert_eq!(
+            unique.len(),
+            nums.len(),
+            "duplicate street numbers on way {way}"
+        );
+        if nums.iter().any(|n| n % 2 == 1) && nums.iter().any(|n| n % 2 == 0) {
+            has_both_parities = true;
+        }
+    }
+    assert!(
+        has_both_parities,
+        "expected two-sided streets to carry both odd and even address numbers"
     );
 }

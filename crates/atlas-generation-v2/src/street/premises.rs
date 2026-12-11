@@ -1,4 +1,11 @@
-use super::*;
+use super::{
+    siting::{
+        assign_street_addresses, rank_lots, site_holding, AreaSiting, SiteTarget, SitingContext,
+        StreetFields,
+    },
+    *,
+};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Form {
@@ -51,6 +58,16 @@ pub struct Building {
     pub approach: Geometry,
     pub use_kind: Occupation,
     pub form: Form,
+    #[serde(default)]
+    pub premises_kind: Option<PremisesKind>,
+    #[serde(default)]
+    pub trade: Option<TradeSpecialty>,
+    #[serde(default)]
+    pub tier: u8,
+    #[serde(default)]
+    pub standing: f64,
+    #[serde(default)]
+    pub address_number: u32,
     pub floors: u16,
     pub capacity: u64,
     pub households: Vec<u16>,
@@ -98,11 +115,6 @@ impl BuildingRequest {
         )
     }
 }
-struct Site<'a> {
-    lot: &'a Holding,
-    area: &'a Neighborhood,
-    request: Option<&'a BuildingRequest>,
-}
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Premises {
     pub buildings: Vec<Building>,
@@ -119,8 +131,6 @@ pub struct PremisesControls {
     pub household_size: f64,
     pub condition: f64,
     pub trade_clustering: f64,
-    pub permit_clearance: bool,
-    pub permit_grading: bool,
     pub pins: Vec<Building>,
     pub requests: Vec<BuildingRequest>,
     pub census: BTreeMap<Id, u64>,
@@ -135,8 +145,6 @@ impl Default for PremisesControls {
             household_size: 0.5,
             condition: 0.75,
             trade_clustering: 0.56,
-            permit_clearance: false,
-            permit_grading: false,
             pins: vec![],
             requests: vec![],
             census: BTreeMap::new(),
@@ -147,9 +155,32 @@ impl Premises {
     pub fn features(&self) -> Vec<ProcessFeature> {
         let mut result = Vec::new();
         for b in &self.buildings {
-            result.push(feature(b.id,"buildings",b.use_kind.label(),b.geometry.clone(),
-                json!({"holding":b.lot,"route":b.published_way,"span":b.street,"entrance":b.entrance,"access":b.approach,"form":b.form,
-                    "floors":b.floors,"buildingFunction":b.use_kind.function(),"capacity":b.capacity,"occupants":b.occupants(),"households":b.households,"condition":b.condition,"culture":b.culture})));
+            result.push(feature(
+                b.id,
+                "buildings",
+                b.use_kind.label(),
+                b.geometry.clone(),
+                json!({
+                    "holding": b.lot,
+                    "route": b.published_way,
+                    "span": b.street,
+                    "entrance": b.entrance,
+                    "access": b.approach,
+                    "form": b.form,
+                    "premisesKind": b.premises_kind.map(|k| k.spec().label),
+                    "trade": b.trade.map(|t| t.spec().label),
+                    "tier": b.tier,
+                    "standing": b.standing,
+                    "streetNumber": b.address_number,
+                    "floors": b.floors,
+                    "buildingFunction": b.use_kind.function(),
+                    "capacity": b.capacity,
+                    "occupants": b.occupants(),
+                    "households": b.households,
+                    "condition": b.condition,
+                    "culture": b.culture,
+                }),
+            ));
         }
         result
     }
@@ -175,6 +206,14 @@ impl Premises {
         let lots: BTreeMap<_, _> = h.lots.iter().map(|l| (l.id, l)).collect();
         let areas: BTreeMap<_, _> = network.areas.iter().map(|a| (a.id, a)).collect();
         let draw = Chance::for_seed(seed, "premises on eligible holdings");
+        let mut fields = StreetFields::new(&network.links);
+        let mut area_siting: BTreeMap<Id, AreaSiting> = network
+            .areas
+            .iter()
+            .map(|a| (a.id, AreaSiting::resolve(a, i, c, draw)))
+            .collect();
+
+        // 1. Accepted pinned premises first; seed spatial fields from their standing and trade.
         for pin in &c.pins {
             let l = lots
                 .get(&pin.lot)
@@ -193,149 +232,101 @@ impl Premises {
                     pin.id
                 ));
             }
+            if let Some(area) = areas.get(&pin.area) {
+                fields.seed_from_building(pin, area.posture.standing_segregation);
+            }
+            if let Some(st) = area_siting.get_mut(&pin.area) {
+                st.placed_count += 1;
+                st.placed_capacity += pin.capacity;
+            }
             out.buildings.push(pin.clone());
         }
         let pinned = occupied.clone();
-        for request in &c.requests {
-            if request.id == Id::NIL
-                || !request.near.iter().all(|x| x.is_finite())
-                || !request.within_m.is_finite()
-                || request.within_m < 0.
-                || out.buildings.iter().any(|b| b.id == request.id)
-            {
-                return Err(
-                    "Choose a distinct premises identity, finite position and search radius".into(),
-                );
-            }
-            let mut eligible: Vec<_> = h
-                .lots
-                .iter()
-                .filter(|l| request.fits(l) && !occupied.contains(&l.id))
-                .collect();
-            eligible.sort_by(|a, b| {
-                distance(request.near, a.entry).total_cmp(&distance(request.near, b.entry))
-            });
-            let before = out.buildings.len();
-            for lot in eligible {
-                out.build(
-                    i,
-                    Site {
-                        lot,
-                        area: areas[&lot.area],
-                        request: Some(request),
-                    },
-                    c,
-                    draw,
-                )?;
-                if out.buildings.len() > before {
-                    occupied.insert(lot.id);
-                    break;
+
+        // 2. Explicit author requests sited on nearest compatible accessible holding.
+        {
+            let mut ctx = SitingContext {
+                inputs: i,
+                controls: c,
+                draw,
+                fields: &mut fields,
+                out: &mut out,
+            };
+            for request in &c.requests {
+                if request.id == Id::NIL
+                    || !request.near.iter().all(|x| x.is_finite())
+                    || !request.within_m.is_finite()
+                    || request.within_m < 0.
+                    || ctx.out.buildings.iter().any(|b| b.id == request.id)
+                {
+                    return Err(
+                        "Choose a distinct premises identity, finite position and search radius"
+                            .into(),
+                    );
+                }
+                let mut eligible: Vec<_> = h
+                    .lots
+                    .iter()
+                    .filter(|l| request.fits(l) && !occupied.contains(&l.id))
+                    .collect();
+                eligible.sort_by(|a, b| {
+                    distance(request.near, a.entry).total_cmp(&distance(request.near, b.entry))
+                });
+                let mut placed = false;
+                for lot in eligible {
+                    let area = areas[&lot.area];
+                    let lot_area_m2 = k.area(&lot.geometry)?;
+                    let st = area_siting.get_mut(&lot.area).unwrap();
+                    if site_holding(
+                        &mut ctx,
+                        SiteTarget {
+                            lot,
+                            lot_area_m2,
+                            area,
+                            anchor: true,
+                            request: Some(request),
+                        },
+                        st,
+                    )? {
+                        occupied.insert(lot.id);
+                        placed = true;
+                        break;
+                    }
+                }
+                if !placed {
+                    return Err(format!(
+                        "Requested premises {} lack a compatible accessible foundation",
+                        request.id
+                    ));
                 }
             }
-            if out.buildings.len() == before {
-                return Err(format!(
-                    "Requested premises {} lack a compatible accessible foundation",
-                    request.id
-                ));
+
+            // 3. Single-pass priority walk over remaining buildable lots (squares -> civic/anchors
+            //    -> principal corners -> standing/frontage -> rear lanes), updating street fields.
+            let ranked = rank_lots(k, &h.lots, &network.links, &occupied)?;
+            for item in ranked {
+                let area = areas[&item.lot.area];
+                let st = area_siting.get_mut(&item.lot.area).unwrap();
+                if site_holding(
+                    &mut ctx,
+                    SiteTarget {
+                        lot: item.lot,
+                        lot_area_m2: item.lot_area_m2,
+                        area,
+                        anchor: item.anchor,
+                        request: None,
+                    },
+                    st,
+                )? {
+                    occupied.insert(item.lot.id);
+                }
             }
         }
-        for lot in &h.lots {
-            if occupied.contains(&lot.id) {
-                continue;
-            }
-            out.build(
-                i,
-                Site {
-                    lot,
-                    area: areas[&lot.area],
-                    request: None,
-                },
-                c,
-                draw,
-            )?;
-        }
+
+        // 4. Populate households against census/occupancy and assign odd/even street addresses.
         out.populate(network, &pinned, c, draw)?;
+        assign_street_addresses(&mut out.buildings, &network.links);
         Ok(out)
-    }
-    fn build(
-        &mut self,
-        i: &StreetInputs<'_>,
-        site: Site<'_>,
-        c: &PremisesControls,
-        draw: Chance,
-    ) -> Result<(), String> {
-        let Site { lot, area, request } = site;
-        let k = i.urban.kernel;
-        let d = area.demand;
-        let local = draw.about(&lot.id.to_bytes());
-        if request.is_none() && local.unit([0., 0.]) > c.density * (0.65 + 0.35 * d.density) {
-            return Ok(());
-        }
-        let Some(use_kind) = request
-            .map(|r| r.use_kind)
-            .or_else(|| occupant_use(lot, c, local, draw))
-        else {
-            return Ok(());
-        };
-        let form = building_form(lot, area, c, use_kind);
-        let Some((size, geometry)) = footprint(k, lot, d, c, form)? else {
-            return Ok(());
-        };
-        let entrance = xy(k.nearest_points(&pt(lot.entry), &geometry)?[1]);
-        let approach = passage(lot.entry, entrance);
-        if !k.relation(&lot.geometry, &approach, Predicate::Covers)? {
-            return Ok(());
-        }
-        let p = xy(k.interior_position(&geometry)?);
-        let z = (i.urban.height)(p)?;
-        let rise = (z - (i.urban.height)(lot.entry)?).abs() / distance(p, lot.entry).max(1.);
-        let ground = (i.ground)(p)?;
-        if rise > 0.45
-            || rise > 0.18 && !c.permit_grading
-            || ground.woodland > 0.85 && !c.permit_clearance
-        {
-            return Ok(());
-        }
-        let id = request.map_or_else(|| child(lot.id, "premises"), |r| r.id);
-        if rise > 0.18 || ground.woodland > 0.65 && c.permit_clearance {
-            self.foundations.push(Foundation {
-                building: id,
-                support: geometry.clone(),
-                height_m: (rise > 0.18).then_some(z),
-                clear_cover: ground.woodland > 0.65 && c.permit_clearance,
-            });
-        }
-        let floors = 1
-            + (c.height * (0.8 + 3.8 * d.density) * local.unit([3., 0.])).round() as u16
-            + u16::from(matches!(form, Form::Tenement));
-        let residential = match use_kind {
-            Occupation::Home => 0.88,
-            Occupation::Inn => 0.65,
-            Occupation::Shop => 0.28,
-            _ => 0.,
-        };
-        let capacity =
-            (size * f64::from(floors) * residential / (14. + area.wealth * 12.)).floor() as u64;
-        self.buildings.push(Building {
-            id,
-            lot: lot.id,
-            area: area.id,
-            street: lot.street,
-            published_way: lot.published_way,
-            geometry,
-            entrance,
-            approach,
-            use_kind,
-            form,
-            floors,
-            capacity,
-            households: vec![],
-            condition: (0.38 * c.condition + 0.45 * area.wealth + 0.17 * local.unit([4., 0.])
-                - 0.12 * ground.hazard)
-                .clamp(0., 1.),
-            culture: area.culture,
-        });
-        Ok(())
     }
 
     fn populate(
@@ -419,121 +410,4 @@ impl Premises {
         }
         Ok(())
     }
-}
-fn occupant_use(
-    lot: &Holding,
-    c: &PremisesControls,
-    local: Chance,
-    draw: Chance,
-) -> Option<Occupation> {
-    Some(match lot.use_kind {
-        HoldingUse::Dwelling | HoldingUse::Farmstead => Occupation::Home,
-        HoldingUse::Trading => {
-            if local.unit([1., 0.]) < 0.18 {
-                Occupation::Inn
-            } else {
-                Occupation::Shop
-            }
-        }
-        HoldingUse::WorkYard => {
-            let street = draw.about(&lot.street.to_bytes()).unit([2., 0.]);
-            if (1. - c.trade_clustering) * local.unit([2., 0.]) + street * c.trade_clustering < 0.58
-            {
-                Occupation::Workshop
-            } else {
-                Occupation::Warehouse
-            }
-        }
-        HoldingUse::Civic => Occupation::Institution,
-        _ => return None,
-    })
-}
-fn building_form(
-    lot: &Holding,
-    area: &Neighborhood,
-    c: &PremisesControls,
-    use_kind: Occupation,
-) -> Form {
-    let d = area.demand;
-    match use_kind {
-        Occupation::Home if d.density > 0.75 && lot.frontage_m > 8. && c.height > 0.4 => {
-            Form::Tenement
-        }
-        Occupation::Home if d.density > 0.65 => Form::RowHouse,
-        Occupation::Home if area.wealth > 0.58 && lot.frontage_m > 14. => Form::CourtHouse,
-        Occupation::Home => Form::Detached,
-        Occupation::Workshop => Form::Workshop,
-        Occupation::Warehouse if lot.frontage_m > 18. => Form::Compound,
-        Occupation::Shop => Form::RowHouse,
-        _ => Form::Hall,
-    }
-}
-fn footprint(
-    k: &dyn SpatialKernel,
-    lot: &Holding,
-    d: Demand,
-    c: &PremisesControls,
-    form: Form,
-) -> Result<Option<(f64, Geometry)>, String> {
-    let attached = matches!(form, Form::RowHouse | Form::Tenement);
-    let half = lot.frontage_m
-        * 0.5
-        * (if attached {
-            1.
-        } else {
-            0.48 + 0.45 * c.coverage
-        });
-    let front = if attached {
-        0.4
-    } else {
-        1.2 + (1. - d.density) * 2.8
-    };
-    let back = (front + lot.depth_m * (0.32 + 0.5 * c.coverage)).min(lot.depth_m - 0.65);
-    if back - front < 2.7 {
-        return Ok(None);
-    }
-    let rect = |x, y| super::holdings::rectangle(lot.entry, lot.bearing, lot.inward, x, y);
-    let mut envelope = rect([-half, half], [front, back]);
-    if matches!(form, Form::CourtHouse | Form::Compound | Form::Tenement)
-        && half > 4.2
-        && back - front > 9.
-    {
-        let open = rect(
-            [-half * 0.46, half * 0.46],
-            [front + (back - front) * 0.46, back + 1.],
-        );
-        let Some(g) = cut(k, envelope, &open)? else {
-            return Ok(None);
-        };
-        envelope = g;
-    }
-    let Some(candidate) = k
-        .overlay(&envelope, &lot.geometry, Overlay::Intersection)?
-        .and_then(polygon)
-    else {
-        return Ok(None);
-    };
-    let mut best = None;
-    for part in parts(candidate) {
-        let size = k.area(&part)?;
-        if size > 13. && best.as_ref().is_none_or(|(a, _)| size > *a) {
-            best = Some((size, part));
-        }
-    }
-    let Some((mut size, mut geometry)) = best else {
-        return Ok(None);
-    };
-    // An oblique parcel edge and its clipped foundation can round to opposite
-    // sides of the precision grid. Keep the setback inside the accepted right.
-    if !k.relation(&lot.geometry, &geometry, Predicate::Covers)? {
-        let Some(inset) = k.buffer(&geometry, -0.02)?.and_then(polygon) else {
-            return Ok(None);
-        };
-        if !k.relation(&lot.geometry, &inset, Predicate::Covers)? {
-            return Ok(None);
-        }
-        geometry = inset;
-        size = k.area(&geometry)?;
-    }
-    Ok(Some((size, geometry)))
 }

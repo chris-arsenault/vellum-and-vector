@@ -32,6 +32,7 @@ mod network;
 mod parcels;
 mod premises;
 mod services;
+mod siting;
 pub use access::*;
 pub use catalogue::*;
 pub use grading::*;

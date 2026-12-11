@@ -7,11 +7,12 @@
 //! continuous demand, terrain, water, wind, and settlement scale.
 
 use super::{
-    HoldingControls, HoldingUse, Neighborhood, Point, StreetControls, StreetGround, StreetKind,
+    Form, Holding, HoldingControls, HoldingUse, Neighborhood, Occupation, Point, PremisesControls,
+    StreetControls, StreetGround, StreetKind,
 };
 use crate::{
     chance::Chance,
-    civilization::LandUse,
+    civilization::{LandUse, Trade},
     crafts::Craft,
     urban::{CivicOrder, DistrictTrait, SocialCharacter},
 };
@@ -983,4 +984,1129 @@ pub fn allocate_holding_use(
     draw.about(&p[0].to_le_bytes())
         .weighted(uses, |(kind, _)| [*kind as u8 as f64, p[1]], |(_, w)| *w)
         .map_or(Dwelling, |x| x.0)
+}
+
+// ---------------------------------------------------------------------------
+// Phase 6 (`premises`): Declarative TTRPG premises & trade specialty catalogue
+// ---------------------------------------------------------------------------
+
+/// Palette-swappable TTRPG trade or magic-craft specialty carried by economic or craft premises.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TradeSpecialty {
+    Smith,
+    Carpenter,
+    Baker,
+    Weaver,
+    Tanner,
+    Potter,
+    Chandler,
+    Apothecary,
+    Jeweler,
+    Bookseller,
+    Mercer,
+    Shipwright,
+    Provisioner,
+    Tavern,
+    Stables,
+    FireForge,
+    AuroraObservatory,
+    PressureWorks,
+    SaltRefinery,
+    GreenwoodConservatory,
+    VeilCuriosity,
+    HallowedScriptorium,
+}
+
+impl TradeSpecialty {
+    pub const ALL: [Self; 22] = [
+        Self::Smith,
+        Self::Carpenter,
+        Self::Baker,
+        Self::Weaver,
+        Self::Tanner,
+        Self::Potter,
+        Self::Chandler,
+        Self::Apothecary,
+        Self::Jeweler,
+        Self::Bookseller,
+        Self::Mercer,
+        Self::Shipwright,
+        Self::Provisioner,
+        Self::Tavern,
+        Self::Stables,
+        Self::FireForge,
+        Self::AuroraObservatory,
+        Self::PressureWorks,
+        Self::SaltRefinery,
+        Self::GreenwoodConservatory,
+        Self::VeilCuriosity,
+        Self::HallowedScriptorium,
+    ];
+
+    pub fn index(self) -> usize {
+        self as usize
+    }
+
+    pub fn spec(self) -> &'static TradeSpec {
+        trade_spec(self)
+    }
+}
+
+/// Declarative facts for one [`TradeSpecialty`] — standing/nuisance influence, mixed-use
+/// residential share, economy affinities, and optional magic-craft requirement.
+#[derive(Clone, Copy, Debug)]
+pub struct TradeSpec {
+    pub kind: TradeSpecialty,
+    pub label: &'static str,
+    pub occupation: Occupation,
+    pub standing_delta: f64,
+    pub trade_draw: f64,
+    pub nuisance: f64,
+    pub residential_share: f64,
+    pub min_standing: f64,
+    pub craft: Option<Craft>,
+    pub economies: &'static [Trade],
+}
+
+static TRADE_SPECS: [TradeSpec; 22] = [
+    TradeSpec {
+        kind: TradeSpecialty::Smith,
+        label: "smith",
+        occupation: Occupation::Workshop,
+        standing_delta: -0.06,
+        trade_draw: 0.70,
+        nuisance: 0.55,
+        residential_share: 0.34,
+        min_standing: 0.0,
+        craft: None,
+        economies: &[Trade::Ore, Trade::Craft],
+    },
+    TradeSpec {
+        kind: TradeSpecialty::Carpenter,
+        label: "carpenter",
+        occupation: Occupation::Workshop,
+        standing_delta: -0.02,
+        trade_draw: 0.55,
+        nuisance: 0.30,
+        residential_share: 0.36,
+        min_standing: 0.0,
+        craft: None,
+        economies: &[Trade::Timber, Trade::Craft],
+    },
+    TradeSpec {
+        kind: TradeSpecialty::Baker,
+        label: "baker",
+        occupation: Occupation::Shop,
+        standing_delta: 0.02,
+        trade_draw: 0.80,
+        nuisance: 0.12,
+        residential_share: 0.42,
+        min_standing: 0.0,
+        craft: None,
+        economies: &[Trade::Grain, Trade::Service],
+    },
+    TradeSpec {
+        kind: TradeSpecialty::Weaver,
+        label: "weaver",
+        occupation: Occupation::Shop,
+        standing_delta: 0.05,
+        trade_draw: 0.72,
+        nuisance: 0.08,
+        residential_share: 0.44,
+        min_standing: 0.12,
+        craft: None,
+        economies: &[Trade::Livestock, Trade::Craft],
+    },
+    TradeSpec {
+        kind: TradeSpecialty::Tanner,
+        label: "tanner",
+        occupation: Occupation::Workshop,
+        standing_delta: -0.22,
+        trade_draw: 0.35,
+        nuisance: 0.88,
+        residential_share: 0.24,
+        min_standing: 0.0,
+        craft: None,
+        economies: &[Trade::Livestock, Trade::Hunting],
+    },
+    TradeSpec {
+        kind: TradeSpecialty::Potter,
+        label: "potter",
+        occupation: Occupation::Workshop,
+        standing_delta: -0.04,
+        trade_draw: 0.52,
+        nuisance: 0.35,
+        residential_share: 0.36,
+        min_standing: 0.0,
+        craft: None,
+        economies: &[Trade::Ore, Trade::Craft],
+    },
+    TradeSpec {
+        kind: TradeSpecialty::Chandler,
+        label: "chandler",
+        occupation: Occupation::Shop,
+        standing_delta: 0.03,
+        trade_draw: 0.76,
+        nuisance: 0.10,
+        residential_share: 0.40,
+        min_standing: 0.08,
+        craft: None,
+        economies: &[Trade::Fish, Trade::Transport, Trade::Service],
+    },
+    TradeSpec {
+        kind: TradeSpecialty::Apothecary,
+        label: "apothecary",
+        occupation: Occupation::Shop,
+        standing_delta: 0.11,
+        trade_draw: 0.82,
+        nuisance: 0.06,
+        residential_share: 0.40,
+        min_standing: 0.25,
+        craft: None,
+        economies: &[Trade::Service, Trade::Timber, Trade::Peat],
+    },
+    TradeSpec {
+        kind: TradeSpecialty::Jeweler,
+        label: "jeweler",
+        occupation: Occupation::Shop,
+        standing_delta: 0.18,
+        trade_draw: 0.90,
+        nuisance: 0.0,
+        residential_share: 0.36,
+        min_standing: 0.46,
+        craft: None,
+        economies: &[Trade::Ore, Trade::Craft, Trade::Service],
+    },
+    TradeSpec {
+        kind: TradeSpecialty::Bookseller,
+        label: "bookseller",
+        occupation: Occupation::Shop,
+        standing_delta: 0.16,
+        trade_draw: 0.84,
+        nuisance: 0.0,
+        residential_share: 0.38,
+        min_standing: 0.40,
+        craft: None,
+        economies: &[Trade::Service, Trade::Craft],
+    },
+    TradeSpec {
+        kind: TradeSpecialty::Mercer,
+        label: "mercer",
+        occupation: Occupation::Shop,
+        standing_delta: 0.14,
+        trade_draw: 0.92,
+        nuisance: 0.0,
+        residential_share: 0.38,
+        min_standing: 0.34,
+        craft: None,
+        economies: &[Trade::Transport, Trade::Service, Trade::Livestock],
+    },
+    TradeSpec {
+        kind: TradeSpecialty::Shipwright,
+        label: "shipwright",
+        occupation: Occupation::Workshop,
+        standing_delta: 0.02,
+        trade_draw: 0.62,
+        nuisance: 0.42,
+        residential_share: 0.28,
+        min_standing: 0.0,
+        craft: None,
+        economies: &[Trade::Fish, Trade::Timber, Trade::Transport],
+    },
+    TradeSpec {
+        kind: TradeSpecialty::Provisioner,
+        label: "provisioner",
+        occupation: Occupation::Warehouse,
+        standing_delta: 0.01,
+        trade_draw: 0.65,
+        nuisance: 0.18,
+        residential_share: 0.18,
+        min_standing: 0.0,
+        craft: None,
+        economies: &[Trade::Grain, Trade::Fish, Trade::Transport],
+    },
+    TradeSpec {
+        kind: TradeSpecialty::Tavern,
+        label: "tavern-inn",
+        occupation: Occupation::Inn,
+        standing_delta: 0.06,
+        trade_draw: 0.95,
+        nuisance: 0.16,
+        residential_share: 0.68,
+        min_standing: 0.0,
+        craft: None,
+        economies: &[Trade::Transport, Trade::Service, Trade::Grain],
+    },
+    TradeSpec {
+        kind: TradeSpecialty::Stables,
+        label: "stables",
+        occupation: Occupation::Warehouse,
+        standing_delta: -0.05,
+        trade_draw: 0.58,
+        nuisance: 0.48,
+        residential_share: 0.16,
+        min_standing: 0.0,
+        craft: None,
+        economies: &[Trade::Transport, Trade::Livestock],
+    },
+    TradeSpec {
+        kind: TradeSpecialty::FireForge,
+        label: "fire-forge",
+        occupation: Occupation::Workshop,
+        standing_delta: 0.06,
+        trade_draw: 0.85,
+        nuisance: 0.65,
+        residential_share: 0.30,
+        min_standing: 0.15,
+        craft: Some(Craft::Fire),
+        economies: &[Trade::Ore, Trade::Craft],
+    },
+    TradeSpec {
+        kind: TradeSpecialty::AuroraObservatory,
+        label: "aurora-observatory",
+        occupation: Occupation::Institution,
+        standing_delta: 0.22,
+        trade_draw: 0.72,
+        nuisance: 0.0,
+        residential_share: 0.25,
+        min_standing: 0.35,
+        craft: Some(Craft::Aurora),
+        economies: &[Trade::Service],
+    },
+    TradeSpec {
+        kind: TradeSpecialty::PressureWorks,
+        label: "pressure-works",
+        occupation: Occupation::Workshop,
+        standing_delta: 0.04,
+        trade_draw: 0.78,
+        nuisance: 0.45,
+        residential_share: 0.26,
+        min_standing: 0.10,
+        craft: Some(Craft::Pressure),
+        economies: &[Trade::Craft, Trade::Transport],
+    },
+    TradeSpec {
+        kind: TradeSpecialty::SaltRefinery,
+        label: "salt-refinery",
+        occupation: Occupation::Workshop,
+        standing_delta: 0.05,
+        trade_draw: 0.76,
+        nuisance: 0.38,
+        residential_share: 0.26,
+        min_standing: 0.10,
+        craft: Some(Craft::Salt),
+        economies: &[Trade::Water, Trade::Ore, Trade::Craft],
+    },
+    TradeSpec {
+        kind: TradeSpecialty::GreenwoodConservatory,
+        label: "greenwood-conservatory",
+        occupation: Occupation::Shop,
+        standing_delta: 0.18,
+        trade_draw: 0.80,
+        nuisance: 0.0,
+        residential_share: 0.38,
+        min_standing: 0.25,
+        craft: Some(Craft::Greenwood),
+        economies: &[Trade::Timber, Trade::Service],
+    },
+    TradeSpec {
+        kind: TradeSpecialty::VeilCuriosity,
+        label: "veil-curiosity",
+        occupation: Occupation::Shop,
+        standing_delta: 0.08,
+        trade_draw: 0.86,
+        nuisance: 0.12,
+        residential_share: 0.34,
+        min_standing: 0.20,
+        craft: Some(Craft::Veil),
+        economies: &[Trade::Service, Trade::Craft],
+    },
+    TradeSpec {
+        kind: TradeSpecialty::HallowedScriptorium,
+        label: "hallowed-scriptorium",
+        occupation: Occupation::Institution,
+        standing_delta: 0.24,
+        trade_draw: 0.75,
+        nuisance: 0.0,
+        residential_share: 0.28,
+        min_standing: 0.30,
+        craft: Some(Craft::Hallowed),
+        economies: &[Trade::Service],
+    },
+];
+
+pub fn trade_spec(kind: TradeSpecialty) -> &'static TradeSpec {
+    &TRADE_SPECS[kind as usize]
+}
+
+/// Declarative TTRPG building archetype mapped onto a published [`Occupation`] and [`Form`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PremisesKind {
+    Cottage,
+    Farmhouse,
+    Townhouse,
+    RowTenement,
+    CourtyardHouse,
+    Manor,
+    Outbuilding,
+    Shopfront,
+    CountingHouse,
+    ArtisanWorkshop,
+    Foundry,
+    Storehouse,
+    TavernInn,
+    GrandInn,
+    ShrineHall,
+    Guildhall,
+    CivicHall,
+    AcademyHall,
+    CraftSanctuary,
+}
+
+impl PremisesKind {
+    pub fn spec(self) -> &'static PremisesSpec {
+        premises_spec(self)
+    }
+}
+
+/// Declarative architectural, coverage, occupancy, and standing properties for one [`PremisesKind`].
+#[derive(Clone, Copy, Debug)]
+pub struct PremisesSpec {
+    pub kind: PremisesKind,
+    pub label: &'static str,
+    pub occupation: Occupation,
+    pub form: Form,
+    pub tier: u8,
+    /// Target fraction of lot depth occupied by the main structure in dense vs open contexts.
+    pub depth_share: f64,
+    pub residential_share: f64,
+    pub standing_delta: f64,
+    pub min_frontage_m: f64,
+    pub min_area_m2: f64,
+}
+
+static PREMISES_SPECS: [PremisesSpec; 19] = [
+    PremisesSpec {
+        kind: PremisesKind::Cottage,
+        label: "cottage",
+        occupation: Occupation::Home,
+        form: Form::Detached,
+        tier: 1,
+        depth_share: 0.56,
+        residential_share: 0.90,
+        standing_delta: 0.0,
+        min_frontage_m: 4.5,
+        min_area_m2: 24.,
+    },
+    PremisesSpec {
+        kind: PremisesKind::Farmhouse,
+        label: "farmhouse",
+        occupation: Occupation::Home,
+        form: Form::Detached,
+        tier: 1,
+        depth_share: 0.42,
+        residential_share: 0.85,
+        standing_delta: 0.02,
+        min_frontage_m: 7.0,
+        min_area_m2: 80.,
+    },
+    PremisesSpec {
+        kind: PremisesKind::Townhouse,
+        label: "townhouse",
+        occupation: Occupation::Home,
+        form: Form::RowHouse,
+        tier: 2,
+        depth_share: 0.84,
+        residential_share: 0.90,
+        standing_delta: 0.06,
+        min_frontage_m: 4.5,
+        min_area_m2: 24.,
+    },
+    PremisesSpec {
+        kind: PremisesKind::RowTenement,
+        label: "row-tenement",
+        occupation: Occupation::Home,
+        form: Form::Tenement,
+        tier: 1,
+        depth_share: 0.90,
+        residential_share: 0.94,
+        standing_delta: -0.05,
+        min_frontage_m: 4.2,
+        min_area_m2: 24.,
+    },
+    PremisesSpec {
+        kind: PremisesKind::CourtyardHouse,
+        label: "courtyard-house",
+        occupation: Occupation::Home,
+        form: Form::CourtHouse,
+        tier: 2,
+        depth_share: 0.82,
+        residential_share: 0.84,
+        standing_delta: 0.16,
+        min_frontage_m: 11.0,
+        min_area_m2: 140.,
+    },
+    PremisesSpec {
+        kind: PremisesKind::Manor,
+        label: "manor",
+        occupation: Occupation::Home,
+        form: Form::Compound,
+        tier: 3,
+        depth_share: 0.62,
+        residential_share: 0.72,
+        standing_delta: 0.28,
+        min_frontage_m: 14.0,
+        min_area_m2: 260.,
+    },
+    PremisesSpec {
+        kind: PremisesKind::Outbuilding,
+        label: "outbuilding",
+        occupation: Occupation::Warehouse,
+        form: Form::Detached,
+        tier: 1,
+        depth_share: 0.34,
+        residential_share: 0.0,
+        standing_delta: 0.0,
+        min_frontage_m: 4.0,
+        min_area_m2: 20.,
+    },
+    PremisesSpec {
+        kind: PremisesKind::Shopfront,
+        label: "shopfront",
+        occupation: Occupation::Shop,
+        form: Form::RowHouse,
+        tier: 1,
+        depth_share: 0.85,
+        residential_share: 0.40,
+        standing_delta: 0.04,
+        min_frontage_m: 4.2,
+        min_area_m2: 24.,
+    },
+    PremisesSpec {
+        kind: PremisesKind::CountingHouse,
+        label: "counting-house",
+        occupation: Occupation::Shop,
+        form: Form::Hall,
+        tier: 3,
+        depth_share: 0.86,
+        residential_share: 0.30,
+        standing_delta: 0.22,
+        min_frontage_m: 9.0,
+        min_area_m2: 110.,
+    },
+    PremisesSpec {
+        kind: PremisesKind::ArtisanWorkshop,
+        label: "artisan-workshop",
+        occupation: Occupation::Workshop,
+        form: Form::Workshop,
+        tier: 1,
+        depth_share: 0.82,
+        residential_share: 0.34,
+        standing_delta: -0.02,
+        min_frontage_m: 4.5,
+        min_area_m2: 28.,
+    },
+    PremisesSpec {
+        kind: PremisesKind::Foundry,
+        label: "foundry",
+        occupation: Occupation::Workshop,
+        form: Form::Compound,
+        tier: 3,
+        depth_share: 0.84,
+        residential_share: 0.24,
+        standing_delta: -0.08,
+        min_frontage_m: 10.0,
+        min_area_m2: 120.,
+    },
+    PremisesSpec {
+        kind: PremisesKind::Storehouse,
+        label: "storehouse",
+        occupation: Occupation::Warehouse,
+        form: Form::Compound,
+        tier: 2,
+        depth_share: 0.84,
+        residential_share: 0.12,
+        standing_delta: -0.03,
+        min_frontage_m: 6.0,
+        min_area_m2: 45.,
+    },
+    PremisesSpec {
+        kind: PremisesKind::TavernInn,
+        label: "tavern-inn",
+        occupation: Occupation::Inn,
+        form: Form::Hall,
+        tier: 2,
+        depth_share: 0.84,
+        residential_share: 0.68,
+        standing_delta: 0.05,
+        min_frontage_m: 6.0,
+        min_area_m2: 50.,
+    },
+    PremisesSpec {
+        kind: PremisesKind::GrandInn,
+        label: "grand-inn",
+        occupation: Occupation::Inn,
+        form: Form::CourtHouse,
+        tier: 3,
+        depth_share: 0.86,
+        residential_share: 0.72,
+        standing_delta: 0.18,
+        min_frontage_m: 10.0,
+        min_area_m2: 130.,
+    },
+    PremisesSpec {
+        kind: PremisesKind::ShrineHall,
+        label: "shrine-hall",
+        occupation: Occupation::Institution,
+        form: Form::Hall,
+        tier: 2,
+        depth_share: 0.72,
+        residential_share: 0.14,
+        standing_delta: 0.18,
+        min_frontage_m: 6.0,
+        min_area_m2: 55.,
+    },
+    PremisesSpec {
+        kind: PremisesKind::Guildhall,
+        label: "guildhall",
+        occupation: Occupation::Institution,
+        form: Form::Hall,
+        tier: 3,
+        depth_share: 0.82,
+        residential_share: 0.12,
+        standing_delta: 0.24,
+        min_frontage_m: 9.0,
+        min_area_m2: 110.,
+    },
+    PremisesSpec {
+        kind: PremisesKind::CivicHall,
+        label: "civic-hall",
+        occupation: Occupation::Institution,
+        form: Form::Hall,
+        tier: 3,
+        depth_share: 0.80,
+        residential_share: 0.10,
+        standing_delta: 0.26,
+        min_frontage_m: 9.0,
+        min_area_m2: 110.,
+    },
+    PremisesSpec {
+        kind: PremisesKind::AcademyHall,
+        label: "academy-hall",
+        occupation: Occupation::Institution,
+        form: Form::CourtHouse,
+        tier: 3,
+        depth_share: 0.78,
+        residential_share: 0.24,
+        standing_delta: 0.24,
+        min_frontage_m: 10.0,
+        min_area_m2: 120.,
+    },
+    PremisesSpec {
+        kind: PremisesKind::CraftSanctuary,
+        label: "craft-sanctuary",
+        occupation: Occupation::Institution,
+        form: Form::Hall,
+        tier: 3,
+        depth_share: 0.78,
+        residential_share: 0.20,
+        standing_delta: 0.22,
+        min_frontage_m: 7.5,
+        min_area_m2: 80.,
+    },
+];
+
+pub fn premises_spec(kind: PremisesKind) -> &'static PremisesSpec {
+    &PREMISES_SPECS[kind as usize]
+}
+
+/// Draw 2-4 non-exclusive signature trades for one neighborhood from its local economy,
+/// practised magic craft, district traits, social character, and street style.
+pub fn draw_signature_trades(
+    area: &Neighborhood,
+    economy_trade: Option<Trade>,
+    draw: Chance,
+) -> Vec<TradeSpecialty> {
+    let mut pool: Vec<(TradeSpecialty, f64)> = Vec::new();
+    for spec in &TRADE_SPECS {
+        let mut w = 0.25_f64;
+        if let Some(c) = spec.craft {
+            let active = area.practised_craft == Some(c) || trait_matches_craft(&area.traits, c);
+            if !active {
+                continue;
+            }
+            w = 3.2;
+        }
+        if let Some(tr) = economy_trade {
+            if spec.economies.contains(&tr) {
+                w += 1.65;
+            }
+        }
+        if area.style == StreetStyle::WaterfrontComb
+            && matches!(
+                spec.kind,
+                TradeSpecialty::Shipwright | TradeSpecialty::Chandler | TradeSpecialty::Provisioner
+            )
+        {
+            w += 1.8;
+        }
+        if area.style == StreetStyle::FoundrySpines
+            && matches!(
+                spec.kind,
+                TradeSpecialty::Smith | TradeSpecialty::Potter | TradeSpecialty::FireForge
+            )
+        {
+            w += 1.7;
+        }
+        if matches!(
+            area.social,
+            Some(SocialCharacter::Estates | SocialCharacter::Guild)
+        ) && spec.min_standing >= 0.30
+        {
+            w += 1.25;
+        }
+        if area.traits.contains(&DistrictTrait::HallowedGround)
+            && matches!(
+                spec.kind,
+                TradeSpecialty::Bookseller | TradeSpecialty::HallowedScriptorium
+            )
+        {
+            w += 1.6;
+        }
+        pool.push((spec.kind, w));
+    }
+
+    let count = if area.district.is_some() { 3 } else { 2 };
+    let mut chosen = Vec::with_capacity(count);
+    for k in 0..count {
+        let remaining: Vec<(TradeSpecialty, f64)> = pool
+            .iter()
+            .copied()
+            .filter(|(t, _)| !chosen.contains(t))
+            .collect();
+        if let Some((t, _)) = draw.weighted(
+            remaining,
+            |(t, _)| [*t as u8 as f64, k as f64 + 7.0],
+            |(_, w)| *w,
+        ) {
+            chosen.push(t);
+        }
+    }
+    chosen
+}
+
+fn trait_matches_craft(traits: &[DistrictTrait], craft: Craft) -> bool {
+    traits.iter().any(|t| {
+        matches!(
+            (t, craft),
+            (DistrictTrait::FireHearth, Craft::Fire)
+                | (DistrictTrait::AuroraSpire, Craft::Aurora)
+                | (DistrictTrait::PressureVault, Craft::Pressure)
+                | (DistrictTrait::Ossuary, Craft::Salt)
+                | (DistrictTrait::Greenwood, Craft::Greenwood)
+                | (DistrictTrait::Veil, Craft::Veil)
+                | (DistrictTrait::HallowedGround, Craft::Hallowed)
+        )
+    })
+}
+
+/// Site-level context passed into [`select_premises`] during priority siting.
+pub struct PremisesSiteInput<'a> {
+    pub lot: &'a Holding,
+    pub area: &'a Neighborhood,
+    pub lot_area_m2: f64,
+    pub local_standing: f64,
+    pub street_trades: &'a [f64; 22],
+    pub signatures: &'a [TradeSpecialty],
+    pub economy_trade: Option<Trade>,
+    pub anchor: bool,
+    pub dense_urban: bool,
+}
+
+/// Resolved premises assignment for one holding.
+#[derive(Clone, Copy, Debug)]
+pub struct PremisesChoice {
+    pub kind: PremisesKind,
+    pub trade: Option<TradeSpecialty>,
+    pub occupation: Occupation,
+    pub form: Form,
+    pub tier: u8,
+}
+
+/// Select a premises archetype and optional trade specialty from holding use, standing field,
+/// street trade clustering, signature trades, and tier elevation on prime sites.
+pub fn select_premises(
+    site: &PremisesSiteInput<'_>,
+    c: &PremisesControls,
+    forced_use: Option<Occupation>,
+    local: Chance,
+) -> Option<PremisesChoice> {
+    let lot = site.lot;
+    let eff_standing = (0.55 * lot.standing + 0.45 * site.local_standing).clamp(0.02, 0.98);
+    let prime = site.anchor || lot.square_facing || (lot.corner && eff_standing >= 0.56);
+
+    if let Some(occ) = forced_use {
+        return Some(resolve_forced_occupation(
+            site,
+            occ,
+            eff_standing,
+            prime,
+            c,
+            local,
+        ));
+    }
+
+    match lot.use_kind {
+        HoldingUse::Farmstead => Some(PremisesChoice {
+            kind: PremisesKind::Farmhouse,
+            trade: None,
+            occupation: Occupation::Home,
+            form: Form::Detached,
+            tier: 1,
+        }),
+        HoldingUse::Dwelling => Some(select_residential(site, eff_standing, prime, c, local)),
+        HoldingUse::Trading => Some(select_commercial(site, eff_standing, prime, c, local)),
+        HoldingUse::WorkYard => Some(select_workyard(site, eff_standing, prime, c, local)),
+        HoldingUse::Civic => Some(select_civic(site, eff_standing, prime, local)),
+        _ => None,
+    }
+}
+
+fn select_residential(
+    site: &PremisesSiteInput<'_>,
+    eff_standing: f64,
+    prime: bool,
+    c: &PremisesControls,
+    local: Chance,
+) -> PremisesChoice {
+    let lot = site.lot;
+    let area = site.area;
+    let kind = if !site.dense_urban {
+        if area.social == Some(SocialCharacter::Estates)
+            && site.lot_area_m2 >= 260.
+            && (eff_standing >= 0.62 || prime)
+        {
+            PremisesKind::Manor
+        } else if site.lot_area_m2 >= 160. && eff_standing >= 0.58 && lot.frontage_m >= 11. {
+            PremisesKind::CourtyardHouse
+        } else {
+            PremisesKind::Cottage
+        }
+    } else if site.lot_area_m2 >= 260.
+        && lot.frontage_m >= 13.
+        && (eff_standing >= 0.72
+            || (area.social == Some(SocialCharacter::Estates) && eff_standing >= 0.58))
+    {
+        PremisesKind::Manor
+    } else if site.lot_area_m2 >= 140.
+        && lot.frontage_m >= 10.5
+        && (eff_standing >= 0.60 || (prime && eff_standing >= 0.52))
+    {
+        PremisesKind::CourtyardHouse
+    } else if (area.social == Some(SocialCharacter::Tenements)
+        || area.demand.density >= 0.76
+        || eff_standing < 0.36)
+        && c.height >= 0.30
+        && local.unit([2.1, 3.7]) < 0.72
+    {
+        PremisesKind::RowTenement
+    } else {
+        PremisesKind::Townhouse
+    };
+    let spec = kind.spec();
+    PremisesChoice {
+        kind,
+        trade: None,
+        occupation: spec.occupation,
+        form: spec.form,
+        tier: spec.tier,
+    }
+}
+
+fn select_commercial(
+    site: &PremisesSiteInput<'_>,
+    eff_standing: f64,
+    prime: bool,
+    c: &PremisesControls,
+    local: Chance,
+) -> PremisesChoice {
+    let trade = draw_trade_for_site(
+        site,
+        &[Occupation::Shop, Occupation::Inn],
+        eff_standing,
+        c.trade_clustering,
+        local,
+    );
+    let kind = if trade == TradeSpecialty::Tavern {
+        if prime && site.lot_area_m2 >= 120. && eff_standing >= 0.50 {
+            PremisesKind::GrandInn
+        } else {
+            PremisesKind::TavernInn
+        }
+    } else if prime && site.lot_area_m2 >= 110. && eff_standing >= 0.58 {
+        PremisesKind::CountingHouse
+    } else {
+        PremisesKind::Shopfront
+    };
+    let spec = kind.spec();
+    let form = if !site.dense_urban && kind == PremisesKind::Shopfront {
+        Form::Detached
+    } else {
+        spec.form
+    };
+    PremisesChoice {
+        kind,
+        trade: Some(trade),
+        occupation: spec.occupation,
+        form,
+        tier: spec.tier,
+    }
+}
+
+fn select_workyard(
+    site: &PremisesSiteInput<'_>,
+    eff_standing: f64,
+    prime: bool,
+    c: &PremisesControls,
+    local: Chance,
+) -> PremisesChoice {
+    let trade = draw_trade_for_site(
+        site,
+        &[Occupation::Workshop, Occupation::Warehouse],
+        eff_standing,
+        c.trade_clustering,
+        local,
+    );
+    let tspec = trade.spec();
+    let kind = if tspec.occupation == Occupation::Warehouse {
+        PremisesKind::Storehouse
+    } else if (prime || site.lot_area_m2 >= 135.)
+        && matches!(
+            trade,
+            TradeSpecialty::Smith | TradeSpecialty::FireForge | TradeSpecialty::PressureWorks
+        )
+    {
+        PremisesKind::Foundry
+    } else {
+        PremisesKind::ArtisanWorkshop
+    };
+    let spec = kind.spec();
+    PremisesChoice {
+        kind,
+        trade: Some(trade),
+        occupation: spec.occupation,
+        form: spec.form,
+        tier: spec.tier,
+    }
+}
+
+fn select_civic(
+    site: &PremisesSiteInput<'_>,
+    eff_standing: f64,
+    prime: bool,
+    local: Chance,
+) -> PremisesChoice {
+    let area = site.area;
+    let has_magic = area.practised_craft.is_some();
+    let mut candidates: Vec<(PremisesKind, Option<TradeSpecialty>, f64)> = vec![
+        (PremisesKind::CivicHall, None, if prime { 2.0 } else { 0.8 }),
+        (
+            PremisesKind::Guildhall,
+            None,
+            if matches!(
+                area.civic_order,
+                CivicOrder::MerchantCouncil | CivicOrder::Democracy
+            ) || area.social == Some(SocialCharacter::Guild)
+            {
+                2.2
+            } else {
+                0.7
+            },
+        ),
+        (
+            PremisesKind::ShrineHall,
+            None,
+            if area.civic_order == CivicOrder::Theocracy
+                || area.traits.contains(&DistrictTrait::HallowedGround)
+            {
+                2.4
+            } else {
+                1.0
+            },
+        ),
+        (
+            PremisesKind::AcademyHall,
+            None,
+            if eff_standing >= 0.55 && site.lot_area_m2 >= 110. {
+                1.2
+            } else {
+                0.35
+            },
+        ),
+    ];
+    if let Some(craft) = area.practised_craft {
+        let mtrade = match craft {
+            Craft::Aurora => Some(TradeSpecialty::AuroraObservatory),
+            Craft::Hallowed => Some(TradeSpecialty::HallowedScriptorium),
+            _ => None,
+        };
+        candidates.push((
+            PremisesKind::CraftSanctuary,
+            mtrade,
+            if has_magic { 2.1 } else { 0.0 },
+        ));
+    }
+    let chosen = local
+        .weighted(
+            candidates,
+            |(k, _, _)| [*k as u8 as f64, 4.3],
+            |(_, _, w)| *w,
+        )
+        .unwrap_or((PremisesKind::CivicHall, None, 1.0));
+    let spec = chosen.0.spec();
+    PremisesChoice {
+        kind: chosen.0,
+        trade: chosen.1,
+        occupation: Occupation::Institution,
+        form: spec.form,
+        tier: spec.tier,
+    }
+}
+
+fn resolve_forced_occupation(
+    site: &PremisesSiteInput<'_>,
+    occ: Occupation,
+    eff_standing: f64,
+    prime: bool,
+    c: &PremisesControls,
+    local: Chance,
+) -> PremisesChoice {
+    match occ {
+        Occupation::Home => select_residential(site, eff_standing, prime, c, local),
+        Occupation::Shop => {
+            let trade = draw_trade_for_site(
+                site,
+                &[Occupation::Shop],
+                eff_standing,
+                c.trade_clustering,
+                local,
+            );
+            let kind = if prime && site.lot_area_m2 >= 110. {
+                PremisesKind::CountingHouse
+            } else {
+                PremisesKind::Shopfront
+            };
+            PremisesChoice {
+                kind,
+                trade: Some(trade),
+                occupation: Occupation::Shop,
+                form: kind.spec().form,
+                tier: kind.spec().tier,
+            }
+        }
+        Occupation::Inn => {
+            let kind = if prime && site.lot_area_m2 >= 120. {
+                PremisesKind::GrandInn
+            } else {
+                PremisesKind::TavernInn
+            };
+            PremisesChoice {
+                kind,
+                trade: Some(TradeSpecialty::Tavern),
+                occupation: Occupation::Inn,
+                form: kind.spec().form,
+                tier: kind.spec().tier,
+            }
+        }
+        Occupation::Workshop => {
+            let trade = draw_trade_for_site(
+                site,
+                &[Occupation::Workshop],
+                eff_standing,
+                c.trade_clustering,
+                local,
+            );
+            PremisesChoice {
+                kind: PremisesKind::ArtisanWorkshop,
+                trade: Some(trade),
+                occupation: Occupation::Workshop,
+                form: Form::Workshop,
+                tier: 1,
+            }
+        }
+        Occupation::Warehouse => {
+            let trade = draw_trade_for_site(
+                site,
+                &[Occupation::Warehouse],
+                eff_standing,
+                c.trade_clustering,
+                local,
+            );
+            PremisesChoice {
+                kind: PremisesKind::Storehouse,
+                trade: Some(trade),
+                occupation: Occupation::Warehouse,
+                form: Form::Compound,
+                tier: 2,
+            }
+        }
+        Occupation::Institution => select_civic(site, eff_standing, prime, local),
+    }
+}
+
+fn draw_trade_for_site(
+    site: &PremisesSiteInput<'_>,
+    allowed: &[Occupation],
+    eff_standing: f64,
+    clustering: f64,
+    local: Chance,
+) -> TradeSpecialty {
+    let area = site.area;
+    let mut weights: Vec<(TradeSpecialty, f64)> = Vec::new();
+    for spec in &TRADE_SPECS {
+        if !allowed.contains(&spec.occupation) {
+            continue;
+        }
+        if let Some(craft) = spec.craft {
+            if area.practised_craft != Some(craft) && !trait_matches_craft(&area.traits, craft) {
+                continue;
+            }
+        }
+        let mut w = 0.35 + 0.45 * spec.trade_draw;
+        if eff_standing < spec.min_standing {
+            w *= 0.20;
+        } else if spec.min_standing >= 0.30 {
+            w *= 1.0 + 1.4 * (eff_standing - spec.min_standing);
+        }
+        if site.signatures.contains(&spec.kind) {
+            w *= 2.35;
+        }
+        if let Some(tr) = site.economy_trade {
+            if spec.economies.contains(&tr) {
+                w *= 1.45;
+            }
+        }
+        // Street trade clustering: earlier shops/workshops along this street attract peers.
+        let same_street = site.street_trades[spec.kind.index()];
+        if same_street > 0.0 {
+            w *= 1.0 + clustering * 4.5 * same_street.min(2.5);
+        }
+        // High-standing streets push high-nuisance workshops (tanners, heavy smithies) away.
+        if spec.nuisance > 0.4 && eff_standing > 0.55 {
+            w *= (1.0 - 0.75 * spec.nuisance * area.posture.standing_segregation).clamp(0.10, 1.0);
+        }
+        if spec.kind == TradeSpecialty::Tavern {
+            if site.lot.square_facing || site.lot.corner {
+                w *= 1.65;
+            } else {
+                w *= 0.45;
+            }
+        }
+        weights.push((spec.kind, w.max(0.02)));
+    }
+    local
+        .weighted(weights, |(t, _)| [*t as u8 as f64, 9.1], |(_, w)| *w)
+        .map_or(TradeSpecialty::Baker, |(t, _)| t)
 }
