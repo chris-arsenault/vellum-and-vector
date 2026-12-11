@@ -1,9 +1,7 @@
 use super::*;
 use crate::continents::polygons;
-use atlas_chance::chance::Noise;
-use atlas_hpc::{Direction, KeyedHeap};
+use crate::forming::{self, Extent as FormExtent, Ground as FormGround, Seed, Style, Swell};
 type Partition = (Vec<District>, Vec<CityTract>);
-type Adjacency = Vec<Vec<(usize, f64)>>;
 
 struct Contender {
     owner: usize,
@@ -16,11 +14,6 @@ struct FaceSpec<'a> {
     exterior: &'a [Position],
     area: f64,
 }
-struct TerrainGraph<'a> {
-    neighbors: &'a [Vec<(usize, f64)>],
-    heights: &'a [f64],
-    relief: f64,
-}
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn partition(
@@ -28,6 +21,8 @@ pub(super) fn partition(
     s: &Settlement,
     body: &Geometry,
     ds: &[&DistrictProgram],
+    charter: Option<&CityCharter>,
+    sheltered: Option<&Geometry>,
     c: &LayoutControls,
     seed: u64,
     water: &[(Id, Geometry)],
@@ -85,8 +80,7 @@ pub(super) fn partition(
         .filter(|d| !fixed.contains(&d.id))
         .collect();
     if let Some(free) = free.filter(|_| !unfixed.is_empty()) {
-        let draw = Chance::for_seed(seed, "district boundary survey").about(&s.id.to_bytes());
-        let claims = claim_faces(input, &free, &unfixed, c, draw)?;
+        let claims = claim_faces(input, &free, &unfixed, c, seed)?;
         for (d, parts) in unfixed.iter().zip(claims) {
             if let Some(geometry) = area_only(k, union(k, &parts)?)? {
                 append_tracts(d, &geometry, &mut tracts)?;
@@ -100,7 +94,14 @@ pub(super) fn partition(
             }
         }
     }
-    allocate_population(k, s, body, &mut territories, &mut tracts)?;
+    allocate_population(
+        k,
+        s,
+        body,
+        (charter, sheltered),
+        &mut territories,
+        &mut tracts,
+    )?;
     Ok((territories, tracts))
 }
 fn buildable(
@@ -134,7 +135,7 @@ fn claim_faces(
     free: &Geometry,
     unfixed: &[&DistrictProgram],
     c: &LayoutControls,
-    draw: Chance,
+    seed: u64,
 ) -> Result<Vec<Vec<Geometry>>, String> {
     let k = input.kernel;
     let mut claims = vec![Vec::<Geometry>::new(); unfixed.len()];
@@ -160,14 +161,14 @@ fn claim_faces(
             let owner = contenders[0].owner;
             claims[owner].push(face);
         } else {
-            let face_draw = draw.about(&(face_idx as u64).to_le_bytes());
+            let face_seed = seed ^ ((face_idx as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
             grow(
                 input,
                 &spec,
                 &contenders,
                 unfixed,
                 c,
-                face_draw,
+                face_seed,
                 &mut claims,
             )?;
         }
@@ -249,15 +250,45 @@ fn allocate_population(
     k: &dyn SpatialKernel,
     s: &Settlement,
     body: &Geometry,
+    (charter, sheltered): (Option<&CityCharter>, Option<&Geometry>),
     territories: &mut [District],
     tracts: &mut [CityTract],
 ) -> Result<(), String> {
+    let segregation = charter.map_or(0.5, |ch| ch.posture.standing_segregation);
+    // Standing enclosure raises enclosed urban density relative to unwalled gate suburbs/outskirts.
+    let mut shelter_shares = vec![0.0_f64; tracts.len()];
+    if let Some(walled) = sheltered {
+        let walled_slice = std::slice::from_ref(walled);
+        for (i, t) in tracts.iter_mut().enumerate() {
+            let area = k.area(&t.geometry)?.max(1.0);
+            let inside = k.intersection_areas(&t.geometry, walled_slice)?[0];
+            let share = (inside / area).clamp(0.0, 1.0);
+            shelter_shares[i] = share;
+            let mult = if share > 0.5 {
+                1.0 + 0.14 * share
+            } else {
+                0.72 + 0.28 * share
+            };
+            t.demand.density = (t.demand.density * mult).clamp(0.08, 1.0);
+        }
+    }
     if let Some(pop) = s.census {
         let area_ratio = k.area(body)? / k.area(&s.envelope)?.max(0.001);
         let population = (pop as f64 * area_ratio.clamp(0., 1.)).round() as u64;
         let support = tracts
             .iter()
-            .map(|t| Ok(k.area(&t.geometry)? * (0.1 + t.demand.density) * (0.2 + t.demand.housing)))
+            .zip(shelter_shares.iter())
+            .map(|(t, &share)| {
+                let wall_boost = if sheltered.is_some() {
+                    1.0 + (WALL_SHELTER_DENSITY_BOOST - 1.0 + 0.15 * segregation) * share
+                } else {
+                    1.0
+                };
+                Ok(k.area(&t.geometry)?
+                    * (0.1 + t.demand.density)
+                    * (0.2 + t.demand.housing)
+                    * wall_boost)
+            })
             .collect::<Result<Vec<f64>, String>>()?;
         let total = support.iter().sum::<f64>();
         let mut sum = 0.;
@@ -305,56 +336,8 @@ fn slope_cost(span: f64, ha: f64, hb: f64, h_mid: f64, relief: f64) -> f64 {
     let rel_step = vertical / relief.max(6.);
     span * (1. + 18. * grade + 160. * grade * grade + 2.8 * rel_step)
 }
-fn sample_face_sites(
-    k: &dyn SpatialKernel,
-    face: &Geometry,
-    face_area: f64,
-    contenders: &[Contender],
-    draw: Chance,
-) -> Result<(Vec<Position>, Vec<usize>), String> {
-    let bounds = k.bounds(face)?;
-    let mut sites: Vec<Position> = Vec::new();
-    let mut seed_sites = Vec::with_capacity(contenders.len());
-    for contender in contenders {
-        if let Some(idx) = sites
-            .iter()
-            .position(|a| distance(xy(*a), contender.entry) < 0.05)
-        {
-            seed_sites.push(idx);
-        } else {
-            seed_sites.push(sites.len());
-            sites.push(Position::XY(contender.entry));
-        }
-    }
-    let target = (contenders.len() * 60).clamp(160, 320) as f64;
-    let bbox_w = (bounds.2 - bounds.0).max(1.);
-    let bbox_h = (bounds.3 - bounds.1).max(1.);
-    let bbox_area = bbox_w * bbox_h;
-    // Scale step to face area, capped so thin diagonal/ring shapes stay bounded in candidates.
-    let step = (face_area / target)
-        .sqrt()
-        .max((bbox_area / 1_200.).sqrt())
-        .max(6.);
-    let cols = (bbox_w / step).ceil().max(1.) as usize;
-    let rows = (bbox_h / step).ceil().max(1.) as usize;
-    let mut candidates = Vec::with_capacity(cols * rows);
-    for r in 0..rows {
-        for col in 0..cols {
-            let jx = 0.12 + 0.76 * draw.unit([col as f64, r as f64]);
-            let jy = 0.12 + 0.76 * draw.unit([col as f64 + 10_003., r as f64]);
-            let x = (bounds.0 + (col as f64 + jx) * step).min(bounds.2);
-            let y = (bounds.1 + (r as f64 + jy) * step).min(bounds.3);
-            candidates.push(Position::XY([x, y]));
-        }
-    }
-    let inside = k.covers_points(face, &candidates)?;
-    for (p, ok) in candidates.into_iter().zip(inside) {
-        if ok && !sites.iter().any(|a| distance(xy(*a), xy(p)) < 0.05) {
-            sites.push(p);
-        }
-    }
-    Ok((sites, seed_sites))
-}
+/// Partition a multi-contender face using `forming::form_by_seed` (`Extent::Partition`),
+/// interpolating smooth terrain-following arrival-time contours instead of coarse Voronoi teeth.
 #[allow(clippy::too_many_arguments)]
 fn grow(
     input: &UrbanInputs<'_>,
@@ -362,156 +345,116 @@ fn grow(
     contenders: &[Contender],
     ds: &[&DistrictProgram],
     c: &LayoutControls,
-    draw: Chance,
+    face_seed: u64,
     claims: &mut [Vec<Geometry>],
 ) -> Result<(), String> {
     let k = input.kernel;
-    let (sites, seed_sites) = sample_face_sites(k, face.geometry, face.area, contenders, draw)?;
-    if sites.len() < 2 {
-        claims[contenders[0].owner].push(face.geometry.clone());
+    let mut unique: Vec<&Contender> = Vec::with_capacity(contenders.len());
+    for cand in contenders {
+        if let Some(pos) = unique
+            .iter()
+            .position(|u| distance(u.entry, cand.entry) < 0.5)
+        {
+            if cand.entry_cost < unique[pos].entry_cost {
+                unique[pos] = cand;
+            }
+        } else {
+            unique.push(cand);
+        }
+    }
+    if unique.len() < 2 {
+        claims[unique[0].owner].push(face.geometry.clone());
         return Ok(());
     }
-    let heights = sites
-        .iter()
-        .map(|p| (input.height)(xy(*p)))
-        .collect::<Result<Vec<_>, _>>()?;
     let bounds = k.bounds(face.geometry)?;
-    let relief = height_relief(&heights);
-    let neighbors = build_terrain_graph(
-        input,
-        face.geometry,
-        bounds,
-        &sites,
-        &heights,
-        relief,
-        c,
-        draw,
+    let face_span = (bounds.2 - bounds.0).hypot(bounds.3 - bounds.1).max(30.);
+    let mesh_m = (face_span / 20.).clamp(24., 110.);
+    let min_entry = unique
+        .iter()
+        .map(|u| u.entry_cost)
+        .fold(f64::INFINITY, f64::min);
+    let seed_meta: Vec<(usize, f64, f64)> = unique
+        .iter()
+        .map(|u| {
+            let pull = district_pull(ds[u.owner], c);
+            let handicap = 1. / (1. + (u.entry_cost - min_entry) / face_span.max(120.));
+            (u.owner, pull * handicap, u.center_height)
+        })
+        .collect();
+    let seeds: Vec<Seed> = unique
+        .iter()
+        .map(|u| Seed {
+            at: u.entry,
+            cause: Some(ds[u.owner].id),
+            km2: f64::INFINITY,
+            reach_m: f64::INFINITY,
+        })
+        .collect();
+
+    let sample = |p: Point| (input.height)(p);
+    let favour = |_: &f64| 1.0_f64;
+    let seed_favour = |idx: usize, h: &f64| -> f64 {
+        let (_, base_pull, base_h) = seed_meta[idx];
+        let band = 1. + 0.018 * (h - base_h).abs();
+        (base_pull / band).clamp(0.05, 4.0)
+    };
+    let toll = |ha: &f64, hb: &f64| -> f64 {
+        let dh = (ha - hb).abs();
+        let grade = dh / mesh_m.max(1.);
+        dh * (10. + 22. * grade)
+    };
+    let style = Style {
+        purpose: "district partition",
+        seed: face_seed,
+        mesh_m,
+        detail: None,
+        sample: &sample,
+        favour: &favour,
+        toll: &toll,
+        drag: None,
+        seeds,
+        scattered: None,
+        extent: FormExtent::Partition { least_km2: 0.0 },
+        pace: Swell {
+            strength: 0.24 * c.boundary_flexibility,
+            scale_m: (face_span * 0.36).max(80.),
+        },
+        warp: Swell {
+            strength: (face_span * 0.03 * c.boundary_flexibility).clamp(4., 45.),
+            scale_m: (face_span * 0.24).max(70.),
+        },
+    };
+    let places = forming::form_by_seed(
+        k,
+        &FormGround {
+            area: face.geometry,
+            parts: &[],
+        },
+        &style,
+        &seed_favour,
     )?;
-    let graph = TerrainGraph {
-        neighbors: &neighbors,
-        heights: &heights,
-        relief,
-    };
-    let owners = grow_front(&graph, contenders, &seed_sites, ds, c);
-    let cells = k.voronoi_cells(&sites, bounds)?;
-    merge_owner_cells(k, face.geometry, cells, &owners, claims)
-}
-fn height_relief(heights: &[f64]) -> f64 {
-    let mut low = f64::INFINITY;
-    let mut high = f64::NEG_INFINITY;
-    for &h in heights {
-        low = low.min(h);
-        high = high.max(h);
+    if places.is_empty() {
+        claims[unique[0].owner].push(face.geometry.clone());
+        return Ok(());
     }
-    (high - low).max(0.)
-}
-#[allow(clippy::too_many_arguments)]
-fn build_terrain_graph(
-    input: &UrbanInputs<'_>,
-    face: &Geometry,
-    bounds: atlas_map::Bounds,
-    sites: &[Position],
-    heights: &[f64],
-    relief: f64,
-    c: &LayoutControls,
-    draw: Chance,
-) -> Result<Adjacency, String> {
-    let k = input.kernel;
-    let pairs = if sites.len() == 2 {
-        vec![[0, 1]]
-    } else {
-        k.delaunay_edges(sites)?
-    };
-    let face_span = (bounds.2 - bounds.0)
-        .hypot(bounds.3 - bounds.1)
-        .max(c.road_grain_m);
-    let grain_noise = Noise::new(draw.about(b"terrain grain"), (face_span * 0.22).max(60.), 3);
-    let ridge_noise = Noise::new(
-        draw.about(b"contour meander"),
-        (face_span * 0.12).max(35.),
-        3,
-    );
-    let mut neighbors = vec![vec![]; sites.len()];
-    let mask = k.prepare_area(face)?;
-    for [a, b] in pairs {
-        let pa = xy(sites[a]);
-        let pb = xy(sites[b]);
-        let span = distance(pa, pb);
-        let mid = [0.5 * (pa[0] + pb[0]), 0.5 * (pa[1] + pb[1])];
-        let h_mid = (input.height)(mid)?;
-        let cut = if mask.covers(&line(&[pa, pb]))? {
-            1.
-        } else {
-            1. + 5. * c.boundary_flexibility
-        };
-        let n = (grain_noise.signed(mid) + 0.45 * ridge_noise.signed(mid)).clamp(-0.85, 1.35);
-        let grain = (1. + 0.55 * c.boundary_flexibility * n).max(0.35);
-        let cost = cut * grain * slope_cost(span, heights[a], heights[b], h_mid, relief);
-        neighbors[a].push((b, cost));
-        neighbors[b].push((a, cost));
-    }
-    Ok(neighbors)
-}
-fn grow_front(
-    graph: &TerrainGraph<'_>,
-    contenders: &[Contender],
-    seed_sites: &[usize],
-    ds: &[&DistrictProgram],
-    c: &LayoutControls,
-) -> Vec<usize> {
-    let mut costs = vec![f64::INFINITY; graph.neighbors.len()];
-    let mut owners = vec![contenders[0].owner; graph.neighbors.len()];
-    let mut owner_heights = vec![0.; ds.len()];
-    let mut queue = KeyedHeap::new([Direction::Ascending], Direction::Ascending);
-    for (contender, &site_idx) in contenders.iter().zip(seed_sites) {
-        owner_heights[contender.owner] = contender.center_height;
-        if contender.entry_cost < costs[site_idx] {
-            costs[site_idx] = contender.entry_cost;
-            owners[site_idx] = contender.owner;
-            queue.push(site_idx as u32, [contender.entry_cost]);
-        }
-    }
-    let relief_strength = ((graph.relief - 1.5) / 10.).clamp(0., 1.);
-    while let Some((idx, [cost])) = queue.pop() {
-        let i = idx as usize;
-        if cost > costs[i] {
-            continue;
-        }
-        let owner_idx = owners[i];
-        let pull = district_pull(ds[owner_idx], c);
-        let base_height = owner_heights[owner_idx];
-        for &(next, edge) in &graph.neighbors[i] {
-            let elev_band = 1.
-                + 1.8 * relief_strength * (graph.heights[next] - base_height).abs()
-                    / graph.relief.max(8.);
-            let candidate = cost + edge * elev_band / pull;
-            if candidate < costs[next] {
-                costs[next] = candidate;
-                owners[next] = owner_idx;
-                queue.push(next as u32, [candidate]);
-            }
-        }
-    }
-    owners
-}
-fn merge_owner_cells(
-    k: &dyn SpatialKernel,
-    face: &Geometry,
-    cells: Vec<Option<Geometry>>,
-    owners: &[usize],
-    claims: &mut [Vec<Geometry>],
-) -> Result<(), String> {
-    let mut by_owner = vec![Vec::<Geometry>::new(); claims.len()];
-    for (i, cell) in cells.into_iter().enumerate() {
-        if let Some(g) = cell {
-            by_owner[owners[i]].push(g);
-        }
-    }
-    for (owner, parts) in by_owner.into_iter().enumerate() {
-        if let Some(merged) = union(k, &parts)? {
-            if let Some(clipped) = area_only(k, k.overlay(face, &merged, Overlay::Intersection)?)? {
-                claims[owner].push(clipped);
-            }
+    for place in places {
+        let owner = place
+            .cause
+            .and_then(|id| ds.iter().position(|d| d.id == id))
+            .unwrap_or_else(|| {
+                unique
+                    .iter()
+                    .min_by(|a, b| {
+                        distance(a.entry, place.seed).total_cmp(&distance(b.entry, place.seed))
+                    })
+                    .unwrap()
+                    .owner
+            });
+        if let Some(clipped) = area_only(
+            k,
+            k.overlay(face.geometry, &place.geometry, Overlay::Intersection)?,
+        )? {
+            claims[owner].push(clipped);
         }
     }
     Ok(())

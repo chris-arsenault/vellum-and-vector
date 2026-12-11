@@ -99,7 +99,6 @@ fn block_colour(use_: &str) -> &'static str {
     }
 }
 struct Drawn {
-    initial_city: bool,
     arterial_strength: Option<f64>,
     layer: Layer,
     geometry: Geometry,
@@ -270,16 +269,6 @@ fn drawn(feature: &MapFeature, real_scale: bool) -> Option<Drawn> {
             .attributes
             .get("arterialStrength")
             .and_then(Value::as_f64),
-        initial_city: matches!(
-            feature.kind.as_str(),
-            "majorWork" | "road" | "river" | "lake"
-        ) || feature.kind == "thoroughfare"
-            && (feature.attributes.get("class").and_then(Value::as_str) == Some("Approach")
-                || feature
-                    .attributes
-                    .get("layoutRound")
-                    .and_then(Value::as_u64)
-                    .is_some_and(|r| r <= 1)),
         layer,
         geometry: feature.geometry.clone(),
         footpath_wear: feature.attributes.get("wear").and_then(Value::as_f64),
@@ -703,30 +692,34 @@ fn city_pictures(
     let mut layers = map["layers"].as_array().into_iter().flatten();
     let primary = text(&map["primarySpaceId"]);
     let real_scale = !map["realScale"].is_null();
-    let bounds = serde_json::from_value(map["bounds"].clone())?;
-    if let Some(layer) =
-        layers.find(|l| !real_scale && l["id"] == "raster:finalSurface" && l["spaceId"] == primary)
-    {
-        let mut canvas = Canvas::new(
-            PICTURE,
-            Frame::around(bounds, 4. / 3., 0.04, CENTRE),
-            "#f3f1e9",
-        )?;
+    let bounds: [f64; 4] = serde_json::from_value(map["bounds"].clone())?;
+    if let Some(layer) = layers.find(|l| {
+        !real_scale
+            && (l["id"] == "raster:finalSurface" || l["id"] == "terrain")
+            && l["spaceId"] == primary
+    }) {
+        let aspect = ((bounds[2] - bounds[0]) / (bounds[3] - bounds[1]).max(1.)).clamp(0.5, 2.0);
         let layer: atlas_map::MapLayer = serde_json::from_value(layer.clone())?;
         let footprint = serde_json::from_value(map["footprint"].clone())?;
-        let image = surface_image(server, reference, &layer, false)?;
-        canvas.surface(&image, layer.bounds, &footprint);
-        for thing in things.iter().filter(|t| t.initial_city) {
-            draw_feature(&mut canvas, thing);
-        }
-        let early = directory.join("early-works-and-roads.png");
-        canvas.save(&early)?;
-        written.push(early.display().to_string());
+        let image = surface_image(server, reference, &layer, map["profile"] == "local")?;
+        // Full city map over terrain relief showing the surrounding countryside margin, coasts, and approaches.
+        let mut canvas = Canvas::new(PICTURE, Frame::around(bounds, aspect, 0., 0.), "#f3f1e9")?;
         canvas.surface(&image, layer.bounds, &footprint);
         draw(&mut canvas, things);
         let path = directory.join("city.png");
         canvas.save(&path)?;
         written.push(path.display().to_string());
+        // Tighter city-core view over relief for reading districts, parks, walls, and roads up close.
+        let mut close = Canvas::new(
+            PICTURE,
+            Frame::around(city.0, 4. / 3., 0.14, CENTRE),
+            "#f3f1e9",
+        )?;
+        close.surface(&image, layer.bounds, &footprint);
+        draw(&mut close, things);
+        let close_path = directory.join("city-close.png");
+        close.save(&close_path)?;
+        written.push(close_path.display().to_string());
     } else {
         written.push(picture(
             things,

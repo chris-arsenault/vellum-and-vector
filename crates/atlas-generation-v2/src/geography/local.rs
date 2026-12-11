@@ -1,5 +1,10 @@
 use super::*;
-use crate::{geology::LocalScale, urban::UrbanInputs};
+use crate::{
+    climate::{Moisture, Thermal, Wind},
+    ecology::CoverKind,
+    geology::LocalScale,
+    urban::{UrbanGround, UrbanInputs},
+};
 use atlas_map::{
     regions::{as_geometry, rectangle},
     spatial::Overlay,
@@ -52,6 +57,48 @@ impl Stage<'_> {
         } else {
             None
         };
+        let soils = up
+            .get::<Soils>()?
+            .query(k, up.get::<crate::ecology::NaturalRegions>()?)?;
+        up.declares(Cover::ID)?;
+        let vegetation = g.effective_cover(k, Some(id))?;
+        let cover = vegetation.query(k)?;
+        let hazards = up.get::<Resources>()?.query(k)?;
+        let thermal = up.optional::<Thermal>()?;
+        let moisture = up.optional::<Moisture>()?;
+        let wind = up.optional::<Wind>()?;
+        let urban_ground = |p: crate::spatial::Point| -> Result<UrbanGround, String> {
+            let soil = soils.at(p)?;
+            let stand = cover.at(p)?;
+            let hazard = hazards.at(p)?;
+            let temp = thermal.map_or(14.0, |t| t.near(p).mean_c);
+            let aridity = moisture
+                .and_then(|m| m.sample(p))
+                .map_or(0.25, |r| r.aridity);
+            let w = wind.map(|w| w.near(p));
+            let wet_cover: f64 = if stand.is_some_and(|st| st.kind == CoverKind::WetGround) {
+                0.85
+            } else {
+                0.0
+            };
+            let soil_flood = soil.map_or(0.0, |s| s.flooding);
+            let drainage = soil.map_or(0.65, |s| s.drainage);
+            Ok(UrbanGround {
+                fertility: soil.map_or(0.55, |s| s.fertility),
+                drainage,
+                wetness: wet_cover
+                    .max(soil_flood)
+                    .max((0.35 - drainage).max(0.0) * 2.0)
+                    .clamp(0.0, 1.0),
+                soil_depth_m: soil.map_or(1.0, |s| s.depth_m),
+                woodland: stand.map_or(0.15, |st| st.woodland),
+                hazard,
+                mean_temp_c: temp,
+                aridity,
+                wind: w.map_or([1.0, 0.0], |ws| ws.vector),
+                wind_shelter: w.map_or(0.5, |ws| ws.shelter),
+            })
+        };
         let input = UrbanInputs {
             kernel: k,
             selection: &selection,
@@ -64,6 +111,7 @@ impl Stage<'_> {
             wildlife,
             opportunities: &opportunities,
             height: &height,
+            ground: &urban_ground,
         };
         match id {
             CityProgram::ID => Ok(Outcome::CityProgram(CityProgram::generate(
@@ -78,13 +126,6 @@ impl Stage<'_> {
                 &self.controls::<CityLayout>()?,
             )?)),
             _ => {
-                let soils = up
-                    .get::<Soils>()?
-                    .query(k, up.get::<crate::ecology::NaturalRegions>()?)?;
-                up.declares(Cover::ID)?;
-                let vegetation = g.effective_cover(k, Some(id))?;
-                let cover = vegetation.query(k)?;
-                let hazards = up.get::<Resources>()?.query(k)?;
                 let ground = |p| {
                     Ok(crate::street::StreetGround {
                         fertility: soils.at(p)?.map_or(0., |s| s.fertility),

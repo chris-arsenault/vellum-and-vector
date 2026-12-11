@@ -48,10 +48,7 @@ describe("city and district maps", () => {
     expect(streetSelection(map, cityFeature)).toBeNull();
     // A real-scale map's settlements are already its towns.
     expect(
-      citySelection(
-        { ...map, realScale: {} } as unknown as MapDescriptor,
-        cityFeature
-      )
+      citySelection({ ...map, realScale: {} } as unknown as MapDescriptor, cityFeature)
     ).toBeNull();
     expect(citySelection(map, feature("district", square))).toBeNull();
     expect(citySelection(map, feature("settlement", square))?.selection.geometry).toEqual(square);

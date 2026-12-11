@@ -172,12 +172,16 @@ impl Demand {
         social: SocialCharacter,
         traits: &[SupportedTrait],
         charter: &CityCharter,
-        density: f64,
-        use_mix: f64,
+        ground: UrbanGround,
+        (density, use_mix): (f64, f64),
     ) -> Self {
         // European mixed-use baseline: commercial, workshop, and residential uses intermix
-        // by default while role, social character, traits, and civic posture tilt the balance.
+        // by default while role, social character, traits, civic posture, and local
+        // climate/ecology tilt the balance.
         let effective_mix = (0.65 * use_mix + 0.35 * charter.posture.use_mixing).clamp(0., 1.);
+        let cold_harsh = ((5.0 - ground.mean_temp_c) / 18.0).clamp(0.0, 1.0);
+        let arid_harsh = ((ground.aridity - 0.55) / 0.45).clamp(0.0, 1.0);
+        let climate_compact = cold_harsh.max(arid_harsh);
         let mut d = Self {
             housing: 0.25 + 0.25 * effective_mix,
             work: 0.10 * effective_mix,
@@ -185,7 +189,7 @@ impl Demand {
             civic: 0.08,
             green: 0.10,
             access: 0.35,
-            density,
+            density: density + 0.08 * climate_compact - 0.12 * ground.wetness,
             permeability: 0.55,
         };
         d.apply(economic_role_spec(role).delta);
@@ -197,6 +201,13 @@ impl Demand {
             d.civic += 0.06;
             d.work += 0.04;
         }
+        // Climate & ecology shape green-space appetite: arid/frozen cities stay compact while
+        // fertile, wooded, or damp lowlands carry stronger green/garden demand.
+        let green_climate = (1.0 - 0.55 * arid_harsh - 0.35 * cold_harsh).clamp(0.25, 1.15);
+        d.green = (d.green * green_climate
+            + 0.10 * ground.woodland
+            + 0.08 * (ground.fertility - 0.45).max(0.0))
+        .clamp(0.02, 1.0);
         d.density = d.density.clamp(0.08, 1.);
         d.permeability = d.permeability.clamp(0.05, 1.);
         d
@@ -503,47 +514,85 @@ pub(super) fn character(
             .iter()
             .map(|(_, share)| *share)
             .fold(0., f64::max);
+    let g = (input.ground)(p)?;
+    let wind_speed = g.wind[0].hypot(g.wind[1]);
+    // Signed alignment along prevailing wind relative to settlement core: +1 downwind, -1 upwind.
+    let downwind = if wind_speed > 0.05 {
+        let dx = p[0] - s.center[0];
+        let dy = p[1] - s.center[1];
+        let span = dx.hypot(dy).max(reach * 0.5).max(1.);
+        ((dx * g.wind[0] + dy * g.wind[1]) / (span * wind_speed)).clamp(-1.0, 1.0)
+    } else {
+        0.0
+    };
+    let upwind = (-downwind).max(0.0);
     let penalty = |n: usize| 1. + n as f64 * (0.4 + 5. * c.diversity);
 
-    // EconomicRole is strictly orthogonal to CivicOrder: grounded in economy, transport, and role.
+    // EconomicRole is strictly orthogonal to CivicOrder: grounded in economy, transport,
+    // role, soils, ecology, and prevailing wind (smoky workshops downwind; provision on fertile soil).
     use EconomicRole::*;
     let roles = [
-        (Market, 0.7 + 2. * arrivals),
-        (Workshops, 0.6 + 2. * industrial),
+        (Market, 0.7 + 2. * arrivals + 0.35 * (1. - g.wetness)),
+        (
+            Workshops,
+            0.6 + 2. * industrial
+                + 0.85 * downwind.max(0.0)
+                + 0.35 * (0.4 - g.soil_depth_m).max(0.0),
+        ),
         (
             Freight,
             0.2 + 2.5 * arrivals
                 + matches!(s.role, SettlementRole::Port | SettlementRole::RiverPort) as u8 as f64,
         ),
-        (Provision, 0.5 + 1.8 * food),
-        (Households, 0.6 + s.development),
-        (Learned, 0.3 + 1.5 * wealth),
+        (Provision, 0.5 + 1.8 * food + 1.15 * g.fertility),
+        (Households, 0.6 + s.development + 0.3 * g.wind_shelter),
+        (
+            Learned,
+            0.3 + 1.5 * wealth + 0.45 * upwind + 0.35 * g.wind_shelter - 0.3 * g.hazard,
+        ),
     ];
     let role = draw
         .weighted(
             roles,
             |(r, _)| [*r as u8 as f64, 1.],
             |(r, w)| {
-                w / penalty(
-                    previous
-                        .iter()
-                        .filter(|d| d.settlement == s.id && d.role == *r)
-                        .count(),
-                )
+                w.max(0.05)
+                    / penalty(
+                        previous
+                            .iter()
+                            .filter(|d| d.settlement == s.id && d.role == *r)
+                            .count(),
+                    )
             },
         )
         .unwrap()
         .0;
 
-    // SocialCharacter shifts orthogonally with CivicOrder's declarative social_weights.
+    // SocialCharacter shifts orthogonally with CivicOrder's declarative social_weights,
+    // plus local ecology/climate/hazards (estates seek upwind/sheltered dry ground; tenements/newcomers take margins).
     let order_spec = civic_order_spec(charter.civic_order);
     use SocialCharacter::*;
     let base_societies = [
-        (Tenements, 0.35 + c.density + (1. - wealth)),
-        (Estates, 0.25 + wealth * 1.4),
+        (
+            Tenements,
+            0.35 + c.density + (1. - wealth) + 0.75 * g.wetness + 0.65 * g.hazard,
+        ),
+        (
+            Estates,
+            (0.25 + wealth * 1.4 + 0.75 * upwind + 0.45 * g.wind_shelter
+                - 1.1 * g.wetness
+                - 1.2 * g.hazard)
+                .max(0.05),
+        ),
         (Guild, 0.40 + industrial + wealth),
-        (Newcomers, 0.20 + contact * 3.5 + arrivals),
-        (FreeCommons, 0.35 + food + charter.posture.wealth_spread),
+        (
+            Newcomers,
+            0.20 + contact * 3.5 + arrivals + 0.55 * g.wetness + 0.45 * g.hazard,
+        ),
+        (
+            FreeCommons,
+            0.35 + food + charter.posture.wealth_spread + 0.45 * g.woodland + 0.4 * g.fertility,
+        ),
     ];
     let societies: Vec<(SocialCharacter, f64)> = base_societies
         .into_iter()

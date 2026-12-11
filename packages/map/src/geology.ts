@@ -129,7 +129,14 @@ export type GeologyAction =
   | (GeologyStart & { publishAs: string })
   | ({ action: "estimate" } & Pick<
       GeologyStart,
-      "frame" | "adopt" | "quality" | "adaptive" | "selection" | "local" | "centeredWidth" | "framing"
+      | "frame"
+      | "adopt"
+      | "quality"
+      | "adaptive"
+      | "selection"
+      | "local"
+      | "centeredWidth"
+      | "framing"
     >)
   | { action: "defaults"; local?: GeologyStart["local"] }
   // With `publishAs`, the change becomes the map's next revision and its candidate closes.

@@ -69,6 +69,7 @@ impl City {
             wildlife: None,
             opportunities: &[],
             height: &|p| Ok(36. + 0.01 * p[1]),
+            ground: &|_| Ok(UrbanGround::default()),
         }
     }
 }
@@ -607,6 +608,14 @@ fn all_seven_magic_crafts_wildlife_and_ruins_activate_district_traits_and_city_c
     let c = ProgramControls {
         trait_prevalence: 1.0,
         diversity: 0.0,
+        districts: vec![DistrictRequest {
+            id: Id::from_name("evidence ward"),
+            settlement: s_id,
+            center: [2000., 2000.],
+            name: None,
+            role: None,
+            social: None,
+        }],
         ..Default::default()
     };
     let program = CityProgram::generate(&input, 9, &c).unwrap();
@@ -907,5 +916,787 @@ fn major_work_count_scales_with_population_and_deduplicates_inherited_works() {
     assert!(
         hotspots.len() >= p.districts.len(),
         "every district should receive at least one hotspot POI"
+    );
+}
+
+fn isoperimetric_quotient(k: &NativeGeos, g: &Geometry) -> f64 {
+    let area = k.area(g).unwrap();
+    let perim = k.boundary(g).unwrap().map_or(0., |b| k.length(&b).unwrap());
+    if perim <= 1e-6 {
+        return 0.;
+    }
+    4. * std::f64::consts::PI * area / (perim * perim)
+}
+
+#[test]
+fn organic_body_stretches_along_incoming_highways_and_avoids_steep_hills_and_neighbors() {
+    let mut city = City::new();
+    city.frame = rectangle(Bounds(-1500., -1500., 5500., 5500.));
+    let main_id = city.settlements.centers[0].id;
+    city.settlements.centers[0].envelope = rectangle(Bounds(400., 400., 3600., 3600.));
+    // Add an independent neighboring settlement east of the city.
+    let neighbor_id = Id::from_name("east hamlet");
+    let neighbor_env = rectangle(Bounds(4100., 1600., 4900., 2400.));
+    city.settlements.centers.push(Settlement {
+        reach_m: 1500.,
+        development: 0.4,
+        census: Some(1_200),
+        ..Settlement::new(neighbor_id, [4500., 2000.], neighbor_env.clone())
+    });
+    // Incoming regional highway from the west.
+    city.ways.segments = vec![Way {
+        id: Id::from_name("west trunk highway"),
+        from: main_id,
+        to: Id::NIL,
+        geometry: line(&[[-1400., 2000.], [1950., 2000.]]),
+        mode: Passage::Road,
+        use_weight: 4.,
+        crossings: vec![],
+        causes: vec![],
+    }];
+    // Steep escarpment rising north of y = 2500.
+    let escarpment = |p: Point| {
+        let rise = (p[1] - 2500.).max(0.);
+        Ok(40. + 0.0022 * rise * rise)
+    };
+    let mut input = city.inputs();
+    input.height = &escarpment;
+    let program = CityProgram::generate(&input, 23, &ProgramControls::default()).unwrap();
+    let layout = run_layout(&input, &program, 23, &LayoutControls::default()).unwrap();
+    let body = layout.bodies.get(&main_id).expect("city body must exist");
+    let bounds = city.k.bounds(body).unwrap();
+    let body_area = city.k.area(body).unwrap();
+    let frame_area = city.k.area(&city.frame).unwrap();
+
+    // Organic non-circular shape leaving open countryside inside the map frame.
+    let iq = isoperimetric_quotient(&city.k, body);
+    assert!(
+        iq < 0.90,
+        "city body should be non-circular (isoperimetric quotient={iq:.3})"
+    );
+    assert!(
+        body_area < frame_area * 0.55,
+        "city body must leave surrounding countryside open: body={body_area:.0}, frame={frame_area:.0}"
+    );
+    // Stretches farther along the west highway corridor than up the steep north escarpment.
+    let west_reach = 2000. - bounds.0;
+    let north_reach = bounds.3 - 2000.;
+    assert!(
+        west_reach > north_reach * 1.25,
+        "body should stretch along west highway ({west_reach:.0} m) and pull back from steep north hill ({north_reach:.0} m)"
+    );
+    // Preserves neighboring independent settlement.
+    let overlap = city
+        .k
+        .intersection_areas(body, std::slice::from_ref(&neighbor_env))
+        .unwrap()[0];
+    assert!(
+        overlap < 1.0,
+        "city body must not swallow neighboring independent settlement (overlap={overlap:.1} m^2)"
+    );
+}
+
+#[test]
+fn walked_walls_adapt_to_water_and_posture_and_raise_enclosed_density() {
+    let make_city = || {
+        let mut city = City::new();
+        city.frame = rectangle(Bounds(-1000., -1000., 5000., 5000.));
+        city.settlements.centers[0].census = Some(140_000);
+        let main_id = city.settlements.centers[0].id;
+        city.ways.segments = vec![
+            Way {
+                id: Id::from_name("west road"),
+                from: main_id,
+                to: Id::NIL,
+                geometry: line(&[[-900., 2000.], [1950., 2000.]]),
+                mode: Passage::Road,
+                use_weight: 3.,
+                crossings: vec![],
+                causes: vec![],
+            },
+            Way {
+                id: Id::from_name("south road"),
+                from: main_id,
+                to: Id::NIL,
+                geometry: line(&[[2000., -900.], [2000., 1950.]]),
+                mode: Passage::Road,
+                use_weight: 2.5,
+                crossings: vec![],
+                causes: vec![],
+            },
+        ];
+        city
+    };
+
+    // Case A: Fortified inland city builds walked multi-stretch walls with gates and raises core density.
+    let city = make_city();
+    let input = city.inputs();
+    let program = CityProgram::generate(
+        &input,
+        31,
+        &ProgramControls {
+            civic_order: Some(CivicOrder::Autocracy),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let walled = run_layout(
+        &input,
+        &program,
+        31,
+        &LayoutControls {
+            enclosure: 0.82,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let unwalled = run_layout(
+        &input,
+        &program,
+        31,
+        &LayoutControls {
+            enclosure: 0.,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    let walls: Vec<_> = walled
+        .works
+        .iter()
+        .filter(|w| w.kind == WorkKind::Wall)
+        .collect();
+    let gates: Vec<_> = walled
+        .works
+        .iter()
+        .filter(|w| w.kind == WorkKind::Gate)
+        .collect();
+    assert!(!walls.is_empty(), "fortified city must walk standing walls");
+    assert!(
+        !gates.is_empty(),
+        "standing walls crossed by principal ways must open gates"
+    );
+    for w in &walls {
+        assert!(
+            matches!(w.geometry, Geometry::LineString { .. }),
+            "each wall stretch must be a LineString for tight ADR 0026 bounds"
+        );
+        assert!(
+            city.k.length(&w.geometry).unwrap() > 20.,
+            "wall stretch must not be a degenerate micro-stub"
+        );
+    }
+    assert!(
+        unwalled
+            .works
+            .iter()
+            .all(|w| !matches!(w.kind, WorkKind::Wall | WorkKind::Gate)),
+        "enclosure = 0 must produce zero walls and gates"
+    );
+
+    let core_density = |layout: &CityLayout| -> f64 {
+        let core: Vec<f64> = layout
+            .tracts
+            .iter()
+            .filter_map(|t| {
+                let p = xy(city.k.interior_position(&t.geometry).unwrap());
+                (distance(p, [2000., 2000.]) < 1100.).then_some(t.demand.density)
+            })
+            .collect();
+        core.iter().sum::<f64>() / core.len().max(1) as f64
+    };
+    let outskirt_density = |layout: &CityLayout| -> f64 {
+        let outer: Vec<f64> = layout
+            .tracts
+            .iter()
+            .filter_map(|t| {
+                let p = xy(city.k.interior_position(&t.geometry).unwrap());
+                (distance(p, [2000., 2000.]) > 1900.).then_some(t.demand.density)
+            })
+            .collect();
+        outer.iter().sum::<f64>() / outer.len().max(1) as f64
+    };
+    assert!(
+        core_density(&walled) > core_density(&unwalled) * 1.08,
+        "standing walls must boost enclosed core density: walled={:.3}, unwalled={:.3}",
+        core_density(&walled),
+        core_density(&unwalled)
+    );
+    assert!(
+        core_density(&walled) > outskirt_density(&walled) * 1.25,
+        "walled core tracts must be denser than unwalled outer tracts: core={:.3}, outskirts={:.3}",
+        core_density(&walled),
+        outskirt_density(&walled)
+    );
+
+    // Case B: Coastal city (open sea east of x = 2700) keeps walked walls on dry land.
+    assert_coastal_walls_stay_dry(make_city());
+}
+
+fn assert_coastal_walls_stay_dry(coastal: City) {
+    let sea_height = |p: Point| Ok(if p[0] > 2700. { -12. } else { 32. });
+    let mut coastal_in = coastal.inputs();
+    coastal_in.height = &sea_height;
+    let coastal_prog = CityProgram::generate(
+        &coastal_in,
+        37,
+        &ProgramControls {
+            civic_order: Some(CivicOrder::Autocracy),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let coastal_layout = run_layout(
+        &coastal_in,
+        &coastal_prog,
+        37,
+        &LayoutControls {
+            enclosure: 0.85,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let sea_walls: Vec<_> = coastal_layout
+        .works
+        .iter()
+        .filter(|w| w.kind == WorkKind::Wall)
+        .collect();
+    assert!(
+        !sea_walls.is_empty(),
+        "fortified port should walk landward walls"
+    );
+    for w in &sea_walls {
+        for path in crate::spatial::trace_paths(&w.geometry) {
+            for pt in path {
+                assert!(
+                    xy(pt)[0] <= 2720.,
+                    "walked coastal wall must not march into open sea: x={:.1}",
+                    xy(pt)[0]
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn parks_and_major_work_compounds_are_non_circular_and_city_scaled() {
+    use crate::civilization::{Place, PlaceKind};
+
+    let mut city = City::new();
+    let s_id = city.settlements.centers[0].id;
+    city.settlements.centers[0].census = Some(260_000);
+    for (name, kind, center) in [
+        ("royal palace", PlaceKind::Palace, [1850., 2050.]),
+        ("high fortress", PlaceKind::Fortress, [2350., 2350.]),
+        ("grand temple", PlaceKind::Temple, [1600., 1650.]),
+        ("south wharf", PlaceKind::Harbor, [2450., 1650.]),
+    ] {
+        city.places.sites.push(Place {
+            id: Id::from_name(name),
+            kind,
+            center,
+            geometry: rectangle(Bounds(
+                center[0] - 80.,
+                center[1] - 80.,
+                center[0] + 80.,
+                center[1] + 80.,
+            )),
+            sponsor: s_id,
+            settlement: s_id,
+            purpose: name.into(),
+            evidence: vec![],
+            access: None,
+            condition: 0.9,
+            name: Some(name.into()),
+        });
+    }
+
+    let input = city.inputs();
+    let program = CityProgram::generate(&input, 41, &ProgramControls::default()).unwrap();
+    let layout = run_layout(&input, &program, 41, &LayoutControls::default()).unwrap();
+    let body_area = city.k.area(layout.bodies.get(&s_id).unwrap()).unwrap();
+
+    let parks: Vec<_> = layout
+        .works
+        .iter()
+        .filter(|w| w.kind == WorkKind::Park)
+        .collect();
+    let reserves: Vec<_> = layout
+        .works
+        .iter()
+        .filter(|w| w.kind == WorkKind::Reservation)
+        .collect();
+    assert!(
+        !parks.is_empty(),
+        "city must reserve at least one organic park"
+    );
+    assert!(
+        reserves.len() >= 3,
+        "city must reserve compounds for inherited major works, got {}",
+        reserves.len()
+    );
+
+    for park in &parks {
+        let iq = isoperimetric_quotient(&city.k, &park.geometry);
+        assert!(
+            iq < 0.92,
+            "park must be non-circular organic polygon (isoperimetric quotient={iq:.3})"
+        );
+    }
+    for res in &reserves {
+        let iq = isoperimetric_quotient(&city.k, &res.geometry);
+        let area = city.k.area(&res.geometry).unwrap();
+        assert!(
+            iq < 0.92,
+            "major-work compound must be non-circular (isoperimetric quotient={iq:.3})"
+        );
+        assert!(
+            area <= body_area * MAX_WORK_BODY_SHARE * 1.25,
+            "major-work compound must remain city-scaled: area={area:.0}, body={body_area:.0}"
+        );
+    }
+}
+
+#[test]
+fn principal_ways_curve_with_planned_order_and_retain_countryside_approaches() {
+    let run_with_order = |order: CivicOrder, seed: u64| {
+        let mut city = City::new();
+        city.frame = rectangle(Bounds(-3500., -3500., 7500., 7500.));
+        let main_id = city.settlements.centers[0].id;
+        city.ways.segments = vec![
+            Way {
+                id: Id::from_name("west approach"),
+                from: main_id,
+                to: Id::NIL,
+                geometry: line(&[[-3400., 2000.], [1900., 2000.]]),
+                mode: Passage::Road,
+                use_weight: 3.,
+                crossings: vec![],
+                causes: vec![],
+            },
+            Way {
+                id: Id::from_name("east approach"),
+                from: main_id,
+                to: Id::NIL,
+                geometry: line(&[[7400., 2000.], [2100., 2000.]]),
+                mode: Passage::Road,
+                use_weight: 3.,
+                crossings: vec![],
+                causes: vec![],
+            },
+        ];
+        let input = city.inputs();
+        let program = CityProgram::generate(
+            &input,
+            seed,
+            &ProgramControls {
+                civic_order: Some(order),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let layout = run_layout(&input, &program, seed, &LayoutControls::default()).unwrap();
+        (city, layout)
+    };
+
+    let mean_sinuosity = |city: &City, layout: &CityLayout| -> (f64, usize) {
+        let approach_ids: BTreeSet<Id> = city.ways.segments.iter().map(|w| w.id).collect();
+        let mut sum = 0.;
+        let mut count = 0usize;
+        for w in layout.works.iter().filter(|w| {
+            w.kind == WorkKind::PrincipalWay
+                && !w.related.iter().any(|id| approach_ids.contains(id))
+        }) {
+            for path in crate::spatial::trace_paths(&w.geometry) {
+                if path.len() < 3 {
+                    continue;
+                }
+                let chord = distance(xy(path[0]), xy(*path.last().unwrap()));
+                if chord < 150. {
+                    continue;
+                }
+                let len = city.k.length(&w.geometry).unwrap();
+                sum += len / chord;
+                count += 1;
+            }
+        }
+        (if count > 0 { sum / count as f64 } else { 1. }, count)
+    };
+
+    let (organic_city, organic_layout) = run_with_order(CivicOrder::Freehold, 53);
+    let (planned_city, planned_layout) = run_with_order(CivicOrder::Autocracy, 53);
+
+    let (org_sin, org_count) = mean_sinuosity(&organic_city, &organic_layout);
+    let (plan_sin, plan_count) = mean_sinuosity(&planned_city, &planned_layout);
+    assert!(
+        org_count >= 3 && plan_count >= 3,
+        "expected multi-vertex curved thoroughfares: organic={org_count}, planned={plan_count}"
+    );
+    assert!(
+        org_sin > 1.008,
+        "organic principal ways should curve beyond straight Delaunay chords (sinuosity={org_sin:.4})"
+    );
+    assert!(
+        org_sin > plan_sin + 0.002,
+        "organic Freehold thoroughfares should curve more than planned Autocracy thoroughfares: organic={org_sin:.4}, planned={plan_sin:.4}"
+    );
+
+    // Retained incoming highways must extend across the surrounding countryside outside `body`.
+    let main_id = organic_city.settlements.centers[0].id;
+    let body = organic_layout.bodies.get(&main_id).unwrap();
+    let outside_len: f64 = organic_layout
+        .works
+        .iter()
+        .filter(|w| w.kind == WorkKind::PrincipalWay && !w.related.is_empty())
+        .map(|w| {
+            organic_city
+                .k
+                .overlay(&w.geometry, body, Overlay::Difference)
+                .unwrap()
+                .map_or(0., |g| organic_city.k.length(&g).unwrap())
+        })
+        .sum();
+    assert!(
+        outside_len > 600.,
+        "retained highway approaches should remain continuous across surrounding countryside (outside_len={outside_len:.0} m)"
+    );
+}
+
+#[test]
+fn default_wall_distribution_spans_unwalled_partial_single_and_multi_era_cities() {
+    use crate::civilization::chronicle::{ChronicleEvent, Era, EventKind};
+    use crate::civilization::SettlementRole;
+
+    let mut unwalled = 0usize;
+    let mut walled_single_or_partial = 0usize;
+    let mut multi_era = 0usize;
+
+    let cases = [
+        (CivicOrder::Freehold, SettlementRole::Market, false, 45_000),
+        (
+            CivicOrder::MerchantCouncil,
+            SettlementRole::Port,
+            false,
+            65_000,
+        ),
+        (CivicOrder::Democracy, SettlementRole::Market, false, 80_000),
+        (
+            CivicOrder::PrincelySeat,
+            SettlementRole::Market,
+            true,
+            160_000,
+        ),
+        (
+            CivicOrder::Autocracy,
+            SettlementRole::Stronghold,
+            true,
+            220_000,
+        ),
+    ];
+
+    for (case_idx, &(order, role, contested, pop)) in cases.iter().enumerate() {
+        for rep in 0..5u64 {
+            let seed = 100 + case_idx as u64 * 17 + rep * 3;
+            let mut city = City::new();
+            let s_id = city.settlements.centers[0].id;
+            city.settlements.centers[0].role = role;
+            city.settlements.centers[0].census = Some(pop);
+            if contested {
+                city.settlements.centers[0].chronicle.push(ChronicleEvent {
+                    era: Era::ContactAndEmpires,
+                    years_ago: 200,
+                    place: s_id,
+                    kind: EventKind::Conquered {
+                        by_realm: Id::from_name("empire"),
+                        substrate_people: None,
+                    },
+                    summary: "conquered".into(),
+                });
+            }
+            let input = city.inputs();
+            let prog = CityProgram::generate(
+                &input,
+                seed,
+                &ProgramControls {
+                    civic_order: Some(order),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let layout = run_layout(&input, &prog, seed, &LayoutControls::default()).unwrap();
+            let wall_works: Vec<_> = layout
+                .works
+                .iter()
+                .filter(|w| w.kind == WorkKind::Wall)
+                .collect();
+            if wall_works.is_empty() {
+                unwalled += 1;
+            } else {
+                let s_id = city.settlements.centers[0].id;
+                let inner_prefix = child(s_id, "inner enclosure");
+                let has_inner = wall_works
+                    .iter()
+                    .any(|w| (0..12).any(|i| w.id == child(inner_prefix, &format!("stretch {i}"))));
+                if has_inner {
+                    multi_era += 1;
+                } else {
+                    walled_single_or_partial += 1;
+                }
+            }
+        }
+    }
+
+    assert!(
+        unwalled >= 4,
+        "expected peaceful freeholds/ports to regularly be unwalled: unwalled={unwalled}, single/partial={walled_single_or_partial}, multi={multi_era}"
+    );
+    assert!(
+        walled_single_or_partial >= 3,
+        "expected single/partial walled cities across default seeds: unwalled={unwalled}, single/partial={walled_single_or_partial}, multi={multi_era}"
+    );
+    assert!(
+        multi_era >= 2,
+        "expected fortified/contested capitals to produce multi-era walls: unwalled={unwalled}, single/partial={walled_single_or_partial}, multi={multi_era}"
+    );
+}
+
+#[test]
+fn incoming_approaches_curve_and_collectors_densify_city_network() {
+    let mut city = City::new();
+    city.frame = rectangle(Bounds(-3000., -3000., 7000., 7000.));
+    let main_id = city.settlements.centers[0].id;
+    city.ways.segments = vec![
+        Way {
+            id: Id::from_name("west regional"),
+            from: main_id,
+            to: Id::NIL,
+            geometry: line(&[[-3000., 2000.], [1950., 2000.]]),
+            mode: Passage::Road,
+            use_weight: 3.5,
+            crossings: vec![],
+            causes: vec![],
+        },
+        Way {
+            id: Id::from_name("east regional"),
+            from: main_id,
+            to: Id::NIL,
+            geometry: line(&[[7000., 2000.], [2050., 2000.]]),
+            mode: Passage::Road,
+            use_weight: 3.5,
+            crossings: vec![],
+            causes: vec![],
+        },
+    ];
+    let input = city.inputs();
+    let program = CityProgram::generate(&input, 61, &ProgramControls::default()).unwrap();
+    let dense = run_layout(&input, &program, 61, &LayoutControls::default()).unwrap();
+    let tree_only = run_layout(
+        &input,
+        &program,
+        61,
+        &LayoutControls {
+            road_density: 0.0,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    let approach_ids: BTreeSet<Id> = city.ways.segments.iter().map(|w| w.id).collect();
+    let approaches: Vec<_> = dense
+        .works
+        .iter()
+        .filter(|w| {
+            w.kind == WorkKind::PrincipalWay && w.related.iter().any(|id| approach_ids.contains(id))
+        })
+        .collect();
+    assert!(
+        approaches.len() >= 2,
+        "expected both regional highway approaches"
+    );
+    for road in &approaches {
+        let path = &crate::spatial::trace_paths(&road.geometry)[0];
+        assert!(
+            path.len() >= 6,
+            "inherited regional approach must be resampled, not a 2-point straight chord (verts={})",
+            path.len()
+        );
+        let chord = distance(xy(path[0]), xy(*path.last().unwrap()));
+        let len = city.k.length(&road.geometry).unwrap();
+        assert!(
+            len / chord > 1.003,
+            "inherited regional approach should curve gently instead of slicing dead-straight (sinuosity={:.4})",
+            len / chord
+        );
+    }
+
+    let dense_roads = dense
+        .works
+        .iter()
+        .filter(|w| w.kind == WorkKind::PrincipalWay)
+        .count();
+    let tree_roads = tree_only
+        .works
+        .iter()
+        .filter(|w| w.kind == WorkKind::PrincipalWay)
+        .count();
+    assert!(
+        dense_roads > tree_roads + 4,
+        "collector and belt loops should substantially densify city arterials over tree-only baseline: dense={dense_roads}, tree={tree_roads}"
+    );
+}
+
+#[test]
+fn districts_parks_and_body_avoid_bullseye_and_respond_to_geology_ecology_climate() {
+    // 1. Founding district is not pinned to geometric center and parks do not swallow s.center.
+    let city = City::new();
+    let input = city.inputs();
+    let mut off_center_first = 0usize;
+    for seed in 1..=8u64 {
+        let prog = CityProgram::generate(&input, seed, &ProgramControls::default()).unwrap();
+        if distance(prog.districts[0].center, [2000., 2000.]) > 120. {
+            off_center_first += 1;
+        }
+        let layout = run_layout(&input, &prog, seed, &LayoutControls::default()).unwrap();
+        for park in layout.works.iter().filter(|w| w.kind == WorkKind::Park) {
+            assert!(
+                !city
+                    .k
+                    .relation(&park.geometry, &point([2000., 2000.]), Predicate::Covers)
+                    .unwrap(),
+                "park should not swallow the city center crossroads"
+            );
+        }
+    }
+    assert!(
+        off_center_first >= 6,
+        "founding district should anchor on varied site nuclei rather than hardcoded geometric center ({off_center_first}/8)"
+    );
+
+    // 2. Climate & ecology: temperate wooded city wants more green space & parks than arid desert city.
+    let temperate_ground = |_: Point| {
+        Ok(UrbanGround {
+            fertility: 0.85,
+            woodland: 0.65,
+            mean_temp_c: 15.0,
+            aridity: 0.18,
+            ..UrbanGround::default()
+        })
+    };
+    let desert_ground = |_: Point| {
+        Ok(UrbanGround {
+            fertility: 0.12,
+            woodland: 0.0,
+            mean_temp_c: 34.0,
+            aridity: 0.94,
+            ..UrbanGround::default()
+        })
+    };
+    let mut temp_green = 0.0;
+    let mut desert_green = 0.0;
+    let mut temp_park_area = 0.0;
+    let mut desert_park_area = 0.0;
+    let mut temp_density = 0.0;
+    let mut desert_density = 0.0;
+    for seed in 10..18u64 {
+        let mut t_in = city.inputs();
+        t_in.ground = &temperate_ground;
+        let tp = CityProgram::generate(&t_in, seed, &ProgramControls::default()).unwrap();
+        temp_green += tp.districts.iter().map(|d| d.demand.green).sum::<f64>()
+            / tp.districts.len().max(1) as f64;
+        temp_density += tp.districts.iter().map(|d| d.demand.density).sum::<f64>()
+            / tp.districts.len().max(1) as f64;
+        temp_park_area += tp
+            .destinations
+            .iter()
+            .filter(|d| d.is_park())
+            .map(|d| d.area_m2)
+            .sum::<f64>();
+
+        let mut d_in = city.inputs();
+        d_in.ground = &desert_ground;
+        let dp = CityProgram::generate(&d_in, seed, &ProgramControls::default()).unwrap();
+        desert_green += dp.districts.iter().map(|d| d.demand.green).sum::<f64>()
+            / dp.districts.len().max(1) as f64;
+        desert_density += dp.districts.iter().map(|d| d.demand.density).sum::<f64>()
+            / dp.districts.len().max(1) as f64;
+        desert_park_area += dp
+            .destinations
+            .iter()
+            .filter(|d| d.is_park())
+            .map(|d| d.area_m2)
+            .sum::<f64>();
+    }
+    assert!(
+        temp_green > desert_green * 1.4,
+        "temperate wooded city should have stronger green demand than desert: temp={temp_green:.2}, desert={desert_green:.2}"
+    );
+    assert!(
+        temp_park_area > desert_park_area * 1.5,
+        "temperate wooded city should reserve more park area than arid desert: temp={temp_park_area:.0}, desert={desert_park_area:.0}"
+    );
+    assert!(
+        desert_density > temp_density,
+        "arid desert city should be more compact than temperate city: desert={desert_density:.3}, temp={temp_density:.3}"
+    );
+
+    // 3. Ocean coastline & wetland avoidance in organic body growth.
+    assert_coastal_and_swamp_body_avoidance();
+}
+
+fn assert_coastal_and_swamp_body_avoidance() {
+    let mut coastal = City::new();
+    coastal.frame = rectangle(Bounds(-1000., -1000., 5000., 5000.));
+    coastal.ways.segments.clear();
+    let coast_height = |p: Point| Ok(if p[0] > 2600. { -8.0 } else { 25.0 });
+    let west_swamp = |p: Point| {
+        Ok(UrbanGround {
+            wetness: if p[0] < 1200. { 0.90 } else { 0.05 },
+            ..UrbanGround::default()
+        })
+    };
+    let mut c_in = coastal.inputs();
+    c_in.height = &coast_height;
+    c_in.ground = &west_swamp;
+    let cp = CityProgram::generate(&c_in, 73, &ProgramControls::default()).unwrap();
+    let cl = run_layout(&c_in, &cp, 73, &LayoutControls::default()).unwrap();
+    let body = cl.bodies.get(&coastal.settlements.centers[0].id).unwrap();
+    let b = coastal.k.bounds(body).unwrap();
+    assert!(
+        b.2 <= 2680.,
+        "city body must stop at ocean coastline x=2600, got max_x={:.1}",
+        b.2
+    );
+    let ns_span = b.3 - b.1;
+    let west_reach = 2000. - b.0;
+    assert!(
+        ns_span * 0.5 > west_reach * 1.1,
+        "city body should stretch farther on dry N-S ground ({:.0} m) than into western swamp ({west_reach:.0} m)",
+        ns_span * 0.5
+    );
+}
+
+#[test]
+fn parks_sit_inside_city_body_instead_of_glued_to_outer_rim() {
+    let city = City::new();
+    let input = city.inputs();
+    let sid = city.settlements.centers[0].id;
+    let mut total_parks = 0usize;
+    let mut interior_parks = 0usize;
+    for seed in [17, 29, 41, 53, 67, 83] {
+        let program = CityProgram::generate(&input, seed, &ProgramControls::default()).unwrap();
+        let layout = run_layout(&input, &program, seed, &LayoutControls::default()).unwrap();
+        let body = layout.bodies.get(&sid).unwrap();
+        let rim = city.k.boundary(body).unwrap().unwrap();
+        for park in layout.works.iter().filter(|w| w.kind == WorkKind::Park) {
+            total_parks += 1;
+            let dist = city.k.distance(&park.geometry, &rim).unwrap();
+            if dist > 20.0 {
+                interior_parks += 1;
+            }
+        }
+    }
+    assert!(
+        total_parks >= 6 && interior_parks * 2 >= total_parks,
+        "parks should sit inside the city body rather than sheared flat on the outer rim: {interior_parks}/{total_parks} interior"
     );
 }

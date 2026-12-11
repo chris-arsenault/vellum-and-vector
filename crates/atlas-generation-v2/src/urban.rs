@@ -17,16 +17,59 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 
+mod body;
 mod catalogue;
 mod character;
 mod layout;
 mod partition;
 mod program;
+mod walls;
 mod ways;
 pub use catalogue::*;
 pub use character::*;
 pub use layout::*;
 pub use program::*;
+
+/// Local geology, soil, ecological cover, hazard, and climate conditions sampled at a point.
+#[derive(Clone, Copy, Debug)]
+pub struct UrbanGround {
+    /// Soil nutrient fertility (`0..1`); fertile bottomlands favour provision and gardens.
+    pub fertility: f64,
+    /// Soil drainage (`0` = waterlogged marsh/peat, `1` = dry sand/gravel/rock).
+    pub drainage: f64,
+    /// Combined flooding / wetland ground share (`0..1`).
+    pub wetness: f64,
+    /// Soil depth in metres; shallow depth (`< 0.35 m`) indicates exposed bedrock or ledges.
+    pub soil_depth_m: f64,
+    /// Woody canopy closure (`0..1`).
+    pub woodland: f64,
+    /// Geological and magical hazard intensity (`0..1`).
+    pub hazard: f64,
+    /// Annual mean air temperature (°C).
+    pub mean_temp_c: f64,
+    /// Climatic aridity (`0` = humid, `1` = desert).
+    pub aridity: f64,
+    /// Prevailing wind velocity vector (direction × relative speed).
+    pub wind: Point,
+    /// Topographic wind shelter (`0` = exposed, `1` = sheltered).
+    pub wind_shelter: f64,
+}
+impl Default for UrbanGround {
+    fn default() -> Self {
+        Self {
+            fertility: 0.55,
+            drainage: 0.65,
+            wetness: 0.0,
+            soil_depth_m: 1.0,
+            woodland: 0.15,
+            hazard: 0.0,
+            mean_temp_c: 14.0,
+            aridity: 0.25,
+            wind: [1.0, 0.0],
+            wind_shelter: 0.5,
+        }
+    }
+}
 
 pub struct UrbanInputs<'a> {
     pub kernel: &'a dyn SpatialKernel,
@@ -40,6 +83,7 @@ pub struct UrbanInputs<'a> {
     pub wildlife: Option<&'a crate::ecology::Wildlife>,
     pub opportunities: &'a [Opportunity],
     pub height: &'a dyn Fn(Point) -> Result<f64, String>,
+    pub ground: &'a dyn Fn(Point) -> Result<UrbanGround, String>,
 }
 impl UrbanInputs<'_> {
     fn body(&self, s: &Settlement) -> Result<Option<Geometry>, String> {

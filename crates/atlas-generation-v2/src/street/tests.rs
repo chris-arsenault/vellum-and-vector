@@ -105,6 +105,7 @@ impl Town {
             wildlife: None,
             opportunities: &[],
             height: &|p| Ok(9. + 0.01 * p[1]),
+            ground: &|_| Ok(crate::urban::UrbanGround::default()),
         }
     }
     fn street<'a>(

@@ -30,6 +30,57 @@ pub const RUINED_WORK_SHARE: f64 = 0.05;
 /// Maximum share of a city's dry body a single major work reservation may claim.
 pub const MAX_WORK_BODY_SHARE: f64 = 0.025;
 
+// --- City layout physical constants (`city-layout`) ---
+
+/// Corridor half-width (m) along incoming regional highways that accelerates organic urban sprawl.
+pub const BODY_ROAD_CORRIDOR_M: f64 = 260.;
+/// Relative front pace boost along incoming highways compared to ordinary open ground.
+pub const BODY_ROAD_BOOST: f64 = 1.75;
+/// Relative front pace boost along sheltered riverbanks and coasts.
+pub const BODY_WATER_BOOST: f64 = 1.45;
+/// Quadratic slope drag slowing urban growth up hillsides.
+pub const BODY_SLOPE_DRAG: f64 = 10.0;
+/// Grade above which terrain effectively halts urban expansion (cliffs/escarpments).
+pub const BODY_STEEP_BAR_GRADE: f64 = 0.85;
+/// Spatial pace noise strength for organic non-circular city body growth.
+pub const BODY_PACE_STRENGTH: f64 = 0.62;
+/// Edge warp amplitude as a fraction of equivalent city radius.
+pub const BODY_WARP_FRACTION: f64 = 0.13;
+/// Maximum geometric reach multiple of equivalent radius for budgeted city body growth.
+pub const BODY_MAX_EXTENT_MULT: f64 = 2.4;
+
+/// Step length (m) along walked city fortification rims.
+pub const WALL_STEP_M: f64 = 75.;
+/// Minimum share of built city area a walked wall circuit/arc must shelter to survive.
+pub const WALL_MIN_SHELTER_SHARE: f64 = 0.01;
+/// Slope grade treated as a natural cliff face where walked walls terminate cleanly.
+pub const WALL_STEEP_CLIFF_GRADE: f64 = 0.24;
+/// Spatial noise wavelength (m) for historically worn/quarried gaps in older inner walls.
+pub const WALL_OLD_WEAR_SCALE_M: f64 = 280.;
+/// Density/population multiplier inside standing walled enclosures relative to unwalled outskirts.
+pub const WALL_SHELTER_DENSITY_BOOST: f64 = 1.38;
+
+/// Lateral curve amplitude (fraction of corridor span) for organic principal thoroughfares.
+pub const WAY_CURVE_AMPLITUDE_SHARE: f64 = 0.14;
+/// Grade above which principal thoroughfares bend along contours/switchbacks.
+pub const WAY_SWITCHBACK_GRADE: f64 = 0.11;
+/// Minimum separation share of `road_grain_m` below which parallel non-trunk shortcuts are suppressed.
+pub const WAY_PARALLEL_SUPPRESS_SHARE: f64 = 0.55;
+
+/// Architectural compound silhouette family for a city-scale Major Work (never a plain circle).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CompoundFootprint {
+    /// Chamfered rectangular or winged courtyard compound (palaces, cathedrals, academies).
+    Courtyard,
+    /// Salient angular fortified bastion/keep (citadels, fortresses).
+    Bastion,
+    /// Elongated waterfront basin/quay apron aligned to shore (harbors).
+    Quay,
+    /// Organic walled sanctuary precinct (arcane sanctums, great works, colossus).
+    Precinct,
+}
+
 /// Orthogonal city-wide governance and spatial posture (never an economic role).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -573,6 +624,7 @@ pub struct UrbanWorkSpec {
     pub area_m2: [f64; 2],
     pub influence_m: f64,
     pub site_preference: UrbanSitePreference,
+    pub footprint: CompoundFootprint,
     pub orders: &'static [CivicOrder],
     pub requires_water: bool,
     pub requires_craft: bool,
@@ -585,6 +637,7 @@ pub const URBAN_WORKS: &[UrbanWorkSpec] = &[
         area_m2: [10_000., 30_000.],
         influence_m: 480.,
         site_preference: UrbanSitePreference::HighGround,
+        footprint: CompoundFootprint::Courtyard,
         orders: &[
             CivicOrder::PrincelySeat,
             CivicOrder::Autocracy,
@@ -599,6 +652,7 @@ pub const URBAN_WORKS: &[UrbanWorkSpec] = &[
         area_m2: [8_000., 24_000.],
         influence_m: 440.,
         site_preference: UrbanSitePreference::HighGround,
+        footprint: CompoundFootprint::Bastion,
         orders: &[
             CivicOrder::Autocracy,
             CivicOrder::PrincelySeat,
@@ -613,6 +667,7 @@ pub const URBAN_WORKS: &[UrbanWorkSpec] = &[
         area_m2: [5_000., 16_000.],
         influence_m: 380.,
         site_preference: UrbanSitePreference::Central,
+        footprint: CompoundFootprint::Courtyard,
         orders: &[
             CivicOrder::Democracy,
             CivicOrder::MerchantCouncil,
@@ -627,6 +682,7 @@ pub const URBAN_WORKS: &[UrbanWorkSpec] = &[
         area_m2: [6_000., 20_000.],
         influence_m: 420.,
         site_preference: UrbanSitePreference::HighGround,
+        footprint: CompoundFootprint::Courtyard,
         orders: &[CivicOrder::Theocracy, CivicOrder::PrincelySeat],
         requires_water: false,
         requires_craft: false,
@@ -637,6 +693,7 @@ pub const URBAN_WORKS: &[UrbanWorkSpec] = &[
         area_m2: [9_000., 28_000.],
         influence_m: 450.,
         site_preference: UrbanSitePreference::Waterfront,
+        footprint: CompoundFootprint::Quay,
         orders: &[
             CivicOrder::MerchantCouncil,
             CivicOrder::Freehold,
@@ -651,6 +708,7 @@ pub const URBAN_WORKS: &[UrbanWorkSpec] = &[
         area_m2: [4_500., 12_000.],
         influence_m: 400.,
         site_preference: UrbanSitePreference::HighGround,
+        footprint: CompoundFootprint::Precinct,
         orders: &[
             CivicOrder::Autocracy,
             CivicOrder::Theocracy,
@@ -665,6 +723,7 @@ pub const URBAN_WORKS: &[UrbanWorkSpec] = &[
         area_m2: [5_500., 18_000.],
         influence_m: 420.,
         site_preference: UrbanSitePreference::Central,
+        footprint: CompoundFootprint::Precinct,
         orders: &[
             CivicOrder::Theocracy,
             CivicOrder::CouncilOfElders,
@@ -674,6 +733,42 @@ pub const URBAN_WORKS: &[UrbanWorkSpec] = &[
         requires_craft: true,
     },
 ];
+
+/// Declarative compound silhouette for a regional [`crate::civilization::PlaceKind`].
+pub fn compound_footprint_for_place(kind: crate::civilization::PlaceKind) -> CompoundFootprint {
+    use crate::civilization::PlaceKind;
+    match kind {
+        PlaceKind::Fortress => CompoundFootprint::Bastion,
+        PlaceKind::Harbor | PlaceKind::FerryLanding | PlaceKind::SoundingStation => {
+            CompoundFootprint::Quay
+        }
+        PlaceKind::Palace
+        | PlaceKind::Academy
+        | PlaceKind::Temple
+        | PlaceKind::MarketHall
+        | PlaceKind::ForgeHall
+        | PlaceKind::IceArchive
+        | PlaceKind::OathCourt => CompoundFootprint::Courtyard,
+        _ => CompoundFootprint::Precinct,
+    }
+}
+
+/// Look up the declarative [`CompoundFootprint`] for an urban major-work destination.
+pub fn compound_footprint_for_destination(
+    d: &super::Destination,
+    places: &crate::civilization::RegionalPlaces,
+) -> CompoundFootprint {
+    if let Some(place) = d
+        .source
+        .and_then(|src| places.sites.iter().find(|p| p.id == src))
+    {
+        return compound_footprint_for_place(place.kind);
+    }
+    if let Some(spec) = URBAN_WORKS.iter().find(|w| w.label == d.label) {
+        return spec.footprint;
+    }
+    CompoundFootprint::Courtyard
+}
 
 /// Prominent everyday/specialized city-map POI anchors (strictly distinct from Major Works).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
