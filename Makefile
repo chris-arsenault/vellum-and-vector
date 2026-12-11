@@ -1,9 +1,13 @@
-.PHONY: ci lint format format-check typecheck test test-architecture test-perf test-browser terraform-fmt-check build dev rust-check test-rust contracts wasm-engine build-lan test-postgis local-up local-down local-world local-region local-profile
+.PHONY: ci check-fast lint format format-check typecheck test test-architecture test-perf test-browser terraform-fmt-check build dev rust-check test-rust contracts wasm-engine build-lan test-postgis local-up local-down local-world local-region local-profile
 
 WASM_RUST_TOOLCHAIN := nightly-2026-11-14
 WASM_BINDGEN_VERSION = $(shell awk '/^name = "wasm-bindgen"$$/ { getline; gsub(/"/, "", $$3); print $$3; exit }' Cargo.lock)
 
 ci: lint format-check typecheck test test-architecture rust-check terraform-fmt-check
+
+check-fast:
+	cargo +stable test --lib -p atlas-generation-v2
+	pnpm exec vitest run -c vitest.architecture.config.ts
 
 lint:
 	pnpm lint

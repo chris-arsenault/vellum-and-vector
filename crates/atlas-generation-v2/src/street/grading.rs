@@ -8,8 +8,7 @@ pub struct Grade {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum GradeProfile {
     Road {
-        from: Point,
-        to: Point,
+        axis: Geometry,
         ends_m: [f64; 2],
     },
     Foundation {
@@ -43,8 +42,7 @@ impl AccessNetwork {
                 cause: g.cause,
                 support: g.support.clone(),
                 profile: GradeProfile::Road {
-                    from: g.from,
-                    to: g.to,
+                    axis: g.axis.clone(),
                     ends_m: g.ends_m,
                 },
             })
@@ -96,12 +94,11 @@ impl<'a> LocalGrading<'a> {
                 GradeProfile::Foundation { height_m } if !height_m.is_finite() => {
                     return Err("A foundation needs a finite target elevation".into())
                 }
-                GradeProfile::Road { from, to, ends_m }
-                    if !from.iter().chain(&to).chain(&ends_m).all(|v| v.is_finite())
-                        || distance(from, to) == 0. =>
+                GradeProfile::Road { ref axis, ends_m }
+                    if !ends_m.iter().all(|v| v.is_finite()) || k.length(axis)? <= 0. =>
                 {
                     return Err(
-                        "A graded road needs two distinct finite endpoints and elevations".into(),
+                        "A graded road needs a finite polyline axis and endpoint elevations".into(),
                     )
                 }
                 _ => (),
@@ -138,10 +135,10 @@ impl<'a> LocalGrading<'a> {
                     base_height.min(bed_levels_m[0] + f * (bed_levels_m[1] - bed_levels_m[0]))
                 }
                 GradeProfile::Foundation { height_m } => height_m,
-                GradeProfile::Road { from, to, ends_m } => {
+                GradeProfile::Road { ref axis, ends_m } => {
                     let t = self
                         .kernel
-                        .line_fraction(&line(from, to), Position::XY(p))?
+                        .line_fraction(axis, Position::XY(p))?
                         .clamp(0., 1.);
                     ends_m[0] + t * (ends_m[1] - ends_m[0])
                 }

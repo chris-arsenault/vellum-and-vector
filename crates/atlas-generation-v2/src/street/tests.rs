@@ -269,7 +269,7 @@ fn a_required_journey_needs_a_feasible_crossing_between_real_banks() {
     let mut town = Town::new();
     town.ways = Default::default();
     let river = Id::from_name("mill stream");
-    town.water.reaches.push(Reach {
+    let make_reach = |width_m: f64| Reach {
         id: river,
         pinned: false,
         downstream: None,
@@ -282,15 +282,13 @@ fn a_required_journey_needs_a_feasible_crossing_between_real_banks() {
         contributing_area_m2: 1e7,
         runoff_m3_s: 7.,
         perennial: true,
-        width_m: 10.,
+        width_m,
         depth_m: 1.6,
         stages_m: [9.5, 9.2],
         slope: 0.002,
         metric: true,
-    });
-    let u = town.urban();
-    let i = town.street(&u, None);
-    let mut c = StreetControls {
+    };
+    let c = StreetControls {
         requests: vec![RouteRequest {
             id: Id::from_name("trip"),
             from: [15., 60.],
@@ -298,8 +296,17 @@ fn a_required_journey_needs_a_feasible_crossing_between_real_banks() {
         }],
         ..Default::default()
     };
-    assert!(AccessNetwork::generate(&i, 103, &c).is_err());
-    c.allow_bridges = true;
+    // An unbridgeable 52 m river channel refuses a street-scale crossing.
+    town.water.reaches.push(make_reach(52.));
+    {
+        let u = town.urban();
+        let i = town.street(&u, None);
+        assert!(AccessNetwork::generate(&i, 103, &c).is_err());
+    }
+    // A physically feasible 10 m river bridges automatically without a hidden toggle.
+    town.water.reaches[0] = make_reach(10.);
+    let u = town.urban();
+    let i = town.street(&u, None);
     let streets = AccessNetwork::generate(&i, 103, &c).unwrap();
     assert!(streets
         .crossings
@@ -326,7 +333,13 @@ fn a_reserved_workshop_requires_eligible_ground_and_its_own_bounded_clearance() 
     let l = h
         .lots
         .iter()
-        .find(|l| l.use_kind == HoldingUse::WorkYard && town.k.area(&l.geometry).unwrap() > 95.)
+        .filter(|l| l.use_kind == HoldingUse::WorkYard && town.k.area(&l.geometry).unwrap() > 95.)
+        .max_by(|a, b| {
+            town.k
+                .area(&a.geometry)
+                .unwrap()
+                .total_cmp(&town.k.area(&b.geometry).unwrap())
+        })
         .unwrap();
     let target = Id::from_name("pottery");
     let mut c = PremisesControls {
@@ -364,8 +377,7 @@ fn permitted_grade_queries_interpolate_roads_and_do_not_change_land_beyond_the_w
         grades: vec![RoadGrade {
             cause: Id::from_name("graded lane"),
             support: rectangle(Bounds(0., -2., 50., 2.)),
-            from: [0., 0.],
-            to: [50., 0.],
+            axis: polyline_geom(&[[0., 0.], [25., 0.8], [50., 0.]]),
             ends_m: [35., 40.],
         }],
         ..Default::default()
@@ -385,4 +397,580 @@ fn permitted_grade_queries_interpolate_roads_and_do_not_change_land_beyond_the_w
     assert!(grading.height([42., 0.], 20.).unwrap() > 39.);
     assert_eq!(grading.height([23., 1.5], 20.).unwrap(), 36.);
     assert_eq!(grading.height([0., 12.], 20.).unwrap(), 20.);
+}
+
+#[test]
+fn curved_streets_and_organic_convergence_squares_replace_straight_spokes() {
+    let mut town = Town::new();
+    town.selection = rectangle(Bounds(-100., -100., 360., 320.));
+    town.population.centers[0].census = Some(420);
+    town.population.centers[0].envelope = rectangle(Bounds(-40., -40., 280., 240.));
+    town.population.centers[0].center = [120., 100.];
+    let id = town.population.centers[0].id;
+    town.ways.segments = vec![
+        Way {
+            id: Id::from_name("west-east road"),
+            from: id,
+            to: Id::NIL,
+            geometry: line([-100., 100.], [360., 100.]),
+            mode: Passage::Road,
+            use_weight: 2.0,
+            crossings: vec![],
+            causes: vec![],
+        },
+        Way {
+            id: Id::from_name("north spur"),
+            from: id,
+            to: Id::NIL,
+            geometry: line([120., 100.], [120., 320.]),
+            mode: Passage::Road,
+            use_weight: 1.5,
+            crossings: vec![],
+            causes: vec![],
+        },
+    ];
+    let u = town.urban();
+    let i = town.street(&u, None);
+    let a = AccessNetwork::generate(&i, 31, &StreetControls::default()).unwrap();
+    let curved_approaches = a
+        .links
+        .iter()
+        .filter(|l| {
+            l.inherited && l.path.len() > 2 && l.length_m() > distance(l.from, l.to) * 1.001
+        })
+        .count();
+    assert!(
+        curved_approaches > 0,
+        "inherited regional approaches should curve locally instead of staying dead-straight chords"
+    );
+    let curved_local = a
+        .links
+        .iter()
+        .filter(|l| !l.inherited && l.path.len() > 2)
+        .count();
+    assert!(
+        curved_local >= 3,
+        "local streets should be curved polylines, got {curved_local}"
+    );
+    assert!(
+        !a.squares.is_empty(),
+        "street convergence should form at least one organic open square"
+    );
+    let sq = &a.squares[0];
+    let area = town.k.area(&sq.geometry).unwrap();
+    let perim = town
+        .k
+        .length(&town.k.boundary(&sq.geometry).unwrap().unwrap())
+        .unwrap();
+    let iq = 4. * std::f64::consts::PI * area / (perim * perim).max(1.);
+    assert!(
+        area >= 220. && iq < 0.96,
+        "convergence square should be real and non-circular: area={area:.0}, iq={iq:.3}"
+    );
+    assert!(
+        a.features()
+            .iter()
+            .any(|f| f.layer == "plots" && f.kind == "square"),
+        "convergence squares must publish on plots/square"
+    );
+    let h = run_holdings(&i, &a, 31, &Default::default()).unwrap();
+    assert!(
+        h.lots.iter().all(|l| {
+            town.k
+                .intersection_areas(&sq.geometry, std::slice::from_ref(&l.geometry))
+                .unwrap()[0]
+                < 0.5
+        }),
+        "holdings must not overwrite convergence square interiors"
+    );
+}
+
+#[test]
+fn dense_district_cuts_interior_back_lanes_while_hamlet_keeps_countryside_tracks() {
+    // 1. Dense 320x320 m city district: no buildable interior should sit > 48 m from a street/alley.
+    let mut city_town = Town::new();
+    city_town.selection = rectangle(Bounds(0., 0., 320., 320.));
+    city_town.ways.segments.clear();
+    city_town.farms.tracts.clear();
+    let sid = city_town.population.centers[0].id;
+    let district_poly = rectangle(Bounds(10., 10., 310., 310.));
+    city_town.population.centers[0].envelope = district_poly.clone();
+    let layout = CityLayout {
+        districts: vec![District {
+            id: Id::from_name("dense-ward"),
+            settlement: sid,
+            geometry: district_poly,
+            population: Some(12_000),
+            demand: Demand {
+                housing: 0.95,
+                density: 0.92,
+                permeability: 0.85,
+                access: 0.85,
+                ..Default::default()
+            },
+        }],
+        ..Default::default()
+    };
+    let u = city_town.urban();
+    let i = city_town.street(&u, Some(&layout));
+    let dense = AccessNetwork::generate(&i, 41, &StreetControls::default()).unwrap();
+    let axes: Vec<Geometry> = dense.links.iter().map(Link::axis).collect();
+    let idx = city_town.k.index(&axes).unwrap();
+    let mut worst_depth = 0.0_f64;
+    for y in (40..=280).step_by(30) {
+        for x in (40..=280).step_by(30) {
+            let p = [x as f64, y as f64];
+            if let Some(near) = idx.nearest(Position::XY(p)).unwrap() {
+                let d = city_town.k.distance(&pt(p), &axes[near]).unwrap();
+                worst_depth = worst_depth.max(d);
+            }
+        }
+    }
+    assert!(
+        worst_depth < 48.0,
+        "dense city district blocks must not leave hollow > 48 m interiors, worst={worst_depth:.1} m"
+    );
+
+    // 2. Small 45-person hamlet with outer farmland: stays low-density and emits countryside Tracks.
+    let mut hamlet = Town::new();
+    hamlet.selection = rectangle(Bounds(-120., -120., 420., 320.));
+    hamlet.population.centers[0].census = Some(45);
+    hamlet.population.centers[0].development = 0.25;
+    hamlet.population.centers[0].envelope = rectangle(Bounds(20., 20., 160., 140.));
+    hamlet.farms.tracts = vec![Tract {
+        id: Id::from_name("outer-field"),
+        settlement: sid,
+        geometry: rectangle(Bounds(180., 20., 390., 260.)),
+        use_kind: LandUse::Arable,
+        intensity: 0.5,
+        access: [290., 130.],
+        crops: vec![],
+    }];
+    let hu = hamlet.urban();
+    let hi = hamlet.street(&hu, None);
+    let ha = AccessNetwork::generate(&hi, 43, &StreetControls::default()).unwrap();
+    let core_area = ha.areas.iter().find(|a| a.farm.is_none()).unwrap();
+    assert!(
+        core_area.demand.density < 0.35,
+        "45-person hamlet must stay low-density, got {:.2}",
+        core_area.demand.density
+    );
+    assert!(
+        ha.links.iter().any(|l| l.kind == StreetKind::Track),
+        "hamlet with outer farmland should generate countryside Track links"
+    );
+}
+
+#[test]
+fn order_controls_curvature_and_steep_hills_produce_pedestrian_stairs() {
+    let mut town = Town::new();
+    town.selection = rectangle(Bounds(0., 0., 260., 260.));
+    town.ways.segments.clear();
+    town.farms.tracts.clear();
+    let sid = town.population.centers[0].id;
+    let ward = rectangle(Bounds(10., 10., 250., 250.));
+    town.population.centers[0].envelope = ward.clone();
+    let layout = CityLayout {
+        districts: vec![District {
+            id: Id::from_name("hill-ward"),
+            settlement: sid,
+            geometry: ward,
+            population: Some(8_000),
+            demand: Demand {
+                housing: 0.9,
+                density: 0.85,
+                permeability: 0.8,
+                ..Default::default()
+            },
+        }],
+        ..Default::default()
+    };
+    let sinuosity = |a: &AccessNetwork| -> f64 {
+        let mut num = 0.;
+        let mut den = 0.;
+        for l in a
+            .links
+            .iter()
+            .filter(|l| !l.inherited && l.length_m() > 14.)
+        {
+            num += l.length_m();
+            den += distance(l.from, l.to);
+        }
+        num / den.max(1.)
+    };
+    let u = town.urban();
+    let i = town.street(&u, Some(&layout));
+    let organic = AccessNetwork::generate(
+        &i,
+        61,
+        &StreetControls {
+            order: 0.05,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let planned = AccessNetwork::generate(
+        &i,
+        61,
+        &StreetControls {
+            order: 0.95,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(
+        sinuosity(&organic) > sinuosity(&planned) + 0.004,
+        "organic streets ({:.4}) should curve more than planned streets ({:.4})",
+        sinuosity(&organic),
+        sinuosity(&planned)
+    );
+
+    // Steep 23% hillside slope triggers stepped pedestrian alleys automatically.
+    let mut steep_u = town.urban();
+    let slope_height = |p: Point| Ok(12. + 0.23 * p[1]);
+    steep_u.height = &slope_height;
+    let steep_i = town.street(&steep_u, Some(&layout));
+    let steep = AccessNetwork::generate(&steep_i, 61, &StreetControls::default()).unwrap();
+    assert!(
+        steep
+            .links
+            .iter()
+            .any(|l| l.stairs && l.kind == StreetKind::Alley),
+        "23% hillside ward should generate stepped pedestrian alleys automatically"
+    );
+}
+
+#[test]
+fn diffuse_hamlet_to_dense_district_continuum_avoids_beltways() {
+    let loop_ratio = |a: &AccessNetwork| -> f64 {
+        let local: Vec<&Link> = a.links.iter().filter(|l| !l.inherited).collect();
+        if local.is_empty() {
+            return 0.;
+        }
+        let mut nodes = BTreeSet::new();
+        for l in &local {
+            nodes.insert(l.from_node);
+            nodes.insert(l.to_node);
+        }
+        let excess = local.len().saturating_sub(nodes.len().saturating_sub(1));
+        excess as f64 / local.len() as f64
+    };
+
+    // 1. Tiny 45-person rural hamlet on an open 600x600 m countryside selection.
+    let mut hamlet = Town::new();
+    hamlet.selection = rectangle(Bounds(-300., -300., 300., 300.));
+    hamlet.farms.tracts.clear();
+    let hid = hamlet.population.centers[0].id;
+    hamlet.population.centers[0] = Settlement {
+        reach_m: 450.,
+        development: 0.18,
+        census: Some(45),
+        ..Settlement::new(hid, [0., 0.], rectangle(Bounds(-260., -260., 260., 260.)))
+    };
+    hamlet.ways.segments = vec![Way {
+        id: Id::from_name("country lane"),
+        from: hid,
+        to: Id::NIL,
+        geometry: line([-300., 0.], [300., 0.]),
+        mode: Passage::Track,
+        use_weight: 0.4,
+        crossings: vec![],
+        causes: vec![],
+    }];
+    let hu = hamlet.urban();
+    let hi = hamlet.street(&hu, None);
+    let ha = AccessNetwork::generate(&hi, 71, &StreetControls::default()).unwrap();
+    let hamlet_local = ha.links.iter().filter(|l| !l.inherited).count();
+    assert!(
+        (2..=36).contains(&hamlet_local),
+        "45-person hamlet should stay sparse and diffuse, got {hamlet_local} local links"
+    );
+    assert!(
+        ha.links.iter().any(|l| l.kind == StreetKind::Track),
+        "diffuse hamlet fringes should naturally produce rural Track links"
+    );
+    assert!(
+        loop_ratio(&ha) < 0.35,
+        "diffuse hamlet must not enclose itself in a dense ring-road grid, loop_ratio={:.2}",
+        loop_ratio(&ha)
+    );
+
+    // 2. Dense 360x360 m city district through the exact same grower.
+    let mut city = Town::new();
+    city.selection = rectangle(Bounds(0., 0., 360., 360.));
+    city.ways.segments.clear();
+    city.farms.tracts.clear();
+    let cid = city.population.centers[0].id;
+    let ward = rectangle(Bounds(10., 10., 350., 350.));
+    city.population.centers[0].envelope = ward.clone();
+    let layout = CityLayout {
+        districts: vec![District {
+            id: Id::from_name("urban-ward"),
+            settlement: cid,
+            geometry: ward,
+            population: Some(14_000),
+            demand: Demand {
+                housing: 0.95,
+                density: 0.92,
+                permeability: 0.85,
+                access: 0.85,
+                ..Default::default()
+            },
+        }],
+        ..Default::default()
+    };
+    let cu = city.urban();
+    let ci = city.street(&cu, Some(&layout));
+    let ca = AccessNetwork::generate(&ci, 71, &StreetControls::default()).unwrap();
+    let city_local = ca.links.iter().filter(|l| !l.inherited).count();
+    assert!(
+        city_local > hamlet_local * 2,
+        "dense city district ({city_local}) should build far richer street fabric than a 45-person hamlet ({hamlet_local})"
+    );
+    assert!(
+        loop_ratio(&ca) > loop_ratio(&ha),
+        "city district loop closure ({:.2}) should exceed diffuse hamlet ({:.2})",
+        loop_ratio(&ca),
+        loop_ratio(&ha)
+    );
+}
+
+#[test]
+fn coupled_street_styles_produce_distinct_geometry_from_existing_identifiers() {
+    use crate::{
+        crafts::Craft,
+        hydrology::{Outlet, OutletKind, Reach},
+        urban::{
+            CityCharter, CityCraft, CivicOrder, DistrictProgram, DistrictTrait, EconomicRole,
+            SocialCharacter, SupportedTrait,
+        },
+    };
+
+    let make_case = |name: &str,
+                     order: CivicOrder,
+                     social: SocialCharacter,
+                     traits: Vec<DistrictTrait>,
+                     craft: Option<Craft>,
+                     slope_y: f64,
+                     add_river: bool,
+                     seed: u64|
+     -> AccessNetwork {
+        let mut town = Town::new();
+        town.selection = rectangle(Bounds(0., 0., 340., 340.));
+        town.ways.segments.clear();
+        town.farms.tracts.clear();
+        let sid = town.population.centers[0].id;
+        let did = Id::from_name(name);
+        let ward = rectangle(Bounds(15., 15., 325., 325.));
+        town.population.centers[0].envelope = ward.clone();
+        if add_river {
+            let rid = Id::from_name("canal-river");
+            town.water.reaches.push(Reach {
+                id: rid,
+                pinned: false,
+                downstream: None,
+                outlet: Outlet {
+                    id: rid,
+                    kind: OutletKind::External,
+                    position: [15., 340.],
+                },
+                geometry: line([12., 0.], [12., 340.]),
+                contributing_area_m2: 1e7,
+                runoff_m3_s: 12.,
+                perennial: true,
+                width_m: 14.,
+                depth_m: 2.0,
+                stages_m: [8., 7.8],
+                slope: 0.001,
+                metric: true,
+            });
+        }
+        let layout = CityLayout {
+            districts: vec![District {
+                id: did,
+                settlement: sid,
+                geometry: ward.clone(),
+                population: Some(9_000),
+                demand: Demand {
+                    housing: 0.85,
+                    trade: 0.55,
+                    civic: 0.55,
+                    green: if traits.contains(&DistrictTrait::Greenwood) {
+                        0.85
+                    } else {
+                        0.30
+                    },
+                    work: if traits.contains(&DistrictTrait::FireHearth) {
+                        0.90
+                    } else {
+                        0.35
+                    },
+                    density: 0.85,
+                    permeability: 0.78,
+                    access: 0.80,
+                },
+            }],
+            ..Default::default()
+        };
+        let posture = crate::urban::civic_order_spec(order).posture;
+        let program = CityProgram {
+            charters: vec![CityCharter {
+                settlement: sid,
+                civic_order: order,
+                posture,
+                practised_craft: craft.map(|c| CityCraft {
+                    craft: c,
+                    strength: 0.9,
+                    source: None,
+                    cause: "test".into(),
+                }),
+                causes: vec!["test".into()],
+            }],
+            districts: vec![DistrictProgram {
+                id: did,
+                settlement: sid,
+                name: Some(name.into()),
+                center: [170., 170.],
+                catchment_m: 300.,
+                role: EconomicRole::Households,
+                social,
+                traits: traits
+                    .into_iter()
+                    .map(|kind| SupportedTrait { kind, source: None })
+                    .collect(),
+                civic_order: order,
+                posture,
+                demand: layout.districts[0].demand,
+                causes: vec!["test".into()],
+            }],
+            ..Default::default()
+        };
+        let mut u = town.urban();
+        let h_fn = |p: Point| Ok(12. + slope_y * p[1]);
+        u.height = &h_fn;
+        let mut i = town.street(&u, Some(&layout));
+        i.program = Some(&program);
+        AccessNetwork::generate(&i, seed, &StreetControls::default()).unwrap()
+    };
+
+    let formal = make_case(
+        "autocratic-ward",
+        CivicOrder::Autocracy,
+        SocialCharacter::Guild,
+        vec![DistrictTrait::Ossuary],
+        Some(Craft::Salt),
+        0.005,
+        false,
+        83,
+    );
+    let radial = make_case(
+        "sanctuary-ward",
+        CivicOrder::Theocracy,
+        SocialCharacter::Guild,
+        vec![DistrictTrait::HallowedGround],
+        Some(Craft::Hallowed),
+        0.005,
+        false,
+        83,
+    );
+    let grove = make_case(
+        "greenwood-ward",
+        CivicOrder::Freehold,
+        SocialCharacter::Estates,
+        vec![DistrictTrait::Greenwood],
+        Some(Craft::Greenwood),
+        0.005,
+        false,
+        83,
+    );
+    let hillside = make_case(
+        "terrace-ward",
+        CivicOrder::CouncilOfElders,
+        SocialCharacter::FreeCommons,
+        vec![DistrictTrait::AuroraSpire],
+        Some(Craft::Aurora),
+        0.16,
+        false,
+        83,
+    );
+    let waterfront = make_case(
+        "wharf-ward",
+        CivicOrder::MerchantCouncil,
+        SocialCharacter::Guild,
+        vec![DistrictTrait::PressureVault],
+        Some(Craft::Pressure),
+        0.005,
+        true,
+        83,
+    );
+    let veil_hits = (100..112)
+        .filter(|&seed| {
+            make_case(
+                "veil-ward",
+                CivicOrder::Democracy,
+                SocialCharacter::Newcomers,
+                vec![DistrictTrait::Veil],
+                Some(Craft::Veil),
+                0.005,
+                false,
+                seed,
+            )
+            .areas[0]
+                .style
+                == StreetStyle::VeilFractured
+        })
+        .count();
+    let foundry = make_case(
+        "hearth-ward",
+        CivicOrder::MerchantCouncil,
+        SocialCharacter::Guild,
+        vec![DistrictTrait::FireHearth],
+        Some(Craft::Fire),
+        0.005,
+        false,
+        83,
+    );
+
+    let resolved: BTreeSet<StreetStyle> =
+        [&formal, &radial, &grove, &hillside, &waterfront, &foundry]
+            .into_iter()
+            .map(|a| a.areas[0].style)
+            .collect();
+    assert!(
+        resolved.len() >= 5,
+        "coupled identifiers should resolve into genuinely diverse StreetStyles, got {resolved:?}"
+    );
+    assert!(
+        veil_hits >= 8,
+        "Veil craft + Veil trait should favour VeilFractured across seeds, got {veil_hits}/12"
+    );
+    assert_eq!(grove.areas[0].style, StreetStyle::GroveWeaving);
+    assert!(
+        grove.squares.iter().any(|s| s.label == "Grove clearing"),
+        "Greenwood/Estates GroveWeaving ward should weave around Grove clearings"
+    );
+    assert_eq!(hillside.areas[0].style, StreetStyle::TerracedHillside);
+    assert_eq!(formal.areas[0].style, StreetStyle::FormalOrthogonal);
+    assert_eq!(radial.areas[0].style, StreetStyle::RadialCompass);
+    assert_eq!(foundry.areas[0].style, StreetStyle::FoundrySpines);
+
+    let sinuosity = |a: &AccessNetwork| -> f64 {
+        let mut num = 0.;
+        let mut den = 0.;
+        for l in a
+            .links
+            .iter()
+            .filter(|l| !l.inherited && l.length_m() > 14.)
+        {
+            num += l.length_m();
+            den += distance(l.from, l.to);
+        }
+        num / den.max(1.)
+    };
+    assert!(
+        sinuosity(&grove) > sinuosity(&formal) + 0.004,
+        "GroveWeaving ({:.4}) should be visibly curvier than Autocracy FormalOrthogonal ({:.4})",
+        sinuosity(&grove),
+        sinuosity(&formal)
+    );
 }

@@ -682,12 +682,15 @@ fn civilization_and_street_products_slice_and_every_process_maps_to_a_container(
         id: Id::from_name("st-1"),
         from: [0.0, 0.0],
         to: [100.0, 0.0],
+        path: vec![[0.0, 0.0], [50.0, 4.0], [100.0, 0.0]],
         from_node: Id::from_name("sn-0"),
         to_node: Id::from_name("sn-1"),
         width_m: 8.0,
         kind: StreetKind::Street,
         source: None,
         inherited: false,
+        stairs: false,
+        locally_refined: false,
     };
     let access = AccessNetwork {
         links: vec![link],

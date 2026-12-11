@@ -107,6 +107,7 @@ struct Drawn {
     width: f64,
     footpath_wear: Option<f64>,
     colour: &'static str,
+    raw_regional_way: bool,
 }
 type Symbol = (Layer, f64, &'static str);
 
@@ -133,12 +134,26 @@ fn course_symbol(feature: &MapFeature, real_scale: bool) -> Option<Symbol> {
         {
             (Layer::Avenue, mean_width(8.), "#f4d69b")
         }
-        "street" | "lane" if real_scale => (Layer::Way, mean_width(6.), "#e8ddc5"),
+        "street" if real_scale => (Layer::Way, mean_width(6.0), "#f1e6cd"),
+        "lane" if real_scale => (Layer::Way, mean_width(3.8), "#d8cbb0"),
+        "alley" if real_scale => {
+            let stairs = feature
+                .attributes
+                .get("stairs")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            (
+                Layer::Way,
+                mean_width(2.2),
+                if stairs { "#7e6a50" } else { "#b8a88a" },
+            )
+        }
+        "track" if real_scale => (Layer::Way, mean_width(2.6), "#9c8a65"),
         "street" | "lane" => (Layer::Way, mean_width(6.), STREET),
         "trail" | "track" | "alley" => (Layer::Way, mean_width(2.5), "#a08f6a"),
         "footpath" => (Layer::Footpath, mean_width(1.5), FOOTPATH),
         "road" => (Layer::Way, mean_width(8.), "#8a7350"),
-        "thoroughfare" if real_scale => (Layer::Avenue, mean_width(10.), "#f4d69b"),
+        "thoroughfare" if real_scale => (Layer::Avenue, mean_width(9.0), "#f3d18a"),
         "thoroughfare" => match feature.attributes.get("class").and_then(Value::as_str) {
             Some("Avenue" | "Approach" | "Civic approach") => {
                 (Layer::Avenue, mean_width(12.), "#fff1cf")
@@ -152,13 +167,13 @@ fn course_symbol(feature: &MapFeature, real_scale: bool) -> Option<Symbol> {
 fn urban_ground_colour(feature: &MapFeature, real_scale: bool) -> &'static str {
     let ground_use = feature.attributes.get("groundUse").and_then(Value::as_str);
     let (city, street) = match ground_use {
-        Some("Crowded housing") => ("#aa7557", "#d9c6b3"),
-        Some("Garden housing") => ("#b9c69b", "#dce0c6"),
-        Some("Trade frontage") => ("#c8915d", "#e1ceb3"),
-        Some("Working ground") => ("#aaa394", "#d7d2c4"),
-        Some("Civic precinct") => ("#ad9cb4", "#d9d0cc"),
-        Some("Common ground") => ("#c4d1b7", "#c4d1b7"),
-        _ => ("#debf9c", "#e3d8c5"),
+        Some("Crowded housing") => ("#aa7557", "#d9c6b399"),
+        Some("Garden housing") => ("#b9c69b", "#dce0c699"),
+        Some("Trade frontage") => ("#c8915d", "#e1ceb399"),
+        Some("Working ground") => ("#aaa394", "#d7d2c499"),
+        Some("Civic precinct") => ("#ad9cb4", "#d9d0cc99"),
+        Some("Common ground") => ("#c4d1b7", "#c4d1b799"),
+        _ => ("#debf9c", "#e3d8c599"),
     };
     if real_scale {
         street
@@ -170,14 +185,23 @@ fn urban_ground_colour(feature: &MapFeature, real_scale: bool) -> &'static str {
 fn feature_symbol(feature: &MapFeature, real_scale: bool) -> Option<Symbol> {
     Some(match feature.kind.as_str() {
         "park" => (Layer::Park, 0., "#a8bd90"),
-        "square" if feature.name.as_deref() == Some("Common green") => (Layer::Park, 0., "#b4c39a"),
+        "square" => {
+            let label = feature
+                .name
+                .as_deref()
+                .or_else(|| feature.attributes.get("name").and_then(Value::as_str));
+            match label {
+                Some("Common green") => (Layer::Park, 0., "#a9be8e"),
+                Some("Grove clearing") => (Layer::Park, 0., "#8ead79"),
+                _ => (Layer::Square, 0., "#ece5cf"),
+            }
+        }
         "ocean" | "sea" | "lake" | "pool" | "lagoon" | "reservoir" => (Layer::Water, 0., WATER),
         "field" | "pasture" | "orchard" => (Layer::Field, 0., FIELD.0),
         "yard" | "house-lot" | "work-yard" | "trading-lot" | "civic-lot" | "court"
         | "farmstead" => (Layer::Plot, 0., PLOT.0),
         "garden" | "common" => (Layer::Plot, 0., "#beceaa"),
-        "city-tract" => (Layer::CityTract, 0., tract_colour(feature)),
-        "square" => (Layer::Square, 0., "#ece5cf"),
+        "city-tract" => (Layer::CityTract, 0., tract_colour(feature, real_scale)),
         "urbanGround" => (
             Layer::CityGround,
             0.,
@@ -232,19 +256,33 @@ fn feature_symbol(feature: &MapFeature, real_scale: bool) -> Option<Symbol> {
     })
 }
 
-fn tract_colour(feature: &MapFeature) -> &'static str {
+fn tract_colour(feature: &MapFeature, real_scale: bool) -> &'static str {
     let demand = feature.attributes.get("demand");
-    [
-        ("housing", "#d6b79d"),
-        ("work", "#aaa394"),
-        ("trade", "#cb986b"),
-        ("civic", "#b3a5ba"),
-        ("green", "#b9c69b"),
-    ]
-    .into_iter()
-    .filter_map(|(use_, colour)| Some((demand?.get(use_)?.as_f64()?, colour)))
-    .max_by(|a, b| a.0.total_cmp(&b.0))
-    .map_or("#debf9c", |(_, colour)| colour)
+    let palette = if real_scale {
+        [
+            ("housing", "#d6b79d88"),
+            ("work", "#aaa39488"),
+            ("trade", "#cb986b88"),
+            ("civic", "#b3a5ba88"),
+            ("green", "#b9c69b88"),
+        ]
+    } else {
+        [
+            ("housing", "#d6b79d"),
+            ("work", "#aaa394"),
+            ("trade", "#cb986b"),
+            ("civic", "#b3a5ba"),
+            ("green", "#b9c69b"),
+        ]
+    };
+    palette
+        .into_iter()
+        .filter_map(|(use_, colour)| Some((demand?.get(use_)?.as_f64()?, colour)))
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+        .map_or(
+            if real_scale { "#debf9c88" } else { "#debf9c" },
+            |(_, colour)| colour,
+        )
 }
 
 fn drawn(feature: &MapFeature, real_scale: bool) -> Option<Drawn> {
@@ -258,11 +296,17 @@ fn drawn(feature: &MapFeature, real_scale: bool) -> Option<Drawn> {
         } else {
             None
         },
-        symbol_width: match feature.attributes.get("roadClass").and_then(Value::as_str) {
-            Some("mainStreet") => 2.2,
-            Some("road" | "street") => 1.5,
-            Some("lane") => 0.9,
-            Some("alley") => 0.55,
+        symbol_width: match feature
+            .attributes
+            .get("roadClass")
+            .and_then(Value::as_str)
+            .unwrap_or(feature.kind.as_str())
+        {
+            "mainStreet" | "thoroughfare" => 2.2,
+            "road" | "street" => 1.5,
+            "lane" => 0.95,
+            "track" | "trail" => 0.75,
+            "alley" => 0.58,
             _ => 0.7,
         },
         arterial_strength: feature
@@ -274,6 +318,9 @@ fn drawn(feature: &MapFeature, real_scale: bool) -> Option<Drawn> {
         footpath_wear: feature.attributes.get("wear").and_then(Value::as_f64),
         width,
         colour,
+        raw_regional_way: real_scale
+            && (matches!(feature.kind.as_str(), "road" | "trail")
+                || (feature.kind == "track" && !feature.attributes.contains_key("from"))),
     })
 }
 fn draw(canvas: &mut Canvas, things: &[Drawn]) {
@@ -455,6 +502,7 @@ pub fn report(server: &Server, reference: &MapRef, directory: &Path) -> io::Resu
     // hpc-exempt: towns by name, in first-seen order of their buildings.
     let mut towns = Vec::<(String, Town)>::new();
     let mut things = Vec::new();
+    let mut has_refined_approach = false;
     let mut exposures = Vec::new();
     let mut annals = Vec::new();
     // A city map's blocks and districts, for a picture framed on the city.
@@ -482,6 +530,14 @@ pub fn report(server: &Server, reference: &MapRef, directory: &Path) -> io::Resu
             count_building(&mut towns, &feature, &map_name);
             let layer = feature.layer_id.trim_start_matches("vector:");
             record_layer_feature(&feature, layer, &mut layered);
+            if feature
+                .attributes
+                .get("refinedApproach")
+                .and_then(Value::as_bool)
+                == Some(true)
+            {
+                has_refined_approach = true;
+            }
             things.extend(drawn(&feature, real_scale));
             if matches!(feature.kind.as_str(), "outcrop" | "ledge") {
                 exposures.push((feature.kind, feature.geometry));
@@ -502,6 +558,9 @@ pub fn report(server: &Server, reference: &MapRef, directory: &Path) -> io::Resu
     let summary = lines.join("\n");
     fs::write(directory.join("summary.txt"), summary.clone() + "\n")?;
     println!("{summary}");
+    if has_refined_approach {
+        things.retain(|thing| !thing.raw_regional_way);
+    }
     things.sort_by_key(|thing| thing.layer);
     let frame = Frame::around(bounds, 4. / 3., if real_scale { 0.04 } else { 0. }, 0.);
     let layers = map["layers"].as_array().cloned().unwrap_or_default();
@@ -512,6 +571,7 @@ pub fn report(server: &Server, reference: &MapRef, directory: &Path) -> io::Resu
         })
     });
     let mut written = vec![];
+    let mut town_relief = None;
     let overview = if let Some(layer) = layers.iter().find(|l| geology && l["id"] == "terrain") {
         let layer = serde_json::from_value::<atlas_map::MapLayer>(layer.clone())?;
         let relief = surface_image(server, reference, &layer, map["profile"] == "local")?;
@@ -530,6 +590,7 @@ pub fn report(server: &Server, reference: &MapRef, directory: &Path) -> io::Resu
         let path = directory.join("map.png");
         canvas.save(&path)?;
         written.extend(layer_pictures(&base, &layered, directory)?);
+        town_relief = Some((relief, layer.bounds, footprint));
         path.display().to_string()
     } else {
         picture(&things, frame, directory, "map.png")?
@@ -546,16 +607,22 @@ pub fn report(server: &Server, reference: &MapRef, directory: &Path) -> io::Resu
             town.sum[0] / town.buildings as f64,
             town.sum[1] / town.buildings as f64,
         ];
-        written.push(picture(
-            &things,
+        let town_picture = |f: Frame, file: &str| -> io::Result<String> {
+            let mut canvas = Canvas::new(PICTURE, f, BACKGROUND)?;
+            if let Some((relief, relief_bounds, footprint)) = &town_relief {
+                canvas.surface(relief, *relief_bounds, footprint);
+            }
+            draw(&mut canvas, &things);
+            let path = directory.join(file);
+            canvas.save(&path)?;
+            Ok(path.display().to_string())
+        };
+        written.push(town_picture(
             Frame::around(town.extent.0, 4. / 3., 0.08, TOWN_MIN_SPAN),
-            directory,
             "town.png",
         )?);
-        written.push(picture(
-            &things,
+        written.push(town_picture(
             Frame::centred(centre, STREET_CENTRE, 4. / 3.),
-            directory,
             "town-centre.png",
         )?);
     }

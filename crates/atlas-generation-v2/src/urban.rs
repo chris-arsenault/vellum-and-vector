@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod body;
 mod catalogue;
-mod character;
+pub(crate) mod character;
 mod layout;
 mod partition;
 mod program;

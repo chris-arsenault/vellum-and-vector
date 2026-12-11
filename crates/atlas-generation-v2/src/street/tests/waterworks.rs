@@ -35,15 +35,18 @@ fn works_inputs(
         id: Id::from_name("approach link"),
         from: [38., 20.],
         to: [38., 120.],
+        path: vec![[38., 20.], [38., 120.]],
         from_node: Id::from_name("south junction"),
         to_node: Id::from_name("north junction"),
         width_m: 3.,
         kind: StreetKind::Principal,
         source: Some(source),
         inherited: true,
+        stairs: false,
+        locally_refined: false,
     };
     let area = i
-        .neighborhoods()
+        .neighborhoods(0)
         .unwrap()
         .into_iter()
         .find(|a| a.farm.is_none())

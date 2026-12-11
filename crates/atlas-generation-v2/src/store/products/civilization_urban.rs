@@ -789,14 +789,19 @@ impl SpatialEdge for StreetEdge {
         self.link.to_node
     }
     fn edge_bounds(&self) -> Bounds {
-        let a = self.link.from;
-        let b = self.link.to;
-        Bounds(
-            a[0].min(b[0]),
-            a[1].min(b[1]),
-            a[0].max(b[0]),
-            a[1].max(b[1]),
-        )
+        let mut b = Bounds(
+            self.link.from[0].min(self.link.to[0]),
+            self.link.from[1].min(self.link.to[1]),
+            self.link.from[0].max(self.link.to[0]),
+            self.link.from[1].max(self.link.to[1]),
+        );
+        for p in &self.link.path {
+            b.0 = b.0.min(p[0]);
+            b.1 = b.1.min(p[1]);
+            b.2 = b.2.max(p[0]);
+            b.3 = b.3.max(p[1]);
+        }
+        b
     }
 }
 
@@ -805,6 +810,8 @@ struct StreetsMeta {
     pinned_ways: Vec<FixedWay>,
     crossings: Vec<StreetCrossing>,
     grades: Vec<RoadGrade>,
+    #[serde(default)]
+    squares: Vec<crate::street::StreetSquare>,
     areas: Vec<Neighborhood>,
     reserved: Vec<Geometry>,
     water: Vec<Geometry>,
@@ -834,6 +841,7 @@ pub fn write_streets(
         pinned_ways: a.pinned_ways.clone(),
         crossings: a.crossings.clone(),
         grades: a.grades.clone(),
+        squares: a.squares.clone(),
         areas: a.areas.clone(),
         reserved: a.reserved.clone(),
         water: a.water.clone(),
@@ -861,6 +869,7 @@ pub fn load_streets(
         pinned_ways: meta.pinned_ways,
         crossings: meta.crossings,
         grades: meta.grades,
+        squares: meta.squares,
         areas: meta.areas,
         reserved: meta.reserved,
         water: meta.water,

@@ -135,7 +135,12 @@ impl Taken {
         pins: &[Holding],
         result: &mut Holdings,
     ) -> Result<(), String> {
-        for g in network.reserved.iter().chain(&network.water) {
+        for g in network
+            .reserved
+            .iter()
+            .chain(&network.water)
+            .chain(network.squares.iter().map(|s| &s.geometry))
+        {
             self.insert(k, g.clone())?
         }
         for link in &network.links {
@@ -237,97 +242,14 @@ impl Holdings {
                 .collect::<Vec<_>>(),
         )?;
         for route in &network.links {
-            let len = distance(route.from, route.to);
-            if len < 3. {
-                continue;
-            }
-            let v = [
-                (route.to[0] - route.from[0]) / len,
-                (route.to[1] - route.from[1]) / len,
-            ];
-            for side in [-1., 1.] {
-                let inward = [-v[1] * side, v[0] * side];
-                let mut start = 0.;
-                let mut n = 0;
-                while start < len - 2.6 {
-                    let sample = shifted(
-                        route.from,
-                        v,
-                        (start + 3.).min(len),
-                        inward,
-                        route.width_m * 0.5 + 1.,
-                    );
-                    let Some(area) = holding_area(k, areas.as_ref(), &network.areas, sample)?
-                    else {
-                        start += c.grain_m.min(6.);
-                        continue;
-                    };
-                    let density = area.demand.density;
-                    let field = area.farm.is_some();
-                    let grain = c.grain_m
-                        * (if field { 2.5 } else { 1.6 - 0.98 * density })
-                        * (1. + c.diversity * (draw.unit(sample) - 0.5));
-                    let end = (start + grain.max(3.)).min(len);
-                    if end - start < 2.6 {
-                        break;
-                    }
-                    let width = end - start;
-                    let depth = c.frontage_depth_m
-                        * (if field { 2.8 } else { 1.23 - 0.55 * density })
-                        * (0.75 + 0.5 * draw.nth(1).unit(sample));
-                    let center = shifted(
-                        route.from,
-                        v,
-                        (start + end) * 0.5,
-                        inward,
-                        route.width_m * 0.5,
-                    );
-                    let proposal =
-                        rectangle(center, v, inward, [-width * 0.5, width * 0.5], [0., depth]);
-                    if let Some(geometry) = taken.frontage_piece(
-                        k,
-                        &proposal,
-                        &area.geometry,
-                        route,
-                        width * depth * 0.27,
-                    )? {
-                        let entry = xy(k.nearest_points(&pt(center), &geometry)?[1]);
-                        let p = xy(k.interior_position(&geometry)?);
-                        let grade = ((i.urban.height)(entry)? - (i.urban.height)(p)?).abs()
-                            / distance(entry, p).max(1.);
-                        let ground = (i.ground)(p)?;
-                        let d = area.demand.at_site(
-                            if route.kind == StreetKind::Alley {
-                                0.35
-                            } else {
-                                0.85
-                            },
-                            density,
-                            ground.hazard,
-                            grade,
-                        );
-                        let use_kind = holding_use(area.farm, d, c, draw, p, ground);
-                        let id = child(route.id, &format!("holding/{side}/{n}/{}", area.id));
-                        taken.insert(k, geometry.clone())?;
-                        result.lots.push(Holding {
-                            id,
-                            area: area.id,
-                            district: area.district,
-                            settlement: area.settlement,
-                            geometry,
-                            use_kind,
-                            street: route.id,
-                            published_way: route.source.unwrap_or(route.id),
-                            entry,
-                            bearing: v,
-                            inward,
-                            depth_m: depth,
-                            frontage_m: width,
-                        });
-                    }
-                    n += 1;
-                    start = end;
-                }
+            for (seg_idx, (seg_from, seg_to)) in route.segments().into_iter().enumerate() {
+                stamp_segment(
+                    i,
+                    (network, route, seg_idx, seg_from, seg_to),
+                    areas.as_ref(),
+                    (&mut taken, &mut result),
+                    (c, draw),
+                )?;
             }
         }
         result.allocate_requests(i, c)?;
@@ -453,4 +375,108 @@ fn holding_use(
     draw.about(&p[0].to_le_bytes())
         .weighted(uses, |(kind, _)| [*kind as u8 as f64, p[1]], |(_, w)| *w)
         .map_or(Common, |x| x.0)
+}
+
+fn stamp_segment(
+    i: &StreetInputs<'_>,
+    (network, route, seg_idx, seg_from, seg_to): (&AccessNetwork, &Link, usize, Point, Point),
+    areas: &dyn atlas_map::spatial::SpatialIndex,
+    (taken, result): (&mut Taken, &mut Holdings),
+    (c, draw): (&HoldingControls, Chance),
+) -> Result<(), String> {
+    let k = i.urban.kernel;
+    let len = distance(seg_from, seg_to);
+    if len < 3. {
+        return Ok(());
+    }
+    let v = [
+        (seg_to[0] - seg_from[0]) / len,
+        (seg_to[1] - seg_from[1]) / len,
+    ];
+    for side in [-1., 1.] {
+        let inward = [-v[1] * side, v[0] * side];
+        let mut start = 0.;
+        let mut n = 0;
+        while start < len - 2.6 {
+            let sample = shifted(
+                seg_from,
+                v,
+                (start + 3.).min(len),
+                inward,
+                route.width_m * 0.5 + 1.,
+            );
+            let Some(area) = holding_area(k, areas, &network.areas, sample)? else {
+                start += c.grain_m.min(6.);
+                continue;
+            };
+            let density = area.demand.density;
+            let field = area.farm.is_some();
+            let grain = c.grain_m
+                * (if field { 2.5 } else { 1.6 - 0.98 * density })
+                * (1. + c.diversity * (draw.unit(sample) - 0.5));
+            let end = (start + grain.max(3.)).min(len);
+            if end - start < 2.6 {
+                break;
+            }
+            let width = end - start;
+            let depth = c.frontage_depth_m
+                * (if field { 2.8 } else { 1.23 - 0.55 * density })
+                * (0.75 + 0.5 * draw.nth(1).unit(sample));
+            let center = shifted(
+                seg_from,
+                v,
+                (start + end) * 0.5,
+                inward,
+                route.width_m * 0.5,
+            );
+            let proposal = rectangle(center, v, inward, [-width * 0.5, width * 0.5], [0., depth]);
+            if let Some(geometry) =
+                taken.frontage_piece(k, &proposal, &area.geometry, route, width * depth * 0.27)?
+            {
+                let entry = xy(k.nearest_points(&pt(center), &geometry)?[1]);
+                let p = xy(k.interior_position(&geometry)?);
+                let grade = ((i.urban.height)(entry)? - (i.urban.height)(p)?).abs()
+                    / distance(entry, p).max(1.);
+                let ground = (i.ground)(p)?;
+                let d = area.demand.at_site(
+                    if route.kind == StreetKind::Alley {
+                        0.35
+                    } else {
+                        0.85
+                    },
+                    density,
+                    ground.hazard,
+                    grade,
+                );
+                let use_kind = holding_use(area.farm, d, c, draw, p, ground);
+                let actual_area = k.area(&geometry)?;
+                let fit = (actual_area / (width * depth).max(1.))
+                    .sqrt()
+                    .clamp(0.45, 1.);
+                let id = child(
+                    route.id,
+                    &format!("holding/{seg_idx}/{side}/{n}/{}", area.id),
+                );
+                taken.insert(k, geometry.clone())?;
+                result.lots.push(Holding {
+                    id,
+                    area: area.id,
+                    district: area.district,
+                    settlement: area.settlement,
+                    geometry,
+                    use_kind,
+                    street: route.id,
+                    published_way: route.source.unwrap_or(route.id),
+                    entry,
+                    bearing: v,
+                    inward,
+                    depth_m: depth * fit,
+                    frontage_m: width * fit,
+                });
+            }
+            n += 1;
+            start = end;
+        }
+    }
+    Ok(())
 }

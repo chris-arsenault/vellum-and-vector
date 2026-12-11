@@ -250,9 +250,9 @@ fn governance_label(gov: Governance) -> &'static str {
     }
 }
 
-/// Derive a city's orthogonal [`CityCharter`] from upstream `Cultures`, `Economy`,
+/// Derive a settlement's orthogonal [`CityCharter`] from upstream `Cultures`, `Economy`,
 /// `Settlement`, and local magical opportunities.
-pub(super) fn charter(
+pub(crate) fn charter(
     input: &UrbanInputs<'_>,
     s: &Settlement,
     body_radius_m: f64,

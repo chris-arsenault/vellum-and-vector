@@ -667,7 +667,7 @@ fn walk<'a>(
                 (l.to, l.from_node)
             };
             visit(l.id, p, reach - cost as f64 * 0.01);
-            let new = cost + (distance(l.from, l.to) * 100.).round() as u64;
+            let new = cost + (l.length_m() * 100.).round() as u64;
             if new as f64 <= reach * 100. && best.get(&next).is_none_or(|previous| new < *previous)
             {
                 queue.push((std::cmp::Reverse(new), next));
