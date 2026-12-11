@@ -1,5 +1,7 @@
 # Hosted Rust GIS & authoring API Lambda (`atlas_api`) behind the shared Ahara ALB.
-# Uses Cognito JWT validation on ALB listener priority 431 (health check at 430, MCP/OAuth discovery at 429).
+# Uses Cognito JWT validation on ALB listener priority 431 (health check at 430,
+# MCP at 429, protected resource metadata at 428). CloudFront (module.edge)
+# fronts the hostname.
 
 locals {
   site_origin  = "https://${local.app}"
@@ -89,7 +91,7 @@ module "api_lambda" {
     API_BASE_URL                 = "https://${local.api_hostname}"
     COGNITO_DOMAIN               = module.ctx.cognito.domain
     JWT_ISSUER                   = module.ctx.cognito.issuer
-    ALLOWED_CLIENT_IDS           = join(",", [module.cognito_app.client_id, module.cognito_mcp.client_id])
+    ALLOWED_CLIENT_IDS           = module.cognito_app.client_id
     GENERATION_STATE_MACHINE_ARN = aws_sfn_state_machine.generation.arn
     RUST_LOG                     = "info"
   }
@@ -143,9 +145,41 @@ resource "aws_lb_listener_rule" "api_health" {
   }
 }
 
-# Streamable HTTP MCP and OAuth discovery bypass ALB jwt-validation so HEAD /mcp,
-# /.well-known/*, and 401 WWW-Authenticate discovery headers work; POST /mcp verifies
-# Cognito RS256 JWTs cryptographically against JWKS inside atlas_api.
+# RFC 9728 metadata naming the shared pool as authorization server. Chat
+# agents read it after a 401 from /mcp (the edge adds the challenge).
+resource "aws_lb_listener_rule" "api_protected_resource" {
+  listener_arn = module.ctx.alb.listener_arn
+  priority     = 428
+
+  condition {
+    host_header {
+      values = [local.api_hostname]
+    }
+  }
+  condition {
+    path_pattern {
+      values = ["/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp"]
+    }
+  }
+
+  action {
+    type = "fixed-response"
+
+    fixed_response {
+      content_type = "application/json"
+      status_code  = "200"
+      message_body = jsonencode({
+        resource                 = "https://${local.api_hostname}"
+        authorization_servers    = [module.ctx.cognito.issuer]
+        bearer_methods_supported = ["header"]
+        scopes_supported         = ["openid", "profile", "email"]
+      })
+    }
+  }
+}
+
+# Chat agents sign in through the shared pool by CIMD (no Vellum MCP client):
+# the token must be for this API and the account must have the app.
 resource "aws_lb_listener_rule" "api_mcp" {
   listener_arn = module.ctx.alb.listener_arn
   priority     = 429
@@ -157,7 +191,32 @@ resource "aws_lb_listener_rule" "api_mcp" {
   }
   condition {
     path_pattern {
-      values = ["/mcp", "/.well-known/*"]
+      values = ["/mcp"]
+    }
+  }
+
+  action {
+    type = "jwt-validation"
+
+    jwt_validation {
+      issuer        = module.ctx.cognito.issuer
+      jwks_endpoint = module.ctx.cognito.jwks
+
+      additional_claim {
+        name   = "aud"
+        format = "single-string"
+        values = ["https://${local.api_hostname}"]
+      }
+      additional_claim {
+        name   = "ahara_apps"
+        format = "string-array"
+        values = ["vellum-and-vector"]
+      }
+      additional_claim {
+        name   = "token_use"
+        format = "single-string"
+        values = ["access"]
+      }
     }
   }
 
@@ -234,16 +293,22 @@ resource "aws_lb_listener_certificate" "api" {
   certificate_arn = aws_acm_certificate_validation.api.certificate_arn
 }
 
-resource "aws_route53_record" "api_dns" {
-  zone_id = module.ctx.route53_zone_id
-  name    = local.api_hostname
-  type    = "A"
+# CloudFront in front of the API: adds the WWW-Authenticate challenge to the
+# ALB's 401s so chat agents find the sign-in metadata, and swaps Ahara API
+# keys for tokens.
+module "edge" {
+  source = "git::https://github.com/chris-arsenault/ahara-tf-patterns.git//modules/edge"
 
-  alias {
-    name                   = module.ctx.alb.dns_name
-    zone_id                = module.ctx.alb.zone_id
-    evaluate_target_health = true
-  }
+  hostname        = local.api_hostname
+  certificate_arn = aws_acm_certificate_validation.api.certificate_arn
+  alb             = module.ctx.alb
+}
+
+# The API's A record pointed at the ALB. Moving it into the edge module
+# updates it in place to CloudFront, so the hostname never goes away.
+moved {
+  from = aws_route53_record.api_dns
+  to   = module.edge.aws_route53_record.this["A"]
 }
 
 output "api_function_name" { value = module.api_lambda.function_name }

@@ -77,9 +77,12 @@ async fn build_service() -> Result<HostedService, Error> {
         }),
         _ => None,
     };
-    let mcp_verifier: Option<Arc<dyn JwtVerifier>> = jwt_issuer.clone().map(|iss| {
-        Arc::new(JwksVerifier::new(iss, allowed_client_ids.clone())) as Arc<dyn JwtVerifier>
-    });
+    // Chat agents sign in by CIMD, so an MCP token's client_id is the agent's
+    // metadata URL. The ALB requires aud = this API and the
+    // vellum-and-vector app in ahara_apps; this only reads the subject.
+    let mcp_verifier: Option<Arc<dyn JwtVerifier>> = jwt_issuer
+        .clone()
+        .map(|iss| Arc::new(JwksVerifier::new(iss, Vec::new())) as Arc<dyn JwtVerifier>);
 
     let config = HostedConfig {
         db: DbConfig::RdsTls { url },
