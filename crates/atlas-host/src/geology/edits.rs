@@ -31,12 +31,20 @@ pub(super) fn apply(d: &mut Draft, edit: Edit, previous_settings: &Settings) -> 
     if matches!(edit, Edit::Advance) {
         return d.update_processes();
     }
+    if let Edit::Rerun {
+        from,
+        reroll,
+        through,
+    } = edit
+    {
+        return rerun_from(d, &from, reroll, through.as_deref());
+    }
     d.geology.ensure_geology_loaded().map_err(error)?;
     let kernel = d.kernel()?;
     let editing_intent = matches!(edit, Edit::Declare { .. } | Edit::Forget { .. });
     let s = &mut d.settings;
     match edit {
-        Edit::Advance => unreachable!("handled above"),
+        Edit::Advance | Edit::Rerun { .. } => unreachable!("handled above"),
         Edit::KeepHeight { feature, height } => {
             keep_height(d, feature, height)?;
             return redraw_instruction(d, previous_settings);
@@ -322,6 +330,23 @@ fn reach_after(d: &Draft, edit: &Edit) -> usize {
     let owned = |owner: &str| stage.reach_after_change(owner);
     match edit {
         Edit::Advance => through + 1,
+        Edit::Rerun {
+            through: target, ..
+        } => {
+            if let Some(name) = target {
+                if name == "geology" {
+                    0
+                } else {
+                    stage
+                        .process_stages()
+                        .iter()
+                        .position(|(n, _)| n == name)
+                        .map_or(through, |i| i + 1)
+                }
+            } else {
+                through.max(stage.process_stages().len())
+            }
+        }
         Edit::Reroll { owner } | Edit::ProcessControls { owner, .. } => owned(owner),
         Edit::RerollStage { stage: name } => stage
             .process_stages()
@@ -354,6 +379,102 @@ fn check_process(d: &Draft, owner: &str) -> io::Result<()> {
     } else {
         Err(error("Choose a process generated at this map scale"))
     }
+}
+
+/// Re-run from any named stage (`geology`, `climate`, `hydrology`, `ecology`, `civilization`,
+/// `urban`, `street`) or process ID (`street-layout`, `local-holdings`, `local-premises`, etc.)
+/// onward while keeping every earlier product container intact.
+fn rerun_from(d: &mut Draft, from: &str, reroll: bool, through: Option<&str>) -> io::Result<()> {
+    use atlas_generation_v2::processes::PROCESSES;
+
+    let stages = d.stage().process_stages();
+    if let Some(target) = through {
+        if target != "geology" && !stages.iter().any(|(n, _)| *n == target) {
+            return Err(error(format!("No stage named {target}")));
+        }
+    }
+
+    // 1. Geology stage or individual geology step (`land`, `rock`, `forms`, `height`).
+    let geology_steps = [LAND, ROCK, FORMS, HEIGHT];
+    if from == "geology" || geology_steps.contains(&from) {
+        let start_step = geology_steps.iter().position(|&o| o == from).unwrap_or(0);
+        if reroll {
+            for roll in &mut d.settings.rolls[start_step..] {
+                *roll = roll
+                    .checked_add(1)
+                    .ok_or_else(|| error("Reroll index exhausted"))?;
+            }
+        }
+        d.geology.ensure_geology_loaded().map_err(error)?;
+        let mut candidate = d.geology.branch();
+        for &owner in &geology_steps[start_step..] {
+            candidate.withdraw(owner);
+        }
+        for spec in PROCESSES {
+            candidate.withdraw(spec.id);
+        }
+        d.geology.accept(candidate).map_err(error)?;
+        return d.regenerate(None);
+    }
+
+    // 2. Process stage name (e.g. `street`, `urban`, `civilization`) or individual process ID.
+    let (start_idx, reroll_owners): (usize, Vec<String>) = if stages.iter().any(|(n, _)| *n == from)
+    {
+        let idx = PROCESSES
+            .iter()
+            .position(|p| p.stage == from)
+            .ok_or_else(|| error(format!("No processes in stage {from}")))?;
+        let owners = d
+            .stage()
+            .panels(&d.geology)
+            .map_err(error)?
+            .into_iter()
+            .filter(|p| p.stage == from)
+            .map(|p| p.owner)
+            .collect::<Vec<_>>();
+        if owners.is_empty() {
+            return Err(error(format!(
+                "Stage '{from}' is not active at this map scale"
+            )));
+        }
+        (idx, owners)
+    } else if let Some(idx) = PROCESSES.iter().position(|p| p.id == from) {
+        check_process(d, from)?;
+        (idx, vec![from.to_owned()])
+    } else {
+        let stage_names: Vec<&str> = std::iter::once("geology")
+            .chain(stages.iter().map(|(n, _)| *n))
+            .collect();
+        let process_names: Vec<String> = d
+            .stage()
+            .panels(&d.geology)
+            .map_err(error)?
+            .into_iter()
+            .map(|p| p.owner)
+            .collect();
+        return Err(error(format!(
+            "Unknown stage or process '{from}'. Active stages: {}. Active processes: {}",
+            stage_names.join(", "),
+            process_names.join(", ")
+        )));
+    };
+
+    if reroll {
+        for owner in reroll_owners {
+            let settings = d.settings.processes.entry(owner).or_default();
+            settings.roll = settings
+                .roll
+                .checked_add(1)
+                .ok_or_else(|| error("Reroll index exhausted"))?;
+        }
+    }
+
+    let mut candidate = d.geology.branch();
+    for spec in &PROCESSES[start_idx..] {
+        candidate.withdraw(spec.id);
+    }
+    d.geology.accept(candidate).map_err(error)?;
+    d.update_processes()
 }
 /// With coasts, substrate and detail seeds fixed, only changed formation supports and grades
 /// contribute different heights. Keep materialized terrain outside those extents.

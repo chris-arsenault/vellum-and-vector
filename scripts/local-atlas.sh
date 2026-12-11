@@ -11,6 +11,8 @@ mkdir -p "$home"
 database=vellum-local-atlas-db
 volume=vellum-local-atlas
 database_port="${ATLAS_LOCAL_DATABASE_PORT:-54338}"
+build_profile="${ATLAS_LOCAL_PROFILE:-local}"
+bin_dir="$root/target/$build_profile"
 # On a Sulion development node only ports 26000-26010 on the node's LAN address reach a
 # browser on the LAN; elsewhere the atlas stays on loopback.
 if [[ -n "${SULION_PTY_ID:-}" ]]; then
@@ -148,19 +150,19 @@ supervise() {
 
 server_up() {
   if [[ "${1:-}" == --built ]]; then
-    if [[ ! -x "$root/target/release/atlas_server" || ! -x "$root/target/release/local_atlas" ]]; then
+    if [[ ! -x "$bin_dir/atlas_server" || ! -x "$bin_dir/local_atlas" ]]; then
       echo "Run make local-up to build the native server and harness first." >&2
       return 1
     fi
   else
     command -v cmake >/dev/null || { echo "Put CMake on PATH to build the native server" >&2; exit 1; }
-    (cd "$root" && cargo build --release -p atlas-host --bin atlas_server --bin local_atlas)
+    (cd "$root" && cargo build --profile "$build_profile" -p atlas-host --bin atlas_server --bin local_atlas)
   fi
   require_v2_harness
   local pid
   if [[ -s "$runtime/server.pid" ]] && read -r pid < "$runtime/server.pid" &&
       [[ "$(cat "/proc/$pid/comm" 2>/dev/null)" == atlas_server ]]; then
-    if [[ "/proc/$pid/exe" -ef "$root/target/release/atlas_server" ]] &&
+    if [[ "/proc/$pid/exe" -ef "$bin_dir/atlas_server" ]] &&
         [[ "${1:-}" == --built ]]; then
       echo "Local atlas at http://$host:$port/"
       return
@@ -182,7 +184,7 @@ server_up() {
     ATLAS_FRONTEND="$root/frontend/dist" \
     RUST_BACKTRACE=1 \
     setsid bash -c "$(declare -f kib ending supervise)"$'\nruntime=$ATLAS_SERVER_RUNTIME; supervise "$@"' \
-    atlas-supervisor "$root/target/release/atlas_server" </dev/null >>"$runtime/server.log" 2>&1 &
+    atlas-supervisor "$bin_dir/atlas_server" </dev/null >>"$runtime/server.log" 2>&1 &
   for _ in $(seq 10); do
     [[ -s "$runtime/server.pid" ]] && break
     sleep 0.2
@@ -231,7 +233,7 @@ profile() {
 }
 
 require_v2_harness() {
-  local binary="$root/target/release/local_atlas"
+  local binary="$bin_dir/local_atlas"
   if [[ ! -x "$binary" ]] || [[ "$("$binary" --version 2>/dev/null)" != "local_atlas V2" ]]; then
     echo "Build the V2 server and harness with make local-up." >&2
     return 1
@@ -243,7 +245,7 @@ case "${1:-}" in
   view)
     shift
     require_v2_harness
-    "$root/target/release/local_atlas" check-map "${1:-}"
+    "$bin_dir/local_atlas" check-map "${1:-}"
     reports="$root/.artifacts/local-atlas/maps"
     if [[ ! -f "$reports/${1:-}/map.json" ]]; then reports="$home/maps"; fi
     exec node "$root/scripts/local-atlas-view.mjs" "$reports" "http://$host:$port" "$@"
@@ -275,14 +277,14 @@ case "${1:-}" in
     docker volume rm "$volume" >/dev/null 2>&1 || true
     rm -rf "$home"
     ;;
-  world|region|geology|summary|compare|history|raster)
+  world|region|rerun|geology|summary|compare|history|raster)
     require_v2_harness
-    exec "$root/target/release/local_atlas" "$@"
+    exec "$bin_dir/local_atlas" "$@"
     ;;
   ""|-h|--help|help)
-    echo "Local atlas V2: up, down, world, region, geology, summary, compare, history, raster, view, profile, sql, reset."
-    if [[ -x "$root/target/release/local_atlas" ]] && require_v2_harness; then
-      exec "$root/target/release/local_atlas" --help
+    echo "Local atlas V2: up, down, world, region, rerun, geology, summary, compare, history, raster, view, profile, sql, reset."
+    if [[ -x "$bin_dir/local_atlas" ]] && require_v2_harness; then
+      exec "$bin_dir/local_atlas" --help
     fi
     ;;
   *)

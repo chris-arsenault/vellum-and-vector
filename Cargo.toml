@@ -40,3 +40,10 @@ debug = 0
 
 [profile.release]
 lto = "thin"
+
+[profile.local]
+inherits = "release"
+opt-level = 2
+lto = false
+incremental = true
+codegen-units = 64

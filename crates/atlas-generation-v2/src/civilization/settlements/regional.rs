@@ -198,6 +198,9 @@ fn promote_unused_loci(
             (place_role.to_settlement_role(), Order::MarketTown)
         };
         let pid = Id::v5(locus.id, b"regional-place");
+        if centers.iter().any(|c| c.id == pid) {
+            continue;
+        }
         let sub_lang = ctx.lang.and_then(|l| l.first_at(at).map(|fam| fam.id));
         let ev = ChronicleEvent {
             era: Era::LivingRealms,
@@ -657,6 +660,9 @@ fn place_regional_pass(
         dedup_preserve_order(&mut functions);
         let sub_lang = ctx.lang.and_then(|l| l.first_at(at).map(|fam| fam.id));
         let pid = Id::v5(cand.key, &[order as u8]);
+        if centers.iter().any(|c| c.id == pid) {
+            continue;
+        }
         let founding = if cand.cause.kind == "regional-rural" {
             founding_text(role, order)
         } else {

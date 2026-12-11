@@ -65,6 +65,10 @@ fn works_inputs(
         inward: [1., 0.],
         depth_m: 25.,
         frontage_m: 35.,
+        corner: false,
+        square_facing: false,
+        standing: 0.5,
+        court_access: false,
     };
     let house = Building {
         id: Id::from_name("house"),

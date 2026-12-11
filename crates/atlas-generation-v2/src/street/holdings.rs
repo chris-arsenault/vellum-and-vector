@@ -1,4 +1,10 @@
-use super::*;
+use super::{
+    parcels::{
+        partition_inhabited_face, partition_working_land_face, AreaParcelContext, StreetContext,
+    },
+    *,
+};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum HoldingUse {
@@ -46,6 +52,14 @@ pub struct Holding {
     pub inward: Point,
     pub depth_m: f64,
     pub frontage_m: f64,
+    #[serde(default)]
+    pub corner: bool,
+    #[serde(default)]
+    pub square_facing: bool,
+    #[serde(default)]
+    pub standing: f64,
+    #[serde(default)]
+    pub court_access: bool,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Holdings {
@@ -126,8 +140,27 @@ impl Taken {
         }
         Ok(Some(shape))
     }
-}
-impl Taken {
+    /// Subtract all overlapping exclusions from `shape` via a single batched GEOS union so
+    /// developable block faces extract cleanly without repeated sequential cuts.
+    fn subtract_batched(
+        &self,
+        k: &dyn SpatialKernel,
+        shape: &Geometry,
+    ) -> Result<Option<Geometry>, String> {
+        let hits: Vec<Geometry> = self
+            .index
+            .query(k.bounds(shape)?)
+            .into_iter()
+            .map(|i| self.geometry[i].clone())
+            .collect();
+        if hits.is_empty() {
+            return Ok(Some(shape.clone()));
+        }
+        let Some(mask) = union(k, hits)? else {
+            return Ok(Some(shape.clone()));
+        };
+        cut(k, shape.clone(), &mask)
+    }
     fn reserve(
         &mut self,
         k: &dyn SpatialKernel,
@@ -141,7 +174,7 @@ impl Taken {
             .chain(&network.water)
             .chain(network.squares.iter().map(|s| &s.geometry))
         {
-            self.insert(k, g.clone())?
+            self.insert(k, g.clone())?;
         }
         for link in &network.links {
             let corridor = k
@@ -179,44 +212,39 @@ impl Taken {
             self.insert(k, pin.geometry.clone())?;
             result.lots.push(pin.clone());
         }
-
         Ok(())
     }
-    fn frontage_piece(
-        &self,
-        k: &dyn SpatialKernel,
-        proposal: &Geometry,
-        area: &Geometry,
-        route: &Link,
-        minimum_area: f64,
-    ) -> Result<Option<Geometry>, String> {
-        let Some(part) = k
-            .overlay(proposal, area, Overlay::Intersection)?
-            .and_then(polygon)
-        else {
-            return Ok(None);
-        };
-        let Some(free) = self.remove(k, part)? else {
-            return Ok(None);
-        };
-        let mut best = None;
-        for g in parts(free) {
-            let size = k.area(&g)?;
-            if size >= minimum_area
-                && k.distance(&g, &route.axis())? <= route.width_m * 0.5 + 0.12
-                && best.as_ref().is_none_or(|(v, _)| size > *v)
-            {
-                best = Some((size, g));
-            }
-        }
-        Ok(best.map(|(_, g)| g))
-    }
 }
+
 impl Holdings {
     pub fn features(&self) -> Vec<ProcessFeature> {
-        self.lots.iter().map(|h|feature(h.id,"plots",h.use_kind.label(),h.geometry.clone(),
-        json!({"settlement":h.settlement,"district":h.district,"area":h.area,"route":h.published_way,"span":h.street,"entry":h.entry,"frontageM":h.frontage_m}))).collect()
+        self.lots
+            .iter()
+            .map(|h| {
+                feature(
+                    h.id,
+                    "plots",
+                    h.use_kind.label(),
+                    h.geometry.clone(),
+                    json!({
+                        "settlement": h.settlement,
+                        "district": h.district,
+                        "area": h.area,
+                        "route": h.published_way,
+                        "span": h.street,
+                        "entry": h.entry,
+                        "frontageM": h.frontage_m,
+                        "depthM": h.depth_m,
+                        "corner": h.corner,
+                        "squareFacing": h.square_facing,
+                        "standing": h.standing,
+                        "courtAccess": h.court_access,
+                    }),
+                )
+            })
+            .collect()
     }
+
     pub fn generate(
         i: &StreetInputs<'_>,
         up: &Upstream<'_>,
@@ -228,33 +256,49 @@ impl Holdings {
         shares(&[c.diversity, c.commons, c.gardens])?;
         let k = i.urban.kernel;
         let mut result = Self::default();
+        if network.areas.is_empty() || network.links.is_empty() {
+            result.allocate_requests(i, c)?;
+            return Ok(result);
+        }
         let mut taken = Taken {
             index: BoundsIndex::default(),
             geometry: vec![],
         };
         taken.reserve(k, network, &c.pins, &mut result)?;
-        let draw = Chance::for_seed(seed, "local frontage allocation");
-        let areas = k.index(
-            &network
-                .areas
-                .iter()
-                .map(|a| a.geometry.clone())
-                .collect::<Vec<_>>(),
-        )?;
-        for route in &network.links {
-            for (seg_idx, (seg_from, seg_to)) in route.segments().into_iter().enumerate() {
-                stamp_segment(
-                    i,
-                    (network, route, seg_idx, seg_from, seg_to),
-                    areas.as_ref(),
-                    (&mut taken, &mut result),
-                    (c, draw),
-                )?;
+        let streets = StreetContext::build(k, network)?;
+
+        for area in &network.areas {
+            let Some(available) = taken.subtract_batched(k, &area.geometry)? else {
+                continue;
+            };
+            let faces = parts(available);
+            if faces.is_empty() {
+                continue;
+            }
+            let ctx = AreaParcelContext::new(i, area, c, seed)?;
+            for (face_idx, face) in faces.into_iter().enumerate() {
+                let before = result.lots.len();
+                if area.farm.is_some() {
+                    partition_working_land_face(
+                        i,
+                        &ctx,
+                        &streets,
+                        &face,
+                        face_idx,
+                        &mut result.lots,
+                    )?;
+                } else {
+                    partition_inhabited_face(i, &ctx, &streets, &face, face_idx, &mut result.lots)?;
+                }
+                for lot in &result.lots[before..] {
+                    taken.insert(k, lot.geometry.clone())?;
+                }
             }
         }
         result.allocate_requests(i, c)?;
         Ok(result)
     }
+
     fn allocate_requests(
         &mut self,
         i: &StreetInputs<'_>,
@@ -262,27 +306,7 @@ impl Holdings {
     ) -> Result<(), String> {
         let k = i.urban.kernel;
         let mut kept: BTreeSet<_> = c.pins.iter().map(|p| p.id).collect();
-        for f in &i.working_land.tracts {
-            let mut fields: Vec<_> = self
-                .lots
-                .iter_mut()
-                .filter(|l| {
-                    l.area == f.id
-                        && !kept.contains(&l.id)
-                        && matches!(
-                            l.use_kind,
-                            HoldingUse::Field | HoldingUse::Pasture | HoldingUse::Orchard
-                        )
-                })
-                .collect();
-            if fields.len() < 3 {
-                continue;
-            }
-            fields.sort_by(|a, b| {
-                distance(a.entry, f.access).total_cmp(&distance(b.entry, f.access))
-            });
-            fields[0].use_kind = HoldingUse::Farmstead;
-        }
+        self.assign_working_farmsteads(i, &kept)?;
         for r in &c.requests {
             if r.id == Id::NIL
                 || kept.contains(&r.id)
@@ -327,156 +351,73 @@ impl Holdings {
         }
         Ok(())
     }
-}
-fn holding_area<'a>(
-    k: &dyn SpatialKernel,
-    index: &dyn atlas_map::spatial::SpatialIndex,
-    areas: &'a [Neighborhood],
-    p: Point,
-) -> Result<Option<&'a Neighborhood>, String> {
-    for n in index.query(Bounds(p[0], p[1], p[0], p[1]))? {
-        if k.relation(&areas[n].geometry, &pt(p), Predicate::Covers)? {
-            return Ok(Some(&areas[n]));
-        }
-    }
-    Ok(None)
-}
-fn holding_use(
-    farm: Option<LandUse>,
-    d: Demand,
-    c: &HoldingControls,
-    draw: Chance,
-    p: Point,
-    g: StreetGround,
-) -> HoldingUse {
-    use HoldingUse::*;
-    if let Some(f) = farm {
-        return match f {
-            LandUse::Arable
-            | LandUse::Irrigated
-            | LandUse::Terraced
-            | LandUse::FloodRecession
-            | LandUse::WetFields
-            | LandUse::FungalBeds => Field,
-            LandUse::Pasture | LandUse::Transhumance | LandUse::Range => Pasture,
-            LandUse::Orchard => Orchard,
-            LandUse::ManagedWood | LandUse::Foraging => Common,
-        };
-    }
-    let uses = [
-        (Dwelling, d.housing),
-        (WorkYard, d.work),
-        (Trading, d.trade),
-        (Civic, d.civic * 0.6),
-        (Court, d.civic * d.density),
-        (Garden, d.green * (c.gardens + g.fertility * 0.3)),
-        (Common, d.green * (c.commons + g.woodland * 0.45)),
-    ];
-    draw.about(&p[0].to_le_bytes())
-        .weighted(uses, |(kind, _)| [*kind as u8 as f64, p[1]], |(_, w)| *w)
-        .map_or(Common, |x| x.0)
-}
 
-fn stamp_segment(
-    i: &StreetInputs<'_>,
-    (network, route, seg_idx, seg_from, seg_to): (&AccessNetwork, &Link, usize, Point, Point),
-    areas: &dyn atlas_map::spatial::SpatialIndex,
-    (taken, result): (&mut Taken, &mut Holdings),
-    (c, draw): (&HoldingControls, Chance),
-) -> Result<(), String> {
-    let k = i.urban.kernel;
-    let len = distance(seg_from, seg_to);
-    if len < 3. {
-        return Ok(());
-    }
-    let v = [
-        (seg_to[0] - seg_from[0]) / len,
-        (seg_to[1] - seg_from[1]) / len,
-    ];
-    for side in [-1., 1.] {
-        let inward = [-v[1] * side, v[0] * side];
-        let mut start = 0.;
-        let mut n = 0;
-        while start < len - 2.6 {
-            let sample = shifted(
-                seg_from,
-                v,
-                (start + 3.).min(len),
-                inward,
-                route.width_m * 0.5 + 1.,
-            );
-            let Some(area) = holding_area(k, areas, &network.areas, sample)? else {
-                start += c.grain_m.min(6.);
+    /// Site one `Farmstead` per working-land tract closest to `tract.access`: if the tract has
+    /// multiple fields, assign the nearest one; if it has only one large field (> 2,500 m²),
+    /// split a compact farmstead yard off its access corner so both the productive field/orchard
+    /// and its farmstead coexist cleanly.
+    fn assign_working_farmsteads(
+        &mut self,
+        i: &StreetInputs<'_>,
+        kept: &BTreeSet<Id>,
+    ) -> Result<(), String> {
+        let k = i.urban.kernel;
+        let mut added_farmsteads = Vec::new();
+        for f in &i.working_land.tracts {
+            let mut field_indices: Vec<usize> = self
+                .lots
+                .iter()
+                .enumerate()
+                .filter(|(_, l)| {
+                    l.area == f.id
+                        && !kept.contains(&l.id)
+                        && matches!(
+                            l.use_kind,
+                            HoldingUse::Field | HoldingUse::Pasture | HoldingUse::Orchard
+                        )
+                })
+                .map(|(idx, _)| idx)
+                .collect();
+            if field_indices.is_empty() {
                 continue;
-            };
-            let density = area.demand.density;
-            let field = area.farm.is_some();
-            let grain = c.grain_m
-                * (if field { 2.5 } else { 1.6 - 0.98 * density })
-                * (1. + c.diversity * (draw.unit(sample) - 0.5));
-            let end = (start + grain.max(3.)).min(len);
-            if end - start < 2.6 {
-                break;
             }
-            let width = end - start;
-            let depth = c.frontage_depth_m
-                * (if field { 2.8 } else { 1.23 - 0.55 * density })
-                * (0.75 + 0.5 * draw.nth(1).unit(sample));
-            let center = shifted(
-                seg_from,
-                v,
-                (start + end) * 0.5,
-                inward,
-                route.width_m * 0.5,
-            );
-            let proposal = rectangle(center, v, inward, [-width * 0.5, width * 0.5], [0., depth]);
-            if let Some(geometry) =
-                taken.frontage_piece(k, &proposal, &area.geometry, route, width * depth * 0.27)?
-            {
-                let entry = xy(k.nearest_points(&pt(center), &geometry)?[1]);
-                let p = xy(k.interior_position(&geometry)?);
-                let grade = ((i.urban.height)(entry)? - (i.urban.height)(p)?).abs()
-                    / distance(entry, p).max(1.);
-                let ground = (i.ground)(p)?;
-                let d = area.demand.at_site(
-                    if route.kind == StreetKind::Alley {
-                        0.35
-                    } else {
-                        0.85
-                    },
-                    density,
-                    ground.hazard,
-                    grade,
+            field_indices.sort_by(|&a, &b| {
+                distance(self.lots[a].entry, f.access)
+                    .total_cmp(&distance(self.lots[b].entry, f.access))
+            });
+            let first = field_indices[0];
+            if field_indices.len() >= 2 {
+                self.lots[first].use_kind = HoldingUse::Farmstead;
+            } else if k.area(&self.lots[first].geometry)? > 2_500. {
+                let host = &self.lots[first];
+                let yard_box = rectangle(
+                    host.entry,
+                    host.bearing,
+                    host.inward,
+                    [-16., 16.],
+                    [-16., 28.],
                 );
-                let use_kind = holding_use(area.farm, d, c, draw, p, ground);
-                let actual_area = k.area(&geometry)?;
-                let fit = (actual_area / (width * depth).max(1.))
-                    .sqrt()
-                    .clamp(0.45, 1.);
-                let id = child(
-                    route.id,
-                    &format!("holding/{seg_idx}/{side}/{n}/{}", area.id),
-                );
-                taken.insert(k, geometry.clone())?;
-                result.lots.push(Holding {
-                    id,
-                    area: area.id,
-                    district: area.district,
-                    settlement: area.settlement,
-                    geometry,
-                    use_kind,
-                    street: route.id,
-                    published_way: route.source.unwrap_or(route.id),
-                    entry,
-                    bearing: v,
-                    inward,
-                    depth_m: depth * fit,
-                    frontage_m: width * fit,
-                });
+                if let Some(yard) = k
+                    .overlay(&host.geometry, &yard_box, Overlay::Intersection)?
+                    .and_then(polygon)
+                {
+                    if let Some(rest) = cut(k, host.geometry.clone(), &yard)? {
+                        if k.area(&yard)? >= 220. && k.area(&rest)? >= 600. {
+                            let yard_area = k.area(&yard)?;
+                            let mut farmstead = host.clone();
+                            farmstead.id = child(f.id, "working farmstead");
+                            farmstead.geometry = yard;
+                            farmstead.use_kind = HoldingUse::Farmstead;
+                            farmstead.frontage_m = yard_area.sqrt();
+                            farmstead.depth_m = yard_area.sqrt();
+                            self.lots[first].geometry = rest;
+                            added_farmsteads.push(farmstead);
+                        }
+                    }
+                }
             }
-            n += 1;
-            start = end;
         }
+        self.lots.extend(added_farmsteads);
+        Ok(())
     }
-    Ok(())
 }

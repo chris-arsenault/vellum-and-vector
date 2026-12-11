@@ -55,6 +55,9 @@
 
     ["river", "rivers", "Rivers", "Watercourses"],
     ["stream", "rivers", "Streams and brooks", "Watercourses"],
+    ["channel-surface", "rivers", "River channels", "Watercourses"],
+    ["distributary", "rivers", "Distributaries", "Watercourses"],
+    ["mill-intake", "rivers", "Mill intakes", "Watercourses"],
     ["spring", "rivers", "Springs", "Watercourses"],
     ["waterfall", "rivers", "Waterfalls", "Watercourses"],
     ["floodplain", "rivers", "Floodplains", "River plains"],

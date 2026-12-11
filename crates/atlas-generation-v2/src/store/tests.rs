@@ -721,6 +721,10 @@ fn civilization_and_street_products_slice_and_every_process_maps_to_a_container(
             inward: [0.0, 1.0],
             frontage_m: 30.0,
             depth_m: 30.0,
+            corner: false,
+            square_facing: false,
+            standing: 0.5,
+            court_access: false,
         }],
     };
     let h_key = "m/products/holdings/r1.avpk";

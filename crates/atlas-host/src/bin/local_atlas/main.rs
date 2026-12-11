@@ -131,7 +131,7 @@ struct Options {
     // hpc-exempt: command-line options by name.
     values: BTreeMap<String, String>,
 }
-const FLAGS: [&str; 2] = ["fresh", "outline"];
+const FLAGS: [&str; 3] = ["fresh", "outline", "reroll"];
 impl Options {
     fn parse(arguments: impl Iterator<Item = String>) -> io::Result<Self> {
         let mut positionals = Vec::new();
@@ -175,6 +175,7 @@ const USAGE: &str = "Local atlas · Generation V2
   region --at X,Y (--width METRES [--height METRES] | --outline --choice N)
          --name NAME [--parent MAP_FOLDER] [--seed INTEGER]
          [--level region|city|street|ground] [--hex-size SIZE] [--quality draft|standard|fine] [--adaptive 1|2|4|8|16|32]
+  rerun MAP_FOLDER --from STAGE_OR_PROCESS [--name NAME] [--through STAGE] [--reroll]
   geology '<action JSON>'
   summary|history MAP_FOLDER
   raster MAP_FOLDER LAYER...
@@ -196,7 +197,7 @@ fn run() -> io::Result<()> {
             println!("local_atlas V2");
             return Ok(());
         }
-        "world" | "region" | "geology" | "summary" | "compare" | "history" | "raster"
+        "world" | "region" | "rerun" | "geology" | "summary" | "compare" | "history" | "raster"
         | "check-map" => {}
         _ => {
             return Err(io::Error::other(format!(
@@ -214,6 +215,7 @@ fn run() -> io::Result<()> {
             "at", "width", "height", "outline", "choice", "name", "parent", "seed", "level",
             "hex-size", "quality", "adaptive",
         ],
+        "rerun" => &["from", "name", "through", "reroll"],
         _ => &[],
     };
     for flag in options.values.keys() {
@@ -227,6 +229,7 @@ fn run() -> io::Result<()> {
     match (command.as_str(), args.as_slice()) {
         ("world", []) => world(&h, &options),
         ("region", []) => region(&h, &options),
+        ("rerun", [source]) => rerun(&h, source, &options),
         ("geology", [action]) => {
             let action: Value = serde_json::from_str(action)?;
             if action["action"] == "accept" {
@@ -362,6 +365,59 @@ fn world(h: &Harness, options: &Options) -> io::Result<()> {
     if options.get("name").is_none() {
         write_json(&h.world_file(), &Kept { reference })?;
     }
+    Ok(())
+}
+fn rerun(h: &Harness, source: &str, o: &Options) -> io::Result<()> {
+    let from = o
+        .get("from")
+        .ok_or_else(|| io::Error::other("Rerun requires --from STAGE_OR_PROCESS"))?;
+    let name = o.get("name").unwrap_or(source);
+    let copy = name != source;
+    let source_ref = h.reference(Some(source))?;
+    let started = std::time::Instant::now();
+    let opened: Value = h.geology(&json!({
+        "action": "start",
+        "map": source_ref,
+        "copy": copy,
+        "allStages": false,
+    }))?;
+    let candidate = opened["candidate"].clone();
+    let varied: Value = match h.geology(&json!({
+        "action": "vary",
+        "candidate": candidate,
+        "change": {
+            "kind": "rerun",
+            "from": from,
+            "reroll": o.flag("reroll"),
+            "through": o.get("through"),
+        },
+    })) {
+        Ok(v) => v,
+        Err(e) => {
+            let _ = h.geology::<Value>(&json!({"action": "discard", "candidates": [candidate]}));
+            return Err(e);
+        }
+    };
+    let next_candidate = &varied["candidate"];
+    let reference: MapRef = match h.geology(&json!({
+        "action": "accept",
+        "candidate": next_candidate,
+        "name": name,
+    })) {
+        Ok(r) => r,
+        Err(e) => {
+            let _ =
+                h.geology::<Value>(&json!({"action": "discard", "candidates": [next_candidate]}));
+            return Err(e);
+        }
+    };
+    let dir = h.map_folder(name)?;
+    save(h, &reference)?;
+    report::report(&h.server, &reference, &dir)?;
+    println!(
+        "Reran {source} from '{from}' -> {name} in {:.1}s",
+        started.elapsed().as_secs_f64()
+    );
     Ok(())
 }
 fn region(h: &Harness, o: &Options) -> io::Result<()> {

@@ -29,6 +29,7 @@ mod grower;
 mod holdings;
 mod millrace;
 mod network;
+mod parcels;
 mod premises;
 mod services;
 pub use access::*;

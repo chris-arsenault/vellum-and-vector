@@ -231,6 +231,9 @@ pub enum Action {
         adopt: Option<MapRef>,
         frame: Option<Bounds>,
         map: Option<MapRef>,
+        /// Open `map` as an independent copy so accepting creates a new map ID without mutating `map`.
+        #[serde(default)]
+        copy: bool,
         selection: Option<Box<RegionSelection>>,
         /// Run every stage of a new map instead of pausing after geology.
         #[serde(default)]
@@ -310,6 +313,15 @@ pub enum Edit {
     },
     RerollStage {
         stage: String,
+    },
+    /// Re-run from a named stage or process onward, keeping all earlier containers untouched.
+    /// Keeps exact seeds by default (`reroll: false`) for apples-to-apples code verification.
+    Rerun {
+        from: String,
+        #[serde(default)]
+        reroll: bool,
+        #[serde(default)]
+        through: Option<String>,
     },
     /// Run the next stage that has not been run.
     Advance,
@@ -642,6 +654,7 @@ impl Workspace {
                 adopt,
                 frame,
                 map,
+                copy,
                 selection,
                 all_stages,
             } => {
@@ -659,15 +672,20 @@ impl Workspace {
                 {
                     return Err(error("Choose one geology source"));
                 }
-                let opened = map.is_some();
+                let opened = map.is_some() && !copy;
                 let mut draft = if let Some(r) = map {
                     let map = store.open(&r)?;
                     if map.real_scale.is_some_and(|grid| grid.edits > 0) {
                         return Err(error("This local map has authored ground edits"));
                     }
                     let mut d = storage::read(root, &r)?;
-                    d.base = Some(r);
-                    d.base_checkpoint = Some(d.geology.id);
+                    if copy {
+                        d.base = None;
+                        d.base_checkpoint = None;
+                    } else {
+                        d.base = Some(r);
+                        d.base_checkpoint = Some(d.geology.id);
+                    }
                     d
                 } else if let Some(mut selection) = selection {
                     let parent = store.open(&selection.parent)?;

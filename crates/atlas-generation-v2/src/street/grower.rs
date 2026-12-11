@@ -214,7 +214,7 @@ impl Builder<'_, '_> {
 
         let max_links = if area.district.is_some() {
             ((area_m2 / (grain.block_span_m * grain.cross_span_m).max(500.) * 5.2).round() as usize)
-                .clamp(40, 520)
+                .clamp(40, 2_200)
         } else {
             // Standalone villages stay airy (~14-30 curving lane segments for a 400-pop village).
             ((6. + pop.sqrt() * 1.15 * (0.45 + 0.95 * grain.intensity)).round() as usize)
@@ -306,8 +306,8 @@ impl Builder<'_, '_> {
         let Bounds(x0, y0, x1, y1) = k.bounds(&ctx.area.geometry)?;
         let threshold = (ctx.grain.block_span_m * 1.45).clamp(48., 115.);
         let step = (threshold * 0.65).clamp(28., 65.);
-        let cols = (((x1 - x0) / step).ceil() as usize).clamp(2, 24);
-        let rows = (((y1 - y0) / step).ceil() as usize).clamp(2, 24);
+        let cols = (((x1 - x0) / step).ceil() as usize).clamp(2, 32);
+        let rows = (((y1 - y0) / step).ceil() as usize).clamp(2, 32);
         let mut best: Option<(f64, Point)> = None;
         for row in 0..rows {
             let y = y0 + (row as f64 + 0.5) * (y1 - y0) / rows as f64;
@@ -472,11 +472,14 @@ impl Builder<'_, '_> {
     ) -> Result<(), String> {
         let k = self.input.urban.kernel;
         let area_m2 = k.area(&ctx.area.geometry)?;
-        if ctx.area.district.is_none() || area_m2 <= 110_000. {
+        if ctx.area.district.is_none()
+            || area_m2 <= 110_000.
+            || ctx.style.kind == StreetStyle::RadialCompass
+        {
             return Ok(());
         }
         let Bounds(x0, y0, x1, y1) = k.bounds(&ctx.area.geometry)?;
-        let extra = ((area_m2 / 95_000.).floor() as usize).clamp(1, 3);
+        let extra = ((area_m2 / 85_000.).floor() as usize).clamp(1, 6);
         for i in 0..extra {
             for attempt in 0..10 {
                 let rx = ctx.draw.unit([i as f64 * 13. + attempt as f64, 91.]);
@@ -1087,6 +1090,7 @@ impl Builder<'_, '_> {
                 water: w_id,
                 geometry: geom,
                 bridge,
+                inherited: false,
             });
         }
         if needs_grade && !crossed {

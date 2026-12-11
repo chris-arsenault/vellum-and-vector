@@ -974,3 +974,359 @@ fn coupled_street_styles_produce_distinct_geometry_from_existing_identifiers() {
         sinuosity(&formal)
     );
 }
+
+fn developable_area_m2(k: &dyn SpatialKernel, area: &Neighborhood, access: &AccessNetwork) -> f64 {
+    let mut blockers: Vec<Geometry> = Vec::new();
+    for l in &access.links {
+        if let Ok(Some(b)) = k.buffer(&l.axis(), l.width_m * 0.5) {
+            blockers.push(b);
+        }
+    }
+    for sq in &access.squares {
+        blockers.push(sq.geometry.clone());
+    }
+    let Some(taken) = k.union_all(&blockers).ok().flatten() else {
+        return k.area(&area.geometry).unwrap_or(0.0);
+    };
+    k.overlay(&area.geometry, &taken, Overlay::Difference)
+        .ok()
+        .flatten()
+        .and_then(|g| k.area(&g).ok())
+        .unwrap_or(0.0)
+}
+
+#[test]
+fn dense_city_blocks_fill_faces_without_hollow_centers_or_slivers() {
+    let mut city = Town::new();
+    city.selection = rectangle(Bounds(0., 0., 360., 360.));
+    city.ways.segments.clear();
+    city.farms.tracts.clear();
+    let cid = city.population.centers[0].id;
+    let ward = rectangle(Bounds(10., 10., 350., 350.));
+    city.population.centers[0].envelope = ward.clone();
+    let layout = CityLayout {
+        districts: vec![District {
+            id: Id::from_name("dense-ward"),
+            settlement: cid,
+            geometry: ward,
+            population: Some(14_000),
+            demand: Demand {
+                housing: 0.92,
+                trade: 0.70,
+                civic: 0.55,
+                density: 0.92,
+                permeability: 0.85,
+                access: 0.85,
+                ..Default::default()
+            },
+        }],
+        ..Default::default()
+    };
+    let u = city.urban();
+    let i = city.street(&u, Some(&layout));
+    let access = AccessNetwork::generate(&i, 91, &StreetControls::default()).unwrap();
+    let holdings = run_holdings(&i, &access, 91, &HoldingControls::default()).unwrap();
+
+    assert_rights(&city, &access, &holdings);
+    let area = &access.areas[0];
+    let dev_m2 = developable_area_m2(&city.k, area, &access);
+    let lot_m2: f64 = holdings
+        .lots
+        .iter()
+        .map(|l| city.k.area(&l.geometry).unwrap())
+        .sum();
+    let fill = lot_m2 / dev_m2.max(1.0);
+    assert!(
+        fill > 0.85,
+        "dense urban blocks must fill >85% of developable face area without hollow centers, got {:.1}% ({} lots)",
+        fill * 100.0,
+        holdings.lots.len()
+    );
+    let min_area = holdings
+        .lots
+        .iter()
+        .map(|l| city.k.area(&l.geometry).unwrap())
+        .fold(f64::INFINITY, f64::min);
+    assert!(
+        min_area >= 24.0,
+        "corner sliver merging must eliminate sub-24 m² shards, found {min_area:.1} m²"
+    );
+    assert!(
+        holdings.lots.iter().any(|l| l.corner),
+        "intersections in a dense street network should flag corner holdings"
+    );
+    for l in &holdings.lots {
+        let a = city.k.area(&l.geometry).unwrap();
+        assert!(
+            l.frontage_m >= 2.0 && l.depth_m >= 4.0 && a > 0.0,
+            "measured frontage/depth must stay valid, got front={} depth={} area={}",
+            l.frontage_m,
+            l.depth_m,
+            a
+        );
+    }
+}
+
+#[test]
+fn continuous_parcel_intensity_spaces_rural_village_homesteads_vs_dense_district() {
+    // 1. Open rural village (pop 350, 320x320 m envelope > 4.5 ha).
+    let mut village = Town::new();
+    village.selection = rectangle(Bounds(0., 0., 360., 360.));
+    village.ways.segments.clear();
+    village.farms.tracts.clear();
+    village.population.centers[0].census = Some(350);
+    village.population.centers[0].development = 0.35;
+    village.population.centers[0].center = [180., 180.];
+    village.population.centers[0].envelope = rectangle(Bounds(20., 20., 340., 340.));
+    let vu = village.urban();
+    let vi = village.street(&vu, None);
+    let va = AccessNetwork::generate(&vi, 97, &StreetControls::default()).unwrap();
+    let vh = run_holdings(&vi, &va, 97, &HoldingControls::default()).unwrap();
+
+    assert_rights(&village, &va, &vh);
+    assert!(
+        vh.lots.len() >= 4,
+        "350-person village should still produce inhabited homesteads, got {}",
+        vh.lots.len()
+    );
+    let v_dev = developable_area_m2(&village.k, &va.areas[0], &va);
+    let v_lot: f64 = vh
+        .lots
+        .iter()
+        .map(|l| village.k.area(&l.geometry).unwrap())
+        .sum();
+    let v_fill = v_lot / v_dev.max(1.0);
+    assert!(
+        v_fill < 0.55,
+        "rural village must leave open green space around cottages instead of wall-to-wall fill, got {:.1}% ({} lots)",
+        v_fill * 100.0,
+        vh.lots.len()
+    );
+    let detached = vh
+        .lots
+        .iter()
+        .enumerate()
+        .filter(|(idx, a)| {
+            vh.lots.iter().enumerate().all(|(j, b)| {
+                j == *idx || village.k.distance(&a.geometry, &b.geometry).unwrap_or(99.) > 1.0
+            })
+        })
+        .count();
+    assert!(
+        detached * 2 >= vh.lots.len(),
+        "at least half of village homesteads should have >1 m open green separation from neighbors, got {detached}/{}",
+        vh.lots.len()
+    );
+}
+
+#[test]
+fn parcel_profiles_couple_to_existing_identifiers_and_working_land_fields() {
+    use crate::urban::{
+        CityCharter, CivicOrder, DistrictProgram, DistrictTrait, EconomicRole, SocialCharacter,
+        SupportedTrait,
+    };
+
+    let run_ward = |name: &str,
+                    order: CivicOrder,
+                    social: SocialCharacter,
+                    traits: Vec<DistrictTrait>,
+                    density: f64|
+     -> Holdings {
+        let mut town = Town::new();
+        town.selection = rectangle(Bounds(0., 0., 340., 340.));
+        town.ways.segments.clear();
+        town.farms.tracts.clear();
+        let sid = town.population.centers[0].id;
+        let did = Id::from_name(name);
+        let ward = rectangle(Bounds(15., 15., 325., 325.));
+        town.population.centers[0].envelope = ward.clone();
+        let layout = CityLayout {
+            districts: vec![District {
+                id: did,
+                settlement: sid,
+                geometry: ward,
+                population: Some(10_000),
+                demand: Demand {
+                    housing: 0.85,
+                    trade: 0.50,
+                    civic: 0.45,
+                    green: if traits.contains(&DistrictTrait::Greenwood) {
+                        0.80
+                    } else {
+                        0.25
+                    },
+                    density,
+                    permeability: 0.78,
+                    access: 0.80,
+                    ..Default::default()
+                },
+            }],
+            ..Default::default()
+        };
+        let posture = crate::urban::civic_order_spec(order).posture;
+        let program = CityProgram {
+            charters: vec![CityCharter {
+                settlement: sid,
+                civic_order: order,
+                posture,
+                practised_craft: None,
+                causes: vec!["test".into()],
+            }],
+            districts: vec![DistrictProgram {
+                id: did,
+                settlement: sid,
+                name: Some(name.into()),
+                center: [170., 170.],
+                catchment_m: 300.,
+                role: EconomicRole::Households,
+                social,
+                traits: traits
+                    .into_iter()
+                    .map(|kind| SupportedTrait { kind, source: None })
+                    .collect(),
+                civic_order: order,
+                posture,
+                demand: layout.districts[0].demand,
+                causes: vec!["test".into()],
+            }],
+            ..Default::default()
+        };
+        let u = town.urban();
+        let mut i = town.street(&u, Some(&layout));
+        i.program = Some(&program);
+        let access = AccessNetwork::generate(&i, 103, &StreetControls::default()).unwrap();
+        run_holdings(&i, &access, 103, &HoldingControls::default()).unwrap()
+    };
+
+    let tenements = run_ward(
+        "tenement-ward",
+        CivicOrder::MerchantCouncil,
+        SocialCharacter::Tenements,
+        vec![],
+        0.92,
+    );
+    let estates = run_ward(
+        "estates-ward",
+        CivicOrder::Freehold,
+        SocialCharacter::Estates,
+        vec![DistrictTrait::Greenwood],
+        0.55,
+    );
+    let mean = |xs: &[f64]| xs.iter().sum::<f64>() / xs.len().max(1) as f64;
+    let ten_front = mean(
+        &tenements
+            .lots
+            .iter()
+            .map(|l| l.frontage_m)
+            .collect::<Vec<_>>(),
+    );
+    let est_front = mean(
+        &estates
+            .lots
+            .iter()
+            .map(|l| l.frontage_m)
+            .collect::<Vec<_>>(),
+    );
+    let ten_stand = mean(
+        &tenements
+            .lots
+            .iter()
+            .map(|l| l.standing)
+            .collect::<Vec<_>>(),
+    );
+    let est_stand = mean(&estates.lots.iter().map(|l| l.standing).collect::<Vec<_>>());
+    assert!(
+        est_front > ten_front * 1.25,
+        "Estates mean frontage ({est_front:.1} m) should clearly exceed Tenements ({ten_front:.1} m)"
+    );
+    assert!(
+        est_stand > ten_stand + 0.18,
+        "Estates mean standing ({est_stand:.2}) should clearly exceed Tenements ({ten_stand:.2})"
+    );
+
+    // Working-land arable tract produces multiple fields plus a sited Farmstead.
+    let mut farm_town = Town::new();
+    farm_town.selection = rectangle(Bounds(0., 0., 360., 360.));
+    farm_town.farms.tracts = vec![Tract {
+        id: Id::from_name("arable-tract"),
+        settlement: farm_town.population.centers[0].id,
+        use_kind: LandUse::Arable,
+        geometry: rectangle(Bounds(130., 40., 340., 280.)),
+        intensity: 0.75,
+        access: [130., 160.],
+        crops: vec![],
+    }];
+    let fu = farm_town.urban();
+    let fi = farm_town.street(&fu, None);
+    let fa = AccessNetwork::generate(&fi, 103, &StreetControls::default()).unwrap();
+    let fh = run_holdings(&fi, &fa, 103, &HoldingControls::default()).unwrap();
+    let tract_id = Id::from_name("arable-tract");
+    let farm_area_id = fa
+        .areas
+        .iter()
+        .find(|a| a.tract == Some(tract_id))
+        .expect("working tract neighborhood")
+        .id;
+    let tract_lots: Vec<&Holding> = fh.lots.iter().filter(|l| l.area == farm_area_id).collect();
+    let fields = tract_lots
+        .iter()
+        .filter(|l| l.use_kind == HoldingUse::Field)
+        .count();
+    let farmsteads = tract_lots
+        .iter()
+        .filter(|l| l.use_kind == HoldingUse::Farmstead)
+        .count();
+    assert!(
+        fields >= 2 && farmsteads >= 1,
+        "arable tract should subdivide into >=2 Fields plus >=1 Farmstead, got {fields} fields and {farmsteads} farmsteads"
+    );
+}
+
+#[test]
+fn large_dense_district_fills_without_mid_district_voids() {
+    let mut city = Town::new();
+    city.selection = rectangle(Bounds(0., 0., 620., 520.));
+    city.ways.segments.clear();
+    city.farms.tracts.clear();
+    let cid = city.population.centers[0].id;
+    let ward = rectangle(Bounds(10., 10., 610., 510.));
+    city.population.centers[0].center = [310., 260.];
+    city.population.centers[0].envelope = ward.clone();
+    let layout = CityLayout {
+        districts: vec![District {
+            id: Id::from_name("large-ward"),
+            settlement: cid,
+            geometry: ward,
+            population: Some(25_000),
+            demand: Demand {
+                housing: 0.94,
+                trade: 0.65,
+                civic: 0.55,
+                density: 0.92,
+                permeability: 0.85,
+                access: 0.85,
+                ..Default::default()
+            },
+        }],
+        ..Default::default()
+    };
+    let u = city.urban();
+    let i = city.street(&u, Some(&layout));
+    let access = AccessNetwork::generate(&i, 109, &StreetControls::default()).unwrap();
+    let holdings = run_holdings(&i, &access, 109, &HoldingControls::default()).unwrap();
+
+    let dev_m2 = developable_area_m2(&city.k, &access.areas[0], &access);
+    let lot_m2: f64 = holdings
+        .lots
+        .iter()
+        .map(|l| city.k.area(&l.geometry).unwrap())
+        .sum();
+    let fill = lot_m2 / dev_m2.max(1.0);
+    assert!(
+        fill > 0.78,
+        "30 ha dense district must fill across its full tract instead of stopping mid-district, got {:.1}% ({} links, {} lots)",
+        fill * 100.0,
+        access.links.len(),
+        holdings.lots.len()
+    );
+}

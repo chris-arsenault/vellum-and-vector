@@ -6,9 +6,12 @@
 //! existing civic order, posture, social character, district traits, practised magic craft,
 //! continuous demand, terrain, water, wind, and settlement scale.
 
-use super::{Neighborhood, StreetControls, StreetKind};
+use super::{
+    HoldingControls, HoldingUse, Neighborhood, Point, StreetControls, StreetGround, StreetKind,
+};
 use crate::{
     chance::Chance,
+    civilization::LandUse,
     crafts::Craft,
     urban::{CivicOrder, DistrictTrait, SocialCharacter},
 };
@@ -670,4 +673,314 @@ impl GrainProfile {
             intensity,
         }
     }
+}
+
+/// Minimum developable face area (m²) eligible for urban or rural parcel subdivision.
+pub const MIN_FACE_AREA_M2: f64 = 28.0;
+/// Minimum parcel area (m²) retained before merging a corner sliver into an adjacent lot.
+pub const MIN_SLIVER_AREA_M2: f64 = 24.0;
+/// Maximum street-edge offset (m) for classifying a face boundary segment as active frontage.
+pub const FRONTAGE_TOUCH_TOL_M: f64 = 1.6;
+/// Maximum distance (m) from an `OpenSquare` for a parcel to count as square-facing.
+pub const SQUARE_FRONTAGE_TOL_M: f64 = 10.5;
+
+/// Declarative parcel-fabric parameters resolved continuously from a neighborhood's existing
+/// civic order, social character, street style, traits, magic craft, demand, and controls.
+#[derive(Clone, Copy, Debug)]
+pub struct ParcelProfile {
+    /// Target lot frontage width (m) along active streets.
+    pub frontage_m: f64,
+    /// Target lot depth (m) inward from active streets.
+    pub depth_m: f64,
+    /// Minimum retained parcel area (m²) before merging slivers into neighboring lots.
+    pub min_area_m2: f64,
+    /// Effective width diversity spread (`0..1`).
+    pub diversity: f64,
+    /// Base local urban parcel intensity (`0..1`).
+    pub intensity: f64,
+    /// Maximum inter-lot green gap fraction reached in low-intensity villages/hamlets/estates.
+    pub max_gap_share: f64,
+    /// Base household/parcel social standing (`0..1`) before local spatial modulation.
+    pub base_standing: f64,
+    /// Propensity to carve a shared interior `Court` inside unusually deep urban blocks.
+    pub court_propensity: f64,
+    /// Multipliers applied to `[Dwelling, WorkYard, Trading, Civic, Court, Garden, Common]`.
+    pub use_bias: [f64; 7],
+}
+
+impl ParcelProfile {
+    pub fn resolve(area: &Neighborhood, c: &HoldingControls) -> Self {
+        let is_district = area.district.is_some();
+        let d = area.demand;
+        let style_spec = street_style_spec(area.style);
+        let (front_mult, depth_mult, base_standing, social_gap, court_bias, social_use) =
+            match area.social {
+                Some(SocialCharacter::Tenements) => (
+                    0.70,
+                    0.85,
+                    0.22,
+                    0.05,
+                    0.65,
+                    [1.45, 0.85, 0.90, 0.65, 1.50, 0.20, 0.25],
+                ),
+                Some(SocialCharacter::Estates) => (
+                    1.75,
+                    1.48,
+                    0.84,
+                    0.48,
+                    0.20,
+                    [1.15, 0.35, 0.45, 0.90, 0.45, 1.95, 0.80],
+                ),
+                Some(SocialCharacter::Guild) => (
+                    1.05,
+                    1.05,
+                    0.58,
+                    0.12,
+                    0.38,
+                    [0.95, 1.45, 1.30, 1.15, 0.90, 0.55, 0.50],
+                ),
+                Some(SocialCharacter::Newcomers) => (
+                    0.88,
+                    0.92,
+                    0.34,
+                    0.16,
+                    0.42,
+                    [1.25, 1.15, 1.15, 0.70, 0.95, 0.45, 0.40],
+                ),
+                Some(SocialCharacter::FreeCommons) => (
+                    1.16,
+                    1.10,
+                    0.52,
+                    0.28,
+                    0.32,
+                    [1.05, 0.90, 0.95, 1.15, 0.75, 1.30, 1.35],
+                ),
+                None => {
+                    // Standalone villages and hamlets favour airy homesteads with generous green space.
+                    (
+                        1.32,
+                        1.18,
+                        0.45,
+                        0.68,
+                        0.12,
+                        [1.30, 0.90, 0.85, 0.85, 0.30, 1.25, 0.95],
+                    )
+                }
+            };
+        let intensity = if is_district {
+            (d.density * 0.92 + 0.08).clamp(0.14, 1.0)
+        } else {
+            d.density.clamp(0.10, 0.78)
+        };
+        let style_front = match area.style {
+            StreetStyle::FormalOrthogonal | StreetStyle::FoundrySpines => 0.96,
+            StreetStyle::WaterfrontComb => 0.86,
+            StreetStyle::GroveWeaving => 1.24,
+            _ => 1.0,
+        };
+        let density_narrow = 1.42 - 0.68 * intensity;
+        let frontage_m = (c.grain_m * density_narrow * front_mult * style_front).clamp(5.8, 34.0);
+        let depth_m =
+            (c.frontage_depth_m * (1.16 - 0.34 * intensity) * depth_mult).clamp(11.0, 44.0);
+        let min_area_m2 = (frontage_m * depth_m * 0.22).clamp(MIN_SLIVER_AREA_M2, 110.0);
+        let diversity = (c.diversity
+            * (1.0 - 0.45 * area.posture.planned_order)
+            * if area.social == Some(SocialCharacter::Newcomers) {
+                1.25
+            } else if matches!(
+                area.style,
+                StreetStyle::FormalOrthogonal | StreetStyle::FoundrySpines
+            ) {
+                0.72
+            } else {
+                1.0
+            })
+        .clamp(0.12, 0.92);
+        let grove_gap: f64 = if area.style == StreetStyle::GroveWeaving
+            || area.traits.contains(&DistrictTrait::Greenwood)
+        {
+            0.22
+        } else {
+            0.0
+        };
+        let max_gap_share = (social_gap + grove_gap).clamp(0.0, 0.76);
+
+        let mut use_bias = social_use;
+        if area.practised_craft == Some(Craft::Fire)
+            || area.traits.contains(&DistrictTrait::FireHearth)
+            || area.traits.contains(&DistrictTrait::PressureVault)
+        {
+            use_bias[1] *= 1.45;
+        }
+        if area.practised_craft == Some(Craft::Greenwood)
+            || area.traits.contains(&DistrictTrait::Greenwood)
+        {
+            use_bias[5] *= 1.55;
+            use_bias[6] *= 1.35;
+        }
+        if area.practised_craft == Some(Craft::Hallowed)
+            || area.traits.contains(&DistrictTrait::HallowedGround)
+            || area.traits.contains(&DistrictTrait::AuroraSpire)
+        {
+            use_bias[3] *= 1.55;
+        }
+        if area.traits.contains(&DistrictTrait::Flood) {
+            use_bias[5] *= 1.30;
+            use_bias[6] *= 1.40;
+            use_bias[0] *= 0.78;
+        }
+        if style_spec.kind == StreetStyle::FoundrySpines {
+            use_bias[1] *= 1.30;
+        }
+
+        let standing = (0.55 * base_standing + 0.45 * area.wealth.clamp(0., 1.)).clamp(0.05, 0.98);
+        let court_propensity = (court_bias * (0.45 + 0.75 * intensity)).clamp(0.05, 0.85);
+        Self {
+            frontage_m,
+            depth_m,
+            min_area_m2,
+            diversity,
+            intensity,
+            max_gap_share,
+            base_standing: standing,
+            court_propensity,
+            use_bias,
+        }
+    }
+}
+
+/// Spatial and street-hierarchy context evaluated for one candidate parcel's use allocation.
+#[derive(Clone, Copy, Debug)]
+pub struct ParcelSiteContext {
+    pub street_kind: StreetKind,
+    pub corner: bool,
+    pub square_facing: bool,
+    pub interior_court: bool,
+    pub local_intensity: f64,
+    pub grade: f64,
+    pub ground: StreetGround,
+}
+
+/// Allocate a parcel's [`HoldingUse`] from continuous site signals, resolved [`ParcelProfile`],
+/// street hierarchy, corners, square frontage, and `atlas-chance` weighted selection.
+pub fn allocate_holding_use(
+    area: &Neighborhood,
+    profile: &ParcelProfile,
+    site: ParcelSiteContext,
+    c: &HoldingControls,
+    draw: Chance,
+    p: Point,
+) -> HoldingUse {
+    use HoldingUse::*;
+    if let Some(farm) = area.farm {
+        return match farm {
+            LandUse::Arable
+            | LandUse::Irrigated
+            | LandUse::Terraced
+            | LandUse::FloodRecession
+            | LandUse::WetFields
+            | LandUse::FungalBeds => Field,
+            LandUse::Pasture | LandUse::Transhumance | LandUse::Range => Pasture,
+            LandUse::Orchard => Orchard,
+            LandUse::ManagedWood | LandUse::Foraging => Common,
+        };
+    }
+    if site.interior_court {
+        return if area.social == Some(SocialCharacter::Estates)
+            || area.style == StreetStyle::GroveWeaving
+        {
+            Garden
+        } else {
+            Court
+        };
+    }
+    let frontage_access = match site.street_kind {
+        StreetKind::Principal => 1.0,
+        StreetKind::Street => 0.88,
+        StreetKind::Lane => 0.65,
+        StreetKind::Alley => 0.30,
+        StreetKind::Track => 0.42,
+    };
+    let d = area.demand.at_site(
+        frontage_access,
+        site.local_intensity,
+        site.ground.hazard,
+        site.grade,
+    );
+    let b = profile.use_bias;
+    let dense_urban = area.district.is_some()
+        && site.local_intensity >= 0.56
+        && area.social != Some(SocialCharacter::Estates);
+    let prime_front = site.square_facing
+        || (site.corner && matches!(site.street_kind, StreetKind::Principal | StreetKind::Street));
+
+    // Dense active street frontages avoid punching random empty Garden/Common holes; prime corners
+    // and market squares strongly attract Trading and Civic premises.
+    let green_suppress = if prime_front {
+        0.04
+    } else if dense_urban {
+        0.14
+    } else {
+        1.0
+    };
+    let trade_intensity = (0.32 + 0.90 * site.local_intensity).clamp(0.32, 1.15);
+    let trade_boost = if site.square_facing {
+        2.35
+    } else if site.corner && matches!(site.street_kind, StreetKind::Principal | StreetKind::Street)
+    {
+        1.55 * trade_intensity
+    } else if site.street_kind == StreetKind::Principal {
+        (1.15 + 0.35 * area.posture.use_mixing) * trade_intensity
+    } else if site.street_kind == StreetKind::Alley {
+        0.28
+    } else {
+        0.72 * trade_intensity
+    };
+    let civic_boost = if site.square_facing {
+        2.10
+    } else if site.corner {
+        1.25
+    } else if site.street_kind == StreetKind::Alley {
+        0.35
+    } else {
+        1.0
+    };
+    let work_boost = if matches!(site.street_kind, StreetKind::Alley | StreetKind::Lane)
+        && !site.square_facing
+    {
+        1.20
+    } else {
+        1.0
+    };
+    let dwelling_boost = if site.street_kind == StreetKind::Alley {
+        1.35
+    } else if site.square_facing {
+        0.72
+    } else if !dense_urban {
+        1.45
+    } else {
+        1.0
+    };
+
+    let uses = [
+        (Dwelling, d.housing * b[0] * dwelling_boost),
+        (WorkYard, d.work * b[1] * work_boost),
+        (Trading, d.trade * b[2] * trade_boost),
+        (Civic, d.civic * 0.65 * b[3] * civic_boost),
+        (
+            Court,
+            d.civic * site.local_intensity * 0.22 * b[4] * green_suppress,
+        ),
+        (
+            Garden,
+            d.green * (c.gardens + site.ground.fertility * 0.32) * b[5] * green_suppress,
+        ),
+        (
+            Common,
+            d.green * (c.commons + site.ground.woodland * 0.42) * b[6] * green_suppress,
+        ),
+    ];
+    draw.about(&p[0].to_le_bytes())
+        .weighted(uses, |(kind, _)| [*kind as u8 as f64, p[1]], |(_, w)| *w)
+        .map_or(Dwelling, |x| x.0)
 }

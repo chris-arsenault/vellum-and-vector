@@ -196,7 +196,9 @@ fn feature_symbol(feature: &MapFeature, real_scale: bool) -> Option<Symbol> {
                 _ => (Layer::Square, 0., "#ece5cf"),
             }
         }
-        "ocean" | "sea" | "lake" | "pool" | "lagoon" | "reservoir" => (Layer::Water, 0., WATER),
+        "ocean" | "sea" | "lake" | "pool" | "lagoon" | "reservoir" | "channel-surface" => {
+            (Layer::Water, 0., WATER)
+        }
         "field" | "pasture" | "orchard" => (Layer::Field, 0., FIELD.0),
         "yard" | "house-lot" | "work-yard" | "trading-lot" | "civic-lot" | "court"
         | "farmstead" => (Layer::Plot, 0., PLOT.0),

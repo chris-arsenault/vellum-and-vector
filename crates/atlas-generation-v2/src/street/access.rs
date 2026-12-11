@@ -129,6 +129,8 @@ pub struct StreetCrossing {
     pub water: Id,
     pub geometry: Geometry,
     pub bridge: bool,
+    #[serde(default)]
+    pub inherited: bool,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RoadGrade {
@@ -185,7 +187,7 @@ impl AccessNetwork {
                 json!({"widthM": r.width_m, "pinned": true}),
             )
         }));
-        f.extend(self.crossings.iter().map(|c| {
+        f.extend(self.crossings.iter().filter(|c| !c.inherited).map(|c| {
             feature(
                 c.id,
                 "roads",
@@ -514,6 +516,7 @@ fn city_works(
                         water: water_id,
                         geometry: w.geometry.clone(),
                         bridge: true,
+                        inherited: true,
                     });
                 }
             }
@@ -604,6 +607,7 @@ impl Builder<'_, '_> {
                 water: pin.water,
                 geometry,
                 bridge: pin.bridge,
+                inherited: false,
             });
         }
         Ok(())
@@ -1514,6 +1518,7 @@ impl Builder<'_, '_> {
                     water: w_id,
                     geometry,
                     bridge,
+                    inherited: false,
                 });
             }
             if needs_grade && self.result.crossings.last().is_none_or(|x| x.link != id) {
