@@ -18,6 +18,20 @@ The reasons and findings behind platform and authoring entries live in
 
 ## World generation
 
+- [ ] **Multi-level regional refinement (depth 2–3+) and cross-scale visual acceptance.**
+      Deep nested regional chains (`World -> L1 Province -> L2 Region -> L3 Subregion -> City/Street`)
+      currently block end-to-end cross-scale visual acceptance on four concrete defects:
+      1. `forming/refine.rs` can fail at Region depth 3 with an unclosed-outline error when
+         `adaptive > 1×` (passes at `--adaptive 1`).
+      2. Deep-parent terrain evaluation latency grows sharply across 3+ nested region layers.
+      3. `natural-regions` applies a fixed 500 km² region floor at all Region depths, suppressing
+         sub-regional topography/ecology variation on 60–260 km subregions.
+      4. `regional-ways` inherits straight multi-ray chords converging on settlement center points
+         (and crossing lake water surfaces) into Street maps instead of curved, water-respecting
+         local approaches.
+      Re-run the four-scale city/street visual acceptance gate (hamlet, small town, small city,
+      large city + district street map) once regional refinement resolves these blockers.
+
 - [ ] **Tier 2 NameForge phonotactic engine in `crates/atlas-names`.** Port the full
       `phonology -> morphology -> style` generator from historical `packages/name-forge`
       (commit `4cbf7ca8`) into `crates/atlas-names` so emergent non-catalogue `FolkKind`s

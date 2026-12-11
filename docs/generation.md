@@ -661,11 +661,16 @@ and the wildlife places it fixes (its lairs, groves and ranges, carried whole to
 refined map) are named first, each among all of the world's others, so a clash between
 two names settles the same way on every map.
 
-City maps compose district programs, principal ways and district boundaries within
-settlement envelopes. At street scale a selection overlapping a city district uses its
-program and tracts. A street selection elsewhere, and outdoor ground, use settlement
-and working-land evidence for access, holdings, buildings and local services. Empty
-ground can remain unoccupied.
+### Urban and street composition
+
+Settlements below the city/district threshold (hamlets, villages and small towns) skip Urban composition unless pinned and refine directly in Street view; cities above threshold refine in two levels (`City -> Street`) with hole-free child framing (`atlas-host/src/framing.rs`) that retains countryside margins around cities and coasts/ocean when framing coastal selections.
+
+- **City program** (`urban/character.rs`, `urban/program.rs`) derives an orthogonal `CivicOrder` and `OrderPosture` from cultural governance plus an optional practised `CityCraft` across all seven magic systems, sites distinct district centres by physical catchment rather than a fixed count, draws economic role, social character and evidenced `DistrictTrait`s, classifies regional and authored destinations into `MajorWork`, `Hotspot` and `Park` records, and composes spatial `Demand` responses without type-ID branching.
+- **City layout** (`urban/layout.rs`, `urban/ways.rs`, `urban/partition.rs`) forms an organic non-circular built body and outskirts via `forming::form`, walks multi-era enclosures and gates (unwalled, partial, single, or nested/ruined walls) against terrain/water barriers and fortification posture, routes two-stage curved, terrain-graded principal ways and interior collectors, sites non-circular interior parks and scaled major-work compounds, and partitions the built body into terrain-, ecology- and climate-responsive districts and tracts.
+- **Street layout** (`street/access.rs`, `street/network.rs`, `street/grower.rs`, `street/catalogue.rs`) selects one of eight declarative `StreetStyle`s from civic order, posture, social character, traits, craft and site slope/water/wind, then grows a curved, planarized, terrain-graded street graph (`thoroughfare` -> `street` -> `lane` -> back-lane -> `alley`/stairs -> `track`) with convergence `OpenSquare`s, automatic feasible bridges/fords and bounded grading, and a district-boundary collar so boundaries never act as walls.
+- **Local holdings** (`street/holdings.rs`, `street/parcels.rs`) extracts developable faces via batched GEOS overlays, subdivides closed dense urban blocks 100% with frontage-seeded clipped Voronoi cells, sliver merging, flat-backed open-rim bands and interior courts/gardens, spaces low-intensity rural/estate homesteads with noise-modulated green yards, partitions working-land tracts into field strips/pastures/orchards with a sited `Farmstead`, and records measured frontage, depth, corner, `square_facing`, `court_access` and spatial standing.
+- **Premises** (`street/premises.rs`, `street/siting.rs`, `street/catalogue.rs`) walks holdings in priority order using declarative `PremisesKind` (19) and `TradeSpecialty` (22, including 7 magic-craft) catalogues and flat `Vec` link standing and trade-clustering fields with 1-hop junction propagation. Dense urban wards achieve ~85–97% buildable lot occupancy with lot-extent GEOS attached rows, shopfronts, tenements and courtyard halls; rural villages and hamlets pace compact detached cottages/farmhouses (plus optional rear outbuildings on large farmsteads/estates) against census. Shops and workshops carry mixed-use upper-floor occupancy, foundations grade and clear woodland automatically up to physical slope feasibility, and every building receives a deterministic odd/even street address per `published_way`.
+- **Local works** (`street/services.rs`, `street/millrace.rs`, `street/catalogue.rs`) ranks local service sites against declarative per-kind `SERVICE_SPECS` catchments, population thresholds, spacing and civic/social/premises affinities, siting communal dug wells, downhill urban sanitation, square-anchored markets, wall/gate watchhouses, shrines, schools, public workshops, evidenced `CraftWard` sites and automatic gravity-feasible smoothed millraces. It suppresses duplicates of `RegionalPlaces`, `CityProgram` destinations and `CityLayout` parks, builds non-circular lot-aligned outdoor footprints, and publishes point references on `landmarks` when housed inside an authoritative `premises` building. Empty ground can remain unoccupied.
 
 Later works can revise earlier geography within their footprint. Ice, then running water,
 solution and weathering, reshape the terrain in one pass each, with no feedback loop. The
@@ -686,9 +691,10 @@ resolution, so a refined region sees the same reshaped ground. The fields also p
 landforms and deposit kinds. Ground worn below sea level where it opens to the sea becomes
 sea. Ground an author protects, or that lies outside a confined footprint, keeps its
 height. Ice reshapes the ground before water routes over it.
-Working land and building foundations can clear vegetation. A permitted
-dam can impound water, and a permitted millrace can divert part of a stream and return
-it downstream. The finished map records the causing product and the revised features.
+Working land and building foundations clear vegetation automatically where physically
+feasible. A permitted dam can impound water, and a gravity-feasible millrace diverts
+part of a stream and returns it downstream. The finished map records the causing product
+and the revised features.
 
 The Generation sidebar lists the stages active at the selected scale. Generation runs
 one stage at a time: a new map runs geology, and each later stage runs on request. The

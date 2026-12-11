@@ -837,7 +837,7 @@
     },
     {
       "Acceptance": "Strongly differentiated programs with plausible eligibility and diversity, no quota-driven uniform districts or type-pair hand templates; downstream layouts respond to combined owner-defined demands, district names not merely labels.",
-      "Behavior": "Site distinct program centres across the inhabited body using reachable ground, settlement density, regional approaches and planned civic/work destinations. Draw one economic role, one social character and eligible trait combination from existing district catalogue; ordinary is exclusive, evidence gates magical traits, repetition penalty encourages diversity. Compose owner responses for housing/work/civic/green use, access, reservation and service demand spatially; preserve identities and authored programs. Provide intended centre/extent and major destination requests to City layout.",
+      "Behavior": "Gate settlements below the city threshold directly to Street view unless pinned. For cities above threshold, derive orthogonal CivicOrder/OrderPosture and optional practised CityCraft, site distinct district centres by physical catchment, draw economic role, social character and evidenced traits (ordinary exclusive, repetition penalty), classify destinations into MajorWork/Hotspot/Park records, and compose conditional spatial demands without type-ID branching.",
       "Inherited and boundary inputs": "Parent settlement envelope/identity, population/census and economic/cultural character, effective terrain, water/magic evidence and works; authored districts and regional approaches; no final same-map layout dependency.",
       "Map types": [
         "City"
@@ -850,7 +850,7 @@
     },
     {
       "Acceptance": "City reads as coherent diverse city with labels off, substantially occupied districts not fragmented empty strips, usable major approaches and actual wall/gate/crossing relationships. Preserve reserved areas and no false boundary wall or ordinary street/building clutter.",
-      "Behavior": "Route principal journeys between incoming approaches, program centres, major sites and planned destinations over terrain/water/rights; compare crossing and hillside alternatives, merge useful shared routes and compose gate/wall/enclosure relationships within owner. Allocate major parks/reservations; split actual built body into precincts using roads, rivers, walls and land-use support. Grow district polygons over shared edges from program centres, preserve disconnected compatible pieces where warranted, assign tracts and dominant use mix/density, preserve outlying settlements and rural fringe. Commit any authorized bounded earthwork/water changes with coherent routes.",
+      "Behavior": "Form an organic non-circular built body and outskirts via forming::form; compose multi-era walked walls and gates (unwalled, partial, single, or nested/ruined); route two-stage curved, terrain-graded principal ways and collectors; site interior non-circular parks and scaled MajorWork reservations; and partition the built body into terrain-, ecology- and climate-responsive district polygons and tracts with bounded earthwork/crossing amendments.",
       "Inherited and boundary inputs": "Accepted settlement body/identity and population, district programs, actual regional approaches/works, terrain/water and author roads/parks/district geometry; outside demand and parent features.",
       "Map types": [
         "City"
@@ -863,7 +863,7 @@
     },
     {
       "Acceptance": "Distinct program responses yield meaningfully different street grain, hierarchy and access; true widths, fixed principal ways and shared approaches retained, no duplicate crossings, fictional barriers or inaccessible frontage.",
-      "Behavior": "Start with inherited through roads, crossings, boundary approach anchors, planned destinations/reservations and district owner responses. Generate and rank candidate frontage lanes, local trips, back lanes and shortcuts using actual demand/terrain/rights; share path segments, vary hierarchy and spacing/grain, route viable hillside/water crossings. Connect across actual accessible district boundaries without treating polygon as wall; use anticipated demand and generic responses, no type-ID branch or later building feedback.",
+      "Behavior": "Resolve a declarative StreetStyle from civic order, posture, social character, traits, craft and physical site. Start from inherited through roads, boundary collar anchors and reservations, grow curved planarized streets, lanes, interior back-lanes and stepped hillside alleys with area-scaled density, form convergence OpenSquares, and automatically bridge/ford feasible spans and emit bounded grading without off-by-default toggles.",
       "Inherited and boundary inputs": "Fixed City district polygons/tracts and principal routes, adjacent district destinations/access and shared crossings, actual local terrain/water, protected sites and authored ways; outside context without generating neighbor fabric.",
       "Map types": [
         "Street"
@@ -876,7 +876,7 @@
     },
     {
       "Acceptance": "Small village or town layout reads naturally with rural fringe, connected external approaches and field access; no invented district boundary or severed parent routes; different topography/roles produce distinctive layouts.",
-      "Behavior": "Begin with inherited regional approaches, settlement nucleus and working land/destinations. Grow local streets along occupied support and field access, connect frontage and useful shortcuts, rank by actual demand, terrain and rights; allow natural sparse ends and organic/ordered grain, choose viable fords/bridges and hillside routes. Extend to external farms/markets through shared anchors; no manufactured city partition or uniform street grid.",
+      "Behavior": "Resolve a continuous StreetStyle and diffuse intensity profile from settlement size, approaches and site; grow curving organic streets tapering smoothly into rural lanes and country tracks without beltways or invented district boundaries, form convergence village greens/squares, and automatically bridge/ford feasible crossings and grade slopes.",
       "Inherited and boundary inputs": "Parent settlement identity/extent, regional routes, outside working land and destinations, actual water/terrain and authored access rights; diffuse crop edge except real barriers.",
       "Map types": [
         "Street",
@@ -890,7 +890,7 @@
     },
     {
       "Acceptance": "Tenement court vs estate/work-yard structure differs according to owner responses, no overlapping parcels/roads, inaccessible slivers or conversion of protected parks; shared boundaries and access valid.",
-      "Behavior": "Identify viable street-bounded faces/frontage; partition into irregular plots, courts, common passages and gardens using site depth, access, rights and generic program demand. Allocate housing/work/civic/open-ground uses by competing conditional needs and compatible adjacency, vary plot sizes and depths; preserve major reserves, access and true channel geometry. No district-ID switch or mandatory rectilinear blocks.",
+      "Behavior": "Extract street-bounded faces via batched GEOS overlays and subdivide 100% of closed dense blocks with frontage-seeded clipped Voronoi cells, sliver merging, flat-backed open-rim bands and intentional interior courts/gardens; space low-intensity estate lots with yards; allocate uses by competing demand and emit measured frontage, depth, corner, square_facing, court_access and spatial standing.",
       "Inherited and boundary inputs": "Immutable district/tract boundaries, principal/local ways and frontage, program responses, city reservations/works, local terrain/water, author plots and rights; actual boundary approaches.",
       "Map types": [
         "Street"
@@ -903,7 +903,7 @@
     },
     {
       "Acceptance": "Natural transition from village lots to fields, recognizable strips/pasture and workable access, no arbitrary rectangle grid or invented district; field geometry respects inherited use and actual water/terrain.",
-      "Behavior": "Partition accessible street frontage into variable residential/work plots, yards and commons; use working-land intent and terrain/access to shape estates, arable strips oriented to actual approaches/contour, larger pasture/orchard polygons and fallow. Reserve water/steep ground and protected sites; give workable access and explicit shared rights, preserve inherited use context.",
+      "Behavior": "Space rural homestead lots with coherent noise-modulated green side-yards along settlement streets, partition working-land tracts into contour/access-oriented arable strips or pasture/orchard enclosures with a guaranteed Farmstead, preserve water/steep ground and emit measured parcel access and standing without inventing districts.",
       "Inherited and boundary inputs": "Regional working-land and settlement character, local ways and outside farms, terrain/water/soil, authored parcel and access rights; actual external field continuations.",
       "Map types": [
         "Street",
@@ -917,7 +917,7 @@
     },
     {
       "Acceptance": "District layouts visually express combinations through morphology/use, not template stamps. Nonoverlap, valid true-scale access, coherent use and occupancy/census, protected structures retained; no duplicate people or building over roads.",
-      "Behavior": "Choose competing housing/work/trade/institutional uses through owner responses and actual frontage, demand, prosperity and site conditions; vary cluster pattern and housing forms, pack true-size attached rows, courts, compounds, estates and other forms within lot rights/setbacks. Provide entrances and service access, realized capacity and occupants respecting any authoritative census; allow vertical capacity where suitable and report infeasibility. Explicit localized clearance/grade only when authorized.",
+      "Behavior": "Walk holdings in priority order (pins, requests, squares/civic anchors, corners, standing) using declarative TTRPG PremisesKind/TradeSpecialty catalogues and flat Vec link standing/trade fields; fill ~85-97% of dense buildable lots with lot-extent GEOS attached rows, tenements, shopfronts and courtyard halls; support mixed-use upper-floor occupancy, automatic physically-feasible foundation grading/woodland clearance, household census allocation and odd/even street addresses.",
       "Inherited and boundary inputs": "Fixed City district/tract identity, accepted lots/routes, program and economic/cultural character, census constraint where authoritative, reserved works, actual terrain/cover/hazards and authored structures.",
       "Map types": [
         "Street"
@@ -930,7 +930,7 @@
     },
     {
       "Acceptance": "Recognizable village/town fabric, usable farm and street access, actual livelihood variation and appropriate size; no mandatory urban forms or fabricated district, no overlaps or duplicated occupants.",
-      "Behavior": "Fit farmsteads, houses, workshops, lodging, shops and other uses to actual holdings, livelihood and available access; vary detached/attached/court forms, architectural character and condition by role, culture and means. Allocate occupants against actual capacity and inherited settlement evidence; preserve rural yard/field links, shared passages and authored structures.",
+      "Behavior": "Site compact detached cottages, farmhouses (plus optional rear outbuildings on large farmsteads/estates), inns, shops and civic halls in priority order paced against settlement census, with automatic feasible grading/clearance, mixed-use occupancy and deterministic odd/even street addresses without urban coin-flip drops or invented districts.",
       "Inherited and boundary inputs": "Regional settlement and economic/cultural identity, accepted parcels/routes, external farm and service context, terrain/water/cover, actual author geometry and population constraints.",
       "Map types": [
         "Street",
@@ -944,7 +944,7 @@
     },
     {
       "Acceptance": "Facilities follow actual demand and accessible eligible sites, distinct civic character and local effects, no duplicate regional/city work, no conflict with protected rights or geometry; meaningful service coverage across district boundary.",
-      "Behavior": "Rank facility/works candidates by actual households, local use and walkable coverage, suitable water/ground and civic/economic program. Use existing reserved sites or premises; compose wells, markets/courts, sanitation, shared workshops, shrines and other supported facilities with real access and functional geometry, not one type per district. Apply explicit bounded modifications only where supported and authorized; retain parent works and coherent routes/rights.",
+      "Behavior": "Rank candidates using declarative per-kind SERVICE_SPECS catchments, population support thresholds, spacing and civic/social/premises affinities; site dug wells, downhill urban sanitation, square-anchored markets, wall/gate watchhouses, shrines, schools, public workshops, evidenced CraftWards and automatic gravity-feasible millraces; suppress RegionalPlaces/CityProgram/CityLayout duplicates, use non-circular footprints, and reference authoritative premises buildings by point marker.",
       "Inherited and boundary inputs": "Fixed district/tract ownership, accepted roads/plots/premises, inherited regional/city works and reservations, adjacent service demand, water/hazard/magic/practice context and author sites.",
       "Map types": [
         "Street"
@@ -957,7 +957,7 @@
     },
     {
       "Acceptance": "Facilities match town size/function and actual terrain/water, are reachable by inhabitants and outside workers, preserve regional works and no duplicate POIs or invented urban facilities.",
-      "Behavior": "Choose communal wells, mills, market/meeting grounds, shrines, sanitation, local defenses and appropriate service sites based on existing town function, actual households/working land and shared access. Use available sites/premises, coordinate associated access and water support; preserve known works, authorize localized amendments explicitly. Do not force an urban facility set onto every small place.",
+      "Behavior": "Apply declarative per-kind SERVICE_SPECS catchments and population floors so villages and hamlets receive proportionate communal wells, meeting grounds, shrines, watchhouses, evidenced CraftWards and automatic gravity-feasible millraces without urban checklists, circular buffer blobs or duplicated regional works.",
       "Inherited and boundary inputs": "Regional settlement roles and known works, accepted local routes/holdings/buildings and outside users/farms, actual terrain/water and supported practices, author sites and protections.",
       "Map types": [
         "Street",
