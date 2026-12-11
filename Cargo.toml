@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/atlas-hpc", "crates/atlas-chance", "crates/atlas-map", "crates/atlas-gis", "crates/atlas-publication", "crates/atlas-generation-v2", "crates/atlas-host", "crates/atlas-names", "crates/atlas-materials"]
+members = ["crates/atlas-hpc", "crates/atlas-chance", "crates/atlas-map", "crates/atlas-gis", "crates/atlas-publication", "crates/atlas-generation-v2", "crates/atlas-host", "crates/atlas-names", "crates/atlas-materials", "crates/atlas-catalogue"]
 resolver = "2"
 
 [workspace.package]
@@ -17,6 +17,7 @@ atlas-publication = { path = "crates/atlas-publication" }
 atlas-generation-v2 = { path = "crates/atlas-generation-v2" }
 atlas-names = { path = "crates/atlas-names" }
 atlas-materials = { path = "crates/atlas-materials" }
+atlas-catalogue = { path = "crates/atlas-catalogue" }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 ts-rs = { version = "12", features = ["serde-json-impl"] }

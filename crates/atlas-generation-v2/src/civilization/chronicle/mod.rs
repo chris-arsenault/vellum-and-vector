@@ -40,6 +40,7 @@ use crate::{
     languages::{BranchCause, LanguageFamilies},
     spatial::{xy, Point},
 };
+use atlas_catalogue::Closed;
 use atlas_map::{
     spatial::{Overlay, Predicate, SpatialKernel},
     Bounds, Geometry, Id, Position,

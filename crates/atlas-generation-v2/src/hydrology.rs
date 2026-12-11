@@ -5,6 +5,7 @@ use crate::{
     landforms::Shape,
     spatial::{contains, xy, Point},
 };
+use atlas_catalogue::Closed;
 use atlas_map::{
     regions::{as_geometry, rectangle},
     spatial::{Overlay, Predicate, SpatialKernel},
@@ -157,7 +158,7 @@ impl<'a> Domain<'a> {
                 height,
                 coast,
                 inland_sea,
-                permeability: rock.permeability(),
+                permeability: rock.item().permeability(),
                 crater: craters.iter().any(|&b| contains(b, p)),
                 climate: forcing(p, height)?,
             })

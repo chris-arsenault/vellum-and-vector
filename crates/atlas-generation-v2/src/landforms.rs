@@ -3,6 +3,7 @@ use crate::{
     spatial::{edge_distance, intersects, Graph, LineIndex, Node, Point},
     structure::{Corridor, Crust, Province, Structure},
 };
+use atlas_catalogue::Closed;
 use atlas_map::{Bounds, Geometry, Id, Position};
 use serde::{Deserialize, Serialize};
 use std::{f64::consts::PI, sync::Arc};
@@ -711,7 +712,7 @@ impl Landforms {
         let mut candidates = construction::systems(kernel, structure, seed, c)?;
         for p in &structure.provinces {
             let key = seed ^ (p.id.0 as u64 >> 2);
-            if p.crust.marine() {
+            if p.crust.item().marine {
                 continue;
             }
             let occupancy = if p.corridors.edges.is_empty() {

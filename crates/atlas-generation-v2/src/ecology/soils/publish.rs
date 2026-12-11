@@ -8,6 +8,7 @@
 //! holds at least half of that ground. A refined map keeps its parent's lands, cut to its
 //! frame, and adds lesser ones only on ground its parent left undrawn.
 use super::*;
+use atlas_catalogue::Closed;
 
 /// The share of a land's ground its soil must hold for the map to draw it.
 const HOLDS: f64 = 0.5;
@@ -33,16 +34,16 @@ pub struct SoilRegion {
 }
 impl SoilRegion {
     fn feature(&self) -> ProcessFeature {
-        let notable = self.kind.facts().notable;
+        let notable = self.kind.item().notable;
         ProcessFeature {
             id: self.id,
             layer: "soils",
             kind: notable.map_or("soil-land", |n| n.land).into(),
             geometry: self.geometry.clone(),
             attributes: json!({
-                "soil": self.kind.name(),
-                "rock": self.rock.name(),
-                "deposit": self.deposit.map(Deposit::name),
+                "soil": self.kind.item().entry.name,
+                "rock": self.rock.item().entry.name,
+                "deposit": self.deposit.map(|d| d.item().entry.name),
                 "areaKm2": self.area_km2.round(),
                 "productivity": (self.productivity * 100.).round() / 100.,
                 "share": (self.share * 100.).round() / 100.,
@@ -130,7 +131,7 @@ impl Placing<'_> {
                 continue;
             }
             let soil = self.soils.catena(self.natural, Place::Body(b)).dominant();
-            if let Some(soil) = soil.filter(|s| s.kind.facts().notable.is_some()) {
+            if let Some(soil) = soil.filter(|s| s.kind.item().notable.is_some()) {
                 by_kind
                     .entry(soil.kind)
                     .or_default()
@@ -206,7 +207,7 @@ impl Placing<'_> {
         }
         let [x, y] = crate::spatial::xy(k.interior_position(&geometry)?);
         let id = self.d.lineage.own(
-            &format!("{} land", kind.name()),
+            &format!("{} land", kind.item().entry.name),
             &format!("{:.0}:{:.0}", x / 1e3, y / 1e3),
         );
         Ok(Some(SoilRegion {

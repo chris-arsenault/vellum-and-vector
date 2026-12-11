@@ -10,6 +10,7 @@ use super::formation::{Formation, Record, Site};
 use super::*;
 use crate::forming::{corridor, halo, level, reach, Contour, Network, Way};
 use crate::landforms::Shape;
+use atlas_catalogue::Closed;
 use atlas_map::spatial::Overlay;
 use atlas_materials::{District, Setting};
 
@@ -67,7 +68,7 @@ impl Formation for Systems {
         let full = (richness / FULL).min(1.);
         let district = site
             .commodity
-            .map_or(District::Field, |c| c.facts().district);
+            .map_or(District::Field, |c| c.item().district);
         let edge = w.edge("mineral districts");
         let b = w.d.frame;
         let g = match (district, &site.line) {
@@ -286,7 +287,7 @@ fn fault_corridors(w: &Formations<'_>) -> Result<Vec<Found>, String> {
     let frame = w.d.frame;
     let mut out = vec![];
     for p in &w.d.terrain.structure.provinces {
-        if p.crust.marine() || p.corridors.edges.is_empty() {
+        if p.crust.item().marine || p.corridors.edges.is_empty() {
             continue;
         }
         let pb = k.bounds(&p.geometry)?;
@@ -496,7 +497,7 @@ impl Formation for Placers {
         let index = k.index(&courses)?;
         let terrain = w.d.terrain.evaluator(k)?;
         for s in &w.found {
-            let Some(travel_km) = s.commodity.and_then(|c| c.facts().placer_km) else {
+            let Some(travel_km) = s.commodity.and_then(|c| c.item().placer_km) else {
                 continue;
             };
             if s.kind != ResourceKind::MineralVein {

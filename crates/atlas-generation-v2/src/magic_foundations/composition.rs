@@ -80,7 +80,7 @@ fn province_sites<'a>(
             spent: false,
         })
     };
-    if land && !p.crust.marine() {
+    if land && !p.crust.item().marine {
         if let Some(e) = p.corridors.edges.iter().max_by(|a, b| {
             let len = |e: &crate::spatial::Edge<_>| {
                 let [x, y] = p.corridors.nodes[&e.from];

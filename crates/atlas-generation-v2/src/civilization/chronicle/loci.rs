@@ -573,7 +573,7 @@ fn extract_resources(env: &SpatialEnv<'_>, raw: &mut Vec<CandidateLocus>) -> Res
     let mut best_mineral: BTreeMap<u32, (usize, f64)> = BTreeMap::new();
     for (si, site) in env.inputs.resources.sites.iter().enumerate() {
         if matches!(site.kind, ResourceKind::MineralVein | ResourceKind::Placer)
-            && site.commodity.is_some_and(Commodity::far_carried)
+            && site.commodity.is_some_and(|c| c.item().far_carried)
         {
             let at = xy(k.interior_position(&site.geometry)?);
             if let Some(reg) = env.locate_region(at)? {
@@ -609,7 +609,7 @@ fn extract_resources(env: &SpatialEnv<'_>, raw: &mut Vec<CandidateLocus>) -> Res
                 era: None,
                 detail: format!(
                     "Far-carried {} district",
-                    site.commodity.map_or("ore", Commodity::name)
+                    site.commodity.map_or("ore", |c| c.item().entry.name)
                 ),
             }],
             authored: None,

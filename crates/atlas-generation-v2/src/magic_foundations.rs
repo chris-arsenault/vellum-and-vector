@@ -1,5 +1,6 @@
 //! Geological origins of magic and their early physical forcing.
 use crate::{elevation::Terrain, spatial::Point, stage::ProcessFeature};
+use atlas_catalogue::Closed;
 use atlas_map::{spatial::SpatialKernel, Geometry, Id, Position};
 use serde::{Deserialize, Serialize};
 use serde_json::json;

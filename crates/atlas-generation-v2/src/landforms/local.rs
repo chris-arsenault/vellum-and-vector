@@ -49,7 +49,7 @@ impl Landforms {
             let chance = draw
                 .about(&province.id.to_bytes())
                 .about(&(i as u64).to_le_bytes());
-            let Some(exposure) = province.crust.exposure() else {
+            let Some(exposure) = province.crust.item().exposure() else {
                 continue;
             };
             if chance.indexed(0) > exposure {

@@ -5,6 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+atlas-catalogue.workspace = true
 serde.workspace = true
 
 [lints]

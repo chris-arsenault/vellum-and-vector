@@ -437,7 +437,7 @@ fn platforms(
     for p in rock
         .provinces
         .iter()
-        .filter(|p| !p.crust.marine() && p.corridors.edges.is_empty())
+        .filter(|p| !p.crust.item().marine && p.corridors.edges.is_empty())
     {
         continents.entry(p.parent).or_default().push(p);
     }
@@ -588,7 +588,7 @@ fn discrete_sites(
             group.field(&mut forms, center, radius, site, Shape::CinderCone)?;
         } else if volcanic {
             group.vents(&mut forms, center, radius, site)?;
-        } else if p.crust.marine() || site.indexed(8) < c.rarity * 0.5 {
+        } else if p.crust.item().marine || site.indexed(8) < c.rarity * 0.5 {
             // An impact lands on any rock; elsewhere the rock decides what stands out.
             group.field(&mut forms, center, radius, site, Shape::Crater)?;
         } else if p.crust == Crust::Sedimentary {

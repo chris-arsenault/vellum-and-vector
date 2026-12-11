@@ -13,6 +13,7 @@ use crate::{
     chance::Chance, detail::DetailMap, elevation::Terrain, hydrology::Reshaping, spatial::Point,
     stage::ProcessFeature,
 };
+use atlas_catalogue::Closed;
 use atlas_map::{
     regions::{as_geometry, rectangle},
     spatial::{SpatialIndex, SpatialKernel},

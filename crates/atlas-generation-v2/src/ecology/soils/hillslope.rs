@@ -231,7 +231,8 @@ impl Hillslope<'_> {
     /// what water, ice and wind laid adds to it.
     fn depth(&self) -> f64 {
         let a = &self.g.air;
-        let weathering = (self.rock.weathering() * self.rock.residue()).sqrt();
+        let rock = self.rock.item();
+        let weathering = (rock.weathering() * rock.residue()).sqrt();
         let warm = ((a.mean_c - WEATHERING_FROM_C) / WEATHERING_SPAN_C)
             .clamp(WEATHERING_SLOWEST, WEATHERING_FASTEST);
         let mut depth = WEATHERED_M
@@ -301,7 +302,7 @@ impl Hillslope<'_> {
             salinity += SEA_SALT + STORM_SALT * self.g.pressure;
         }
         salinity
-            .max(self.rock.facts().salt)
+            .max(self.rock.item().salt)
             .max(SALT_CRAFT * self.g.salt)
             .clamp(0., 1.)
     }

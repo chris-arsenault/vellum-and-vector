@@ -162,12 +162,12 @@ pub(super) fn catena_of(cond: &Conditions, setting: &Setting, c: &SoilControls) 
             }
             let relief = (level.height_m - cond.low_m).max(0.);
             // Water-laid ground floors a place; till and loess blanket every level.
-            let deposit = laid.filter(|dep| n <= 1 || dep.facts().blanket);
+            let deposit = laid.filter(|dep| n <= 1 || dep.item().blanket);
             let parent = match deposit {
                 Some(dep) => Parent::Deposit(dep),
                 None => Parent::Rock(rock),
             };
-            let by_river = river && n == 0 || deposit.is_some_and(|dep| dep.facts().by_river);
+            let by_river = river && n == 0 || deposit.is_some_and(|dep| dep.item().by_river);
             let g = Ground {
                 air: level.air,
                 ..ground

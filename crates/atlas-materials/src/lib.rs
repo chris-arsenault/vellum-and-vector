@@ -1,6 +1,7 @@
 //! What the ground is made of and what each material does, independent of any generator.
 //!
-//! Five catalogues, each owning its kinds' facts and the functions that read them:
+//! Six catalogues in the `atlas-catalogue` contract, each item owning its kind's facts
+//! and the methods that read them; a kind reaches its item through `Closed::item`:
 //!
 //! - [`Commodity`] with [`Setting`]: what the ground yields, the geological settings its
 //!   systems form in, the districts they take, how far placers travel and how deep each
@@ -18,8 +19,12 @@ mod deposit;
 mod rock;
 mod soil;
 
-pub use commodity::{Commodity, CommodityFacts, District, Setting};
-pub use crust::{Arrangement, Crust, CrustFacts};
-pub use deposit::{Deposit, DepositFacts};
-pub use rock::{Family, Magic, Rock, RockFacts};
-pub use soil::{Notable, Parent, SlopePosition, Soil, SoilKind, SoilKindFacts, WaterSource};
+pub use commodity::{
+    Commodity, CommodityFacts, District, Setting, SettingFacts, COMMODITIES, SETTINGS,
+};
+pub use crust::{Arrangement, Crust, CrustFacts, CRUSTS};
+pub use deposit::{Deposit, DepositFacts, DEPOSITS};
+pub use rock::{Family, Magic, Rock, RockFacts, ROCKS};
+pub use soil::{
+    Notable, Parent, SlopePosition, Soil, SoilKind, SoilKindFacts, WaterSource, SOIL_KINDS,
+};

@@ -1,0 +1,306 @@
+//! The catalogue contract: one shape for every authored set of kinds in the engine
+//! ([ADR 0027](../../../docs/adr/0027-catalogue-contract.md)).
+//!
+//! - A [`Catalogue`] is a named, described table of items, stored in the order of their
+//!   keys.
+//! - Every item is a domain struct of its own facts that carries the standard [`Entry`]:
+//!   its key, its name and what it is. An item's id is its key's serialized form.
+//! - A [`CatalogueKey`] names an item of its own catalogue. A [`Closed`] key is an enum
+//!   whose catalogue holds an item for every variant, so [`Closed::item`] always has one.
+//! - A reference from one catalogue to another is a field typed with the other's key.
+//! - [`Weighed`] says how much an item weighs for the inputs it is drawn against;
+//!   `atlas-chance` draws items by those weights.
+//!
+//! Authored values are item fields. A value computed from one item is a method on the
+//! item type. A choice that ranges over a catalogue is an associated function of its key.
+use serde::{Serialize, Serializer};
+use std::fmt::Debug;
+
+/// The standard head of every catalogue item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Entry<K> {
+    /// The item's key; its serialized form is the item's id.
+    pub key: K,
+    /// The item's name as a reader sees it.
+    pub name: &'static str,
+    /// What the item is, in a sentence or two; empty where the name says it.
+    #[serde(skip_serializing_if = "str::is_empty")]
+    pub about: &'static str,
+}
+impl<K: Copy> Entry<K> {
+    /// An entry with no description beyond its name.
+    pub const fn new(key: K, name: &'static str) -> Self {
+        Self {
+            key,
+            name,
+            about: "",
+        }
+    }
+    /// The same entry with a description.
+    pub const fn about(self, about: &'static str) -> Self {
+        Self { about, ..self }
+    }
+}
+
+/// One item of a catalogue: a struct of its own facts with an [`Entry`].
+pub trait CatalogueItem: Serialize + Sync + 'static {
+    type Key: Copy + Ord + Debug + Serialize + Sync + 'static;
+    fn entry(&self) -> &Entry<Self::Key>;
+    /// The item's key.
+    fn key(&self) -> Self::Key {
+        self.entry().key
+    }
+    /// The item's name as a reader sees it.
+    fn name(&self) -> &'static str {
+        self.entry().name
+    }
+}
+
+/// A key that names an item of its own catalogue.
+pub trait CatalogueKey: Copy + Ord + Debug + Serialize + Sync + 'static {
+    type Item: CatalogueItem<Key = Self>;
+    fn catalogue() -> &'static Catalogue<Self::Item>;
+}
+
+/// A key whose catalogue holds an item for every key, stored in the key's own order:
+/// an enum and its table. Lookups always find their item.
+pub trait Closed: CatalogueKey {
+    /// Every key, in order.
+    const KEYS: &'static [Self];
+    /// The key's place in [`Closed::KEYS`] and in its catalogue.
+    fn ordinal(self) -> usize;
+    /// The key's item.
+    fn item(self) -> &'static Self::Item {
+        &Self::catalogue().items[self.ordinal()]
+    }
+}
+
+/// How much an item weighs for a draw against these inputs: the inputs of the place or
+/// thing it is drawn for. Nought or less leaves the item out, so a hard requirement
+/// (water nearby, a practised craft, not already chosen) is part of the weighing.
+pub trait Weighed<In: ?Sized>: CatalogueItem {
+    fn weight(&self, inputs: &In) -> f64;
+}
+
+/// A named, described table of items in the order of their keys.
+#[derive(Debug)]
+pub struct Catalogue<I: 'static> {
+    /// The catalogue's id, unique among catalogues.
+    pub id: &'static str,
+    pub name: &'static str,
+    pub about: &'static str,
+    pub items: &'static [I],
+}
+
+impl<I: CatalogueItem> Catalogue<I> {
+    /// The item with this key, if the catalogue holds one.
+    pub fn get(&self, key: &I::Key) -> Option<&'static I> {
+        let items = self.items;
+        items
+            .binary_search_by(|item| item.key().cmp(key))
+            .ok()
+            .map(|at| &items[at])
+    }
+    /// Every item, in key order.
+    pub fn iter(&self) -> std::slice::Iter<'static, I> {
+        self.items.iter()
+    }
+    /// Every key, in order.
+    pub fn keys(&self) -> impl Iterator<Item = I::Key> + 'static {
+        self.items.iter().map(CatalogueItem::key)
+    }
+    /// Each item that weighs anything for these inputs, with its share of the whole
+    /// weight: what a draw would favour, without drawing.
+    pub fn odds<In: ?Sized>(&self, inputs: &In) -> Vec<(&'static I, f64)>
+    where
+        I: Weighed<In>,
+    {
+        let weighed: Vec<_> = self
+            .iter()
+            .map(|item| (item, item.weight(inputs)))
+            .filter(|(_, w)| w.is_finite() && *w > 0.)
+            .collect();
+        let total: f64 = weighed.iter().map(|(_, w)| w).sum();
+        weighed.into_iter().map(|(i, w)| (i, w / total)).collect()
+    }
+    /// Whether the catalogue keeps the contract: it has an id and a name, its items are
+    /// in strict key order, and every item has a name.
+    pub fn check(&self) -> Result<(), String> {
+        if self.id.is_empty() || self.name.is_empty() {
+            return Err("a catalogue needs an id and a name".into());
+        }
+        for pair in self.items.windows(2) {
+            if pair[0].key() >= pair[1].key() {
+                return Err(format!(
+                    "{}: {:?} is not before {:?}",
+                    self.id,
+                    pair[0].key(),
+                    pair[1].key()
+                ));
+            }
+        }
+        if let Some(item) = self.items.iter().find(|i| i.name().is_empty()) {
+            return Err(format!("{}: {:?} has no name", self.id, item.key()));
+        }
+        Ok(())
+    }
+}
+
+/// Whether a closed key's catalogue keeps the contract and holds exactly one item for
+/// each key, at the key's own place.
+pub fn check_closed<K: Closed>() -> Result<(), String> {
+    let catalogue = K::catalogue();
+    catalogue.check()?;
+    if catalogue.items.len() != K::KEYS.len() {
+        return Err(format!(
+            "{}: {} items for {} keys",
+            catalogue.id,
+            catalogue.items.len(),
+            K::KEYS.len()
+        ));
+    }
+    for (at, key) in K::KEYS.iter().enumerate() {
+        if key.ordinal() != at || catalogue.items[at].key() != *key {
+            return Err(format!(
+                "{}: {key:?} is not at its place {at}",
+                catalogue.id
+            ));
+        }
+    }
+    Ok(())
+}
+
+impl<I: CatalogueItem> Serialize for Catalogue<I> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut out = serializer.serialize_struct("Catalogue", 4)?;
+        out.serialize_field("id", self.id)?;
+        out.serialize_field("name", self.name)?;
+        out.serialize_field("about", self.about)?;
+        out.serialize_field("items", self.items)?;
+        out.end()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+    #[serde(rename_all = "camelCase")]
+    enum Tree {
+        Oak,
+        Ash,
+        Yew,
+    }
+    #[derive(Serialize)]
+    struct TreeFacts {
+        #[serde(flatten)]
+        entry: Entry<Tree>,
+        height_m: f64,
+        evergreen: bool,
+    }
+    impl CatalogueItem for TreeFacts {
+        type Key = Tree;
+        fn entry(&self) -> &Entry<Tree> {
+            &self.entry
+        }
+    }
+    impl CatalogueKey for Tree {
+        type Item = TreeFacts;
+        fn catalogue() -> &'static Catalogue<TreeFacts> {
+            &TREES
+        }
+    }
+    impl Closed for Tree {
+        const KEYS: &'static [Self] = &[Tree::Oak, Tree::Ash, Tree::Yew];
+        fn ordinal(self) -> usize {
+            self as usize
+        }
+    }
+    /// Ground a tree is weighed against.
+    struct Ground {
+        wet: f64,
+    }
+    impl Weighed<Ground> for TreeFacts {
+        fn weight(&self, ground: &Ground) -> f64 {
+            match self.entry.key {
+                Tree::Oak => 1.,
+                Tree::Ash => 3. * ground.wet,
+                Tree::Yew => 0.,
+            }
+        }
+    }
+    const fn tree(key: Tree, name: &'static str, height_m: f64, evergreen: bool) -> TreeFacts {
+        TreeFacts {
+            entry: Entry::new(key, name),
+            height_m,
+            evergreen,
+        }
+    }
+    static TREES: Catalogue<TreeFacts> = Catalogue {
+        id: "tree",
+        name: "Trees",
+        about: "Trees of the test wood.",
+        items: &[
+            tree(Tree::Oak, "Oak", 25., false),
+            tree(Tree::Ash, "Ash", 30., false),
+            TreeFacts {
+                entry: Entry::new(Tree::Yew, "Yew").about("Dark and long-lived."),
+                height_m: 15.,
+                evergreen: true,
+            },
+        ],
+    };
+
+    #[test]
+    fn a_closed_key_finds_its_own_item() {
+        assert_eq!(check_closed::<Tree>(), Ok(()));
+        assert_eq!(Tree::Ash.item().height_m, 30.);
+        assert!(Tree::Yew.item().evergreen);
+        assert_eq!(Tree::Oak.item().name(), "Oak");
+        assert_eq!(TREES.get(&Tree::Yew).map(|t| t.height_m), Some(15.));
+        assert_eq!(TREES.keys().collect::<Vec<_>>(), Tree::KEYS);
+    }
+
+    #[test]
+    fn items_out_of_key_order_or_unnamed_break_the_contract() {
+        static SHUFFLED: Catalogue<TreeFacts> = Catalogue {
+            id: "shuffled",
+            name: "Shuffled",
+            about: "",
+            items: &[
+                tree(Tree::Ash, "Ash", 1., false),
+                tree(Tree::Oak, "Oak", 1., false),
+            ],
+        };
+        assert!(SHUFFLED.check().is_err());
+        static UNNAMED: Catalogue<TreeFacts> = Catalogue {
+            id: "unnamed",
+            name: "Unnamed",
+            about: "",
+            items: &[tree(Tree::Oak, "", 1., false)],
+        };
+        assert!(UNNAMED.check().is_err());
+        assert_eq!(UNNAMED.get(&Tree::Yew).map(|t| t.height_m), None);
+    }
+
+    #[test]
+    fn odds_share_the_weight_and_leave_out_what_weighs_nothing() {
+        let odds = TREES.odds(&Ground { wet: 1. });
+        let share = |t: Tree| odds.iter().find(|(i, _)| i.key() == t).map(|(_, s)| *s);
+        assert_eq!(share(Tree::Oak), Some(0.25));
+        assert_eq!(share(Tree::Ash), Some(0.75));
+        assert_eq!(share(Tree::Yew), None);
+    }
+
+    #[test]
+    fn items_serialize_with_their_entry_flattened_and_the_key_as_id() {
+        let json = serde_json::to_value(&TREES).unwrap();
+        assert_eq!(json["id"], "tree");
+        assert_eq!(json["items"][2]["key"], "yew");
+        assert_eq!(json["items"][2]["about"], "Dark and long-lived.");
+        assert_eq!(json["items"][0].get("about"), None);
+        assert_eq!(json["items"][1]["height_m"], 30.);
+    }
+}

@@ -403,7 +403,9 @@ impl Ranging<'_> {
                 .catena
                 .iter()
                 .any(|l| l.share > 0. && l.slope > NESTING_SLOPE);
-            let wet = self.sites[i].as_ref().is_some_and(|s| s.soil.kind.wet());
+            let wet = self.sites[i]
+                .as_ref()
+                .is_some_and(|s| s.soil.kind.item().wet);
             c.coast_km > 0. || cliffs || wet
         };
         // A weighted draw: each place's key is a uniform draw to the power of one over its

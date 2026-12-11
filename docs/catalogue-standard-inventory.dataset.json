@@ -1,0 +1,665 @@
+{
+  "schema": {
+    "keys": [
+      "Catalogue"
+    ],
+    "fields": {
+      "Catalogue": {
+        "type": "string"
+      },
+      "Path": {
+        "type": "string"
+      },
+      "Key": {
+        "type": "string"
+      },
+      "Items": {
+        "type": "integer"
+      },
+      "Shape": {
+        "type": "string"
+      },
+      "Accessor": {
+        "type": "string"
+      },
+      "Consumers": {
+        "type": "string"
+      },
+      "Choosers": {
+        "type": "string"
+      },
+      "Milestone": {
+        "type": "string"
+      },
+      "Status": {
+        "type": "string"
+      }
+    }
+  },
+  "items": [
+    {
+      "Catalogue": "rock",
+      "Path": "crates/atlas-materials/src/rock.rs",
+      "Key": "Rock",
+      "Items": 25,
+      "Shape": "A",
+      "Accessor": "Rock::facts",
+      "Consumers": "materials (commodity, crust, soil); generation geology, hydrology, landforms/local, ecology soils/regions/resources/minerals, crafts, intent/realization; gis rows; map authoring context; host fixtures",
+      "Choosers": "none (Crust::rock(position) is a band rule)",
+      "Milestone": "M1",
+      "Status": "pending"
+    },
+    {
+      "Catalogue": "rock-family",
+      "Path": "crates/atlas-materials/src/rock.rs",
+      "Key": "Family",
+      "Items": 4,
+      "Shape": "enum only",
+      "Accessor": "-",
+      "Consumers": "rock rows",
+      "Choosers": "none",
+      "Milestone": "excluded",
+      "Status": "excluded: no per-kind values beyond the variant"
+    },
+    {
+      "Catalogue": "magic",
+      "Path": "crates/atlas-materials/src/rock.rs",
+      "Key": "Magic",
+      "Items": 7,
+      "Shape": "enum + ALL",
+      "Accessor": "-",
+      "Consumers": "rock made_by; generation crafts",
+      "Choosers": "none",
+      "Milestone": "M2",
+      "Status": "pending: settled with Craft (question 24)"
+    },
+    {
+      "Catalogue": "commodity",
+      "Path": "crates/atlas-materials/src/commodity.rs",
+      "Key": "Commodity",
+      "Items": 13,
+      "Shape": "A",
+      "Accessor": "Commodity::facts",
+      "Consumers": "generation ecology/resources (formation, minerals, hazards), civilization places, goods, settlements/regional, chronicle",
+      "Choosers": "none",
+      "Milestone": "M1",
+      "Status": "pending"
+    },
+    {
+      "Catalogue": "mineral-setting",
+      "Path": "crates/atlas-materials/src/commodity.rs",
+      "Key": "Setting",
+      "Items": 9,
+      "Shape": "F (match)",
+      "Accessor": "Setting::carries/commodity",
+      "Consumers": "commodity rows; ecology/resources/minerals",
+      "Choosers": "none",
+      "Milestone": "M1",
+      "Status": "pending"
+    },
+    {
+      "Catalogue": "crust",
+      "Path": "crates/atlas-materials/src/crust.rs",
+      "Key": "Crust",
+      "Items": 7,
+      "Shape": "A (no name)",
+      "Accessor": "Crust::facts",
+      "Consumers": "generation elevation, landforms, structure, magic_foundations, ecology, intent; host geology edits",
+      "Choosers": "none",
+      "Milestone": "M1",
+      "Status": "pending"
+    },
+    {
+      "Catalogue": "deposit",
+      "Path": "crates/atlas-materials/src/deposit.rs",
+      "Key": "Deposit",
+      "Items": 7,
+      "Shape": "A",
+      "Accessor": "Deposit::facts",
+      "Consumers": "generation hydrology (reshaping, ice, work), ecology soils",
+      "Choosers": "none",
+      "Milestone": "M1",
+      "Status": "pending"
+    },
+    {
+      "Catalogue": "soil-kind",
+      "Path": "crates/atlas-materials/src/soil.rs",
+      "Key": "SoilKind",
+      "Items": 17,
+      "Shape": "A (no id)",
+      "Accessor": "SoilKind::facts",
+      "Consumers": "generation ecology soils/cover/resources, crafts/greenwood, store products",
+      "Choosers": "none (SoilKind::of is a rule)",
+      "Milestone": "M1",
+      "Status": "pending"
+    },
+    {
+      "Catalogue": "good",
+      "Path": "crates/atlas-generation-v2/src/civilization/catalogues/goods.rs",
+      "Key": "Good",
+      "Items": 27,
+      "Shape": "A (no name)",
+      "Accessor": "Good::facts",
+      "Consumers": "civilization affiliation, livelihood (ledgers, trade)",
+      "Choosers": "none",
+      "Milestone": "M2",
+      "Status": "pending"
+    },
+    {
+      "Catalogue": "devotion",
+      "Path": "crates/atlas-generation-v2/src/civilization/catalogues/devotion.rs",
+      "Key": "Devotion",
+      "Items": 10,
+      "Shape": "C",
+      "Accessor": "DevotionFacts::of",
+      "Consumers": "civilization peoples (mod, lookup, faiths)",
+      "Choosers": "choose_for_ground: rule (strong craft) then menu (ticket over 3 devotions)",
+      "Milestone": "M2",
+      "Status": "pending"
+    },
+    {
+      "Catalogue": "governance",
+      "Path": "crates/atlas-generation-v2/src/civilization/catalogues/ways.rs",
+      "Key": "Governance",
+      "Items": 6,
+      "Shape": "C",
+      "Accessor": "GovernanceFacts::of",
+      "Consumers": "civilization ways, folk, peoples, livelihood, affiliation, chronicle; urban character/catalogue",
+      "Choosers": "GovernanceFacts::choose: menu (top score plus noise)",
+      "Milestone": "M1b",
+      "Status": "pending"
+    },
+    {
+      "Catalogue": "living",
+      "Path": "crates/atlas-generation-v2/src/civilization/catalogues/ways.rs",
+      "Key": "Living",
+      "Items": 5,
+      "Shape": "C + duplicate density in mod.rs",
+      "Accessor": "LivingFacts::of, Living::density_km2",
+      "Consumers": "civilization settlements, affiliation, ways; ecology fauna/species/hazards; crafts/veil",
+      "Choosers": "compute_livings (shares, not a pick)",
+      "Milestone": "M2",
+      "Status": "pending"
+    },
+    {
+      "Catalogue": "building",
+      "Path": "crates/atlas-generation-v2/src/civilization/catalogues/ways.rs",
+      "Key": "Building",
+      "Items": 5,
+      "Shape": "chooser candidate list",
+      "Accessor": "-",
+      "Consumers": "civilization places, settlements, peoples; street premises/siting/services; store products",
+      "Choosers": "choose_building: menu (top score plus noise)",
+      "Milestone": "M2",
+      "Status": "pending"
+    },
+    {
+      "Catalogue": "rite",
+      "Path": "crates/atlas-generation-v2/src/civilization/catalogues/ways.rs",
+      "Key": "Rite",
+      "Items": 5,
+      "Shape": "chooser candidate list + F (burial_spec)",
+      "Accessor": "burial_spec",
+      "Consumers": "civilization devotion, places, peoples",
+      "Choosers": "choose_rite: menu (top score plus noise)",
+      "Milestone": "M2",
+      "Status": "pending"
+    },
+    {
+      "Catalogue": "craft",
+      "Path": "crates/atlas-generation-v2/src/civilization/catalogues/mod.rs",
+      "Key": "Craft",
+      "Items": 7,
+      "Shape": "CRAFTS array + craft_slot",
+      "Accessor": "craft_slot",
+      "Consumers": "civilization, urban, street, crafts",
+      "Choosers": "none",
+      "Milestone": "M2",
+      "Status": "pending"
+    },
+    {
+      "Catalogue": "ancestry",
+      "Path": "crates/atlas-generation-v2/src/civilization/ancestries.rs",
+      "Key": "Ancestry",
+      "Items": 7,
+      "Shape": "E (leaning() + FolkKind::catalog)",
+      "Accessor": "Ancestry::leaning, FolkKind::catalog",
+      "Consumers": "civilization folk, peoples, chronicle",
+      "Choosers": "homelands placement (sites, not items)",
+      "Milestone": "M2",
+      "Status": "pending"
+    },
+    {
+      "Catalogue": "polity-form",
+      "Path": "crates/atlas-generation-v2/src/civilization/affiliation/mod.rs",
+      "Key": "Form",
+      "Items": 7,
+      "Shape": "C",
+      "Accessor": "FormFacts::of",
+      "Consumers": "civilization affiliation (seats, territory, diplomacy); places palace_spec",
+      "Choosers": "check in M2",
+      "Milestone": "M2",
+      "Status": "pending"
+    },
+    {
+      "Catalogue": "land-use",
+      "Path": "crates/atlas-generation-v2/src/civilization/provisioning/mod.rs",
+      "Key": "LandUse",
+      "Items": 12,
+      "Shape": "A (private table)",
+      "Accessor": "LandUse::facts",
+      "Consumers": "civilization provisioning, affiliation, livelihood; street parcels/catalogue; geography/living",
+      "Choosers": "check in M2",
+      "Milestone": "M2",
+      "Status": "pending"
+    },
+    {
+      "Catalogue": "place-kind",
+      "Path": "crates/atlas-generation-v2/src/civilization/catalogues/places.rs",
+      "Key": "PlaceKind",
+      "Items": 22,
+      "Shape": "B",
+      "Accessor": "place_spec",
+      "Consumers": "civilization places/works; urban character/program/catalogue; street services",
+      "Choosers": "none",
+      "Milestone": "M2",
+      "Status": "pending"
+    },
+    {
+      "Catalogue": "craft-hall",
+      "Path": "crates/atlas-generation-v2/src/civilization/catalogues/places.rs",
+      "Key": "(role)",
+      "Items": 6,
+      "Shape": "B (no lookup)",
+      "Accessor": "CRAFT_HALLS iteration",
+      "Consumers": "civilization places",
+      "Choosers": "none",
+      "Milestone": "M2",
+      "Status": "pending"
+    },
+    {
+      "Catalogue": "great-work",
+      "Path": "crates/atlas-generation-v2/src/civilization/catalogues/places.rs",
+      "Key": "(text id)",
+      "Items": 13,
+      "Shape": "D",
+      "Accessor": "great_work_for_purpose",
+      "Consumers": "civilization places",
+      "Choosers": "check in M2",
+      "Milestone": "M2",
+      "Status": "pending"
+    },
+    {
+      "Catalogue": "palace",
+      "Path": "crates/atlas-generation-v2/src/civilization/catalogues/places.rs",
+      "Key": "Form",
+      "Items": 6,
+      "Shape": "F (match)",
+      "Accessor": "palace_spec",
+      "Consumers": "civilization places",
+      "Choosers": "none",
+      "Milestone": "M2",
+      "Status": "pending"
+    },
+    {
+      "Catalogue": "burial",
+      "Path": "crates/atlas-generation-v2/src/civilization/catalogues/places.rs",
+      "Key": "Rite",
+      "Items": 5,
+      "Shape": "F (match)",
+      "Accessor": "burial_spec",
+      "Consumers": "civilization places",
+      "Choosers": "none",
+      "Milestone": "M2",
+      "Status": "pending"
+    },
+    {
+      "Catalogue": "civic-order",
+      "Path": "crates/atlas-generation-v2/src/urban/catalogue.rs",
+      "Key": "CivicOrder",
+      "Items": 8,
+      "Shape": "B",
+      "Accessor": "civic_order_spec",
+      "Consumers": "urban character/program; street, street/catalogue",
+      "Choosers": "urban character charter (check in M3)",
+      "Milestone": "M3",
+      "Status": "pending"
+    },
+    {
+      "Catalogue": "economic-role",
+      "Path": "crates/atlas-generation-v2/src/urban/catalogue.rs",
+      "Key": "EconomicRole",
+      "Items": 6,
+      "Shape": "B",
+      "Accessor": "economic_role_spec",
+      "Consumers": "urban character/program; street",
+      "Choosers": "check in M3",
+      "Milestone": "M3",
+      "Status": "pending"
+    },
+    {
+      "Catalogue": "social-character",
+      "Path": "crates/atlas-generation-v2/src/urban/catalogue.rs",
+      "Key": "SocialCharacter",
+      "Items": 5,
+      "Shape": "B (+index)",
+      "Accessor": "social_character_spec",
+      "Consumers": "urban character/program; street, parcels, catalogue, siting",
+      "Choosers": "check in M3",
+      "Milestone": "M3",
+      "Status": "pending"
+    },
+    {
+      "Catalogue": "district-trait",
+      "Path": "crates/atlas-generation-v2/src/urban/catalogue.rs",
+      "Key": "DistrictTrait",
+      "Items": 14,
+      "Shape": "B",
+      "Accessor": "district_trait_spec",
+      "Consumers": "urban character; street, access, catalogue, services",
+      "Choosers": "check in M3",
+      "Milestone": "M3",
+      "Status": "pending"
+    },
+    {
+      "Catalogue": "urban-work",
+      "Path": "crates/atlas-generation-v2/src/urban/catalogue.rs",
+      "Key": "UrbanWorkKind",
+      "Items": 7,
+      "Shape": "B (no lookup)",
+      "Accessor": "URBAN_WORKS iteration",
+      "Consumers": "urban program",
+      "Choosers": "program works: menu (slot loop of weighted)",
+      "Milestone": "M1b",
+      "Status": "pending"
+    },
+    {
+      "Catalogue": "hotspot",
+      "Path": "crates/atlas-generation-v2/src/urban/catalogue.rs",
+      "Key": "HotspotKind",
+      "Items": 10,
+      "Shape": "B (no lookup)",
+      "Accessor": "HOTSPOT_SPECS iteration",
+      "Consumers": "urban program",
+      "Choosers": "program hotspots: menu (slot loop of weighted)",
+      "Milestone": "M1b",
+      "Status": "pending"
+    },
+    {
+      "Catalogue": "street-tier",
+      "Path": "crates/atlas-generation-v2/src/street/catalogue.rs",
+      "Key": "StreetTier (kind)",
+      "Items": 5,
+      "Shape": "B (fallback row)",
+      "Accessor": "street_tier_spec",
+      "Consumers": "street (4 files)",
+      "Choosers": "none",
+      "Milestone": "M3",
+      "Status": "pending"
+    },
+    {
+      "Catalogue": "street-style",
+      "Path": "crates/atlas-generation-v2/src/street/catalogue.rs",
+      "Key": "StreetStyle",
+      "Items": 8,
+      "Shape": "B (fallback row)",
+      "Accessor": "street_style_spec",
+      "Consumers": "street, access, grower, network, catalogue",
+      "Choosers": "resolve_street_style: rule (farm) then menu (weighted over positional [f64;8])",
+      "Milestone": "M3",
+      "Status": "pending"
+    },
+    {
+      "Catalogue": "holding-use",
+      "Path": "crates/atlas-generation-v2/src/street/catalogue.rs",
+      "Key": "holding use kind",
+      "Items": 7,
+      "Shape": "chooser candidate list",
+      "Accessor": "-",
+      "Consumers": "street holdings",
+      "Choosers": "allocate_holding_use: menu (weighted)",
+      "Milestone": "M3",
+      "Status": "pending"
+    },
+    {
+      "Catalogue": "trade-specialty",
+      "Path": "crates/atlas-generation-v2/src/street/catalogue.rs",
+      "Key": "TradeSpecialty",
+      "Items": 22,
+      "Shape": "A'",
+      "Accessor": "TradeSpecialty::spec, trade_spec",
+      "Consumers": "street premises, siting",
+      "Choosers": "district trades: menu (slot loop); lot trade: menu (weighted)",
+      "Milestone": "M3",
+      "Status": "pending"
+    },
+    {
+      "Catalogue": "premises",
+      "Path": "crates/atlas-generation-v2/src/street/catalogue.rs",
+      "Key": "PremisesKind",
+      "Items": 19,
+      "Shape": "A'",
+      "Accessor": "PremisesKind::spec",
+      "Consumers": "street premises, siting, services",
+      "Choosers": "institution premises: menu (weighted candidate list)",
+      "Milestone": "M3",
+      "Status": "pending"
+    },
+    {
+      "Catalogue": "service",
+      "Path": "crates/atlas-generation-v2/src/street/catalogue.rs",
+      "Key": "ServiceKind",
+      "Items": 10,
+      "Shape": "A' (free fn)",
+      "Accessor": "service_spec",
+      "Consumers": "street services",
+      "Choosers": "need-driven (check in M3)",
+      "Milestone": "M3",
+      "Status": "pending"
+    },
+    {
+      "Catalogue": "creature",
+      "Path": "crates/atlas-generation-v2/src/ecology/bestiary.rs",
+      "Key": "(name)",
+      "Items": 8,
+      "Shape": "D (nested)",
+      "Accessor": "BESTIARY iteration",
+      "Consumers": "ecology lineages",
+      "Choosers": "check in M4",
+      "Milestone": "M4",
+      "Status": "pending"
+    },
+    {
+      "Catalogue": "species",
+      "Path": "crates/atlas-generation-v2/src/ecology/bestiary.rs",
+      "Key": "(name)",
+      "Items": 17,
+      "Shape": "D (nested in creature)",
+      "Accessor": "Entry.species",
+      "Consumers": "ecology lineages",
+      "Choosers": "check in M4",
+      "Milestone": "M4",
+      "Status": "pending"
+    },
+    {
+      "Catalogue": "prominence",
+      "Path": "crates/atlas-generation-v2/src/prominence.rs",
+      "Key": "(layer, kind)",
+      "Items": 30,
+      "Shape": "D (partial, default Everyday)",
+      "Accessor": "prominence(layer, kind)",
+      "Consumers": "gazetteer, prominence standing_out",
+      "Choosers": "none",
+      "Milestone": "M4",
+      "Status": "pending"
+    },
+    {
+      "Catalogue": "process",
+      "Path": "crates/atlas-generation-v2/src/processes.rs",
+      "Key": "(text id)",
+      "Items": 39,
+      "Shape": "D",
+      "Accessor": "PROCESSES iteration",
+      "Consumers": "geography, geography/upstream, geology; host geology edits",
+      "Choosers": "none",
+      "Milestone": "M4",
+      "Status": "pending"
+    },
+    {
+      "Catalogue": "geology-process",
+      "Path": "crates/atlas-generation-v2/src/geology.rs",
+      "Key": "(text id)",
+      "Items": 4,
+      "Shape": "D (private array)",
+      "Accessor": "geology PROCESSES",
+      "Consumers": "geology",
+      "Choosers": "none",
+      "Milestone": "M4",
+      "Status": "pending: merge into process"
+    },
+    {
+      "Catalogue": "climate-band",
+      "Path": "crates/atlas-generation-v2/src/climate/publication.rs",
+      "Key": "climate band enum",
+      "Items": 7,
+      "Shape": "F (match)",
+      "Accessor": "owner(), definition()",
+      "Consumers": "climate; host geology publication",
+      "Choosers": "none",
+      "Milestone": "M4",
+      "Status": "pending"
+    },
+    {
+      "Catalogue": "voices",
+      "Path": "crates/atlas-generation-v2/src/languages.rs",
+      "Key": "&str",
+      "Items": 5,
+      "Shape": "string list of name-culture ids",
+      "Accessor": "VOICES",
+      "Consumers": "civilization peoples (homelands, mod, faiths)",
+      "Choosers": "check in M4",
+      "Milestone": "M5",
+      "Status": "pending: becomes typed Culture references"
+    },
+    {
+      "Catalogue": "voice-drift",
+      "Path": "crates/atlas-generation-v2/src/languages.rs",
+      "Key": "VoiceDrift",
+      "Items": 6,
+      "Shape": "enum only",
+      "Accessor": "-",
+      "Consumers": "languages",
+      "Choosers": "from_branch rule",
+      "Milestone": "excluded",
+      "Status": "excluded: no per-kind values beyond the variant"
+    },
+    {
+      "Catalogue": "feature-kind",
+      "Path": "crates/atlas-publication/src/catalogue.json",
+      "Key": "(layer, kind)",
+      "Items": 418,
+      "Shape": "G (335 current + 83 historical)",
+      "Accessor": "Catalogue::describe/subtype, rank, delivers",
+      "Consumers": "publication; host publication, authored maps, browser fixture",
+      "Choosers": "none",
+      "Milestone": "M5",
+      "Status": "pending"
+    },
+    {
+      "Catalogue": "true-size",
+      "Path": "crates/atlas-publication/src/catalogue.json",
+      "Key": "layer:kind",
+      "Items": 22,
+      "Shape": "G",
+      "Accessor": "true_size",
+      "Consumers": "publication",
+      "Choosers": "none",
+      "Milestone": "M5",
+      "Status": "pending: merge into feature-kind"
+    },
+    {
+      "Catalogue": "landmark",
+      "Path": "crates/atlas-publication/src/catalogue.json",
+      "Key": "label",
+      "Items": 12,
+      "Shape": "G",
+      "Accessor": "landmarks",
+      "Consumers": "publication",
+      "Choosers": "none",
+      "Milestone": "M5",
+      "Status": "pending"
+    },
+    {
+      "Catalogue": "layer",
+      "Path": "crates/atlas-publication/src/layers.rs",
+      "Key": "layer id",
+      "Items": 45,
+      "Shape": "D",
+      "Accessor": "VOCABULARY, builtin()",
+      "Consumers": "publication; host; gis",
+      "Choosers": "none",
+      "Milestone": "M5",
+      "Status": "pending"
+    },
+    {
+      "Catalogue": "map-profile",
+      "Path": "crates/atlas-publication/src/profile.rs",
+      "Key": "profile enum",
+      "Items": 6,
+      "Shape": "F (match)",
+      "Accessor": "label(), across_flats(), feet()",
+      "Consumers": "publication, host",
+      "Choosers": "none",
+      "Milestone": "M5",
+      "Status": "pending"
+    },
+    {
+      "Catalogue": "town-uses",
+      "Path": "crates/atlas-map/src/town",
+      "Key": "town enums (mod 5, uses 10, places 7)",
+      "Items": 22,
+      "Shape": "F (match)",
+      "Accessor": "as_str(), label(), work()",
+      "Consumers": "map, gis, generation street",
+      "Choosers": "none",
+      "Milestone": "M5",
+      "Status": "pending"
+    },
+    {
+      "Catalogue": "name-culture",
+      "Path": "crates/atlas-names/src/vocabulary.json",
+      "Key": "culture id",
+      "Items": 5,
+      "Shape": "G",
+      "Accessor": "vocabulary load",
+      "Consumers": "atlas-names; generation languages",
+      "Choosers": "none",
+      "Milestone": "M5",
+      "Status": "pending"
+    },
+    {
+      "Catalogue": "design-datasets",
+      "Path": "docs/design/generation-v2/*.dataset.json",
+      "Key": "-",
+      "Items": 179,
+      "Shape": "design data",
+      "Accessor": "-",
+      "Consumers": "none in code",
+      "Choosers": "none",
+      "Milestone": "excluded",
+      "Status": "excluded: AGENTS.md says code, builds and tests never read them"
+    },
+    {
+      "Catalogue": "species-traits",
+      "Path": "crates/atlas-generation-v2/src/ecology/species.rs",
+      "Key": "trait enums",
+      "Items": 0,
+      "Shape": "inline option lists",
+      "Accessor": "Choices::pick",
+      "Consumers": "ecology species",
+      "Choosers": "Choices::pick: ticket over niche-weighted options",
+      "Milestone": "excluded",
+      "Status": "excluded: options are the traits of a generated species, weighed from its niche; no authored per-kind rows"
+    }
+  ]
+}

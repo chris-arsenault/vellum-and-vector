@@ -115,6 +115,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "atlas-catalogue"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "atlas-chance"
 version = "0.1.0"
 dependencies = [
@@ -130,6 +138,7 @@ name = "atlas-generation-v2"
 version = "0.1.0"
 dependencies = [
  "allocation-counter",
+ "atlas-catalogue",
  "atlas-chance",
  "atlas-gis",
  "atlas-hpc",
@@ -171,6 +180,7 @@ dependencies = [
 name = "atlas-host"
 version = "0.1.0"
 dependencies = [
+ "atlas-catalogue",
  "atlas-generation-v2",
  "atlas-gis",
  "atlas-map",
@@ -232,6 +242,7 @@ dependencies = [
 name = "atlas-materials"
 version = "0.1.0"
 dependencies = [
+ "atlas-catalogue",
  "serde",
 ]
 

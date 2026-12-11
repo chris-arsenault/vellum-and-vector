@@ -16,7 +16,7 @@ use crate::crafts::{Craft, LandscapeKind};
 use crate::ecology::{BodyKind, ResourceKind};
 use crate::hydrology::OutletKind;
 use crate::languages::LanguageLookup;
-use atlas_materials::Commodity;
+use atlas_catalogue::Closed;
 use std::f64::consts::TAU;
 
 /// Sampling interval (m) along regional navigable reaches for barge landings.
@@ -442,7 +442,7 @@ fn collect_pass_and_resource_candidates(
                 era: Some(Era::LivingRealms),
                 detail: format!(
                     "Local {} working",
-                    site.commodity.map_or("spring", Commodity::name)
+                    site.commodity.map_or("spring", |c| c.item().entry.name)
                 ),
             },
             evidence: Some(site.id),

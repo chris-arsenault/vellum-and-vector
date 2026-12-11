@@ -8,6 +8,7 @@
 //! basin, a closed dry basin, a volcano that still stirs, a craft's landscape. Each lists
 //! the commodities it carries with the share of its systems that carry each, so a world's
 //! mix of ores follows from the settings it holds.
+use atlas_catalogue::{Catalogue, CatalogueItem, CatalogueKey, Closed, Entry};
 use serde::{Deserialize, Serialize};
 
 /// What a mineral or material resource yields.
@@ -32,27 +33,82 @@ pub enum Commodity {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Setting {
-    /// Above a subducting plate: magma and its fluids rise through the arc's crust.
     VolcanicArc,
-    /// A belt the crust folded and thrust: fluids driven out along its shear zones.
     FoldBelt,
-    /// A province's fault corridors: fractured rock that let fluids through.
     FaultCorridor,
-    /// The old core of a shield, where the oldest sea floors and pipes lie.
     ShieldCore,
-    /// Rock cooked and pressed deep in a range's roots.
     MetamorphicCore,
-    /// A basin that filled with sediment and the swamps on it.
     SedimentaryBasin,
-    /// A dry basin no river leaves, where water dried and left its salt.
     ClosedBasin,
-    /// A volcano that still stirs.
     ActiveVolcano,
-    /// A craft's landscape, where a magic is strong in the ground.
     CraftLandscape,
 }
+/// One setting of [`SETTINGS`].
+#[derive(Debug, Serialize)]
+pub struct SettingFacts {
+    #[serde(flatten)]
+    pub entry: Entry<Setting>,
+}
+const fn setting(setting: Setting, name: &'static str, about: &'static str) -> SettingFacts {
+    SettingFacts {
+        entry: Entry::new(setting, name).about(about),
+    }
+}
+pub static SETTINGS: Catalogue<SettingFacts> = Catalogue {
+    id: "mineral-setting",
+    name: "Mineral settings",
+    about: "The kinds of place an earlier process made where mineral systems form.",
+    items: &[
+        setting(
+            Setting::VolcanicArc,
+            "Volcanic arc",
+            "Above a subducting plate: magma and its fluids rise through the arc's crust.",
+        ),
+        setting(
+            Setting::FoldBelt,
+            "Fold belt",
+            "A belt the crust folded and thrust: fluids driven out along its shear zones.",
+        ),
+        setting(
+            Setting::FaultCorridor,
+            "Fault corridor",
+            "A province's fault corridors: fractured rock that let fluids through.",
+        ),
+        setting(
+            Setting::ShieldCore,
+            "Shield core",
+            "The old core of a shield, where the oldest sea floors and pipes lie.",
+        ),
+        setting(
+            Setting::MetamorphicCore,
+            "Metamorphic core",
+            "Rock cooked and pressed deep in a range's roots.",
+        ),
+        setting(
+            Setting::SedimentaryBasin,
+            "Sedimentary basin",
+            "A basin that filled with sediment and the swamps on it.",
+        ),
+        setting(
+            Setting::ClosedBasin,
+            "Closed basin",
+            "A dry basin no river leaves, where water dried and left its salt.",
+        ),
+        setting(
+            Setting::ActiveVolcano,
+            "Active volcano",
+            "A volcano that still stirs.",
+        ),
+        setting(
+            Setting::CraftLandscape,
+            "Craft landscape",
+            "A craft's landscape, where a magic is strong in the ground.",
+        ),
+    ],
+};
 /// The shape a district of a commodity takes in its setting.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub enum District {
     /// Along the structure that carried its fluids: a belt about the arc, fold or fault.
     Belt,
@@ -61,10 +117,12 @@ pub enum District {
     /// Over its setting's floor: a basin's coal, a pan's salt.
     Floor,
 }
+/// One commodity of [`COMMODITIES`].
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CommodityFacts {
-    pub commodity: Commodity,
-    pub id: &'static str,
-    pub name: &'static str,
+    #[serde(flatten)]
+    pub entry: Entry<Commodity>,
     /// The settings its systems form in, each with the share of that setting's systems
     /// that carry it.
     pub settings: &'static [(Setting, f64)],
@@ -77,11 +135,9 @@ pub struct CommodityFacts {
     /// Whether its worth per load pays long-distance freight beyond one local hinterland.
     pub far_carried: bool,
 }
-const fn yields(commodity: Commodity, id: &'static str, name: &'static str) -> CommodityFacts {
+const fn yields(commodity: Commodity, name: &'static str) -> CommodityFacts {
     CommodityFacts {
-        commodity,
-        id,
-        name,
+        entry: Entry::new(commodity, name),
         settings: &[],
         district: District::Field,
         placer_km: None,
@@ -115,10 +171,17 @@ impl CommodityFacts {
 }
 use Commodity::*;
 use Setting::*;
+pub static COMMODITIES: Catalogue<CommodityFacts> = Catalogue {
+    id: "commodity",
+    name: "Commodities",
+    about: "What the ground yields: the settings each forms in, the district it takes, \
+            how far its placers travel and how deep it lies.",
+    items: &FACTS,
+};
 const FACTS: [CommodityFacts; 13] = [
     // Gold and silver: veins in fold-belt shear zones, epithermal lodes above arcs, and
     // fault corridors; dense and hard, they settle in placers a few reaches down.
-    yields(PreciousMetal, "preciousMetal", "Gold and silver")
+    yields(PreciousMetal, "Gold and silver")
         .forms(
             &[(FoldBelt, 0.35), (VolcanicArc, 0.3), (FaultCorridor, 0.2)],
             District::Belt,
@@ -127,7 +190,7 @@ const FACTS: [CommodityFacts; 13] = [
         .deep(125.)
         .carried_far(),
     // Copper, lead and zinc: porphyries above arcs, veins in faults, ores in cooked rock.
-    yields(BaseMetal, "baseMetal", "Copper, lead and zinc")
+    yields(BaseMetal, "Copper, lead and zinc")
         .forms(
             &[
                 (VolcanicArc, 0.5),
@@ -139,7 +202,7 @@ const FACTS: [CommodityFacts; 13] = [
         .deep(125.)
         .carried_far(),
     // Iron: the banded ores of a shield's oldest sea floors, and ironstones in basins.
-    yields(Iron, "iron", "Iron")
+    yields(Iron, "Iron")
         .forms(
             &[(ShieldCore, 0.6), (SedimentaryBasin, 0.2)],
             District::Field,
@@ -148,7 +211,7 @@ const FACTS: [CommodityFacts; 13] = [
         .carried_far(),
     // Gems: grown in cooked rock and carried up a shield's pipes; the hardest of all,
     // they travel furthest down rivers.
-    yields(Gems, "gems", "Gems")
+    yields(Gems, "Gems")
         .forms(
             &[(MetamorphicCore, 0.4), (ShieldCore, 0.1)],
             District::Field,
@@ -157,27 +220,27 @@ const FACTS: [CommodityFacts; 13] = [
         .deep(60.)
         .carried_far(),
     // Coal: the buried swamps of a sedimentary basin's floor.
-    yields(Coal, "coal", "Coal")
+    yields(Coal, "Coal")
         .forms(&[(SedimentaryBasin, 0.5)], District::Floor)
         .deep(80.),
     // Sulphur: crusts and vents about a stirring volcano.
-    yields(Sulphur, "sulphur", "Sulphur")
+    yields(Sulphur, "Sulphur")
         .forms(&[(ActiveVolcano, 0.6)], District::Field)
         .deep(5.),
     // Stone, clay, sand and gravel, peat: everyday ground the soils hold everywhere.
-    yields(BuildingStone, "buildingStone", "Building stone"),
-    yields(Clay, "clay", "Clay"),
-    yields(SandGravel, "sandGravel", "Sand and gravel"),
+    yields(BuildingStone, "Building stone"),
+    yields(Clay, "Clay"),
+    yields(SandGravel, "Sand and gravel"),
     // Salt: the floor of a dry basin no river leaves.
-    yields(Salt, "salt", "Salt")
+    yields(Salt, "Salt")
         .forms(&[(ClosedBasin, 1.)], District::Floor)
         .deep(2.)
         .carried_far(),
-    yields(Peat, "peat", "Peat"),
+    yields(Peat, "Peat"),
     // Heat: the ground about a stirring volcano.
-    yields(Heat, "heat", "Heat").forms(&[(ActiveVolcano, 1.)], District::Field),
+    yields(Heat, "Heat").forms(&[(ActiveVolcano, 1.)], District::Field),
     // Arcane matter: where a magic is strong in the ground.
-    yields(Arcane, "arcane", "Arcane matter")
+    yields(Arcane, "Arcane matter")
         .forms(&[(CraftLandscape, 1.)], District::Field)
         .deep(10.)
         .carried_far(),
@@ -198,34 +261,53 @@ impl Commodity {
         Heat,
         Arcane,
     ];
-    pub fn facts(self) -> &'static CommodityFacts {
-        &FACTS[self as usize]
+}
+impl CatalogueKey for Commodity {
+    type Item = CommodityFacts;
+    fn catalogue() -> &'static Catalogue<CommodityFacts> {
+        &COMMODITIES
     }
-    pub fn name(self) -> &'static str {
-        self.facts().name
+}
+impl Closed for Commodity {
+    const KEYS: &'static [Self] = &Self::ALL;
+    fn ordinal(self) -> usize {
+        self as usize
     }
-    /// Whether this commodity's worth per load justifies long-distance trade beyond one
-    /// local hinterland.
-    pub fn far_carried(self) -> bool {
-        self.facts().far_carried
+}
+impl CatalogueItem for CommodityFacts {
+    type Key = Commodity;
+    fn entry(&self) -> &Entry<Commodity> {
+        &self.entry
     }
+}
+impl CommodityFacts {
     /// The share of `setting`'s systems that carry this commodity; nought where it never
     /// forms there.
-    pub fn share_in(self, setting: Setting) -> f64 {
-        self.facts()
-            .settings
+    pub fn share_in(&self, setting: Setting) -> f64 {
+        self.settings
             .iter()
             .find(|s| s.0 == setting)
             .map_or(0., |s| s.1)
     }
 }
 impl Setting {
+    pub const ALL: [Self; 9] = [
+        VolcanicArc,
+        FoldBelt,
+        FaultCorridor,
+        ShieldCore,
+        MetamorphicCore,
+        SedimentaryBasin,
+        ClosedBasin,
+        ActiveVolcano,
+        CraftLandscape,
+    ];
     /// The commodities a system in this setting may carry, each with its share, in the
     /// catalogue's order: what a draw among them picks from.
     pub fn carries(self) -> Vec<(Commodity, f64)> {
-        Commodity::ALL
-            .into_iter()
-            .map(|c| (c, c.share_in(self)))
+        COMMODITIES
+            .iter()
+            .map(|c| (c.key(), c.share_in(self)))
             .filter(|c| c.1 > 0.)
             .collect()
     }
@@ -245,6 +327,24 @@ impl Setting {
         None
     }
 }
+impl CatalogueKey for Setting {
+    type Item = SettingFacts;
+    fn catalogue() -> &'static Catalogue<SettingFacts> {
+        &SETTINGS
+    }
+}
+impl Closed for Setting {
+    const KEYS: &'static [Self] = &Self::ALL;
+    fn ordinal(self) -> usize {
+        self as usize
+    }
+}
+impl CatalogueItem for SettingFacts {
+    type Key = Setting;
+    fn entry(&self) -> &Entry<Setting> {
+        &self.entry
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -252,9 +352,8 @@ mod tests {
 
     #[test]
     fn each_commodity_finds_its_facts_and_settings_carry_what_lists_them() {
-        for c in Commodity::ALL {
-            assert_eq!(c.facts().commodity, c);
-        }
+        assert_eq!(atlas_catalogue::check_closed::<Commodity>(), Ok(()));
+        assert_eq!(atlas_catalogue::check_closed::<Setting>(), Ok(()));
         assert!(Setting::ClosedBasin
             .carries()
             .iter()
@@ -268,8 +367,9 @@ mod tests {
         );
         // Shares under one leave the rest of a setting's systems barren of everything.
         assert_eq!(Setting::ShieldCore.commodity(0.95), None);
-        assert!(PreciousMetal.facts().placer_km.is_some() && Coal.facts().placer_km.is_none());
-        assert!(PreciousMetal.far_carried() && Salt.far_carried() && Iron.far_carried());
-        assert!(!SandGravel.far_carried() && !Clay.far_carried() && !BuildingStone.far_carried());
+        assert!(PreciousMetal.item().placer_km.is_some() && Coal.item().placer_km.is_none());
+        let far = |c: Commodity| c.item().far_carried;
+        assert!(far(PreciousMetal) && far(Salt) && far(Iron));
+        assert!(!far(SandGravel) && !far(Clay) && !far(BuildingStone));
     }
 }

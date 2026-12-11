@@ -6,6 +6,7 @@ use crate::{
     structure::{Corridor, Crust, Structure},
     surface::Surface,
 };
+use atlas_catalogue::Closed;
 use atlas_map::{
     spatial::{BoundsIndex, SpatialKernel},
     Bounds, Id, Position,
@@ -268,7 +269,12 @@ impl Seafloor {
         terrain: &Terrain,
         coast: &CoastIndex,
     ) -> Result<Option<Self>, String> {
-        if !terrain.structure.provinces.iter().any(|p| p.crust.marine()) {
+        if !terrain
+            .structure
+            .provinces
+            .iter()
+            .any(|p| p.crust.item().marine)
+        {
             return Ok(None);
         }
         let pad = terrain.wavelength * 0.35;
@@ -624,7 +630,7 @@ impl Terrain {
             ));
         }
         for p in &self.structure.provinces {
-            if p.crust.marine() {
+            if p.crust.item().marine {
                 continue;
             }
             out.extend(DetailTrigger::from_geometry(
@@ -945,7 +951,7 @@ impl Evaluator<'_> {
             let (s, c) = province.bearing.sin_cos();
             let (x, y) = (p[0] - province.center[0], p[1] - province.center[1]);
             let q = [(c * x + s * y) * 0.48, -s * x + c * y];
-            let scale = province.crust.facts().grain;
+            let scale = province.crust.item().grain;
             terrain.roughness
                 * scale
                 * (0.22 * sampled_band(terrain.seed, q, scale * 4., fidelity)

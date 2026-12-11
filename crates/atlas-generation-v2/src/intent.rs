@@ -2,6 +2,7 @@
 use crate::chance::Chance;
 use crate::geology::{FORMS, HEIGHT, LAND, ROCK};
 use crate::spatial::{at, contains, xy, Point};
+use atlas_catalogue::Closed;
 use atlas_map::spatial::SpatialKernel;
 use atlas_map::{Bounds, Geometry, Id, Position};
 use serde::{Deserialize, Serialize};

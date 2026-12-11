@@ -199,7 +199,7 @@ impl<'a> Rock<'a> {
     }
     /// How far warmth carries through the rock at `p` against ordinary rock.
     fn conduct(&self, p: Point) -> Result<f64, String> {
-        Ok((self.rock)(p)?.map_or(1., atlas_materials::Rock::carries_fire))
+        Ok((self.rock)(p)?.map_or(1., |r| r.item().carries_fire()))
     }
     /// The strike of the fault nearest `p`, where one lies near.
     fn strike(&self, p: Point) -> Result<Option<(f64, f64)>, String> {
@@ -344,7 +344,7 @@ fn fractures(
                 return Ok(None);
             }
             let fault = rock.fault(p)?.map_or(0., |(_, near)| near);
-            let conduct = (rock.rock)(p)?.map_or(1., atlas_materials::Rock::carries_fire);
+            let conduct = (rock.rock)(p)?.map_or(1., |r| r.item().carries_fire());
             Ok(Some(0.8 * fault + 0.3 * (conduct - 1.)))
         };
         read().map_err(std::io::Error::other)

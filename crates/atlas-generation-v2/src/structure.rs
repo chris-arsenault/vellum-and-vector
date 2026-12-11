@@ -3,6 +3,7 @@ use crate::{
     continents::Continents,
     spatial::{at, span, xy, Graph, Node, Point},
 };
+use atlas_catalogue::Closed;
 use atlas_map::{
     regions::polygon,
     spatial::{Overlay, SpatialKernel},
@@ -235,7 +236,7 @@ impl Structure {
             .filter(|b| crate::spatial::intersects(b.support(), bounds))
             .cloned()
             .collect();
-        for p in self.provinces.iter().filter(|p| p.crust.marine()) {
+        for p in self.provinces.iter().filter(|p| p.crust.item().marine) {
             if crate::spatial::intersects(kernel.bounds(&p.geometry)?, bounds) {
                 provinces.push(p.clone());
             }
@@ -263,7 +264,7 @@ impl Structure {
         } else {
             domain
         };
-        for province in self.provinces.iter().filter(|p| !p.crust.marine()) {
+        for province in self.provinces.iter().filter(|p| !p.crust.item().marine) {
             if province.pinned {
                 provinces.push(province.clone());
                 continue;
@@ -374,7 +375,7 @@ impl Structure {
             k.union_all(&shapes)?
         };
         for pin in pins {
-            let fits = match (&domain, pin.crust.marine()) {
+            let fits = match (&domain, pin.crust.item().marine) {
                 (None, marine) => marine,
                 (Some(land), true) => k
                     .overlay(&pin.geometry, land, Overlay::Intersection)?

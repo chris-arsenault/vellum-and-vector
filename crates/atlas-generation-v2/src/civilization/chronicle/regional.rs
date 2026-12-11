@@ -266,7 +266,7 @@ fn collect_local_candidates(
     for site in &inputs.resources.sites {
         let qualifies = match site.kind {
             ResourceKind::MineralVein | ResourceKind::Placer => {
-                site.commodity.is_some_and(Commodity::far_carried)
+                site.commodity.is_some_and(|c| c.item().far_carried)
             }
             ResourceKind::Spring => true,
             _ => false,
@@ -293,7 +293,7 @@ fn collect_local_candidates(
                 era: Some(Era::LivingRealms),
                 detail: format!(
                     "Regional {} settlement",
-                    site.commodity.map_or("spring", Commodity::name)
+                    site.commodity.map_or("spring", |c| c.item().entry.name)
                 ),
             },
         });

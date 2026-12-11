@@ -8,6 +8,7 @@ use crate::{
     forming::Edge, hydrology::Amendment, magic_foundations::Source, spatial::Point,
     stage::ProcessFeature,
 };
+use atlas_catalogue::Closed;
 use atlas_map::{Geometry, Id};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;

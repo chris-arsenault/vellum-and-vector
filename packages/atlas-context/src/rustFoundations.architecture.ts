@@ -144,17 +144,31 @@ describe("Rust crate dependency boundary", () => {
       packages: { name: string; dependencies: { name: string; kind: string | null }[] }[];
     };
     // What a generator publishes through depends on the map values and on no generator.
-    const publication = ["atlas-map", "serde", "serde_json", "ts-rs", "bytemuck", "tiff", "rayon"];
+    const publication = [
+      "atlas-catalogue",
+      "atlas-map",
+      "serde",
+      "serde_json",
+      "ts-rs",
+      "bytemuck",
+      "tiff",
+      "rayon",
+    ];
     const allowedBy: Record<string, string[]> = {
       "atlas-hpc": [],
-      "atlas-map": ["serde", "serde_json", "ts-rs", "rstar"], // rstar: in-memory bounds index; no host capability.
-      "atlas-names": ["serde", "serde_json"],
+      // The catalogue contract every authored catalogue is declared in.
+      "atlas-catalogue": ["serde", "ts-rs"],
+      // rstar: in-memory bounds index; no host capability.
+      "atlas-map": ["atlas-catalogue", "serde", "serde_json", "ts-rs", "rstar"],
+      "atlas-names": ["atlas-catalogue", "serde", "serde_json"],
       // Rock, deposit and soil catalogues: facts only, read by any generator.
-      "atlas-materials": ["serde"],
+      "atlas-materials": ["atlas-catalogue", "serde"],
       "atlas-publication": publication,
-      "atlas-chance": ["atlas-map", "rustfft"], // Spatial power spectra on the execution host.
+      // Spatial power spectra on the execution host; draws of catalogue items.
+      "atlas-chance": ["atlas-catalogue", "atlas-map", "rustfft"],
       "atlas-generation-v2": [
         "ts-rs",
+        "atlas-catalogue",
         "atlas-hpc",
         "atlas-chance",
         "atlas-map",

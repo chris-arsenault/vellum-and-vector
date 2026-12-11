@@ -226,7 +226,7 @@ impl Sheets<'_> {
     fn source(&self, g: &Geometry, c: &Conditions, id: Id) -> Result<Option<Source>, String> {
         let k = self.d.k;
         let dry = dryness(&c.air);
-        let dust = c.laid.map_or(DESERT_DUST * dry, |d| d.dust(dry));
+        let dust = c.laid.map_or(DESERT_DUST * dry, |d| d.item().dust_in(dry));
         if dust <= 0. {
             return Ok(None);
         }

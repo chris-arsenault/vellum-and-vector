@@ -1,5 +1,6 @@
 //! The bedrock kinds: strength, jointing, bedding, solubility, porosity, quartz, bases
 //! and magic affinities, kept in a stable code order for the soils each rock weathers into.
+use atlas_catalogue::{Catalogue, CatalogueItem, CatalogueKey, Closed, Entry};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -41,7 +42,7 @@ pub enum Family {
     Broken,
 }
 /// The seven magics, as the lore names them (docs/lore/magic.md).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Magic {
     Fire,
@@ -63,10 +64,12 @@ impl Magic {
         Self::Hallowed,
     ];
 }
+/// One rock of [`ROCKS`].
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RockFacts {
-    pub rock: Rock,
-    pub id: &'static str,
-    pub name: &'static str,
+    #[serde(flatten)]
+    pub entry: Entry<Rock>,
     pub family: Family,
     /// What the rock becomes when heat and pressure remake it.
     pub under_heat: Option<Rock>,
@@ -95,11 +98,9 @@ pub struct RockFacts {
 }
 use Family::{Broken, Igneous, Metamorphic, Sedimentary};
 use Rock::*;
-const fn rock(rock: Rock, id: &'static str, name: &'static str, family: Family) -> RockFacts {
+const fn rock(rock: Rock, name: &'static str, family: Family) -> RockFacts {
     RockFacts {
-        rock,
-        id,
-        name,
+        entry: Entry::new(rock, name),
         family,
         under_heat: None,
         resistance: 1_000.,
@@ -154,97 +155,103 @@ impl RockFacts {
 /// marble and basalt carry calcium and magnesium and no quartz; shale and slate sit
 /// between. Magic rocks take the character their lore gives them: Greenwood's rootstone
 /// is the richest ground there is, Aurora's crystal and Salt's glass the poorest.
+pub static ROCKS: Catalogue<RockFacts> = Catalogue {
+    id: "rock",
+    name: "Rocks",
+    about: "The bedrock kinds and the mineral facts that decide the soil each weathers into.",
+    items: &FACTS,
+};
 const FACTS: [RockFacts; 25] = [
-    rock(Strata, "strata", "Bedded strata", Sedimentary)
+    rock(Strata, "Bedded strata", Sedimentary)
         .heats_to(Schist)
         .wears([1000., 0.3, 0.8, 0.3, 0.5])
         .minerals(0.45, 0.5),
-    rock(Shale, "shale", "Shale", Sedimentary)
+    rock(Shale, "Shale", Sedimentary)
         .heats_to(Slate)
         .wears([600., 0.3, 0.9, 0.05, 0.2])
         .minerals(0.2, 0.55),
-    rock(Sandstone, "sandstone", "Sandstone", Sedimentary)
+    rock(Sandstone, "Sandstone", Sedimentary)
         .heats_to(Quartzite)
         .wears([1100., 0.4, 0.8, 0.05, 0.6])
         .minerals(0.85, 0.15),
-    rock(Limestone, "limestone", "Limestone", Sedimentary)
+    rock(Limestone, "Limestone", Sedimentary)
         .heats_to(Marble)
         .wears([1200., 0.5, 0.85, 0.9, 0.5])
         .minerals(0.05, 0.9),
-    rock(SaltBed, "saltbed", "Salt bed", Sedimentary)
+    rock(SaltBed, "Salt bed", Sedimentary)
         .wears([350., 0.1, 0.9, 1.0, 0.1])
         .minerals(0., 0.2)
         .salt(0.6),
-    rock(Slate, "slate", "Slate", Metamorphic)
+    rock(Slate, "Slate", Metamorphic)
         .heats_to(Schist)
         .wears([1300., 0.45, 0.3, 0., 0.1])
         .minerals(0.25, 0.45),
-    rock(Schist, "schist", "Schist", Metamorphic)
+    rock(Schist, "Schist", Metamorphic)
         .heats_to(Gneiss)
         .wears([1500., 0.5, 0.2, 0.05, 0.15])
         .minerals(0.35, 0.45),
-    rock(Marble, "marble", "Marble", Metamorphic)
+    rock(Marble, "Marble", Metamorphic)
         .wears([1600., 0.35, 0.1, 0.6, 0.1])
         .minerals(0.02, 0.85),
-    rock(Quartzite, "quartzite", "Quartzite", Metamorphic)
+    rock(Quartzite, "Quartzite", Metamorphic)
         .wears([3500., 0.35, 0.3, 0., 0.05])
         .minerals(0.95, 0.05),
-    rock(Gneiss, "gneiss", "Gneiss", Metamorphic)
+    rock(Gneiss, "Gneiss", Metamorphic)
         .wears([2200., 0.2, 0.05, 0., 0.1])
         .minerals(0.45, 0.4),
-    rock(Granite, "granite", "Granite", Igneous)
+    rock(Granite, "Granite", Igneous)
         .wears([2400., 0.3, 0., 0., 0.05])
         .minerals(0.6, 0.35),
-    rock(Basalt, "basalt", "Basalt", Igneous)
+    rock(Basalt, "Basalt", Igneous)
         .wears([2600., 0.6, 0.4, 0., 0.35])
         .minerals(0.02, 0.9),
-    rock(Tuff, "tuff", "Tuff", Igneous)
+    rock(Tuff, "Tuff", Igneous)
         .heats_to(Schist)
         .wears([800., 0.5, 0.7, 0.05, 0.6])
         .minerals(0.1, 0.75),
-    rock(Impactite, "impactite", "Impactite", Igneous)
+    rock(Impactite, "Impactite", Igneous)
         .wears([2000., 0.7, 0., 0., 0.2])
         .minerals(0.4, 0.4),
-    rock(Veinrock, "veinrock", "Veinrock", Metamorphic)
+    rock(Veinrock, "Veinrock", Metamorphic)
         .wears([3200., 0.25, 0., 0., 0.05])
         .minerals(0.7, 0.2),
-    rock(Sinter, "sinter", "Sinter", Sedimentary)
+    rock(Sinter, "Sinter", Sedimentary)
         .wears([2800., 0.15, 0.5, 0., 0.])
         .minerals(0.9, 0.1)
         .made_by(Magic::Fire),
-    rock(Corefall, "corefall", "Corefall", Broken)
+    rock(Corefall, "Corefall", Broken)
         .wears([700., 0.6, 0.1, 0., 0.7])
         .minerals(0.2, 0.8)
         .made_by(Magic::Fire),
-    rock(Rimerot, "rimerot", "Rimerot", Broken)
+    rock(Rimerot, "Rimerot", Broken)
         .wears([300., 0.9, 0., 0.2, 0.7])
         .minerals(0.3, 0.3)
         .made_by(Magic::Aurora),
-    rock(AuroraCrystal, "auroraCrystal", "Aurora crystal", Igneous)
+    rock(AuroraCrystal, "Aurora crystal", Igneous)
         .wears([3800., 0.1, 0., 0., 0.])
         .minerals(0.9, 0.05)
         .made_by(Magic::Aurora),
-    rock(Crushstone, "crushstone", "Crushstone", Broken)
+    rock(Crushstone, "Crushstone", Broken)
         .wears([450., 0.95, 0., 0.05, 0.6])
         .minerals(0.4, 0.4)
         .made_by(Magic::Pressure),
-    rock(Rootstone, "rootstone", "Rootstone", Broken)
+    rock(Rootstone, "Rootstone", Broken)
         .wears([800., 0.7, 0.1, 0.3, 0.8])
         .minerals(0.1, 0.95)
         .made_by(Magic::Greenwood),
-    rock(Tufa, "tufa", "Spring tufa", Sedimentary)
+    rock(Tufa, "Spring tufa", Sedimentary)
         .wears([700., 0.4, 0.6, 0.7, 0.8])
         .minerals(0.02, 0.85),
-    rock(SaltGlass, "saltGlass", "Salt glass", Igneous)
+    rock(SaltGlass, "Salt glass", Igneous)
         .wears([3000., 0.4, 0.1, 0.1, 0.])
         .minerals(0.5, 0.1)
         .salt(0.5)
         .made_by(Magic::Salt),
-    rock(KeptStone, "keptStone", "Kept stone", Metamorphic)
+    rock(KeptStone, "Kept stone", Metamorphic)
         .wears([3000., 0.1, 0.1, 0., 0.05])
         .minerals(0.3, 0.5)
         .made_by(Magic::Hallowed),
-    rock(Tornstone, "tornstone", "Tornstone", Broken)
+    rock(Tornstone, "Tornstone", Broken)
         .wears([900., 0.9, 0., 0.1, 0.5])
         .minerals(0.3, 0.4)
         .made_by(Magic::Veil),
@@ -301,62 +308,76 @@ impl Rock {
         KeptStone,
         Tornstone,
     ];
-    pub fn facts(self) -> &'static RockFacts {
-        &FACTS[self as usize]
+}
+impl CatalogueKey for Rock {
+    type Item = RockFacts;
+    fn catalogue() -> &'static Catalogue<RockFacts> {
+        &ROCKS
     }
-    pub fn name(self) -> &'static str {
-        self.facts().name
+}
+impl Closed for Rock {
+    const KEYS: &'static [Self] = &Self::ALL;
+    fn ordinal(self) -> usize {
+        self as usize
     }
+}
+impl CatalogueItem for RockFacts {
+    type Key = Rock;
+    fn entry(&self) -> &Entry<Rock> {
+        &self.entry
+    }
+}
+impl RockFacts {
     /// How hard the rock stands against wear, nought for shale to one for basalt and
     /// harder, from its strength (the historical catalogue's own scale).
-    pub fn hardness(self) -> f64 {
-        ((self.facts().resistance - SOFT) / (HARD - SOFT)).clamp(0., 1.)
+    pub fn hardness(&self) -> f64 {
+        ((self.resistance - SOFT) / (HARD - SOFT)).clamp(0., 1.)
     }
     /// How fast the rock breaks down into soil, one for ordinary bedded strata. Weak
     /// rock falls apart faster, as the square root of its weakness; cracks let water in,
     /// so a fully jointed rock weathers twice and a third as fast as a massive one; and
     /// every mineral but quartz rots to clay, so pure quartz weathers at two fifths the
     /// pace of rock with none. Basalt outpaces granite though both are strong.
-    pub fn weathering(self) -> f64 {
-        let raw = |r: Rock| {
-            let f = r.facts();
+    pub fn weathering(&self) -> f64 {
+        let raw = |f: &RockFacts| {
             (ORDINARY_RESISTANCE / f.resistance).sqrt()
                 * (MASSIVE + (1. - MASSIVE) * 2. * f.jointing)
                 * (QUARTZ_WEATHERS + (1. - QUARTZ_WEATHERS) * (1. - f.quartz))
         };
-        raw(self) / raw(Strata)
+        raw(self) / raw(Strata.item())
     }
     /// The share of weathered rock left behind as soil: what water dissolves is carried
     /// away, nine tenths of it from a rock that dissolves wholly, so limestone and marble
     /// keep thin soils however fast they weather.
-    pub fn residue(self) -> f64 {
-        1. - DISSOLVED * self.facts().solubility
+    pub fn residue(&self) -> f64 {
+        1. - DISSOLVED * self.solubility
     }
     /// The texture of the soil the rock weathers into, nought clay to one sand: quartz
     /// stays as sand grains and the other minerals become clay, though even a quartz-free
     /// rock leaves some silt and pure quartz some fines.
-    pub fn weathered_texture(self) -> f64 {
-        (CLAYEY + (SANDY - CLAYEY) * self.facts().quartz).clamp(0., 1.)
+    pub fn weathered_texture(&self) -> f64 {
+        (CLAYEY + (SANDY - CLAYEY) * self.quartz).clamp(0., 1.)
     }
     /// The chance an outcrop of the rock stands bare: hard rock stands out of the ground
     /// it weathers from, while soft beds crumble into soil and show only in a quarter of
     /// their outcrops, in stream cuts and scarps.
-    pub fn exposure(self) -> f64 {
+    pub fn exposure(&self) -> f64 {
         SOFT_SHOWS + (1. - SOFT_SHOWS) * self.hardness()
     }
     /// How fast Fire's warmth carries through the rock, one for ordinary bedded strata:
     /// heat rises along a rock's cracks (docs/lore/magic/fire.md), so it runs fastest
     /// through jointed lava and slowest through massive gneiss; a fully jointed rock
     /// carries it at most twice as fast as uncracked rock.
-    pub fn carries_fire(self) -> f64 {
-        let raw = |r: Rock| 1. + r.facts().jointing * 2.;
-        raw(self) / raw(Strata)
+    pub fn carries_fire(&self) -> f64 {
+        let raw = |f: &RockFacts| 1. + f.jointing * 2.;
+        raw(self) / raw(Strata.item())
     }
     /// How readily water passes through the rock, nought to one: through its pores,
     /// its cracks and, in soluble rock, the channels water opens.
-    pub fn permeability(self) -> f64 {
-        let f = self.facts();
-        (THROUGH_PORES * f.porosity + THROUGH_CRACKS * f.jointing + THROUGH_CHANNELS * f.solubility)
+    pub fn permeability(&self) -> f64 {
+        (THROUGH_PORES * self.porosity
+            + THROUGH_CRACKS * self.jointing
+            + THROUGH_CHANNELS * self.solubility)
             .clamp(0., 1.)
     }
 }
@@ -366,37 +387,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_catalogue_follows_the_order_of_its_kinds() {
-        for (i, r) in Rock::ALL.into_iter().enumerate() {
-            assert_eq!(FACTS[i].rock, r);
-            assert_eq!(r.facts().rock, r);
-        }
+    fn the_catalogue_keeps_the_contract() {
+        assert_eq!(atlas_catalogue::check_closed::<Rock>(), Ok(()));
         assert!(
-            (Strata.weathering() - 1.).abs() < 0.01,
+            (Strata.item().weathering() - 1.).abs() < 0.01,
             "{}",
-            Strata.weathering()
+            Strata.item().weathering()
         );
     }
     /// The facts point the way their rocks behave.
     #[test]
     fn rocks_weather_as_their_minerals_say() {
-        assert!(Quartzite.hardness() > Shale.hardness());
-        assert!(Basalt.weathering() > Granite.weathering());
-        assert!(Sandstone.weathered_texture() > Shale.weathered_texture());
-        assert!(Basalt.facts().bases > Granite.facts().bases);
-        assert!(Limestone.residue() < Sandstone.residue());
-        assert!(Limestone.permeability() > Shale.permeability());
-        assert!(Quartzite.exposure() > Shale.exposure());
-        assert!(Basalt.carries_fire() > Gneiss.carries_fire());
-        assert!((Strata.carries_fire() - 1.).abs() < 1e-9);
+        let r = |rock: Rock| rock.item();
+        assert!(r(Quartzite).hardness() > r(Shale).hardness());
+        assert!(r(Basalt).weathering() > r(Granite).weathering());
+        assert!(r(Sandstone).weathered_texture() > r(Shale).weathered_texture());
+        assert!(r(Basalt).bases > r(Granite).bases);
+        assert!(r(Limestone).residue() < r(Sandstone).residue());
+        assert!(r(Limestone).permeability() > r(Shale).permeability());
+        assert!(r(Quartzite).exposure() > r(Shale).exposure());
+        assert!(r(Basalt).carries_fire() > r(Gneiss).carries_fire());
+        assert!((r(Strata).carries_fire() - 1.).abs() < 1e-9);
     }
     #[test]
     fn every_magic_makes_a_rock_of_its_own() {
         for m in Magic::ALL {
-            assert!(
-                Rock::ALL.iter().any(|r| r.facts().made_by == Some(m)),
-                "{m:?}"
-            );
+            assert!(ROCKS.iter().any(|r| r.made_by == Some(m)), "{m:?}");
         }
     }
 }

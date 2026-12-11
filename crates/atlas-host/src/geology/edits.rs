@@ -1,4 +1,5 @@
 use super::*;
+use atlas_catalogue::Closed;
 pub(super) fn apply(d: &mut Draft, edit: Edit, previous_settings: &Settings) -> io::Result<()> {
     if d.settings.local.is_some() {
         let inherited = match &edit {
@@ -147,7 +148,7 @@ pub(super) fn apply(d: &mut Draft, edit: Edit, previous_settings: &Settings) -> 
             }
             province.center = points[0];
             if points.len() == 1 {
-                province.crust = if province.crust.marine() {
+                province.crust = if province.crust.item().marine {
                     atlas_generation_v2::structure::Crust::OceanBasalt
                 } else {
                     atlas_generation_v2::structure::Crust::Volcanic

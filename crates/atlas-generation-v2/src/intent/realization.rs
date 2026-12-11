@@ -278,7 +278,7 @@ impl Realization<'_, '_> {
                     .provinces
                     .iter()
                     .find(|p| {
-                        !p.crust.marine()
+                        !p.crust.item().marine
                             && k.relation(&p.geometry, &point, Predicate::Covers)
                                 .unwrap_or(false)
                     })
@@ -401,7 +401,7 @@ impl Realization<'_, '_> {
     ) -> Result<(), String> {
         let k = self.k;
         let pins = &self.stage.settings.instructions;
-        for province in pins.provinces.iter().filter(|p| p.crust.marine()) {
+        for province in pins.provinces.iter().filter(|p| p.crust.item().marine) {
             if k.relation(&patch, &province.geometry, Predicate::Intersects)? {
                 return Err("The island would cover a kept marine province".into());
             }

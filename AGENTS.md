@@ -59,7 +59,6 @@ mechanisms live in the documents below.
 - Viewing, inspection and export read published GIS storage only and work with
   generation resources absent.
 - `atlas-map` and `atlas-gis` stay independent of generation and host code.
-  `atlas-publication` depends on `atlas-map` alone and takes a generator's layers as data.
   Crate dependencies are an allow-list in
   `packages/atlas-context/src/rustFoundations.architecture.ts`.
 - A map runs wholly in the browser or wholly on the LAN backend, with storage and

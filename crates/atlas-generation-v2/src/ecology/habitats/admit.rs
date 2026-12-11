@@ -200,7 +200,7 @@ impl Site {
 /// The regimes a site admits, each with how well it suits the site.
 pub(super) fn viable(site: &Site, c: &BiomeControls) -> Vec<(Habitat, f64)> {
     let soil = &site.soil;
-    if soil.kind.wet() || soil.anaerobic > AIRLESS || soil.flooding > FLOODED {
+    if soil.kind.item().wet || soil.anaerobic > AIRLESS || soil.flooding > FLOODED {
         return wetland(site, c);
     }
     let mut out = wooded(site, c);

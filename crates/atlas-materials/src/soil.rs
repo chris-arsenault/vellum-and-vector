@@ -4,6 +4,7 @@ use crate::{
     deposit::Deposit,
     rock::{Family, Rock},
 };
+use atlas_catalogue::{Catalogue, CatalogueItem, CatalogueKey, Closed, Entry};
 use serde::{Deserialize, Serialize};
 
 /// Where ground lies on its hillslope.
@@ -38,15 +39,15 @@ impl Parent {
     /// The texture of what the soil forms from, nought clay to one sand.
     pub fn texture(self, above_m: f64, flood_stage_m: f64) -> f64 {
         match self {
-            Self::Rock(r) => r.weathered_texture(),
-            Self::Deposit(d) => d.texture(above_m, flood_stage_m),
+            Self::Rock(r) => r.item().weathered_texture(),
+            Self::Deposit(d) => d.item().texture_above(above_m, flood_stage_m),
         }
     }
     /// The nutrients it brings, nought to one.
     pub fn bases(self) -> f64 {
         match self {
-            Self::Rock(r) => r.facts().bases,
-            Self::Deposit(d) => d.facts().bases,
+            Self::Rock(r) => r.item().bases,
+            Self::Deposit(d) => d.item().bases,
         }
     }
 }
@@ -128,14 +129,10 @@ const AIRLESS_TAKES: f64 = 0.5;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum SoilKind {
-    /// Rock with too little soil to root in.
     Bare,
     Saline,
-    /// Rain-fed bog.
     Peat,
-    /// Groundwater-fed mire.
     Fen,
-    /// River-flooded waterlogged ground.
     Gley,
     Organic,
     Volcanic,
@@ -143,29 +140,26 @@ pub enum SoilKind {
     Clay,
     Till,
     Sand,
-    /// Deep silt soil on loess, the black earth of dry grassland.
     Loess,
-    /// Creep gathered at the foot of slopes.
     Colluvial,
-    /// Thin dark soil on limestone and marble.
     Rendzina,
-    /// Acid sand washed grey by cold rain.
     Podzol,
-    /// Deep red earth of long warm weathering.
     Laterite,
-    /// Soil weathered in place from the rock beneath.
     Residual,
 }
+/// One soil kind of [`SOIL_KINDS`].
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SoilKindFacts {
-    pub kind: SoilKind,
-    pub name: &'static str,
+    #[serde(flatten)]
+    pub entry: Entry<SoilKind>,
     /// Whether it lies wet through the year.
     pub wet: bool,
     /// For the kinds a map names where they cover much ground: what a broad land of the
     /// soil is called, and why it matters to the people of a world.
     pub notable: Option<Notable>,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Notable {
     /// The term a land of the soil is called by, as a kind slug: "black-earth" names
     /// the Sarn Black Earth.
@@ -174,13 +168,18 @@ pub struct Notable {
 }
 const fn kind(kind: SoilKind, name: &'static str) -> SoilKindFacts {
     SoilKindFacts {
-        kind,
-        name,
+        entry: Entry::new(kind, name),
         wet: false,
         notable: None,
     }
 }
 impl SoilKindFacts {
+    const fn about(self, about: &'static str) -> Self {
+        Self {
+            entry: self.entry.about(about),
+            ..self
+        }
+    }
     const fn wet(self) -> Self {
         Self { wet: true, ..self }
     }
@@ -192,15 +191,23 @@ impl SoilKindFacts {
     }
 }
 use SoilKind::*;
+pub static SOIL_KINDS: Catalogue<SoilKindFacts> = Catalogue {
+    id: "soil-kind",
+    name: "Soil kinds",
+    about: "The kinds of rooting ground, told from a soil's properties and its parent.",
+    items: &FACTS,
+};
 const FACTS: [SoilKindFacts; 17] = [
-    kind(Bare, "Bare rock"),
+    kind(Bare, "Bare rock").about("Rock with too little soil to root in."),
     kind(Saline, "Salt flat").notable("salt-flat", "salt to dig, and a waste no crop grows on"),
-    kind(Peat, "Peat bog").wet().notable(
+    kind(Peat, "Peat bog").about("Rain-fed bog.").wet().notable(
         "moor",
         "a broad moor: fuel to cut and ground no road crosses",
     ),
-    kind(Fen, "Fen").wet(),
-    kind(Gley, "River gley").wet(),
+    kind(Fen, "Fen").about("Groundwater-fed mire.").wet(),
+    kind(Gley, "River gley")
+        .about("River-flooded waterlogged ground.")
+        .wet(),
     kind(Organic, "Litter soil"),
     kind(Volcanic, "Volcanic soil").notable(
         "ashlands",
@@ -213,40 +220,54 @@ const FACTS: [SoilKindFacts; 17] = [
     kind(Clay, "Lake clay"),
     kind(Till, "Till soil"),
     kind(Sand, "Sandy soil"),
-    kind(Loess, "Loess black earth").notable(
-        "black-earth",
-        "deep black earth: the richest grain land there is",
-    ),
-    kind(Colluvial, "Colluvium"),
-    kind(Rendzina, "Rendzina"),
-    kind(Podzol, "Podzol").notable("heath", "hungry heath that no plough repays"),
-    kind(Laterite, "Laterite").notable(
-        "red-earth",
-        "red earth that hardens to brick and starves its crops",
-    ),
-    kind(Residual, "Residual soil"),
+    kind(Loess, "Loess black earth")
+        .about("Deep silt soil on loess, the black earth of dry grassland.")
+        .notable(
+            "black-earth",
+            "deep black earth: the richest grain land there is",
+        ),
+    kind(Colluvial, "Colluvium").about("Creep gathered at the foot of slopes."),
+    kind(Rendzina, "Rendzina").about("Thin dark soil on limestone and marble."),
+    kind(Podzol, "Podzol")
+        .about("Acid sand washed grey by cold rain.")
+        .notable("heath", "hungry heath that no plough repays"),
+    kind(Laterite, "Laterite")
+        .about("Deep red earth of long warm weathering.")
+        .notable(
+            "red-earth",
+            "red earth that hardens to brick and starves its crops",
+        ),
+    kind(Residual, "Residual soil").about("Soil weathered in place from the rock beneath."),
 ];
+impl CatalogueKey for SoilKind {
+    type Item = SoilKindFacts;
+    fn catalogue() -> &'static Catalogue<SoilKindFacts> {
+        &SOIL_KINDS
+    }
+}
+impl Closed for SoilKind {
+    const KEYS: &'static [Self] = &Self::ALL;
+    fn ordinal(self) -> usize {
+        self as usize
+    }
+}
+impl CatalogueItem for SoilKindFacts {
+    type Key = SoilKind;
+    fn entry(&self) -> &Entry<SoilKind> {
+        &self.entry
+    }
+}
 impl SoilKind {
     pub const ALL: [Self; 17] = [
         Bare, Saline, Peat, Fen, Gley, Organic, Volcanic, Alluvial, Clay, Till, Sand, Loess,
         Colluvial, Rendzina, Podzol, Laterite, Residual,
     ];
-    pub fn facts(self) -> &'static SoilKindFacts {
-        &FACTS[self as usize]
-    }
-    /// Soil that stays wet through the year.
-    pub fn wet(self) -> bool {
-        self.facts().wet
-    }
-    pub fn name(self) -> &'static str {
-        self.facts().name
-    }
     /// The kind a soil's properties make on its parent. Depth, salt, waterlogging and
     /// litter decide first, whatever the ground formed from; then what was laid on the
     /// ground; then the rock's own character and how far rain has stripped it.
     pub fn of(s: &Soil, parent: Parent) -> Self {
         Self::by_condition(s).unwrap_or(match parent {
-            Parent::Deposit(d) => d.facts().soil,
+            Parent::Deposit(d) => d.item().soil,
             Parent::Rock(r) => Self::on_rock(s, r),
         })
     }
@@ -270,7 +291,7 @@ impl SoilKind {
     }
     /// The kind a rock's own character and its leaching make.
     fn on_rock(s: &Soil, rock: Rock) -> Self {
-        let rock = rock.facts();
+        let rock = rock.item();
         if rock.family == Family::Igneous && rock.bases >= MAFIC {
             Volcanic
         } else if rock.solubility > CALCAREOUS && s.depth_m < RENDZINA_M {
@@ -346,10 +367,8 @@ mod tests {
         }
     }
     #[test]
-    fn the_catalogue_follows_the_order_of_its_kinds() {
-        for (i, k) in SoilKind::ALL.into_iter().enumerate() {
-            assert_eq!(FACTS[i].kind, k);
-        }
+    fn the_catalogue_keeps_the_contract() {
+        assert_eq!(atlas_catalogue::check_closed::<SoilKind>(), Ok(()));
     }
     /// The same properties make different soils on different parents, and the
     /// properties that decide first decide whatever the parent.

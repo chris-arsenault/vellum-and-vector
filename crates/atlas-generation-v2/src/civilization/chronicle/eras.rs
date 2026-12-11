@@ -2,6 +2,7 @@
 //! [`crate::chance::Chance`].
 use super::folk::FolkProfile;
 use super::*;
+use atlas_catalogue::Closed;
 
 struct TradeRoute {
     from_place: usize,
@@ -1523,7 +1524,7 @@ fn wonder_candidate(l: &CandidateLocus) -> Option<(PlaceRole, f64, String)> {
             1.8 * l.quality,
             format!(
                 "Famed lone {} workings",
-                l.commodity.map_or("ore", Commodity::name)
+                l.commodity.map_or("ore", |c| c.item().entry.name)
             ),
         ));
     }

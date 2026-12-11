@@ -48,7 +48,7 @@ impl Relief {
                 [p[0] + BLEND * a.cos(), p[1] + BLEND * a.sin()]
             };
             if let Some(m) = rock(q)? {
-                let c = m.facts().relief;
+                let c = m.item().relief;
                 for i in 0..4 {
                     sum[i] += w * c[i];
                 }
@@ -58,7 +58,7 @@ impl Relief {
         Ok(if weight > 0. {
             sum.map(|s| s / weight)
         } else {
-            Crust::Sedimentary.facts().relief
+            Crust::Sedimentary.item().relief
         })
     }
     /// Ground height above the shore datum before landforms.
