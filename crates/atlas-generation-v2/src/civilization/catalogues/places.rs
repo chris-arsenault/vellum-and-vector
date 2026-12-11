@@ -60,7 +60,8 @@ pub enum UrbanPlaceRole {
 }
 
 /// Preferred city-scale siting bias for an urban work or landmark.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub enum UrbanSitePreference {
     Central,
     HighGround,

@@ -10,6 +10,8 @@ use crate::{
     crafts::Craft,
     ecology::{Habitat, Relief},
 };
+use atlas_catalogue::{Catalogue, CatalogueItem, CatalogueKey, Closed, Entry, Weighed};
+use serde::Serialize;
 
 /// Bounded keyed chance tie-break on `[0..2]` building and rite scores so near-ties vary
 /// across seeds without overturning strong geographic/craft signals.
@@ -138,10 +140,13 @@ fn fungal_support(g: &PointGround) -> f64 {
     base.clamp(0., 1.)
 }
 
-/// Declarative facts for one [`Governance`] form.
-#[derive(Clone, Copy, Debug)]
+/// One [`Governance`] form of [`GOVERNANCES`]: what it does to a people, and what draws
+/// a people to it.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct GovernanceFacts {
-    pub governance: Governance,
+    #[serde(flatten)]
+    pub entry: Entry<Governance>,
     pub openness_mod: f64,
     pub reach_mod: f64,
     /// Shift on settlement prosperity inequality (negative compresses toward communal parity).
@@ -150,128 +155,180 @@ pub struct GovernanceFacts {
     pub ware_mod: f64,
     /// Demand multiplier on arms and military gear.
     pub martial_demand: f64,
+    /// What draws a people to the form.
+    pub draw: GovernanceDraw,
 }
+/// What draws a people to a form of governance, on a `[0..2]` scale: a base, more for
+/// some ways of settling, and more with urbanism, seafaring and a people's closedness.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GovernanceDraw {
+    pub base: f64,
+    pub patterns: &'static [(Pattern, f64)],
+    pub urbanism: f64,
+    pub seafaring: f64,
+    /// Per unit of a people's closedness (one less its openness).
+    pub closedness: f64,
+}
+/// What a people brings to the choice of its governance.
+pub struct GovernanceGround {
+    pub pattern: Pattern,
+    pub urbanism: f64,
+    pub seafaring: f64,
+    pub openness: f64,
+    /// The form its kind leans to.
+    pub default: Governance,
+}
+/// What a people's own kind adds to the form it leans to.
+const DEFAULT_GOVERNANCE_PULL: f64 = 0.45;
+/// How sharply the strongest draw wins: weights are the draw raised to this power, so a
+/// form drawn half again as strongly is taken about five times as often.
+const GOVERNANCE_SHARPNESS: i32 = 4;
 
-impl GovernanceFacts {
-    pub const ALL: [Self; 6] = [
-        Self {
-            governance: Governance::Kingship,
+impl Weighed<GovernanceGround> for GovernanceFacts {
+    fn weight(&self, g: &GovernanceGround) -> f64 {
+        let d = &self.draw;
+        let pattern = d
+            .patterns
+            .iter()
+            .find(|(p, _)| *p == g.pattern)
+            .map_or(0., |(_, w)| *w);
+        let lean = if self.entry.key == g.default {
+            DEFAULT_GOVERNANCE_PULL
+        } else {
+            0.
+        };
+        (d.base
+            + pattern
+            + d.urbanism * g.urbanism
+            + d.seafaring * g.seafaring
+            + d.closedness * (1. - g.openness)
+            + lean)
+            .max(0.)
+            .powi(GOVERNANCE_SHARPNESS)
+    }
+}
+impl CatalogueItem for GovernanceFacts {
+    type Key = Governance;
+    fn entry(&self) -> &Entry<Governance> {
+        &self.entry
+    }
+}
+impl CatalogueKey for Governance {
+    type Item = GovernanceFacts;
+    fn catalogue() -> &'static Catalogue<GovernanceFacts> {
+        &GOVERNANCES
+    }
+}
+impl Closed for Governance {
+    const KEYS: &'static [Self] = &Self::ALL;
+    fn ordinal(self) -> usize {
+        self as usize
+    }
+}
+impl Governance {
+    /// The form a people draws, weighed by its ground; its kind's own form where nothing
+    /// weighs.
+    pub fn choose(ground: &GovernanceGround, draw: Chance) -> Governance {
+        draw.item(&GOVERNANCES, [31., 0.], ground)
+            .map_or(ground.default, CatalogueItem::key)
+    }
+}
+const NO_DRAW: GovernanceDraw = GovernanceDraw {
+    base: 0.,
+    patterns: &[],
+    urbanism: 0.,
+    seafaring: 0.,
+    closedness: 0.,
+};
+pub static GOVERNANCES: Catalogue<GovernanceFacts> = Catalogue {
+    id: "governance",
+    name: "Governance",
+    about: "The forms a people governs itself by, what each does to its trade and reach, \
+            and what draws a people to it.",
+    items: &[
+        GovernanceFacts {
+            entry: Entry::new(Governance::Kingship, "Kingship"),
             openness_mod: 0.0,
             reach_mod: 1.0,
             inequality_mod: 0.15,
             ware_mod: 1.0,
             martial_demand: 1.35,
+            draw: GovernanceDraw {
+                base: 0.50,
+                urbanism: 0.65,
+                ..NO_DRAW
+            },
         },
-        Self {
-            governance: Governance::Council,
+        GovernanceFacts {
+            entry: Entry::new(Governance::Council, "Council"),
             openness_mod: 0.08,
             reach_mod: 0.85,
             inequality_mod: -0.18,
             ware_mod: 1.10,
             martial_demand: 0.80,
+            draw: GovernanceDraw {
+                base: 0.45,
+                patterns: &[(Pattern::Nucleated, 0.35)],
+                closedness: 0.35,
+                ..NO_DRAW
+            },
         },
-        Self {
-            governance: Governance::Merchants,
+        GovernanceFacts {
+            entry: Entry::new(Governance::Merchants, "Merchant rule"),
             openness_mod: 0.15,
             reach_mod: 0.75,
             inequality_mod: 0.10,
             ware_mod: 1.30,
             martial_demand: 0.85,
+            draw: GovernanceDraw {
+                base: 0.25,
+                urbanism: 0.9,
+                seafaring: 0.75,
+                ..NO_DRAW
+            },
         },
-        Self {
-            governance: Governance::Temple,
+        GovernanceFacts {
+            entry: Entry::new(Governance::Temple, "Temple rule"),
             openness_mod: -0.08,
             reach_mod: 0.90,
             inequality_mod: 0.0,
             ware_mod: 0.95,
             martial_demand: 0.95,
+            draw: GovernanceDraw {
+                base: 0.35,
+                closedness: 0.3,
+                ..NO_DRAW
+            },
         },
-        Self {
-            governance: Governance::Clans,
+        GovernanceFacts {
+            entry: Entry::new(Governance::Clans, "Clans"),
             openness_mod: -0.05,
             reach_mod: 0.70,
             inequality_mod: -0.08,
             ware_mod: 0.80,
             martial_demand: 1.15,
+            draw: GovernanceDraw {
+                base: 0.25,
+                patterns: &[(Pattern::Mobile, 0.8), (Pattern::Dispersed, 0.8)],
+                ..NO_DRAW
+            },
         },
-        Self {
-            governance: Governance::Khanate,
+        GovernanceFacts {
+            entry: Entry::new(Governance::Khanate, "Khanate"),
             openness_mod: -0.05,
             reach_mod: 1.25,
             inequality_mod: 0.05,
             ware_mod: 0.65,
             martial_demand: 1.45,
+            draw: GovernanceDraw {
+                base: 0.15,
+                patterns: &[(Pattern::Mobile, 1.15)],
+                ..NO_DRAW
+            },
         },
-    ];
-
-    pub fn of(g: Governance) -> Self {
-        Self::ALL
-            .into_iter()
-            .find(|f| f.governance == g)
-            .unwrap_or(Self::ALL[0])
-    }
-
-    pub fn choose(
-        pattern: Pattern,
-        urbanism: f64,
-        seafaring: f64,
-        folk: &FolkKind,
-        draw: Chance,
-    ) -> Governance {
-        let scores = [
-            (
-                Governance::Khanate,
-                if pattern == Pattern::Mobile {
-                    1.3
-                } else {
-                    0.15
-                },
-            ),
-            (
-                Governance::Clans,
-                if matches!(pattern, Pattern::Mobile | Pattern::Dispersed) {
-                    1.05
-                } else {
-                    0.25
-                },
-            ),
-            (
-                Governance::Merchants,
-                0.25 + urbanism * 0.9 + seafaring * 0.75,
-            ),
-            (
-                Governance::Council,
-                0.45 + (1. - folk.openness) * 0.35
-                    + if pattern == Pattern::Nucleated {
-                        0.35
-                    } else {
-                        0.
-                    },
-            ),
-            (Governance::Kingship, 0.50 + urbanism * 0.65),
-            (Governance::Temple, 0.35 + (1. - folk.openness) * 0.3),
-        ];
-        scores
-            .into_iter()
-            .enumerate()
-            .max_by(|(ia, (ga, sa)), (ib, (gb, sb))| {
-                let fa =
-                    sa + if *ga == folk.default_governance {
-                        0.45
-                    } else {
-                        0.
-                    } + draw.between([*ia as f64, 31.], [-0.15, 0.15]);
-                let fb =
-                    sb + if *gb == folk.default_governance {
-                        0.45
-                    } else {
-                        0.
-                    } + draw.between([*ib as f64, 31.], [-0.15, 0.15]);
-                fa.total_cmp(&fb)
-            })
-            .map_or(folk.default_governance, |(_, (g, _))| g)
-    }
-}
+    ],
+};
 
 /// Choose building tradition using commensurable `[0..2]` scores grounded in materials,
 /// climate, craft, and settlement pattern (zero coin flips).
@@ -386,7 +443,16 @@ pub fn compose_ways(g: &PointGround, folk: &FolkKind, draw: Chance) -> Ways {
     let crafts = compute_practices(g, folk, draw);
     let practised = |c: Craft| crafts.iter().find(|p| p.craft == c).map_or(0., |p| p.depth);
     let seafaring = (g.shore * 1.8).min(1.) * (0.35 + fishing);
-    let governance = GovernanceFacts::choose(pattern, urbanism, seafaring, folk, draw);
+    let governance = Governance::choose(
+        &GovernanceGround {
+            pattern,
+            urbanism,
+            seafaring,
+            openness: folk.openness,
+            default: folk.default_governance,
+        },
+        draw,
+    );
     let building = choose_building(g, pattern, practised(Craft::Greenwood), folk, draw);
     let rite = choose_rite(g, pattern, &practised, draw);
     Ways {

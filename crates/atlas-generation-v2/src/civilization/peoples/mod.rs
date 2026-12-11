@@ -141,6 +141,16 @@ pub enum Governance {
     Clans,
     Khanate,
 }
+impl Governance {
+    pub const ALL: [Self; 6] = [
+        Self::Kingship,
+        Self::Council,
+        Self::Merchants,
+        Self::Temple,
+        Self::Clans,
+        Self::Khanate,
+    ];
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

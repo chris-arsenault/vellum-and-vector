@@ -3,8 +3,8 @@
 use super::graph::{TradeEdge, TradeGraph};
 use super::ledgers::LedgerSet;
 use super::*;
-use crate::civilization::catalogues::ways::GovernanceFacts;
 use crate::civilization::peoples::{CultureLookup, Governance};
+use atlas_catalogue::Closed;
 
 /// Least share of a buyer's demand one supplier must satisfy to form a trade exchange.
 const LEAST_SHARE: f64 = 0.12;
@@ -242,7 +242,7 @@ fn build_livelihoods(
         let gov = cultures_ix
             .at(s.center)?
             .map_or(Governance::Kingship, |h| h.people.ways.governance);
-        gov_ineq.push(GovernanceFacts::of(gov).inequality_mod);
+        gov_ineq.push(gov.item().inequality_mod);
     }
 
     let mean_earn = raw_earn.iter().sum::<f64>() / (n.max(1) as f64);

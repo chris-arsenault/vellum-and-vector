@@ -6,6 +6,7 @@ use crate::{
     },
     crafts::Craft,
 };
+use atlas_catalogue::CatalogueItem;
 
 /// Maximum distance (m) from dry urban ground within which a waterfront regional place
 /// (e.g., Harbor or FerryLanding sited on the water edge) is snapped to the nearest dry bank.
@@ -587,33 +588,20 @@ impl CityProgram {
         }
         let dev = s.development.clamp(0., 1.);
         let min_sep = (reach * 0.35).max(160.);
-        let mut chosen_kinds: Vec<UrbanWorkKind> = Vec::new();
-        for slot in 0..extra {
-            let slot_draw = work_draw.nth(slot as i32 + 1);
-            let eligible_works: Vec<&UrbanWorkSpec> = URBAN_WORKS
-                .iter()
-                .filter(|spec| {
-                    !chosen_kinds.contains(&spec.kind)
-                        && (!spec.requires_water || has_water)
-                        && (!spec.requires_craft || charter.practised_craft.is_some())
-                        && !work_duplicates_inherited(spec.kind, inherited_kinds)
-                })
-                .collect();
-            let Some(spec) = slot_draw.weighted(
-                eligible_works,
-                |spec| [spec.kind as u8 as f64, slot as f64],
-                |spec| {
-                    let order_match = if spec.orders.contains(&charter.civic_order) {
-                        2.2
-                    } else {
-                        0.
-                    };
-                    let craft_match = if spec.requires_craft { 1.5 } else { 0. };
-                    1.0 + order_match + craft_match
-                },
-            ) else {
+        let ground = WorkGround {
+            civic_order: charter.civic_order,
+            has_water,
+            practises_craft: charter.practised_craft.is_some(),
+            inherited: inherited_kinds,
+        };
+        // The works the city's order and crafts draw, taken in turn until enough are sited.
+        let mut founded = 0;
+        for spec in work_draw.item_order(&URBAN_WORKS, [2., 0.], &ground) {
+            if founded == extra {
                 break;
-            };
+            }
+            let label = spec.id();
+            let slot_draw = work_draw.about(label.as_bytes());
             let Some(p) = site_for_preference(
                 input,
                 spec.site_preference,
@@ -627,7 +615,7 @@ impl CityProgram {
             else {
                 continue;
             };
-            chosen_kinds.push(spec.kind);
+            founded += 1;
             let [lo, hi] = spec.area_m2;
             let area_m2 =
                 (lo + (hi - lo) * dev).min((body_area * MAX_WORK_BODY_SHARE).max(lo * 0.5));
@@ -640,21 +628,20 @@ impl CityProgram {
                 CompletionState::Standing
             };
             self.destinations.push(Destination {
-                id: child(s.id, &format!("major work {}", spec.label)),
+                id: child(s.id, &format!("major work {label}")),
                 settlement: s.id,
                 center: p,
                 area_m2,
                 kind: DestinationKind::MajorWork,
-                label: spec.label.into(),
+                cause: format!(
+                    "city {label} under {}",
+                    civic_order_spec(charter.civic_order).label
+                ),
+                label,
                 influence_m: spec.influence_m,
                 completion,
                 park: false,
                 source: None,
-                cause: format!(
-                    "city {} under {}",
-                    spec.label,
-                    civic_order_spec(charter.civic_order).label
-                ),
             });
         }
         Ok(())
@@ -686,33 +673,19 @@ impl CityProgram {
             let d_draw = base_draw.about(&d.id.to_bytes());
             let count =
                 1 + usize::from(d_draw.unit([0., 0.]) < 0.45 * (0.5 + d.demand.trade.min(1.)));
-            let mut used_kinds: Vec<HotspotKind> = Vec::new();
-            for slot in 0..count {
-                let slot_draw = d_draw.nth(slot as i32 + 1);
-                let pool: Vec<&HotspotSpec> = HOTSPOT_SPECS
-                    .iter()
-                    .filter(|spec| {
-                        !used_kinds.contains(&spec.kind)
-                            && (!spec.requires_craft || charter.practised_craft.is_some())
-                            && (spec.site_preference != UrbanSitePreference::Waterfront
-                                || has_water)
-                    })
-                    .collect();
-                let Some(spec) = slot_draw.weighted(
-                    pool,
-                    |spec| [spec.kind as u8 as f64, slot as f64],
-                    |spec| {
-                        let role_match = if spec.roles.contains(&d.role) {
-                            2.4
-                        } else {
-                            0.
-                        };
-                        let craft_match = if spec.requires_craft { 1.6 } else { 0. };
-                        0.25 + role_match + craft_match
-                    },
-                ) else {
+            let ground = HotspotGround {
+                role: d.role,
+                has_water,
+                practises_craft: charter.practised_craft.is_some(),
+            };
+            // The hotspots the district's role draws, taken in turn until enough are sited.
+            let mut founded = 0;
+            for spec in d_draw.item_order(&HOTSPOTS, [1., 0.], &ground) {
+                if founded == count {
                     break;
-                };
+                }
+                let label = spec.id();
+                let slot_draw = d_draw.about(label.as_bytes());
                 let Some(p) = site_for_preference(
                     input,
                     spec.site_preference,
@@ -726,24 +699,23 @@ impl CityProgram {
                 else {
                     continue;
                 };
-                used_kinds.push(spec.kind);
+                founded += 1;
                 let [lo, hi] = spec.area_m2;
                 self.destinations.push(Destination {
-                    id: child(d.id, &format!("hotspot {}", spec.label)),
+                    id: child(d.id, &format!("hotspot {label}")),
                     settlement: s.id,
                     center: p,
                     area_m2: lo + (hi - lo) * dev,
                     kind: DestinationKind::Hotspot,
-                    label: spec.label.into(),
+                    cause: format!(
+                        "{label} serving {} district",
+                        economic_role_spec(d.role).label
+                    ),
+                    label,
                     influence_m: spec.influence_m,
                     completion: CompletionState::Standing,
                     park: false,
                     source: Some(d.id),
-                    cause: format!(
-                        "{} serving {} district",
-                        spec.label,
-                        economic_role_spec(d.role).label
-                    ),
                 });
             }
         }
@@ -995,19 +967,6 @@ fn resolve_place_site(
     let len = dx.hypot(dy).max(1.);
     let nudged = [bank[0] + dx / len, bank[1] + dy / len];
     Ok(mask.covers(&point(nudged))?.then_some(nudged))
-}
-
-fn work_duplicates_inherited(work: UrbanWorkKind, inherited: &[PlaceKind]) -> bool {
-    match work {
-        UrbanWorkKind::GrandPalace => inherited.contains(&PlaceKind::Palace),
-        UrbanWorkKind::Citadel => inherited.contains(&PlaceKind::Fortress),
-        UrbanWorkKind::GrandHarbor => inherited.contains(&PlaceKind::Harbor),
-        UrbanWorkKind::Cathedral => {
-            inherited.contains(&PlaceKind::Temple) || inherited.contains(&PlaceKind::Sanctuary)
-        }
-        UrbanWorkKind::GreatLibrary => inherited.contains(&PlaceKind::Academy),
-        UrbanWorkKind::Colossus | UrbanWorkKind::ArcaneSanctum => false,
-    }
 }
 
 #[expect(

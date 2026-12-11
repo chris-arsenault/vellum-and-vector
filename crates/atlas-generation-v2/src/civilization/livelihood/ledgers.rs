@@ -12,6 +12,7 @@ use crate::civilization::provisioning::LandUse;
 use crate::civilization::settlements::{dist_m, SettlementRole};
 use crate::crafts::{Craft, Landscape};
 use crate::ecology::{Habitat, ResourceKind, Role, Yield};
+use atlas_catalogue::Closed;
 
 /// Maximum distance (m) for attributing a land resource site to its nearest living market.
 const RESOURCE_REACH_M: f64 = 120_000.;
@@ -75,7 +76,10 @@ pub(super) fn build_ledgers(
             contested: s.status == PlaceStatus::Contested
                 || s.role == SettlementRole::Stronghold
                 || s.functions.contains(&SettlementRole::Stronghold),
-            gov: GovernanceFacts::of(ways.as_ref().map_or(Governance::Kingship, |w| w.governance)),
+            gov: ways
+                .as_ref()
+                .map_or(Governance::Kingship, |w| w.governance)
+                .item(),
         };
         add_town_consumption(&town, &mut supply[k], &mut demand[k]);
         add_town_wares(
@@ -328,7 +332,7 @@ struct TownSpec {
     waterpower: f64,
     coastal: bool,
     contested: bool,
-    gov: GovernanceFacts,
+    gov: &'static GovernanceFacts,
 }
 
 fn add_town_consumption(

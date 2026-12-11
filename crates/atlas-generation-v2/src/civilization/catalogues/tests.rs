@@ -98,6 +98,43 @@ fn emergent_folk_synthesizes_tolerances_for_extreme_niches() {
     assert!(ways.crafts.iter().any(|p| p.craft == Craft::Salt));
 }
 
+/// Mobile peoples draw khanates and clans, urban seafarers merchant rule, each by its
+/// weight rather than always: a form drawn often in one setting is drawn rarely in another.
+#[test]
+fn governance_is_drawn_toward_the_forms_a_peoples_life_favours() {
+    use super::ways::GovernanceGround;
+    use crate::civilization::peoples::Governance;
+    assert_eq!(atlas_catalogue::check_closed::<Governance>(), Ok(()));
+    let tally = |ground: &GovernanceGround| {
+        let mut n = [0usize; 6];
+        for seed in 0..600 {
+            let draw = Chance::for_seed(seed, "governance-test");
+            n[Governance::choose(ground, draw) as usize] += 1;
+        }
+        n
+    };
+    let ground = |pattern, urbanism, seafaring| GovernanceGround {
+        pattern,
+        urbanism,
+        seafaring,
+        openness: 0.5,
+        default: Governance::Kingship,
+    };
+    let mobile = tally(&ground(Pattern::Mobile, 0.04, 0.));
+    let steppe = mobile[Governance::Khanate as usize] + mobile[Governance::Clans as usize];
+    assert!(steppe > 360, "{mobile:?}");
+    assert!(mobile[Governance::Merchants as usize] < 30, "{mobile:?}");
+    let port = tally(&ground(Pattern::Urban, 0.45, 1.));
+    assert!(
+        port[Governance::Merchants as usize] > 3 * mobile[Governance::Merchants as usize].max(5),
+        "{port:?} against {mobile:?}"
+    );
+    assert!(port[Governance::Khanate as usize] < 30, "{port:?}");
+    // More than one form appears in each setting.
+    assert!(mobile.iter().filter(|&&c| c > 0).count() >= 3, "{mobile:?}");
+    assert!(port.iter().filter(|&&c| c > 0).count() >= 3, "{port:?}");
+}
+
 #[test]
 fn catalogues_ground_building_rite_and_walk_vow_invariant() {
     let draw = Chance::for_seed(7, "ways-test");

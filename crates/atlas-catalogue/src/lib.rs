@@ -16,6 +16,9 @@
 use serde::{Serialize, Serializer};
 use std::fmt::Debug;
 
+mod id;
+pub use id::id_of;
+
 /// The standard head of every catalogue item.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Entry<K> {
@@ -53,6 +56,10 @@ pub trait CatalogueItem: Serialize + Sync + 'static {
     /// The item's name as a reader sees it.
     fn name(&self) -> &'static str {
         self.entry().name
+    }
+    /// The item's id: its key's serialized form.
+    fn id(&self) -> String {
+        id_of(&self.key())
     }
 }
 
@@ -141,6 +148,14 @@ impl<I: CatalogueItem> Catalogue<I> {
         }
         if let Some(item) = self.items.iter().find(|i| i.name().is_empty()) {
             return Err(format!("{}: {:?} has no name", self.id, item.key()));
+        }
+        let mut ids: Vec<String> = self.items.iter().map(CatalogueItem::id).collect();
+        ids.sort_unstable();
+        if let Some(pair) = ids.windows(2).find(|p| p[0] == p[1] || p[0].is_empty()) {
+            return Err(format!(
+                "{}: the id {:?} is empty or repeated",
+                self.id, pair[0]
+            ));
         }
         Ok(())
     }

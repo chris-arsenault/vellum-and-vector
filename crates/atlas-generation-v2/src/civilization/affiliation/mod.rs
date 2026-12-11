@@ -16,7 +16,6 @@
 //!   and real trade value; Region refinement clips and refines parent polities without
 //!   dropping border-crossing powers and emits every `"hold"` feature at its settlement's
 //!   actual coordinates.
-use super::catalogues::ways::GovernanceFacts;
 use super::catalogues::Mode;
 use super::catalogues::{GroundInputs, GroundReader};
 use super::chronicle::{PlaceStatus, PolityRelation, WorldChronicle};
@@ -32,6 +31,7 @@ use crate::{
     ecology::{Biomes, Cover, NaturalRegions, Wildlife},
     hydrology::WaterNetwork,
 };
+use atlas_catalogue::Closed;
 
 mod diplomacy;
 mod seats;

@@ -1,8 +1,87 @@
 use super::*;
-use crate::civilization::{Passage, Way};
+use crate::civilization::{Passage, PlaceKind, Way};
 use crate::geography::Owned;
 use atlas_gis::geometry::NativeGeos;
 use atlas_map::{regions::rectangle, Bounds};
+
+/// A city's civic order draws the works it raises, a city without water raises no
+/// harbour, and a work it inherits as a regional place is never raised again.
+#[test]
+fn major_works_follow_civic_order_water_and_inheritance() {
+    assert_eq!(atlas_catalogue::check_closed::<UrbanWorkKind>(), Ok(()));
+    let first = |ground: &WorkGround<'_>| {
+        let mut n = BTreeMap::new();
+        for seed in 0..400 {
+            let draw = Chance::for_seed(seed, "works-test");
+            for work in draw.items(&URBAN_WORKS, [2., 0.], ground, 2) {
+                *n.entry(work.entry.key).or_insert(0usize) += 1;
+            }
+        }
+        n
+    };
+    let dry_temple = first(&WorkGround {
+        civic_order: CivicOrder::Theocracy,
+        has_water: false,
+        practises_craft: false,
+        inherited: &[PlaceKind::Academy],
+    });
+    let count = |n: &BTreeMap<UrbanWorkKind, usize>, k| n.get(&k).copied().unwrap_or(0);
+    assert_eq!(count(&dry_temple, UrbanWorkKind::GrandHarbor), 0);
+    assert_eq!(count(&dry_temple, UrbanWorkKind::GreatLibrary), 0);
+    assert_eq!(count(&dry_temple, UrbanWorkKind::ArcaneSanctum), 0);
+    let wet_merchants = first(&WorkGround {
+        civic_order: CivicOrder::MerchantCouncil,
+        has_water: true,
+        practises_craft: false,
+        inherited: &[],
+    });
+    assert!(
+        count(&dry_temple, UrbanWorkKind::Cathedral)
+            > 2 * count(&wet_merchants, UrbanWorkKind::Cathedral),
+        "{dry_temple:?} against {wet_merchants:?}"
+    );
+    assert!(
+        count(&wet_merchants, UrbanWorkKind::GrandHarbor)
+            > count(&wet_merchants, UrbanWorkKind::Colossus),
+        "{wet_merchants:?}"
+    );
+}
+
+/// A district's role draws the hotspots serving it, and a dry district holds no wharf.
+#[test]
+fn hotspots_follow_district_role_and_water() {
+    assert_eq!(atlas_catalogue::check_closed::<HotspotKind>(), Ok(()));
+    let tally = |ground: &HotspotGround| {
+        let mut n = BTreeMap::new();
+        for seed in 0..400 {
+            let draw = Chance::for_seed(seed, "hotspots-test");
+            if let Some(h) = draw.item(&HOTSPOTS, [1., 0.], ground) {
+                *n.entry(h.entry.key).or_insert(0usize) += 1;
+            }
+        }
+        n
+    };
+    let learned = tally(&HotspotGround {
+        role: EconomicRole::Learned,
+        has_water: false,
+        practises_craft: false,
+    });
+    let count = |n: &BTreeMap<HotspotKind, usize>, k| n.get(&k).copied().unwrap_or(0);
+    assert_eq!(count(&learned, HotspotKind::Wharf), 0);
+    assert_eq!(count(&learned, HotspotKind::CraftSanctum), 0);
+    let learned_share =
+        count(&learned, HotspotKind::Scriptorium) + count(&learned, HotspotKind::Shrine);
+    assert!(learned_share > 200, "{learned:?}");
+    let freight = tally(&HotspotGround {
+        role: EconomicRole::Freight,
+        has_water: true,
+        practises_craft: false,
+    });
+    assert!(
+        count(&freight, HotspotKind::Wharf) > 4 * count(&learned, HotspotKind::Wharf).max(5),
+        "{freight:?}"
+    );
+}
 
 fn run_layout(
     input: &UrbanInputs<'_>,

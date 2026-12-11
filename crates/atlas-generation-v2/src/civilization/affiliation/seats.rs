@@ -579,7 +579,7 @@ fn seat_strength(form: Form, s: &Settlement, economy: &Economy, ways: Option<&Wa
     let pop = (s.census.unwrap_or(1_500) as f64 / 100_000.)
         .sqrt()
         .clamp(0.35, facts.max_strength);
-    let martial = ways.map_or(1.0, |w| GovernanceFacts::of(w.governance).martial_demand);
+    let martial = ways.map_or(1.0, |w| w.governance.item().martial_demand);
     let econ_mod = economy
         .livelihoods
         .iter()

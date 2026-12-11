@@ -58,8 +58,10 @@ Rules for authors:
   dependence as a typed affinity field, and its `Weighed` implementation combines it with
   the continuous inputs.
 - A domain rule stays a rule. A choice among weighed options uses the standard draw in
-  `atlas-chance`, keyed per item by its id, so adding or reordering items never changes
-  another item's draw.
+  `atlas-chance`: `Chance::item` for one, `Chance::items` for N distinct, and
+  `Chance::item_order` for every weighing item in drawn order, for a rule that tries items
+  until one fits. Each item draws under its id, the serialized form of its key, so adding
+  or reordering items never changes another item's draw.
 
 ## Alternatives considered
 

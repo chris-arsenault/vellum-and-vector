@@ -126,6 +126,7 @@ dependencies = [
 name = "atlas-chance"
 version = "0.1.0"
 dependencies = [
+ "atlas-catalogue",
  "atlas-map",
  "rustfft",
  "serde",

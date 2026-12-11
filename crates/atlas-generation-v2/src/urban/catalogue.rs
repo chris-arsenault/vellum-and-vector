@@ -6,9 +6,12 @@
 //! [`crate::civilization::catalogues::places::PLACE_SPECS`] (single source of truth).
 use super::{DistrictTrait, EconomicRole, SocialCharacter};
 use crate::{
-    civilization::{catalogues::places::UrbanSitePreference, Governance, SettlementRole},
+    civilization::{
+        catalogues::places::UrbanSitePreference, Governance, PlaceKind, SettlementRole,
+    },
     crafts::Craft,
 };
+use atlas_catalogue::{Catalogue, CatalogueItem, CatalogueKey, Closed, Entry, Weighed};
 use serde::{Deserialize, Serialize};
 
 /// Reference walkable ward reach (m) for a mid-sized city of [`REF_CITY_RADIUS_M`].
@@ -605,8 +608,8 @@ pub fn trait_for_craft(craft: Craft) -> DistrictTrait {
 }
 
 /// City-founded major works (wonder-scale monuments distinct from regional places).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum UrbanWorkKind {
     GrandPalace,
     Citadel,
@@ -616,123 +619,199 @@ pub enum UrbanWorkKind {
     Colossus,
     ArcaneSanctum,
 }
+impl UrbanWorkKind {
+    pub const ALL: [Self; 7] = [
+        Self::GrandPalace,
+        Self::Citadel,
+        Self::GreatLibrary,
+        Self::Cathedral,
+        Self::GrandHarbor,
+        Self::Colossus,
+        Self::ArcaneSanctum,
+    ];
+}
 
-#[derive(Clone, Copy, Debug)]
-pub struct UrbanWorkSpec {
-    pub kind: UrbanWorkKind,
-    pub label: &'static str,
+/// One work of [`URBAN_WORKS`]; its id is the label its destinations carry.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UrbanWorkFacts {
+    #[serde(flatten)]
+    pub entry: Entry<UrbanWorkKind>,
     pub area_m2: [f64; 2],
     pub influence_m: f64,
     pub site_preference: UrbanSitePreference,
     pub footprint: CompoundFootprint,
+    /// The civic orders that raise the work.
     pub orders: &'static [CivicOrder],
+    /// Regional places a city already holds that stand for the work, so it is not built again.
+    pub inherited_as: &'static [PlaceKind],
     pub requires_water: bool,
     pub requires_craft: bool,
 }
+/// What a city brings to the choice of its next major work.
+pub struct WorkGround<'a> {
+    pub civic_order: CivicOrder,
+    pub has_water: bool,
+    pub practises_craft: bool,
+    /// Regional places the city inherits.
+    pub inherited: &'a [PlaceKind],
+}
+/// Weight of any work a city can raise.
+const WORK_BASE_WEIGHT: f64 = 1.0;
+/// Added weight of a work the city's civic order raises.
+const WORK_ORDER_WEIGHT: f64 = 2.2;
+/// Added weight of a work of the craft a city practises.
+const WORK_CRAFT_WEIGHT: f64 = 1.5;
 
-pub const URBAN_WORKS: &[UrbanWorkSpec] = &[
-    UrbanWorkSpec {
-        kind: UrbanWorkKind::GrandPalace,
-        label: "grand-palace",
-        area_m2: [10_000., 30_000.],
-        influence_m: 480.,
-        site_preference: UrbanSitePreference::HighGround,
-        footprint: CompoundFootprint::Courtyard,
-        orders: &[
-            CivicOrder::PrincelySeat,
-            CivicOrder::Autocracy,
-            CivicOrder::SlaveHolding,
-        ],
-        requires_water: false,
-        requires_craft: false,
-    },
-    UrbanWorkSpec {
-        kind: UrbanWorkKind::Citadel,
-        label: "citadel",
-        area_m2: [8_000., 24_000.],
-        influence_m: 440.,
-        site_preference: UrbanSitePreference::HighGround,
-        footprint: CompoundFootprint::Bastion,
-        orders: &[
-            CivicOrder::Autocracy,
-            CivicOrder::PrincelySeat,
-            CivicOrder::CouncilOfElders,
-        ],
-        requires_water: false,
-        requires_craft: false,
-    },
-    UrbanWorkSpec {
-        kind: UrbanWorkKind::GreatLibrary,
-        label: "great-library",
-        area_m2: [5_000., 16_000.],
-        influence_m: 380.,
-        site_preference: UrbanSitePreference::Central,
-        footprint: CompoundFootprint::Courtyard,
-        orders: &[
-            CivicOrder::Democracy,
-            CivicOrder::MerchantCouncil,
-            CivicOrder::CouncilOfElders,
-        ],
-        requires_water: false,
-        requires_craft: false,
-    },
-    UrbanWorkSpec {
-        kind: UrbanWorkKind::Cathedral,
-        label: "cathedral",
-        area_m2: [6_000., 20_000.],
-        influence_m: 420.,
-        site_preference: UrbanSitePreference::HighGround,
-        footprint: CompoundFootprint::Courtyard,
-        orders: &[CivicOrder::Theocracy, CivicOrder::PrincelySeat],
-        requires_water: false,
-        requires_craft: false,
-    },
-    UrbanWorkSpec {
-        kind: UrbanWorkKind::GrandHarbor,
-        label: "grand-harbor",
-        area_m2: [9_000., 28_000.],
-        influence_m: 450.,
-        site_preference: UrbanSitePreference::Waterfront,
-        footprint: CompoundFootprint::Quay,
-        orders: &[
-            CivicOrder::MerchantCouncil,
-            CivicOrder::Freehold,
-            CivicOrder::Democracy,
-        ],
-        requires_water: true,
-        requires_craft: false,
-    },
-    UrbanWorkSpec {
-        kind: UrbanWorkKind::Colossus,
-        label: "colossus",
-        area_m2: [4_500., 12_000.],
-        influence_m: 400.,
-        site_preference: UrbanSitePreference::HighGround,
-        footprint: CompoundFootprint::Precinct,
-        orders: &[
-            CivicOrder::Autocracy,
-            CivicOrder::Theocracy,
-            CivicOrder::PrincelySeat,
-        ],
-        requires_water: false,
-        requires_craft: false,
-    },
-    UrbanWorkSpec {
-        kind: UrbanWorkKind::ArcaneSanctum,
-        label: "arcane-sanctum",
-        area_m2: [5_500., 18_000.],
-        influence_m: 420.,
-        site_preference: UrbanSitePreference::Central,
-        footprint: CompoundFootprint::Precinct,
-        orders: &[
-            CivicOrder::Theocracy,
-            CivicOrder::CouncilOfElders,
-            CivicOrder::MerchantCouncil,
-        ],
-        requires_water: false,
-        requires_craft: true,
-    },
-];
+impl Weighed<WorkGround<'_>> for UrbanWorkFacts {
+    fn weight(&self, g: &WorkGround<'_>) -> f64 {
+        let barred = (self.requires_water && !g.has_water)
+            || (self.requires_craft && !g.practises_craft)
+            || self.inherited_as.iter().any(|k| g.inherited.contains(k));
+        if barred {
+            return 0.;
+        }
+        let order = if self.orders.contains(&g.civic_order) {
+            WORK_ORDER_WEIGHT
+        } else {
+            0.
+        };
+        let craft = if self.requires_craft {
+            WORK_CRAFT_WEIGHT
+        } else {
+            0.
+        };
+        WORK_BASE_WEIGHT + order + craft
+    }
+}
+impl CatalogueItem for UrbanWorkFacts {
+    type Key = UrbanWorkKind;
+    fn entry(&self) -> &Entry<UrbanWorkKind> {
+        &self.entry
+    }
+}
+impl CatalogueKey for UrbanWorkKind {
+    type Item = UrbanWorkFacts;
+    fn catalogue() -> &'static Catalogue<UrbanWorkFacts> {
+        &URBAN_WORKS
+    }
+}
+impl Closed for UrbanWorkKind {
+    const KEYS: &'static [Self] = &Self::ALL;
+    fn ordinal(self) -> usize {
+        self as usize
+    }
+}
+
+pub static URBAN_WORKS: Catalogue<UrbanWorkFacts> = Catalogue {
+    id: "urban-work",
+    name: "Urban major works",
+    about: "Wonder-scale monuments a city founds for itself, apart from the regional places \
+            it inherits.",
+    items: &[
+        UrbanWorkFacts {
+            entry: Entry::new(UrbanWorkKind::GrandPalace, "Grand palace"),
+            area_m2: [10_000., 30_000.],
+            influence_m: 480.,
+            site_preference: UrbanSitePreference::HighGround,
+            footprint: CompoundFootprint::Courtyard,
+            orders: &[
+                CivicOrder::PrincelySeat,
+                CivicOrder::Autocracy,
+                CivicOrder::SlaveHolding,
+            ],
+            inherited_as: &[PlaceKind::Palace],
+            requires_water: false,
+            requires_craft: false,
+        },
+        UrbanWorkFacts {
+            entry: Entry::new(UrbanWorkKind::Citadel, "Citadel"),
+            area_m2: [8_000., 24_000.],
+            influence_m: 440.,
+            site_preference: UrbanSitePreference::HighGround,
+            footprint: CompoundFootprint::Bastion,
+            orders: &[
+                CivicOrder::Autocracy,
+                CivicOrder::PrincelySeat,
+                CivicOrder::CouncilOfElders,
+            ],
+            inherited_as: &[PlaceKind::Fortress],
+            requires_water: false,
+            requires_craft: false,
+        },
+        UrbanWorkFacts {
+            entry: Entry::new(UrbanWorkKind::GreatLibrary, "Great library"),
+            area_m2: [5_000., 16_000.],
+            influence_m: 380.,
+            site_preference: UrbanSitePreference::Central,
+            footprint: CompoundFootprint::Courtyard,
+            orders: &[
+                CivicOrder::Democracy,
+                CivicOrder::MerchantCouncil,
+                CivicOrder::CouncilOfElders,
+            ],
+            inherited_as: &[PlaceKind::Academy],
+            requires_water: false,
+            requires_craft: false,
+        },
+        UrbanWorkFacts {
+            entry: Entry::new(UrbanWorkKind::Cathedral, "Cathedral"),
+            area_m2: [6_000., 20_000.],
+            influence_m: 420.,
+            site_preference: UrbanSitePreference::HighGround,
+            footprint: CompoundFootprint::Courtyard,
+            orders: &[CivicOrder::Theocracy, CivicOrder::PrincelySeat],
+            inherited_as: &[PlaceKind::Temple, PlaceKind::Sanctuary],
+            requires_water: false,
+            requires_craft: false,
+        },
+        UrbanWorkFacts {
+            entry: Entry::new(UrbanWorkKind::GrandHarbor, "Grand harbor"),
+            area_m2: [9_000., 28_000.],
+            influence_m: 450.,
+            site_preference: UrbanSitePreference::Waterfront,
+            footprint: CompoundFootprint::Quay,
+            orders: &[
+                CivicOrder::MerchantCouncil,
+                CivicOrder::Freehold,
+                CivicOrder::Democracy,
+            ],
+            inherited_as: &[PlaceKind::Harbor],
+            requires_water: true,
+            requires_craft: false,
+        },
+        UrbanWorkFacts {
+            entry: Entry::new(UrbanWorkKind::Colossus, "Colossus"),
+            area_m2: [4_500., 12_000.],
+            influence_m: 400.,
+            site_preference: UrbanSitePreference::HighGround,
+            footprint: CompoundFootprint::Precinct,
+            orders: &[
+                CivicOrder::Autocracy,
+                CivicOrder::Theocracy,
+                CivicOrder::PrincelySeat,
+            ],
+            inherited_as: &[],
+            requires_water: false,
+            requires_craft: false,
+        },
+        UrbanWorkFacts {
+            entry: Entry::new(UrbanWorkKind::ArcaneSanctum, "Arcane sanctum"),
+            area_m2: [5_500., 18_000.],
+            influence_m: 420.,
+            site_preference: UrbanSitePreference::Central,
+            footprint: CompoundFootprint::Precinct,
+            orders: &[
+                CivicOrder::Theocracy,
+                CivicOrder::CouncilOfElders,
+                CivicOrder::MerchantCouncil,
+            ],
+            inherited_as: &[],
+            requires_water: false,
+            requires_craft: true,
+        },
+    ],
+};
 
 /// Declarative compound silhouette for a regional [`crate::civilization::PlaceKind`].
 pub fn compound_footprint_for_place(kind: crate::civilization::PlaceKind) -> CompoundFootprint {
@@ -764,15 +843,15 @@ pub fn compound_footprint_for_destination(
     {
         return compound_footprint_for_place(place.kind);
     }
-    if let Some(spec) = URBAN_WORKS.iter().find(|w| w.label == d.label) {
-        return spec.footprint;
+    if let Some(work) = URBAN_WORKS.iter().find(|w| w.id() == d.label) {
+        return work.footprint;
     }
     CompoundFootprint::Courtyard
 }
 
 /// Prominent everyday/specialized city-map POI anchors (strictly distinct from Major Works).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum HotspotKind {
     MarketHall,
     GuildHall,
@@ -785,114 +864,178 @@ pub enum HotspotKind {
     Watchhouse,
     Exchange,
 }
+impl HotspotKind {
+    pub const ALL: [Self; 10] = [
+        Self::MarketHall,
+        Self::GuildHall,
+        Self::GrandInn,
+        Self::Shrine,
+        Self::Foundry,
+        Self::Wharf,
+        Self::Scriptorium,
+        Self::CraftSanctum,
+        Self::Watchhouse,
+        Self::Exchange,
+    ];
+}
 
-#[derive(Clone, Copy, Debug)]
-pub struct HotspotSpec {
-    pub kind: HotspotKind,
-    pub label: &'static str,
+/// One hotspot of [`HOTSPOTS`]; its id is the label its destinations carry.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HotspotFacts {
+    #[serde(flatten)]
+    pub entry: Entry<HotspotKind>,
     pub area_m2: [f64; 2],
     pub influence_m: f64,
     pub site_preference: UrbanSitePreference,
+    /// The district roles the hotspot serves.
     pub roles: &'static [EconomicRole],
     pub requires_craft: bool,
 }
+/// What a district brings to the choice of its hotspots.
+pub struct HotspotGround {
+    pub role: EconomicRole,
+    pub has_water: bool,
+    pub practises_craft: bool,
+}
+/// Weight of any hotspot a district can hold.
+const HOTSPOT_BASE_WEIGHT: f64 = 0.25;
+/// Added weight of a hotspot serving the district's role.
+const HOTSPOT_ROLE_WEIGHT: f64 = 2.4;
+/// Added weight of a hotspot of the craft a city practises.
+const HOTSPOT_CRAFT_WEIGHT: f64 = 1.6;
 
-pub const HOTSPOT_SPECS: &[HotspotSpec] = &[
-    HotspotSpec {
-        kind: HotspotKind::MarketHall,
-        label: "market-hall",
-        area_m2: [1_200., 3_200.],
-        influence_m: 220.,
-        site_preference: UrbanSitePreference::Central,
-        roles: &[EconomicRole::Market, EconomicRole::Provision],
-        requires_craft: false,
-    },
-    HotspotSpec {
-        kind: HotspotKind::GuildHall,
-        label: "guild-hall",
-        area_m2: [900., 2_400.],
-        influence_m: 190.,
-        site_preference: UrbanSitePreference::Central,
-        roles: &[EconomicRole::Workshops, EconomicRole::Market],
-        requires_craft: false,
-    },
-    HotspotSpec {
-        kind: HotspotKind::GrandInn,
-        label: "grand-inn",
-        area_m2: [700., 1_800.],
-        influence_m: 170.,
-        site_preference: UrbanSitePreference::Edge,
-        roles: &[
-            EconomicRole::Households,
-            EconomicRole::Freight,
-            EconomicRole::Market,
-        ],
-        requires_craft: false,
-    },
-    HotspotSpec {
-        kind: HotspotKind::Shrine,
-        label: "shrine",
-        area_m2: [600., 1_600.],
-        influence_m: 180.,
-        site_preference: UrbanSitePreference::HighGround,
-        roles: &[EconomicRole::Learned, EconomicRole::Households],
-        requires_craft: false,
-    },
-    HotspotSpec {
-        kind: HotspotKind::Foundry,
-        label: "foundry",
-        area_m2: [1_100., 2_800.],
-        influence_m: 200.,
-        site_preference: UrbanSitePreference::Edge,
-        roles: &[EconomicRole::Workshops, EconomicRole::Freight],
-        requires_craft: false,
-    },
-    HotspotSpec {
-        kind: HotspotKind::Wharf,
-        label: "wharf",
-        area_m2: [1_000., 2_600.],
-        influence_m: 210.,
-        site_preference: UrbanSitePreference::Waterfront,
-        roles: &[EconomicRole::Freight, EconomicRole::Provision],
-        requires_craft: false,
-    },
-    HotspotSpec {
-        kind: HotspotKind::Scriptorium,
-        label: "scriptorium",
-        area_m2: [800., 2_200.],
-        influence_m: 200.,
-        site_preference: UrbanSitePreference::HighGround,
-        roles: &[EconomicRole::Learned],
-        requires_craft: false,
-    },
-    HotspotSpec {
-        kind: HotspotKind::CraftSanctum,
-        label: "craft-sanctum",
-        area_m2: [900., 2_500.],
-        influence_m: 240.,
-        site_preference: UrbanSitePreference::Central,
-        roles: &[EconomicRole::Learned, EconomicRole::Workshops],
-        requires_craft: true,
-    },
-    HotspotSpec {
-        kind: HotspotKind::Watchhouse,
-        label: "watchhouse",
-        area_m2: [600., 1_400.],
-        influence_m: 160.,
-        site_preference: UrbanSitePreference::Edge,
-        roles: &[EconomicRole::Households, EconomicRole::Freight],
-        requires_craft: false,
-    },
-    HotspotSpec {
-        kind: HotspotKind::Exchange,
-        label: "exchange",
-        area_m2: [1_000., 2_800.],
-        influence_m: 230.,
-        site_preference: UrbanSitePreference::Central,
-        roles: &[EconomicRole::Market, EconomicRole::Freight],
-        requires_craft: false,
-    },
-];
+impl Weighed<HotspotGround> for HotspotFacts {
+    fn weight(&self, g: &HotspotGround) -> f64 {
+        let barred = (self.requires_craft && !g.practises_craft)
+            || (self.site_preference == UrbanSitePreference::Waterfront && !g.has_water);
+        if barred {
+            return 0.;
+        }
+        let role = if self.roles.contains(&g.role) {
+            HOTSPOT_ROLE_WEIGHT
+        } else {
+            0.
+        };
+        let craft = if self.requires_craft {
+            HOTSPOT_CRAFT_WEIGHT
+        } else {
+            0.
+        };
+        HOTSPOT_BASE_WEIGHT + role + craft
+    }
+}
+impl CatalogueItem for HotspotFacts {
+    type Key = HotspotKind;
+    fn entry(&self) -> &Entry<HotspotKind> {
+        &self.entry
+    }
+}
+impl CatalogueKey for HotspotKind {
+    type Item = HotspotFacts;
+    fn catalogue() -> &'static Catalogue<HotspotFacts> {
+        &HOTSPOTS
+    }
+}
+impl Closed for HotspotKind {
+    const KEYS: &'static [Self] = &Self::ALL;
+    fn ordinal(self) -> usize {
+        self as usize
+    }
+}
+
+pub static HOTSPOTS: Catalogue<HotspotFacts> = Catalogue {
+    id: "hotspot",
+    name: "District hotspots",
+    about: "Everyday and specialised places a city district gathers around, each a focal \
+            anchor that carves no large void.",
+    items: &[
+        HotspotFacts {
+            entry: Entry::new(HotspotKind::MarketHall, "Market hall"),
+            area_m2: [1_200., 3_200.],
+            influence_m: 220.,
+            site_preference: UrbanSitePreference::Central,
+            roles: &[EconomicRole::Market, EconomicRole::Provision],
+            requires_craft: false,
+        },
+        HotspotFacts {
+            entry: Entry::new(HotspotKind::GuildHall, "Guild hall"),
+            area_m2: [900., 2_400.],
+            influence_m: 190.,
+            site_preference: UrbanSitePreference::Central,
+            roles: &[EconomicRole::Workshops, EconomicRole::Market],
+            requires_craft: false,
+        },
+        HotspotFacts {
+            entry: Entry::new(HotspotKind::GrandInn, "Grand inn"),
+            area_m2: [700., 1_800.],
+            influence_m: 170.,
+            site_preference: UrbanSitePreference::Edge,
+            roles: &[
+                EconomicRole::Households,
+                EconomicRole::Freight,
+                EconomicRole::Market,
+            ],
+            requires_craft: false,
+        },
+        HotspotFacts {
+            entry: Entry::new(HotspotKind::Shrine, "Shrine"),
+            area_m2: [600., 1_600.],
+            influence_m: 180.,
+            site_preference: UrbanSitePreference::HighGround,
+            roles: &[EconomicRole::Learned, EconomicRole::Households],
+            requires_craft: false,
+        },
+        HotspotFacts {
+            entry: Entry::new(HotspotKind::Foundry, "Foundry"),
+            area_m2: [1_100., 2_800.],
+            influence_m: 200.,
+            site_preference: UrbanSitePreference::Edge,
+            roles: &[EconomicRole::Workshops, EconomicRole::Freight],
+            requires_craft: false,
+        },
+        HotspotFacts {
+            entry: Entry::new(HotspotKind::Wharf, "Wharf"),
+            area_m2: [1_000., 2_600.],
+            influence_m: 210.,
+            site_preference: UrbanSitePreference::Waterfront,
+            roles: &[EconomicRole::Freight, EconomicRole::Provision],
+            requires_craft: false,
+        },
+        HotspotFacts {
+            entry: Entry::new(HotspotKind::Scriptorium, "Scriptorium"),
+            area_m2: [800., 2_200.],
+            influence_m: 200.,
+            site_preference: UrbanSitePreference::HighGround,
+            roles: &[EconomicRole::Learned],
+            requires_craft: false,
+        },
+        HotspotFacts {
+            entry: Entry::new(HotspotKind::CraftSanctum, "Craft sanctum"),
+            area_m2: [900., 2_500.],
+            influence_m: 240.,
+            site_preference: UrbanSitePreference::Central,
+            roles: &[EconomicRole::Learned, EconomicRole::Workshops],
+            requires_craft: true,
+        },
+        HotspotFacts {
+            entry: Entry::new(HotspotKind::Watchhouse, "Watchhouse"),
+            area_m2: [600., 1_400.],
+            influence_m: 160.,
+            site_preference: UrbanSitePreference::Edge,
+            roles: &[EconomicRole::Households, EconomicRole::Freight],
+            requires_craft: false,
+        },
+        HotspotFacts {
+            entry: Entry::new(HotspotKind::Exchange, "Exchange"),
+            area_m2: [1_000., 2_800.],
+            influence_m: 230.,
+            site_preference: UrbanSitePreference::Central,
+            roles: &[EconomicRole::Market, EconomicRole::Freight],
+            requires_craft: false,
+        },
+    ],
+};
 
 impl DemandDelta {
     pub const ZERO: Self = Self {

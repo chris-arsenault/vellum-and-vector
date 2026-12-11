@@ -27,6 +27,7 @@
 //!
 //! | The rule needs | Reach for | Not |
 //! |---|---|---|
+//! | an item of a catalogue, weighed for the place it is drawn for | [`Chance::item`], [`Chance::items`], [`Chance::item_order`] with the item's `Weighed` | a weight table or a slot loop in the process |
 //! | one of several weighed options | [`ticket`], [`Chance::weighted`], [`order`] | the best one, always |
 //! | the next piece of something growing | [`cheapest`] or [`best`] with chance in the score | a fixed order |
 //! | a thing to spread over ground | [`Front::arrivals`], then take what has arrived by now | a contour at a level |
@@ -59,6 +60,7 @@
 
 mod choice;
 mod field;
+mod items;
 mod line;
 mod sampling;
 mod scatter;
