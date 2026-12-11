@@ -161,9 +161,9 @@ fn standalone_refines_an_approach_into_accessible_farms_lots_buildings_and_servi
 fn assert_supported_services(works: &LocalWorks) {
     assert!(!works.sites.is_empty());
     assert!(works.sites.iter().all(|s| !s.service_users.is_empty()
-        && s.kind != ServiceKind::Well
         && s.kind != ServiceKind::Mill
-        && s.kind != ServiceKind::Shrine));
+        && s.kind != ServiceKind::Shrine
+        && s.kind != ServiceKind::CraftWard));
 }
 fn assert_rights(town: &Town, a: &AccessNetwork, h: &Holdings) {
     let roads = union(
@@ -1677,5 +1677,303 @@ fn mixed_use_occupancy_and_unique_odd_even_street_addresses() {
     assert!(
         has_both_parities,
         "expected two-sided streets to carry both odd and even address numbers"
+    );
+}
+
+#[test]
+fn local_works_scales_by_settlement_need_and_deduplicates_inherited_works() {
+    use crate::{
+        civilization::{Place, PlaceKind},
+        urban::{
+            CityCharter, CityProgram, Destination, DestinationKind, DistrictProgram, EconomicRole,
+        },
+    };
+    // 1. Small 55-person hamlet: gets communal works (well / meeting-ground) without urban spam
+    //    (zero schools, zero sanitation, <= 1 market).
+    let mut hamlet = Town::new();
+    hamlet.population.centers[0].census = Some(55);
+    hamlet.population.centers[0].development = 0.22;
+    hamlet.selection = rectangle(Bounds(0., 0., 360., 320.));
+    hamlet.population.centers[0].envelope = rectangle(Bounds(10., 10., 320., 300.));
+    let hu = hamlet.urban();
+    let hi = hamlet.street(&hu, None);
+    let ha = AccessNetwork::generate(&hi, 301, &StreetControls::default()).unwrap();
+    let hh = run_holdings(&hi, &ha, 301, &HoldingControls::default()).unwrap();
+    let hp = run_premises(&hi, &ha, &hh, 301, &PremisesControls::default()).unwrap();
+    let hw = run_works(&hi, &ha, &hh, &hp, 301, &ServiceControls::default()).unwrap();
+    assert!(
+        hw.sites.iter().all(|s| !matches!(
+            s.kind,
+            ServiceKind::School | ServiceKind::Sanitation | ServiceKind::CraftWard
+        )),
+        "55-person non-magical hamlet should not receive schools, urban sanitation, or craft wards: {:?}",
+        hw.sites.iter().map(|s| s.kind).collect::<Vec<_>>()
+    );
+    assert!(
+        hw.sites
+            .iter()
+            .filter(|s| s.kind == ServiceKind::Market)
+            .count()
+            <= 1,
+        "small hamlet should not spawn multiple markets"
+    );
+
+    // 2. Dense city ward (380x320 m): sites realistic bounded counts, deduplicates inherited
+    //    RegionalPlaces (Academy) and CityProgram MajorWorks (Market), and reuses premises
+    //    records cleanly without emitting duplicate building polygons on landmarks.
+    let mut city = Town::new();
+    city.selection = rectangle(Bounds(0., 0., 380., 320.));
+    city.ways.segments.clear();
+    city.farms.tracts.clear();
+    let cid = city.population.centers[0].id;
+    let ward = rectangle(Bounds(10., 10., 370., 310.));
+    city.population.centers[0].center = [190., 160.];
+    city.population.centers[0].envelope = ward.clone();
+    let did = Id::from_name("civic-ward");
+    let layout = CityLayout {
+        districts: vec![District {
+            id: did,
+            settlement: cid,
+            geometry: ward,
+            population: Some(8_500),
+            demand: Demand {
+                housing: 0.90,
+                trade: 0.78,
+                work: 0.70,
+                civic: 0.75,
+                density: 0.88,
+                permeability: 0.80,
+                access: 0.82,
+                ..Default::default()
+            },
+        }],
+        ..Default::default()
+    };
+    let posture = urban::civic_order_spec(CivicOrder::MerchantCouncil).posture;
+    let base_program = CityProgram {
+        charters: vec![CityCharter {
+            settlement: cid,
+            civic_order: CivicOrder::MerchantCouncil,
+            posture,
+            practised_craft: None,
+            causes: vec![],
+        }],
+        districts: vec![DistrictProgram {
+            id: did,
+            settlement: cid,
+            name: None,
+            center: [190., 160.],
+            catchment_m: 200.,
+            role: EconomicRole::Market,
+            social: SocialCharacter::Guild,
+            traits: vec![],
+            civic_order: CivicOrder::MerchantCouncil,
+            posture,
+            demand: layout.districts[0].demand,
+            causes: vec![],
+        }],
+        destinations: vec![],
+    };
+    let u = city.urban();
+    let mut i = city.street(&u, Some(&layout));
+    i.program = Some(&base_program);
+    let a = AccessNetwork::generate(&i, 307, &StreetControls::default()).unwrap();
+    let h = run_holdings(&i, &a, 307, &HoldingControls::default()).unwrap();
+    let p = run_premises(&i, &a, &h, 307, &PremisesControls::default()).unwrap();
+    let w = run_works(&i, &a, &h, &p, 307, &ServiceControls::default()).unwrap();
+
+    // Bounded counts (no 50-market urban spam) and single-authority premises reuse on features().
+    assert!(
+        w.sites
+            .iter()
+            .filter(|s| s.kind == ServiceKind::Market)
+            .count()
+            <= 3,
+        "380x320 m ward should have at most 3 spaced markets"
+    );
+    assert!(
+        w.sites
+            .iter()
+            .filter(|s| s.kind == ServiceKind::School)
+            .count()
+            <= 2,
+        "380x320 m ward should have at most 2 spaced schools"
+    );
+    for (site, feat) in w.sites.iter().zip(w.features()) {
+        if site.premises.is_some() {
+            assert!(
+                matches!(feat.geometry, Geometry::Point { .. }),
+                "building-housed facility {} must publish a point reference instead of duplicating building geometry",
+                site.id
+            );
+        }
+    }
+
+    // Adding an inherited Regional Academy + City MajorWork Market suppresses local School & Market.
+    city.places.sites.push(Place {
+        id: Id::from_name("grand-academy"),
+        kind: PlaceKind::Academy,
+        center: [190., 160.],
+        geometry: rectangle(Bounds(175., 145., 205., 175.)),
+        sponsor: cid,
+        settlement: cid,
+        purpose: "academy".into(),
+        evidence: vec![],
+        access: None,
+        condition: 0.9,
+        name: None,
+    });
+    let mut dedup_program = base_program.clone();
+    dedup_program.destinations.push(Destination {
+        id: Id::from_name("grand-bazaar"),
+        settlement: cid,
+        center: [190., 160.],
+        area_m2: 2400.,
+        kind: DestinationKind::MajorWork,
+        label: "Grand Market Hall".into(),
+        influence_m: 380.,
+        completion: Default::default(),
+        park: false,
+        source: None,
+        cause: String::new(),
+    });
+    let u2 = city.urban();
+    let mut i2 = city.street(&u2, Some(&layout));
+    i2.program = Some(&dedup_program);
+    let w_dedup = run_works(&i2, &a, &h, &p, 307, &ServiceControls::default()).unwrap();
+    assert_eq!(
+        w_dedup
+            .sites
+            .iter()
+            .filter(|s| matches!(s.kind, ServiceKind::School | ServiceKind::Market))
+            .count(),
+        0,
+        "inherited Academy + MajorWork Market should suppress duplicate local schools and markets"
+    );
+}
+
+#[test]
+fn evidenced_magic_craft_wards_appear_only_with_active_craft_or_trait() {
+    use crate::{
+        crafts::Craft,
+        urban::{CityCharter, CityCraft, CityProgram, DistrictProgram, EconomicRole},
+    };
+    let mut city = Town::new();
+    city.selection = rectangle(Bounds(0., 0., 300., 260.));
+    city.ways.segments.clear();
+    city.farms.tracts.clear();
+    let cid = city.population.centers[0].id;
+    let ward = rectangle(Bounds(10., 10., 290., 250.));
+    city.population.centers[0].center = [150., 130.];
+    city.population.centers[0].envelope = ward.clone();
+    let did = Id::from_name("hallowed-ward");
+    let layout = CityLayout {
+        districts: vec![District {
+            id: did,
+            settlement: cid,
+            geometry: ward,
+            population: Some(5_000),
+            demand: Demand {
+                housing: 0.85,
+                trade: 0.55,
+                civic: 0.85,
+                density: 0.84,
+                permeability: 0.78,
+                access: 0.80,
+                ..Default::default()
+            },
+        }],
+        ..Default::default()
+    };
+    let posture = urban::civic_order_spec(CivicOrder::Theocracy).posture;
+    let make_program = |craft: Option<Craft>| CityProgram {
+        charters: vec![CityCharter {
+            settlement: cid,
+            civic_order: CivicOrder::Theocracy,
+            posture,
+            practised_craft: craft.map(|c| CityCraft {
+                craft: c,
+                strength: 0.85,
+                source: Some(Id::from_name("sanctum")),
+                cause: "sanctum".into(),
+            }),
+            causes: vec![],
+        }],
+        districts: vec![DistrictProgram {
+            id: did,
+            settlement: cid,
+            name: None,
+            center: [150., 130.],
+            catchment_m: 160.,
+            role: EconomicRole::Learned,
+            social: SocialCharacter::Guild,
+            traits: vec![],
+            civic_order: CivicOrder::Theocracy,
+            posture,
+            demand: layout.districts[0].demand,
+            causes: vec![],
+        }],
+        destinations: vec![],
+    };
+
+    let u = city.urban();
+    let plain_prog = make_program(None);
+    let mut i_plain = city.street(&u, Some(&layout));
+    i_plain.program = Some(&plain_prog);
+    let a_plain = AccessNetwork::generate(&i_plain, 313, &StreetControls::default()).unwrap();
+    let h_plain = run_holdings(&i_plain, &a_plain, 313, &HoldingControls::default()).unwrap();
+    let p_plain = run_premises(
+        &i_plain,
+        &a_plain,
+        &h_plain,
+        313,
+        &PremisesControls::default(),
+    )
+    .unwrap();
+    let w_plain = run_works(
+        &i_plain,
+        &a_plain,
+        &h_plain,
+        &p_plain,
+        313,
+        &ServiceControls::default(),
+    )
+    .unwrap();
+    assert!(
+        w_plain
+            .sites
+            .iter()
+            .all(|s| s.kind != ServiceKind::CraftWard),
+        "non-magical ward must emit zero CraftWard facilities"
+    );
+
+    let magic_prog = make_program(Some(Craft::Hallowed));
+    let mut i_magic = city.street(&u, Some(&layout));
+    i_magic.program = Some(&magic_prog);
+    let a_magic = AccessNetwork::generate(&i_magic, 313, &StreetControls::default()).unwrap();
+    let h_magic = run_holdings(&i_magic, &a_magic, 313, &HoldingControls::default()).unwrap();
+    let p_magic = run_premises(
+        &i_magic,
+        &a_magic,
+        &h_magic,
+        313,
+        &PremisesControls::default(),
+    )
+    .unwrap();
+    let w_magic = run_works(
+        &i_magic,
+        &a_magic,
+        &h_magic,
+        &p_magic,
+        313,
+        &ServiceControls::default(),
+    )
+    .unwrap();
+    assert!(
+        w_magic
+            .sites
+            .iter()
+            .any(|s| s.kind == ServiceKind::CraftWard && s.craft == Some(Craft::Hallowed)),
+        "Hallowed-craft ward should emit an evidenced CraftWard facility"
     );
 }

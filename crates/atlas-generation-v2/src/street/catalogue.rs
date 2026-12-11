@@ -7,8 +7,8 @@
 //! continuous demand, terrain, water, wind, and settlement scale.
 
 use super::{
-    Form, Holding, HoldingControls, HoldingUse, Neighborhood, Occupation, Point, PremisesControls,
-    StreetControls, StreetGround, StreetKind,
+    Building, Form, Holding, HoldingControls, HoldingUse, Neighborhood, Occupation, Point,
+    PremisesControls, ServiceControls, ServiceKind, StreetControls, StreetGround, StreetKind,
 };
 use crate::{
     chance::Chance,
@@ -2109,4 +2109,333 @@ fn draw_trade_for_site(
     local
         .weighted(weights, |(t, _)| [*t as u8 as f64, 9.1], |(_, w)| *w)
         .map_or(TradeSpecialty::Baker, |(t, _)| t)
+}
+
+/// Declarative physical catchment, population support, spacing, and role metadata for one
+/// [`ServiceKind`] in `local-works`. Replaces flat hardcoded thresholds and prevents identical
+/// urban checklists from stamping onto hamlets or every city block.
+#[derive(Clone, Copy, Debug)]
+pub struct ServiceSpec {
+    pub kind: ServiceKind,
+    pub label: &'static str,
+    /// Multiplier applied to `ServiceControls::walk_m` for this facility's service catchment.
+    pub reach_mult: f64,
+    /// Baseline population/activity demand required to justify one facility at neutral coverage.
+    pub base_need: f64,
+    /// Minimum separation (m) from any existing facility of the same kind.
+    pub min_spacing_m: f64,
+    /// Minimum local urban density required (`0.0` = allowed in hamlets/villages).
+    pub min_density: f64,
+    /// Minimum settlement/area wealth required (`0.0` = unrestricted).
+    pub min_wealth: f64,
+}
+
+pub const SERVICE_SPECS: [ServiceSpec; 10] = [
+    ServiceSpec {
+        kind: ServiceKind::Well,
+        label: "well",
+        reach_mult: 0.65,
+        base_need: 32.0,
+        min_spacing_m: 95.0,
+        min_density: 0.0,
+        min_wealth: 0.0,
+    },
+    ServiceSpec {
+        kind: ServiceKind::Mill,
+        label: "mill",
+        reach_mult: 2.35,
+        base_need: 120.0,
+        min_spacing_m: 320.0,
+        min_density: 0.0,
+        min_wealth: 0.0,
+    },
+    ServiceSpec {
+        kind: ServiceKind::Market,
+        label: "market",
+        reach_mult: 1.95,
+        base_need: 240.0,
+        min_spacing_m: 290.0,
+        min_density: 0.16,
+        min_wealth: 0.12,
+    },
+    ServiceSpec {
+        kind: ServiceKind::Workshop,
+        label: "public-workshop",
+        reach_mult: 1.75,
+        base_need: 210.0,
+        min_spacing_m: 260.0,
+        min_density: 0.22,
+        min_wealth: 0.0,
+    },
+    ServiceSpec {
+        kind: ServiceKind::Sanitation,
+        label: "sanitation",
+        reach_mult: 1.05,
+        base_need: 140.0,
+        min_spacing_m: 155.0,
+        min_density: 0.52,
+        min_wealth: 0.0,
+    },
+    ServiceSpec {
+        kind: ServiceKind::Shrine,
+        label: "shrine",
+        reach_mult: 1.65,
+        base_need: 150.0,
+        min_spacing_m: 240.0,
+        min_density: 0.0,
+        min_wealth: 0.0,
+    },
+    ServiceSpec {
+        kind: ServiceKind::School,
+        label: "school",
+        reach_mult: 2.50,
+        base_need: 420.0,
+        min_spacing_m: 380.0,
+        min_density: 0.35,
+        min_wealth: 0.28,
+    },
+    ServiceSpec {
+        kind: ServiceKind::Common,
+        label: "meeting-ground",
+        reach_mult: 1.50,
+        base_need: 55.0,
+        min_spacing_m: 210.0,
+        min_density: 0.0,
+        min_wealth: 0.0,
+    },
+    ServiceSpec {
+        kind: ServiceKind::Watchpost,
+        label: "watchhouse",
+        reach_mult: 2.00,
+        base_need: 160.0,
+        min_spacing_m: 280.0,
+        min_density: 0.14,
+        min_wealth: 0.0,
+    },
+    ServiceSpec {
+        kind: ServiceKind::CraftWard,
+        label: "craft-ward",
+        reach_mult: 1.85,
+        base_need: 110.0,
+        min_spacing_m: 270.0,
+        min_density: 0.0,
+        min_wealth: 0.0,
+    },
+];
+
+pub fn service_spec(kind: ServiceKind) -> &'static ServiceSpec {
+    &SERVICE_SPECS[kind as usize]
+}
+
+/// Resolve the evidenced magic craft active in a neighborhood (either city charter craft or an
+/// active magic `DistrictTrait`). Returns `None` on non-magical towns/districts.
+pub fn evidenced_local_craft(area: &Neighborhood) -> Option<Craft> {
+    if let Some(c) = area.practised_craft {
+        return Some(c);
+    }
+    for &t in &area.traits {
+        match t {
+            DistrictTrait::FireHearth => return Some(Craft::Fire),
+            DistrictTrait::AuroraSpire => return Some(Craft::Aurora),
+            DistrictTrait::PressureVault => return Some(Craft::Pressure),
+            DistrictTrait::Ossuary => return Some(Craft::Salt),
+            DistrictTrait::Greenwood => return Some(Craft::Greenwood),
+            DistrictTrait::Veil => return Some(Craft::Veil),
+            DistrictTrait::HallowedGround => return Some(Craft::Hallowed),
+            _ => (),
+        }
+    }
+    None
+}
+
+/// Civic/social/premises affinity multiplier for siting one [`ServiceKind`] on a specific lot
+/// and optional Phase 6 [`Building`]. Never branches on district IDs.
+pub fn service_affinity(
+    kind: ServiceKind,
+    area: &Neighborhood,
+    lot: &Holding,
+    building: Option<&Building>,
+    c: &ServiceControls,
+) -> f64 {
+    let pkind = building.and_then(|b| b.premises_kind);
+    let site_mult = service_site_bonus(kind, lot, pkind);
+    let area_mult = service_area_bonus(kind, area, c);
+    site_mult * area_mult
+}
+
+fn service_site_bonus(kind: ServiceKind, lot: &Holding, pkind: Option<PremisesKind>) -> f64 {
+    match kind {
+        ServiceKind::Well => {
+            if lot.square_facing || lot.use_kind == HoldingUse::Court {
+                1.55
+            } else {
+                1.0
+            }
+        }
+        ServiceKind::Market => {
+            let loc = if lot.square_facing {
+                2.40
+            } else if lot.corner {
+                1.35
+            } else {
+                0.65
+            };
+            let bld = if matches!(
+                pkind,
+                Some(PremisesKind::CountingHouse | PremisesKind::GrandInn)
+            ) {
+                1.45
+            } else {
+                1.0
+            };
+            loc * bld
+        }
+        ServiceKind::Workshop => {
+            if matches!(pkind, Some(PremisesKind::Guildhall | PremisesKind::Foundry)) {
+                1.85
+            } else {
+                1.0
+            }
+        }
+        ServiceKind::Shrine => {
+            let bld = if matches!(pkind, Some(PremisesKind::ShrineHall)) {
+                2.20
+            } else {
+                1.0
+            };
+            bld * if lot.square_facing { 1.30 } else { 1.0 }
+        }
+        ServiceKind::School => match pkind {
+            Some(PremisesKind::AcademyHall) => 2.40,
+            Some(PremisesKind::CivicHall | PremisesKind::Guildhall) => 1.20,
+            _ => 1.0,
+        },
+        ServiceKind::Common => {
+            if lot.square_facing {
+                2.00
+            } else {
+                1.0
+            }
+        }
+        ServiceKind::Watchpost => {
+            if matches!(pkind, Some(PremisesKind::CivicHall)) {
+                1.45
+            } else {
+                1.0
+            }
+        }
+        ServiceKind::CraftWard => {
+            let bld = if matches!(pkind, Some(PremisesKind::CraftSanctuary)) {
+                2.40
+            } else {
+                1.0
+            };
+            bld * if lot.square_facing || lot.corner {
+                1.35
+            } else {
+                1.0
+            }
+        }
+        ServiceKind::Mill => {
+            if matches!(
+                pkind,
+                Some(PremisesKind::Foundry | PremisesKind::ArtisanWorkshop)
+            ) {
+                1.25
+            } else {
+                1.0
+            }
+        }
+        ServiceKind::Sanitation => 1.0,
+    }
+}
+
+fn service_area_bonus(kind: ServiceKind, area: &Neighborhood, c: &ServiceControls) -> f64 {
+    match kind {
+        ServiceKind::Well => {
+            let ten = if area.social == Some(SocialCharacter::Tenements) {
+                1.30
+            } else {
+                1.0
+            };
+            let spr = if area.traits.contains(&DistrictTrait::Spring) {
+                1.50
+            } else {
+                1.0
+            };
+            ten * spr
+        }
+        ServiceKind::Market => {
+            if area.civic_order == CivicOrder::MerchantCouncil
+                || area.social == Some(SocialCharacter::Guild)
+            {
+                1.35
+            } else {
+                1.0
+            }
+        }
+        ServiceKind::Workshop => {
+            if area.social == Some(SocialCharacter::Guild) {
+                1.40
+            } else {
+                1.0
+            }
+        }
+        ServiceKind::Sanitation => {
+            let ten = if area.social == Some(SocialCharacter::Tenements) {
+                1.45
+            } else {
+                1.0
+            };
+            let plan = if area.posture.planned_order >= 0.55 {
+                1.25
+            } else {
+                1.0
+            };
+            ten * plan
+        }
+        ServiceKind::Shrine => {
+            if area.civic_order == CivicOrder::Theocracy
+                || area.traits.contains(&DistrictTrait::HallowedGround)
+            {
+                1.65
+            } else {
+                1.0
+            }
+        }
+        ServiceKind::School => {
+            let soc = if matches!(
+                area.social,
+                Some(SocialCharacter::Estates | SocialCharacter::Guild)
+            ) {
+                1.30
+            } else {
+                1.0
+            };
+            soc * (0.75 + 0.55 * c.civic)
+        }
+        ServiceKind::Common => {
+            if matches!(
+                area.civic_order,
+                CivicOrder::Freehold | CivicOrder::CouncilOfElders | CivicOrder::Democracy
+            ) || area.social == Some(SocialCharacter::FreeCommons)
+            {
+                1.45
+            } else {
+                1.0
+            }
+        }
+        ServiceKind::Watchpost => {
+            let ord = if matches!(
+                area.civic_order,
+                CivicOrder::Autocracy | CivicOrder::PrincelySeat | CivicOrder::SlaveHolding
+            ) {
+                1.35
+            } else {
+                1.0
+            };
+            ord * (0.65 + 1.15 * area.posture.fortification)
+        }
+        ServiceKind::CraftWard | ServiceKind::Mill => 1.0,
+    }
 }

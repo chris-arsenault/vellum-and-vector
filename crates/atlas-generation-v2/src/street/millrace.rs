@@ -241,12 +241,22 @@ fn trace(
     {
         return Ok(None);
     }
+    let mut coords = vec![Position::XY(ends[0])];
+    // Add gentle smooth transition stations on longer headrace/tailrace legs instead of a stark
+    // 3-point V-bend, while keeping the wheel strictly at the mill wall.
+    for (a, b) in [(ends[0], wheel), (wheel, ends[1])] {
+        if distance(a, b) > 18.0 {
+            let mid = between(a, b, 0.5);
+            let bend = [
+                0.75 * mid[0] + 0.25 * wheel[0],
+                0.75 * mid[1] + 0.25 * wheel[1],
+            ];
+            coords.push(Position::XY(bend));
+        }
+        coords.push(Position::XY(b));
+    }
     let channel = Geometry::LineString {
-        coordinates: vec![
-            Position::XY(ends[0]),
-            Position::XY(wheel),
-            Position::XY(ends[1]),
-        ],
+        coordinates: coords,
     };
     let len = k.length(&channel)?;
     if len > 180. || len < 5. || !k.relation(selection, &channel, Predicate::Covers)? {
@@ -348,7 +358,10 @@ impl MillSite<'_> {
                 self.holdings
                     .lots
                     .iter()
-                    .filter(|l| l.id != self.lot.id)
+                    .filter(|l| {
+                        l.id != self.lot.id
+                            && !matches!(l.use_kind, HoldingUse::Common | HoldingUse::Court)
+                    })
                     .map(|l| &l.geometry),
             )
             .chain(self.premises.buildings.iter().map(|b| &b.approach))

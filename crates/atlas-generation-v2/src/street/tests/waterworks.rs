@@ -107,7 +107,6 @@ fn works_inputs(
 }
 fn request_mill() -> ServiceControls {
     ServiceControls {
-        permit_water_works: true,
         requests: vec![FacilityRequest {
             id: Id::from_name("flour mill"),
             kind: ServiceKind::Mill,
@@ -162,7 +161,7 @@ fn a_requested_mill_diverts_and_returns_part_of_a_real_stream_under_gravity() {
     assert!(t.water.landforms.is_empty() && t.water.reaches[0].downstream.is_none());
 }
 #[test]
-fn a_millrace_requires_permission_fall_and_an_unobstructed_right_to_water() {
+fn a_millrace_requires_fall_and_an_unobstructed_right_to_water() {
     let mut t = mill_town();
     let c = request_mill();
     {
@@ -170,18 +169,6 @@ fn a_millrace_requires_permission_fall_and_an_unobstructed_right_to_water() {
         u.height = &|p| Ok(12. + p[1] * 0.06);
         let i = t.street(&u, None);
         let (mut a, h, p) = works_inputs(&t, &i, HoldingUse::WorkYard);
-        assert!(run_works(
-            &i,
-            &a,
-            &h,
-            &p,
-            6,
-            &ServiceControls {
-                permit_water_works: false,
-                ..c.clone()
-            }
-        )
-        .is_err());
         let mut uphill = c.clone();
         let race = uphill.requests[0].race.as_mut().unwrap();
         std::mem::swap(&mut race.intake, &mut race.return_to);

@@ -228,18 +228,18 @@ fn feature_symbol(feature: &MapFeature, real_scale: bool) -> Option<Symbol> {
         "majorWork" => (Layer::Mark, 14., "#1d1d1d"),
         "cityPlace" => (Layer::Mark, 4., "#853c55"),
         "market" | "meeting-ground" => (Layer::Square, 0., "#ece2c6"),
-        "shrine" | "school" | "watchhouse" | "public-workshop" | "mill" | "well" | "sanitation" => {
-            (
-                Layer::Mark,
-                5.,
-                match feature.kind.as_str() {
-                    "shrine" | "school" | "watchhouse" => "#3e5f8a",
-                    "well" => "#2f7fa3",
-                    "sanitation" => "#6b7b57",
-                    _ => "#8b5a2b",
-                },
-            )
-        }
+        "shrine" | "school" | "watchhouse" | "public-workshop" | "mill" | "well" | "sanitation"
+        | "craft-ward" => (
+            Layer::Mark,
+            5.,
+            match feature.kind.as_str() {
+                "shrine" | "school" | "watchhouse" => "#3e5f8a",
+                "well" => "#2f7fa3",
+                "sanitation" => "#6b7b57",
+                "craft-ward" => "#7b4b94",
+                _ => "#8b5a2b",
+            },
+        ),
         "house" => (Layer::Building, 0., roof("residential")),
         "shop" | "inn" | "warehouse" | "workshop" => (Layer::Building, 0., roof("economic")),
         "institution" => (Layer::Building, 0., roof("civic")),

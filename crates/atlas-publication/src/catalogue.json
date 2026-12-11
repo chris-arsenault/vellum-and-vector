@@ -267,6 +267,7 @@
     ["school", "landmarks", "Schools", "Local services"],
     ["meeting-ground", "landmarks", "Meeting grounds", "Local services"],
     ["watchhouse", "landmarks", "Watchhouses", "Local services"],
+    ["craft-ward", "landmarks", "Craft wards", "Local services"],
 
     ["house", "buildings", "Houses", "Buildings"],
     ["shop", "buildings", "Shops", "Buildings"],
