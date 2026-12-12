@@ -74,6 +74,7 @@ function describes(schema: Schema, value: JsonValue, defs: Defs): boolean {
 /** The fixed values a schema allows, each with its description. */
 export function options(schema: Schema, defs: Defs): { value: string; about?: string }[] {
   const target = resolve(schema, defs).schema;
+  if (target.const !== undefined) return [{ value: String(target.const), about: about(target) }];
   if (Array.isArray(target.enum)) return target.enum.map((value) => ({ value: String(value) }));
   const choices = (target.oneOf ?? target.anyOf ?? []) as Schema[];
   return choices.flatMap((choice) => {
@@ -100,8 +101,9 @@ const UNITS: Record<string, string> = {
 };
 /** A field's label from its serialized name, with its unit: `heightM` → height (m). */
 export function label(field: string): string {
-  const words = field
-    .replace(/_/g, " ")
+  // A namespaced key ("trait.veil-discontinuity") reads by its last part.
+  const words = (field.split(".").pop() ?? field)
+    .replace(/[_-]/g, " ")
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
     .toLowerCase()
     .split(" ")

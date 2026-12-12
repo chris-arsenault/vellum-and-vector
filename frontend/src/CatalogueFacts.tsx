@@ -57,8 +57,8 @@ function Fields({
             <dt title={meaning}>{label(field)}</dt>
             <dd>
               <Value value={value} schema={property} ctx={ctx} />
-              {meaning && <small>{meaning}</small>}
             </dd>
+            {meaning && <dd className="catalogue-gloss">{meaning}</dd>}
           </div>
         );
       })}

@@ -42,7 +42,11 @@ export function InputFields({ value, schema, defs, onChange }: Omit<FieldProps, 
 function InputField(props: FieldProps) {
   const { field, schema, defs } = props;
   const meaning = about(schema);
-  const target = branchFor(schema, props.value, defs).schema;
+  // An optional value is edited through what it holds when present; "none" clears it.
+  // A choice of plain values keeps every choice, not only the one now chosen.
+  const present = withoutNull(schema, defs);
+  const target =
+    options(present, defs).length > 1 ? present : branchFor(present, props.value, defs).schema;
   return (
     <label className="catalogue-input" title={meaning}>
       <span>{label(field)}</span>
@@ -53,11 +57,15 @@ function InputField(props: FieldProps) {
 }
 
 function Control(props: FieldProps & { nullable: boolean }) {
-  const { value, schema, defs, onChange } = props;
+  const { value, schema, defs, nullable, onChange } = props;
   const choices = options(schema, defs);
   if (choices.length > 0)
     return (
-      <select value={String(value)} onChange={(event) => onChange(event.target.value)}>
+      <select
+        value={value === null ? "" : String(value)}
+        onChange={(event) => onChange(event.target.value === "" ? null : event.target.value)}
+      >
+        {nullable && <option value="">none</option>}
         {choices.map((choice) => (
           <option key={choice.value} value={choice.value} title={choice.about}>
             {label(choice.value)}
@@ -160,6 +168,17 @@ function KeySet({
       ))}
     </div>
   );
+}
+
+/** A schema with its null choice taken out, so an absent value still shows its control. */
+function withoutNull(schema: Schema, defs: Defs): Schema {
+  const outer = resolve(schema, defs).schema;
+  const choices = (outer.anyOf ?? outer.oneOf) as Schema[] | undefined;
+  const present = choices?.filter((choice) => choice.type !== "null");
+  if (!present || present.length === choices?.length) return schema;
+  return present.length === 1
+    ? present[0]
+    : ({ ...outer, anyOf: present, oneOf: undefined } as Schema);
 }
 
 function allowsNull(schema: Schema): boolean {
