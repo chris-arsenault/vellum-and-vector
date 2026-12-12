@@ -615,7 +615,7 @@ fn build_substrate_ranges(ctx: &BlendCtx<'_>, out: &mut Cultures) -> Result<(), 
             });
             for f in &mut out.folk {
                 if f.family == exp_fam.id && f.voice.substrate.is_none() {
-                    f.voice.substrate = Some(old_fam.voice.culture.clone());
+                    f.voice.substrate = Some(old_fam.voice.culture);
                 }
             }
         }
@@ -655,7 +655,7 @@ fn add_conquest_substrates(ctx: &BlendCtx<'_>, out: &mut Cultures) -> Result<(),
         if k.area(&geom)? / 1e6 < MIN_AREA_KM2 * 0.2 {
             continue;
         }
-        let sub_voice = out.get_folk(sub_id).map(|f| f.voice.culture.clone());
+        let sub_voice = out.get_folk(sub_id).map(|f| f.voice.culture);
         out.ranges.push(CultureRange {
             id: child(place.id, &format!("conquest-substrate-{sub_id}")),
             culture: sub_id,

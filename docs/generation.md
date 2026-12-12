@@ -609,11 +609,12 @@ gazetteer in `atlas-generation-v2`, which gives each kind one treatment:
 Each product publishes a kind on its subject's layer: a river's plains, mouths and falls
 on Rivers, a basin's flats and old shores on Lakes, ice and its relicts
 on Ice, coastlines and shore forms on Land and coasts, currents on Oceans and seas. The
-publication catalogue (`atlas-publication/src/catalogue.json`) gives every delivered
-kind its layer, group and label, and a reader finds it under layer, then group. A
-generated map that publishes a kind the catalogue does not deliver fails. The layer
-registry (`atlas-publication/src/layers.rs`) declares the delivered layers in the order
-readers meet them.
+feature-kind catalogue (`FEATURE_KINDS`, read from `atlas-publication/src/catalogue.json`)
+keys every kind by its layer and kind and gives it a group, a label and, for a kind drawn
+at its true size, that size; a reader finds it under layer, then group. A generated map
+that publishes a kind the catalogue does not deliver fails. The layer catalogue
+(`LAYERS` in `atlas-publication/src/layers.rs`) declares the layers in the order readers
+meet them.
 
 Places of a joining class (ranges, forests, deserts, marshes, fungal canopies) that lie
 within the class's distance of each other join into one named place. A record with none

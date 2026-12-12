@@ -3,24 +3,22 @@
 //! storeys, plot sizes, and house numbering along a street. Generation lays towns with these
 //! rules and the town tools apply the same rules to what a creator adds.
 mod addresses;
-#[allow(
-    clippy::disallowed_types,
-    reason = "this module declares the published settlement identities"
-)]
-pub mod places;
 mod uses;
 
 pub use addresses::{
     address, numbers, numbers_around, same_street, AddressMatch, AddressQuery, Side,
 };
-pub use places::BuildingFunction;
-pub use uses::{household, Trade, Use};
+pub use uses::{
+    BuildingFunction, BuildingFunctionFacts, Footprint, Occupants, Storeys, Use, UseFacts,
+    BUILDING_FUNCTIONS, USES,
+};
+
+use atlas_catalogue::{Catalogue, CatalogueItem, CatalogueKey, Closed, Entry};
+use serde::{Deserialize, Serialize};
 
 /// How big a place is, read from its people. Village, town and city are one kind at
 /// different density (ADR 0016).
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Size {
     Farmstead,
     Hamlet,
@@ -28,31 +26,181 @@ pub enum Size {
     Town,
     City,
 }
-// People at or above which a place counts as each size.
-const HAMLET_PEOPLE: f64 = 30.0;
-const VILLAGE_PEOPLE: f64 = 150.0;
-const TOWN_PEOPLE: f64 = 1_000.0;
-const CITY_PEOPLE: f64 = 8_000.0;
-impl Size {
-    pub fn of(people: f64) -> Self {
-        if people >= CITY_PEOPLE {
-            Self::City
-        } else if people >= TOWN_PEOPLE {
-            Self::Town
-        } else if people >= VILLAGE_PEOPLE {
-            Self::Village
-        } else if people >= HAMLET_PEOPLE {
-            Self::Hamlet
-        } else {
-            Self::Farmstead
+/// A value for each size of place.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct BySize<T> {
+    pub farmstead: T,
+    pub hamlet: T,
+    pub village: T,
+    pub town: T,
+    pub city: T,
+}
+impl<T: Copy> BySize<T> {
+    /// The same value at every size.
+    pub const fn all(value: T) -> Self {
+        Self {
+            farmstead: value,
+            hamlet: value,
+            village: value,
+            town: value,
+            city: value,
+        }
+    }
+    pub fn of(&self, size: Size) -> T {
+        match size {
+            Size::Farmstead => self.farmstead,
+            Size::Hamlet => self.hamlet,
+            Size::Village => self.village,
+            Size::Town => self.town,
+            Size::City => self.city,
         }
     }
 }
+/// Frontage and depth of an ordinary plot in metres.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct Plot {
+    pub frontage: f64,
+    pub depth: f64,
+}
+#[derive(Serialize)]
+pub struct SizeFacts {
+    #[serde(flatten)]
+    pub entry: Entry<Size>,
+    /// People at or above which a place counts as this size.
+    pub people: f64,
+    /// The longest water a place of this size bridges; a street meets wider water and ends.
+    pub bridge_span: f64,
+    pub plot: Plot,
+    /// Ground left between a building's front and its plot's street edge.
+    pub setback: f64,
+    /// The share of a plot's frontage a building fills at most.
+    pub fill: f64,
+    /// People to a household; city households crowd more into each house.
+    pub household: f64,
+    /// How deep a house runs back from its street.
+    pub house_depth: f64,
+    /// Storeys of a building whose height follows the place.
+    pub storeys: u32,
+}
+impl CatalogueItem for SizeFacts {
+    type Key = Size;
+    fn entry(&self) -> &Entry<Size> {
+        &self.entry
+    }
+}
+impl CatalogueKey for Size {
+    type Item = SizeFacts;
+    fn catalogue() -> &'static Catalogue<SizeFacts> {
+        &SIZES
+    }
+}
+impl Closed for Size {
+    const KEYS: &'static [Self] = &[
+        Self::Farmstead,
+        Self::Hamlet,
+        Self::Village,
+        Self::Town,
+        Self::City,
+    ];
+    fn ordinal(self) -> usize {
+        self as usize
+    }
+}
+impl Size {
+    /// The size a place of this many people counts as.
+    pub fn of(people: f64) -> Self {
+        SIZES
+            .iter()
+            .rev()
+            .find(|size| people >= size.people)
+            .map_or(Self::Farmstead, CatalogueItem::key)
+    }
+}
+pub static SIZES: Catalogue<SizeFacts> = Catalogue {
+    id: "settlement-size",
+    name: "Settlement sizes",
+    about: "How big a place is, read from its people, and the plots, streets and bridges \
+            a place of that size lays.",
+    items: &[
+        SizeFacts {
+            entry: Entry::new(Size::Farmstead, "farmstead"),
+            people: 0.0,
+            bridge_span: 12.0,
+            plot: Plot {
+                frontage: 30.0,
+                depth: 40.0,
+            },
+            setback: 4.0,
+            fill: 0.5,
+            household: 5.0,
+            house_depth: 7.0,
+            storeys: 1,
+        },
+        SizeFacts {
+            entry: Entry::new(Size::Hamlet, "hamlet"),
+            people: 30.0,
+            bridge_span: 12.0,
+            plot: Plot {
+                frontage: 20.0,
+                depth: 35.0,
+            },
+            setback: 4.0,
+            fill: 0.55,
+            household: 5.0,
+            house_depth: 7.0,
+            storeys: 1,
+        },
+        SizeFacts {
+            entry: Entry::new(Size::Village, "village"),
+            people: 150.0,
+            bridge_span: 30.0,
+            plot: Plot {
+                frontage: 14.0,
+                depth: 30.0,
+            },
+            setback: 2.0,
+            fill: 0.7,
+            household: 5.0,
+            house_depth: 7.0,
+            storeys: 1,
+        },
+        SizeFacts {
+            entry: Entry::new(Size::Town, "town"),
+            people: 1_000.0,
+            bridge_span: 80.0,
+            plot: Plot {
+                frontage: 8.0,
+                depth: 24.0,
+            },
+            setback: 0.3,
+            fill: 0.96,
+            household: 5.0,
+            house_depth: 9.0,
+            storeys: 2,
+        },
+        SizeFacts {
+            entry: Entry::new(Size::City, "city"),
+            people: 8_000.0,
+            bridge_span: 160.0,
+            plot: Plot {
+                frontage: 6.0,
+                depth: 20.0,
+            },
+            setback: 0.3,
+            fill: 0.96,
+            household: 6.0,
+            house_depth: 9.0,
+            storeys: 3,
+        },
+    ],
+};
 
 /// A street's class, published as its `roadClass`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum StreetClass {
     /// A way as it runs through the built place.
+    #[serde(rename = "mainStreet")]
     Main,
     /// The same way beyond the built edge, out through the fields.
     Road,
@@ -60,121 +208,128 @@ pub enum StreetClass {
     Lane,
     Alley,
 }
-impl StreetClass {
-    pub const ALL: [Self; 5] = [
+#[derive(Serialize)]
+pub struct StreetClassFacts {
+    /// Keyed by the published `roadClass`; named in plain words, for history labels.
+    #[serde(flatten)]
+    pub entry: Entry<StreetClass>,
+    /// The naming work term a street of this class is named with.
+    pub work: &'static str,
+    /// The full width in metres of a street of this class.
+    pub width: BySize<f64>,
+}
+impl CatalogueItem for StreetClassFacts {
+    type Key = StreetClass;
+    fn entry(&self) -> &Entry<StreetClass> {
+        &self.entry
+    }
+}
+impl CatalogueKey for StreetClass {
+    type Item = StreetClassFacts;
+    fn catalogue() -> &'static Catalogue<StreetClassFacts> {
+        &STREET_CLASSES
+    }
+}
+impl Closed for StreetClass {
+    const KEYS: &'static [Self] = &[
         Self::Main,
         Self::Road,
         Self::Street,
         Self::Lane,
         Self::Alley,
     ];
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Main => "mainStreet",
-            Self::Road => "road",
-            Self::Street => "street",
-            Self::Lane => "lane",
-            Self::Alley => "alley",
-        }
-    }
-    pub fn parse(value: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|class| class.as_str() == value)
-    }
-    /// The class in plain words, for history labels.
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Main => "main street",
-            other => other.as_str(),
-        }
-    }
-    /// The naming work term a street of this class is named with.
-    pub fn work(self) -> &'static str {
-        match self {
-            Self::Main | Self::Street => "street",
-            Self::Road => "road",
-            Self::Lane | Self::Alley => "lane",
-        }
-    }
-    /// The full width in metres of a street of this class in a place of `size`.
-    pub fn width(self, size: Size) -> f64 {
-        match (self, size) {
-            (Self::Main, Size::Farmstead | Size::Hamlet) => 4.0,
-            (Self::Main, Size::Village) => 6.0,
-            (Self::Main, Size::Town) => 8.0,
-            (Self::Main, Size::City) => 10.0,
-            (Self::Road, Size::Town | Size::City) => 5.0,
-            (Self::Road, _) => 4.0,
-            (Self::Street, Size::Town | Size::City) => 6.0,
-            (Self::Street, _) => 5.0,
-            (Self::Lane, _) => 3.5,
-            (Self::Alley, _) => 2.5,
-        }
+    fn ordinal(self) -> usize {
+        self as usize
     }
 }
+const fn street(
+    key: StreetClass,
+    name: &'static str,
+    work: &'static str,
+    width: BySize<f64>,
+) -> StreetClassFacts {
+    StreetClassFacts {
+        entry: Entry::new(key, name),
+        work,
+        width,
+    }
+}
+/// Widths of a way that is narrower in a small place than in a town or city.
+const fn town_wider(small: f64, town: f64) -> BySize<f64> {
+    BySize {
+        farmstead: small,
+        hamlet: small,
+        village: small,
+        town,
+        city: town,
+    }
+}
+pub static STREET_CLASSES: Catalogue<StreetClassFacts> = Catalogue {
+    id: "street-class",
+    name: "Street classes",
+    about: "The classes of way a settlement lays, each with its width by the size of place.",
+    items: &[
+        street(
+            StreetClass::Main,
+            "main street",
+            "street",
+            BySize {
+                farmstead: 4.0,
+                hamlet: 4.0,
+                village: 6.0,
+                town: 8.0,
+                city: 10.0,
+            },
+        ),
+        street(StreetClass::Road, "road", "road", town_wider(4.0, 5.0)),
+        street(
+            StreetClass::Street,
+            "street",
+            "street",
+            town_wider(5.0, 6.0),
+        ),
+        street(StreetClass::Lane, "lane", "lane", BySize::all(3.5)),
+        street(StreetClass::Alley, "alley", "lane", BySize::all(2.5)),
+    ],
+};
 
-/// The longest water a place of this size bridges; a street meets wider water and ends.
-pub fn bridge_span(size: Size) -> f64 {
-    match size {
-        Size::Farmstead | Size::Hamlet => 12.0,
-        Size::Village => 30.0,
-        Size::Town => 80.0,
-        Size::City => 160.0,
-    }
-}
 /// A bridge's deck is this much wider than the street it carries, and reaches this far onto
 /// each bank, in metres.
 pub const BRIDGE_MARGIN: f64 = 1.0;
 pub const BRIDGE_LANDING: f64 = 2.0;
-/// Frontage and depth of an ordinary plot in metres, by the size of the place.
-pub fn plot_size(size: Size) -> (f64, f64) {
-    match size {
-        Size::Farmstead => (30.0, 40.0),
-        Size::Hamlet => (20.0, 35.0),
-        Size::Village => (14.0, 30.0),
-        Size::Town => (8.0, 24.0),
-        Size::City => (6.0, 20.0),
-    }
-}
-/// Ground left between a building's front and its plot's street edge.
-pub fn setback(size: Size) -> f64 {
-    match size {
-        Size::City | Size::Town => 0.3,
-        Size::Village => 2.0,
-        Size::Hamlet | Size::Farmstead => 4.0,
-    }
-}
-/// The share of a plot's frontage a building fills at most.
-pub fn fill(size: Size) -> f64 {
-    match size {
-        Size::City | Size::Town => 0.96,
-        Size::Village => 0.7,
-        Size::Hamlet => 0.55,
-        Size::Farmstead => 0.5,
-    }
-}
 /// Ground left between a street's edge and a plot.
 pub const VERGE: f64 = 0.5;
 /// A building's width along its street and depth back from it, fitted to a plot of this
 /// frontage and depth.
 pub fn fitted(use_: Use, size: Size, frontage: f64, depth: f64) -> (f64, f64) {
-    let (wide, deep) = use_.footprint(size);
-    (wide.min(frontage * fill(size)), deep.min(depth * 0.8))
+    let (wide, deep) = use_.item().footprint(size);
+    (wide.min(frontage * size.item().fill), deep.min(depth * 0.8))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use atlas_catalogue::check_closed;
     #[test]
     fn street_classes_round_trip_and_widen_with_the_place() {
-        for class in StreetClass::ALL {
-            assert_eq!(StreetClass::parse(class.as_str()), Some(class));
-        }
-        assert_eq!(StreetClass::parse("trail"), None);
-        assert_eq!(StreetClass::Main.width(Size::Village), 6.0);
-        assert_eq!(StreetClass::Main.width(Size::City), 10.0);
-        assert_eq!(StreetClass::Lane.width(Size::City), 3.5);
-        assert_eq!(StreetClass::Alley.work(), "lane");
-        assert_eq!(StreetClass::Main.label(), "main street");
+        assert_eq!(check_closed::<StreetClass>(), Ok(()));
+        assert_eq!(StreetClass::from_id("mainStreet"), Some(StreetClass::Main));
+        assert_eq!(StreetClass::from_id("trail"), None);
+        let width = |class: StreetClass, size| class.item().width.of(size);
+        assert_eq!(width(StreetClass::Main, Size::Village), 6.0);
+        assert_eq!(width(StreetClass::Main, Size::City), 10.0);
+        assert_eq!(width(StreetClass::Lane, Size::City), 3.5);
+        assert_eq!(StreetClass::Alley.item().work, "lane");
+        assert_eq!(StreetClass::Main.item().name(), "main street");
+    }
+    #[test]
+    fn a_place_takes_its_size_from_its_people() {
+        assert_eq!(check_closed::<Size>(), Ok(()));
+        assert_eq!(Size::of(0.0), Size::Farmstead);
+        assert_eq!(Size::of(29.0), Size::Farmstead);
+        assert_eq!(Size::of(150.0), Size::Village);
+        assert_eq!(Size::of(7_999.0), Size::Town);
+        assert_eq!(Size::of(1e6), Size::City);
     }
     #[test]
     fn buildings_fit_their_plot() {

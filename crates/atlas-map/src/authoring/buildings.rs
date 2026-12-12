@@ -13,9 +13,10 @@ use super::{
 use crate::{
     regions::point,
     spatial::{Overlay, Predicate},
-    town::{fitted, plot_size, setback, Side, Size, Use, VERGE},
+    town::{fitted, Plot, Side, Size, Use, VERGE},
     Geometry, MapFeature, MapRelation, Position,
 };
+use atlas_catalogue::{CatalogueItem, Closed};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -35,7 +36,7 @@ impl Planner<'_> {
         creator: Option<crate::Id>,
     ) -> Result<Draft, String> {
         let (building_id, plot_id) = (new_id(), new_id());
-        let use_ = Use::parse(use_).ok_or_else(|| format!("{use_} is not a building use"))?;
+        let use_ = Use::from_id(use_).ok_or_else(|| format!("{use_} is not a building use"))?;
         let yard = self.empty_yard(Position::xy(x, y))?;
         let anchor = match yard {
             Some(yard) => self.spatial.interior_position(&yard.geometry)?,
@@ -75,7 +76,7 @@ impl Planner<'_> {
             }
             draft.after.extend(made.after);
         }
-        draft.label = labelled(&format!("Place {}", use_.label()), name);
+        draft.label = labelled(&format!("Place {}", use_.item().name()), name);
         Ok(draft)
     }
     /// The building fitted to the empty plot it is placed in, or on a new plot at the street.
@@ -95,7 +96,7 @@ impl Planner<'_> {
                 front.point[1] + direction[1] * along + inward[1] * back,
             ]
         };
-        let back = setback(size);
+        let back = size.item().setback;
         if let Some(yard) = yard {
             let [low, high, near, far] = extent(&yard.geometry, front.point, direction, inward);
             let (wide, deep) = fitted(use_, size, high - low, far - near);
@@ -230,20 +231,21 @@ fn building_attributes(
     [dx, dy]: [f64; 2],
     name: Option<&str>,
 ) -> BTreeMap<String, Value> {
+    let facts = use_.item();
     let mut attributes = BTreeMap::from([
-        ("use".to_string(), Value::from(use_.as_str())),
+        ("use".to_string(), Value::from(facts.id())),
         (
             "buildingFunction".into(),
-            Value::from(use_.building_function().as_str()),
+            Value::from(facts.function.item().id()),
         ),
         ("occupants".into(), occupants(use_, settlement.size).into()),
-        ("storeys".into(), use_.storeys(settlement.size).into()),
+        ("storeys".into(), facts.storeys(settlement.size).into()),
         (
             "rotation".into(),
             ((dy.atan2(dx).to_degrees() * 100.0).round() / 100.0).into(),
         ),
     ]);
-    let keeper = if use_.household() {
+    let keeper = if facts.household {
         "household"
     } else {
         "business"
@@ -254,14 +256,14 @@ fn building_attributes(
     town_attributes(
         &mut attributes,
         settlement,
-        name.is_none().then_some(use_.work()),
+        name.is_none().then_some(facts.work),
     );
     attributes
 }
 /// The plot a building of this use takes: an ordinary plot, or one wide enough for it.
 fn plot_for(use_: Use, size: Size) -> (f64, f64) {
-    let (frontage, depth) = plot_size(size);
-    let (wide, deep) = use_.footprint(size);
+    let Plot { frontage, depth } = size.item().plot;
+    let (wide, deep) = use_.item().footprint(size);
     if wide.is_finite() {
         ((wide + 2.0).max(frontage), (deep + 4.0).max(depth))
     } else {
@@ -269,7 +271,7 @@ fn plot_for(use_: Use, size: Size) -> (f64, f64) {
     }
 }
 fn occupants(use_: Use, size: Size) -> u32 {
-    let base = use_.occupants(size);
+    let base = use_.item().occupants(size);
     if base > 0.0 {
         base.round().max(1.0) as u32
     } else {

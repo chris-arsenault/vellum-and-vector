@@ -4,6 +4,7 @@ mod real_scale;
 mod records;
 mod town;
 
+use atlas_catalogue::Closed;
 use atlas_gis::{
     geometry::NativeGeos,
     map_files::MapFiles,
@@ -22,8 +23,9 @@ use atlas_map::{
     RealScaleKind, RegionScale, SampleWindow, VectorSource,
 };
 use atlas_publication::{
-    catalogue::{presets, style, Catalogue, Layer, MagicKind, MagicSystem},
-    geotiff, heightmap, layers,
+    catalogue::{presets, style, FeatureTypes, Layer, MagicKind, MagicSystem},
+    geotiff, heightmap,
+    layers::{self, LayerId},
     raster::RasterGrid,
     HexSize, Profile,
 };
@@ -247,7 +249,8 @@ pub fn build_hexes(
         size,
     } = spec;
     let origin = [(bounds.0 + bounds.2) / 2.0, (bounds.1 + bounds.3) / 2.0];
-    let grid = HexGrid::from_across_flats(size.across_flats(), origin).map_err(io::Error::other)?;
+    let grid =
+        HexGrid::from_across_flats(size.item().across_flats, origin).map_err(io::Error::other)?;
     let hexes = grid.covering(bounds);
     let owned: Vec<(Geometry, &'static str)> = features
         .iter()
@@ -305,9 +308,9 @@ pub fn build_hexes(
 pub fn default_real_scale(bounds: Bounds, size: HexSize) -> RealScale {
     RealScale {
         kind: RealScaleKind::Ground,
-        hex_size: size.label().into(),
-        across_flats: size.across_flats(),
-        feet: size.feet(),
+        hex_size: size.item().entry.name.into(),
+        across_flats: size.item().across_flats,
+        feet: size.item().feet,
         origin: [(bounds.0 + bounds.2) / 2.0, (bounds.1 + bounds.3) / 2.0],
         triangles_per_edge: 2,
         creator_layers: vec![CreatorLayer::base()],
@@ -428,7 +431,7 @@ fn classify_features(
             depiction: None,
         }],
     }];
-    let catalogue = Catalogue {
+    let feature_types = FeatureTypes {
         layers: vocab,
         magic: &magic,
     };
@@ -437,7 +440,7 @@ fn classify_features(
     for layer in vocab.values() {
         described.insert(
             format!("vector:{}", layer.id),
-            catalogue.available(&layer.id),
+            feature_types.available(&layer.id),
         );
     }
     for f in features {
@@ -447,7 +450,7 @@ fn classify_features(
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
-        let entry = catalogue.describe(short, &f.kind, &attrs);
+        let entry = feature_types.describe(short, &f.kind, &attrs);
         f.type_id = entry.id.clone();
         f.catalog
             .values
@@ -474,11 +477,12 @@ fn publish_spec(
         .iter()
         .find(|s| s.frame.floor.as_deref() == Some("underground"))
         .map(|s| s.id);
+    let below = |id: &str| LayerId::of(id).is_some_and(|l| l.item().underground);
     let mut vocab = layers::builtin();
     vocab.retain(|id, layer| {
         layer.profiles.contains(&spec.profile)
             && layer.vector()
-            && (!layers::underground(id) || underground.is_some())
+            && (!below(id) || underground.is_some())
     });
     let mut described = classify_features(&vocab, &mut spec.features);
 
@@ -486,7 +490,7 @@ fn publish_spec(
     let mut assets = Vec::new();
     for layer in vocab.values() {
         let layer_id = format!("vector:{}", layer.id);
-        let space_id = if layers::underground(&layer.id) {
+        let space_id = if below(&layer.id) {
             underground.unwrap_or(primary_space)
         } else {
             primary_space

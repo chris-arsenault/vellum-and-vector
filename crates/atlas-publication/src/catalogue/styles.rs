@@ -1,4 +1,8 @@
-use crate::Profile;
+use crate::{
+    layers::{LayerFacts, LayerId, Shown, VIEW_PRESETS},
+    Profile,
+};
+use atlas_catalogue::{CatalogueItem, Closed};
 use atlas_map::MapVectorStyle;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -32,7 +36,12 @@ impl Layer {
         )
     }
 }
+/// A map layer's vocabulary item, where the vocabulary declares it.
+fn declared(layer: &Layer) -> Option<&'static LayerFacts> {
+    LayerId::of(&layer.id).map(Closed::item)
+}
 pub fn style(layer: &Layer) -> MapVectorStyle {
+    let declared = declared(layer);
     MapVectorStyle {
         visible: false,
         opacity: if layer.family == "political" {
@@ -40,34 +49,11 @@ pub fn style(layer: &Layer) -> MapVectorStyle {
         } else {
             0.85
         },
-        color: match layer.id.as_str() {
-            "rivers" => "#397d99",
-            "lakes" => "#83b6c5",
-            "roads" => "#ac8553",
-            "geology" => "#9b8c70",
-            _ => &layer.color,
-        }
-        .into(),
-        // Layers that hold named places show their names.
-        labels: matches!(
-            layer.id.as_str(),
-            "settlements"
-                | "pois"
-                | "landmasses"
-                | "oceans"
-                | "lakes"
-                | "rivers"
-                | "ice"
-                | "geology"
-                | "biomes"
-                | "soils"
-                | "wildlife"
-                | "climate"
-                | "cultures"
-                | "realms"
-                | "landmarks"
-                | "magic"
-        ),
+        color: declared
+            .and_then(|l| l.stroke)
+            .unwrap_or(&layer.color)
+            .into(),
+        labels: declared.is_some_and(|l| l.labels),
         min_scale: 0.0,
         // hpc-exempt: named feature classifications and layer presentation metadata, not numerical field storage.
         types: BTreeMap::new(),
@@ -77,36 +63,16 @@ pub fn style(layer: &Layer) -> MapVectorStyle {
         filter: None,
     }
 }
+/// The views a map layer is shown in.
 pub fn presets(layer: &Layer) -> Vec<String> {
-    let overlay = match layer.id.as_str() {
-        "waterworks" | "transportSites" | "landUse" => Some("infrastructure"),
-        "magicPractices" => Some("magical"),
-        "institutions" => Some("cultural"),
-        "historicalEvents" | "ruins" | "faults" => Some(""),
-        _ => None,
-    };
-    [
-        "physical",
-        "political",
-        "cultural",
-        "magical",
-        "infrastructure",
-    ]
-    .into_iter()
-    .filter(|preset| {
-        if let Some(overlay) = overlay {
-            return overlay == *preset;
-        }
-        let families: &[&str] = match *preset {
-            "physical" | "infrastructure" => {
-                &["physical", "water", "magic", "transport", "built", "custom"]
-            }
-            "political" => &["physical", "water", "political", "built"],
-            "cultural" => &["physical", "water", "cultural", "built"],
-            _ => &["physical", "water", "magic"],
-        };
-        families.contains(&layer.family.as_str())
-    })
-    .map(String::from)
-    .collect()
+    let shown = declared(layer).map_or(Shown::ByFamily, |l| l.shown);
+    VIEW_PRESETS
+        .iter()
+        .filter(|view| match shown {
+            Shown::ByFamily => view.families.contains(&layer.family.as_str()),
+            Shown::Only(only) => view.entry.key == only,
+            Shown::Never => false,
+        })
+        .map(CatalogueItem::id)
+        .collect()
 }

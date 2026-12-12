@@ -1,5 +1,6 @@
 //! Physical sampling and the coordinate frame inherited by every generation owner.
 use crate::geology::LocalScale;
+use atlas_catalogue::Closed;
 use atlas_map::Bounds;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -284,7 +285,7 @@ impl Scale {
     pub fn spacing(self, local: Option<LocalScale>) -> f64 {
         if let Some(LocalScale::Street { hex_size } | LocalScale::Ground { hex_size }) = local {
             let triangles = 6. * f64::from(self.hex_edges()).powi(2);
-            return (hex_size.across_flats().powi(2) * 3_f64.sqrt() / 2. / triangles).sqrt();
+            return (hex_size.item().across_flats.powi(2) * 3_f64.sqrt() / 2. / triangles).sqrt();
         }
         let standard = if self.level == 0 {
             200e6

@@ -2,6 +2,7 @@ use super::{error, Draft};
 use crate::authored_maps::{
     catalogue_of, descriptor, publish_terrain, vocabulary, AuthoredProfile, NewMapRequest,
 };
+use atlas_catalogue::Closed;
 use atlas_generation_v2::{
     geology::{Geology, LocalScale, Settings},
     processes::ProcessId,
@@ -15,8 +16,9 @@ use atlas_map::{
     VectorSource,
 };
 use atlas_publication::{
-    catalogue::{Catalogue, Layer},
+    catalogue::{FeatureKindFacts, FeatureTypes, Layer},
     geotiff::{wrapping_grid, Seam},
+    layers::LayerId,
     raster::RasterGrid,
 };
 use serde_json::{json, Value};
@@ -29,12 +31,12 @@ fn layer_catalog(
     layer: &Layer,
     features: &[&MapFeature],
     vocab: &BTreeMap<String, Layer>,
-    catalogue: &Catalogue<'_>,
+    types: &FeatureTypes<'_>,
 ) -> LayerCatalog {
     let mut catalog = catalogue_of(layer, vocab);
     for f in features {
         if !catalog.feature_types.iter().any(|t| t.id == f.type_id) {
-            catalog.feature_types.push(catalogue.describe(
+            catalog.feature_types.push(types.describe(
                 &layer.id,
                 &f.kind,
                 &f.attributes.clone().into_iter().collect(),
@@ -47,7 +49,7 @@ fn layer_catalog(
     // Types stand in the catalogue's order within their layer, so groups read as declared.
     catalog
         .feature_types
-        .sort_by_key(|t| atlas_publication::catalogue::rank(&layer.id, &t.kind));
+        .sort_by_key(|t| FeatureKindFacts::of(&layer.id, &t.kind).map_or(usize::MAX, |k| k.rank));
     if let Some(style) = &mut catalog.default_style {
         // Generated physical and magical structure shows; the ocean and landmass areas and
         // the living layers wait to be switched on.
@@ -289,7 +291,7 @@ fn records(
         "local" => AuthoredProfile::City,
         _ => AuthoredProfile::World,
     });
-    let catalogue = Catalogue {
+    let types = FeatureTypes {
         layers: &vocab,
         magic: &[],
     };
@@ -330,13 +332,13 @@ fn records(
             return Ok(());
         };
         // Every kind a generated map shows is one the catalogue places and labels.
-        if !atlas_publication::catalogue::delivers(layer, kind) {
+        if !FeatureKindFacts::of(layer, kind).is_some_and(|k| !k.historical) {
             return Err(format!(
                 "{owner} publishes {layer}/{kind}, which the catalogue does not hold"
             ));
         }
         let mut attributes = attributes.as_object().cloned().unwrap_or_default();
-        let ty = catalogue.describe(layer, kind, &attributes);
+        let ty = types.describe(layer, kind, &attributes);
         let name = names
             .get(&id)
             .map(|s| s.as_str())
@@ -603,9 +605,10 @@ fn map_descriptor(
                 .as_mut()
                 .expect("descriptor supplies an editing grid");
             grid.kind = atlas_map::RealScaleKind::Ground;
-            grid.hex_size = hex_size.label().into();
-            grid.across_flats = hex_size.across_flats();
-            grid.feet = hex_size.feet();
+            let size = hex_size.item();
+            grid.hex_size = size.entry.name.into();
+            grid.across_flats = size.across_flats;
+            grid.feet = size.feet;
             grid.triangles_per_edge = draft.settings.scale.hex_edges();
         }
         _ => map.real_scale = None,
@@ -667,7 +670,7 @@ pub fn write_pending(
         amendments,
     } = records(draft, k, &map, summits, surface, fidelity).map_err(error)?;
     let vocab = vocabulary(profile);
-    let catalogue = Catalogue {
+    let types = FeatureTypes {
         layers: &vocab,
         magic: &[],
     };
@@ -678,7 +681,7 @@ pub fn write_pending(
     }
     // Layers stand in the order readers meet their subjects.
     let mut grouped: Vec<_> = grouped.into_iter().collect();
-    grouped.sort_by_key(|(id, _)| atlas_publication::layers::order(id));
+    grouped.sort_by_key(|(id, _)| LayerId::of(id).map_or(usize::MAX, Closed::ordinal));
     for (id, features) in grouped {
         let key = id.trim_start_matches("vector:");
         let fallback = Layer {
@@ -694,7 +697,7 @@ pub fn write_pending(
             schema: BTreeMap::new(),
         };
         let layer = vocab.get(key).unwrap_or(&fallback);
-        let catalog = layer_catalog(layer, &features, &vocab, &catalogue);
+        let catalog = layer_catalog(layer, &features, &vocab, &types);
         map.layers.push(MapLayer {
             id,
             name: layer.name.clone(),
@@ -886,7 +889,7 @@ mod tests {
             schema: BTreeMap::new(),
         }
     }
-    fn feature(layer: &str, kind: &str, catalogue: &Catalogue<'_>, n: u8) -> MapFeature {
+    fn feature(layer: &str, kind: &str, types: &FeatureTypes<'_>, n: u8) -> MapFeature {
         MapFeature {
             id: Id::from_name(&format!("{layer} {kind} {n}")),
             space_id: Id::from_name("space"),
@@ -894,7 +897,7 @@ mod tests {
             layer_id: format!("vector:{layer}"),
             name: None,
             kind: kind.into(),
-            type_id: catalogue.describe(layer, kind, &Default::default()).id,
+            type_id: types.describe(layer, kind, &Default::default()).id,
             catalog: MapFeatureCatalog {
                 values: BTreeMap::new(),
                 origin: "generated".into(),
@@ -956,18 +959,18 @@ mod tests {
             ("geology".into(), layer("geology")),
             ("climate".into(), layer("climate")),
         ]);
-        let catalogue = Catalogue {
+        let types = FeatureTypes {
             layers: &vocab,
             magic: &[],
         };
         let cirques: Vec<_> = (0..3)
-            .map(|n| feature("geology", "cirque", &catalogue, n))
+            .map(|n| feature("geology", "cirque", &types, n))
             .collect();
         let catalog = layer_catalog(
             &vocab["geology"],
             &cirques.iter().collect::<Vec<_>>(),
             &vocab,
-            &catalogue,
+            &types,
         );
         let cirque = catalog
             .feature_types
@@ -976,12 +979,12 @@ mod tests {
             .unwrap();
         assert_eq!(cirque.count, 3);
         assert!(catalog.default_style.unwrap().visible);
-        let streamline = [feature("climate", "wind-streamline", &catalogue, 0)];
+        let streamline = [feature("climate", "wind-streamline", &types, 0)];
         let catalog = layer_catalog(
             &vocab["climate"],
             &streamline.iter().collect::<Vec<_>>(),
             &vocab,
-            &catalogue,
+            &types,
         );
         assert_eq!(
             catalog.feature_types.iter().map(|t| t.count).sum::<u32>(),

@@ -15,4 +15,4 @@ pub mod raster;
 pub mod storage;
 pub mod terrain;
 pub mod upload;
-pub use profile::{HexSize, Profile};
+pub use profile::{HexSize, HexSizeFacts, Profile, ProfileFacts, HEX_SIZES, PROFILES};

@@ -7,6 +7,7 @@ use crate::authored_terrain::{
     edit_with as edit_terrain_with, reconform_with, step_with as step_terrain_with, TerrainEdit,
     TerrainHistory, TerrainLog, TerrainOutcome, LAND_LAYER,
 };
+use atlas_catalogue::Closed;
 use atlas_gis::{
     authoring::EditStore, map_files::MapFiles, map_protocol::EditingCall, map_store::MapAccess,
 };
@@ -19,8 +20,8 @@ use atlas_map::{
 };
 use atlas_publication::{
     authored::Terrain,
-    catalogue::{presets, style, Catalogue, Layer},
-    layers,
+    catalogue::{presets, style, FeatureKindFacts, FeatureTypes, Layer},
+    layers::{self, LayerId},
     raster::RasterGrid,
     Profile,
 };
@@ -141,7 +142,7 @@ pub(crate) fn vocabulary(profile: AuthoredProfile) -> BTreeMap<String, Layer> {
     all.retain(|id, layer| {
         layer.profiles.contains(&profile.layers())
             && layer.vector()
-            && !layers::underground(id)
+            && !LayerId::of(id).is_some_and(|l| l.item().underground)
             && id != "hexes"
     });
     all
@@ -166,15 +167,17 @@ fn suggested(layer: &str, kind: &str) -> Vec<GeometryType> {
     }
 }
 pub(crate) fn catalogue_of(layer: &Layer, all: &BTreeMap<String, Layer>) -> LayerCatalog {
-    let catalogue = Catalogue {
+    let types = FeatureTypes {
         layers: all,
         magic: &[],
     };
-    let mut feature_types: Vec<_> = catalogue.available(&layer.id).into_values().collect();
+    let mut feature_types: Vec<_> = types.available(&layer.id).into_values().collect();
     for kind in &mut feature_types {
         kind.geometries = suggested(&layer.id, &kind.kind);
     }
-    feature_types.sort_by_key(|kind| atlas_publication::catalogue::rank(&layer.id, &kind.kind));
+    feature_types.sort_by_key(|kind| {
+        FeatureKindFacts::of(&layer.id, &kind.kind).map_or(usize::MAX, |k| k.rank)
+    });
     let mut properties = BTreeMap::new();
     for key in ["name", "kind"] {
         properties.insert(

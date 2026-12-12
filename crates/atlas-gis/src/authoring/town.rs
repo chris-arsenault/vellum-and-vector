@@ -4,6 +4,7 @@
 //! moved or new building fronts the street of the plot it stands in, else the nearest street.
 use super::{change::Scope, other, EditStore};
 use crate::map_store::FeatureQuery;
+use atlas_catalogue::Closed;
 use atlas_map::{
     authoring::{
         family, holds_address, in_locked_layer, is_building, is_street, is_yard, readdress,
@@ -94,8 +95,8 @@ fn keeper(building: &MapFeature) -> &'static str {
         .attributes
         .get("use")
         .and_then(Value::as_str)
-        .and_then(Use::parse);
-    if use_.is_some_and(Use::household) {
+        .and_then(Use::from_id);
+    if use_.is_some_and(|use_| use_.item().household) {
         "household"
     } else {
         "business"

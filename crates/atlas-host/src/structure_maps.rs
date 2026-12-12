@@ -3,6 +3,7 @@
 //! each level, the street door); it needs no numerical generation, so the host that owns the
 //! map catalogue builds it directly and publishes it as a child of the ground map. The
 //! browser workspace and the LAN service share this path.
+use atlas_catalogue::Closed;
 use atlas_gis::{
     map_files::MapFiles,
     map_store::{FeatureQuery, MapAccess, Page},
@@ -139,9 +140,9 @@ pub fn open_floors<S: MapAccess + Publisher + ?Sized>(
         street: street.as_ref(),
         reference: reference.clone(),
         hex: HexChoice {
-            label: hex.label().into(),
-            across_flats: hex.across_flats(),
-            feet: hex.feet(),
+            label: hex.item().entry.name.into(),
+            across_flats: hex.item().across_flats,
+            feet: hex.item().feet,
         },
         asset_id: format!("{id}:shell"),
     };

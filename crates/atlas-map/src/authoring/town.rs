@@ -15,9 +15,10 @@ use super::{
 };
 use crate::{
     regions::point,
-    town::{bridge_span, Size, StreetClass, BRIDGE_LANDING, BRIDGE_MARGIN},
+    town::{Size, StreetClass, BRIDGE_LANDING, BRIDGE_MARGIN},
     Bounds, Geometry, LayerSource, MapFeature, Position,
 };
+use atlas_catalogue::{CatalogueItem, Closed};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -164,9 +165,10 @@ impl Planner<'_> {
         name: Option<&str>,
         creator: Option<crate::Id>,
     ) -> Result<Draft, String> {
-        let class = StreetClass::parse(class)
+        let class = StreetClass::from_id(class)
             .filter(|class| *class != StreetClass::Road)
-            .ok_or("Choose a main street, street, lane or alley")?;
+            .ok_or("Choose a main street, street, lane or alley")?
+            .item();
         let mut line = vertices(drawn)
             .filter(|points| points.len() >= 2)
             .ok_or("Draw a street of two or more points")?
@@ -180,15 +182,15 @@ impl Planner<'_> {
         if orient_backwards(&line, ends, settlement.centre) {
             line.reverse();
         }
-        let width = class.width(settlement.size);
+        let width = class.width.of(settlement.size);
         let mut attributes = BTreeMap::from([
             ("widths".to_string(), Value::from(vec![width; line.len()])),
-            ("roadClass".into(), class.as_str().into()),
+            ("roadClass".into(), class.id().into()),
         ]);
         town_attributes(
             &mut attributes,
             &settlement,
-            name.is_none().then_some(class.work()),
+            name.is_none().then_some(class.work),
         );
         let roads = self.layer_of("roads")?;
         let geometry = Geometry::LineString { coordinates: line };
@@ -202,7 +204,7 @@ impl Planner<'_> {
             creator,
         )?;
         let street = draft.after[0].geometry.clone();
-        let span = bridge_span(settlement.size);
+        let span = settlement.size.item().bridge_span;
         draft
             .after
             .extend(self.bridges(&street, width, span, new_id, creator)?);
@@ -210,7 +212,7 @@ impl Planner<'_> {
             draft.before.push(self.find(host.id)?.clone());
             draft.after.push(host);
         }
-        draft.label = labelled(&format!("Draw {}", class.label()), name);
+        draft.label = labelled(&format!("Draw {}", class.name()), name);
         Ok(draft)
     }
     /// A bridge wherever the street crosses water the place can span, reaching onto each

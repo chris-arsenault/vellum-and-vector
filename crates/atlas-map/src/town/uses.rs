@@ -1,26 +1,65 @@
 //! What each building is for, its size, who lives in it and how many storeys it has.
 use super::Size;
+use atlas_catalogue::{Catalogue, CatalogueItem, CatalogueKey, Closed, Entry};
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum Trade {
-    Baker,
-    Weaver,
-    Cooper,
-    Tanner,
-    Potter,
-    Carpenter,
-    Butcher,
-    Chandler,
-    Mason,
-    Brewer,
+/// What a building is for, published as its `buildingFunction`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BuildingFunction {
+    Residential,
+    Civic,
+    Economic,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Serialize)]
+pub struct BuildingFunctionFacts {
+    #[serde(flatten)]
+    pub entry: Entry<BuildingFunction>,
+}
+impl CatalogueItem for BuildingFunctionFacts {
+    type Key = BuildingFunction;
+    fn entry(&self) -> &Entry<BuildingFunction> {
+        &self.entry
+    }
+}
+impl CatalogueKey for BuildingFunction {
+    type Item = BuildingFunctionFacts;
+    fn catalogue() -> &'static Catalogue<BuildingFunctionFacts> {
+        &BUILDING_FUNCTIONS
+    }
+}
+impl Closed for BuildingFunction {
+    const KEYS: &'static [Self] = &[Self::Residential, Self::Civic, Self::Economic];
+    fn ordinal(self) -> usize {
+        self as usize
+    }
+}
+pub static BUILDING_FUNCTIONS: Catalogue<BuildingFunctionFacts> = Catalogue {
+    id: "building-function",
+    name: "Building functions",
+    about: "Whether a building houses people, serves the place or earns its keep.",
+    items: &[
+        BuildingFunctionFacts {
+            entry: Entry::new(BuildingFunction::Residential, "Residential"),
+        },
+        BuildingFunctionFacts {
+            entry: Entry::new(BuildingFunction::Civic, "Civic"),
+        },
+        BuildingFunctionFacts {
+            entry: Entry::new(BuildingFunction::Economic, "Economic"),
+        },
+    ],
+};
+
+/// A building's use, published as its `use`. A workshop names its trade.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Use {
     House,
-    Barn,
-    Workshop(Trade),
     Shop,
+    #[serde(rename = "workshop")]
     Craftshop,
+    Barn,
     Inn,
     Tavern,
     Smithy,
@@ -31,182 +70,326 @@ pub enum Use {
     Warehouse,
     Keep,
     Barracks,
+    Bakery,
+    Weaver,
+    Cooper,
+    Tannery,
+    Pottery,
+    Carpenter,
+    Butcher,
+    Chandler,
+    Mason,
+    Brewery,
 }
-impl Use {
-    pub fn building_function(self) -> super::BuildingFunction {
-        use super::BuildingFunction::*;
-        match self {
-            Self::House => Residential,
-            Self::Temple | Self::Hall | Self::Keep | Self::Barracks => Civic,
-            Self::Barn
-            | Self::Workshop(_)
-            | Self::Shop
-            | Self::Craftshop
-            | Self::Inn
-            | Self::Tavern
-            | Self::Smithy
-            | Self::MarketHall
-            | Self::Mill
-            | Self::Warehouse => Economic,
-        }
-    }
-    /// Every use, workshops once per trade.
-    pub fn all() -> impl Iterator<Item = Self> {
-        [
-            Self::House,
-            Self::Shop,
-            Self::Craftshop,
-            Self::Barn,
-            Self::Inn,
-            Self::Tavern,
-            Self::Smithy,
-            Self::Temple,
-            Self::Hall,
-            Self::MarketHall,
-            Self::Mill,
-            Self::Warehouse,
-            Self::Keep,
-            Self::Barracks,
-        ]
-        .into_iter()
-        .chain(Trade::ALL.into_iter().map(Self::Workshop))
-    }
-    /// The published `use` value.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::House => "house",
-            Self::Barn => "barn",
-            Self::Workshop(trade) => trade.as_str(),
-            Self::Shop => "shop",
-            Self::Craftshop => "workshop",
-            Self::Inn => "inn",
-            Self::Tavern => "tavern",
-            Self::Smithy => "smithy",
-            Self::Temple => "temple",
-            Self::Hall => "hall",
-            Self::MarketHall => "marketHall",
-            Self::Mill => "mill",
-            Self::Warehouse => "warehouse",
-            Self::Keep => "keep",
-            Self::Barracks => "barracks",
-        }
-    }
-    pub fn parse(value: &str) -> Option<Self> {
-        Self::all().find(|use_| use_.as_str() == value)
-    }
-    /// The use in plain words, for history labels.
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::MarketHall => "market hall",
-            other => other.as_str(),
-        }
-    }
+/// How a building of a use stands on its plot.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub enum Footprint {
+    /// It fills its plot's frontage, a house deep.
+    Row,
+    /// It stands this wide along its street and this deep back from it, in metres.
+    Set { wide: f64, deep: f64 },
+}
+/// Who lives in a building of a use.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub enum Occupants {
+    /// A household of the place.
+    Household,
+    /// This many people on average.
+    People(f64),
+}
+/// How many storeys a building of a use has.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub enum Storeys {
+    /// As many as the place's buildings have.
+    OfThePlace,
+    Fixed(u32),
+}
+#[derive(Serialize)]
+pub struct UseFacts {
+    /// Keyed by the published `use`; named in plain words, for history labels.
+    #[serde(flatten)]
+    pub entry: Entry<Use>,
+    pub function: BuildingFunction,
     /// The naming work term that names its household or business.
-    pub fn work(self) -> &'static str {
-        match self {
-            Self::House | Self::Barn => "household",
-            Self::Workshop(_) | Self::Shop | Self::Craftshop => "workshop",
-            other => other.as_str(),
-        }
-    }
+    pub work: &'static str,
     /// Whether a household keeps it, rather than a business.
-    pub fn household(self) -> bool {
-        matches!(self, Self::House | Self::Barn)
-    }
-    /// Frontage and depth of the building in metres, before it is fitted to its plot.
-    pub fn footprint(self, size: Size) -> (f64, f64) {
-        let house = if size >= Size::Town { 9.0 } else { 7.0 };
-        match self {
-            Self::House | Self::Workshop(_) | Self::Shop | Self::Craftshop => {
-                (f64::INFINITY, house)
-            }
-            Self::Barn => (10.0, 14.0),
-            Self::Inn => (14.0, 12.0),
-            Self::Tavern | Self::Smithy => (10.0, 9.0),
-            Self::Temple => (12.0, 24.0),
-            Self::Hall => (16.0, 12.0),
-            Self::MarketHall => (20.0, 10.0),
-            Self::Mill => (10.0, 10.0),
-            Self::Warehouse => (16.0, 14.0),
-            Self::Keep => (22.0, 22.0),
-            Self::Barracks => (30.0, 12.0),
+    pub household: bool,
+    /// Its frontage and depth before it is fitted to its plot.
+    pub footprint: Footprint,
+    pub occupants: Occupants,
+    pub storeys: Storeys,
+}
+impl UseFacts {
+    /// Frontage and depth of the building in metres in a place of `size`, before it is
+    /// fitted to its plot.
+    pub fn footprint(&self, size: Size) -> (f64, f64) {
+        match self.footprint {
+            Footprint::Row => (f64::INFINITY, size.item().house_depth),
+            Footprint::Set { wide, deep } => (wide, deep),
         }
     }
-    /// How many people live in it on average.
-    pub fn occupants(self, size: Size) -> f64 {
-        match self {
-            Self::House | Self::Workshop(_) | Self::Shop | Self::Craftshop => household(size),
-            Self::Inn | Self::Tavern | Self::Smithy | Self::Mill => 5.0,
-            Self::Temple | Self::Hall => 2.0,
-            Self::Keep => 20.0,
-            Self::Barracks => 40.0,
-            Self::Barn | Self::MarketHall | Self::Warehouse => 0.0,
+    /// How many people live in it on average in a place of `size`.
+    pub fn occupants(&self, size: Size) -> f64 {
+        match self.occupants {
+            Occupants::Household => size.item().household,
+            Occupants::People(people) => people,
         }
     }
-    pub fn storeys(self, size: Size) -> u32 {
-        match (self, size) {
-            (Self::Keep, _) => 3,
-            (Self::Barn | Self::Temple | Self::MarketHall | Self::Mill, _) => 1,
-            (_, Size::City) => 3,
-            (_, Size::Town) => 2,
-            _ => 1,
+    pub fn storeys(&self, size: Size) -> u32 {
+        match self.storeys {
+            Storeys::OfThePlace => size.item().storeys,
+            Storeys::Fixed(storeys) => storeys,
         }
     }
 }
-impl Trade {
-    pub const ALL: [Self; 10] = [
-        Self::Baker,
+impl CatalogueItem for UseFacts {
+    type Key = Use;
+    fn entry(&self) -> &Entry<Use> {
+        &self.entry
+    }
+}
+impl CatalogueKey for Use {
+    type Item = UseFacts;
+    fn catalogue() -> &'static Catalogue<UseFacts> {
+        &USES
+    }
+}
+impl Closed for Use {
+    const KEYS: &'static [Self] = &[
+        Self::House,
+        Self::Shop,
+        Self::Craftshop,
+        Self::Barn,
+        Self::Inn,
+        Self::Tavern,
+        Self::Smithy,
+        Self::Temple,
+        Self::Hall,
+        Self::MarketHall,
+        Self::Mill,
+        Self::Warehouse,
+        Self::Keep,
+        Self::Barracks,
+        Self::Bakery,
         Self::Weaver,
         Self::Cooper,
-        Self::Tanner,
-        Self::Potter,
+        Self::Tannery,
+        Self::Pottery,
         Self::Carpenter,
         Self::Butcher,
         Self::Chandler,
         Self::Mason,
-        Self::Brewer,
+        Self::Brewery,
     ];
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Baker => "bakery",
-            Self::Weaver => "weaver",
-            Self::Cooper => "cooper",
-            Self::Tanner => "tannery",
-            Self::Potter => "pottery",
-            Self::Carpenter => "carpenter",
-            Self::Butcher => "butcher",
-            Self::Chandler => "chandler",
-            Self::Mason => "mason",
-            Self::Brewer => "brewery",
-        }
+    fn ordinal(self) -> usize {
+        self as usize
     }
 }
-/// People to a household; city households crowd more into each house.
-pub fn household(size: Size) -> f64 {
-    if size == Size::City {
-        6.0
-    } else {
-        5.0
+/// A business that fills its plot's frontage and houses a household: a shop or workshop.
+const fn frontage_trade(key: Use, name: &'static str) -> UseFacts {
+    UseFacts {
+        entry: Entry::new(key, name),
+        function: BuildingFunction::Economic,
+        work: "workshop",
+        household: false,
+        footprint: Footprint::Row,
+        occupants: Occupants::Household,
+        storeys: Storeys::OfThePlace,
     }
 }
+use BuildingFunction::{Civic, Economic};
+use Footprint::Set;
+const ONE: Storeys = Storeys::Fixed(1);
+const PLACE: Storeys = Storeys::OfThePlace;
+pub static USES: Catalogue<UseFacts> = Catalogue {
+    id: "building-use",
+    name: "Building uses",
+    about: "What a building is for: its footprint, who lives in it and how tall it stands.",
+    items: &[
+        UseFacts {
+            entry: Entry::new(Use::House, "house"),
+            function: BuildingFunction::Residential,
+            work: "household",
+            household: true,
+            footprint: Footprint::Row,
+            occupants: Occupants::Household,
+            storeys: PLACE,
+        },
+        frontage_trade(Use::Shop, "shop"),
+        frontage_trade(Use::Craftshop, "workshop"),
+        UseFacts {
+            entry: Entry::new(Use::Barn, "barn"),
+            function: Economic,
+            work: "household",
+            household: true,
+            footprint: Set {
+                wide: 10.0,
+                deep: 14.0,
+            },
+            occupants: Occupants::People(0.0),
+            storeys: ONE,
+        },
+        UseFacts {
+            entry: Entry::new(Use::Inn, "inn"),
+            function: Economic,
+            work: "inn",
+            household: false,
+            footprint: Set {
+                wide: 14.0,
+                deep: 12.0,
+            },
+            occupants: Occupants::People(5.0),
+            storeys: PLACE,
+        },
+        UseFacts {
+            entry: Entry::new(Use::Tavern, "tavern"),
+            function: Economic,
+            work: "tavern",
+            household: false,
+            footprint: Set {
+                wide: 10.0,
+                deep: 9.0,
+            },
+            occupants: Occupants::People(5.0),
+            storeys: PLACE,
+        },
+        UseFacts {
+            entry: Entry::new(Use::Smithy, "smithy"),
+            function: Economic,
+            work: "smithy",
+            household: false,
+            footprint: Set {
+                wide: 10.0,
+                deep: 9.0,
+            },
+            occupants: Occupants::People(5.0),
+            storeys: PLACE,
+        },
+        UseFacts {
+            entry: Entry::new(Use::Temple, "temple"),
+            function: Civic,
+            work: "temple",
+            household: false,
+            footprint: Set {
+                wide: 12.0,
+                deep: 24.0,
+            },
+            occupants: Occupants::People(2.0),
+            storeys: ONE,
+        },
+        UseFacts {
+            entry: Entry::new(Use::Hall, "hall"),
+            function: Civic,
+            work: "hall",
+            household: false,
+            footprint: Set {
+                wide: 16.0,
+                deep: 12.0,
+            },
+            occupants: Occupants::People(2.0),
+            storeys: PLACE,
+        },
+        UseFacts {
+            entry: Entry::new(Use::MarketHall, "market hall"),
+            function: Economic,
+            work: "marketHall",
+            household: false,
+            footprint: Set {
+                wide: 20.0,
+                deep: 10.0,
+            },
+            occupants: Occupants::People(0.0),
+            storeys: ONE,
+        },
+        UseFacts {
+            entry: Entry::new(Use::Mill, "mill"),
+            function: Economic,
+            work: "mill",
+            household: false,
+            footprint: Set {
+                wide: 10.0,
+                deep: 10.0,
+            },
+            occupants: Occupants::People(5.0),
+            storeys: ONE,
+        },
+        UseFacts {
+            entry: Entry::new(Use::Warehouse, "warehouse"),
+            function: Economic,
+            work: "warehouse",
+            household: false,
+            footprint: Set {
+                wide: 16.0,
+                deep: 14.0,
+            },
+            occupants: Occupants::People(0.0),
+            storeys: PLACE,
+        },
+        UseFacts {
+            entry: Entry::new(Use::Keep, "keep"),
+            function: Civic,
+            work: "keep",
+            household: false,
+            footprint: Set {
+                wide: 22.0,
+                deep: 22.0,
+            },
+            occupants: Occupants::People(20.0),
+            storeys: Storeys::Fixed(3),
+        },
+        UseFacts {
+            entry: Entry::new(Use::Barracks, "barracks"),
+            function: Civic,
+            work: "barracks",
+            household: false,
+            footprint: Set {
+                wide: 30.0,
+                deep: 12.0,
+            },
+            occupants: Occupants::People(40.0),
+            storeys: PLACE,
+        },
+        frontage_trade(Use::Bakery, "bakery"),
+        frontage_trade(Use::Weaver, "weaver"),
+        frontage_trade(Use::Cooper, "cooper"),
+        frontage_trade(Use::Tannery, "tannery"),
+        frontage_trade(Use::Pottery, "pottery"),
+        frontage_trade(Use::Carpenter, "carpenter"),
+        frontage_trade(Use::Butcher, "butcher"),
+        frontage_trade(Use::Chandler, "chandler"),
+        frontage_trade(Use::Mason, "mason"),
+        frontage_trade(Use::Brewery, "brewery"),
+    ],
+};
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use atlas_catalogue::check_closed;
     #[test]
     fn uses_round_trip_through_their_published_names() {
-        for use_ in Use::all() {
-            assert_eq!(Use::parse(use_.as_str()), Some(use_));
-        }
-        assert_eq!(Use::parse("bakery"), Some(Use::Workshop(Trade::Baker)));
-        assert_eq!(Use::parse("castle"), None);
+        assert_eq!(check_closed::<Use>(), Ok(()));
+        assert_eq!(check_closed::<BuildingFunction>(), Ok(()));
+        assert_eq!(Use::from_id("bakery"), Some(Use::Bakery));
+        assert_eq!(Use::from_id("workshop"), Some(Use::Craftshop));
+        assert_eq!(Use::from_id("marketHall"), Some(Use::MarketHall));
+        assert_eq!(Use::from_id("castle"), None);
+        assert_eq!(Use::MarketHall.item().name(), "market hall");
     }
     #[test]
     fn uses_name_their_keepers_and_house_their_people() {
-        assert_eq!(Use::Inn.work(), "inn");
-        assert_eq!(Use::Workshop(Trade::Potter).work(), "workshop");
-        assert!(Use::House.household() && !Use::Inn.household());
-        assert_eq!(Use::Inn.occupants(Size::Village), 5.0);
-        assert_eq!(Use::Inn.storeys(Size::Town), 2);
+        assert_eq!(Use::Inn.item().work, "inn");
+        assert_eq!(Use::Pottery.item().work, "workshop");
+        assert!(Use::House.item().household && Use::Barn.item().household);
+        assert!(!Use::Inn.item().household);
+        assert_eq!(Use::Inn.item().occupants(Size::Village), 5.0);
+        assert_eq!(Use::House.item().occupants(Size::City), 6.0);
+        assert_eq!(Use::Inn.item().storeys(Size::Town), 2);
+        assert_eq!(Use::Keep.item().storeys(Size::Village), 3);
+        assert_eq!(
+            Use::House.item().footprint(Size::Town),
+            (f64::INFINITY, 9.0)
+        );
+        assert_eq!(Use::Temple.item().function, BuildingFunction::Civic);
     }
 }

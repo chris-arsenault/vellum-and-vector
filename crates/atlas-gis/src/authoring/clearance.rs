@@ -4,10 +4,11 @@
 //! settlement can bridge. A placed or moved building that would stand there is refused.
 use super::{change::Scope, other};
 use crate::map_store::FeatureQuery;
+use atlas_catalogue::Closed;
 use atlas_map::{
     authoring::{building_clear, family, is_building, is_street, plot_under, street_clear, Draft},
     regions::point,
-    town::{bridge_span, Size},
+    town::Size,
     Bounds, Geometry, MapFeature,
 };
 use serde_json::Value;
@@ -26,7 +27,7 @@ pub(super) fn check(scope: &Scope<'_>, draft: &Draft) -> io::Result<()> {
             let own = plot_under(feature, &around, scope.spatial).map_err(other)?;
             building_clear(feature, &around, own.map(|p| p.id), scope.spatial)
         } else {
-            let span = bridge_span(size_of(scope, feature)?);
+            let span = size_of(scope, feature)?.item().bridge_span;
             street_clear(feature, &around, span, scope.spatial)
         };
         checked.map_err(other)?;
