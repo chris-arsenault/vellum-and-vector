@@ -109,7 +109,7 @@ fn add_authored_homelands(ctx: &CastCtx<'_>, cast: &mut Vec<CultureSeed>) {
         let folk = h
             .ancestry
             .as_deref()
-            .and_then(Ancestry::from_key)
+            .and_then(Ancestry::from_id)
             .map(FolkKind::of_ancestry)
             .unwrap_or_else(|| pick_folk_for_ground(&g, ctx.controls, ctx.draw, 100. + idx as f64));
         let (family, branch, voice) = resolve_speech(ctx.inputs, ctx.lang, h.at, None);
@@ -247,10 +247,9 @@ fn pick_folk_for_ground(
     let pool: Vec<FolkKind> = FolkKind::catalog()
         .into_iter()
         .filter(|fk| {
-            let key = fk.legacy_ancestry().key();
-            let excluded = controls.excluded.iter().any(|e| e == key);
-            let allowed =
-                controls.ancestries.is_empty() || controls.ancestries.iter().any(|a| a == key);
+            let key = fk.legacy_ancestry().item().id();
+            let excluded = controls.excluded.contains(&key);
+            let allowed = controls.ancestries.is_empty() || controls.ancestries.contains(&key);
             !excluded && allowed
         })
         .collect();
@@ -681,14 +680,14 @@ fn tradition_ways(base: &Ways, living: Living) -> Ways {
 }
 
 fn best_region_living(g: &PointGround, ways: &Ways) -> Living {
-    LivingFacts::ALL
-        .into_iter()
+    LIVINGS
+        .iter()
         .max_by(|a, b| {
-            let sa = a.support(g) * ways.living(a.living).max(0.08);
-            let sb = b.support(g) * ways.living(b.living).max(0.08);
+            let sa = a.support(g) * ways.living(a.entry.key).max(0.08);
+            let sb = b.support(g) * ways.living(b.entry.key).max(0.08);
             sa.total_cmp(&sb)
         })
-        .map_or(ways.chief(), |f| f.living)
+        .map_or(ways.chief(), |f| f.entry.key)
 }
 
 fn add_river_tradition(

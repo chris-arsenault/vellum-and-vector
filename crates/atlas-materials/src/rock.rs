@@ -1,5 +1,6 @@
 //! The bedrock kinds: strength, jointing, bedding, solubility, porosity, quartz, bases
 //! and magic affinities, kept in a stable code order for the soils each rock weathers into.
+use crate::Craft;
 use atlas_catalogue::{Catalogue, CatalogueItem, CatalogueKey, Closed, Entry};
 use serde::{Deserialize, Serialize};
 
@@ -41,29 +42,6 @@ pub enum Family {
     /// Rock broken and remade by magic.
     Broken,
 }
-/// The seven magics, as the lore names them (docs/lore/magic.md).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Magic {
-    Fire,
-    Aurora,
-    Pressure,
-    Greenwood,
-    Salt,
-    Veil,
-    Hallowed,
-}
-impl Magic {
-    pub const ALL: [Self; 7] = [
-        Self::Fire,
-        Self::Aurora,
-        Self::Pressure,
-        Self::Greenwood,
-        Self::Salt,
-        Self::Veil,
-        Self::Hallowed,
-    ];
-}
 /// One rock of [`ROCKS`].
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -93,8 +71,8 @@ pub struct RockFacts {
     /// Salt the rock gives the soil on it, nought to one: a salt bed at the surface is
     /// salt itself.
     pub salt: f64,
-    /// The magic that makes this rock, for rocks no crust forms by itself.
-    pub made_by: Option<Magic>,
+    /// The craft that makes this rock, for rocks no crust forms by itself.
+    pub made_by: Option<Craft>,
 }
 use Family::{Broken, Igneous, Metamorphic, Sedimentary};
 use Rock::*;
@@ -143,9 +121,9 @@ impl RockFacts {
     const fn salt(self, salt: f64) -> Self {
         Self { salt, ..self }
     }
-    const fn made_by(self, magic: Magic) -> Self {
+    const fn made_by(self, craft: Craft) -> Self {
         Self {
-            made_by: Some(magic),
+            made_by: Some(craft),
             ..self
         }
     }
@@ -218,27 +196,27 @@ const FACTS: [RockFacts; 25] = [
     rock(Sinter, "Sinter", Sedimentary)
         .wears([2800., 0.15, 0.5, 0., 0.])
         .minerals(0.9, 0.1)
-        .made_by(Magic::Fire),
+        .made_by(Craft::Fire),
     rock(Corefall, "Corefall", Broken)
         .wears([700., 0.6, 0.1, 0., 0.7])
         .minerals(0.2, 0.8)
-        .made_by(Magic::Fire),
+        .made_by(Craft::Fire),
     rock(Rimerot, "Rimerot", Broken)
         .wears([300., 0.9, 0., 0.2, 0.7])
         .minerals(0.3, 0.3)
-        .made_by(Magic::Aurora),
+        .made_by(Craft::Aurora),
     rock(AuroraCrystal, "Aurora crystal", Igneous)
         .wears([3800., 0.1, 0., 0., 0.])
         .minerals(0.9, 0.05)
-        .made_by(Magic::Aurora),
+        .made_by(Craft::Aurora),
     rock(Crushstone, "Crushstone", Broken)
         .wears([450., 0.95, 0., 0.05, 0.6])
         .minerals(0.4, 0.4)
-        .made_by(Magic::Pressure),
+        .made_by(Craft::Pressure),
     rock(Rootstone, "Rootstone", Broken)
         .wears([800., 0.7, 0.1, 0.3, 0.8])
         .minerals(0.1, 0.95)
-        .made_by(Magic::Greenwood),
+        .made_by(Craft::Greenwood),
     rock(Tufa, "Spring tufa", Sedimentary)
         .wears([700., 0.4, 0.6, 0.7, 0.8])
         .minerals(0.02, 0.85),
@@ -246,15 +224,15 @@ const FACTS: [RockFacts; 25] = [
         .wears([3000., 0.4, 0.1, 0.1, 0.])
         .minerals(0.5, 0.1)
         .salt(0.5)
-        .made_by(Magic::Salt),
+        .made_by(Craft::Salt),
     rock(KeptStone, "Kept stone", Metamorphic)
         .wears([3000., 0.1, 0.1, 0., 0.05])
         .minerals(0.3, 0.5)
-        .made_by(Magic::Hallowed),
+        .made_by(Craft::Hallowed),
     rock(Tornstone, "Tornstone", Broken)
         .wears([900., 0.9, 0., 0.1, 0.5])
         .minerals(0.3, 0.4)
-        .made_by(Magic::Veil),
+        .made_by(Craft::Veil),
 ];
 /// Strength of the softest rock that still stands as rock and of the rock past which
 /// nothing is harder to wear, as the historical catalogue's `hardness_of` reads them;
@@ -410,8 +388,8 @@ mod tests {
         assert!((r(Strata).carries_fire() - 1.).abs() < 1e-9);
     }
     #[test]
-    fn every_magic_makes_a_rock_of_its_own() {
-        for m in Magic::ALL {
+    fn every_craft_makes_a_rock_of_its_own() {
+        for m in Craft::ALL {
             assert!(ROCKS.iter().any(|r| r.made_by == Some(m)), "{m:?}");
         }
     }

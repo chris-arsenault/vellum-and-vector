@@ -152,7 +152,7 @@ fn tract_good_and_rate(use_kind: LandUse, g: &PointGround) -> (Good, f64) {
         LandUse::ManagedWood => (Good::Timber, 0.65),
         LandUse::Pasture | LandUse::Transhumance | LandUse::Range => (Good::Livestock, 0.26),
         LandUse::Foraging => (fur_or_dye(g), 0.09),
-        _ => (Good::Grain, use_kind.yield_over()),
+        _ => (Good::Grain, use_kind.item().yield_over),
     }
 }
 

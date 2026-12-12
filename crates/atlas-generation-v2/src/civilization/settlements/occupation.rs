@@ -1,7 +1,7 @@
 //! Off-lattice rural occupation zones, pure-Rust point-in-polygon queries, lightweight
 //! dry-land mask, and sparse region/river/sea travel graph for [`Settlements`].
 use super::*;
-use crate::civilization::catalogues::{ways::LivingFacts, PointGround};
+use crate::civilization::catalogues::{ways::LIVINGS, PointGround};
 use crate::civilization::chronicle::{
     CorridorKind, PlaceStatus, DOOR_PASSAGE_M, NAVIGABLE_DEPTH_M, REGION_NAVIGABLE_DEPTH_M,
     TOBLER_SLOPE,
@@ -287,9 +287,9 @@ pub(crate) fn folk_rural_density(ways: &Ways, g: &PointGround) -> f64 {
     if g.hard_unpeopled {
         return 0.;
     }
-    let raw: f64 = LivingFacts::ALL
-        .into_iter()
-        .map(|lf| ways.living(lf.living).max(0.04) * lf.support(g) * lf.density_km2)
+    let raw: f64 = LIVINGS
+        .iter()
+        .map(|lf| ways.living(lf.entry.key).max(0.04) * lf.support(g) * lf.density_km2)
         .sum();
     raw * (1. - ways.urbanism).clamp(0.1, 1.)
 }

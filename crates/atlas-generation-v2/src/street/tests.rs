@@ -1818,6 +1818,7 @@ fn local_works_scales_by_settlement_need_and_deduplicates_inherited_works() {
         sponsor: cid,
         settlement: cid,
         purpose: "academy".into(),
+        archetype: None,
         evidence: vec![],
         access: None,
         condition: 0.9,

@@ -1,9 +1,10 @@
 //! Declarative catalogues for cultural axes: [`Living`], [`Governance`], [`Building`],
 //! [`Rite`], and [`Ways`] composition off the station lattice.
 //!
-//! Every rule uses commensurable `[0..2]` scores grounded in [`PointGround`] and
-//! [`FolkKind`], with bounded keyed [`Chance`] tie-breaks (`±TIE_JITTER`).
-use super::{craft_slot, folk::FolkKind, Living, PointGround, CRAFTS};
+//! Governance, building and rite items weigh themselves against a people's ground and
+//! ways on commensurable scales grounded in [`PointGround`] and [`FolkKind`], and a
+//! people draws each through [`Chance::item`].
+use super::{folk::FolkKind, Living, PointGround};
 use crate::{
     chance::Chance,
     civilization::peoples::{Building, Governance, Kinship, Pattern, Practice, Rite, Ways},
@@ -13,54 +14,76 @@ use crate::{
 use atlas_catalogue::{Catalogue, CatalogueItem, CatalogueKey, Closed, Entry, Weighed};
 use serde::Serialize;
 
-/// Bounded keyed chance tie-break on `[0..2]` building and rite scores so near-ties vary
-/// across seeds without overturning strong geographic/craft signals.
-const TIE_JITTER: [f64; 2] = [-0.08, 0.08];
-
-/// Declarative facts for one [`Living`] way.
-#[derive(Clone, Copy, Debug)]
+/// One [`Living`] way of [`LIVINGS`].
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct LivingFacts {
-    pub living: Living,
+    #[serde(flatten)]
+    pub entry: Entry<Living>,
     /// People a square kilometre of ideal ground for this living supports.
     pub density_km2: f64,
+    /// How far a share of a people living this way keeps it on the move, nought to one.
     pub mobile_weight: f64,
 }
-
-impl LivingFacts {
-    pub const ALL: [Self; 5] = [
-        Self {
-            living: Living::Cultivation,
+impl CatalogueItem for LivingFacts {
+    type Key = Living;
+    fn entry(&self) -> &Entry<Living> {
+        &self.entry
+    }
+}
+impl CatalogueKey for Living {
+    type Item = LivingFacts;
+    fn catalogue() -> &'static Catalogue<LivingFacts> {
+        &LIVINGS
+    }
+}
+impl Closed for Living {
+    const KEYS: &'static [Self] = &Self::ALL;
+    fn ordinal(self) -> usize {
+        self as usize
+    }
+}
+pub static LIVINGS: Catalogue<LivingFacts> = Catalogue {
+    id: "living",
+    name: "Ways of living",
+    about: "The ways people get their living from the land, how many each feeds and how far \
+            each keeps a people moving.",
+    items: &[
+        LivingFacts {
+            entry: Entry::new(Living::Cultivation, "Cultivation"),
             density_km2: 70.,
             mobile_weight: 0.,
         },
-        Self {
-            living: Living::Herding,
+        LivingFacts {
+            entry: Entry::new(Living::Herding, "Herding"),
             density_km2: 8.,
             mobile_weight: 1.0,
         },
-        Self {
-            living: Living::Fishing,
+        LivingFacts {
+            entry: Entry::new(Living::Fishing, "Fishing"),
             density_km2: 15.,
             mobile_weight: 0.,
         },
-        Self {
-            living: Living::Foraging,
+        LivingFacts {
+            entry: Entry::new(Living::Foraging, "Foraging"),
             density_km2: 1.,
             mobile_weight: 0.75,
         },
-        Self {
-            living: Living::Fungal,
+        LivingFacts {
+            entry: Entry::new(Living::Fungal, "Fungal beds"),
             density_km2: 45.,
             mobile_weight: 0.,
         },
-    ];
+    ],
+};
 
+impl LivingFacts {
     /// Off-lattice suitability (0..=1) of `ground` for this way of living.
-    pub fn support(self, g: &PointGround) -> f64 {
+    pub fn support(&self, g: &PointGround) -> f64 {
         if g.hard_unpeopled {
             return 0.;
         }
-        match self.living {
+        match self.entry.key {
             Living::Cultivation => cultivation_support(g),
             Living::Herding => herding_support(g),
             Living::Fishing => fishing_support(g),
@@ -111,7 +134,7 @@ fn foraging_support(g: &PointGround) -> f64 {
     if g.relief == Relief::Ice || g.moisture < 0.12 {
         return 0.;
     }
-    let green = g.crafts[craft_slot(Craft::Greenwood)];
+    let green = g.crafts[Craft::Greenwood.ordinal()];
     let bio = (0.25 + 0.65 * g.woodland + 0.45 * green).clamp(0., 1.);
     let wet = (g.moisture / 0.45).clamp(0.15, 1.);
     (bio * wet).clamp(0., 1.)
@@ -129,9 +152,8 @@ fn fungal_support(g: &PointGround) -> f64 {
         )
     );
     let moist = (g.moisture / 0.6).clamp(0., 1.);
-    let salt_fire = (g.crafts[craft_slot(Craft::Fire)] * 0.4
-        + g.crafts[craft_slot(Craft::Salt)] * 0.3)
-        .min(0.4);
+    let salt_fire =
+        (g.crafts[Craft::Fire.ordinal()] * 0.4 + g.crafts[Craft::Salt.ordinal()] * 0.3).min(0.4);
     let base = if mire {
         0.85
     } else {
@@ -330,108 +352,197 @@ pub static GOVERNANCES: Catalogue<GovernanceFacts> = Catalogue {
     ],
 };
 
-/// Choose building tradition using commensurable `[0..2]` scores grounded in materials,
-/// climate, craft, and settlement pattern (zero coin flips).
-pub fn choose_building(
-    g: &PointGround,
-    pattern: Pattern,
-    greenwood_depth: f64,
-    folk: &FolkKind,
-    draw: Chance,
-) -> Building {
-    let stone_bias = if folk.tolerates_alpine { 0.45 } else { 0. };
-    let candidates = [
-        (
-            Building::Hide,
-            if pattern == Pattern::Mobile { 1.95 } else { 0. },
-        ),
-        (
-            Building::Living,
-            if greenwood_depth >= 0.35 {
-                0.55 + 1.3 * greenwood_depth
-            } else {
-                0.
-            },
-        ),
-        (
-            Building::Stone,
-            0.30 + 0.95 * ((g.height_m - 350.) / 1_000.).clamp(0., 1.) + stone_bias,
-        ),
-        (
-            Building::Earth,
-            0.30 + 1.05 * ((0.60 - g.moisture) / 0.60).clamp(0., 1.),
-        ),
-        (Building::Timber, 0.30 + 1.15 * g.woodland.clamp(0., 1.)),
-    ];
-    candidates
-        .into_iter()
-        .enumerate()
-        .max_by(|(ia, (_, sa)), (ib, (_, sb))| {
-            let a = sa + draw.between([*ia as f64, 41.], TIE_JITTER);
-            let b = sb + draw.between([*ib as f64, 41.], TIE_JITTER);
-            a.total_cmp(&b)
-        })
-        .map_or(Building::Timber, |(_, (b, _))| b)
+/// How sharply the best-suited building tradition and rite win: weights are their
+/// `[0..2]` suitability raised to this power, so a tradition suited half again as well
+/// is taken about eleven times as often.
+const TRADITION_SHARPNESS: i32 = 6;
+
+/// One building tradition of [`BUILDINGS`].
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BuildingFacts {
+    #[serde(flatten)]
+    pub entry: Entry<Building>,
+}
+/// What a people's ground and ways bring to the choice of how it builds.
+pub struct BuildingGround<'a> {
+    pub ground: &'a PointGround,
+    pub pattern: Pattern,
+    /// How deeply the people practise Greenwood, nought to one.
+    pub greenwood: f64,
+    /// Whether its folk take to high stone country.
+    pub alpine: bool,
+}
+impl Weighed<BuildingGround<'_>> for BuildingFacts {
+    /// Suitability on a `[0..2]` scale from materials to hand, climate, craft and how the
+    /// people settle, sharpened by [`TRADITION_SHARPNESS`].
+    fn weight(&self, b: &BuildingGround<'_>) -> f64 {
+        let g = b.ground;
+        let suits = match self.entry.key {
+            Building::Hide if b.pattern == Pattern::Mobile => 1.95,
+            Building::Hide => 0.,
+            Building::Living if b.greenwood >= 0.35 => 0.55 + 1.3 * b.greenwood,
+            Building::Living => 0.,
+            Building::Stone => {
+                let alpine = if b.alpine { 0.45 } else { 0. };
+                0.30 + 0.95 * ((g.height_m - 350.) / 1_000.).clamp(0., 1.) + alpine
+            }
+            Building::Earth => 0.30 + 1.05 * ((0.60 - g.moisture) / 0.60).clamp(0., 1.),
+            Building::Timber => 0.30 + 1.15 * g.woodland.clamp(0., 1.),
+        };
+        suits.powi(TRADITION_SHARPNESS)
+    }
+}
+impl CatalogueItem for BuildingFacts {
+    type Key = Building;
+    fn entry(&self) -> &Entry<Building> {
+        &self.entry
+    }
+}
+impl CatalogueKey for Building {
+    type Item = BuildingFacts;
+    fn catalogue() -> &'static Catalogue<BuildingFacts> {
+        &BUILDINGS
+    }
+}
+impl Closed for Building {
+    const KEYS: &'static [Self] = &Self::ALL;
+    fn ordinal(self) -> usize {
+        self as usize
+    }
+}
+pub static BUILDINGS: Catalogue<BuildingFacts> = Catalogue {
+    id: "building",
+    name: "Building traditions",
+    about: "How a people builds, from the materials its ground offers and how it settles.",
+    items: &[
+        BuildingFacts {
+            entry: Entry::new(Building::Stone, "Stone"),
+        },
+        BuildingFacts {
+            entry: Entry::new(Building::Timber, "Timber"),
+        },
+        BuildingFacts {
+            entry: Entry::new(Building::Earth, "Earth").about("Rammed earth and mud brick."),
+        },
+        BuildingFacts {
+            entry: Entry::new(Building::Hide, "Hide")
+                .about("Tents and yurts a moving people carries."),
+        },
+        BuildingFacts {
+            entry: Entry::new(Building::Living, "Living wood")
+                .about("Houses grown from living trees by Greenwood practice."),
+        },
+    ],
+};
+impl Building {
+    /// The tradition a people's ground and ways draw; timber where nothing suits.
+    pub fn choose(ground: &BuildingGround<'_>, draw: Chance) -> Building {
+        draw.item(&BUILDINGS, [41., 0.], ground)
+            .map_or(Building::Timber, CatalogueItem::key)
+    }
 }
 
-/// Choose funerary rite using commensurable `[0..2]` scores grounded in practised crafts,
-/// climate, and mobility (zero coin flips).
-pub fn choose_rite(
-    g: &PointGround,
-    pattern: Pattern,
-    practised: &dyn Fn(Craft) -> f64,
-    draw: Chance,
-) -> Rite {
-    let salt = practised(Craft::Salt);
-    let aurora = practised(Craft::Aurora);
-    let fire = practised(Craft::Fire);
-    let candidates = [
-        (
-            Rite::Salt,
-            if salt >= 0.25 { 0.55 + 1.35 * salt } else { 0. },
-        ),
-        (
-            Rite::Ice,
-            if aurora >= 0.30 || g.winter_c < -12. {
-                0.50 + 1.30 * aurora.max(0.3)
-            } else {
-                0.
-            },
-        ),
-        (
-            Rite::Pyre,
-            if fire >= 0.25 {
-                0.45 + 1.30 * fire
-            } else {
-                0.20 + 0.45 * g.woodland
-            },
-        ),
-        (
-            Rite::Exposure,
-            if pattern == Pattern::Mobile && (g.winter_c < -5. || g.moisture < 0.35) {
-                1.25
-            } else {
-                0.15
-            },
-        ),
-        (
-            Rite::Burial,
-            if pattern == Pattern::Mobile {
-                0.35
-            } else {
-                0.70 + 0.30 * g.soil_fertility
-            },
-        ),
-    ];
-    candidates
-        .into_iter()
-        .enumerate()
-        .max_by(|(ia, (_, sa)), (ib, (_, sb))| {
-            let a = sa + draw.between([*ia as f64, 51.], TIE_JITTER);
-            let b = sb + draw.between([*ib as f64, 51.], TIE_JITTER);
-            a.total_cmp(&b)
-        })
-        .map_or(Rite::Burial, |(_, (r, _))| r)
+/// One funerary rite of [`RITES`], with the ground its dead are laid in.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RiteFacts {
+    #[serde(flatten)]
+    pub entry: Entry<Rite>,
+    /// The title the rite's ground carries, where the place's own word does not say it.
+    pub ground_title: Option<&'static str>,
+    /// What the ground is, as its place's purpose records it.
+    pub ground_purpose: &'static str,
+}
+/// What a people's ground, crafts and way of settling bring to the choice of its rite.
+pub struct RiteGround<'a> {
+    pub ground: &'a PointGround,
+    pub pattern: Pattern,
+    /// How deeply the people practises Salt, Aurora and Fire, nought to one each.
+    pub salt: f64,
+    pub aurora: f64,
+    pub fire: f64,
+}
+impl Weighed<RiteGround<'_>> for RiteFacts {
+    /// Suitability on a `[0..2]` scale from practised crafts, climate and mobility,
+    /// sharpened by [`TRADITION_SHARPNESS`].
+    fn weight(&self, r: &RiteGround<'_>) -> f64 {
+        let g = r.ground;
+        let mobile = r.pattern == Pattern::Mobile;
+        let suits = match self.entry.key {
+            Rite::Salt if r.salt >= 0.25 => 0.55 + 1.35 * r.salt,
+            Rite::Salt => 0.,
+            Rite::Ice if r.aurora >= 0.30 || g.winter_c < -12. => 0.50 + 1.30 * r.aurora.max(0.3),
+            Rite::Ice => 0.,
+            Rite::Pyre if r.fire >= 0.25 => 0.45 + 1.30 * r.fire,
+            Rite::Pyre => 0.20 + 0.45 * g.woodland,
+            Rite::Exposure if mobile && (g.winter_c < -5. || g.moisture < 0.35) => 1.25,
+            Rite::Exposure => 0.15,
+            Rite::Burial if mobile => 0.35,
+            Rite::Burial => 0.70 + 0.30 * g.soil_fertility,
+        };
+        suits.powi(TRADITION_SHARPNESS)
+    }
+}
+impl CatalogueItem for RiteFacts {
+    type Key = Rite;
+    fn entry(&self) -> &Entry<Rite> {
+        &self.entry
+    }
+}
+impl CatalogueKey for Rite {
+    type Item = RiteFacts;
+    fn catalogue() -> &'static Catalogue<RiteFacts> {
+        &RITES
+    }
+}
+impl Closed for Rite {
+    const KEYS: &'static [Self] = &Self::ALL;
+    fn ordinal(self) -> usize {
+        self as usize
+    }
+}
+pub static RITES: Catalogue<RiteFacts> = Catalogue {
+    id: "rite",
+    name: "Funerary rites",
+    about: "How a people lays its dead to rest, and the ground it keeps for them.",
+    items: &[
+        RiteFacts {
+            entry: Entry::new(Rite::Burial, "Burial"),
+            ground_title: None,
+            ground_purpose: "burial ground",
+        },
+        RiteFacts {
+            entry: Entry::new(Rite::Pyre, "Pyre"),
+            ground_title: Some("Burning Ground"),
+            ground_purpose: "burning ground",
+        },
+        RiteFacts {
+            entry: Entry::new(Rite::Salt, "Salt barrows")
+                .about("The dead laid in brine barrows that Salt preserves."),
+            ground_title: Some("Barrows"),
+            ground_purpose: "salt barrows tended by rakers",
+        },
+        RiteFacts {
+            entry: Entry::new(Rite::Ice, "Ice tombs")
+                .about("The dead kept in charged ice that Aurora readers keep."),
+            ground_title: Some("Ice Tombs"),
+            ground_purpose: "ice tombs the readers keep",
+        },
+        RiteFacts {
+            entry: Entry::new(Rite::Exposure, "Exposure")
+                .about("The dead laid out on high ground."),
+            ground_title: Some("Sky Field"),
+            ground_purpose: "high ground where the dead are laid out",
+        },
+    ],
+};
+impl Rite {
+    /// The rite a people's ground and crafts draw; burial where nothing suits.
+    pub fn choose(ground: &RiteGround<'_>, draw: Chance) -> Rite {
+        draw.item(&RITES, [51., 0.], ground)
+            .map_or(Rite::Burial, CatalogueItem::key)
+    }
 }
 
 /// Compose a complete [`Ways`] profile from a land's average [`PointGround`], its
@@ -453,8 +564,25 @@ pub fn compose_ways(g: &PointGround, folk: &FolkKind, draw: Chance) -> Ways {
         },
         draw,
     );
-    let building = choose_building(g, pattern, practised(Craft::Greenwood), folk, draw);
-    let rite = choose_rite(g, pattern, &practised, draw);
+    let building = Building::choose(
+        &BuildingGround {
+            ground: g,
+            pattern,
+            greenwood: practised(Craft::Greenwood),
+            alpine: folk.tolerates_alpine,
+        },
+        draw,
+    );
+    let rite = Rite::choose(
+        &RiteGround {
+            ground: g,
+            pattern,
+            salt: practised(Craft::Salt),
+            aurora: practised(Craft::Aurora),
+            fire: practised(Craft::Fire),
+        },
+        draw,
+    );
     Ways {
         livings,
         pattern,
@@ -472,7 +600,7 @@ pub fn compose_ways(g: &PointGround, folk: &FolkKind, draw: Chance) -> Ways {
 
 fn compute_livings(g: &PointGround, folk: &FolkKind, draw: Chance) -> [f64; 5] {
     let mut raw = [0.; 5];
-    for (k, facts) in LivingFacts::ALL.into_iter().enumerate() {
+    for (k, facts) in LIVINGS.iter().enumerate() {
         let lean = folk.living[k] * (0.4 * draw.signed([k as f64, 11.])).exp();
         let sup = facts.support(g);
         raw[k] = (sup * facts.density_km2 * lean + 0.02 * lean).max(0.);
@@ -487,8 +615,10 @@ fn compute_settling(
     folk: &FolkKind,
     draw: Chance,
 ) -> (Pattern, f64) {
-    let mobile_share =
-        livings[Living::Herding as usize] + 0.75 * livings[Living::Foraging as usize];
+    let mobile_share: f64 = LIVINGS
+        .iter()
+        .map(|l| livings[l.entry.key.ordinal()] * l.mobile_weight)
+        .sum();
     let pattern = if mobile_share > 0.55 || (mobile_share > 0.35 && folk.urbanism < 0.45) {
         Pattern::Mobile
     } else if livings[Living::Fishing as usize] > 0.28 || slope < 0.10 {
@@ -513,7 +643,7 @@ fn compute_settling(
 
 fn compute_practices(g: &PointGround, folk: &FolkKind, draw: Chance) -> Vec<Practice> {
     let mut out = vec![];
-    for (slot, &craft) in CRAFTS.iter().enumerate() {
+    for (slot, craft) in Craft::ALL.into_iter().enumerate() {
         if craft == Craft::Hallowed {
             continue;
         }

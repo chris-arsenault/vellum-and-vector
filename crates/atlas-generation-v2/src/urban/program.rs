@@ -1,12 +1,12 @@
 use super::*;
 use crate::{
     civilization::{
-        catalogues::places::{place_spec, UrbanPlaceRole, UrbanSitePreference},
+        catalogues::places::{UrbanPlaceRole, UrbanSitePreference},
         PlaceKind,
     },
     crafts::Craft,
 };
-use atlas_catalogue::CatalogueItem;
+use atlas_catalogue::{CatalogueItem, Closed};
 
 /// Maximum distance (m) from dry urban ground within which a waterfront regional place
 /// (e.g., Harbor or FerryLanding sited on the water edge) is snapped to the nearest dry bank.
@@ -503,7 +503,7 @@ impl CityProgram {
         let mut inherited_works = Vec::new();
         let dev = s.development.clamp(0., 1.);
         for place in input.places.sites.iter().filter(|p| p.settlement == s.id) {
-            let spec = place_spec(place.kind);
+            let spec = place.kind.item();
             let kind = match spec.urban_role {
                 UrbanPlaceRole::Outskirt => continue,
                 UrbanPlaceRole::MajorWork => DestinationKind::MajorWork,
@@ -530,9 +530,9 @@ impl CityProgram {
                 CompletionState::Standing
             };
             let cause = if place.purpose.is_empty() {
-                format!("inherited {}", spec.name)
+                format!("inherited {}", spec.feature_kind)
             } else {
-                format!("inherited {} ({})", spec.name, place.purpose)
+                format!("inherited {} ({})", spec.feature_kind, place.purpose)
             };
             self.destinations.push(Destination {
                 id: child(place.id, "city reservation"),
@@ -540,7 +540,10 @@ impl CityProgram {
                 center: site_center,
                 area_m2,
                 kind,
-                label: place.name.clone().unwrap_or_else(|| spec.name.to_string()),
+                label: place
+                    .name
+                    .clone()
+                    .unwrap_or_else(|| spec.feature_kind.to_string()),
                 influence_m: spec.urban_influence_m,
                 completion,
                 park: false,

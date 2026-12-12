@@ -1,8 +1,6 @@
 use super::{
-    craft_slot,
-    devotion::DevotionFacts,
     folk::{FolkKind, FolkOrigin},
-    ways::{choose_building, choose_rite, compose_ways},
+    ways::compose_ways,
     PointGround,
 };
 use crate::{
@@ -15,6 +13,7 @@ use crate::{
     ecology::{Relief, Warmth, Wetness},
     forming::{self, Extent, Ground, Seed, Style, Swell},
 };
+use atlas_catalogue::Closed;
 use atlas_gis::geometry::NativeGeos;
 use atlas_map::{regions::rectangle, spatial::SpatialKernel, Bounds, Id};
 
@@ -28,7 +27,7 @@ fn folk_tolerances_gate_unpeopled_and_match_ground() {
         woodland: 0.1,
         crafts: {
             let mut c = [0.; 7];
-            c[craft_slot(Craft::Fire)] = 0.8;
+            c[Craft::Fire.ordinal()] = 0.8;
             c
         },
         ..Default::default()
@@ -40,7 +39,7 @@ fn folk_tolerances_gate_unpeopled_and_match_ground() {
         moisture: 0.9,
         crafts: {
             let mut c = [0.; 7];
-            c[craft_slot(Craft::Greenwood)] = 0.8;
+            c[Craft::Greenwood.ordinal()] = 0.8;
             c
         },
         ..Default::default()
@@ -65,7 +64,7 @@ fn emergent_folk_synthesizes_tolerances_for_extreme_niches() {
         woodland: 0.02,
         crafts: {
             let mut c = [0.; 7];
-            c[craft_slot(Craft::Salt)] = 0.85;
+            c[Craft::Salt.ordinal()] = 0.85;
             c
         },
         ..Default::default()
@@ -77,7 +76,7 @@ fn emergent_folk_synthesizes_tolerances_for_extreme_niches() {
         winter_c: -24.,
         crafts: {
             let mut c = [0.; 7];
-            c[craft_slot(Craft::Aurora)] = 0.85;
+            c[Craft::Aurora.ordinal()] = 0.85;
             c
         },
         ..Default::default()
@@ -135,37 +134,110 @@ fn governance_is_drawn_toward_the_forms_a_peoples_life_favours() {
     assert!(port.iter().filter(|&&c| c > 0).count() >= 3, "{port:?}");
 }
 
+/// Every civilization catalogue holds one item per key, in key order.
 #[test]
-fn catalogues_ground_building_rite_and_walk_vow_invariant() {
-    let draw = Chance::for_seed(7, "ways-test");
-    let dwarf = FolkKind::of_ancestry(Ancestry::Dwarf);
+fn civilization_catalogues_are_closed() {
+    use crate::civilization::{affiliation::Form, catalogues::Living, livelihood::Good};
+    use atlas_catalogue::check_closed;
+    assert_eq!(check_closed::<Good>(), Ok(()));
+    assert_eq!(check_closed::<Devotion>(), Ok(()));
+    assert_eq!(check_closed::<Living>(), Ok(()));
+    assert_eq!(check_closed::<Building>(), Ok(()));
+    assert_eq!(check_closed::<Rite>(), Ok(()));
+    assert_eq!(check_closed::<Ancestry>(), Ok(()));
+    assert_eq!(check_closed::<Form>(), Ok(()));
+    assert_eq!(check_closed::<crate::civilization::LandUse>(), Ok(()));
+    assert_eq!(check_closed::<crate::civilization::PlaceKind>(), Ok(()));
+    assert_eq!(check_closed::<super::places::GreatWork>(), Ok(()));
+    for craft in Craft::ALL {
+        assert_eq!(Devotion::of(craft).item().source_craft(), Some(craft));
+    }
+}
+
+/// Mountain stone country draws stone building and a salt-practising people salt barrows,
+/// each most of the time; a moving people on the same ground mostly takes to hide, and
+/// the Walk's faithful always vow.
+#[test]
+fn building_and_rite_are_drawn_toward_their_ground() {
+    use super::ways::{BuildingGround, RiteGround};
     let mtn = PointGround {
         height_m: 1_800.,
         woodland: 0.05,
         moisture: 0.65,
         ..Default::default()
     };
-    assert_eq!(
-        choose_building(&mtn, Pattern::Nucleated, 0., &dwarf, draw),
-        Building::Stone
-    );
-    assert_eq!(
-        choose_building(&mtn, Pattern::Mobile, 0., &dwarf, draw),
-        Building::Hide
-    );
-    assert_eq!(
-        choose_rite(
-            &mtn,
-            Pattern::Nucleated,
-            &|c| if c == Craft::Salt { 0.7 } else { 0. },
-            draw
-        ),
-        Rite::Salt
-    );
-    let walk = DevotionFacts::of(Devotion::Walk);
+    let building = |pattern| BuildingGround {
+        ground: &mtn,
+        pattern,
+        greenwood: 0.,
+        alpine: true,
+    };
+    let rite = RiteGround {
+        ground: &mtn,
+        pattern: Pattern::Nucleated,
+        salt: 0.7,
+        aurora: 0.,
+        fire: 0.,
+    };
+    let (mut stone, mut hide, mut salt) = (0, 0, 0);
+    for seed in 0..400 {
+        let draw = Chance::for_seed(seed, "ways-test");
+        stone +=
+            usize::from(Building::choose(&building(Pattern::Nucleated), draw) == Building::Stone);
+        hide += usize::from(Building::choose(&building(Pattern::Mobile), draw) == Building::Hide);
+        salt += usize::from(Rite::choose(&rite, draw) == Rite::Salt);
+    }
+    assert!(stone > 380, "stone {stone} of 400");
+    assert!(hide > 220, "hide {hide} of 400");
+    assert!(salt > 340, "salt {salt} of 400");
+    let draw = Chance::for_seed(7, "ways-test");
+    let walk = Devotion::Walk.item();
     for k in 0..20 {
         assert!(walk.draws_vow(draw, f64::from(k)));
     }
+}
+
+/// A people on strong craft ground keeps that craft's devotion; on open high ground with
+/// no craft it draws the sky more often than in deep fertile woodland.
+#[test]
+fn devotion_follows_craft_then_open_ground() {
+    let fire = PointGround {
+        crafts: {
+            let mut c = [0.; 7];
+            c[Craft::Fire.ordinal()] = 0.6;
+            c
+        },
+        ..Default::default()
+    };
+    let draw = Chance::for_seed(3, "devotion-test");
+    assert_eq!(
+        Devotion::choose_for_ground(&fire, draw, 1.),
+        Devotion::Hearth
+    );
+    let high = PointGround {
+        height_m: 1_500.,
+        woodland: 0.,
+        moisture: 0.2,
+        ..Default::default()
+    };
+    let wood = PointGround {
+        height_m: 100.,
+        woodland: 0.95,
+        moisture: 0.9,
+        floodplain: 0.3,
+        ..Default::default()
+    };
+    let sky = |g: &PointGround| {
+        (0..400)
+            .filter(|&k| Devotion::choose_for_ground(g, draw, f64::from(k)) == Devotion::Sky)
+            .count()
+    };
+    assert!(
+        sky(&high) > 2 * sky(&wood),
+        "{} against {}",
+        sky(&high),
+        sky(&wood)
+    );
 }
 
 #[test]
@@ -231,4 +303,51 @@ fn form_by_seed_respects_per_seed_tolerances_and_leaves_unpeopled_empty() {
         "temperate folk crossed into danger/polar: max x = {}",
         wb.2
     );
+}
+
+#[test]
+fn great_works_are_drawn_from_what_the_city_allows_by_their_weight() {
+    use super::places::{GreatWork, WorkSite, GREAT_WORKS};
+    use crate::civilization::{Settlement, SettlementRole};
+    use atlas_catalogue::CatalogueItem;
+    let mut town = Settlement::new(
+        Id::v5(Id::NIL, b"port"),
+        [0., 0.],
+        rectangle(Bounds(-1_000., -1_000., 1_000., 1_000.)),
+    );
+    town.functions = vec![SettlementRole::Port];
+    // A low-lying port on a river's plain: no court, no cliff, no shared lake.
+    let site = WorkSite {
+        town: &town,
+        capital: false,
+        stone: true,
+        relief_m: 40.,
+        lake: false,
+        floodplain: true,
+    };
+    let mut n = [0usize; 13];
+    for seed in 0..400 {
+        let works =
+            Chance::for_seed(seed, "great-work-test").items(&GREAT_WORKS, [10., 0.], &site, 2);
+        assert_eq!(works.len(), 2);
+        assert_ne!(works[0].key(), works[1].key());
+        for w in works {
+            n[w.key().ordinal()] += 1;
+        }
+    }
+    for barred in [
+        GreatWork::CourtPalace,
+        GreatWork::CliffFace,
+        GreatWork::LakeSanctuary,
+        GreatWork::IceLibrary,
+        GreatWork::TwoDoors,
+    ] {
+        assert_eq!(n[barred.ordinal()], 0, "{barred:?} drawn where barred");
+    }
+    let (cradle, walls) = (
+        n[GreatWork::FleetCradle.ordinal()],
+        n[GreatWork::CityWalls.ordinal()],
+    );
+    assert!(cradle > walls + 60, "fleet cradle {cradle}, walls {walls}");
+    assert!(n[GreatWork::FloodStair.ordinal()] > 0);
 }

@@ -32,13 +32,13 @@ fn add_ancestral_faiths(
             continue;
         }
         let g = reader.at(folk.origin)?.unwrap_or_default();
-        let facts = DevotionFacts::choose_for_ground(&g, draw, idx as f64 + 1.);
+        let facts = Devotion::choose_for_ground(&g, draw, idx as f64 + 1.).item();
         let fid = child(folk.id, "ancestral-faith");
         let vow = facts.draws_vow(draw, idx as f64 + 1.);
         out.faiths.push(Faith {
             id: fid,
             parent: None,
-            devotion: facts.devotion,
+            devotion: facts.entry.key,
             origin: folk.origin,
             voice: folk.voice.clone(),
             vow,
@@ -46,7 +46,7 @@ fn add_ancestral_faiths(
             name: None,
             exclusiveness: facts.exclusiveness,
             syncretic_of: vec![],
-            cause: Some(format!("Ancestral {:?} devotion", facts.devotion)),
+            cause: Some(format!("Ancestral {:?} devotion", facts.entry.key)),
             cause_id: Some(folk.id),
         });
         out.faith_extents.push(FaithExtent {
@@ -61,7 +61,7 @@ fn add_ancestral_faiths(
 struct SpreadSeed {
     id: Id,
     origin: Point,
-    facts: DevotionFacts,
+    facts: &'static DevotionFacts,
     voice: Voice,
     cause: String,
     cause_id: Option<Id>,
@@ -137,7 +137,7 @@ fn add_spreading_faiths(
         out.faiths.push(Faith {
             id: s.id,
             parent: None,
-            devotion: s.facts.devotion,
+            devotion: s.facts.entry.key,
             origin: s.origin,
             voice: s.voice.clone(),
             vow,
@@ -172,7 +172,7 @@ fn gather_spread_seeds(
                 continue;
             }
             let g = reader.at(p.at)?.unwrap_or_default();
-            let facts = DevotionFacts::choose_for_ground(&g, draw, 500. + idx as f64);
+            let facts = Devotion::choose_for_ground(&g, draw, 500. + idx as f64).item();
             let voice = p
                 .primary_people
                 .and_then(|id| out.get_folk(id))
@@ -193,7 +193,7 @@ fn gather_spread_seeds(
         if seeds.is_empty() {
             if let Some(p) = chron.places.iter().max_by_key(|p| p.centrality) {
                 let g = reader.at(p.at)?.unwrap_or_default();
-                let facts = DevotionFacts::choose_for_ground(&g, draw, 600.);
+                let facts = Devotion::choose_for_ground(&g, draw, 600.).item();
                 let voice = p
                     .primary_people
                     .and_then(|id| out.get_folk(id))
@@ -216,7 +216,7 @@ fn gather_spread_seeds(
     if seeds.is_empty() {
         if let Some(f) = out.folk.iter().find(|f| f.blended_from.is_empty()) {
             let g = reader.at(f.origin)?.unwrap_or_default();
-            let facts = DevotionFacts::choose_for_ground(&g, draw, 650.);
+            let facts = Devotion::choose_for_ground(&g, draw, 650.).item();
             seeds.push(SpreadSeed {
                 id: child(f.id, "spreading-faith"),
                 origin: f.origin,

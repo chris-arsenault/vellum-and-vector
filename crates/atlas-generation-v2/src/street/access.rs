@@ -408,14 +408,15 @@ fn collect_standalone_places(
     hotspots: &mut Vec<FocalAnchor>,
     result: &mut AccessNetwork,
 ) -> Result<(), String> {
-    use crate::civilization::catalogues::places::{place_spec, UrbanPlaceRole};
+    use crate::civilization::catalogues::places::UrbanPlaceRole;
+    use atlas_catalogue::Closed;
     let k = i.urban.kernel;
     let draw = Chance::for_seed(seed, "standalone place orientation");
     for place in &i.urban.places.sites {
         if !k.relation(i.urban.selection, &pt(place.center), Predicate::Covers)? {
             continue;
         }
-        let spec = place_spec(place.kind);
+        let spec = place.kind.item();
         match spec.urban_role {
             UrbanPlaceRole::Outskirt => (),
             UrbanPlaceRole::MajorWork => {
@@ -427,7 +428,10 @@ fn collect_standalone_places(
                     id: place.id,
                     settlement: place.settlement,
                     center: place.center,
-                    label: place.name.clone().unwrap_or_else(|| spec.name.to_string()),
+                    label: place
+                        .name
+                        .clone()
+                        .unwrap_or_else(|| spec.feature_kind.to_string()),
                     prominence: 0.85,
                 });
             }
@@ -435,7 +439,10 @@ fn collect_standalone_places(
                 id: place.id,
                 settlement: place.settlement,
                 center: place.center,
-                label: place.name.clone().unwrap_or_else(|| spec.name.to_string()),
+                label: place
+                    .name
+                    .clone()
+                    .unwrap_or_else(|| spec.feature_kind.to_string()),
                 prominence: 0.7,
             }),
         }

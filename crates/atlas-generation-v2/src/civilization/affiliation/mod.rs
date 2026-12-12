@@ -31,7 +31,7 @@ use crate::{
     ecology::{Biomes, Cover, NaturalRegions, Wildlife},
     hydrology::WaterNetwork,
 };
-use atlas_catalogue::Closed;
+use atlas_catalogue::{Catalogue, CatalogueItem, CatalogueKey, Closed, Entry};
 
 mod diplomacy;
 mod seats;
@@ -90,11 +90,25 @@ pub enum Relation {
     SuccessorOf,
 }
 
-/// Declarative facts governing each political [`Form`]'s spatial projection, enclave
-/// capability, and institutional/military character.
-#[derive(Clone, Copy, Debug)]
+impl Form {
+    pub const ALL: [Self; 7] = [
+        Self::Kingdom,
+        Self::Confederacy,
+        Self::CityState,
+        Self::League,
+        Self::TempleDomain,
+        Self::Khanate,
+        Self::Chiefdom,
+    ];
+}
+
+/// One political [`Form`] of [`FORMS`]: its spatial projection, enclave capability,
+/// institutional and military character, and the seat it rules from.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct FormFacts {
-    pub form: Form,
+    #[serde(flatten)]
+    pub entry: Entry<Form>,
     /// Metres of travel a 100k-person seat projects at default centralization (`0.55`).
     pub reach_m: f64,
     /// Nominal held territory budget (km²) for a 100k-person seat at default centralization.
@@ -111,12 +125,38 @@ pub struct FormFacts {
     pub authority: &'static str,
     /// Military / enforcement organization.
     pub levy: &'static str,
+    /// The title of the seat the power rules from, shown on its palace.
+    pub palace_title: &'static str,
+    /// What the seat is, as its palace's purpose records it.
+    pub palace_purpose: &'static str,
+}
+impl CatalogueItem for FormFacts {
+    type Key = Form;
+    fn entry(&self) -> &Entry<Form> {
+        &self.entry
+    }
+}
+impl CatalogueKey for Form {
+    type Item = FormFacts;
+    fn catalogue() -> &'static Catalogue<FormFacts> {
+        &FORMS
+    }
+}
+impl Closed for Form {
+    const KEYS: &'static [Self] = &Self::ALL;
+    fn ordinal(self) -> usize {
+        self as usize
+    }
 }
 
-impl FormFacts {
-    pub const ALL: [Self; 7] = [
-        Self {
-            form: Form::Kingdom,
+pub static FORMS: Catalogue<FormFacts> = Catalogue {
+    id: "polity-form",
+    name: "Polity forms",
+    about: "The forms a political power takes: how far a seat projects, the ground it may \
+            hold, how it treats shores and Veil doors, and how it rules and fights.",
+    items: &[
+        FormFacts {
+            entry: Entry::new(Form::Kingdom, "Kingdom"),
             reach_m: 420_000.,
             budget_km2: 260_000.,
             maritime_favour: 1.0,
@@ -125,9 +165,13 @@ impl FormFacts {
             multi_seat: false,
             authority: "hereditary crown and landed lords",
             levy: "lordly knights and peasant levies",
+            palace_title: "Palace",
+            palace_purpose: "the royal palace",
         },
-        Self {
-            form: Form::Confederacy,
+        FormFacts {
+            entry: Entry::new(Form::Confederacy, "Confederacy").about(
+                "Towns ruled together by a delegate council, sharing land across peer seats.",
+            ),
             reach_m: 260_000.,
             budget_km2: 120_000.,
             maritime_favour: 1.05,
@@ -136,9 +180,11 @@ impl FormFacts {
             multi_seat: true,
             authority: "delegate council of peer towns",
             levy: "town militia and elected wardens",
+            palace_title: "Council Hall",
+            palace_purpose: "the council hall where the towns' delegates meet",
         },
-        Self {
-            form: Form::CityState,
+        FormFacts {
+            entry: Entry::new(Form::CityState, "City-state"),
             reach_m: 115_000.,
             budget_km2: 36_000.,
             maritime_favour: 1.25,
@@ -147,9 +193,12 @@ impl FormFacts {
             multi_seat: false,
             authority: "merchant guild and chartered magistrates",
             levy: "city guard and contracted ships",
+            palace_title: "Merchants' Hall",
+            palace_purpose: "the merchants' hall of the city's rulers",
         },
-        Self {
-            form: Form::League,
+        FormFacts {
+            entry: Entry::new(Form::League, "League")
+                .about("Merchant cities joined along maritime and river trade corridors."),
             reach_m: 125_000.,
             budget_km2: 42_000.,
             maritime_favour: 1.35,
@@ -158,9 +207,12 @@ impl FormFacts {
             multi_seat: false,
             authority: "federated council of allied trade ports",
             levy: "allied merchant fleet and harbour garrisons",
+            palace_title: "Merchants' Hall",
+            palace_purpose: "the merchants' hall of the city's rulers",
         },
-        Self {
-            form: Form::TempleDomain,
+        FormFacts {
+            entry: Entry::new(Form::TempleDomain, "Temple domain")
+                .about("Holy ground ruled from a temple or sanctuary."),
             reach_m: 380_000.,
             budget_km2: 210_000.,
             maritime_favour: 0.95,
@@ -169,9 +221,11 @@ impl FormFacts {
             multi_seat: false,
             authority: "vowed temple hierarchy and sacred law",
             levy: "vowed military order and temple guard",
+            palace_title: "Temple Court",
+            palace_purpose: "the temple from which the domain is ruled",
         },
-        Self {
-            form: Form::Khanate,
+        FormFacts {
+            entry: Entry::new(Form::Khanate, "Khanate"),
             reach_m: 580_000.,
             budget_km2: 340_000.,
             maritime_favour: 0.75,
@@ -180,9 +234,11 @@ impl FormFacts {
             multi_seat: false,
             authority: "mobile khanate and tributary range",
             levy: "mounted steppe warbands",
+            palace_title: "Court",
+            palace_purpose: "the khan's winter court",
         },
-        Self {
-            form: Form::Chiefdom,
+        FormFacts {
+            entry: Entry::new(Form::Chiefdom, "Chiefdom"),
             reach_m: 95_000.,
             budget_km2: 30_000.,
             maritime_favour: 0.90,
@@ -191,16 +247,11 @@ impl FormFacts {
             multi_seat: false,
             authority: "kinship clan chiefs and moot",
             levy: "clan war-host",
+            palace_title: "Hall",
+            palace_purpose: "the chief's hall",
         },
-    ];
-
-    pub fn of(form: Form) -> Self {
-        Self::ALL
-            .into_iter()
-            .find(|f| f.form == form)
-            .unwrap_or(Self::ALL[0])
-    }
-}
+    ],
+};
 
 /// Recorded cause explaining a polity's origin, claim, or diplomatic standing.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

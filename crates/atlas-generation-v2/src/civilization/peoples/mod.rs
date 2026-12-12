@@ -18,7 +18,7 @@ use super::catalogues::Living;
 use super::catalogues::{
     devotion::DevotionFacts,
     folk::{FolkKind, EMERGENT_NICHE_FIT},
-    ways::{compose_ways, LivingFacts},
+    ways::{compose_ways, LIVINGS},
     GroundInputs, GroundReader, PointGround,
 };
 use super::chronicle::{EventKind, PlaceRole, WorldChronicle, TRADE_HORIZON_M};
@@ -36,6 +36,7 @@ use crate::{
         self, Branch, BranchExtent, FamilyExtent, LanguageFamilies, LanguageLookup, Voice, VOICES,
     },
 };
+use atlas_catalogue::{CatalogueItem, Closed};
 use atlas_map::regions::parts as poly_parts;
 
 mod blends;
@@ -170,6 +171,15 @@ pub enum Building {
     Hide,
     Living,
 }
+impl Building {
+    pub const ALL: [Self; 5] = [
+        Self::Stone,
+        Self::Timber,
+        Self::Earth,
+        Self::Hide,
+        Self::Living,
+    ];
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -179,6 +189,15 @@ pub enum Rite {
     Salt,
     Ice,
     Exposure,
+}
+impl Rite {
+    pub const ALL: [Self; 5] = [
+        Self::Burial,
+        Self::Pyre,
+        Self::Salt,
+        Self::Ice,
+        Self::Exposure,
+    ];
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -262,6 +281,19 @@ pub enum Devotion {
     Land,
 }
 impl Devotion {
+    pub const ALL: [Self; 10] = [
+        Self::Hearth,
+        Self::Memory,
+        Self::Deep,
+        Self::Witness,
+        Self::Grove,
+        Self::Threshold,
+        Self::Walk,
+        Self::Ancestors,
+        Self::Sky,
+        Self::Land,
+    ];
+    /// The devotion a craft gives rise to.
     pub fn of(c: Craft) -> Self {
         match c {
             Craft::Fire => Self::Hearth,
@@ -740,7 +772,7 @@ fn validate_controls(controls: &CultureControls) -> Result<(), String> {
         }
     }
     for key in controls.ancestries.iter().chain(&controls.excluded) {
-        if Ancestry::from_key(key).is_none() {
+        if Ancestry::from_id(key).is_none() {
             return Err(format!("Unknown ancestry '{key}'"));
         }
     }

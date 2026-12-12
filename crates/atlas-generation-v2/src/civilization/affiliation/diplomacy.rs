@@ -218,7 +218,7 @@ fn league_trade_graph(
     {
         if let (Some(&a), Some(&b)) = (cap_to_merchant.get(&e.from), cap_to_merchant.get(&e.to)) {
             if a != b {
-                let v = e.volume * e.cargo.value();
+                let v = e.volume * e.cargo.item().value;
                 pair_val[a][b] += v;
                 pair_val[b][a] += v;
             }
@@ -314,7 +314,7 @@ fn apply_league(inputs: &RealmsInputs<'_>, members: &[usize], realms: &mut Realm
         .unwrap_or(&members[0]);
 
     let head_id = realms.polities[head].id;
-    let league_facts = FormFacts::of(Form::League);
+    let league_facts = Form::League.item();
     realms.polities[head].form = Form::League;
     realms.polities[head].authority = Some(league_facts.authority.into());
     realms.polities[head].levy = Some(league_facts.levy.into());
@@ -622,7 +622,7 @@ fn compute_polity_trade(inputs: &RealmsInputs<'_>, realms: &Realms) -> Vec<Vec<f
     for e in &inputs.economy.exchanges {
         if let (Some(&a), Some(&b)) = (holder_of.get(&e.from), holder_of.get(&e.to)) {
             if a != b {
-                let v = e.volume * e.cargo.value();
+                let v = e.volume * e.cargo.item().value;
                 trade[a][b] += v;
                 trade[b][a] += v;
             }

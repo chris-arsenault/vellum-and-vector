@@ -10,6 +10,8 @@ use crate::{
 };
 use atlas_catalogue::Closed;
 use atlas_map::{Geometry, Id};
+/// The seven crafts are the materials catalogue's, read by every process.
+pub use atlas_materials::Craft;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 mod aurora;
@@ -384,19 +386,6 @@ impl CraftProduct {
         }
         Ok(())
     }
-}
-
-/// The seven crafts, in the order the causal chain realizes them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Craft {
-    Fire,
-    Aurora,
-    Pressure,
-    Salt,
-    Greenwood,
-    Veil,
-    Hallowed,
 }
 
 /// What people did that a craft grows from: maintained boundaries for Hallowed, mass

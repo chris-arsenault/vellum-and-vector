@@ -31,7 +31,7 @@ pub(crate) fn format(c: &WorldChronicle) -> String {
         .map(|p| {
             format!(
                 "{}({})",
-                p.ancestry.leaning().plural,
+                p.ancestry.item().plural,
                 if p.seat_locus.is_some() {
                     "seat"
                 } else {

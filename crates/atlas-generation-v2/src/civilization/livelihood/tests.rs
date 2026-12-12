@@ -20,6 +20,7 @@ use crate::{
     hydrology::{Outlet, OutletKind, Reach, WaterNetwork},
     languages::Voice,
 };
+use atlas_catalogue::Closed;
 use atlas_gis::geometry::NativeGeos;
 use atlas_map::regions::rectangle;
 use atlas_materials::Commodity;
@@ -753,7 +754,7 @@ fn economy_partners_route_traffic_and_controls_move_monotonically() {
     let magic_vol = |e: &Economy| -> f64 {
         e.exchanges
             .iter()
-            .filter(|x| x.cargo.facts().category == GoodCategory::Magic)
+            .filter(|x| x.cargo.item().category == GoodCategory::Magic)
             .map(|x| x.volume)
             .sum()
     };

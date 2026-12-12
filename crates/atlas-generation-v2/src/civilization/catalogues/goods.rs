@@ -1,8 +1,9 @@
 //! Declarative trade-goods catalogue.
 //!
-//! Adding a new traded good is one row in [`GOODS`] with its transport horizon, load
+//! Adding a new traded good is one item in [`GOODS`] with its transport horizon, load
 //! value, sector, staple flag, and Veil-door safety — replacing scattered `match` arms.
 use crate::ecology::ResourceKind;
+use atlas_catalogue::{Catalogue, CatalogueItem, CatalogueKey, Closed, Entry};
 use atlas_materials::Commodity;
 use serde::{Deserialize, Serialize};
 
@@ -24,7 +25,8 @@ pub enum Trade {
 }
 
 /// Economic class of a traded good.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub enum GoodCategory {
     Staple,
     Bulk,
@@ -34,7 +36,7 @@ pub enum GoodCategory {
     Magic,
 }
 
-/// A kind of traded good, backed by the declarative [`GOODS`] table.
+/// A kind of traded good, an item of [`GOODS`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Good {
@@ -60,24 +62,21 @@ pub enum Good {
     MonsterSpoils,
     Remedies,
     Relics,
-    /// Banked Fire cores.
     Cores,
-    /// Aurora's crystals.
     Crystals,
-    /// Raked brine for oaths and the preserving of the dead.
     Brine,
-    /// Greenwood's healing water and sap.
     Sap,
-    /// Pressure's charges, carried by divers (cannot cross Veil doors).
     Charges,
 }
 
 pub const GOOD_COUNT: usize = 27;
 
-/// Declarative economic facts for one [`Good`].
-#[derive(Clone, Copy, Debug)]
+/// Economic facts for one [`Good`].
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct GoodFacts {
-    pub good: Good,
+    #[serde(flatten)]
+    pub entry: Entry<Good>,
     pub category: GoodCategory,
     pub sector: Trade,
     /// Road-equivalent journey cost (m) over which gravity demand decays by `1/e`.
@@ -88,6 +87,24 @@ pub struct GoodFacts {
     pub door_safe: bool,
     /// Whether this good feeds town residents directly as a food staple.
     pub staple: bool,
+}
+impl CatalogueItem for GoodFacts {
+    type Key = Good;
+    fn entry(&self) -> &Entry<Good> {
+        &self.entry
+    }
+}
+impl CatalogueKey for Good {
+    type Item = GoodFacts;
+    fn catalogue() -> &'static Catalogue<GoodFacts> {
+        &GOODS
+    }
+}
+impl Closed for Good {
+    const KEYS: &'static [Self] = &Self::ALL;
+    fn ordinal(self) -> usize {
+        self as usize
+    }
 }
 
 /// Transport horizons (road-equivalent metres): bulk stone/timber move locally, staples
@@ -101,251 +118,208 @@ const LONG_REACH_M: f64 = 1_400_000.;
 use Good::*;
 use GoodCategory as Cat;
 
-pub const GOODS: [GoodFacts; GOOD_COUNT] = [
+/// A good that crosses Veil doors and is no food staple.
+const fn good(
+    entry: Entry<Good>,
+    category: Cat,
+    sector: Trade,
+    reach_m: f64,
+    value: f64,
+) -> GoodFacts {
     GoodFacts {
-        good: Grain,
-        category: Cat::Staple,
-        sector: Trade::Grain,
-        reach_m: STAPLE_REACH_M,
-        value: 1.0,
+        entry,
+        category,
+        sector,
+        reach_m,
+        value,
         door_safe: true,
+        staple: false,
+    }
+}
+/// A food staple that crosses Veil doors.
+const fn staple(entry: Entry<Good>, sector: Trade, value: f64) -> GoodFacts {
+    GoodFacts {
         staple: true,
-    },
-    GoodFacts {
-        good: Livestock,
-        category: Cat::Staple,
-        sector: Trade::Livestock,
-        reach_m: STAPLE_REACH_M,
-        value: 1.5,
-        door_safe: true,
-        staple: true,
-    },
-    GoodFacts {
-        good: Fish,
-        category: Cat::Staple,
-        sector: Trade::Fish,
-        reach_m: STAPLE_REACH_M,
-        value: 1.1,
-        door_safe: true,
-        staple: true,
-    },
-    GoodFacts {
-        good: Fruit,
-        category: Cat::Staple,
-        sector: Trade::Grain,
-        reach_m: STAPLE_REACH_M,
-        value: 1.5,
-        door_safe: true,
-        staple: true,
-    },
-    GoodFacts {
-        good: Caps,
-        category: Cat::Staple,
-        sector: Trade::Grain,
-        reach_m: STAPLE_REACH_M,
-        value: 1.0,
-        door_safe: true,
-        staple: true,
-    },
-    GoodFacts {
-        good: Timber,
-        category: Cat::Bulk,
-        sector: Trade::Timber,
-        reach_m: BULK_REACH_M,
-        value: 0.6,
-        door_safe: true,
-        staple: false,
-    },
-    GoodFacts {
-        good: Stone,
-        category: Cat::Bulk,
-        sector: Trade::Ore,
-        reach_m: BULK_REACH_M,
-        value: 0.6,
-        door_safe: true,
-        staple: false,
-    },
-    GoodFacts {
-        good: Fuel,
-        category: Cat::Bulk,
-        sector: Trade::Peat,
-        reach_m: BULK_REACH_M,
-        value: 0.6,
-        door_safe: true,
-        staple: false,
-    },
-    GoodFacts {
-        good: Salt,
-        category: Cat::Manufactured,
-        sector: Trade::Ore,
-        reach_m: WARE_REACH_M,
-        value: 2.0,
-        door_safe: true,
-        staple: false,
-    },
-    GoodFacts {
-        good: Metal,
-        category: Cat::Manufactured,
-        sector: Trade::Ore,
-        reach_m: WARE_REACH_M,
-        value: 4.0,
-        door_safe: true,
-        staple: false,
-    },
-    GoodFacts {
-        good: Gems,
-        category: Cat::Luxury,
-        sector: Trade::Ore,
-        reach_m: LONG_REACH_M,
-        value: 20.0,
-        door_safe: true,
-        staple: false,
-    },
-    GoodFacts {
-        good: Cloth,
-        category: Cat::Manufactured,
-        sector: Trade::Craft,
-        reach_m: WARE_REACH_M,
-        value: 4.0,
-        door_safe: true,
-        staple: false,
-    },
-    GoodFacts {
-        good: Tools,
-        category: Cat::Manufactured,
-        sector: Trade::Craft,
-        reach_m: WARE_REACH_M,
-        value: 4.0,
-        door_safe: true,
-        staple: false,
-    },
-    GoodFacts {
-        good: Arms,
-        category: Cat::Manufactured,
-        sector: Trade::Craft,
-        reach_m: WARE_REACH_M,
-        value: 6.0,
-        door_safe: true,
-        staple: false,
-    },
-    GoodFacts {
-        good: Ships,
-        category: Cat::Manufactured,
-        sector: Trade::Timber,
-        reach_m: WARE_REACH_M,
-        value: 7.5,
-        door_safe: true,
-        staple: false,
-    },
-    GoodFacts {
-        good: Furs,
-        category: Cat::Wild,
-        sector: Trade::Hunting,
-        reach_m: LONG_REACH_M,
-        value: 8.0,
-        door_safe: true,
-        staple: false,
-    },
-    GoodFacts {
-        good: AntlerHorn,
-        category: Cat::Wild,
-        sector: Trade::Hunting,
-        reach_m: LONG_REACH_M,
-        value: 6.5,
-        door_safe: true,
-        staple: false,
-    },
-    GoodFacts {
-        good: Dyes,
-        category: Cat::Luxury,
-        sector: Trade::Craft,
-        reach_m: LONG_REACH_M,
-        value: 8.0,
-        door_safe: true,
-        staple: false,
-    },
-    GoodFacts {
-        good: Wine,
-        category: Cat::Luxury,
-        sector: Trade::Grain,
-        reach_m: LONG_REACH_M,
-        value: 7.0,
-        door_safe: true,
-        staple: false,
-    },
-    GoodFacts {
-        good: MonsterSpoils,
-        category: Cat::Luxury,
-        sector: Trade::Hunting,
-        reach_m: LONG_REACH_M,
-        value: 14.0,
-        door_safe: true,
-        staple: false,
-    },
-    GoodFacts {
-        good: Remedies,
-        category: Cat::Luxury,
-        sector: Trade::Craft,
-        reach_m: LONG_REACH_M,
-        value: 11.0,
-        door_safe: true,
-        staple: false,
-    },
-    GoodFacts {
-        good: Relics,
-        category: Cat::Luxury,
-        sector: Trade::Service,
-        reach_m: LONG_REACH_M,
-        value: 16.0,
-        door_safe: true,
-        staple: false,
-    },
-    GoodFacts {
-        good: Cores,
-        category: Cat::Magic,
-        sector: Trade::Craft,
-        reach_m: LONG_REACH_M,
-        value: 12.0,
-        door_safe: true,
-        staple: false,
-    },
-    GoodFacts {
-        good: Crystals,
-        category: Cat::Magic,
-        sector: Trade::Craft,
-        reach_m: LONG_REACH_M,
-        value: 12.0,
-        door_safe: true,
-        staple: false,
-    },
-    GoodFacts {
-        good: Brine,
-        category: Cat::Magic,
-        sector: Trade::Craft,
-        reach_m: LONG_REACH_M,
-        value: 12.0,
-        door_safe: true,
-        staple: false,
-    },
-    GoodFacts {
-        good: Sap,
-        category: Cat::Magic,
-        sector: Trade::Water,
-        reach_m: LONG_REACH_M,
-        value: 12.0,
-        door_safe: true,
-        staple: false,
-    },
-    GoodFacts {
-        good: Charges,
-        category: Cat::Magic,
-        sector: Trade::Craft,
-        reach_m: LONG_REACH_M,
-        value: 12.0,
-        door_safe: false,
-        staple: false,
-    },
-];
+        ..good(entry, Cat::Staple, sector, STAPLE_REACH_M, value)
+    }
+}
+
+pub static GOODS: Catalogue<GoodFacts> = Catalogue {
+    id: "good",
+    name: "Trade goods",
+    about: "The goods settlements make, carry and trade: how far each travels, what a load \
+            is worth, the trade it belongs to and whether it crosses a Veil door.",
+    items: &[
+        staple(Entry::new(Grain, "Grain"), Trade::Grain, 1.0),
+        staple(Entry::new(Livestock, "Livestock"), Trade::Livestock, 1.5),
+        staple(Entry::new(Fish, "Fish"), Trade::Fish, 1.1),
+        staple(Entry::new(Fruit, "Fruit"), Trade::Grain, 1.5),
+        staple(
+            Entry::new(Caps, "Fungal caps").about("Caps gathered from fungal forest and mire."),
+            Trade::Grain,
+            1.0,
+        ),
+        good(
+            Entry::new(Timber, "Timber"),
+            Cat::Bulk,
+            Trade::Timber,
+            BULK_REACH_M,
+            0.6,
+        ),
+        good(
+            Entry::new(Stone, "Stone"),
+            Cat::Bulk,
+            Trade::Ore,
+            BULK_REACH_M,
+            0.6,
+        ),
+        good(
+            Entry::new(Fuel, "Fuel"),
+            Cat::Bulk,
+            Trade::Peat,
+            BULK_REACH_M,
+            0.6,
+        ),
+        good(
+            Entry::new(Salt, "Salt"),
+            Cat::Manufactured,
+            Trade::Ore,
+            WARE_REACH_M,
+            2.0,
+        ),
+        good(
+            Entry::new(Metal, "Metal"),
+            Cat::Manufactured,
+            Trade::Ore,
+            WARE_REACH_M,
+            4.0,
+        ),
+        good(
+            Entry::new(Gems, "Gems"),
+            Cat::Luxury,
+            Trade::Ore,
+            LONG_REACH_M,
+            20.0,
+        ),
+        good(
+            Entry::new(Cloth, "Cloth"),
+            Cat::Manufactured,
+            Trade::Craft,
+            WARE_REACH_M,
+            4.0,
+        ),
+        good(
+            Entry::new(Tools, "Tools"),
+            Cat::Manufactured,
+            Trade::Craft,
+            WARE_REACH_M,
+            4.0,
+        ),
+        good(
+            Entry::new(Arms, "Arms"),
+            Cat::Manufactured,
+            Trade::Craft,
+            WARE_REACH_M,
+            6.0,
+        ),
+        good(
+            Entry::new(Ships, "Ships"),
+            Cat::Manufactured,
+            Trade::Timber,
+            WARE_REACH_M,
+            7.5,
+        ),
+        good(
+            Entry::new(Furs, "Furs"),
+            Cat::Wild,
+            Trade::Hunting,
+            LONG_REACH_M,
+            8.0,
+        ),
+        good(
+            Entry::new(AntlerHorn, "Antler and horn"),
+            Cat::Wild,
+            Trade::Hunting,
+            LONG_REACH_M,
+            6.5,
+        ),
+        good(
+            Entry::new(Dyes, "Dyes"),
+            Cat::Luxury,
+            Trade::Craft,
+            LONG_REACH_M,
+            8.0,
+        ),
+        good(
+            Entry::new(Wine, "Wine"),
+            Cat::Luxury,
+            Trade::Grain,
+            LONG_REACH_M,
+            7.0,
+        ),
+        good(
+            Entry::new(MonsterSpoils, "Monster spoils"),
+            Cat::Luxury,
+            Trade::Hunting,
+            LONG_REACH_M,
+            14.0,
+        ),
+        good(
+            Entry::new(Remedies, "Remedies"),
+            Cat::Luxury,
+            Trade::Craft,
+            LONG_REACH_M,
+            11.0,
+        ),
+        good(
+            Entry::new(Relics, "Relics"),
+            Cat::Luxury,
+            Trade::Service,
+            LONG_REACH_M,
+            16.0,
+        ),
+        good(
+            Entry::new(Cores, "Fire cores").about("Banked Fire cores."),
+            Cat::Magic,
+            Trade::Craft,
+            LONG_REACH_M,
+            12.0,
+        ),
+        good(
+            Entry::new(Crystals, "Aurora crystals").about("Aurora's crystals."),
+            Cat::Magic,
+            Trade::Craft,
+            LONG_REACH_M,
+            12.0,
+        ),
+        good(
+            Entry::new(Brine, "Brine")
+                .about("Raked brine for oaths and the preserving of the dead."),
+            Cat::Magic,
+            Trade::Craft,
+            LONG_REACH_M,
+            12.0,
+        ),
+        good(
+            Entry::new(Sap, "Greenwood sap").about("Greenwood's healing water and sap."),
+            Cat::Magic,
+            Trade::Water,
+            LONG_REACH_M,
+            12.0,
+        ),
+        GoodFacts {
+            door_safe: false,
+            ..good(
+                Entry::new(Charges, "Pressure charges")
+                    .about("Pressure's charges, carried by divers; they cannot cross Veil doors."),
+                Cat::Magic,
+                Trade::Craft,
+                LONG_REACH_M,
+                12.0,
+            )
+        },
+    ],
+};
 
 impl Good {
     pub const ALL: [Self; GOOD_COUNT] = [
@@ -377,30 +351,6 @@ impl Good {
         Sap,
         Charges,
     ];
-
-    pub fn facts(self) -> &'static GoodFacts {
-        &GOODS[self as usize]
-    }
-
-    pub fn reach_m(self) -> f64 {
-        self.facts().reach_m
-    }
-
-    pub fn value(self) -> f64 {
-        self.facts().value
-    }
-
-    pub fn sector(self) -> Trade {
-        self.facts().sector
-    }
-
-    pub fn door_safe(self) -> bool {
-        self.facts().door_safe
-    }
-
-    pub fn is_staple(self) -> bool {
-        self.facts().staple
-    }
 
     /// Map an upstream published resource site to its primary traded [`Good`].
     pub fn from_resource(kind: ResourceKind, commodity: Option<Commodity>) -> Option<Self> {

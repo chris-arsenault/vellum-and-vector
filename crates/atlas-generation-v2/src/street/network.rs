@@ -790,7 +790,7 @@ pub(super) fn scaled_standalone_place_footprint(
     place: &crate::civilization::Place,
     bearing: f64,
 ) -> Option<Geometry> {
-    let spec = crate::civilization::catalogues::places::place_spec(place.kind);
+    let spec = atlas_catalogue::Closed::item(place.kind);
     if spec.urban_role != crate::civilization::catalogues::places::UrbanPlaceRole::MajorWork {
         return None;
     }

@@ -22,6 +22,7 @@ use crate::{
     ecology::{Biomes, Biota, Cover, CoverChange, NaturalRegions, Wildlife},
     hydrology::WaterNetwork,
 };
+use atlas_catalogue::{Catalogue, CatalogueItem, CatalogueKey, Closed, Entry};
 
 mod domesticates;
 #[cfg(test)]
@@ -58,132 +59,179 @@ pub enum LandUse {
     Foraging,
 }
 
-/// Declarative inline facts for each [`LandUse`].
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct LandUseFacts {
-    pub(crate) cultivated: bool,
-    pub(crate) clears_woodland: bool,
-    pub(crate) kind: &'static str,
-    pub(crate) keeps: &'static [Domestic],
-    /// Food surplus per rural worker beyond self-feeding.
-    pub(crate) yield_over: f64,
-}
-
-const LAND_USE_FACTS: [LandUseFacts; 12] = {
-    use Domestic::*;
-    [
-        LandUseFacts {
-            cultivated: true,
-            clears_woodland: true,
-            kind: "fields",
-            keeps: &[Grain, Pulse, Draught, Fowl],
-            yield_over: 0.58,
-        },
-        LandUseFacts {
-            cultivated: true,
-            clears_woodland: true,
-            kind: "irrigated-fields",
-            keeps: &[Grain, Pulse, Draught, Fowl],
-            yield_over: 0.68,
-        },
-        LandUseFacts {
-            cultivated: true,
-            clears_woodland: true,
-            kind: "terraced-fields",
-            keeps: &[Grain, Pulse, Draught, Fowl],
-            yield_over: 0.55,
-        },
-        LandUseFacts {
-            cultivated: true,
-            clears_woodland: true,
-            kind: "flood-fields",
-            keeps: &[Grain, Pulse, Draught, Fowl],
-            yield_over: 0.65,
-        },
-        LandUseFacts {
-            cultivated: true,
-            clears_woodland: true,
-            kind: "wet-fields",
-            keeps: &[Grain, Pulse, Draught, Fowl],
-            yield_over: 0.72,
-        },
-        LandUseFacts {
-            cultivated: true,
-            clears_woodland: true,
-            kind: "orchards",
-            keeps: &[Fruit],
-            yield_over: 0.50,
-        },
-        LandUseFacts {
-            cultivated: true,
-            clears_woodland: false,
-            kind: "fungal-beds",
-            keeps: &[Cap],
-            yield_over: 0.55,
-        },
-        LandUseFacts {
-            cultivated: false,
-            clears_woodland: false,
-            kind: "managed-woods",
-            keeps: &[],
-            yield_over: 0.04,
-        },
-        LandUseFacts {
-            cultivated: false,
-            clears_woodland: true,
-            kind: "grazing",
-            keeps: &[Herd, Draught],
-            yield_over: 0.28,
-        },
-        LandUseFacts {
-            cultivated: false,
-            clears_woodland: false,
-            kind: "summer-grazing",
-            keeps: &[Herd, Draught],
-            yield_over: 0.22,
-        },
-        LandUseFacts {
-            cultivated: false,
-            clears_woodland: false,
-            kind: "herding-range",
-            keeps: &[Herd, Draught],
-            yield_over: 0.20,
-        },
-        LandUseFacts {
-            cultivated: false,
-            clears_woodland: false,
-            kind: "foraging-grounds",
-            keeps: &[],
-            yield_over: 0.10,
-        },
-    ]
-};
-
 impl LandUse {
-    pub(crate) fn facts(self) -> &'static LandUseFacts {
-        &LAND_USE_FACTS[self as usize]
-    }
+    pub const ALL: [Self; 12] = [
+        Self::Arable,
+        Self::Irrigated,
+        Self::Terraced,
+        Self::FloodRecession,
+        Self::WetFields,
+        Self::Orchard,
+        Self::FungalBeds,
+        Self::ManagedWood,
+        Self::Pasture,
+        Self::Transhumance,
+        Self::Range,
+        Self::Foraging,
+    ];
+}
 
-    pub fn cultivated(self) -> bool {
-        self.facts().cultivated
-    }
-
-    pub fn kind(self) -> &'static str {
-        self.facts().kind
-    }
-
-    pub(crate) fn keeps(self) -> &'static [Domestic] {
-        self.facts().keeps
-    }
-
-    pub(crate) fn yield_over(self) -> f64 {
-        self.facts().yield_over
-    }
-
-    pub(crate) fn clears_woodland(self) -> bool {
-        self.facts().clears_woodland
+/// One [`LandUse`] of [`LAND_USES`].
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LandUseFacts {
+    #[serde(flatten)]
+    pub entry: Entry<LandUse>,
+    /// The feature kind a tract of this use is published as.
+    pub feature_kind: &'static str,
+    pub cultivated: bool,
+    pub clears_woodland: bool,
+    /// The domesticates a tract of this use keeps.
+    pub keeps: &'static [Domestic],
+    /// Food surplus per rural worker beyond self-feeding.
+    pub yield_over: f64,
+}
+impl CatalogueItem for LandUseFacts {
+    type Key = LandUse;
+    fn entry(&self) -> &Entry<LandUse> {
+        &self.entry
     }
 }
+impl CatalogueKey for LandUse {
+    type Item = LandUseFacts;
+    fn catalogue() -> &'static Catalogue<LandUseFacts> {
+        &LAND_USES
+    }
+}
+impl Closed for LandUse {
+    const KEYS: &'static [Self] = &Self::ALL;
+    fn ordinal(self) -> usize {
+        self as usize
+    }
+}
+
+const fn land_use(
+    entry: Entry<LandUse>,
+    feature_kind: &'static str,
+    [cultivated, clears_woodland]: [bool; 2],
+    keeps: &'static [Domestic],
+    yield_over: f64,
+) -> LandUseFacts {
+    LandUseFacts {
+        entry,
+        feature_kind,
+        cultivated,
+        clears_woodland,
+        keeps,
+        yield_over,
+    }
+}
+
+/// Fields of grain and pulse, ploughed by draught beasts with fowl about the yards.
+const FIELD_KEEPS: &[Domestic] = &[
+    Domestic::Grain,
+    Domestic::Pulse,
+    Domestic::Draught,
+    Domestic::Fowl,
+];
+const HERD_KEEPS: &[Domestic] = &[Domestic::Herd, Domestic::Draught];
+/// Sown and planted, its ground cleared.
+const TILLED: [bool; 2] = [true, true];
+/// Grazed or gathered, its cover kept.
+const UNTILLED: [bool; 2] = [false, false];
+
+pub static LAND_USES: Catalogue<LandUseFacts> = Catalogue {
+    id: "land-use",
+    name: "Land use",
+    about: "How a tract of working land is used: whether it is sown, whether its woods are \
+            cleared, what it keeps and the food it yields beyond its workers' own.",
+    items: &[
+        land_use(
+            Entry::new(LandUse::Arable, "Fields"),
+            "fields",
+            TILLED,
+            FIELD_KEEPS,
+            0.58,
+        ),
+        land_use(
+            Entry::new(LandUse::Irrigated, "Irrigated fields"),
+            "irrigated-fields",
+            TILLED,
+            FIELD_KEEPS,
+            0.68,
+        ),
+        land_use(
+            Entry::new(LandUse::Terraced, "Terraced fields"),
+            "terraced-fields",
+            TILLED,
+            FIELD_KEEPS,
+            0.55,
+        ),
+        land_use(
+            Entry::new(LandUse::FloodRecession, "Flood fields"),
+            "flood-fields",
+            TILLED,
+            FIELD_KEEPS,
+            0.65,
+        ),
+        land_use(
+            Entry::new(LandUse::WetFields, "Wet fields"),
+            "wet-fields",
+            TILLED,
+            FIELD_KEEPS,
+            0.72,
+        ),
+        land_use(
+            Entry::new(LandUse::Orchard, "Orchards"),
+            "orchards",
+            TILLED,
+            &[Domestic::Fruit],
+            0.50,
+        ),
+        land_use(
+            Entry::new(LandUse::FungalBeds, "Fungal beds"),
+            "fungal-beds",
+            [true, false],
+            &[Domestic::Cap],
+            0.55,
+        ),
+        land_use(
+            Entry::new(LandUse::ManagedWood, "Managed woods"),
+            "managed-woods",
+            UNTILLED,
+            &[],
+            0.04,
+        ),
+        land_use(
+            Entry::new(LandUse::Pasture, "Grazing"),
+            "grazing",
+            [false, true],
+            HERD_KEEPS,
+            0.28,
+        ),
+        land_use(
+            Entry::new(LandUse::Transhumance, "Summer grazing"),
+            "summer-grazing",
+            UNTILLED,
+            HERD_KEEPS,
+            0.22,
+        ),
+        land_use(
+            Entry::new(LandUse::Range, "Herding range"),
+            "herding-range",
+            UNTILLED,
+            HERD_KEEPS,
+            0.20,
+        ),
+        land_use(
+            Entry::new(LandUse::Foraging, "Foraging grounds"),
+            "foraging-grounds",
+            UNTILLED,
+            &[],
+            0.10,
+        ),
+    ],
+};
 
 /// What a domesticate is to the people who keep it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -352,7 +400,7 @@ impl WorkingLand {
                 feature(
                     t.id,
                     "plots",
-                    t.use_kind.kind(),
+                    t.use_kind.item().feature_kind,
                     t.geometry.clone(),
                     json!({
                         "use": t.use_kind,

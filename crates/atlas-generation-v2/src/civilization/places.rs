@@ -6,9 +6,8 @@
 //! [`super::catalogues::places`]. This module handles placement, inheritance, and
 //! WorldChronicle integration.
 use super::catalogues::places::{
-    burial_spec, great_work_for_purpose, palace_spec, place_spec, place_title, WorkAnchor,
-    WorkRequirement, WorldScope, BATTLEFIELD_BRINE, BURIAL_SALT_RITE_BRINE, CATASTROPHE_RUIN_BRINE,
-    CRAFT_HALLS, GREAT_WORKS,
+    place_title, Archetype, WorkAnchor, WorkSite, WorldScope, BATTLEFIELD_BRINE,
+    BURIAL_SALT_RITE_BRINE, CATASTROPHE_RUIN_BRINE, GREAT_WORKS, PLACE_KINDS,
 };
 use super::chronicle::{EventKind, PlaceStatus, WorldChronicle};
 use super::peoples::{Cultures, Rite};
@@ -18,6 +17,7 @@ use crate::{
     ecology::{Commodity, CoverChange, ResourceKind, Resources},
     hydrology::WaterNetwork,
 };
+use atlas_catalogue::{CatalogueItem, Closed};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -47,19 +47,30 @@ pub enum PlaceKind {
 }
 
 impl PlaceKind {
-    pub fn kind(self) -> &'static str {
-        place_spec(self).name
-    }
-
-    /// The layer the place is shown on: a ruin is a settlement that was.
-    fn layer(self) -> &'static str {
-        place_spec(self).layer
-    }
-
-    /// Metres across the ground of a place of this kind serving `town`.
-    fn extent(self, town: &Settlement) -> f64 {
-        place_spec(self).extent.metres(town)
-    }
+    pub const ALL: [Self; 22] = [
+        Self::Harbor,
+        Self::Quarry,
+        Self::Mine,
+        Self::Sanctuary,
+        Self::Temple,
+        Self::Waystation,
+        Self::MarketHall,
+        Self::FerryLanding,
+        Self::BurialGround,
+        Self::Academy,
+        Self::ForgeHall,
+        Self::IceArchive,
+        Self::SoundingStation,
+        Self::OathCourt,
+        Self::HealingSpring,
+        Self::DoorHouse,
+        Self::Palace,
+        Self::Fortress,
+        Self::Battlefield,
+        Self::Ruin,
+        Self::GreatWork,
+        Self::Dam,
+    ];
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -71,6 +82,9 @@ pub struct Place {
     pub sponsor: Id,
     pub settlement: Id,
     pub purpose: String,
+    /// The great work, palace form or burial rite the place was raised as.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archetype: Option<Archetype>,
     pub evidence: Vec<Id>,
     pub access: Option<Id>,
     pub condition: f64,
@@ -163,8 +177,8 @@ impl RegionalPlaces {
             .map(|p| {
                 feature(
                     p.id,
-                    p.kind.layer(),
-                    p.kind.kind(),
+                    p.kind.item().layer,
+                    p.kind.item().feature_kind,
                     p.geometry.clone(),
                     json!({
                         "settlement": p.settlement,
@@ -211,8 +225,10 @@ impl RegionalPlaces {
                 let base = census.max(2_500.);
                 let salience = match p.kind {
                     PlaceKind::GreatWork => {
-                        let prestige =
-                            great_work_for_purpose(&p.purpose).map_or(1.0, |spec| spec.prestige);
+                        let prestige = match p.archetype {
+                            Some(Archetype::GreatWork(w)) => w.item().prestige,
+                            _ => 1.0,
+                        };
                         base * prestige
                     }
                     PlaceKind::Fortress => {
@@ -243,8 +259,8 @@ impl RegionalPlaces {
                 };
                 crate::prominence::Instance {
                     id: p.id,
-                    layer: p.kind.layer().into(),
-                    kind: p.kind.kind().into(),
+                    layer: p.kind.item().layer.into(),
+                    kind: p.kind.item().feature_kind.into(),
                     class: None,
                     at: p.center,
                     salience,
@@ -372,6 +388,7 @@ struct Founding<'a, 'b> {
 struct Keeper<'p> {
     sponsor: Id,
     purpose: &'p str,
+    archetype: Option<Archetype>,
     evidence: Vec<Id>,
 }
 
@@ -395,6 +412,16 @@ fn kept(sponsor: Id, purpose: &str, evidence: Vec<Id>) -> Keeper<'_> {
     Keeper {
         sponsor,
         purpose,
+        archetype: None,
+        evidence,
+    }
+}
+/// A place kept as a catalogue archetype, its purpose the archetype's own.
+fn kept_as(sponsor: Id, archetype: Archetype, evidence: Vec<Id>) -> Keeper<'static> {
+    Keeper {
+        sponsor,
+        purpose: archetype.purpose(),
+        archetype: Some(archetype),
         evidence,
     }
 }
@@ -461,6 +488,7 @@ impl Founding<'_, '_> {
         let Keeper {
             sponsor,
             purpose,
+            archetype,
             evidence,
         } = keeper;
         let id = Self::place_id(town.id, kind, &evidence);
@@ -469,7 +497,7 @@ impl Founding<'_, '_> {
         }
         let anchor = self.pull_ashore(p, town.center)?;
         let local = self.draw.about(&id.to_bytes());
-        let size = kind.extent(town) * (0.5 + self.controls.scale);
+        let size = kind.item().extent_m(town) * (0.5 + self.controls.scale);
         let shape = crate::continents::lobe(
             anchor,
             [size, size * 0.6],
@@ -499,6 +527,7 @@ impl Founding<'_, '_> {
             sponsor,
             settlement: town.id,
             purpose: purpose.into(),
+            archetype,
             evidence,
             access,
             condition: (self.controls.condition + 0.3 * local.signed([0., 8.])).clamp(0.05, 1.),
@@ -689,7 +718,6 @@ impl Founding<'_, '_> {
         } else if town.order < Order::MarketTown {
             return Ok(());
         }
-        let (_, purpose) = burial_spec(rite);
         let edge = match self.d.kernel.boundary(&town.envelope)? {
             Some(b) => xy(self.d.kernel.nearest_points(&point(town.center), &b)?[1]),
             None => town.center,
@@ -699,7 +727,7 @@ impl Founding<'_, '_> {
             PlaceKind::BurialGround,
             town,
             edge,
-            kept(faith, purpose, vec![faith]),
+            kept_as(faith, Archetype::Burial(rite), vec![faith]),
         )?
         else {
             return Ok(());
@@ -830,12 +858,13 @@ impl Founding<'_, '_> {
 
     /// The hall a craft's town keeps at the nearest matching `Magic` medium.
     fn crafts(&mut self, town: &Settlement, major: bool) -> Result<(), String> {
-        for hall in CRAFT_HALLS
+        for (kind, hall) in PLACE_KINDS
             .iter()
-            .filter(|h| town.functions.contains(&h.role))
+            .filter_map(|k| k.hall.as_ref().map(|h| (k, h)))
+            .filter(|(_, h)| town.functions.contains(&h.role))
         {
             if self.is_world()
-                && place_spec(hall.kind).world_scope == WorldScope::MajorSeat
+                && kind.world_scope == WorldScope::MajorSeat
                 && !major
                 && town.role != hall.role
             {
@@ -845,7 +874,7 @@ impl Founding<'_, '_> {
                 .nearest_magic_point(town.center, town.reach_m.max(25_000.), hall.media)?
                 .unwrap_or(town.center);
             self.add(
-                hall.kind,
+                kind.key(),
                 town,
                 p,
                 kept(town.id, hall.purpose, vec![town.id]),
@@ -863,61 +892,44 @@ impl Founding<'_, '_> {
         if count == 0 {
             return Ok(());
         }
-        let mut options = self.works_for(town)?;
-        for n in 0..count.min(options.len()) {
-            let weights: Vec<f64> = options.iter().map(|w| w.weight).collect();
-            let Some(k) = crate::chance::ticket(local.unit([10., n as f64]), &weights) else {
-                break;
-            };
-            let spec = options.remove(k);
-            let p = self.anchor_great_work(town, spec.anchor, &local, n)?;
+        let site = self.work_site(town)?;
+        let works = local.items(&GREAT_WORKS, [10., 0.], &site, count);
+        for (n, work) in works.into_iter().enumerate() {
+            let p = self.anchor_great_work(town, work.anchor, &local, n)?;
             self.add(
                 PlaceKind::GreatWork,
                 town,
                 p,
-                kept(
+                kept_as(
                     town.id,
-                    spec.purpose,
-                    vec![town.id, Id::v5(town.id, spec.id.as_bytes())],
+                    Archetype::GreatWork(work.key()),
+                    vec![town.id, Id::v5(town.id, work.id().as_bytes())],
                 ),
             )?;
         }
         Ok(())
     }
 
-    fn works_for(
-        &self,
-        town: &Settlement,
-    ) -> Result<Vec<&'static super::catalogues::places::GreatWorkSpec>, String> {
-        let capital = self.is_capital(town.id);
+    /// What `town` offers the great works it may raise.
+    fn work_site<'t>(&self, town: &'t Settlement) -> Result<WorkSite<'t>, String> {
         let stone = self.cultures_ix.at(town.center)?.is_some_and(|h| {
             matches!(
                 h.people.ways.building,
                 super::peoples::Building::Stone | super::peoples::Building::Earth
             )
         });
-        let relief = self.local_relief_m(town)?;
-        let lake = self
-            .nearest_lake_point(town.center, town.reach_m.max(15_000.))?
-            .is_some();
-        let floodplain = self
-            .nearest_large_river_point(town.center, town.reach_m.max(15_000.))?
-            .is_some();
-        let mut out = vec![];
-        for spec in GREAT_WORKS {
-            let allowed = match spec.requirement {
-                WorkRequirement::Role(role) => town.functions.contains(&role),
-                WorkRequirement::Capital => capital,
-                WorkRequirement::CliffStone => stone && relief > 150.,
-                WorkRequirement::MultiFaithLake => lake && town.community.faiths.len() >= 2,
-                WorkRequirement::Floodplain => floodplain,
-                WorkRequirement::AnyMajor => true,
-            };
-            if allowed {
-                out.push(spec);
-            }
-        }
-        Ok(out)
+        Ok(WorkSite {
+            town,
+            capital: self.is_capital(town.id),
+            stone,
+            relief_m: self.local_relief_m(town)?,
+            lake: self
+                .nearest_lake_point(town.center, town.reach_m.max(15_000.))?
+                .is_some(),
+            floodplain: self
+                .nearest_large_river_point(town.center, town.reach_m.max(15_000.))?
+                .is_some(),
+        })
     }
 
     fn anchor_great_work(
@@ -1192,7 +1204,7 @@ impl Founding<'_, '_> {
         Ok(())
     }
 
-    /// A power's seat keeps its court; its form names it via [`palace_spec`].
+    /// A power's seat keeps its court; its form's item names it.
     fn powers(&mut self) -> Result<(), String> {
         for r in self.inputs.realms.polities.clone() {
             let Some(town) = self
@@ -1205,12 +1217,11 @@ impl Founding<'_, '_> {
             else {
                 continue;
             };
-            let (_, purpose) = palace_spec(r.form);
             self.add(
                 PlaceKind::Palace,
                 &town,
                 town.center,
-                kept(r.id, purpose, vec![r.id]),
+                kept_as(r.id, Archetype::Palace(r.form), vec![r.id]),
             )?;
         }
         Ok(())

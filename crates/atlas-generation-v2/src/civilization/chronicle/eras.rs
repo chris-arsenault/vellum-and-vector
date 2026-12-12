@@ -303,7 +303,7 @@ fn seat_founding_people(
             },
             summary: format!(
                 "Founded as {} homeland seat ({})",
-                profile.ancestry.leaning().singular,
+                profile.ancestry.item().singular,
                 locus.primary.label()
             ),
         };
@@ -511,7 +511,7 @@ fn run_era2_frontier_markets(ctx: &mut EraCtx<'_>) {
             },
             summary: format!(
                 "Frontier market outside {} homeland ({})",
-                iso.ancestry.leaning().singular,
+                iso.ancestry.item().singular,
                 locus.primary.label()
             ),
         };

@@ -86,8 +86,8 @@ impl MarketState<'_> {
         if sources.is_empty() {
             return;
         }
-        let reach = good.reach_m() * (0.5 + controls.exchange_reach);
-        let door_safe = good.door_safe();
+        let reach = good.item().reach_m * (0.5 + controls.exchange_reach);
+        let door_safe = good.item().door_safe;
         let open = |e: &TradeEdge| door_safe || e.mode != Mode::Door;
         let trips: Vec<_> = sources
             .iter()
@@ -136,7 +136,7 @@ impl MarketState<'_> {
         if volume <= 0. {
             return;
         }
-        let worth = volume * good.value();
+        let worth = volume * good.item().value;
         let mut mode = Mode::Land;
         let mut longest = 0.;
         let mut at = k;
@@ -185,13 +185,13 @@ impl MarketState<'_> {
                 })
                 .unwrap_or(Good::Cloth);
             let vol = self.ledger.demand[m][cargo as usize].max(50.);
-            let door_safe = cargo.door_safe();
+            let door_safe = cargo.item().door_safe;
             let trips = self.net.journeys(k, &|e| door_safe || e.mode != Mode::Door);
             if trips.cost[m].is_finite() {
                 let route = trips.route(&self.net, m);
                 self.ship(k, m, cargo, vol, &route);
             } else {
-                let worth = vol * cargo.value();
+                let worth = vol * cargo.item().value;
                 self.sent[k][cargo as usize] += vol;
                 self.brought[m][cargo as usize] += vol;
                 self.extra_traffic.push((from, to, worth.round()));
@@ -235,7 +235,7 @@ fn build_livelihoods(
         // Single multiplication by Good::value() (fixes the value^2 bug!).
         let export_worth: f64 = Good::ALL
             .iter()
-            .map(|&g| market.sent[k][g as usize] * g.value())
+            .map(|&g| market.sent[k][g as usize] * g.item().value)
             .sum();
         let earned = export_worth + market.through[k] * 0.30;
         raw_earn.push((earned / people).ln_1p());
@@ -285,7 +285,8 @@ fn rank_sectors(
         let gi = good as usize;
         // Count gross production once, plus a 0.5 export-specialization weight (no double-count!).
         let vol = market.ledger.produced[k][gi] + 0.5 * market.sent[k][gi];
-        *sectors.entry(good.sector()).or_default() += vol * good.value();
+        let facts = good.item();
+        *sectors.entry(facts.sector).or_default() += vol * facts.value;
     }
     let people = s.census.unwrap_or(1) as f64;
     *sectors.entry(Trade::Transport).or_default() += market.through[k] * 0.35;
@@ -322,7 +323,7 @@ fn rank_sectors(
 fn top_goods(volumes: &[f64; GOOD_COUNT], limit: usize) -> Vec<Good> {
     let mut list: Vec<(Good, f64)> = Good::ALL
         .iter()
-        .map(|&g| (g, volumes[g as usize] * g.value()))
+        .map(|&g| (g, volumes[g as usize] * g.item().value))
         .filter(|&(_, w)| w > 0.)
         .collect();
     list.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));

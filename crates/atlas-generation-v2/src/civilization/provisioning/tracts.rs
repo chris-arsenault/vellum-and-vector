@@ -2,14 +2,15 @@
 //! von Thünen rings), per-tract clearings, and unified `Provision` accounting.
 use super::*;
 use crate::chance::Noise;
-use crate::civilization::catalogues::{craft_slot, smooth, Living};
-use crate::civilization::catalogues::{ways::LivingFacts, GroundReader, PointGround};
+use crate::civilization::catalogues::{smooth, Living};
+use crate::civilization::catalogues::{GroundReader, PointGround};
 use crate::civilization::chronicle::PlaceStatus;
 use crate::civilization::peoples::{CultureLookup, Pattern, Ways};
 use crate::civilization::settlements::{dist_m, Order, Settlement};
 use crate::crafts::Craft;
 use crate::ecology::{BodyKind, CoverChange, CoverKind, Relief};
 use crate::forming::{self, Edge as FormEdge, Extent, Ground, Seed, Style, Swell};
+use atlas_catalogue::Closed;
 use atlas_map::regions::parts as poly_parts;
 
 /// Base World market reach (m) before `0.5 + 1.5 * controls.extent`.
@@ -410,7 +411,7 @@ fn emit_single_polygon(
     let crops: Vec<Id> = out
         .domesticates
         .iter()
-        .filter(|d| Some(d.family) == family && use_kind.keeps().contains(&d.kind))
+        .filter(|d| Some(d.family) == family && use_kind.item().keeps.contains(&d.kind))
         .map(|d| d.id)
         .collect();
     let idx = *serial;
@@ -448,7 +449,7 @@ fn maybe_emit_clearing(
     intensity: f64,
     out: &mut WorkingLand,
 ) -> Result<(), String> {
-    if !use_kind.clears_woodland()
+    if !use_kind.item().clears_woodland
         || ctx.controls.clearing <= 0.
         || woodland < MIN_WOODLAND_FOR_CLEARING
         || intensity < (1. - ctx.controls.clearing)
@@ -466,7 +467,7 @@ fn maybe_emit_clearing(
             None => return Ok(()),
         }
     }
-    let kind = if use_kind.cultivated() {
+    let kind = if use_kind.item().cultivated {
         CoverKind::Clearing
     } else {
         CoverKind::Grass
@@ -514,10 +515,7 @@ fn choose_broad_use(
     swell: f64,
     controls: &LandUseControls,
 ) -> LandUse {
-    let lean = |l: Living| {
-        let lf = LivingFacts::ALL[l as usize];
-        ways.living(l).max(0.02) * lf.support(g)
-    };
+    let lean = |l: Living| ways.living(l).max(0.02) * l.item().support(g);
     let arable_fit = lean(Living::Cultivation);
     let fields = arable_fit * (1.3 - 0.6 * controls.pastoral);
     let herds = lean(Living::Herding) * (0.7 + 0.6 * controls.pastoral);
@@ -570,7 +568,7 @@ fn specialize_fields(
 ) -> LandUse {
     let flood = on_floodplain || g.floodplain > 0.15;
     let watered = flood || g.river_access > 0.35;
-    let green_slot = craft_slot(Craft::Greenwood);
+    let green_slot = Craft::Greenwood.ordinal();
     let tended = ways.practises(Craft::Greenwood) > 0.3 && g.crafts[green_slot] > 0.2;
 
     if flood && g.winter_c > 8. && g.moisture > 0.95 {
@@ -663,7 +661,7 @@ pub(super) fn compute_provisions(
     let mut surplus_by_id: BTreeMap<Id, f64> = BTreeMap::new();
     for (idx, t) in out.tracts.iter().enumerate() {
         let folk = out.tract_rural_folk(idx);
-        let added = folk * t.use_kind.yield_over() * t.intensity * (0.5 + controls.intensity);
+        let added = folk * t.use_kind.item().yield_over * t.intensity * (0.5 + controls.intensity);
         *surplus_by_id.entry(t.settlement).or_default() += added;
     }
     for s in &inputs.settlements.centers {

@@ -4,7 +4,7 @@
 //! living/craft leanings, openness, urbanism, pace) with zero `match ancestry` switches,
 //! so familiar folklore rows and niche-synthesized emergent folks run through the exact
 //! same code path.
-use super::{craft_slot, PointGround, CRAFTS};
+use super::PointGround;
 use crate::{
     chance::Chance,
     civilization::{
@@ -15,6 +15,7 @@ use crate::{
     crafts::Craft,
     ecology::{Habitat, NaturalRegion, Relief, Warmth},
 };
+use atlas_catalogue::Closed;
 use serde::{Deserialize, Serialize};
 
 /// Fitness floor below which an unseated peopled niche synthesizes an emergent folk even
@@ -66,7 +67,7 @@ pub struct FolkKind {
     pub woodland_bias: f64,
     /// Relative leanings for `[Cultivation, Herding, Fishing, Foraging, Fungal]`.
     pub living: [f64; 5],
-    /// Relative leanings for `CRAFTS` (`[Fire, Aurora, Pressure, Salt, Greenwood, Veil, Hallowed]`).
+    /// Relative leanings for each craft, at its [`Closed::ordinal`].
     pub crafts: [f64; 7],
     pub urbanism: f64,
     pub pace: f64,
@@ -81,142 +82,27 @@ impl FolkKind {
         Ancestry::ALL.into_iter().map(Self::of_ancestry).collect()
     }
 
+    /// The folk an ancestry's item describes.
     pub fn of_ancestry(ancestry: Ancestry) -> Self {
-        let l = ancestry.leaning();
-        match ancestry {
-            Ancestry::Human => Self {
-                origin: FolkOrigin::Catalog { ancestry },
-                label: "Human".into(),
-                medium: Medium::Land,
-                presence: l.presence,
-                warmth_c: [4., 26.],
-                moisture: [0.30, 1.20],
-                height_m: [0., 900.],
-                tolerates_polar: false,
-                tolerates_arid: false,
-                tolerates_alpine: false,
-                woodland_bias: 0.0,
-                living: l.living,
-                crafts: l.crafts,
-                urbanism: 0.58,
-                pace: l.pace,
-                openness: 0.65,
-                default_governance: Governance::Kingship,
-            },
-            Ancestry::Dwarf => Self {
-                origin: FolkOrigin::Catalog { ancestry },
-                label: "Dwarf".into(),
-                medium: Medium::Subterranean,
-                presence: l.presence,
-                warmth_c: [-4., 18.],
-                moisture: [0.20, 1.00],
-                height_m: [600., 3_200.],
-                tolerates_polar: false,
-                tolerates_arid: false,
-                tolerates_alpine: true,
-                woodland_bias: -0.2,
-                living: l.living,
-                crafts: l.crafts,
-                urbanism: 0.80,
-                pace: l.pace,
-                openness: 0.15,
-                default_governance: Governance::Kingship,
-            },
-            Ancestry::Elf => Self {
-                origin: FolkOrigin::Catalog { ancestry },
-                label: "Elf".into(),
-                medium: Medium::Land,
-                presence: l.presence,
-                warmth_c: [2., 20.],
-                moisture: [0.55, 1.40],
-                height_m: [0., 1_200.],
-                tolerates_polar: false,
-                tolerates_arid: false,
-                tolerates_alpine: false,
-                woodland_bias: 0.90,
-                living: l.living,
-                crafts: l.crafts,
-                urbanism: 0.32,
-                pace: l.pace,
-                openness: 0.20,
-                default_governance: Governance::Council,
-            },
-            Ancestry::Halfling => Self {
-                origin: FolkOrigin::Catalog { ancestry },
-                label: "Halfling".into(),
-                medium: Medium::Land,
-                presence: l.presence,
-                warmth_c: [8., 22.],
-                moisture: [0.45, 1.15],
-                height_m: [0., 600.],
-                tolerates_polar: false,
-                tolerates_arid: false,
-                tolerates_alpine: false,
-                woodland_bias: 0.15,
-                living: l.living,
-                crafts: l.crafts,
-                urbanism: 0.28,
-                pace: l.pace,
-                openness: 0.70,
-                default_governance: Governance::Council,
-            },
-            Ancestry::Orc => Self {
-                origin: FolkOrigin::Catalog { ancestry },
-                label: "Orc".into(),
-                medium: Medium::Land,
-                presence: l.presence,
-                warmth_c: [-2., 28.],
-                moisture: [0.10, 0.70],
-                height_m: [150., 2_200.],
-                tolerates_polar: false,
-                tolerates_arid: true,
-                tolerates_alpine: false,
-                woodland_bias: -0.65,
-                living: l.living,
-                crafts: l.crafts,
-                urbanism: 0.34,
-                pace: l.pace,
-                openness: 0.30,
-                default_governance: Governance::Khanate,
-            },
-            Ancestry::Gnome => Self {
-                origin: FolkOrigin::Catalog { ancestry },
-                label: "Gnome".into(),
-                medium: Medium::Land,
-                presence: l.presence,
-                warmth_c: [-4., 18.],
-                moisture: [0.30, 1.10],
-                height_m: [300., 2_400.],
-                tolerates_polar: false,
-                tolerates_arid: false,
-                tolerates_alpine: true,
-                woodland_bias: 0.35,
-                living: l.living,
-                crafts: l.crafts,
-                urbanism: 0.55,
-                pace: l.pace,
-                openness: 0.55,
-                default_governance: Governance::Merchants,
-            },
-            Ancestry::Goblin => Self {
-                origin: FolkOrigin::Catalog { ancestry },
-                label: "Goblin".into(),
-                medium: Medium::Subterranean,
-                presence: l.presence,
-                warmth_c: [0., 28.],
-                moisture: [0.15, 1.35],
-                height_m: [0., 2_000.],
-                tolerates_polar: false,
-                tolerates_arid: true,
-                tolerates_alpine: false,
-                woodland_bias: -0.15,
-                living: l.living,
-                crafts: l.crafts,
-                urbanism: 0.42,
-                pace: l.pace,
-                openness: 0.25,
-                default_governance: Governance::Clans,
-            },
+        let a = ancestry.item();
+        Self {
+            origin: FolkOrigin::Catalog { ancestry },
+            label: a.entry.name.into(),
+            medium: a.medium,
+            presence: a.presence,
+            warmth_c: a.warmth_c,
+            moisture: a.moisture,
+            height_m: a.height_m,
+            tolerates_polar: a.tolerates_polar,
+            tolerates_arid: a.tolerates_arid,
+            tolerates_alpine: a.tolerates_alpine,
+            woodland_bias: a.woodland_bias,
+            living: a.living,
+            crafts: a.crafts,
+            urbanism: a.urbanism,
+            pace: a.pace,
+            openness: a.openness,
+            default_governance: a.governance,
         }
     }
 
@@ -243,7 +129,7 @@ impl FolkKind {
         }
         if g.moisture < 0.08
             && g.river_access < 0.1
-            && g.crafts[craft_slot(Craft::Salt)] < 0.2
+            && g.crafts[Craft::Salt.ordinal()] < 0.2
             && !self.tolerates_arid
         {
             return 0.;
@@ -279,7 +165,7 @@ impl FolkKind {
         }
         let mut bonus = 0.2;
         for &c in &locus.crafts {
-            let w = self.crafts[craft_slot(c)];
+            let w = self.crafts[c.ordinal()];
             if w > 1.0 {
                 bonus += (w - 0.7) * 0.85;
             }
@@ -296,7 +182,7 @@ impl FolkKind {
         if locus.tags.contains(&LocusKind::GreenwoodHeart) && self.woodland_bias > 0.3 {
             bonus += 1.1;
         }
-        if locus.tags.contains(&LocusKind::VeilDoor) && self.crafts[craft_slot(Craft::Veil)] > 1.1 {
+        if locus.tags.contains(&LocusKind::VeilDoor) && self.crafts[Craft::Veil.ordinal()] > 1.1 {
             bonus += 0.9;
         }
         base * (0.4 + bonus) * (0.7 + 0.3 * locus.quality)
@@ -304,17 +190,17 @@ impl FolkKind {
 
     /// Synthesize an emergent [`FolkKind`] natively adapted to `g`'s physical/magical niche.
     pub fn synthesize_emergent(g: &PointGround, draw: Chance, tag: f64) -> Self {
-        let dom_craft = CRAFTS
+        let dom_craft = Craft::ALL
             .into_iter()
             .filter(|&c| c != Craft::Hallowed)
-            .map(|c| (c, g.crafts[craft_slot(c)]))
+            .map(|c| (c, g.crafts[c.ordinal()]))
             .max_by(|a, b| a.1.total_cmp(&b.1))
             .filter(|&(_, s)| s >= 0.15)
             .map(|(c, _)| c);
         let (niche, medium) = describe_niche(g, dom_craft);
         let mut crafts = [0.8; 7];
         if let Some(c) = dom_craft {
-            crafts[craft_slot(c)] = 2.2;
+            crafts[c.ordinal()] = 2.2;
         }
         let living = niche_living(g, dom_craft);
         let openness = draw.between([tag, 61.], [0.18, 0.75]);

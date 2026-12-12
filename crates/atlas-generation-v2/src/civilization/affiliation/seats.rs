@@ -137,7 +137,7 @@ fn add_chronicle_realms(
             ) {
                 let d = dist_m(plans[existing].center, cap.center, inputs.wrap);
                 let merge_m =
-                    FormFacts::of(Form::Confederacy).reach_m * (2.2 - 1.5 * controls.fragmentation);
+                    Form::Confederacy.item().reach_m * (2.2 - 1.5 * controls.fragmentation);
                 if d <= merge_m && !controls.independent.contains(&cap.id) {
                     plans[existing]
                         .peer_seats
@@ -270,7 +270,7 @@ fn seed_people_seats(
 
     let already_seated = plans.iter().any(|p| p.people == Some(people.id));
     let default_form = form_of(&people.ways, own[0]);
-    let facts = FormFacts::of(default_form);
+    let facts = default_form.item();
     let spacing_m = match default_form {
         Form::CityState => facts.reach_m * (1.85 - 1.25 * ctx.controls.fragmentation),
         Form::Chiefdom => facts.reach_m * (2.10 - 1.45 * ctx.controls.fragmentation),
@@ -449,7 +449,7 @@ fn attach_confederacy_peers(
     plans: &mut [PolityPlan],
     claimed_seats: &mut BTreeSet<Id>,
 ) {
-    let base_reach = FormFacts::of(Form::Confederacy).reach_m;
+    let base_reach = Form::Confederacy.item().reach_m;
     let step_reach = base_reach * (1.2 + 0.8 * controls.centralization);
     let max_span = base_reach * (2.0 + 0.8 * controls.centralization);
     let max_peers = 3usize;
@@ -575,7 +575,7 @@ fn form_of_governance(g: Governance, s: &Settlement) -> Form {
 /// How strongly a seat projects rule beside a 100k-person reference seat, grounded in
 /// population, economic prosperity, arms supply, and governance martial posture.
 fn seat_strength(form: Form, s: &Settlement, economy: &Economy, ways: Option<&Ways>) -> f64 {
-    let facts = FormFacts::of(form);
+    let facts = form.item();
     let pop = (s.census.unwrap_or(1_500) as f64 / 100_000.)
         .sqrt()
         .clamp(0.35, facts.max_strength);

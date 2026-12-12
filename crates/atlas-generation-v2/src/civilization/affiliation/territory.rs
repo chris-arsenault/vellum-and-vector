@@ -4,7 +4,7 @@ use super::seats::PolityPlan;
 use super::*;
 use crate::{
     civilization::catalogues::Living,
-    civilization::catalogues::{ways::LivingFacts, PointGround},
+    civilization::catalogues::PointGround,
     civilization::peoples::CultureLookup,
     civilization::settlements::dist_m,
     ecology::{Habitat, Relief},
@@ -194,7 +194,7 @@ pub(super) fn form_world(
     let territories = resolve_seat_territories(&ctx, plans, seed, &mut parts_by_polity)?;
 
     for ((k, plan), territory) in plans.iter().enumerate().zip(territories) {
-        let facts = FormFacts::of(plan.form);
+        let facts = plan.form.item();
 
         let mut causes = plan.causes.clone();
         if let Some(extra) = enclave_causes.get(&k) {
@@ -401,7 +401,7 @@ fn build_seed_specs(
         .collect();
 
     for (k, plan) in plans.iter().enumerate() {
-        let facts = FormFacts::of(plan.form);
+        let facts = plan.form.item();
         let reach_m = facts.reach_m * plan.strength * cent;
         let km2 = facts.budget_km2 * plan.strength.powi(2) * cent.powi(2);
         let max_snap = ((km2 * 1e6 / std::f64::consts::PI).sqrt() * 0.65)
@@ -685,7 +685,7 @@ fn seed_favour(plan: &PolityPlan, s: &RealmSample) -> f64 {
     if base_favour(s) <= 0. {
         return 0.;
     }
-    let facts = FormFacts::of(plan.form);
+    let facts = plan.form.item();
     let terrain_mult = terrain_conductance(plan, s);
     let form_mult = match plan.form {
         Form::Khanate => return khanate_favour(s) * (1.0 + 0.30 * s.corridor),
@@ -709,7 +709,7 @@ fn seed_favour(plan: &PolityPlan, s: &RealmSample) -> f64 {
 fn terrain_conductance(plan: &PolityPlan, s: &RealmSample) -> f64 {
     let corridor_pull = 1.0 + 0.42 * s.ground.river_access + 0.36 * s.corridor;
     let settled = match s.land_use {
-        Some(u) if u.cultivated() => 1.28,
+        Some(u) if u.item().cultivated => 1.28,
         Some(_) => 1.12,
         None => 0.64,
     };
@@ -798,11 +798,11 @@ fn khanate_favour(s: &RealmSample) -> f64 {
     ) {
         return 1.25;
     }
-    if s.land_use.is_some_and(|u| u.cultivated()) {
+    if s.land_use.is_some_and(|u| u.item().cultivated) {
         return 0.09;
     }
-    let herding = LivingFacts::ALL[Living::Herding as usize].support(&s.ground);
-    let cult = LivingFacts::ALL[Living::Cultivation as usize].support(&s.ground);
+    let herding = Living::Herding.item().support(&s.ground);
+    let cult = Living::Cultivation.item().support(&s.ground);
     if cult > herding * 1.35 {
         0.09
     } else if herding >= cult {
@@ -971,7 +971,7 @@ fn form_local_fallback(
     seed: u64,
     fallback: &Geometry,
 ) -> Result<Geometry, String> {
-    let radius = (FormFacts::of(plan.form).reach_m * plan.strength * 0.25).clamp(25_000., 90_000.);
+    let radius = (plan.form.item().reach_m * plan.strength * 0.25).clamp(25_000., 90_000.);
     let edge = forming::Edge {
         seed: seed.wrapping_add(u64::from_le_bytes(
             plan.id.to_bytes()[..8].try_into().unwrap(),
@@ -1049,7 +1049,7 @@ fn ensure_capital_reach(
         if ctx.inputs.kernel.distance(&t, &cap_pt)? <= HOLD_SNAP_M {
             return Ok((t, false));
         }
-        if FormFacts::of(plan.form).multi_seat {
+        if plan.form.item().multi_seat {
             let local = form_local_fallback(ctx, plan, seed, fallback)?;
             let joined = union_polygonal(ctx.inputs.kernel, &[t, local.clone()])?.unwrap_or(local);
             return Ok((joined, true));

@@ -9,6 +9,7 @@ use crate::civilization::chronicle::{
     REGION_NAVIGABLE_DEPTH_M, RIVER_DOWN_RATIO, RIVER_UP_RATIO, SEA_COST_RATIO, TOBLER_SLOPE,
 };
 use crate::civilization::settlements::occupation::geometry_contains;
+use atlas_catalogue::Closed;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
@@ -247,7 +248,7 @@ impl<'a> DemandGraph<'a> {
             let (Some(&u), Some(&v)) = (self.index.get(&ex.from), self.index.get(&ex.to)) else {
                 continue;
             };
-            let w = ex.volume * ex.cargo.value() * controls.trade;
+            let w = ex.volume * ex.cargo.item().value * controls.trade;
             let preferred = ex.mode;
             let ok = self.lay((u, v), w, Purpose::Trade, &|e| e.mode == preferred, false)
                 || self.lay((u, v), w, Purpose::Trade, &|_| true, false);

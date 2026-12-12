@@ -7,16 +7,7 @@ use crate::{
     crafts::Craft,
     ecology::RangeKind,
 };
-
-const ALL_CRAFTS: [Craft; 7] = [
-    Craft::Fire,
-    Craft::Aurora,
-    Craft::Pressure,
-    Craft::Salt,
-    Craft::Greenwood,
-    Craft::Veil,
-    Craft::Hallowed,
-];
+use atlas_catalogue::Closed;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EconomicRole {
@@ -391,7 +382,7 @@ fn choose_practised_craft(
     }
     let craft_reach = (body_radius_m * 2.0).max(2_500.);
     let mut pool: Vec<(Option<CityCraft>, f64)> = Vec::new();
-    for craft in ALL_CRAFTS {
+    for craft in Craft::ALL {
         if let Some((cc, total)) = score_city_craft(input, s, livelihood, craft, craft_reach)? {
             pool.push((Some(cc), total));
         }
@@ -801,7 +792,7 @@ fn collect_place_traits(
                 DistrictTrait::Ruins,
                 place.id,
                 0.95 * proximity,
-                format!("nearby {}", place.kind.kind()),
+                format!("nearby {}", place.kind.item().feature_kind),
             )),
             PlaceKind::Fortress if place.settlement == s.id => out.push((
                 DistrictTrait::OldWall,
@@ -813,7 +804,7 @@ fn collect_place_traits(
                 DistrictTrait::Resident,
                 place.id,
                 0.85 * proximity,
-                format!("notable {}", place.kind.kind()),
+                format!("notable {}", place.kind.item().feature_kind),
             )),
             _ => {}
         }

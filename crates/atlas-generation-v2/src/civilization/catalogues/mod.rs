@@ -22,6 +22,7 @@ use crate::{
     hydrology::WaterNetwork,
     spatial::{xy, Point},
 };
+use atlas_catalogue::Closed;
 use atlas_map::{
     spatial::{AreaMask, SpatialKernel},
     Bounds, Geometry, Position,
@@ -48,17 +49,6 @@ impl Living {
         Self::Foraging,
         Self::Fungal,
     ];
-
-    /// People a square kilometre of the best ground for this way of living feeds.
-    pub fn density_km2(self) -> f64 {
-        match self {
-            Self::Cultivation => 70.,
-            Self::Herding => 8.,
-            Self::Fishing => 15.,
-            Self::Foraging => 1.,
-            Self::Fungal => 45.,
-        }
-    }
 }
 
 /// How a link of the travel graph is crossed.
@@ -69,21 +59,6 @@ pub enum Mode {
     River,
     Sea,
     Door,
-}
-
-/// The seven magical crafts in fixed array-slot order.
-pub const CRAFTS: [Craft; 7] = [
-    Craft::Fire,
-    Craft::Aurora,
-    Craft::Pressure,
-    Craft::Salt,
-    Craft::Greenwood,
-    Craft::Veil,
-    Craft::Hallowed,
-];
-
-pub fn craft_slot(c: Craft) -> usize {
-    CRAFTS.iter().position(|&k| k == c).unwrap_or(0)
 }
 
 /// Smoothstep: 0 below `low`, 1 above `high`, cubic Hermite between; falling when `low > high`.
@@ -110,7 +85,7 @@ pub struct PointGround {
     pub floodplain: f64,
     pub lake: f64,
     pub habitat: Option<Habitat>,
-    /// Presence (0..=1) of each craft in `CRAFTS` order.
+    /// Presence (0..=1) of each craft, at its [`Closed::ordinal`].
     pub crafts: [f64; 7],
     /// True inside formed `Wildlife::dangerous` polygons or `Magic` `WildZone`s.
     pub hard_unpeopled: bool,
@@ -228,7 +203,7 @@ fn crafts_from_supports(supports: &[(SupportKind, f64)]) -> [f64; 7] {
             _ => None,
         };
         if let Some(c) = craft {
-            let slot = craft_slot(c);
+            let slot = c.ordinal();
             out[slot] = out[slot].max(share.clamp(0., 1.));
         }
     }
@@ -581,7 +556,7 @@ fn build_craft_zones(
         zones.push(PreparedCraft {
             bounds: k.bounds(&ls.geometry)?,
             mask: k.prepare_area(&ls.geometry)?,
-            slot: craft_slot(ls.craft()),
+            slot: ls.craft().ordinal(),
             strength: ls.strength.clamp(0.25, 1.0),
         });
     }

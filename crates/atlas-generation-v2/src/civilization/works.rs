@@ -1,4 +1,3 @@
-use super::catalogues::places::place_spec;
 use super::chronicle::PlaceStatus;
 use super::*;
 use crate::{
@@ -6,6 +5,7 @@ use crate::{
     ecology::{CoverChange, CoverKind},
     hydrology::{Amendment, Earthwork, Lake, Reach, WaterNetwork},
 };
+use atlas_catalogue::Closed;
 mod reservoir;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -107,8 +107,7 @@ impl RegionalPlaces {
             return Err("Quarry excavation depth must be positive".into());
         }
         for site in self.sites.iter().filter(|s| {
-            place_spec(s.kind).excavates
-                || (s.kind == PlaceKind::Mine && s.purpose.contains("placer"))
+            s.kind.item().excavates || (s.kind == PlaceKind::Mine && s.purpose.contains("placer"))
         }) {
             if self.earthworks.iter().any(|a| a.cause == site.id) {
                 continue;
@@ -239,6 +238,7 @@ impl RegionalPlaces {
                 sponsor: record.settlement,
                 settlement: record.settlement,
                 purpose: "recorded mass burial".into(),
+                archetype: None,
                 evidence: vec![record.id],
                 access: None,
                 condition: 0.,
@@ -543,6 +543,7 @@ impl DamPlanner<'_, '_> {
             condition: self.controls.condition,
             name: req.name.clone(),
             purpose: "water storage and regulated downstream release".into(),
+            archetype: None,
         });
         self.built.clearings.push(CoverChange {
             cause: dam.id,
