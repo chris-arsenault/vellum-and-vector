@@ -1,0 +1,236 @@
+.catalogues-body {
+  display: grid;
+  grid-template-columns: 220px 200px minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+}
+.catalogues .lore-nav input[type="search"] {
+  margin-bottom: 8px;
+}
+.catalogues .lore-nav section {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.catalogues .lore-nav h2 {
+  margin: 12px 4px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #9fb3ae;
+}
+.catalogues .lore-nav button:first-child {
+  margin-bottom: 0;
+  font-weight: inherit;
+}
+.catalogue-items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 16px 10px;
+  border-right: 1px solid #405452;
+  overflow-y: auto;
+}
+.catalogue-items button {
+  text-align: left;
+}
+.catalogue-tag {
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: 3px;
+  font-size: 10px;
+  color: #1b2b2d;
+  background: #b9c99a;
+}
+.catalogue-article h2 {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+.catalogue-article h2 code {
+  font-size: 12px;
+  color: #7a6f58;
+}
+.catalogue-item {
+  margin-bottom: 28px;
+}
+.catalogue-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  margin: 8px 0;
+  font-size: inherit;
+}
+.catalogue-field {
+  display: grid;
+  grid-template-columns: minmax(140px, 220px) minmax(0, 1fr);
+  gap: 12px;
+  padding: 4px 0;
+  border-bottom: 1px dotted #d4c7a8;
+}
+.catalogue-field dt {
+  font-weight: 600;
+  color: #4a4130;
+}
+.catalogue-field dd {
+  margin: 0;
+  color: #2b2a24;
+}
+.catalogue-variant strong {
+  color: #4a4130;
+}
+.catalogue-field small,
+.catalogue-variant small,
+.catalogue-input small {
+  display: block;
+  font-size: 12px;
+  line-height: 1.4;
+  color: #7a6f58;
+}
+/* Nested records stack each label above its value, so depth never narrows the text. */
+.catalogue-fields .catalogue-fields {
+  margin: 4px 0;
+  padding-left: 10px;
+  border-left: 2px solid #d4c7a8;
+}
+.catalogue-fields .catalogue-fields .catalogue-field {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  border-bottom: 0;
+  padding: 2px 0;
+}
+.catalogue-list {
+  margin: 0;
+  padding-left: 18px;
+}
+.catalogue-number {
+  font-variant-numeric: tabular-nums;
+}
+.catalogue-quiet {
+  color: #8a7f68;
+}
+.catalogue-error {
+  color: #a3382c;
+}
+.catalogue-link {
+  width: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #2f5d6b;
+  font: inherit;
+  text-decoration: underline dotted;
+  cursor: pointer;
+}
+.catalogue-backlinks h3 {
+  margin: 12px 0 4px;
+  font-size: 14px;
+}
+.catalogue-odds {
+  margin: 16px auto 32px;
+  padding: 12px 16px;
+  border: 1px solid #cbbd9c;
+  border-radius: 6px;
+  background: #f4ecda;
+}
+.catalogue-weighing {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 24px;
+}
+.catalogue-inputs {
+  display: grid;
+  gap: 8px;
+}
+.catalogue-input {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  color: #4a4130;
+  font-size: 14px;
+}
+.catalogue-input > span {
+  font-weight: 600;
+}
+.catalogue-odds input,
+.catalogue-odds select {
+  color: #2b2a24;
+  background: #fbf6ea;
+  border-color: #cbbd9c;
+  padding: 4px 6px;
+}
+.catalogue-odds input[type="checkbox"] {
+  justify-self: start;
+}
+.catalogue-odds .catalogue-tabs button,
+.catalogue-odds form > button {
+  width: auto;
+  justify-self: start;
+  color: #2f5d6b;
+  background: none;
+  border-color: #cbbd9c;
+}
+.catalogue-levels {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 4px 12px;
+}
+.catalogue-levels label {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: #4a4130;
+  font-size: 13px;
+}
+.catalogue-levels input[type="number"] {
+  width: 70px;
+}
+.catalogue-shares {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.catalogue-shares li {
+  display: grid;
+  grid-template-columns: minmax(100px, 1fr) minmax(80px, 2fr) 56px;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 0;
+}
+.catalogue-shares .catalogue-link {
+  justify-self: start;
+  text-align: left;
+}
+.catalogue-bar {
+  width: 100%;
+  height: 10px;
+  appearance: none;
+  border: 0;
+  border-radius: 2px;
+  background: #e3d7bb;
+}
+.catalogue-bar::-webkit-meter-bar {
+  border: 0;
+  border-radius: 2px;
+  background: #e3d7bb;
+}
+.catalogue-bar::-webkit-meter-optimum-value {
+  border-radius: 2px;
+  background: #5d7f6e;
+}
+.catalogue-bar::-moz-meter-bar {
+  border-radius: 2px;
+  background: #5d7f6e;
+}
+.catalogue-tabs {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.catalogue-tabs button {
+  width: auto;
+}

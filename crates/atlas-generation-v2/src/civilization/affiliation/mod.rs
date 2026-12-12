@@ -61,8 +61,11 @@ const DOOR_ENCLAVE_ACCESS_M: f64 = 40_000.;
 const HOLD_SNAP_M: f64 = 28_000.;
 
 /// The form a political power takes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
+#[schemars(rename = "PolityForm")]
 pub enum Form {
     Kingdom,
     /// Towns ruled together by a delegate council, sharing land across peer seats.
@@ -104,7 +107,7 @@ impl Form {
 
 /// One political [`Form`] of [`FORMS`]: its spatial projection, enclave capability,
 /// institutional and military character, and the seat it rules from.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct FormFacts {
     #[serde(flatten)]

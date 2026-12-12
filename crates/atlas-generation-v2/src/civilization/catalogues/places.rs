@@ -9,7 +9,10 @@ use crate::{
     civilization::{Form, Place, PlaceKind, Rite, Settlement, SettlementRole},
     crafts::{Craft, LandscapeKind},
 };
-use atlas_catalogue::{Catalogue, CatalogueItem, CatalogueKey, Closed, Entry, Weighed};
+use atlas_catalogue::{
+    Catalogue, CatalogueItem, CatalogueKey, Closed, Entry, Inputs, Span, Weighed,
+};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// Brine strength released into [`crate::crafts::BarrowCraft`] by each death-site origin.
@@ -21,7 +24,7 @@ pub const BATTLEFIELD_BRINE: f64 = 0.70;
 pub const CATASTROPHE_RUIN_BRINE: f64 = 0.55;
 
 /// How a landmark kind's footprint radius scales.
-#[derive(Clone, Copy, Debug, Serialize)]
+#[derive(Clone, Copy, Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum ExtentRule {
     /// Scales as `factor * sqrt(census.unwrap_or(500))` metres.
@@ -40,7 +43,7 @@ impl ExtentRule {
 }
 
 /// Which map scales qualify a landmark kind naturally (without count caps).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum WorldScope {
     /// Story-bearing or strategic works shown at both World and Region scale.
@@ -54,7 +57,7 @@ pub enum WorldScope {
 }
 
 /// How a regional landmark appears inside a City map's urban program.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum UrbanPlaceRole {
     /// Wonder-scale monument or strategic seat carrying a true city-scale reservation.
@@ -66,7 +69,7 @@ pub enum UrbanPlaceRole {
 }
 
 /// Preferred city-scale siting bias for an urban work or landmark.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum UrbanSitePreference {
     Central,
@@ -76,7 +79,7 @@ pub enum UrbanSitePreference {
 }
 
 /// Architectural compound silhouette of a city-scale major work (never a plain circle).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum CompoundFootprint {
     /// Chamfered rectangular or winged courtyard compound (palaces, cathedrals, academies).
@@ -90,7 +93,7 @@ pub enum CompoundFootprint {
 }
 
 /// The hall a craft's town keeps: the place kinds that are craft halls carry one.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CraftHall {
     /// The settlement role whose towns keep the hall.
@@ -102,7 +105,7 @@ pub struct CraftHall {
 }
 
 /// One [`PlaceKind`] of [`PLACE_KINDS`].
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PlaceKindFacts {
     #[serde(flatten)]
@@ -121,8 +124,9 @@ pub struct PlaceKindFacts {
     pub death_brine: Option<f64>,
     /// How this kind is classified on a City map.
     pub urban_role: UrbanPlaceRole,
-    /// True city-scale footprint range `[min, max]` in square metres (never world-scale symbol ovals).
-    pub urban_area_m2: [f64; 2],
+    /// True city-scale footprint area in square metres (never world-scale symbol ovals),
+    /// from the least a poor town builds to the most a thriving one does.
+    pub urban_area_m2: Span,
     /// Urban reach radius in metres across which this work draws traffic and prestige.
     pub urban_influence_m: f64,
     /// Preferred site character when sited or snapped inside a City map.
@@ -174,7 +178,7 @@ const fn outskirt(
         excavates: false,
         death_brine: None,
         urban_role: UrbanPlaceRole::Outskirt,
-        urban_area_m2: [0., 0.],
+        urban_area_m2: Span::new(0., 0.),
         urban_influence_m: 0.,
         site_preference: UrbanSitePreference::Edge,
         footprint: CompoundFootprint::Precinct,
@@ -185,7 +189,7 @@ const fn outskirt(
 const fn civic(
     base: PlaceKindFacts,
     urban_role: UrbanPlaceRole,
-    urban_area_m2: [f64; 2],
+    urban_area_m2: Span,
     urban_influence_m: f64,
     site_preference: UrbanSitePreference,
     footprint: CompoundFootprint,
@@ -199,29 +203,20 @@ const fn civic(
         ..base
     }
 }
-/// A craft's hall, kept by a major seat's town of the hall's role.
+/// A craft's hall, kept by a major seat's town of the hall's role; [`civic`] gives it its
+/// city ground.
 const fn hall(
     entry: Entry<PlaceKind>,
     feature_kind: &'static str,
-    [area_lo, area_hi, influence_m]: [f64; 3],
-    site_preference: UrbanSitePreference,
-    footprint: CompoundFootprint,
     hall: CraftHall,
 ) -> PlaceKindFacts {
     PlaceKindFacts {
         hall: Some(hall),
-        ..civic(
-            outskirt(
-                entry,
-                feature_kind,
-                ExtentRule::TownScaled(2.0),
-                WorldScope::MajorSeat,
-            ),
-            UrbanPlaceRole::Hotspot,
-            [area_lo, area_hi],
-            influence_m,
-            site_preference,
-            footprint,
+        ..outskirt(
+            entry,
+            feature_kind,
+            ExtentRule::TownScaled(2.0),
+            WorldScope::MajorSeat,
         )
     }
 }
@@ -246,7 +241,7 @@ pub static PLACE_KINDS: Catalogue<PlaceKindFacts> = Catalogue {
                 WorldScope::MajorSeat,
             ),
             MajorWork,
-            [8_000., 30_000.],
+            Span::new(8_000., 30_000.),
             420.,
             Waterfront,
             Quay,
@@ -276,7 +271,7 @@ pub static PLACE_KINDS: Catalogue<PlaceKindFacts> = Catalogue {
                 WorldScope::Always,
             ),
             MajorWork,
-            [6_000., 22_000.],
+            Span::new(6_000., 22_000.),
             380.,
             HighGround,
             Precinct,
@@ -289,7 +284,7 @@ pub static PLACE_KINDS: Catalogue<PlaceKindFacts> = Catalogue {
                 WorldScope::Always,
             ),
             MajorWork,
-            [4_500., 18_000.],
+            Span::new(4_500., 18_000.),
             340.,
             HighGround,
             Courtyard,
@@ -308,7 +303,7 @@ pub static PLACE_KINDS: Catalogue<PlaceKindFacts> = Catalogue {
                 WorldScope::MajorSeat,
             ),
             Hotspot,
-            [1_200., 3_500.],
+            Span::new(1_200., 3_500.),
             240.,
             Central,
             Courtyard,
@@ -321,7 +316,7 @@ pub static PLACE_KINDS: Catalogue<PlaceKindFacts> = Catalogue {
                 WorldScope::RegionOnly,
             ),
             Hotspot,
-            [600., 1_600.],
+            Span::new(600., 1_600.),
             180.,
             Waterfront,
             Quay,
@@ -343,91 +338,116 @@ pub static PLACE_KINDS: Catalogue<PlaceKindFacts> = Catalogue {
                 WorldScope::MajorSeat,
             ),
             Hotspot,
-            [1_500., 3_500.],
+            Span::new(1_500., 3_500.),
             260.,
             HighGround,
             Courtyard,
         ),
-        hall(
-            Entry::new(PlaceKind::ForgeHall, "Forge hall"),
-            "forge-hall",
-            [1_000., 2_800., 220.],
+        civic(
+            hall(
+                Entry::new(PlaceKind::ForgeHall, "Forge hall"),
+                "forge-hall",
+                CraftHall {
+                    role: SettlementRole::Forge,
+                    craft: Craft::Fire,
+                    media: &[LandscapeKind::ActiveVein, LandscapeKind::CoreGravel],
+                    purpose: "forges banked on live cores",
+                },
+            ),
+            Hotspot,
+            Span::new(1_000., 2_800.),
+            220.,
             UrbanSitePreference::Edge,
             Courtyard,
-            CraftHall {
-                role: SettlementRole::Forge,
-                craft: Craft::Fire,
-                media: &[LandscapeKind::ActiveVein, LandscapeKind::CoreGravel],
-                purpose: "forges banked on live cores",
-            },
         ),
-        hall(
-            Entry::new(PlaceKind::IceArchive, "Ice archive"),
-            "ice-archive",
-            [1_200., 3_000., 240.],
+        civic(
+            hall(
+                Entry::new(PlaceKind::IceArchive, "Ice archive"),
+                "ice-archive",
+                CraftHall {
+                    role: SettlementRole::Archive,
+                    craft: Craft::Aurora,
+                    media: &[LandscapeKind::ChargedIce, LandscapeKind::MeltLine],
+                    purpose: "an archive of the past held in charged ice, and its copyists",
+                },
+            ),
+            Hotspot,
+            Span::new(1_200., 3_000.),
+            240.,
             HighGround,
             Courtyard,
-            CraftHall {
-                role: SettlementRole::Archive,
-                craft: Craft::Aurora,
-                media: &[LandscapeKind::ChargedIce, LandscapeKind::MeltLine],
-                purpose: "an archive of the past held in charged ice, and its copyists",
-            },
         ),
-        hall(
-            Entry::new(PlaceKind::SoundingStation, "Sounding station"),
-            "sounding-station",
-            [800., 2_200., 200.],
+        civic(
+            hall(
+                Entry::new(PlaceKind::SoundingStation, "Sounding station"),
+                "sounding-station",
+                CraftHall {
+                    role: SettlementRole::Sounding,
+                    craft: Craft::Pressure,
+                    media: &[LandscapeKind::FogCoast, LandscapeKind::ShelteredWake],
+                    purpose: "divers' sounding station and its news exchange",
+                },
+            ),
+            Hotspot,
+            Span::new(800., 2_200.),
+            200.,
             Waterfront,
             Quay,
-            CraftHall {
-                role: SettlementRole::Sounding,
-                craft: Craft::Pressure,
-                media: &[LandscapeKind::FogCoast, LandscapeKind::ShelteredWake],
-                purpose: "divers' sounding station and its news exchange",
-            },
         ),
-        hall(
-            Entry::new(PlaceKind::OathCourt, "Oath court"),
-            "oath-court",
-            [1_000., 2_600., 220.],
+        civic(
+            hall(
+                Entry::new(PlaceKind::OathCourt, "Oath court"),
+                "oath-court",
+                CraftHall {
+                    role: SettlementRole::OathCourt,
+                    craft: Craft::Salt,
+                    media: &[LandscapeKind::SaltPan, LandscapeKind::Sabkha],
+                    purpose: "an oath court on tended pans, and its witnesses",
+                },
+            ),
+            Hotspot,
+            Span::new(1_000., 2_600.),
+            220.,
             Central,
             Courtyard,
-            CraftHall {
-                role: SettlementRole::OathCourt,
-                craft: Craft::Salt,
-                media: &[LandscapeKind::SaltPan, LandscapeKind::Sabkha],
-                purpose: "an oath court on tended pans, and its witnesses",
-            },
         ),
-        hall(
-            Entry::new(PlaceKind::HealingSpring, "Healing spring"),
-            "healing-spring",
-            [800., 2_400., 220.],
+        civic(
+            hall(
+                Entry::new(PlaceKind::HealingSpring, "Healing spring"),
+                "healing-spring",
+                CraftHall {
+                    role: SettlementRole::Grove,
+                    craft: Craft::Greenwood,
+                    media: &[LandscapeKind::WellMeadow, LandscapeKind::OasisChain],
+                    purpose: "a healing spring its tenders keep",
+                },
+            ),
+            Hotspot,
+            Span::new(800., 2_400.),
+            220.,
             Waterfront,
             Precinct,
-            CraftHall {
-                role: SettlementRole::Grove,
-                craft: Craft::Greenwood,
-                media: &[LandscapeKind::WellMeadow, LandscapeKind::OasisChain],
-                purpose: "a healing spring its tenders keep",
-            },
         ),
         PlaceKindFacts {
             extent: FixedM(300.0),
             world_scope: WorldScope::Always,
-            ..hall(
-                Entry::new(PlaceKind::DoorHouse, "Door house"),
-                "door-house",
-                [900., 2_500., 260.],
+            ..civic(
+                hall(
+                    Entry::new(PlaceKind::DoorHouse, "Door house"),
+                    "door-house",
+                    CraftHall {
+                        role: SettlementRole::DoorPort,
+                        craft: Craft::Veil,
+                        media: &[LandscapeKind::Door],
+                        purpose:
+                            "the door house its keepers guard, with hostels on both approaches",
+                    },
+                ),
+                Hotspot,
+                Span::new(900., 2_500.),
+                260.,
                 Central,
                 Precinct,
-                CraftHall {
-                    role: SettlementRole::DoorPort,
-                    craft: Craft::Veil,
-                    media: &[LandscapeKind::Door],
-                    purpose: "the door house its keepers guard, with hostels on both approaches",
-                },
             )
         },
         civic(
@@ -438,7 +458,7 @@ pub static PLACE_KINDS: Catalogue<PlaceKindFacts> = Catalogue {
                 WorldScope::Always,
             ),
             MajorWork,
-            [8_000., 32_000.],
+            Span::new(8_000., 32_000.),
             480.,
             HighGround,
             Courtyard,
@@ -451,7 +471,7 @@ pub static PLACE_KINDS: Catalogue<PlaceKindFacts> = Catalogue {
                 WorldScope::Always,
             ),
             MajorWork,
-            [6_000., 26_000.],
+            Span::new(6_000., 26_000.),
             440.,
             HighGround,
             Bastion,
@@ -483,7 +503,7 @@ pub static PLACE_KINDS: Catalogue<PlaceKindFacts> = Catalogue {
                 WorldScope::Always,
             ),
             MajorWork,
-            [9_000., 35_000.],
+            Span::new(9_000., 35_000.),
             520.,
             Central,
             Precinct,
@@ -501,20 +521,30 @@ pub static PLACE_KINDS: Catalogue<PlaceKindFacts> = Catalogue {
     ],
 };
 
-/// Eligibility condition for a great-work archetype.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+/// What a great city must offer to raise a great work; where it does, the work weighs its
+/// own `weight`, and elsewhere nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum WorkRequirement {
+    /// A city that serves this role.
     Role(SettlementRole),
+    /// The capital of its realm.
     Capital,
-    CliffStone,
-    MultiFaithLake,
+    /// A city whose people build in stone or earth, with more than `least_relief_m`
+    /// metres of local relief around it.
+    #[serde(rename_all = "camelCase")]
+    CliffStone { least_relief_m: f64 },
+    /// A city near a lake whose people keep at least `least_faiths` faiths.
+    #[serde(rename_all = "camelCase")]
+    MultiFaithLake { least_faiths: usize },
+    /// A city near a large river's floodplain.
     Floodplain,
+    /// Any great city.
     AnyMajor,
 }
 
 /// Geographic anchor strategy for placing a great work near its sponsoring settlement.
-#[derive(Clone, Copy, Debug, Serialize)]
+#[derive(Clone, Copy, Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum WorkAnchor {
     /// Near the town core on dry ground.
@@ -528,11 +558,18 @@ pub enum WorkAnchor {
     /// On dry ground facing the nearest major river reach / floodplain.
     RiverFloodplain,
     /// Toward the nearest matching magic landscape medium.
-    CraftMedia(Craft, &'static [LandscapeKind]),
+    CraftMedia {
+        /// The craft whose landscapes the work faces.
+        craft: Craft,
+        /// The craft landscapes the work is anchored toward.
+        media: &'static [LandscapeKind],
+    },
 }
 
 /// A great-work archetype a great city may raise.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "kebab-case")]
 pub enum GreatWork {
     FleetCradle,
@@ -568,7 +605,7 @@ impl GreatWork {
 }
 
 /// One great work of [`GREAT_WORKS`]; its name is the title it carries on the map.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct GreatWorkFacts {
     #[serde(flatten)]
@@ -576,29 +613,73 @@ pub struct GreatWorkFacts {
     pub purpose: &'static str,
     /// How often a city that may raise it does, beside the others it may raise.
     pub weight: f64,
+    /// What a city must offer to raise it.
     pub requirement: WorkRequirement,
     pub anchor: WorkAnchor,
     /// Salience multiplier distinguishing wonders built in the same metropolis.
     pub prestige: f64,
 }
 /// What a great city offers the works it may raise.
-pub struct WorkSite<'a> {
-    pub town: &'a Settlement,
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkSite {
+    /// The roles the city serves.
+    pub functions: Vec<SettlementRole>,
+    /// How many faiths its people keep.
+    pub faiths: usize,
+    /// Whether it is the capital of its realm.
     pub capital: bool,
     /// Whether its people build in stone or earth.
     pub stone: bool,
-    /// Local relief around the town (m).
+    /// Local relief around the city, in metres.
     pub relief_m: f64,
+    /// Whether a lake lies within its reach.
     pub lake: bool,
+    /// Whether a large river's floodplain lies within its reach.
     pub floodplain: bool,
 }
-impl Weighed<WorkSite<'_>> for GreatWorkFacts {
-    fn weight(&self, s: &WorkSite<'_>) -> f64 {
+impl WorkSite {
+    pub fn new(
+        town: &Settlement,
+        capital: bool,
+        stone: bool,
+        relief_m: f64,
+        lake: bool,
+        floodplain: bool,
+    ) -> Self {
+        Self {
+            functions: town.functions.clone(),
+            faiths: town.community.faiths.len(),
+            capital,
+            stone,
+            relief_m,
+            lake,
+            floodplain,
+        }
+    }
+}
+impl Inputs for WorkSite {
+    fn typical() -> Self {
+        Self {
+            functions: vec![SettlementRole::Market, SettlementRole::Port],
+            faiths: 1,
+            capital: false,
+            stone: true,
+            relief_m: 80.,
+            lake: false,
+            floodplain: true,
+        }
+    }
+}
+impl Weighed<WorkSite> for GreatWorkFacts {
+    fn weight(&self, s: &WorkSite) -> f64 {
         let allowed = match self.requirement {
-            WorkRequirement::Role(role) => s.town.functions.contains(&role),
+            WorkRequirement::Role(role) => s.functions.contains(&role),
             WorkRequirement::Capital => s.capital,
-            WorkRequirement::CliffStone => s.stone && s.relief_m > 150.,
-            WorkRequirement::MultiFaithLake => s.lake && s.town.community.faiths.len() >= 2,
+            WorkRequirement::CliffStone { least_relief_m } => {
+                s.stone && s.relief_m > least_relief_m
+            }
+            WorkRequirement::MultiFaithLake { least_faiths } => s.lake && s.faiths >= least_faiths,
             WorkRequirement::Floodplain => s.floodplain,
             WorkRequirement::AnyMajor => true,
         };
@@ -655,10 +736,10 @@ pub static GREAT_WORKS: Catalogue<GreatWorkFacts> = Catalogue {
             purpose: "the great ice library",
             weight: 2.0,
             requirement: WorkRequirement::Role(SettlementRole::Archive),
-            anchor: WorkAnchor::CraftMedia(
-                Craft::Aurora,
-                &[LandscapeKind::ChargedIce, LandscapeKind::MeltLine],
-            ),
+            anchor: WorkAnchor::CraftMedia {
+                craft: Craft::Aurora,
+                media: &[LandscapeKind::ChargedIce, LandscapeKind::MeltLine],
+            },
             prestige: 1.24,
         },
         GreatWorkFacts {
@@ -666,10 +747,10 @@ pub static GREAT_WORKS: Catalogue<GreatWorkFacts> = Catalogue {
             purpose: "the salt oath court of the realm",
             weight: 2.0,
             requirement: WorkRequirement::Role(SettlementRole::OathCourt),
-            anchor: WorkAnchor::CraftMedia(
-                Craft::Salt,
-                &[LandscapeKind::SaltPan, LandscapeKind::Sabkha],
-            ),
+            anchor: WorkAnchor::CraftMedia {
+                craft: Craft::Salt,
+                media: &[LandscapeKind::SaltPan, LandscapeKind::Sabkha],
+            },
             prestige: 1.20,
         },
         GreatWorkFacts {
@@ -677,10 +758,10 @@ pub static GREAT_WORKS: Catalogue<GreatWorkFacts> = Catalogue {
             purpose: "a root parliament over linked springs",
             weight: 2.0,
             requirement: WorkRequirement::Role(SettlementRole::Grove),
-            anchor: WorkAnchor::CraftMedia(
-                Craft::Greenwood,
-                &[LandscapeKind::WellMeadow, LandscapeKind::OasisChain],
-            ),
+            anchor: WorkAnchor::CraftMedia {
+                craft: Craft::Greenwood,
+                media: &[LandscapeKind::WellMeadow, LandscapeKind::OasisChain],
+            },
             prestige: 1.22,
         },
         GreatWorkFacts {
@@ -688,7 +769,10 @@ pub static GREAT_WORKS: Catalogue<GreatWorkFacts> = Catalogue {
             purpose: "the guest house of two doors",
             weight: 2.0,
             requirement: WorkRequirement::Role(SettlementRole::DoorPort),
-            anchor: WorkAnchor::CraftMedia(Craft::Veil, &[LandscapeKind::Door]),
+            anchor: WorkAnchor::CraftMedia {
+                craft: Craft::Veil,
+                media: &[LandscapeKind::Door],
+            },
             prestige: 1.26,
         },
         GreatWorkFacts {
@@ -696,10 +780,10 @@ pub static GREAT_WORKS: Catalogue<GreatWorkFacts> = Catalogue {
             purpose: "sounding stations along the deep channel",
             weight: 1.5,
             requirement: WorkRequirement::Role(SettlementRole::Sounding),
-            anchor: WorkAnchor::CraftMedia(
-                Craft::Pressure,
-                &[LandscapeKind::FogCoast, LandscapeKind::ShelteredWake],
-            ),
+            anchor: WorkAnchor::CraftMedia {
+                craft: Craft::Pressure,
+                media: &[LandscapeKind::FogCoast, LandscapeKind::ShelteredWake],
+            },
             prestige: 1.16,
         },
         GreatWorkFacts {
@@ -714,7 +798,9 @@ pub static GREAT_WORKS: Catalogue<GreatWorkFacts> = Catalogue {
             entry: Entry::new(GreatWork::CliffFace, "Face"),
             purpose: "a face carved into the cliffs above the city",
             weight: 1.0,
-            requirement: WorkRequirement::CliffStone,
+            requirement: WorkRequirement::CliffStone {
+                least_relief_m: 150.,
+            },
             anchor: WorkAnchor::SteepestCliff,
             prestige: 1.18,
         },
@@ -722,7 +808,7 @@ pub static GREAT_WORKS: Catalogue<GreatWorkFacts> = Catalogue {
             entry: Entry::new(GreatWork::LakeSanctuary, "Lake Sanctuary"),
             purpose: "a lake sanctuary shared by several congregations",
             weight: 1.5,
-            requirement: WorkRequirement::MultiFaithLake,
+            requirement: WorkRequirement::MultiFaithLake { least_faiths: 2 },
             anchor: WorkAnchor::LakeShore,
             prestige: 1.15,
         },

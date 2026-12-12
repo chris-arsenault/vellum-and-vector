@@ -8,10 +8,14 @@
 use super::catalogues::{folk::Medium, Living};
 use super::peoples::Governance;
 use crate::crafts::Craft;
-use atlas_catalogue::{Catalogue, CatalogueItem, CatalogueKey, Closed, Entry};
+use atlas_catalogue::{
+    scaled, Catalogue, CatalogueItem, CatalogueKey, Closed, Entry, Scaled, Span,
+};
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum Ancestry {
     Human,
@@ -23,7 +27,7 @@ pub enum Ancestry {
     Goblin,
 }
 /// One ancestry of [`ANCESTRIES`]: what its folk bring to the peoples they become.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AncestryFacts {
     #[serde(flatten)]
@@ -32,20 +36,19 @@ pub struct AncestryFacts {
     pub plural: &'static str,
     /// The share of worlds at the familiar end of the control that hold them.
     pub presence: f64,
-    /// How each way of living suits them, beside humans at one, at each [`Living`]'s ordinal.
-    pub living: [f64; 5],
-    /// How readily they take up each craft their ground offers, beside humans at one, at
-    /// each [`Craft`]'s ordinal.
-    pub crafts: [f64; 7],
+    /// How each way of living suits them, beside humans at one.
+    pub living: &'static [Scaled<Living>],
+    /// How readily they take up each craft their ground offers, beside humans at one.
+    pub crafts: &'static [Scaled<Craft>],
     /// How fast their peoples spread over open ground, beside humans at one.
     pub pace: f64,
     pub medium: Medium,
     /// Preferred mean annual temperature range (°C).
-    pub warmth_c: [f64; 2],
+    pub warmth_c: Span,
     /// Preferred moisture index range (`0..=1.5`).
-    pub moisture: [f64; 2],
+    pub moisture: Span,
     /// Preferred elevation band (m).
-    pub height_m: [f64; 2],
+    pub height_m: Span,
     pub tolerates_polar: bool,
     pub tolerates_arid: bool,
     pub tolerates_alpine: bool,
@@ -60,10 +63,10 @@ pub struct AncestryFacts {
 }
 impl AncestryFacts {
     pub fn living(&self, l: Living) -> f64 {
-        self.living[l.ordinal()]
+        scaled(self.living, &l)
     }
     pub fn craft(&self, c: Craft) -> f64 {
-        self.crafts[c.ordinal()]
+        scaled(self.crafts, &c)
     }
 }
 impl CatalogueItem for AncestryFacts {
@@ -109,13 +112,27 @@ const HUMAN: AncestryFacts = AncestryFacts {
     singular: "human",
     plural: "humans",
     presence: 1.,
-    living: [1.; 5],
-    crafts: [1.; 7],
+    living: &[
+        Scaled::new(Living::Cultivation, 1.),
+        Scaled::new(Living::Herding, 1.),
+        Scaled::new(Living::Fishing, 1.),
+        Scaled::new(Living::Foraging, 1.),
+        Scaled::new(Living::Fungal, 1.),
+    ],
+    crafts: &[
+        Scaled::new(Craft::Fire, 1.),
+        Scaled::new(Craft::Aurora, 1.),
+        Scaled::new(Craft::Pressure, 1.),
+        Scaled::new(Craft::Salt, 1.),
+        Scaled::new(Craft::Greenwood, 1.),
+        Scaled::new(Craft::Veil, 1.),
+        Scaled::new(Craft::Hallowed, 1.),
+    ],
     pace: 1.,
     medium: Medium::Land,
-    warmth_c: [4., 26.],
-    moisture: [0.30, 1.20],
-    height_m: [0., 900.],
+    warmth_c: Span::new(4., 26.),
+    moisture: Span::new(0.30, 1.20),
+    height_m: Span::new(0., 900.),
     tolerates_polar: false,
     tolerates_arid: false,
     tolerates_alpine: false,
@@ -125,8 +142,6 @@ const HUMAN: AncestryFacts = AncestryFacts {
     governance: Governance::Kingship,
 };
 
-// Ways of living: cultivation, herding, fishing, foraging, fungal beds.
-// Crafts: Fire, Aurora, Pressure, Salt, Greenwood, Veil, Hallowed.
 pub static ANCESTRIES: Catalogue<AncestryFacts> = Catalogue {
     id: "ancestry",
     name: "Ancestries",
@@ -140,13 +155,27 @@ pub static ANCESTRIES: Catalogue<AncestryFacts> = Catalogue {
             singular: "dwarf",
             plural: "dwarves",
             presence: 0.9,
-            living: [0.7, 1.1, 0.4, 0.5, 1.6],
-            crafts: [2.2, 1.2, 0.3, 1.1, 0.4, 0.6, 1.],
+            living: &[
+                Scaled::new(Living::Cultivation, 0.7),
+                Scaled::new(Living::Herding, 1.1),
+                Scaled::new(Living::Fishing, 0.4),
+                Scaled::new(Living::Foraging, 0.5),
+                Scaled::new(Living::Fungal, 1.6),
+            ],
+            crafts: &[
+                Scaled::new(Craft::Fire, 2.2),
+                Scaled::new(Craft::Aurora, 1.2),
+                Scaled::new(Craft::Pressure, 0.3),
+                Scaled::new(Craft::Salt, 1.1),
+                Scaled::new(Craft::Greenwood, 0.4),
+                Scaled::new(Craft::Veil, 0.6),
+                Scaled::new(Craft::Hallowed, 1.),
+            ],
             pace: 0.7,
             medium: Medium::Subterranean,
-            warmth_c: [-4., 18.],
-            moisture: [0.20, 1.00],
-            height_m: [600., 3_200.],
+            warmth_c: Span::new(-4., 18.),
+            moisture: Span::new(0.20, 1.00),
+            height_m: Span::new(600., 3_200.),
             tolerates_alpine: true,
             woodland_bias: -0.2,
             urbanism: 0.80,
@@ -159,12 +188,26 @@ pub static ANCESTRIES: Catalogue<AncestryFacts> = Catalogue {
             singular: "elf",
             plural: "elves",
             presence: 0.9,
-            living: [0.6, 0.5, 0.8, 1.8, 0.7],
-            crafts: [0.5, 1.4, 0.8, 0.6, 2.4, 1.3, 1.1],
+            living: &[
+                Scaled::new(Living::Cultivation, 0.6),
+                Scaled::new(Living::Herding, 0.5),
+                Scaled::new(Living::Fishing, 0.8),
+                Scaled::new(Living::Foraging, 1.8),
+                Scaled::new(Living::Fungal, 0.7),
+            ],
+            crafts: &[
+                Scaled::new(Craft::Fire, 0.5),
+                Scaled::new(Craft::Aurora, 1.4),
+                Scaled::new(Craft::Pressure, 0.8),
+                Scaled::new(Craft::Salt, 0.6),
+                Scaled::new(Craft::Greenwood, 2.4),
+                Scaled::new(Craft::Veil, 1.3),
+                Scaled::new(Craft::Hallowed, 1.1),
+            ],
             pace: 0.6,
-            warmth_c: [2., 20.],
-            moisture: [0.55, 1.40],
-            height_m: [0., 1_200.],
+            warmth_c: Span::new(2., 20.),
+            moisture: Span::new(0.55, 1.40),
+            height_m: Span::new(0., 1_200.),
             woodland_bias: 0.90,
             urbanism: 0.32,
             openness: 0.20,
@@ -176,12 +219,26 @@ pub static ANCESTRIES: Catalogue<AncestryFacts> = Catalogue {
             singular: "halfling",
             plural: "halflings",
             presence: 0.8,
-            living: [1.5, 0.9, 0.8, 0.7, 0.6],
-            crafts: [0.8, 0.7, 0.5, 0.9, 1.5, 0.4, 1.3],
+            living: &[
+                Scaled::new(Living::Cultivation, 1.5),
+                Scaled::new(Living::Herding, 0.9),
+                Scaled::new(Living::Fishing, 0.8),
+                Scaled::new(Living::Foraging, 0.7),
+                Scaled::new(Living::Fungal, 0.6),
+            ],
+            crafts: &[
+                Scaled::new(Craft::Fire, 0.8),
+                Scaled::new(Craft::Aurora, 0.7),
+                Scaled::new(Craft::Pressure, 0.5),
+                Scaled::new(Craft::Salt, 0.9),
+                Scaled::new(Craft::Greenwood, 1.5),
+                Scaled::new(Craft::Veil, 0.4),
+                Scaled::new(Craft::Hallowed, 1.3),
+            ],
             pace: 0.8,
-            warmth_c: [8., 22.],
-            moisture: [0.45, 1.15],
-            height_m: [0., 600.],
+            warmth_c: Span::new(8., 22.),
+            moisture: Span::new(0.45, 1.15),
+            height_m: Span::new(0., 600.),
             woodland_bias: 0.15,
             urbanism: 0.28,
             openness: 0.70,
@@ -193,12 +250,26 @@ pub static ANCESTRIES: Catalogue<AncestryFacts> = Catalogue {
             singular: "orc",
             plural: "orcs",
             presence: 0.8,
-            living: [0.6, 1.7, 0.7, 1.1, 0.8],
-            crafts: [1.5, 0.6, 0.6, 1.3, 0.5, 0.7, 0.8],
+            living: &[
+                Scaled::new(Living::Cultivation, 0.6),
+                Scaled::new(Living::Herding, 1.7),
+                Scaled::new(Living::Fishing, 0.7),
+                Scaled::new(Living::Foraging, 1.1),
+                Scaled::new(Living::Fungal, 0.8),
+            ],
+            crafts: &[
+                Scaled::new(Craft::Fire, 1.5),
+                Scaled::new(Craft::Aurora, 0.6),
+                Scaled::new(Craft::Pressure, 0.6),
+                Scaled::new(Craft::Salt, 1.3),
+                Scaled::new(Craft::Greenwood, 0.5),
+                Scaled::new(Craft::Veil, 0.7),
+                Scaled::new(Craft::Hallowed, 0.8),
+            ],
             pace: 1.3,
-            warmth_c: [-2., 28.],
-            moisture: [0.10, 0.70],
-            height_m: [150., 2_200.],
+            warmth_c: Span::new(-2., 28.),
+            moisture: Span::new(0.10, 0.70),
+            height_m: Span::new(150., 2_200.),
             tolerates_arid: true,
             woodland_bias: -0.65,
             urbanism: 0.34,
@@ -211,12 +282,26 @@ pub static ANCESTRIES: Catalogue<AncestryFacts> = Catalogue {
             singular: "gnome",
             plural: "gnomes",
             presence: 0.7,
-            living: [0.9, 0.7, 0.7, 1.2, 1.2],
-            crafts: [1.2, 2., 1.2, 0.8, 1., 1.6, 0.7],
+            living: &[
+                Scaled::new(Living::Cultivation, 0.9),
+                Scaled::new(Living::Herding, 0.7),
+                Scaled::new(Living::Fishing, 0.7),
+                Scaled::new(Living::Foraging, 1.2),
+                Scaled::new(Living::Fungal, 1.2),
+            ],
+            crafts: &[
+                Scaled::new(Craft::Fire, 1.2),
+                Scaled::new(Craft::Aurora, 2.),
+                Scaled::new(Craft::Pressure, 1.2),
+                Scaled::new(Craft::Salt, 0.8),
+                Scaled::new(Craft::Greenwood, 1.),
+                Scaled::new(Craft::Veil, 1.6),
+                Scaled::new(Craft::Hallowed, 0.7),
+            ],
             pace: 0.7,
-            warmth_c: [-4., 18.],
-            moisture: [0.30, 1.10],
-            height_m: [300., 2_400.],
+            warmth_c: Span::new(-4., 18.),
+            moisture: Span::new(0.30, 1.10),
+            height_m: Span::new(300., 2_400.),
             tolerates_alpine: true,
             woodland_bias: 0.35,
             urbanism: 0.55,
@@ -229,13 +314,27 @@ pub static ANCESTRIES: Catalogue<AncestryFacts> = Catalogue {
             singular: "goblin",
             plural: "goblins",
             presence: 0.7,
-            living: [0.6, 0.7, 1., 1.3, 1.8],
-            crafts: [1.1, 0.6, 0.7, 1.4, 0.7, 1.4, 0.4],
+            living: &[
+                Scaled::new(Living::Cultivation, 0.6),
+                Scaled::new(Living::Herding, 0.7),
+                Scaled::new(Living::Fishing, 1.),
+                Scaled::new(Living::Foraging, 1.3),
+                Scaled::new(Living::Fungal, 1.8),
+            ],
+            crafts: &[
+                Scaled::new(Craft::Fire, 1.1),
+                Scaled::new(Craft::Aurora, 0.6),
+                Scaled::new(Craft::Pressure, 0.7),
+                Scaled::new(Craft::Salt, 1.4),
+                Scaled::new(Craft::Greenwood, 0.7),
+                Scaled::new(Craft::Veil, 1.4),
+                Scaled::new(Craft::Hallowed, 0.4),
+            ],
             pace: 1.2,
             medium: Medium::Subterranean,
-            warmth_c: [0., 28.],
-            moisture: [0.15, 1.35],
-            height_m: [0., 2_000.],
+            warmth_c: Span::new(0., 28.),
+            moisture: Span::new(0.15, 1.35),
+            height_m: Span::new(0., 2_000.),
             tolerates_arid: true,
             woodland_bias: -0.15,
             urbanism: 0.42,

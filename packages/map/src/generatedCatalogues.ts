@@ -2,18 +2,62 @@
 
 import type { JsonValue } from "./generated";
 
+export type CatalogueGroup =
+  "ground" | "generation" | "life" | "peoples" | "cities" | "streets" | "towns" | "maps";
 export type CatalogueListing = {
   id: string;
   name: string;
   about: string;
+  group: CatalogueGroup;
   /**
-   * The type of key its items are named by. A field of another catalogue's items
-   * declared with this type holds ids of this catalogue's items.
+   * The name of its key type. A field of another item whose schema refers to the
+   * definition of this name holds ids of this catalogue's items.
    */
   key: string;
   /**
-   * Its items in key order: each item's key (its id), name and about, then its own
-   * facts.
+   * The JSON schema of its items: each field's type and description, with the types
+   * they hold under `$defs`, each named by its type.
    */
-  items: Array<JsonValue>;
+  schema: JsonValue;
+  /**
+   * Its items in key order.
+   */
+  items: Array<ListedItem>;
+  /**
+   * The inputs it is weighed against, where a process draws from it by weight.
+   */
+  weighedBy: Array<CatalogueInputs>;
+};
+export type ListedItem = {
+  /**
+   * The item's id: its key in the one text form references to it use.
+   */
+  id: string;
+  /**
+   * The item as its schema describes it: its key, name and about, then its own facts.
+   */
+  facts: JsonValue;
+};
+export type CatalogueInputs = {
+  /**
+   * The name of the inputs' type, unique within the catalogue.
+   */
+  id: string;
+  /**
+   * The JSON schema of the inputs: each field's type and description.
+   */
+  schema: JsonValue;
+  /**
+   * A typical case, where a reader starts.
+   */
+  typical: JsonValue;
+};
+export type OddsRequest = { catalogue: string; inputs: string; values: JsonValue };
+export type ItemOdds = {
+  id: string;
+  weight: number;
+  /**
+   * Its weight over the catalogue's whole weight: how often a draw takes it.
+   */
+  share: number;
 };

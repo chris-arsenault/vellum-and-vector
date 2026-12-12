@@ -2,9 +2,12 @@
 //! and magic affinities, kept in a stable code order for the soils each rock weathers into.
 use crate::Craft;
 use atlas_catalogue::{Catalogue, CatalogueItem, CatalogueKey, Closed, Entry};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum Rock {
     Strata,
@@ -33,7 +36,7 @@ pub enum Rock {
     KeptStone,
     Tornstone,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum Family {
     Sedimentary,
@@ -43,7 +46,7 @@ pub enum Family {
     Broken,
 }
 /// One rock of [`ROCKS`].
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RockFacts {
     #[serde(flatten)]

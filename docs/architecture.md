@@ -6,12 +6,12 @@ a browser worker or natively on the LAN backend, with progress and cancellation.
 modes publish self-contained GIS maps through the same facade. Viewing, inspection and
 export read published GIS storage and work with private generation resources absent.
 
-| Responsibility | Direction                                                                                         |
-| -------------- | ------------------------------------------------------------------------------------------------- |
-| Editor         | React, OpenLayers, geographic selection, refinement and inspection                                |
-| Domain         | Rust spatial identity, constraints and operations; generated TypeScript contracts                 |
-| Generation     | Rust generators on the chosen host that publish finished maps through one publication contract   |
-| Storage        | Published GIS maps in SQLite or PostGIS; private generation resources in a separate store          |
+| Responsibility | Direction                                                                                      |
+| -------------- | ---------------------------------------------------------------------------------------------- |
+| Editor         | React, OpenLayers, geographic selection, refinement and inspection                             |
+| Domain         | Rust spatial identity, constraints and operations; generated TypeScript contracts              |
+| Generation     | Rust generators on the chosen host that publish finished maps through one publication contract |
+| Storage        | Published GIS maps in SQLite or PostGIS; private generation resources in a separate store      |
 
 Every area has a geographic parent, footprint and coordinate frame. Features keep their
 identity as finer representations are authored. Layer views compose the same geography.
@@ -65,10 +65,22 @@ table. One read from an embedded file (feature kinds and landmarks from
 same type. A closed key reads its item with `key.item()`; a text-keyed catalogue is
 read with `get` or `find`. Draws over a catalogue go through `atlas-chance`.
 
+An item's facts are named fields described by its JSON schema, which `schemars` derives
+from the Rust declarations and their doc comments
+([ADR 0028](adr/0028-catalogue-facts-and-draws-as-named-data.md)). `Catalogue::check`
+rejects any number held by position. A weighed catalogue's draw is item data, a typed
+record per catalogue such as `RiteDraw`, which its `Weighed` implementation interprets.
+Its inputs are an owned `Inputs` value with a typical case.
+
 `atlas-host` holds the one registry of every catalogue: `catalogues::catalogues()`
-returns each as a `CatalogueListing` (id, name, about, key type and its serialized
-items), and `make contracts` exports that type to `packages/map`. The registry test
-checks every catalogue's contract and that no two catalogues share an id or a key type.
+returns each as a `CatalogueListing` (id, name, about, group, key type name, item schema,
+items and the inputs it is weighed by), and `catalogues::odds` weighs a catalogue for
+inputs a reader sets. Both hosts answer `CatalogueCall` — the browser worker through
+`BrowserWorkspace.catalogues`, the backends at `POST /api/catalogues` — and the frontend
+reads it as `ContextServices.catalogues` on the Catalogues page. `make contracts` exports
+the listing types to `packages/map`. The registry tests check every catalogue's contract,
+that no two catalogues share an id or a key type name, and that every weighing takes
+named inputs and gives odds.
 The architecture suite rejects a free `*_spec` lookup or an unwrapped row scan in a
 module that declares a catalogue.
 

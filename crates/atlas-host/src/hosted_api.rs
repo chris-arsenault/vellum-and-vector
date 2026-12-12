@@ -533,6 +533,10 @@ impl HostedCore {
             "/api/maps/navigation" => self.handle_navigation(subject, decode_cbor(body)?),
             "/api/maps/editing" => self.handle_editing(subject, decode_cbor(body)?),
             "/api/contexts" => self.handle_contexts(subject, decode_cbor(body)?),
+            "/api/catalogues" => {
+                let call: crate::catalogues::CatalogueCall = decode_cbor(body)?;
+                encode_cbor_value(&call.answer().map_err(ApiError::bad_request)?)
+            }
             _ => Err(ApiError::bad_request("Unsupported CBOR route")),
         }
     }
@@ -888,6 +892,7 @@ fn is_cbor_route(path: &str) -> bool {
             | "/api/maps/editing"
             | "/api/maps/library"
             | "/api/contexts"
+            | "/api/catalogues"
     )
 }
 

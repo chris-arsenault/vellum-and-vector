@@ -5,6 +5,7 @@ use crate::{
     rock::{Family, Rock},
 };
 use atlas_catalogue::{Catalogue, CatalogueItem, CatalogueKey, Closed, Entry};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// Where ground lies on its hillslope.
@@ -126,7 +127,9 @@ const DROUGHT_KEEPS: f64 = 0.55;
 /// What floods take of a yield at their worst, and what airless ground takes.
 const FLOOD_TAKES: f64 = 0.45;
 const AIRLESS_TAKES: f64 = 0.5;
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "kebab-case")]
 pub enum SoilKind {
     Bare,
@@ -148,7 +151,7 @@ pub enum SoilKind {
     Residual,
 }
 /// One soil kind of [`SOIL_KINDS`].
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SoilKindFacts {
     #[serde(flatten)]
@@ -159,7 +162,7 @@ pub struct SoilKindFacts {
     /// soil is called, and why it matters to the people of a world.
     pub notable: Option<Notable>,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct Notable {
     /// The term a land of the soil is called by, as a kind slug: "black-earth" names
     /// the Sarn Black Earth.

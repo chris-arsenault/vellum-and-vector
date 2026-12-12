@@ -4,6 +4,7 @@
 //! rock beneath, blended across a reach so that contacts leave no seams: worn knobs
 //! on old shield, rugged ridged country on metamorphic rock, gentle swells on beds.
 use super::*;
+use atlas_materials::SettingRelief;
 
 /// Typical spreads of the rolling fractals, measured; they hold at any sampling
 /// distance because every octave averages nought.
@@ -37,8 +38,8 @@ impl Relief {
     fn blended(
         p: Point,
         rock: impl Fn(Point) -> Result<Option<Crust>, String>,
-    ) -> Result<[f64; 4], String> {
-        let mut sum = [0.; 4];
+    ) -> Result<SettingRelief, String> {
+        let mut sum = SettingRelief::NONE;
         let mut weight = 0.;
         for (k, w) in [(0, 2.), (1, 1.), (2, 1.), (3, 1.), (4, 1.)] {
             let q = if k == 0 {
@@ -48,15 +49,12 @@ impl Relief {
                 [p[0] + BLEND * a.cos(), p[1] + BLEND * a.sin()]
             };
             if let Some(m) = rock(q)? {
-                let c = m.item().relief;
-                for i in 0..4 {
-                    sum[i] += w * c[i];
-                }
+                sum = sum.plus(m.item().relief, w);
                 weight += w;
             }
         }
         Ok(if weight > 0. {
-            sum.map(|s| s / weight)
+            SettingRelief::NONE.plus(sum, 1. / weight)
         } else {
             Crust::Sedimentary.item().relief
         })
@@ -70,7 +68,12 @@ impl Relief {
         roughness: f64,
         rock: impl Fn(Point) -> Result<Option<Crust>, String>,
     ) -> Result<f64, String> {
-        let [trend, swells, hilly, ridged] = Self::blended(p, rock)?;
+        let SettingRelief {
+            base_m: trend,
+            swells_m: swells,
+            hills_m: hilly,
+            ridged,
+        } = Self::blended(p, rock)?;
         let rolling = world.sample(p, |q| self.rolling.sample(q, fidelity)) / ROLLING_SPREAD;
         let hills = world.sample(p, |q| self.hills.sample(q, fidelity)) / HILL_SPREAD;
         // Crests stand where a second rolling field crosses nought: sharp ridges between
@@ -154,7 +157,7 @@ mod tests {
                 Crust::Sedimentary
             }))
         };
-        let at = |x: f64| Relief::blended([x, 1e6], rock).unwrap()[0];
+        let at = |x: f64| Relief::blended([x, 1e6], rock).unwrap().base_m;
         let step = at(2_000_100.) - at(1_999_900.);
         assert!(step.abs() < 0.5 * (at(1_900_000.) - at(2_100_000.)).abs());
     }

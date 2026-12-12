@@ -174,20 +174,21 @@ describe("Rust chance and numeric structures", () => {
 });
 
 // The crates each foundation and generation crate may depend on: values, never host
-// adapters or services.
+// adapters or services. schemars derives the JSON schemas catalogue items are read by.
 const allowedDependencies: Record<string, string[]> = {
   "atlas-hpc": [],
   // The catalogue contract every authored catalogue is declared in.
-  "atlas-catalogue": ["serde", "ts-rs"],
+  "atlas-catalogue": ["serde", "serde_json", "schemars", "ts-rs"],
   // rstar: in-memory bounds index; no host capability.
-  "atlas-map": ["atlas-catalogue", "serde", "serde_json", "ts-rs", "rstar"],
-  "atlas-names": ["atlas-catalogue", "serde", "serde_json"],
+  "atlas-map": ["atlas-catalogue", "schemars", "serde", "serde_json", "ts-rs", "rstar"],
+  "atlas-names": ["atlas-catalogue", "schemars", "serde", "serde_json"],
   // Rock, deposit and soil catalogues: facts only, read by any generator.
-  "atlas-materials": ["atlas-catalogue", "serde"],
+  "atlas-materials": ["atlas-catalogue", "schemars", "serde"],
   // What a generator publishes through depends on the map values and on no generator.
   "atlas-publication": [
     "atlas-catalogue",
     "atlas-map",
+    "schemars",
     "serde",
     "serde_json",
     "ts-rs",
@@ -208,6 +209,7 @@ const allowedDependencies: Record<string, string[]> = {
     "ciborium",
     "flate2",
     "rstar",
+    "schemars",
     "serde",
     "serde_json",
   ],

@@ -11,11 +11,15 @@ use crate::{
     crafts::Craft,
     ecology::{Habitat, Relief},
 };
-use atlas_catalogue::{Catalogue, CatalogueItem, CatalogueKey, Closed, Entry, Weighed};
-use serde::Serialize;
+use atlas_catalogue::{
+    added, level, Added, Catalogue, CatalogueItem, CatalogueKey, Closed, Entry, Inputs, Level,
+    Rise, Weighed,
+};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 
 /// One [`Living`] way of [`LIVINGS`].
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct LivingFacts {
     #[serde(flatten)]
@@ -164,7 +168,7 @@ fn fungal_support(g: &PointGround) -> f64 {
 
 /// One [`Governance`] form of [`GOVERNANCES`]: what it does to a people, and what draws
 /// a people to it.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct GovernanceFacts {
     #[serde(flatten)]
@@ -182,24 +186,42 @@ pub struct GovernanceFacts {
 }
 /// What draws a people to a form of governance, on a `[0..2]` scale: a base, more for
 /// some ways of settling, and more with urbanism, seafaring and a people's closedness.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct GovernanceDraw {
     pub base: f64,
-    pub patterns: &'static [(Pattern, f64)],
+    /// What each way of settling adds to the draw where a people settles so.
+    pub patterns: &'static [Added<Pattern>],
     pub urbanism: f64,
     pub seafaring: f64,
     /// Per unit of a people's closedness (one less its openness).
     pub closedness: f64,
 }
 /// What a people brings to the choice of its governance.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct GovernanceGround {
+    /// How it settles.
     pub pattern: Pattern,
+    /// How much of it lives in towns, nought to one.
     pub urbanism: f64,
+    /// How far it takes to the sea, nought to one.
     pub seafaring: f64,
+    /// How open it is to strangers and their ways, nought to one.
     pub openness: f64,
     /// The form its kind leans to.
     pub default: Governance,
+}
+impl Inputs for GovernanceGround {
+    fn typical() -> Self {
+        Self {
+            pattern: Pattern::Nucleated,
+            urbanism: 0.3,
+            seafaring: 0.2,
+            openness: 0.5,
+            default: Governance::Council,
+        }
+    }
 }
 /// What a people's own kind adds to the form it leans to.
 const DEFAULT_GOVERNANCE_PULL: f64 = 0.45;
@@ -210,11 +232,7 @@ const GOVERNANCE_SHARPNESS: i32 = 4;
 impl Weighed<GovernanceGround> for GovernanceFacts {
     fn weight(&self, g: &GovernanceGround) -> f64 {
         let d = &self.draw;
-        let pattern = d
-            .patterns
-            .iter()
-            .find(|(p, _)| *p == g.pattern)
-            .map_or(0., |(_, w)| *w);
+        let pattern = added(d.patterns, &g.pattern);
         let lean = if self.entry.key == g.default {
             DEFAULT_GOVERNANCE_PULL
         } else {
@@ -291,7 +309,7 @@ pub static GOVERNANCES: Catalogue<GovernanceFacts> = Catalogue {
             martial_demand: 0.80,
             draw: GovernanceDraw {
                 base: 0.45,
-                patterns: &[(Pattern::Nucleated, 0.35)],
+                patterns: &[Added::new(Pattern::Nucleated, 0.35)],
                 closedness: 0.35,
                 ..NO_DRAW
             },
@@ -332,7 +350,10 @@ pub static GOVERNANCES: Catalogue<GovernanceFacts> = Catalogue {
             martial_demand: 1.15,
             draw: GovernanceDraw {
                 base: 0.25,
-                patterns: &[(Pattern::Mobile, 0.8), (Pattern::Dispersed, 0.8)],
+                patterns: &[
+                    Added::new(Pattern::Mobile, 0.8),
+                    Added::new(Pattern::Dispersed, 0.8),
+                ],
                 ..NO_DRAW
             },
         },
@@ -345,7 +366,7 @@ pub static GOVERNANCES: Catalogue<GovernanceFacts> = Catalogue {
             martial_demand: 1.45,
             draw: GovernanceDraw {
                 base: 0.15,
-                patterns: &[(Pattern::Mobile, 1.15)],
+                patterns: &[Added::new(Pattern::Mobile, 1.15)],
                 ..NO_DRAW
             },
         },
@@ -358,37 +379,110 @@ pub static GOVERNANCES: Catalogue<GovernanceFacts> = Catalogue {
 const TRADITION_SHARPNESS: i32 = 6;
 
 /// One building tradition of [`BUILDINGS`].
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct BuildingFacts {
     #[serde(flatten)]
     pub entry: Entry<Building>,
+    /// What draws a people to build so.
+    pub draw: BuildingDraw,
+}
+/// How well a building tradition suits a people, on a `[0..2]` scale before
+/// [`TRADITION_SHARPNESS`].
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum BuildingDraw {
+    /// Only a moving people builds so, and it suits them this well.
+    #[serde(rename_all = "camelCase")]
+    Moving { suits: f64 },
+    /// Only a people practising Greenwood at least `least` deep builds so: `base`, plus
+    /// `per_depth` for each unit of its depth.
+    #[serde(rename_all = "camelCase")]
+    Greenwood {
+        least: f64,
+        base: f64,
+        per_depth: f64,
+    },
+    /// The material the ground offers: `base`, plus up to `most` as the ground's
+    /// `measure` rises, plus `alpine` for a people at home in high stone country.
+    #[serde(rename_all = "camelCase")]
+    Ground {
+        base: f64,
+        measure: BuildingMeasure,
+        rise: Rise,
+        most: f64,
+        alpine: f64,
+    },
+}
+/// A measure of a people's ground that offers a building material.
+#[derive(Clone, Copy, Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum BuildingMeasure {
+    /// Height above the sea, in metres.
+    HeightM,
+    /// Moisture, nought to one.
+    Moisture,
+    /// Woodland cover, nought to one.
+    Woodland,
 }
 /// What a people's ground and ways bring to the choice of how it builds.
-pub struct BuildingGround<'a> {
-    pub ground: &'a PointGround,
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct BuildingGround {
+    /// Height of its land above the sea, in metres.
+    pub height_m: f64,
+    /// Moisture of its land, nought to one.
+    pub moisture: f64,
+    /// Woodland cover of its land, nought to one.
+    pub woodland: f64,
+    /// How it settles.
     pub pattern: Pattern,
-    /// How deeply the people practise Greenwood, nought to one.
+    /// How deeply it practises Greenwood, nought to one.
     pub greenwood: f64,
     /// Whether its folk take to high stone country.
     pub alpine: bool,
 }
-impl Weighed<BuildingGround<'_>> for BuildingFacts {
-    /// Suitability on a `[0..2]` scale from materials to hand, climate, craft and how the
-    /// people settle, sharpened by [`TRADITION_SHARPNESS`].
-    fn weight(&self, b: &BuildingGround<'_>) -> f64 {
-        let g = b.ground;
-        let suits = match self.entry.key {
-            Building::Hide if b.pattern == Pattern::Mobile => 1.95,
-            Building::Hide => 0.,
-            Building::Living if b.greenwood >= 0.35 => 0.55 + 1.3 * b.greenwood,
-            Building::Living => 0.,
-            Building::Stone => {
-                let alpine = if b.alpine { 0.45 } else { 0. };
-                0.30 + 0.95 * ((g.height_m - 350.) / 1_000.).clamp(0., 1.) + alpine
+impl BuildingGround {
+    pub fn new(g: &PointGround, pattern: Pattern, greenwood: f64, alpine: bool) -> Self {
+        Self {
+            height_m: g.height_m,
+            moisture: g.moisture,
+            woodland: g.woodland,
+            pattern,
+            greenwood,
+            alpine,
+        }
+    }
+}
+impl Inputs for BuildingGround {
+    fn typical() -> Self {
+        Self::new(&PointGround::default(), Pattern::Nucleated, 0., false)
+    }
+}
+impl Weighed<BuildingGround> for BuildingFacts {
+    fn weight(&self, b: &BuildingGround) -> f64 {
+        let suits = match self.draw {
+            BuildingDraw::Moving { suits } if b.pattern == Pattern::Mobile => suits,
+            BuildingDraw::Greenwood {
+                least,
+                base,
+                per_depth,
+            } if b.greenwood >= least => base + per_depth * b.greenwood,
+            BuildingDraw::Moving { .. } | BuildingDraw::Greenwood { .. } => 0.,
+            BuildingDraw::Ground {
+                base,
+                measure,
+                rise,
+                most,
+                alpine,
+            } => {
+                let value = match measure {
+                    BuildingMeasure::HeightM => b.height_m,
+                    BuildingMeasure::Moisture => b.moisture,
+                    BuildingMeasure::Woodland => b.woodland,
+                };
+                base + most * rise.of(value) + if b.alpine { alpine } else { 0. }
             }
-            Building::Earth => 0.30 + 1.05 * ((0.60 - g.moisture) / 0.60).clamp(0., 1.),
-            Building::Timber => 0.30 + 1.15 * g.woodland.clamp(0., 1.),
         };
         suits.powi(TRADITION_SHARPNESS)
     }
@@ -418,33 +512,60 @@ pub static BUILDINGS: Catalogue<BuildingFacts> = Catalogue {
     items: &[
         BuildingFacts {
             entry: Entry::new(Building::Stone, "Stone"),
+            draw: BuildingDraw::Ground {
+                base: 0.30,
+                measure: BuildingMeasure::HeightM,
+                rise: Rise::new(350., 1_000.),
+                most: 0.95,
+                alpine: 0.45,
+            },
         },
         BuildingFacts {
             entry: Entry::new(Building::Timber, "Timber"),
+            draw: BuildingDraw::Ground {
+                base: 0.30,
+                measure: BuildingMeasure::Woodland,
+                rise: Rise::new(0., 1.),
+                most: 1.15,
+                alpine: 0.,
+            },
         },
         BuildingFacts {
             entry: Entry::new(Building::Earth, "Earth").about("Rammed earth and mud brick."),
+            draw: BuildingDraw::Ground {
+                base: 0.30,
+                measure: BuildingMeasure::Moisture,
+                rise: Rise::new(0.60, -0.60),
+                most: 1.05,
+                alpine: 0.,
+            },
         },
         BuildingFacts {
             entry: Entry::new(Building::Hide, "Hide")
                 .about("Tents and yurts a moving people carries."),
+            draw: BuildingDraw::Moving { suits: 1.95 },
         },
         BuildingFacts {
             entry: Entry::new(Building::Living, "Living wood")
                 .about("Houses grown from living trees by Greenwood practice."),
+            draw: BuildingDraw::Greenwood {
+                least: 0.35,
+                base: 0.55,
+                per_depth: 1.3,
+            },
         },
     ],
 };
 impl Building {
     /// The tradition a people's ground and ways draw; timber where nothing suits.
-    pub fn choose(ground: &BuildingGround<'_>, draw: Chance) -> Building {
+    pub fn choose(ground: &BuildingGround, draw: Chance) -> Building {
         draw.item(&BUILDINGS, [41., 0.], ground)
             .map_or(Building::Timber, CatalogueItem::key)
     }
 }
 
 /// One funerary rite of [`RITES`], with the ground its dead are laid in.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RiteFacts {
     #[serde(flatten)]
@@ -453,33 +574,128 @@ pub struct RiteFacts {
     pub ground_title: Option<&'static str>,
     /// What the ground is, as its place's purpose records it.
     pub ground_purpose: &'static str,
+    /// What draws a people to the rite.
+    pub draw: RiteDraw,
+}
+/// How well a rite suits a people, on a `[0..2]` scale before [`TRADITION_SHARPNESS`].
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum RiteDraw {
+    /// Kept by a people practising `craft` at least `least` deep, or wintering colder
+    /// than `or_winter_below_c`: `base`, plus `per_depth` for each unit of its depth,
+    /// counted as at least `least`. Elsewhere it suits as `elsewhere`.
+    #[serde(rename_all = "camelCase")]
+    Craft {
+        craft: Craft,
+        least: f64,
+        or_winter_below_c: Option<f64>,
+        base: f64,
+        per_depth: f64,
+        elsewhere: Suit,
+    },
+    /// Kept by a moving people where winters are colder than `winter_below_c` or the
+    /// ground drier than `moisture_below`, which it suits `suits` well. Elsewhere it
+    /// suits as `elsewhere`.
+    #[serde(rename_all = "camelCase")]
+    HarshAndMoving {
+        winter_below_c: f64,
+        moisture_below: f64,
+        suits: f64,
+        elsewhere: Suit,
+    },
+    /// Kept by a settled people as `settled`; a moving people `moving` well.
+    #[serde(rename_all = "camelCase")]
+    Settled { settled: Suit, moving: f64 },
+}
+/// A suitability from a people's ground: `base`, plus `per_woodland` for each unit of
+/// woodland cover and `per_fertility` for each unit of soil fertility.
+#[derive(Clone, Copy, Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Suit {
+    pub base: f64,
+    pub per_woodland: f64,
+    pub per_fertility: f64,
+}
+impl Suit {
+    pub const NONE: Self = Self::flat(0.);
+    pub const fn flat(base: f64) -> Self {
+        Self {
+            base,
+            per_woodland: 0.,
+            per_fertility: 0.,
+        }
+    }
+    fn on(self, r: &RiteGround) -> f64 {
+        self.base + self.per_woodland * r.woodland + self.per_fertility * r.soil_fertility
+    }
 }
 /// What a people's ground, crafts and way of settling bring to the choice of its rite.
-pub struct RiteGround<'a> {
-    pub ground: &'a PointGround,
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RiteGround {
+    /// Mean winter temperature of its land, in °C.
+    pub winter_c: f64,
+    /// Moisture of its land, nought to one.
+    pub moisture: f64,
+    /// Woodland cover of its land, nought to one.
+    pub woodland: f64,
+    /// Soil fertility of its land, nought to one.
+    pub soil_fertility: f64,
+    /// How it settles.
     pub pattern: Pattern,
-    /// How deeply the people practises Salt, Aurora and Fire, nought to one each.
-    pub salt: f64,
-    pub aurora: f64,
-    pub fire: f64,
+    /// How deeply it practises each craft; a craft it does not practise is left out.
+    pub practised: Vec<Level<Craft>>,
 }
-impl Weighed<RiteGround<'_>> for RiteFacts {
-    /// Suitability on a `[0..2]` scale from practised crafts, climate and mobility,
-    /// sharpened by [`TRADITION_SHARPNESS`].
-    fn weight(&self, r: &RiteGround<'_>) -> f64 {
-        let g = r.ground;
+impl RiteGround {
+    pub fn new(g: &PointGround, pattern: Pattern, practised: Vec<Level<Craft>>) -> Self {
+        Self {
+            winter_c: g.winter_c,
+            moisture: g.moisture,
+            woodland: g.woodland,
+            soil_fertility: g.soil_fertility,
+            pattern,
+            practised,
+        }
+    }
+}
+impl Inputs for RiteGround {
+    fn typical() -> Self {
+        Self::new(&PointGround::default(), Pattern::Nucleated, Vec::new())
+    }
+}
+impl Weighed<RiteGround> for RiteFacts {
+    fn weight(&self, r: &RiteGround) -> f64 {
         let mobile = r.pattern == Pattern::Mobile;
-        let suits = match self.entry.key {
-            Rite::Salt if r.salt >= 0.25 => 0.55 + 1.35 * r.salt,
-            Rite::Salt => 0.,
-            Rite::Ice if r.aurora >= 0.30 || g.winter_c < -12. => 0.50 + 1.30 * r.aurora.max(0.3),
-            Rite::Ice => 0.,
-            Rite::Pyre if r.fire >= 0.25 => 0.45 + 1.30 * r.fire,
-            Rite::Pyre => 0.20 + 0.45 * g.woodland,
-            Rite::Exposure if mobile && (g.winter_c < -5. || g.moisture < 0.35) => 1.25,
-            Rite::Exposure => 0.15,
-            Rite::Burial if mobile => 0.35,
-            Rite::Burial => 0.70 + 0.30 * g.soil_fertility,
+        let suits = match self.draw {
+            RiteDraw::Craft {
+                craft,
+                least,
+                or_winter_below_c,
+                base,
+                per_depth,
+                elsewhere,
+            } => {
+                let depth = level(&r.practised, &craft);
+                if depth >= least || or_winter_below_c.is_some_and(|c| r.winter_c < c) {
+                    base + per_depth * depth.max(least)
+                } else {
+                    elsewhere.on(r)
+                }
+            }
+            RiteDraw::HarshAndMoving {
+                winter_below_c,
+                moisture_below,
+                suits,
+                elsewhere,
+            } => {
+                if mobile && (r.winter_c < winter_below_c || r.moisture < moisture_below) {
+                    suits
+                } else {
+                    elsewhere.on(r)
+                }
+            }
+            RiteDraw::Settled { moving, .. } if mobile => moving,
+            RiteDraw::Settled { settled, .. } => settled.on(r),
         };
         suits.powi(TRADITION_SHARPNESS)
     }
@@ -511,35 +727,77 @@ pub static RITES: Catalogue<RiteFacts> = Catalogue {
             entry: Entry::new(Rite::Burial, "Burial"),
             ground_title: None,
             ground_purpose: "burial ground",
+            draw: RiteDraw::Settled {
+                settled: Suit {
+                    base: 0.70,
+                    per_woodland: 0.,
+                    per_fertility: 0.30,
+                },
+                moving: 0.35,
+            },
         },
         RiteFacts {
             entry: Entry::new(Rite::Pyre, "Pyre"),
             ground_title: Some("Burning Ground"),
             ground_purpose: "burning ground",
+            draw: RiteDraw::Craft {
+                craft: Craft::Fire,
+                least: 0.25,
+                or_winter_below_c: None,
+                base: 0.45,
+                per_depth: 1.30,
+                elsewhere: Suit {
+                    base: 0.20,
+                    per_woodland: 0.45,
+                    per_fertility: 0.,
+                },
+            },
         },
         RiteFacts {
             entry: Entry::new(Rite::Salt, "Salt barrows")
                 .about("The dead laid in brine barrows that Salt preserves."),
             ground_title: Some("Barrows"),
             ground_purpose: "salt barrows tended by rakers",
+            draw: RiteDraw::Craft {
+                craft: Craft::Salt,
+                least: 0.25,
+                or_winter_below_c: None,
+                base: 0.55,
+                per_depth: 1.35,
+                elsewhere: Suit::NONE,
+            },
         },
         RiteFacts {
             entry: Entry::new(Rite::Ice, "Ice tombs")
                 .about("The dead kept in charged ice that Aurora readers keep."),
             ground_title: Some("Ice Tombs"),
             ground_purpose: "ice tombs the readers keep",
+            draw: RiteDraw::Craft {
+                craft: Craft::Aurora,
+                least: 0.30,
+                or_winter_below_c: Some(-12.),
+                base: 0.50,
+                per_depth: 1.30,
+                elsewhere: Suit::NONE,
+            },
         },
         RiteFacts {
             entry: Entry::new(Rite::Exposure, "Exposure")
                 .about("The dead laid out on high ground."),
             ground_title: Some("Sky Field"),
             ground_purpose: "high ground where the dead are laid out",
+            draw: RiteDraw::HarshAndMoving {
+                winter_below_c: -5.,
+                moisture_below: 0.35,
+                suits: 1.25,
+                elsewhere: Suit::flat(0.15),
+            },
         },
     ],
 };
 impl Rite {
     /// The rite a people's ground and crafts draw; burial where nothing suits.
-    pub fn choose(ground: &RiteGround<'_>, draw: Chance) -> Rite {
+    pub fn choose(ground: &RiteGround, draw: Chance) -> Rite {
         draw.item(&RITES, [51., 0.], ground)
             .map_or(Rite::Burial, CatalogueItem::key)
     }
@@ -565,24 +823,19 @@ pub fn compose_ways(g: &PointGround, folk: &FolkKind, draw: Chance) -> Ways {
         draw,
     );
     let building = Building::choose(
-        &BuildingGround {
-            ground: g,
+        &BuildingGround::new(
+            g,
             pattern,
-            greenwood: practised(Craft::Greenwood),
-            alpine: folk.tolerates_alpine,
-        },
+            practised(Craft::Greenwood),
+            folk.tolerates_alpine,
+        ),
         draw,
     );
-    let rite = Rite::choose(
-        &RiteGround {
-            ground: g,
-            pattern,
-            salt: practised(Craft::Salt),
-            aurora: practised(Craft::Aurora),
-            fire: practised(Craft::Fire),
-        },
-        draw,
-    );
+    let levels = crafts
+        .iter()
+        .map(|p| Level::new(p.craft, p.depth))
+        .collect();
+    let rite = Rite::choose(&RiteGround::new(g, pattern, levels), draw);
     Ways {
         livings,
         pattern,

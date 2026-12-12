@@ -56,6 +56,7 @@ interface Props {
   /** Start a blank map to draw by hand. */
   newMap?(): void;
   lore(): void;
+  catalogues(): void;
   library(): void;
   refine(
     selection: RegionSelection,
@@ -249,6 +250,7 @@ function FinishedHeader({ model }: { model: Model }) {
           {context.mode === "backend" ? "Server maps" : "Saved maps"}
         </button>
         <button onClick={props.lore}>Lore</button>
+        <button onClick={props.catalogues}>Catalogues</button>
       </header>
       <nav className="map-navigation" aria-label="Workspace panels">
         {[

@@ -69,7 +69,9 @@ mod tests {
     use atlas_catalogue::{CatalogueItem, Entry, Weighed};
     use serde::Serialize;
 
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+    #[derive(
+        Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, schemars::JsonSchema,
+    )]
     #[serde(rename_all = "camelCase")]
     enum Tree {
         Oak,
@@ -77,7 +79,7 @@ mod tests {
         Yew,
         Elm,
     }
-    #[derive(Serialize)]
+    #[derive(Serialize, schemars::JsonSchema)]
     struct TreeFacts {
         #[serde(flatten)]
         entry: Entry<Tree>,

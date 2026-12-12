@@ -12,7 +12,7 @@ pub use styles::{presets, style, Layer};
 /// A kind of feature as the layer it lies in and its kind there.
 pub type KindKey = (LayerId, &'static str);
 /// A kind of feature a map holds. A reader finds it under its layer, then its group.
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema)]
 pub struct FeatureKindFacts {
     #[serde(flatten)]
     pub entry: Entry<KindKey>,
@@ -44,7 +44,7 @@ impl CatalogueItem for FeatureKindFacts {
     }
 }
 /// A kind of landmark, as a landmark's `landmarkKind` names it.
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(bound(deserialize = "'de: 'static"))]
 pub struct LandmarkFacts {
     #[serde(flatten)]

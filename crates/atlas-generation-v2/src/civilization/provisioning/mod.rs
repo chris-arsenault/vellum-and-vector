@@ -30,7 +30,9 @@ mod tests;
 mod tracts;
 
 /// How a tract of land is worked.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum LandUse {
     /// Rain-fed fields.
@@ -77,7 +79,7 @@ impl LandUse {
 }
 
 /// One [`LandUse`] of [`LAND_USES`].
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct LandUseFacts {
     #[serde(flatten)]
@@ -234,7 +236,9 @@ pub static LAND_USES: Catalogue<LandUseFacts> = Catalogue {
 };
 
 /// What a domesticate is to the people who keep it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum Domestic {
     Grain,

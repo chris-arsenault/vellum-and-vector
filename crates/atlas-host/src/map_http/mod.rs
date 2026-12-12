@@ -55,6 +55,7 @@ fn handle(request: &mut Request, services: &Services) -> io::Result<ResponseBox>
                 | "/api/maps/editing"
                 | "/api/maps/library"
                 | "/api/contexts"
+                | "/api/catalogues"
         )
     {
         if !request
@@ -66,6 +67,13 @@ fn handle(request: &mut Request, services: &Services) -> io::Result<ResponseBox>
         }
         let body = match path.as_str() {
             "/api/contexts" => context_response(services, decode_request(request)?)?,
+            "/api/catalogues" => {
+                let call: crate::catalogues::CatalogueCall = decode_request(request)?;
+                let answer = call.answer().map_err(io::Error::other)?;
+                let mut bytes = Vec::new();
+                ciborium::into_writer(&answer, &mut bytes).map_err(io::Error::other)?;
+                bytes
+            }
             "/api/maps/read" => {
                 let call: ReadCall = decode_request(request)?;
                 call.execute(lock(&services.reader)?.access(), &services.files)?

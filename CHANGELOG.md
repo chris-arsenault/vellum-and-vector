@@ -4,6 +4,15 @@ All notable user-visible changes are recorded here.
 
 ## Unreleased
 
+- **Catalogues** on the welcome screen and in the map header opens every catalogue the
+  atlas draws from, grouped as ground, generation, life, peoples, cities, streets, towns
+  and maps. Each item shows its facts with their meaning and unit, links to the items it
+  refers to, and lists what refers back to it. A weighed catalogue shows its odds for
+  inputs you set, starting from a typical case. What draws each item (a rite's craft, a
+  street service's favoured premises, a building tradition's ground) is shown as the
+  item's own named rule.
+  [Using the atlas](docs/using-the-atlas.md#catalogues)
+
 - A city or street region near a fire vein finishes instead of running without end: a
   corridor wider than the bends of its line, such as fire's warm ground along a vein's
   fractures, is drawn along the line's larger course, with samples closing in only where

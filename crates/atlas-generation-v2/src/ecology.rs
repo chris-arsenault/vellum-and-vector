@@ -100,7 +100,9 @@ impl Atmosphere {
         self.annual_mm * (1. + 0.35 * self.fog.clamp(0., 1.)) / self.demand_mm.max(1.)
     }
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "kebab-case")]
 pub enum SupportKind {
     River,

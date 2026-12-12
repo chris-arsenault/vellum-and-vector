@@ -4,6 +4,7 @@ import type {
   NavigationCall,
   EditingCall,
   ContextCall,
+  CatalogueCall,
 } from "@atlas/transport";
 export type AtlasCall =
   | { service: "maps"; call: MapCall }
@@ -11,6 +12,7 @@ export type AtlasCall =
   | { service: "navigation"; call: NavigationCall }
   | { service: "editing"; call: EditingCall }
   | { service: "contexts"; call: ContextCall }
+  | { service: "catalogues"; call: CatalogueCall }
   | { service: "open" | "close" };
 export interface AtlasRequest {
   id: number;

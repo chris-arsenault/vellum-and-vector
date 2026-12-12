@@ -1,6 +1,6 @@
 use super::{Moisture, Ocean, Thermal, Wind, OCEAN, WIND};
 use crate::{processes::ProcessId, spatial::Point, stage::ProcessFeature};
-use atlas_catalogue::{Catalogue, CatalogueItem, CatalogueKey, Closed, Entry};
+use atlas_catalogue::{Catalogue, CatalogueItem, CatalogueKey, Closed, Entry, Span};
 use atlas_map::{DisplayUnit, Geometry, Position, RasterBand};
 use serde::Serialize;
 use serde_json::json;
@@ -78,7 +78,7 @@ impl Ocean {
     }
 }
 /// A climate field published as a raster band.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum ClimateBand {
     Temperature,
@@ -90,15 +90,15 @@ pub enum ClimateBand {
     Aridity,
 }
 /// One [`ClimateBand`] of [`CLIMATE_BANDS`].
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, schemars::JsonSchema)]
 pub struct ClimateBandFacts {
     #[serde(flatten)]
     pub entry: Entry<ClimateBand>,
     /// The process whose product the band samples.
     pub process: ProcessId,
     pub unit: &'static str,
-    /// The values the band's display range spans.
-    pub range: (f64, f64),
+    /// The values the band's display range spans, in its unit.
+    pub range: Span,
 }
 impl CatalogueItem for ClimateBandFacts {
     type Key = ClimateBand;
@@ -123,7 +123,7 @@ const fn band(
     name: &'static str,
     process: ProcessId,
     unit: &'static str,
-    range: (f64, f64),
+    range: Span,
 ) -> ClimateBandFacts {
     ClimateBandFacts {
         entry: Entry::new(key, name),
@@ -143,49 +143,49 @@ pub static CLIMATE_BANDS: Catalogue<ClimateBandFacts> = Catalogue {
             "Mean temperature",
             ProcessId::Temperature,
             "°C",
-            (-45., 40.),
+            Span::new(-45., 40.),
         ),
         band(
             ClimateBand::SeasonalRange,
             "Seasonal temperature range",
             ProcessId::Temperature,
             "°C",
-            (0., 55.),
+            Span::new(0., 55.),
         ),
         band(
             ClimateBand::MarineExposure,
             "Marine exposure",
             ProcessId::OceanCirculation,
             "relative",
-            (0., 1.),
+            Span::new(0., 1.),
         ),
         band(
             ClimateBand::SeaTemperature,
             "Sea surface temperature",
             ProcessId::OceanCirculation,
             "°C",
-            (-2., 32.),
+            Span::new(-2., 32.),
         ),
         band(
             ClimateBand::WindSpeed,
             "Prevailing wind speed",
             ProcessId::Wind,
             "relative",
-            (0., 1.6),
+            Span::new(0., 1.6),
         ),
         band(
             ClimateBand::Precipitation,
             "Annual precipitation",
             ProcessId::Moisture,
             "mm/year",
-            (0., 3500.),
+            Span::new(0., 3500.),
         ),
         band(
             ClimateBand::Aridity,
             "Climatic aridity",
             ProcessId::Moisture,
             "fraction",
-            (0., 1.),
+            Span::new(0., 1.),
         ),
     ],
 };
@@ -202,7 +202,7 @@ impl ClimateBandFacts {
             },
             nodata: Some(-9999.),
             categories: vec![],
-            range: Some(self.range),
+            range: Some((self.range.low, self.range.high)),
         }
     }
 }

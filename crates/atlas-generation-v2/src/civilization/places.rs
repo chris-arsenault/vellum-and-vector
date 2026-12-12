@@ -19,7 +19,9 @@ use crate::{
 };
 use atlas_catalogue::{CatalogueItem, Closed};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum PlaceKind {
     Harbor,
@@ -911,25 +913,24 @@ impl Founding<'_, '_> {
     }
 
     /// What `town` offers the great works it may raise.
-    fn work_site<'t>(&self, town: &'t Settlement) -> Result<WorkSite<'t>, String> {
+    fn work_site(&self, town: &Settlement) -> Result<WorkSite, String> {
         let stone = self.cultures_ix.at(town.center)?.is_some_and(|h| {
             matches!(
                 h.people.ways.building,
                 super::peoples::Building::Stone | super::peoples::Building::Earth
             )
         });
-        Ok(WorkSite {
-            town,
-            capital: self.is_capital(town.id),
-            stone,
-            relief_m: self.local_relief_m(town)?,
-            lake: self
-                .nearest_lake_point(town.center, town.reach_m.max(15_000.))?
-                .is_some(),
-            floodplain: self
-                .nearest_large_river_point(town.center, town.reach_m.max(15_000.))?
-                .is_some(),
-        })
+        let capital = self.is_capital(town.id);
+        let relief_m = self.local_relief_m(town)?;
+        let lake = self
+            .nearest_lake_point(town.center, town.reach_m.max(15_000.))?
+            .is_some();
+        let floodplain = self
+            .nearest_large_river_point(town.center, town.reach_m.max(15_000.))?
+            .is_some();
+        Ok(WorkSite::new(
+            town, capital, stone, relief_m, lake, floodplain,
+        ))
     }
 
     fn anchor_great_work(
@@ -959,7 +960,7 @@ impl Founding<'_, '_> {
                     return self.pull_ashore(p, town.center);
                 }
             }
-            WorkAnchor::CraftMedia(_, kinds) => {
+            WorkAnchor::CraftMedia { media: kinds, .. } => {
                 if let Some(p) =
                     self.nearest_magic_point(town.center, town.reach_m.max(25_000.), kinds)?
                 {

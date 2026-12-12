@@ -12,4 +12,5 @@ export type { MapEditing } from "./editing";
 export type * from "./geology";
 export type * from "./generatedGeography";
 export type * from "./generatedCatalogues";
+export type { CatalogueReader } from "./catalogues";
 export { geologyProductNames } from "./geology";

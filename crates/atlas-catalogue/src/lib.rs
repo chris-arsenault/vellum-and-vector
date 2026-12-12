@@ -13,15 +13,31 @@
 //!
 //! Authored values are item fields. A value computed from one item is a method on the
 //! item type. A choice that ranges over a catalogue is an associated function of its key.
+//!
+//! Every item, key and type an item holds describes itself with a JSON schema, so a reader
+//! sees what each authored number means. A number is a named field: a range is a
+//! [`Span`], and a number held for each of another catalogue's items is a list of
+//! [`Share`], [`Added`] or [`Scaled`] records, never a positional array or a tuple.
+use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::fmt::Debug;
 
 mod id;
+mod records;
 pub use id::id_of;
+pub use records::{
+    added, level, positional_numbers, scaled, Added, Level, Rise, Scaled, Share, Span,
+};
+
+/// An item type's JSON schema: its fields with their types and descriptions, and the
+/// definitions of the types they hold, each named by its type.
+pub fn schema_of<T: JsonSchema>() -> serde_json::Value {
+    serde_json::to_value(schemars::schema_for!(T)).expect("a schema serializes")
+}
 
 /// The standard head of every catalogue item. A catalogue loaded from an embedded file
 /// reads its entries from the same shape they serialize to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Entry<K> {
     /// The item's key; its serialized form is the item's id.
     pub key: K,
@@ -58,8 +74,8 @@ impl<K: Copy> Entry<K> {
 }
 
 /// One item of a catalogue: a struct of its own facts with an [`Entry`].
-pub trait CatalogueItem: Serialize + Sync + 'static {
-    type Key: Copy + Ord + Debug + Serialize + Sync + 'static;
+pub trait CatalogueItem: Serialize + JsonSchema + Sync + 'static {
+    type Key: Copy + Ord + Debug + Serialize + JsonSchema + Sync + 'static;
     fn entry(&self) -> &Entry<Self::Key>;
     /// The item's key.
     fn key(&self) -> Self::Key {
@@ -76,7 +92,7 @@ pub trait CatalogueItem: Serialize + Sync + 'static {
 }
 
 /// A key that names an item of its own catalogue.
-pub trait CatalogueKey: Copy + Ord + Debug + Serialize + Sync + 'static {
+pub trait CatalogueKey: Copy + Ord + Debug + Serialize + JsonSchema + Sync + 'static {
     type Item: CatalogueItem<Key = Self>;
     fn catalogue() -> &'static Catalogue<Self::Item>;
 }
@@ -103,6 +119,14 @@ pub trait Closed: CatalogueKey {
 /// (water nearby, a practised craft, not already chosen) is part of the weighing.
 pub trait Weighed<In: ?Sized>: CatalogueItem {
     fn weight(&self, inputs: &In) -> f64;
+}
+
+/// The inputs a catalogue is weighed against, as a reader sets them to explore its odds:
+/// only the signals its weights read, each named and described by the schema. A list
+/// the process lends is a `Cow`, so a process borrows and a reader owns.
+pub trait Inputs: Serialize + serde::de::DeserializeOwned + JsonSchema {
+    /// A typical case, where a reader starts.
+    fn typical() -> Self;
 }
 
 /// A named, described table of items in the order of their keys.
@@ -156,10 +180,18 @@ impl<I: CatalogueItem> Catalogue<I> {
         weighed.into_iter().map(|(i, w)| (i, w / total)).collect()
     }
     /// Whether the catalogue keeps the contract: it has an id and a name, its items are
-    /// in strict key order, and every item has a name.
+    /// in strict key order, every item has a name, and its items hold no number by
+    /// position.
     pub fn check(&self) -> Result<(), String> {
         if self.id.is_empty() || self.name.is_empty() {
             return Err("a catalogue needs an id and a name".into());
+        }
+        let positional = positional_numbers(&schema_of::<I>());
+        if !positional.is_empty() {
+            return Err(format!(
+                "{}: numbers held by position rather than named: {positional:?}",
+                self.id
+            ));
         }
         for pair in self.items.windows(2) {
             if pair[0].key() >= pair[1].key() {
@@ -226,14 +258,16 @@ impl<I: CatalogueItem> Serialize for Catalogue<I> {
 mod tests {
     use super::*;
 
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+    #[derive(
+        Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+    )]
     #[serde(rename_all = "camelCase")]
     enum Tree {
         Oak,
         Ash,
         Yew,
     }
-    #[derive(Serialize)]
+    #[derive(Serialize, JsonSchema)]
     struct TreeFacts {
         #[serde(flatten)]
         entry: Entry<Tree>,
@@ -329,7 +363,7 @@ mod tests {
 
     #[test]
     fn text_keyed_items_are_found_by_borrowed_text() {
-        #[derive(Serialize)]
+        #[derive(Serialize, JsonSchema)]
         struct Use {
             #[serde(flatten)]
             entry: Entry<(&'static str, &'static str)>,

@@ -31,7 +31,7 @@ mod history;
 #[cfg(test)]
 mod tests;
 mod voices;
-pub use voices::{BaseVoice, BaseVoiceFacts, Lean, BASE_VOICES};
+pub use voices::{BaseVoice, BaseVoiceFacts, Lean, VoiceGround, BASE_VOICES};
 
 /// Square metres of land a family's homeland stands for, before the diversity control,
 /// and how near another homeland may lie, as a share of the side of that much land.
@@ -825,10 +825,7 @@ fn assign_voices(
             .iter()
             .filter_map(|&m| voices.get(m).map(|v| v.culture))
             .collect();
-        let ground = voices::VoiceGround {
-            home,
-            taken: &taken,
-        };
+        let ground = VoiceGround::new(home, taken);
         let culture = draw
             .item(&BASE_VOICES, [n as f64, 1.], &ground)
             .map_or(BaseVoice::Marches, |v| v.entry.key);

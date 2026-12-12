@@ -1,9 +1,12 @@
 //! What water, ice, wind and the sea laid over the rock.
 use crate::soil::SoilKind;
 use atlas_catalogue::{Catalogue, CatalogueItem, CatalogueKey, Closed, Entry};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum Deposit {
     Alluvium,
@@ -15,7 +18,7 @@ pub enum Deposit {
     Loess,
 }
 /// One deposit of [`DEPOSITS`].
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DepositFacts {
     #[serde(flatten)]

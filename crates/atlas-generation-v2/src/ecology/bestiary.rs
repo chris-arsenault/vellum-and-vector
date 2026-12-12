@@ -7,10 +7,11 @@
 use super::species::*;
 use super::*;
 use crate::prominence::Tier;
-use atlas_catalogue::{Catalogue, CatalogueItem, CatalogueKey, Closed, Entry};
+use atlas_catalogue::{Catalogue, CatalogueItem, CatalogueKey, Closed, Entry, Span};
+use schemars::JsonSchema;
 
 /// How seldom a creature is met, which sets how readily a world holds it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum Rarity {
     Common,
@@ -66,7 +67,7 @@ impl Rarity {
     }
 }
 /// A condition of the ground a species needs; a species lives where all of its hold.
-#[derive(Clone, Copy, Debug, Serialize)]
+#[derive(Clone, Copy, Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum Need {
     /// Ground of one of these kinds.
@@ -75,17 +76,20 @@ pub enum Need {
     Above(f64),
     /// Land within this many metres of the sea.
     Coast(f64),
-    /// Winters between these degrees.
-    Winter(f64, f64),
-    /// Within this many metres of a landscape of this kind: fire, ice, an old grove.
-    Near(SupportKind, f64),
+    /// Winters between these degrees (°C).
+    Winter(Span),
+    /// Within some metres of a landscape of a kind: fire, ice, an old grove.
+    #[serde(rename_all = "camelCase")]
+    Near { kind: SupportKind, within_m: f64 },
     /// Sea at least this many metres deep.
     Deep(f64),
 }
 
 /// A creature of the bestiary. Its serialized name is the name every reader knows it
 /// by, which authors ask for it with and its lineage carries.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 pub enum Creature {
     #[serde(rename = "dragon")]
     Dragon,
@@ -118,7 +122,7 @@ impl Creature {
 }
 
 /// One [`Creature`] of [`CREATURES`].
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CreatureFacts {
     #[serde(flatten)]
@@ -129,7 +133,7 @@ pub struct CreatureFacts {
     pub dispersal: Dispersal,
     pub grouping: Grouping,
     /// Length of an animal, height of a plant or fungus, metres: smallest and largest.
-    pub size_m: [f64; 2],
+    pub size_m: Span,
     /// Square kilometres one of its kind holds as its own: a dragon's country, a
     /// gryphon colony's crags. Creatures of rare standing are counted by it.
     pub territory_km2: f64,
@@ -165,7 +169,9 @@ impl Closed for Creature {
 }
 
 /// A species of a bestiary creature.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "kebab-case")]
 pub enum BestiarySpecies {
     RedDragon,
@@ -209,7 +215,7 @@ impl BestiarySpecies {
 }
 
 /// One [`BestiarySpecies`] of [`BESTIARY_SPECIES`].
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct BestiarySpeciesFacts {
     #[serde(flatten)]
@@ -260,7 +266,7 @@ pub static CREATURES: Catalogue<CreatureFacts> = Catalogue {
             form: Form::Flyer,
             dispersal: Dispersal::Flight,
             grouping: Grouping::Solitary,
-            size_m: [12., 40.],
+            size_m: Span::new(12., 40.),
             territory_km2: 20_000.,
             rarity: Rarity::Legendary,
             traits: &[Giant, Armoured, Breath, Hoarding],
@@ -273,7 +279,7 @@ pub static CREATURES: Catalogue<CreatureFacts> = Catalogue {
             form: Form::Flyer,
             dispersal: Dispersal::Flight,
             grouping: Grouping::Colony,
-            size_m: [2.5, 4.],
+            size_m: Span::new(2.5, 4.),
             territory_km2: 3_000.,
             rarity: Rarity::Rare,
             traits: &[Giant],
@@ -286,7 +292,7 @@ pub static CREATURES: Catalogue<CreatureFacts> = Catalogue {
             form: Form::Climber,
             dispersal: Dispersal::Land,
             grouping: Grouping::Territorial,
-            size_m: [1.5, 4.],
+            size_m: Span::new(1.5, 4.),
             territory_km2: 400.,
             rarity: Rarity::Uncommon,
             traits: &[Giant, Venomous, Webbing],
@@ -299,7 +305,7 @@ pub static CREATURES: Catalogue<CreatureFacts> = Catalogue {
             form: Form::Swimmer,
             dispersal: Dispersal::Swim,
             grouping: Grouping::Solitary,
-            size_m: [20., 60.],
+            size_m: Span::new(20., 60.),
             territory_km2: 80_000.,
             rarity: Rarity::Rare,
             traits: &[Giant],
@@ -312,7 +318,7 @@ pub static CREATURES: Catalogue<CreatureFacts> = Catalogue {
             form: Form::Walker,
             dispersal: Dispersal::Land,
             grouping: Grouping::Solitary,
-            size_m: [2., 2.6],
+            size_m: Span::new(2., 2.6),
             territory_km2: 1_500.,
             rarity: Rarity::Uncommon,
             traits: &[Healing],
@@ -325,7 +331,7 @@ pub static CREATURES: Catalogue<CreatureFacts> = Catalogue {
             form: Form::Canopy,
             dispersal: Dispersal::Animal,
             grouping: Grouping::Solitary,
-            size_m: [10., 30.],
+            size_m: Span::new(10., 30.),
             // A treant shepherds a whole old forest.
             territory_km2: 6_000.,
             rarity: Rarity::Rare,
@@ -339,7 +345,7 @@ pub static CREATURES: Catalogue<CreatureFacts> = Catalogue {
             form: Form::Herb,
             dispersal: Dispersal::Animal,
             grouping: Grouping::Solitary,
-            size_m: [0.2, 0.6],
+            size_m: Span::new(0.2, 0.6),
             territory_km2: 1.,
             rarity: Rarity::Common,
             traits: &[Shrieking, Medicinal, Toxic],
@@ -352,7 +358,7 @@ pub static CREATURES: Catalogue<CreatureFacts> = Catalogue {
             form: Form::Stalk,
             dispersal: Dispersal::Spores,
             grouping: Grouping::Clonal,
-            size_m: [4., 20.],
+            size_m: Span::new(4., 20.),
             territory_km2: 5.,
             rarity: Rarity::Uncommon,
             traits: &[Giant, Luminous, SporeCloud],
@@ -392,7 +398,10 @@ pub static BESTIARY_SPECIES: Catalogue<BestiarySpeciesFacts> = Catalogue {
             C::Dragon,
             "red",
             Some("chromatic"),
-            &[Near(SupportKind::Fire, 40_000.)],
+            &[Near {
+                kind: SupportKind::Fire,
+                within_m: 40_000.,
+            }],
             &[Emberborn, FireHardy],
         ),
         species(
@@ -408,7 +417,7 @@ pub static BESTIARY_SPECIES: Catalogue<BestiarySpeciesFacts> = Catalogue {
             C::Dragon,
             "white",
             Some("chromatic"),
-            &[Families(&[Cold]), Winter(-60., -12.)],
+            &[Families(&[Cold]), Winter(Span::new(-60., -12.))],
             &[Rimebound, FrostHardy],
         ),
         species(
@@ -432,7 +441,11 @@ pub static BESTIARY_SPECIES: Catalogue<BestiarySpeciesFacts> = Catalogue {
             C::Dragon,
             "gold",
             Some("metallic"),
-            &[Families(&[Open, Wooded]), Above(700.), Winter(-2., 40.)],
+            &[
+                Families(&[Open, Wooded]),
+                Above(700.),
+                Winter(Span::new(-2., 40.)),
+            ],
             &[FireHardy],
         ),
         species(
@@ -488,7 +501,7 @@ pub static BESTIARY_SPECIES: Catalogue<BestiarySpeciesFacts> = Catalogue {
             C::Unicorn,
             "unicorn",
             None,
-            &[Families(&[Wooded, Open]), Winter(-15., 12.)],
+            &[Families(&[Wooded, Open]), Winter(Span::new(-15., 12.))],
             &[],
         ),
         species(
@@ -504,7 +517,10 @@ pub static BESTIARY_SPECIES: Catalogue<BestiarySpeciesFacts> = Catalogue {
             C::Treant,
             "greenwood",
             None,
-            &[Near(SupportKind::Greenwood, 5_000.)],
+            &[Near {
+                kind: SupportKind::Greenwood,
+                within_m: 5_000.,
+            }],
             &[Rootsworn],
         ),
         species(
@@ -512,7 +528,7 @@ pub static BESTIARY_SPECIES: Catalogue<BestiarySpeciesFacts> = Catalogue {
             C::Mandrake,
             "mandrake",
             None,
-            &[Families(&[Open, Wooded, Dry]), Winter(-6., 20.)],
+            &[Families(&[Open, Wooded, Dry]), Winter(Span::new(-6., 20.))],
             &[],
         ),
         species(

@@ -48,7 +48,7 @@ pub struct MapFeatureType {
 
 /// A kind's real size in metres: its breadth across with a long tail (least, typical,
 /// largest), how many times longer than wide one runs, and whether its outline is round.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct KindSize {
     pub least: f64,

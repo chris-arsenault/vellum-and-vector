@@ -76,11 +76,20 @@ fn main() -> std::io::Result<()> {
         ),
     )?;
     // The catalogue registry's listing: every authored catalogue as a reader explores it.
-    let listing = <atlas_host::catalogues::CatalogueListing as ts_rs::TS>::decl(&authoring_cfg);
+    let listing = [
+        <atlas_host::catalogues::CatalogueGroup as ts_rs::TS>::decl(&authoring_cfg),
+        <atlas_host::catalogues::CatalogueListing as ts_rs::TS>::decl(&authoring_cfg),
+        <atlas_host::catalogues::ListedItem as ts_rs::TS>::decl(&authoring_cfg),
+        <atlas_host::catalogues::CatalogueInputs as ts_rs::TS>::decl(&authoring_cfg),
+        <atlas_host::catalogues::OddsRequest as ts_rs::TS>::decl(&authoring_cfg),
+        <atlas_host::catalogues::ItemOdds as ts_rs::TS>::decl(&authoring_cfg),
+    ]
+    .map(|declaration| format!("export {declaration}"))
+    .join("\n");
     fs::write(
         map.with_file_name("generatedCatalogues.ts"),
         format!(
-            "{header}{}export {listing}\n",
+            "{header}{}{listing}\n",
             imports(&core, &listing, "./generated")
         ),
     )?;

@@ -1,10 +1,13 @@
 //! The seven magics, as the lore names them ([docs/lore/magic.md](../../../docs/lore/magic.md)):
 //! each acts through its own medium, and none serves as fuel for another.
 use atlas_catalogue::{Catalogue, CatalogueItem, CatalogueKey, Closed, Entry};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// The seven magical crafts, in the order the causal chain realizes them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum Craft {
     Fire,
@@ -28,7 +31,7 @@ impl Craft {
 }
 
 /// One craft of [`CRAFTS`].
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CraftFacts {
     #[serde(flatten)]

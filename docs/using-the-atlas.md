@@ -214,3 +214,17 @@ The map library shows the current stage of each generation; a failed job retains
 stage and the error. Generation logs its inputs and elapsed stage messages to the
 browser console; server logs include start, stop, elapsed duration and completed epoch
 durations.
+
+## Catalogues
+
+**Catalogues**, on the welcome screen and in the map header, opens the catalogues the
+atlas draws from, with or without a map open. The left column groups them; search narrows
+both the catalogues and their items. Choose a catalogue to read every item, or an item to
+read it alone. Each fact shows its meaning beneath it, with its unit in the label. A
+linked name opens the item it refers to, and **Referred to by** lists the items of other
+catalogues that name this one.
+
+A catalogue marked **odds** is drawn by weight. Its page opens with the inputs it is
+weighed against, set to a typical case, and the share each item would take. Change an
+input to see the shares move. **Typical case** restores the start. A catalogue weighed
+in more than one place has a tab for each.

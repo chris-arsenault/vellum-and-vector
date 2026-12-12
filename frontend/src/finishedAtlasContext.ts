@@ -10,6 +10,8 @@ import {
   httpMapEditing,
   RpcContextManagement,
   httpContextManagement,
+  RpcCatalogueReader,
+  httpCatalogueReader,
   type TokenProvider,
 } from "@atlas/transport";
 import { AtlasContextClient } from "./AtlasContextClient";
@@ -53,6 +55,9 @@ export function openFinishedAtlas(
         contexts: new RpcContextManagement((call, options) =>
           worker.request({ service: "contexts", call }, options)
         ),
+        catalogues: new RpcCatalogueReader((call, options) =>
+          worker.request({ service: "catalogues", call }, options)
+        ),
         dispose: () => worker.close(),
       };
     },
@@ -65,6 +70,7 @@ export function openFinishedAtlas(
         navigation: httpMapNavigation(backendUrl, getAccessToken),
         editing: httpMapEditing(backendUrl, getAccessToken),
         contexts: httpContextManagement(backendUrl, getAccessToken),
+        catalogues: httpCatalogueReader(backendUrl, getAccessToken),
         dispose: () => Promise.resolve(),
       };
     },

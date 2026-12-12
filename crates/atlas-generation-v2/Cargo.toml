@@ -6,6 +6,7 @@ publish.workspace = true
 
 [dependencies]
 atlas-catalogue.workspace = true
+schemars.workspace = true
 atlas-hpc.workspace = true
 atlas-chance.workspace = true
 atlas-map.workspace = true

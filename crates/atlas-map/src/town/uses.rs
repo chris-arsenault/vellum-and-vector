@@ -1,17 +1,20 @@
 //! What each building is for, its size, who lives in it and how many storeys it has.
 use super::Size;
 use atlas_catalogue::{Catalogue, CatalogueItem, CatalogueKey, Closed, Entry};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// What a building is for, published as its `buildingFunction`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum BuildingFunction {
     Residential,
     Civic,
     Economic,
 }
-#[derive(Serialize)]
+#[derive(Serialize, JsonSchema)]
 pub struct BuildingFunctionFacts {
     #[serde(flatten)]
     pub entry: Entry<BuildingFunction>,
@@ -52,7 +55,9 @@ pub static BUILDING_FUNCTIONS: Catalogue<BuildingFunctionFacts> = Catalogue {
 };
 
 /// A building's use, published as its `use`. A workshop names its trade.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum Use {
     House,
@@ -82,7 +87,7 @@ pub enum Use {
     Brewery,
 }
 /// How a building of a use stands on its plot.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, JsonSchema)]
 pub enum Footprint {
     /// It fills its plot's frontage, a house deep.
     Row,
@@ -90,7 +95,7 @@ pub enum Footprint {
     Set { wide: f64, deep: f64 },
 }
 /// Who lives in a building of a use.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, JsonSchema)]
 pub enum Occupants {
     /// A household of the place.
     Household,
@@ -98,13 +103,13 @@ pub enum Occupants {
     People(f64),
 }
 /// How many storeys a building of a use has.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, JsonSchema)]
 pub enum Storeys {
     /// As many as the place's buildings have.
     OfThePlace,
     Fixed(u32),
 }
-#[derive(Serialize)]
+#[derive(Serialize, JsonSchema)]
 pub struct UseFacts {
     /// Keyed by the published `use`; named in plain words, for history labels.
     #[serde(flatten)]

@@ -4,12 +4,15 @@
 use super::catalogue::Layer;
 use crate::Profile;
 use atlas_catalogue::{Catalogue, CatalogueItem, CatalogueKey, Closed, Entry};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 // hpc-exempt: GIS layer declarations keyed by identity, never numerical cell storage.
 use std::collections::BTreeMap;
 
 /// A layer of the atlas's vocabulary.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum LayerId {
     Landmasses,
@@ -67,7 +70,9 @@ impl LayerId {
 }
 
 /// A view a reader picks, which turns on the layers of some subject families.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum ViewPreset {
     Physical,
@@ -76,7 +81,7 @@ pub enum ViewPreset {
     Magical,
     Infrastructure,
 }
-#[derive(Serialize)]
+#[derive(Serialize, JsonSchema)]
 pub struct ViewPresetFacts {
     #[serde(flatten)]
     pub entry: Entry<ViewPreset>,
@@ -84,7 +89,7 @@ pub struct ViewPresetFacts {
     pub families: &'static [&'static str],
 }
 /// The views a layer is shown in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum Shown {
     /// Every view that shows its subject family.
@@ -95,7 +100,7 @@ pub enum Shown {
     Never,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, JsonSchema)]
 pub struct LayerFacts {
     #[serde(flatten)]
     pub entry: Entry<LayerId>,

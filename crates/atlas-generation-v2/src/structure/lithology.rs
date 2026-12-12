@@ -84,6 +84,7 @@ impl<'a> Lithology<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use atlas_catalogue::Share;
     use atlas_gis::geometry::NativeGeos;
     use atlas_map::regions::rectangle;
 
@@ -135,7 +136,7 @@ mod tests {
         };
         let l = Lithology::new(&k, &structure, 7, world).unwrap();
         let basin = shares(&l, [0., 400_000.]);
-        for &(rock, share) in Crust::Sedimentary.item().suite {
+        for &Share { key: rock, share } in Crust::Sedimentary.item().suite {
             let got = basin.get(&rock).copied().unwrap_or(0.);
             assert!(
                 (got - share).abs() < 0.15,
@@ -145,7 +146,7 @@ mod tests {
         let belt = shares(&l, [400_000., 800_000.]);
         assert!(belt
             .keys()
-            .all(|r| Crust::Metamorphic.item().suite.iter().any(|s| s.0 == *r)));
+            .all(|r| Crust::Metamorphic.item().suite.iter().any(|s| s.key == *r)));
         // With a bearing of nought the strike runs east, so the bands change northward:
         // a line north across the belt crosses the whole sequence more than once.
         let mut changes = 0;

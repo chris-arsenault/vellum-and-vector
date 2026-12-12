@@ -794,7 +794,7 @@ pub(super) fn scaled_standalone_place_footprint(
     if spec.urban_role != crate::civilization::catalogues::places::UrbanPlaceRole::MajorWork {
         return None;
     }
-    let area = spec.urban_area_m2[0].clamp(180., 2_200.);
+    let area = spec.urban_area_m2.low.clamp(180., 2_200.);
     let aspect = 1.35;
     let hw = (area * aspect).sqrt() * 0.5;
     let hh = (area / aspect).sqrt() * 0.5;

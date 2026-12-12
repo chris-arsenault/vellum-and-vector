@@ -1,9 +1,12 @@
 //! The kind of map a record or a layer belongs to, and the hex sizes a real-scale map is
 //! drawn at.
 use atlas_catalogue::{Catalogue, CatalogueItem, CatalogueKey, Closed, Entry};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize, JsonSchema,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum Profile {
     World,
@@ -12,7 +15,7 @@ pub enum Profile {
     Site,
     Interior,
 }
-#[derive(Serialize)]
+#[derive(Serialize, JsonSchema)]
 pub struct ProfileFacts {
     #[serde(flatten)]
     pub entry: Entry<Profile>,
@@ -65,7 +68,19 @@ pub static PROFILES: Catalogue<ProfileFacts> = Catalogue {
 };
 
 /// The hex sizes a real-scale map can be drawn at, measured across flats.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize, ts_rs::TS)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Deserialize,
+    Serialize,
+    ts_rs::TS,
+    JsonSchema,
+)]
 pub enum HexSize {
     #[serde(rename = "1.5m")]
     OneAndHalfMetres,
@@ -80,7 +95,7 @@ pub enum HexSize {
     #[serde(rename = "300m")]
     ThreeHundredMetres,
 }
-#[derive(Serialize)]
+#[derive(Serialize, JsonSchema)]
 pub struct HexSizeFacts {
     #[serde(flatten)]
     pub entry: Entry<HexSize>,

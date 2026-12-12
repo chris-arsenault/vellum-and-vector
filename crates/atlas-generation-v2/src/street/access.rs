@@ -16,7 +16,9 @@ use atlas_hpc::UnionFind;
 
 pub use super::network::OpenSquare as StreetSquare;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum StreetKind {
     Principal,
