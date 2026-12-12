@@ -7,9 +7,10 @@ mod storage;
 use atlas_generation_v2::{
     continents::CoastControls,
     elevation::HeightAnchor,
-    geology::{amend_form, Geology, LocalScale, Settings, Stage, FORMS, HEIGHT, LAND, ROCK},
+    geology::{amend_form, Geology, LocalScale, Settings, Stage},
     intent::GeographicIntent,
     landforms::FormControls,
+    processes::ProcessId,
     scale::{Geography, Quality, Scale},
     spatial::{contains as contains_point, valid, Point},
     structure::StructureControls,
@@ -165,7 +166,9 @@ impl Draft {
         let mut next = stage
             .generate(&kernel, &self.geology, previous_settings)
             .map_err(error)?;
-        if self.geology.revision_id(HEIGHT) != next.checkpoint.revision_id(HEIGHT) {
+        if self.geology.revision_id(ProcessId::Elevation)
+            != next.checkpoint.revision_id(ProcessId::Elevation)
+        {
             self.surface = None;
             self.published = None;
             self.surface_key = None;
@@ -1027,7 +1030,7 @@ impl Workspace {
         for m in &d.geology.land().map_err(error)?.land {
             add(
                 m.id,
-                LAND,
+                ProcessId::LandmassTopology.owner(),
                 "Landmass",
                 &m.geometry,
                 m.pinned,
@@ -1037,7 +1040,7 @@ impl Workspace {
         for p in &d.geology.rock().map_err(error)?.provinces {
             add(
                 p.id,
-                ROCK,
+                ProcessId::GeologicalProvinces.owner(),
                 &format!("{:?}", p.crust),
                 &p.geometry,
                 p.pinned,
@@ -1047,7 +1050,7 @@ impl Workspace {
         for f in &d.geology.forms().map_err(error)?.forms {
             add(
                 f.id,
-                FORMS,
+                ProcessId::LandformDefinitions.owner(),
                 f.kind.name(),
                 &f.geometry(),
                 f.pinned,

@@ -108,6 +108,15 @@ impl<I: CatalogueItem> Catalogue<I> {
             .ok()
             .map(|at| &items[at])
     }
+    /// The item a borrowed form of its key finds, such as text read from a record:
+    /// `order` compares an item's key with the form sought.
+    pub fn find(&self, order: impl Fn(&I::Key) -> std::cmp::Ordering) -> Option<&'static I> {
+        let items = self.items;
+        items
+            .binary_search_by(|item| order(&item.key()))
+            .ok()
+            .map(|at| &items[at])
+    }
     /// Every item, in key order.
     pub fn iter(&self) -> std::slice::Iter<'static, I> {
         self.items.iter()
@@ -298,6 +307,39 @@ mod tests {
         };
         assert!(UNNAMED.check().is_err());
         assert_eq!(UNNAMED.get(&Tree::Yew).map(|t| t.height_m), None);
+    }
+
+    #[test]
+    fn text_keyed_items_are_found_by_borrowed_text() {
+        #[derive(Serialize)]
+        struct Use {
+            #[serde(flatten)]
+            entry: Entry<(&'static str, &'static str)>,
+        }
+        impl CatalogueItem for Use {
+            type Key = (&'static str, &'static str);
+            fn entry(&self) -> &Entry<Self::Key> {
+                &self.entry
+            }
+        }
+        static USES: Catalogue<Use> = Catalogue {
+            id: "use",
+            name: "Uses",
+            about: "",
+            items: &[
+                Use {
+                    entry: Entry::new(("wood", "ash"), "Ash wood"),
+                },
+                Use {
+                    entry: Entry::new(("wood", "oak"), "Oak wood"),
+                },
+            ],
+        };
+        assert_eq!(USES.check(), Ok(()));
+        let (layer, kind) = (String::from("wood"), String::from("oak"));
+        let found = USES.find(|&(l, k)| (l, k).cmp(&(layer.as_str(), kind.as_str())));
+        assert_eq!(found.map(CatalogueItem::id), Some("wood:oak".into()));
+        assert!(USES.find(|&(l, k)| (l, k).cmp(&("wood", "yew"))).is_none());
     }
 
     #[test]

@@ -1,8 +1,9 @@
 use atlas_generation_v2::{
     continents::Landmass,
     elevation::HeightAnchor,
-    geology::{Geology, Instructions, LocalScale, Settings, Stage, FORMS, HEIGHT, LAND, ROCK},
+    geology::{Geology, Instructions, LocalScale, Settings, Stage},
     landforms::{FormControls, Shape},
+    processes::ProcessId::{Elevation, GeologicalProvinces, LandformDefinitions, LandmassTopology},
 };
 use atlas_gis::geometry::NativeGeos;
 use atlas_map::{regions::rectangle, Bounds, Id, MapRef};
@@ -15,11 +16,15 @@ fn interior_exposure(f: &atlas_generation_v2::landforms::Form) -> bool {
         && f.center[0].hypot(f.center[1]) > 20.
 }
 fn check_local_owners(child: &Geology, parent: &Geology) {
-    for key in [LAND, ROCK] {
-        assert!(Arc::ptr_eq(&child.products[key], &parent.products[key]));
+    for key in [LandmassTopology, GeologicalProvinces] {
+        assert!(Arc::ptr_eq(
+            child.revision(key).unwrap(),
+            parent.revision(key).unwrap()
+        ));
     }
-    assert_eq!(child.products[FORMS].origin.strategy, "local-landforms");
-    assert_eq!(child.products[HEIGHT].origin.strategy, "local-terrain");
+    let strategy = |key| &child.revision(key).unwrap().origin.strategy;
+    assert_eq!(strategy(LandformDefinitions), "local-landforms");
+    assert_eq!(strategy(Elevation), "local-terrain");
 }
 #[test]
 fn local_exposures_respond_to_substrate_and_add_to_the_accepted_surface() {
@@ -114,8 +119,8 @@ fn local_exposures_respond_to_substrate_and_add_to_the_accepted_surface() {
         varied.roughness = 1.;
         let rerolled = run(&varied, &child, Some(&s));
         assert!(Arc::ptr_eq(
-            &rerolled.products[FORMS],
-            &child.products[FORMS]
+            rerolled.revision(LandformDefinitions).unwrap(),
+            child.revision(LandformDefinitions).unwrap()
         ));
         let fine = rerolled.terrain().unwrap().evaluator(&k).unwrap();
         assert!((30..60).any(|x| {

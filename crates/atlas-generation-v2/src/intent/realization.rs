@@ -9,6 +9,7 @@ use crate::{
 };
 use atlas_map::spatial::{Overlay, Predicate};
 use std::sync::Arc;
+use ProcessId::{GeologicalProvinces, LandformDefinitions, LandmassTopology};
 
 impl Product {
     pub fn feature_geometry(&self, id: Id) -> Option<Geometry> {
@@ -50,7 +51,7 @@ impl Stage<'_> {
         k: &dyn SpatialKernel,
         upstream: &Geology,
         product: &mut Product,
-        owner: &str,
+        owner: crate::processes::ProcessId,
         seed: u64,
     ) -> Result<std::collections::BTreeMap<Id, String>, String> {
         let instructions = &self.settings.instructions;
@@ -58,7 +59,7 @@ impl Stage<'_> {
             instructions.forms.iter().any(|f| f.id == d.id)
                 || self
                     .parent
-                    .and_then(|g| g.products.get(owner))
+                    .and_then(|g| g.revision(owner))
                     .is_some_and(|r| {
                         r.origin.notices.contains_key(&d.id)
                             && r.value.feature_geometry(d.id).is_none()
@@ -115,10 +116,10 @@ impl Realization<'_, '_> {
         }
         let geometry = |id| {
             product.feature_geometry(id).or_else(|| {
-                [LAND, ROCK, FORMS]
+                [LandmassTopology, GeologicalProvinces, LandformDefinitions]
                     .into_iter()
                     .take_while(|&key| key != owner)
-                    .find_map(|key| upstream.products.get(key)?.value.feature_geometry(id))
+                    .find_map(|key| upstream.revision(key)?.value.feature_geometry(id))
             })
         };
         let references: std::collections::BTreeMap<_, _> = d
@@ -169,7 +170,11 @@ impl Realization<'_, '_> {
         };
         let mut reason = format!(
             "No compatible {} site found within the search",
-            if owner == LAND { "open-water" } else { "land" }
+            if owner == LandmassTopology {
+                "open-water"
+            } else {
+                "land"
+            }
         );
         let mut attempt = |d: &GeographicIntent| {
             locate(
@@ -180,8 +185,8 @@ impl Realization<'_, '_> {
                 |id| references.get(&id).cloned(),
                 |p| {
                     let shore = coast.distance(p)?;
-                    if (owner == LAND && shore >= -d.reach * 1.6) || (owner != LAND && shore <= 0.)
-                    {
+                    let open_water = owner == LandmassTopology;
+                    if (open_water && shore >= -d.reach * 1.6) || (!open_water && shore <= 0.) {
                         return Ok(false);
                     }
                     let mut next = product.clone();

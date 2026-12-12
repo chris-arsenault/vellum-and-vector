@@ -1,15 +1,17 @@
-//! The bestiary: creatures every reader of fantasy expects to meet. Each entry fixes
-//! what makes the creature itself: its body plan, its defining powers, its rarity, and
-//! for each of its species the ground and processes it needs. A world decides whether
-//! the creature lives in it, which of its species, and where, by the same rules every
-//! lineage follows. Entries are folklore's own creatures, never a publisher's. Adding
-//! an entry here is all it takes for worlds to hold it.
+//! The bestiary: creatures every reader of fantasy expects to meet. Each creature fixes
+//! what makes it itself: its body plan, its defining powers, its rarity; each of its
+//! species the ground and processes it needs. A world decides whether the creature lives
+//! in it, which of its species, and where, by the same rules every lineage follows.
+//! Creatures are folklore's own, never a publisher's. Adding one here is all it takes
+//! for worlds to hold it.
 use super::species::*;
 use super::*;
 use crate::prominence::Tier;
+use atlas_catalogue::{Catalogue, CatalogueItem, CatalogueKey, Closed, Entry};
 
 /// How seldom a creature is met, which sets how readily a world holds it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Rarity {
     Common,
     Uncommon,
@@ -64,7 +66,8 @@ impl Rarity {
     }
 }
 /// A condition of the ground a species needs; a species lives where all of its hold.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Need {
     /// Ground of one of these kinds.
     Families(&'static [Family]),
@@ -79,18 +82,47 @@ pub enum Need {
     /// Sea at least this many metres deep.
     Deep(f64),
 }
-/// A species of a bestiary creature.
-pub struct Known {
-    pub name: &'static str,
-    /// The group of the creature's species it belongs to.
-    pub group: Option<&'static str>,
-    pub ground: &'static [Need],
-    pub traits: &'static [Trait],
+
+/// A creature of the bestiary. Its serialized name is the name every reader knows it
+/// by, which authors ask for it with and its lineage carries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Creature {
+    #[serde(rename = "dragon")]
+    Dragon,
+    #[serde(rename = "gryphon")]
+    Gryphon,
+    #[serde(rename = "giant spider")]
+    GiantSpider,
+    #[serde(rename = "sea serpent")]
+    SeaSerpent,
+    #[serde(rename = "unicorn")]
+    Unicorn,
+    #[serde(rename = "treant")]
+    Treant,
+    #[serde(rename = "mandrake")]
+    Mandrake,
+    #[serde(rename = "glowcap")]
+    Glowcap,
 }
-/// A creature of the bestiary.
-pub struct Entry {
-    /// The name every reader knows it by, and the key authors ask for it with.
-    pub name: &'static str,
+impl Creature {
+    pub const ALL: [Self; 8] = [
+        Self::Dragon,
+        Self::Gryphon,
+        Self::GiantSpider,
+        Self::SeaSerpent,
+        Self::Unicorn,
+        Self::Treant,
+        Self::Mandrake,
+        Self::Glowcap,
+    ];
+}
+
+/// One [`Creature`] of [`CREATURES`].
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreatureFacts {
+    #[serde(flatten)]
+    pub entry: Entry<Creature>,
     pub kingdom: Kingdom,
     pub role: Role,
     pub form: Form,
@@ -104,235 +136,410 @@ pub struct Entry {
     pub rarity: Rarity,
     /// What it is known for.
     pub traits: &'static [Trait],
-    pub species: &'static [Known],
+}
+impl CreatureFacts {
+    /// The creature's species, in catalogue order.
+    pub fn species(&self) -> impl Iterator<Item = &'static BestiarySpeciesFacts> + '_ {
+        BESTIARY_SPECIES
+            .iter()
+            .filter(move |s| s.creature == self.entry.key)
+    }
+}
+impl CatalogueItem for CreatureFacts {
+    type Key = Creature;
+    fn entry(&self) -> &Entry<Creature> {
+        &self.entry
+    }
+}
+impl CatalogueKey for Creature {
+    type Item = CreatureFacts;
+    fn catalogue() -> &'static Catalogue<CreatureFacts> {
+        &CREATURES
+    }
+}
+impl Closed for Creature {
+    const KEYS: &'static [Self] = &Self::ALL;
+    fn ordinal(self) -> usize {
+        self as usize
+    }
+}
+
+/// A species of a bestiary creature.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum BestiarySpecies {
+    RedDragon,
+    BlackDragon,
+    WhiteDragon,
+    GreenDragon,
+    BlueDragon,
+    GoldDragon,
+    BronzeDragon,
+    SilverDragon,
+    Gryphon,
+    ForestSpider,
+    SandSpider,
+    SeaSerpent,
+    Unicorn,
+    Treant,
+    GreenwoodTreant,
+    Mandrake,
+    Glowcap,
+}
+impl BestiarySpecies {
+    pub const ALL: [Self; 17] = [
+        Self::RedDragon,
+        Self::BlackDragon,
+        Self::WhiteDragon,
+        Self::GreenDragon,
+        Self::BlueDragon,
+        Self::GoldDragon,
+        Self::BronzeDragon,
+        Self::SilverDragon,
+        Self::Gryphon,
+        Self::ForestSpider,
+        Self::SandSpider,
+        Self::SeaSerpent,
+        Self::Unicorn,
+        Self::Treant,
+        Self::GreenwoodTreant,
+        Self::Mandrake,
+        Self::Glowcap,
+    ];
+}
+
+/// One [`BestiarySpecies`] of [`BESTIARY_SPECIES`].
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BestiarySpeciesFacts {
+    #[serde(flatten)]
+    pub entry: Entry<BestiarySpecies>,
+    pub creature: Creature,
+    /// The name its species taxon carries beneath its creature: the red of red dragons.
+    pub epithet: &'static str,
+    /// The group of the creature's species it belongs to.
+    pub group: Option<&'static str>,
+    pub ground: &'static [Need],
+    pub traits: &'static [Trait],
+}
+impl CatalogueItem for BestiarySpeciesFacts {
+    type Key = BestiarySpecies;
+    fn entry(&self) -> &Entry<BestiarySpecies> {
+        &self.entry
+    }
+}
+impl CatalogueKey for BestiarySpecies {
+    type Item = BestiarySpeciesFacts;
+    fn catalogue() -> &'static Catalogue<BestiarySpeciesFacts> {
+        &BESTIARY_SPECIES
+    }
+}
+impl Closed for BestiarySpecies {
+    const KEYS: &'static [Self] = &Self::ALL;
+    fn ordinal(self) -> usize {
+        self as usize
+    }
 }
 
 use Family::*;
 use Need::*;
 use Trait::*;
 
-/// Great winged reptiles that lair on their ground and hoard, each species breathing
-/// its own element.
-pub const DRAGON: Entry = Entry {
-    name: "dragon",
-    kingdom: Kingdom::Animal,
-    role: Role::Predator,
-    form: Form::Flyer,
-    dispersal: Dispersal::Flight,
-    grouping: Grouping::Solitary,
-    size_m: [12., 40.],
-    territory_km2: 20_000.,
-    rarity: Rarity::Legendary,
-    traits: &[Giant, Armoured, Breath, Hoarding],
-    species: &[
-        Known {
-            name: "red",
-            group: Some("chromatic"),
-            ground: &[Near(SupportKind::Fire, 40_000.)],
-            traits: &[Emberborn, FireHardy],
+pub static CREATURES: Catalogue<CreatureFacts> = Catalogue {
+    id: "creature",
+    name: "Bestiary",
+    about: "The creatures every reader of fantasy expects to meet: their body plan, powers, \
+            size, territory and rarity. A world holds each where its species' ground is.",
+    items: &[
+        // Great winged reptiles that lair on their ground and hoard, each species
+        // breathing its own element.
+        CreatureFacts {
+            entry: Entry::new(Creature::Dragon, "Dragon"),
+            kingdom: Kingdom::Animal,
+            role: Role::Predator,
+            form: Form::Flyer,
+            dispersal: Dispersal::Flight,
+            grouping: Grouping::Solitary,
+            size_m: [12., 40.],
+            territory_km2: 20_000.,
+            rarity: Rarity::Legendary,
+            traits: &[Giant, Armoured, Breath, Hoarding],
         },
-        Known {
-            name: "black",
-            group: Some("chromatic"),
-            ground: &[Families(&[Wet])],
-            traits: &[Toxic],
+        // Eagle-fronted, lion-bodied hunters of high open country.
+        CreatureFacts {
+            entry: Entry::new(Creature::Gryphon, "Gryphon"),
+            kingdom: Kingdom::Animal,
+            role: Role::Predator,
+            form: Form::Flyer,
+            dispersal: Dispersal::Flight,
+            grouping: Grouping::Colony,
+            size_m: [2.5, 4.],
+            territory_km2: 3_000.,
+            rarity: Rarity::Rare,
+            traits: &[Giant],
         },
-        Known {
-            name: "white",
-            group: Some("chromatic"),
-            ground: &[Families(&[Cold]), Winter(-60., -12.)],
-            traits: &[Rimebound, FrostHardy],
+        // Spiders as large as horses, spinning in deep forest and among the dunes.
+        CreatureFacts {
+            entry: Entry::new(Creature::GiantSpider, "Giant spider"),
+            kingdom: Kingdom::Animal,
+            role: Role::Predator,
+            form: Form::Climber,
+            dispersal: Dispersal::Land,
+            grouping: Grouping::Territorial,
+            size_m: [1.5, 4.],
+            territory_km2: 400.,
+            rarity: Rarity::Uncommon,
+            traits: &[Giant, Venomous, Webbing],
         },
-        Known {
-            name: "green",
-            group: Some("chromatic"),
-            ground: &[Families(&[Wooded]), Above(300.)],
-            traits: &[Venomous],
+        // Serpents of the deep sea, longer than ships.
+        CreatureFacts {
+            entry: Entry::new(Creature::SeaSerpent, "Sea serpent"),
+            kingdom: Kingdom::Animal,
+            role: Role::Predator,
+            form: Form::Swimmer,
+            dispersal: Dispersal::Swim,
+            grouping: Grouping::Solitary,
+            size_m: [20., 60.],
+            territory_km2: 80_000.,
+            rarity: Rarity::Rare,
+            traits: &[Giant],
         },
-        Known {
-            name: "blue",
-            group: Some("chromatic"),
-            ground: &[Families(&[Dry])],
-            traits: &[],
+        // Horned horses of old woodland and meadow, whose horn heals.
+        CreatureFacts {
+            entry: Entry::new(Creature::Unicorn, "Unicorn"),
+            kingdom: Kingdom::Animal,
+            role: Role::Browser,
+            form: Form::Walker,
+            dispersal: Dispersal::Land,
+            grouping: Grouping::Solitary,
+            size_m: [2., 2.6],
+            territory_km2: 1_500.,
+            rarity: Rarity::Uncommon,
+            traits: &[Healing],
         },
-        Known {
-            name: "gold",
-            group: Some("metallic"),
-            ground: &[Families(&[Open, Wooded]), Above(700.), Winter(-2., 40.)],
-            traits: &[FireHardy],
+        // Trees that wake and walk, keeping the oldest forest.
+        CreatureFacts {
+            entry: Entry::new(Creature::Treant, "Treant"),
+            kingdom: Kingdom::Plant,
+            role: Role::Producer,
+            form: Form::Canopy,
+            dispersal: Dispersal::Animal,
+            grouping: Grouping::Solitary,
+            size_m: [10., 30.],
+            // A treant shepherds a whole old forest.
+            territory_km2: 6_000.,
+            rarity: Rarity::Rare,
+            traits: &[Waking, Hardwood],
         },
-        Known {
-            name: "bronze",
-            group: Some("metallic"),
-            ground: &[Coast(12_000.)],
-            traits: &[SaltTolerant],
+        // A root shaped like a person that screams when pulled, prized by healers.
+        CreatureFacts {
+            entry: Entry::new(Creature::Mandrake, "Mandrake"),
+            kingdom: Kingdom::Plant,
+            role: Role::Producer,
+            form: Form::Herb,
+            dispersal: Dispersal::Animal,
+            grouping: Grouping::Solitary,
+            size_m: [0.2, 0.6],
+            territory_km2: 1.,
+            rarity: Rarity::Common,
+            traits: &[Shrieking, Medicinal, Toxic],
         },
-        Known {
-            name: "silver",
-            group: Some("metallic"),
-            ground: &[Above(1_800.)],
-            traits: &[FrostHardy],
-        },
-    ],
-};
-/// Eagle-fronted, lion-bodied hunters of high open country.
-pub const GRYPHON: Entry = Entry {
-    name: "gryphon",
-    kingdom: Kingdom::Animal,
-    role: Role::Predator,
-    form: Form::Flyer,
-    dispersal: Dispersal::Flight,
-    grouping: Grouping::Colony,
-    size_m: [2.5, 4.],
-    territory_km2: 3_000.,
-    rarity: Rarity::Rare,
-    traits: &[Giant],
-    species: &[Known {
-        name: "gryphon",
-        group: None,
-        ground: &[Families(&[Open, Cold]), Above(800.)],
-        traits: &[],
-    }],
-};
-/// Spiders as large as horses, spinning in deep forest and among the dunes.
-pub const GIANT_SPIDER: Entry = Entry {
-    name: "giant spider",
-    kingdom: Kingdom::Animal,
-    role: Role::Predator,
-    form: Form::Climber,
-    dispersal: Dispersal::Land,
-    grouping: Grouping::Territorial,
-    size_m: [1.5, 4.],
-    territory_km2: 400.,
-    rarity: Rarity::Uncommon,
-    traits: &[Giant, Venomous, Webbing],
-    species: &[
-        Known {
-            name: "forest",
-            group: None,
-            ground: &[Families(&[Wooded, Fungal])],
-            traits: &[],
-        },
-        Known {
-            name: "sand",
-            group: None,
-            ground: &[Families(&[Dry])],
-            traits: &[Armoured],
-        },
-    ],
-};
-/// Serpents of the deep sea, longer than ships.
-pub const SEA_SERPENT: Entry = Entry {
-    name: "sea serpent",
-    kingdom: Kingdom::Animal,
-    role: Role::Predator,
-    form: Form::Swimmer,
-    dispersal: Dispersal::Swim,
-    grouping: Grouping::Solitary,
-    size_m: [20., 60.],
-    territory_km2: 80_000.,
-    rarity: Rarity::Rare,
-    traits: &[Giant],
-    species: &[Known {
-        name: "sea serpent",
-        group: None,
-        ground: &[Deep(1_000.)],
-        traits: &[SaltTolerant],
-    }],
-};
-/// Horned horses of old woodland and meadow, whose horn heals.
-pub const UNICORN: Entry = Entry {
-    name: "unicorn",
-    kingdom: Kingdom::Animal,
-    role: Role::Browser,
-    form: Form::Walker,
-    dispersal: Dispersal::Land,
-    grouping: Grouping::Solitary,
-    size_m: [2., 2.6],
-    territory_km2: 1_500.,
-    rarity: Rarity::Uncommon,
-    traits: &[Healing],
-    species: &[Known {
-        name: "unicorn",
-        group: None,
-        ground: &[Families(&[Wooded, Open]), Winter(-15., 12.)],
-        traits: &[],
-    }],
-};
-/// Trees that wake and walk, keeping the oldest forest.
-pub const TREANT: Entry = Entry {
-    name: "treant",
-    kingdom: Kingdom::Plant,
-    role: Role::Producer,
-    form: Form::Canopy,
-    dispersal: Dispersal::Animal,
-    grouping: Grouping::Solitary,
-    size_m: [10., 30.],
-    // A treant shepherds a whole old forest.
-    territory_km2: 6_000.,
-    rarity: Rarity::Rare,
-    traits: &[Waking, Hardwood],
-    species: &[
-        Known {
-            name: "treant",
-            group: None,
-            ground: &[Families(&[Wooded])],
-            traits: &[],
-        },
-        Known {
-            name: "greenwood",
-            group: None,
-            ground: &[Near(SupportKind::Greenwood, 5_000.)],
-            traits: &[Rootsworn],
+        // Mushrooms taller than trees that glow in the dark.
+        CreatureFacts {
+            entry: Entry::new(Creature::Glowcap, "Glowcap"),
+            kingdom: Kingdom::Fungus,
+            role: Role::Decomposer,
+            form: Form::Stalk,
+            dispersal: Dispersal::Spores,
+            grouping: Grouping::Clonal,
+            size_m: [4., 20.],
+            territory_km2: 5.,
+            rarity: Rarity::Uncommon,
+            traits: &[Giant, Luminous, SporeCloud],
         },
     ],
 };
-/// A root shaped like a person that screams when pulled, prized by healers.
-pub const MANDRAKE: Entry = Entry {
-    name: "mandrake",
-    kingdom: Kingdom::Plant,
-    role: Role::Producer,
-    form: Form::Herb,
-    dispersal: Dispersal::Animal,
-    grouping: Grouping::Solitary,
-    size_m: [0.2, 0.6],
-    territory_km2: 1.,
-    rarity: Rarity::Common,
-    traits: &[Shrieking, Medicinal, Toxic],
-    species: &[Known {
-        name: "mandrake",
-        group: None,
-        ground: &[Families(&[Open, Wooded, Dry]), Winter(-6., 20.)],
-        traits: &[],
-    }],
+
+const fn species(
+    entry: Entry<BestiarySpecies>,
+    creature: Creature,
+    epithet: &'static str,
+    group: Option<&'static str>,
+    ground: &'static [Need],
+    traits: &'static [Trait],
+) -> BestiarySpeciesFacts {
+    BestiarySpeciesFacts {
+        entry,
+        creature,
+        epithet,
+        group,
+        ground,
+        traits,
+    }
+}
+
+use BestiarySpecies as S;
+use Creature as C;
+
+pub static BESTIARY_SPECIES: Catalogue<BestiarySpeciesFacts> = Catalogue {
+    id: "bestiary-species",
+    name: "Bestiary species",
+    about: "The species of the bestiary's creatures, each with the ground it needs and the \
+            powers it adds to its creature's.",
+    items: &[
+        species(
+            Entry::new(S::RedDragon, "Red dragon"),
+            C::Dragon,
+            "red",
+            Some("chromatic"),
+            &[Near(SupportKind::Fire, 40_000.)],
+            &[Emberborn, FireHardy],
+        ),
+        species(
+            Entry::new(S::BlackDragon, "Black dragon"),
+            C::Dragon,
+            "black",
+            Some("chromatic"),
+            &[Families(&[Wet])],
+            &[Toxic],
+        ),
+        species(
+            Entry::new(S::WhiteDragon, "White dragon"),
+            C::Dragon,
+            "white",
+            Some("chromatic"),
+            &[Families(&[Cold]), Winter(-60., -12.)],
+            &[Rimebound, FrostHardy],
+        ),
+        species(
+            Entry::new(S::GreenDragon, "Green dragon"),
+            C::Dragon,
+            "green",
+            Some("chromatic"),
+            &[Families(&[Wooded]), Above(300.)],
+            &[Venomous],
+        ),
+        species(
+            Entry::new(S::BlueDragon, "Blue dragon"),
+            C::Dragon,
+            "blue",
+            Some("chromatic"),
+            &[Families(&[Dry])],
+            &[],
+        ),
+        species(
+            Entry::new(S::GoldDragon, "Gold dragon"),
+            C::Dragon,
+            "gold",
+            Some("metallic"),
+            &[Families(&[Open, Wooded]), Above(700.), Winter(-2., 40.)],
+            &[FireHardy],
+        ),
+        species(
+            Entry::new(S::BronzeDragon, "Bronze dragon"),
+            C::Dragon,
+            "bronze",
+            Some("metallic"),
+            &[Coast(12_000.)],
+            &[SaltTolerant],
+        ),
+        species(
+            Entry::new(S::SilverDragon, "Silver dragon"),
+            C::Dragon,
+            "silver",
+            Some("metallic"),
+            &[Above(1_800.)],
+            &[FrostHardy],
+        ),
+        species(
+            Entry::new(S::Gryphon, "Gryphon"),
+            C::Gryphon,
+            "gryphon",
+            None,
+            &[Families(&[Open, Cold]), Above(800.)],
+            &[],
+        ),
+        species(
+            Entry::new(S::ForestSpider, "Forest giant spider"),
+            C::GiantSpider,
+            "forest",
+            None,
+            &[Families(&[Wooded, Fungal])],
+            &[],
+        ),
+        species(
+            Entry::new(S::SandSpider, "Sand giant spider"),
+            C::GiantSpider,
+            "sand",
+            None,
+            &[Families(&[Dry])],
+            &[Armoured],
+        ),
+        species(
+            Entry::new(S::SeaSerpent, "Sea serpent"),
+            C::SeaSerpent,
+            "sea serpent",
+            None,
+            &[Deep(1_000.)],
+            &[SaltTolerant],
+        ),
+        species(
+            Entry::new(S::Unicorn, "Unicorn"),
+            C::Unicorn,
+            "unicorn",
+            None,
+            &[Families(&[Wooded, Open]), Winter(-15., 12.)],
+            &[],
+        ),
+        species(
+            Entry::new(S::Treant, "Treant"),
+            C::Treant,
+            "treant",
+            None,
+            &[Families(&[Wooded])],
+            &[],
+        ),
+        species(
+            Entry::new(S::GreenwoodTreant, "Greenwood treant"),
+            C::Treant,
+            "greenwood",
+            None,
+            &[Near(SupportKind::Greenwood, 5_000.)],
+            &[Rootsworn],
+        ),
+        species(
+            Entry::new(S::Mandrake, "Mandrake"),
+            C::Mandrake,
+            "mandrake",
+            None,
+            &[Families(&[Open, Wooded, Dry]), Winter(-6., 20.)],
+            &[],
+        ),
+        species(
+            Entry::new(S::Glowcap, "Glowcap"),
+            C::Glowcap,
+            "glowcap",
+            None,
+            &[Families(&[Fungal, Wet, Wooded])],
+            &[],
+        ),
+    ],
 };
-/// Mushrooms taller than trees that glow in the dark.
-pub const GLOWCAP: Entry = Entry {
-    name: "glowcap",
-    kingdom: Kingdom::Fungus,
-    role: Role::Decomposer,
-    form: Form::Stalk,
-    dispersal: Dispersal::Spores,
-    grouping: Grouping::Clonal,
-    size_m: [4., 20.],
-    territory_km2: 5.,
-    rarity: Rarity::Uncommon,
-    traits: &[Giant, Luminous, SporeCloud],
-    species: &[Known {
-        name: "glowcap",
-        group: None,
-        ground: &[Families(&[Fungal, Wet, Wooded])],
-        traits: &[],
-    }],
-};
-/// Every creature of the bestiary.
-pub const BESTIARY: &[Entry] = &[
-    DRAGON,
-    GRYPHON,
-    GIANT_SPIDER,
-    SEA_SERPENT,
-    UNICORN,
-    TREANT,
-    MANDRAKE,
-    GLOWCAP,
-];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_creature_has_its_own_species_and_keeps_its_folk_name() {
+        assert_eq!(atlas_catalogue::check_closed::<Creature>(), Ok(()));
+        assert_eq!(atlas_catalogue::check_closed::<BestiarySpecies>(), Ok(()));
+        for creature in CREATURES.iter() {
+            let species: Vec<_> = creature.species().collect();
+            assert!(!species.is_empty(), "{} has no species", creature.id());
+            assert!(species.iter().all(|s| s.creature == creature.entry.key));
+        }
+        assert_eq!(Creature::GiantSpider.item().id(), "giant spider");
+        assert_eq!(Creature::SeaSerpent.item().id(), "sea serpent");
+    }
+}

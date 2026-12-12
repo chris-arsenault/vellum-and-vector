@@ -157,12 +157,12 @@ pub(super) struct EcologyCache {
     supports: Vec<Support>,
 }
 
-fn ecology_cache_key(g: &Geology, owner: &str) -> atlas_map::Id {
+fn ecology_cache_key(g: &Geology, owner: ProcessId) -> atlas_map::Id {
     let mut bytes = vec![];
-    let cutoff = super::order(owner);
     for (prod_owner, rev) in &g.products {
+        let prod_owner = super::process_of(prod_owner);
         let is_ecology = matches!(
-            prod_owner.as_str(),
+            prod_owner,
             NaturalRegions::ID
                 | Soils::ID
                 | Biomes::ID
@@ -171,7 +171,7 @@ fn ecology_cache_key(g: &Geology, owner: &str) -> atlas_map::Id {
                 | Wildlife::ID
                 | Resources::ID
         );
-        if !is_ecology && super::precedes(prod_owner, cutoff) {
+        if !is_ecology && prod_owner < owner {
             bytes.extend(rev.id.to_bytes());
         }
     }

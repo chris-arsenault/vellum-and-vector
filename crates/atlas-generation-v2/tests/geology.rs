@@ -1,6 +1,7 @@
 use atlas_generation_v2::{
     continents::CoastControls,
-    geology::{amend_form, Geology, Settings, Stage, FORMS, HEIGHT},
+    geology::{amend_form, Geology, Settings, Stage},
+    processes::ProcessId::{Elevation, LandformDefinitions},
     spatial::at,
 };
 use atlas_gis::geometry::NativeGeos;
@@ -111,16 +112,18 @@ fn land_fraction_and_shape_amendments_reach_the_real_terrain() {
         form,
         atlas_generation_v2::geology::FormAmendment {
             producer: "test uplift",
-            base: base.products[FORMS].id,
+            base: base.revision_id(LandformDefinitions).unwrap(),
             cause: Id::from_name("Raise this form"),
             instructions: Id::from_name("Revised instructions"),
         },
     )
     .unwrap();
-    assert!(edited.checkpoint.products[HEIGHT]
-        .origin
+    assert!(edited
+        .checkpoint
+        .origin_of(Elevation)
+        .unwrap()
         .inputs
-        .contains(&edited.checkpoint.products[FORMS].id));
+        .contains(&edited.checkpoint.revision_id(LandformDefinitions).unwrap()));
     assert_eq!(base.forms().unwrap().forms[0].height, original);
     settings.rolls[3] += 1;
     let rolled = make(&settings, &base);
@@ -129,8 +132,8 @@ fn land_fraction_and_shape_amendments_reach_the_real_terrain() {
         rolled.checkpoint.forms().unwrap()
     ));
     assert_ne!(
-        base.products[HEIGHT].id,
-        rolled.checkpoint.products[HEIGHT].id
+        base.revision_id(Elevation),
+        rolled.checkpoint.revision_id(Elevation)
     );
     let empty = Settings {
         coasts: CoastControls {

@@ -34,6 +34,10 @@ mod resources;
 mod signatures;
 mod soils;
 mod species;
+pub use bestiary::{
+    BestiarySpecies, BestiarySpeciesFacts, Creature, CreatureFacts, Need, Rarity, BESTIARY_SPECIES,
+    CREATURES,
+};
 pub use cover::*;
 pub use danger::{Danger, Dangerous};
 pub use fauna::*;

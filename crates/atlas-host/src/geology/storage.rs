@@ -118,7 +118,7 @@ fn read_ancestor(
     let parent_terrain = if let Some(gp) = &m.parent {
         let mut gp_geo = read_ancestor(store.clone(), gp, m.frame)?;
         gp_geo
-            .ensure_loaded(atlas_generation_v2::geology::HEIGHT)
+            .ensure_loaded(atlas_generation_v2::processes::ProcessId::Elevation)
             .map_err(error)?;
         Some(gp_geo.terrain().map_err(error)?.clone())
     } else {

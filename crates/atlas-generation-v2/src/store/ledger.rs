@@ -13,7 +13,7 @@ use super::{
 use crate::{
     continents::Continents,
     elevation::Terrain,
-    geology::{Geology, Product, Settings, FORMS, HEIGHT, LAND, ROCK},
+    geology::{Geology, Product, Settings},
     landforms::Landforms,
     stage::{Origin, Revision},
     structure::Structure,
@@ -236,7 +236,7 @@ pub(crate) fn write_product_pack(
     products::write_product(store, key, product)
 }
 
-/// Load a single [`Product`] revision from `store`, reattaching shared geology arcs for `HEIGHT`.
+/// Load a single [`Product`] revision from `store`, reattaching shared geology arcs for elevation.
 pub(crate) fn load_product_pack(
     store: Arc<dyn ByteStore>,
     stored: &StoredProduct,
@@ -252,9 +252,4 @@ pub fn refinement_slice_bounds(frame: Bounds) -> Bounds {
     let h = (frame.3 - frame.1).max(1.0);
     let pad = w.max(h) * 0.5;
     Bounds(frame.0 - pad, frame.1 - pad, frame.2 + pad, frame.3 + pad)
-}
-
-/// Helper: check if `owner` is one of the 4 core geology owners.
-pub fn is_geology_owner(owner: &str) -> bool {
-    matches!(owner, LAND | ROCK | FORMS | HEIGHT)
 }

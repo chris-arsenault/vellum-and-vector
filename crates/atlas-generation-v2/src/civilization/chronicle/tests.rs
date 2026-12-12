@@ -449,11 +449,12 @@ impl TestWorld {
     }
 
     fn magic(&self) -> Magic<'_> {
+        use crate::processes::ProcessId as P;
         Magic::from_products(vec![
-            ("magic-fire", &self.fire),
-            ("magic-greenwood", &self.greenwood),
-            ("magic-aurora", &self.aurora),
-            ("magic-veil", &self.veil),
+            (P::MagicFire, &self.fire),
+            (P::MagicGreenwood, &self.greenwood),
+            (P::MagicAurora, &self.aurora),
+            (P::MagicVeil, &self.veil),
         ])
     }
 

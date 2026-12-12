@@ -19,8 +19,10 @@ rows with `sulion dataset read <path>`.
 ## Stages after geology
 
 The candidate selects a strategy for each outcome at the map's scale.
-`ProcessSpec.reads` supplies the later stages' dependency order, revision lineage
-and allowed upstream reads. An undeclared read returns an error.
+Every process, geology's four included, is an item of the `PROCESSES` catalogue
+(`processes.rs`), keyed by `ProcessId` in run order. An item's `reads` supplies the
+dependency order, revision lineage and allowed upstream reads. An undeclared read
+returns an error.
 
 Climate runs wind, ocean circulation, temperature and moisture in that order. Wind
 responds to pressure and terrain. Its published overlays show speed and arrowed
@@ -620,10 +622,10 @@ Landmasses are continents or islands by their size. On the wildlife layer, herd 
 breeding colonies, lairs and groves are places; other ranges and migration routes are
 mapped.
 
-Beside its treatment, every kind has a prominence in the declarative
-`PROMINENCE_CATALOGUE` (`prominence.rs`,
+Beside its treatment, every kind has a prominence (`prominence.rs`,
 [ADR 0022](adr/0022-prominence-everyday-rare-and-individuals.md)), and every shown record
-carries its tier. Everyday kinds fill the world: mountains, forests, towns, drakes.
+carries its tier. The `PROMINENCE` catalogue lists the kinds that are rare or can stand
+out; a kind it does not list is everyday. Everyday kinds fill the world: mountains, forests, towns, drakes.
 Rare kinds are instances as many as their process makes: volcanoes, craters, sanctuaries,
 observatories, lairs. A kind whose instances can stand out declares a neighbourhood and a
 margin (with per-seat selection for city landmarks so multiple wonders in one metropolis

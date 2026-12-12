@@ -532,10 +532,11 @@ impl EconomyFixture {
         controls: &EconomyControls,
         parent: Option<&Economy>,
     ) -> Economy {
+        use crate::processes::ProcessId as P;
         let magic = Magic::from_products(vec![
-            ("magic-fire", &self.fire),
-            ("magic-pressure", &self.pressure),
-            ("magic-veil", &self.veil),
+            (P::MagicFire, &self.fire),
+            (P::MagicPressure, &self.pressure),
+            (P::MagicVeil, &self.veil),
         ]);
         let inputs = EconomyInputs {
             kernel: k,

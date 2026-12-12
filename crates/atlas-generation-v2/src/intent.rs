@@ -1,6 +1,6 @@
 //! Geographic declarations live in the same settings revision as exact edits.
 use crate::chance::Chance;
-use crate::geology::{FORMS, HEIGHT, LAND, ROCK};
+use crate::processes::ProcessId;
 use crate::spatial::{at, contains, xy, Point};
 use atlas_catalogue::Closed;
 use atlas_map::spatial::SpatialKernel;
@@ -23,13 +23,14 @@ pub enum GeographicOutcome {
     River,
 }
 impl GeographicOutcome {
-    pub fn owner(self) -> &'static str {
+    /// The process that realizes the outcome.
+    pub fn owner(self) -> ProcessId {
         match self {
-            Self::Island => LAND,
-            Self::Shield | Self::VolcanicBelt => ROCK,
-            Self::Range | Self::Plateau | Self::Valley => FORMS,
-            Self::Highland | Self::Lowland => HEIGHT,
-            Self::River => "rivers-lakes",
+            Self::Island => ProcessId::LandmassTopology,
+            Self::Shield | Self::VolcanicBelt => ProcessId::GeologicalProvinces,
+            Self::Range | Self::Plateau | Self::Valley => ProcessId::LandformDefinitions,
+            Self::Highland | Self::Lowland => ProcessId::Elevation,
+            Self::River => ProcessId::RiversLakes,
         }
     }
 }
@@ -97,7 +98,12 @@ impl GeographicIntent {
             );
         }
         if self.height.is_some_and(|h| {
-            !h.is_finite() || h <= 0. || !matches!(self.outcome.owner(), FORMS | HEIGHT)
+            !h.is_finite()
+                || h <= 0.
+                || !matches!(
+                    self.outcome.owner(),
+                    ProcessId::LandformDefinitions | ProcessId::Elevation
+                )
         }) {
             return Err("Height must be positive and applies to landforms or elevation".into());
         }

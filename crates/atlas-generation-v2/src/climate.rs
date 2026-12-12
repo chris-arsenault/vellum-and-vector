@@ -17,15 +17,13 @@ use atlas_map::Id;
 pub use currents::{ocean_circulation, CurrentControls, CurrentRoute, Marine, Ocean, StormTrack};
 pub use grid::ClimateDomain;
 pub use moisture::{moisture, Moisture, MoistureControls, Rainfall};
-pub use publication::ClimateBand;
+pub use publication::{ClimateBand, ClimateBandFacts, CLIMATE_BANDS};
 use serde::{Deserialize, Serialize};
 pub use thermal::{temperature, Temperature, Thermal, ThermalControls};
 pub use wind::{wind, Wind, WindControls, WindSample};
 
-pub const THERMAL: &str = "thermal-character";
 pub const OCEAN: &str = "ocean-current-pattern";
 pub const WIND: &str = "wind-pattern";
-pub const MOISTURE: &str = "moisture-character";
 
 /// Magical source influence at one climate station.
 #[derive(Clone, Copy, Debug, Default)]

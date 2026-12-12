@@ -1,12 +1,18 @@
 use super::*;
 use atlas_catalogue::Closed;
+use atlas_generation_v2::processes::ProcessId as P;
 pub(super) fn apply(d: &mut Draft, edit: Edit, previous_settings: &Settings) -> io::Result<()> {
     if d.settings.local.is_some() {
         let inherited = match &edit {
-            Edit::Reroll { owner } => owner == LAND || owner == ROCK,
+            Edit::Reroll { owner } => matches!(
+                P::of(owner),
+                Some(P::LandmassTopology | P::GeologicalProvinces)
+            ),
             Edit::Structure { .. } | Edit::Coast { .. } => true,
             Edit::Pin { feature } => {
-                d.geology.ensure_loaded(FORMS).map_err(error)?;
+                d.geology
+                    .ensure_loaded(P::LandformDefinitions)
+                    .map_err(error)?;
                 !d.geology
                     .forms()
                     .map_err(error)?
@@ -68,11 +74,12 @@ pub(super) fn apply(d: &mut Draft, edit: Edit, previous_settings: &Settings) -> 
             }
         }
         Edit::ProcessControls { owner, controls } => {
-            check_process(d, &owner)?;
+            let owner = named_process(&owner)?;
+            check_process(d, owner)?;
             if !controls.is_object() {
                 return Err(error("Process settings must be an object"));
             }
-            let controls = atlas_generation_v2::geography::canonical_controls(&owner, controls)
+            let controls = atlas_generation_v2::geography::canonical_controls(owner, controls)
                 .map_err(error)?;
             d.settings.processes.entry(owner).or_default().controls = Some(controls);
             return d.update_processes();
@@ -98,7 +105,11 @@ pub(super) fn apply(d: &mut Draft, edit: Edit, previous_settings: &Settings) -> 
                 return Err(error("Choose a generation stage available on this map"));
             }
             for owner in owners {
-                let settings = d.settings.processes.entry(owner).or_default();
+                let settings = d
+                    .settings
+                    .processes
+                    .entry(named_process(&owner)?)
+                    .or_default();
                 settings.roll = settings
                     .roll
                     .checked_add(1)
@@ -107,15 +118,17 @@ pub(super) fn apply(d: &mut Draft, edit: Edit, previous_settings: &Settings) -> 
             return d.update_processes();
         }
         Edit::Reroll { owner } => {
-            let Some(i) = [LAND, ROCK, FORMS, HEIGHT].iter().position(|&o| o == owner) else {
-                check_process(d, &owner)?;
+            let owner = named_process(&owner)?;
+            if !owner.is_geology() {
+                check_process(d, owner)?;
                 let settings = d.settings.processes.entry(owner).or_default();
                 settings.roll = settings
                     .roll
                     .checked_add(1)
                     .ok_or_else(|| error("Reroll index exhausted"))?;
                 return d.update_processes();
-            };
+            }
+            let i = owner.ordinal();
             s.rolls[i] = s.rolls[i]
                 .checked_add(1)
                 .ok_or_else(|| error("Reroll index exhausted"))?;
@@ -225,9 +238,9 @@ pub(super) fn apply(d: &mut Draft, edit: Edit, previous_settings: &Settings) -> 
                 parent: d.ancestor.as_deref(),
                 settings: s,
             }
-            .instruction(3)
+            .instruction(P::Elevation)
             .map_err(error)?;
-            let previous = &d.geology.products[HEIGHT];
+            let previous = &d.geology.products[P::Elevation.owner()];
             let origin = atlas_generation_v2::stage::Origin {
                 producer: "author".into(),
                 instructions,
@@ -301,12 +314,12 @@ pub(super) fn apply(d: &mut Draft, edit: Edit, previous_settings: &Settings) -> 
                 parent: d.ancestor.as_deref(),
                 settings: s,
             }
-            .instruction(2)
+            .instruction(P::LandformDefinitions)
             .map_err(error)?;
             let mut candidate = d.geology.branch();
             let amendment = atlas_generation_v2::geology::FormAmendment {
                 producer: "author",
-                base: d.geology.products[FORMS].id,
+                base: d.geology.products[P::LandformDefinitions.owner()].id,
                 cause: f.id,
                 instructions,
             };
@@ -328,7 +341,7 @@ pub(super) fn apply(d: &mut Draft, edit: Edit, previous_settings: &Settings) -> 
 fn reach_after(d: &Draft, edit: &Edit) -> usize {
     let stage = d.stage();
     let through = d.settings.through;
-    let owned = |owner: &str| stage.reach_after_change(owner);
+    let owned = |owner: P| stage.reach_after_change(owner);
     match edit {
         Edit::Advance => through + 1,
         Edit::Rerun {
@@ -348,7 +361,9 @@ fn reach_after(d: &Draft, edit: &Edit) -> usize {
                 through.max(stage.process_stages().len())
             }
         }
-        Edit::Reroll { owner } | Edit::ProcessControls { owner, .. } => owned(owner),
+        Edit::Reroll { owner } | Edit::ProcessControls { owner, .. } => {
+            P::of(owner).map_or(0, owned)
+        }
         Edit::RerollStage { stage: name } => stage
             .process_stages()
             .iter()
@@ -369,12 +384,16 @@ fn reach_after(d: &Draft, edit: &Edit) -> usize {
         _ => 0,
     }
 }
-fn check_process(d: &Draft, owner: &str) -> io::Result<()> {
+/// The process an edit names by its owner id.
+fn named_process(owner: &str) -> io::Result<P> {
+    P::of(owner).ok_or_else(|| error(format!("No process named {owner}")))
+}
+fn check_process(d: &Draft, owner: P) -> io::Result<()> {
     if d.stage()
         .panels(&d.geology)
         .map_err(error)?
         .iter()
-        .any(|p| p.owner == owner)
+        .any(|p| p.owner == owner.owner())
     {
         Ok(())
     } else {
@@ -383,11 +402,9 @@ fn check_process(d: &Draft, owner: &str) -> io::Result<()> {
 }
 
 /// Re-run from any named stage (`geology`, `climate`, `hydrology`, `ecology`, `civilization`,
-/// `urban`, `street`) or process ID (`street-layout`, `local-holdings`, `local-premises`, etc.)
+/// `urban`, `street`) or process ID (`elevation`, `street-layout`, `local-holdings`, etc.)
 /// onward while keeping every earlier product container intact.
 fn rerun_from(d: &mut Draft, from: &str, reroll: bool, through: Option<&str>) -> io::Result<()> {
-    use atlas_generation_v2::processes::PROCESSES;
-
     let stages = d.stage().process_stages();
     if let Some(target) = through {
         if target != "geology" && !stages.iter().any(|(n, _)| *n == target) {
@@ -395,10 +412,10 @@ fn rerun_from(d: &mut Draft, from: &str, reroll: bool, through: Option<&str>) ->
         }
     }
 
-    // 1. Geology stage or individual geology step (`land`, `rock`, `forms`, `height`).
-    let geology_steps = [LAND, ROCK, FORMS, HEIGHT];
-    if from == "geology" || geology_steps.contains(&from) {
-        let start_step = geology_steps.iter().position(|&o| o == from).unwrap_or(0);
+    // 1. Geology stage or one geology process.
+    let named = P::of(from);
+    if from == "geology" || named.is_some_and(P::is_geology) {
+        let start_step = named.map_or(0, P::ordinal);
         if reroll {
             for roll in &mut d.settings.rolls[start_step..] {
                 *roll = roll
@@ -408,40 +425,37 @@ fn rerun_from(d: &mut Draft, from: &str, reroll: bool, through: Option<&str>) ->
         }
         d.geology.ensure_geology_loaded().map_err(error)?;
         let mut candidate = d.geology.branch();
-        for &owner in &geology_steps[start_step..] {
+        for &owner in &P::ALL[start_step..] {
             candidate.withdraw(owner);
-        }
-        for spec in PROCESSES {
-            candidate.withdraw(spec.id);
         }
         d.geology.accept(candidate).map_err(error)?;
         return d.regenerate(None);
     }
 
     // 2. Process stage name (e.g. `street`, `urban`, `civilization`) or individual process ID.
-    let (start_idx, reroll_owners): (usize, Vec<String>) = if stages.iter().any(|(n, _)| *n == from)
-    {
-        let idx = PROCESSES
-            .iter()
-            .position(|p| p.stage == from)
-            .ok_or_else(|| error(format!("No processes in stage {from}")))?;
+    let (start, reroll_owners): (P, Vec<P>) = if stages.iter().any(|(n, _)| *n == from) {
+        let start = P::after_geology()
+            .find(|p| p.stage == from)
+            .ok_or_else(|| error(format!("No processes in stage {from}")))?
+            .entry
+            .key;
         let owners = d
             .stage()
             .panels(&d.geology)
             .map_err(error)?
             .into_iter()
             .filter(|p| p.stage == from)
-            .map(|p| p.owner)
-            .collect::<Vec<_>>();
+            .map(|p| named_process(&p.owner))
+            .collect::<io::Result<Vec<_>>>()?;
         if owners.is_empty() {
             return Err(error(format!(
                 "Stage '{from}' is not active at this map scale"
             )));
         }
-        (idx, owners)
-    } else if let Some(idx) = PROCESSES.iter().position(|p| p.id == from) {
-        check_process(d, from)?;
-        (idx, vec![from.to_owned()])
+        (start, owners)
+    } else if let Some(process) = named {
+        check_process(d, process)?;
+        (process, vec![process])
     } else {
         let stage_names: Vec<&str> = std::iter::once("geology")
             .chain(stages.iter().map(|(n, _)| *n))
@@ -471,8 +485,8 @@ fn rerun_from(d: &mut Draft, from: &str, reroll: bool, through: Option<&str>) ->
     }
 
     let mut candidate = d.geology.branch();
-    for spec in &PROCESSES[start_idx..] {
-        candidate.withdraw(spec.id);
+    for &owner in &P::ALL[start.ordinal()..] {
+        candidate.withdraw(owner);
     }
     d.geology.accept(candidate).map_err(error)?;
     d.update_processes()
@@ -483,9 +497,9 @@ fn redraw_instruction(d: &mut Draft, previous: &Settings) -> io::Result<()> {
     let old = d.geology.clone();
     let mut surfaces = [d.surface.take(), d.published.take()];
     d.regenerate(Some(previous))?;
-    if [LAND, ROCK]
-        .iter()
-        .any(|&owner| old.revision_id(owner) != d.geology.revision_id(owner))
+    if [P::LandmassTopology, P::GeologicalProvinces]
+        .into_iter()
+        .any(|owner| old.revision_id(owner) != d.geology.revision_id(owner))
     {
         return Ok(());
     }
@@ -547,8 +561,7 @@ pub(super) fn instructions(d: &Draft) -> Vec<Value> {
             let shape = geometry(i.id);
             let notice = d
                 .geology
-                .products
-                .get(i.outcome.owner())
+                .revision(i.outcome.owner())
                 .and_then(|revision| revision.origin.notices.get(&i.id));
             let status = if let Some(reason) = notice {
                 reason.as_str()
@@ -625,7 +638,12 @@ fn declare(d: &mut Draft, instructions: Vec<GeographicIntent>) -> io::Result<()>
     }
     for instruction in instructions {
         instruction.validate().map_err(error)?;
-        if s.local.is_some() && matches!(instruction.outcome.owner(), LAND | ROCK) {
+        if s.local.is_some()
+            && matches!(
+                instruction.outcome.owner(),
+                P::LandmassTopology | P::GeologicalProvinces
+            )
+        {
             return Err(error(
                 "This scale inherits its coasts and rock from its parent",
             ));
@@ -661,11 +679,9 @@ fn declare(d: &mut Draft, instructions: Vec<GeographicIntent>) -> io::Result<()>
         }
     }
     for d in &s.instructions.declarations {
-        let owners = [LAND, ROCK, FORMS, HEIGHT, "rivers-lakes"];
-        let rank = |owner| owners.iter().position(|&o| o == owner);
         for id in d.references() {
             if let Some(target) = s.instructions.declarations.iter().find(|i| i.id == id) {
-                if rank(target.outcome.owner()) > rank(d.outcome.owner()) {
+                if target.outcome.owner() > d.outcome.owner() {
                     return Err(error(
                         "Choose a reference that is generated before this feature",
                     ));

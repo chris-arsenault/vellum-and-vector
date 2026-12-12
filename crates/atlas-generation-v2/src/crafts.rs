@@ -299,7 +299,7 @@ pub(crate) fn realize(
         GreenwoodCraft::ID => greenwood::realize(ground, up, c)?,
         VeilCraft::ID => veil::realize(ground, up, c)?,
         HallowedCraft::ID => hallowed::realize(ground, up, c)?,
-        owner => return Err(format!("{owner} is not a magical craft")),
+        owner => return Err(format!("{} is not a magical craft", owner.owner())),
     };
     if let Some(parent) = parent {
         out.inherit(ground.d, parent)?;

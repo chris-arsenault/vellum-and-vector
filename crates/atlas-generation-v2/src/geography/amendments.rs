@@ -1,6 +1,6 @@
 use super::*;
 use crate::crafts::Magic;
-use crate::{elevation::Terrain, geology::HEIGHT, hydrology::Amendment};
+use crate::{elevation::Terrain, hydrology::Amendment};
 use atlas_map::Bounds;
 use std::borrow::Cow;
 
@@ -13,11 +13,11 @@ impl Geology {
     pub fn effective_cover(
         &self,
         k: &dyn SpatialKernel,
-        consumer: Option<&str>,
+        consumer: Option<ProcessId>,
     ) -> Result<Cow<'_, Cover>, String> {
         use crate::ecology::{CoverChange, CoverKind};
         let mut cover = Cow::Borrowed(Cover::require(self)?);
-        let precedes = |owner| consumer.is_none_or(|id| order(owner) < order(id));
+        let precedes = |owner| consumer.is_none_or(|id| owner < id);
         if let Some(farms) = WorkingLand::get(self).filter(|_| precedes(WorkingLand::ID)) {
             for change in &farms.clearings {
                 cover = Cow::Owned(cover.amended(k, change)?);
@@ -70,11 +70,10 @@ impl Geology {
     pub(super) fn terrain_before(
         &self,
         k: &dyn SpatialKernel,
-        consumer: Option<&str>,
+        consumer: Option<ProcessId>,
     ) -> Result<Arc<Terrain>, String> {
         use crate::elevation::SurfaceChange;
-        let precedes =
-            |owner| consumer.is_none_or(|consumer| super::order(owner) < super::order(consumer));
+        let precedes = |owner| consumer.is_none_or(|consumer| owner < consumer);
         let mut terrain = self.terrain()?.clone();
         if precedes(IceGeography::ID) {
             let land = self.land_before(k, consumer)?;
@@ -117,10 +116,9 @@ impl Geology {
         Ok(terrain)
     }
 
-    fn append_detail_changes(&self, consumer: Option<&str>, terrain: &mut Arc<Terrain>) {
+    fn append_detail_changes(&self, consumer: Option<ProcessId>, terrain: &mut Arc<Terrain>) {
         use crate::elevation::SurfaceChange;
-        let precedes =
-            |owner| consumer.is_none_or(|consumer| super::order(owner) < super::order(consumer));
+        let precedes = |owner| consumer.is_none_or(|consumer| owner < consumer);
         if let Some(ice) = IceGeography::get(self)
             .filter(|ice| precedes(IceGeography::ID) && !ice.detail_triggers.is_empty())
         {
@@ -146,20 +144,21 @@ impl Geology {
     pub(super) fn land_before(
         &self,
         k: &dyn SpatialKernel,
-        consumer: Option<&str>,
+        consumer: Option<ProcessId>,
     ) -> Result<Arc<crate::continents::Continents>, String> {
         // The land a consumer sees follows from the land and the ice, water and crafts
         // before it: every consumer after the same of those sees the same land.
-        let precedes = |owner: &str| {
-            consumer.is_none_or(|consumer| super::order(owner) < super::order(consumer))
-        };
+        let precedes = |owner| consumer.is_none_or(|consumer| owner < consumer);
+        let crafts: Vec<ProcessId> = Magic::of(self).crafts().map(|(owner, _)| owner).collect();
         let mut key = vec![];
         for (owner, revision) in &self.products {
-            let shaping = owner == crate::geology::LAND
+            let owner = process_of(owner);
+            let land = owner == ProcessId::LandmassTopology;
+            let shaping = land
                 || owner == IceGeography::ID
                 || owner == WaterNetwork::ID
-                || owner.starts_with("magic-");
-            if shaping && (owner == crate::geology::LAND || precedes(owner)) {
+                || crafts.contains(&owner);
+            if shaping && (land || precedes(owner)) {
                 key.extend(revision.id.to_bytes());
             }
         }
@@ -169,13 +168,12 @@ impl Geology {
     fn shape_land(
         &self,
         k: &dyn SpatialKernel,
-        consumer: Option<&str>,
+        consumer: Option<ProcessId>,
     ) -> Result<Arc<crate::continents::Continents>, String> {
         use crate::continents::Landmass;
         use crate::crafts::WorldChange;
         use atlas_map::spatial::Predicate;
-        let precedes =
-            |owner| consumer.is_none_or(|consumer| super::order(owner) < super::order(consumer));
+        let precedes = |owner| consumer.is_none_or(|consumer| owner < consumer);
         let mut land = self.land()?.clone();
         // Ground ice wore or pressed below the sea where it opens onto it, fjords and
         // drowned lowlands, and coasts the crafts wore away.
@@ -247,7 +245,7 @@ impl Geology {
         masses.extend(islands);
         Ok(land)
     }
-    fn grades(&self) -> impl Iterator<Item = (&'static str, Vec<crate::street::Grade>)> {
+    fn grades(&self) -> impl Iterator<Item = (ProcessId, Vec<crate::street::Grade>)> {
         [
             AccessNetwork::get(self).map(|a| (AccessNetwork::ID, a.grade_operations())),
             Premises::get(self).map(|a| (Premises::ID, a.grade_operations())),
@@ -259,7 +257,7 @@ impl Geology {
     }
     pub fn changed_surfaces(
         &self,
-    ) -> impl Iterator<Item = (&'static str, Vec<(atlas_map::Id, &atlas_map::Geometry)>)> {
+    ) -> impl Iterator<Item = (ProcessId, Vec<(atlas_map::Id, &atlas_map::Geometry)>)> {
         let cut = self
             .terrain_operations()
             .map(|(id, ops)| (id, ops.iter().map(|op| (op.cause, &op.support)).collect()));
@@ -298,7 +296,7 @@ impl Geology {
                 .filter(|(_, ops)| !ops.is_empty()),
         )
     }
-    pub fn terrain_operations(&self) -> impl Iterator<Item = (&'static str, &[Amendment])> {
+    pub fn terrain_operations(&self) -> impl Iterator<Item = (ProcessId, &[Amendment])> {
         self.hydrological_operations()
             .chain(
                 crate::crafts::Magic::of(self)
@@ -313,7 +311,7 @@ impl Geology {
                     .filter(|(_, ops)| !ops.is_empty()),
             )
     }
-    fn hydrological_operations(&self) -> impl Iterator<Item = (&'static str, &[Amendment])> {
+    fn hydrological_operations(&self) -> impl Iterator<Item = (ProcessId, &[Amendment])> {
         [
             IceGeography::get(self).map(|ice| (IceGeography::ID, ice.amendments.as_slice())),
             WaterNetwork::get(self).map(|water| (WaterNetwork::ID, water.amendments.as_slice())),
@@ -325,10 +323,13 @@ impl Geology {
     /// Describe the effective elevation revisions using the same revision identity as the
     /// rest of the checkpoint. The operation payload already lives in its producing revision.
     pub fn terrain_revisions(&self, k: &dyn SpatialKernel) -> Result<Vec<Revision<()>>, String> {
-        let mut base = self.products.get(HEIGHT).ok_or("Missing base terrain")?.id;
+        let mut base = self
+            .revision(ProcessId::Elevation)
+            .ok_or("Missing base terrain")?
+            .id;
         let mut result = vec![];
         for (owner, operations) in self.changed_surfaces() {
-            let cause = &self.products[owner];
+            let cause = &self.products[owner.owner()];
             let mut extent = k.bounds(operations[0].1)?;
             for (_, support) in &operations[1..] {
                 let b = k.bounds(support)?;
@@ -340,8 +341,8 @@ impl Geology {
                 );
             }
             let origin = Origin {
-                owner: HEIGHT.into(),
-                producer: owner.into(),
+                owner: ProcessId::Elevation.owner().into(),
+                producer: owner.owner().into(),
                 base: Some(base),
                 cause: Some(cause.id),
                 change: Change::Local(extent),

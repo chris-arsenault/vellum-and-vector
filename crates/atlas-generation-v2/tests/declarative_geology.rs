@@ -116,7 +116,9 @@ fn declared_geography_supports_other_owners_and_varies_around_fixed_facts() {
     .unwrap()
     .checkpoint;
     let refined = formation(&region);
-    let province_shape = region.products[province.outcome.owner()]
+    let province_shape = region
+        .revision(province.outcome.owner())
+        .unwrap()
         .value
         .feature_geometry(province.id)
         .unwrap();
@@ -209,16 +211,18 @@ fn an_unavailable_site_distinguishes_a_requirement_preference_and_pending_refere
         .contains("summit"));
     s.instructions.declarations[0].required = false;
     let g = generate(&s, &Geology::default()).unwrap();
-    let origin = &g.products[impossible.outcome.owner()].origin;
+    let origin = &g.revision(impossible.outcome.owner()).unwrap().origin;
     assert!(origin.notices[&impossible.id].contains("land"));
     s.instructions.declarations[0].placement = Placement::Inside {
         feature: Id::from_name("future island"),
     };
     let pending = generate(&s, &g).unwrap();
-    assert!(
-        pending.products[impossible.outcome.owner()].origin.notices[&impossible.id]
-            .contains("Waiting")
-    );
+    assert!(pending
+        .revision(impossible.outcome.owner())
+        .unwrap()
+        .origin
+        .notices[&impossible.id]
+        .contains("Waiting"));
     let mut preferred = impossible.clone();
     preferred.prefer_location = true;
     let island = request(
@@ -231,7 +235,7 @@ fn an_unavailable_site_distinguishes_a_requirement_preference_and_pending_refere
     );
     s.instructions.declarations = vec![preferred.clone(), island];
     let placed = generate(&s, &pending).unwrap();
-    let result = &placed.products[preferred.outcome.owner()];
+    let result = placed.revision(preferred.outcome.owner()).unwrap();
     assert!(result.value.feature_geometry(preferred.id).is_some());
     assert!(result.origin.notices[&preferred.id].contains("preferred location unavailable"));
 }
@@ -256,7 +260,9 @@ fn a_region_can_supply_the_island_named_by_an_unresolved_parent_instruction() {
     let mut parent = blank();
     parent.instructions.declarations = vec![range.clone()];
     let world = generate(&parent, &Geology::default()).unwrap();
-    assert!(world.products[range.outcome.owner()]
+    assert!(world
+        .revision(range.outcome.owner())
+        .unwrap()
         .origin
         .notices
         .contains_key(&range.id));
@@ -272,9 +278,11 @@ fn a_region_can_supply_the_island_named_by_an_unresolved_parent_instruction() {
     .generate(&k, &Geology::default(), None)
     .unwrap()
     .checkpoint;
-    let mountains = &region.products[range.outcome.owner()];
+    let mountains = region.revision(range.outcome.owner()).unwrap();
     let shape = mountains.value.feature_geometry(range.id).unwrap();
-    let shore = region.products[island.outcome.owner()]
+    let shore = region
+        .revision(island.outcome.owner())
+        .unwrap()
         .value
         .feature_geometry(island.id)
         .unwrap();

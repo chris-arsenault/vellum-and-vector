@@ -559,17 +559,17 @@ pub struct BiotaControls {
     /// How much the world holds the creatures every reader expects, from a strange
     /// world of its own kinds at nought to the bestiary's at one.
     pub familiar: f64,
-    /// Bestiary creatures an author wants in the world, by name.
-    pub include: Vec<String>,
+    /// Bestiary creatures an author wants in the world.
+    pub include: Vec<Creature>,
     /// Bestiary creatures an author keeps out of it.
-    pub exclude: Vec<String>,
+    pub exclude: Vec<Creature>,
     /// Species an author asks for near a place, with any form and traits they name.
     pub requests: Vec<SpeciesRequest>,
-    /// Bestiary creatures an author favours over an area, by name — a dragon-infested
+    /// Bestiary creatures an author favours over an area — a dragon-infested
     /// continent. Inside, the creature is present, every kind of it whose ground holds
     /// there lives there, and it is at home there; chance still places it, and it never
     /// lives where its ground's needs fail.
-    pub favoured: Vec<Zone<String>>,
+    pub favoured: Vec<Zone<Creature>>,
 }
 impl Default for BiotaControls {
     fn default() -> Self {

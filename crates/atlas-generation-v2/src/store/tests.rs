@@ -327,17 +327,20 @@ fn ledger_reuses_unchanged_packs_and_loads_only_declared_reads() {
     use super::ledger;
     use crate::{
         geography::{Outcome, Owned},
-        geology::{Geology, Product, Settings, FORMS, HEIGHT, LAND, ROCK},
+        geology::{Geology, Product, Settings},
         past::WorldPast,
+        processes::ProcessId::{
+            self, Elevation, GeologicalProvinces, LandformDefinitions, LandmassTopology,
+        },
         stage::{Change, Origin, Revision},
     };
     use atlas_map::MapRef;
 
     let mut g = Geology::default();
-    let make_origin = |owner: &str| Origin {
+    let make_origin = |owner: ProcessId| Origin {
         notices: Default::default(),
-        owner: owner.into(),
-        producer: owner.into(),
+        owner: owner.owner().into(),
+        producer: owner.owner().into(),
         strategy: "test".into(),
         seed: 7,
         instructions: Id::NIL,
@@ -375,10 +378,10 @@ fn ledger_reuses_unchanged_packs_and_loads_only_declared_reads() {
     let mut cand = g.branch();
     cand.install(
         vec![
-            Revision::create(make_origin(LAND), Product::Land(land)).unwrap(),
-            Revision::create(make_origin(ROCK), Product::Rock(rock)).unwrap(),
-            Revision::create(make_origin(FORMS), Product::Forms(forms)).unwrap(),
-            Revision::create(make_origin(HEIGHT), Product::Height(terrain)).unwrap(),
+            Revision::create(make_origin(LandmassTopology), Product::Land(land)).unwrap(),
+            Revision::create(make_origin(GeologicalProvinces), Product::Rock(rock)).unwrap(),
+            Revision::create(make_origin(LandformDefinitions), Product::Forms(forms)).unwrap(),
+            Revision::create(make_origin(Elevation), Product::Height(terrain)).unwrap(),
             Revision::create(
                 make_origin(WorldPast::ID),
                 Product::Geography(std::sync::Arc::new(Outcome::Past(WorldPast::default()))),
@@ -419,13 +422,13 @@ fn ledger_reuses_unchanged_packs_and_loads_only_declared_reads() {
         lazy.revision_id(WorldPast::ID),
         g.revision_id(WorldPast::ID)
     );
-    assert!(lazy.origin_of(HEIGHT).is_some());
+    assert!(lazy.origin_of(Elevation).is_some());
 
     // Loading reads for `magic-sources` loads only geology products, leaving `world-past` lazy.
-    lazy.ensure_reads_for("magic-sources").unwrap();
-    assert!(lazy.products.contains_key(HEIGHT));
-    assert!(!lazy.products.contains_key(WorldPast::ID));
-    assert!(lazy.stored.contains_key(WorldPast::ID));
+    lazy.ensure_reads_for(ProcessId::MagicSources).unwrap();
+    assert!(lazy.revision(Elevation).is_some());
+    assert!(lazy.revision(WorldPast::ID).is_none());
+    assert!(lazy.stored.contains_key(WorldPast::ID.owner()));
 
     // Re-writing carries forward unloaded `world-past` and skips existing geology packs (0 writes!).
     let _ = ledger::write_geology_products(store.as_ref(), map_ref.map_id, &lazy).unwrap();
@@ -737,14 +740,15 @@ fn civilization_and_street_products_slice_and_every_process_maps_to_a_container(
         1
     );
 
-    // Every registered process in PROCESSES has a known loader (none rejected as unknown).
-    for spec in PROCESSES {
+    // Every registered process's owner text reaches its loader (none rejected as unknown).
+    for spec in PROCESSES.iter() {
+        let owner = spec.entry.key.owner();
         let missing = super::ledger::StoredProduct {
             id: Id::NIL,
             origin: crate::stage::Origin {
                 notices: Default::default(),
-                owner: spec.id.into(),
-                producer: spec.id.into(),
+                owner: owner.into(),
+                producer: owner.into(),
                 strategy: "test".into(),
                 seed: 0,
                 instructions: Id::NIL,
@@ -762,8 +766,7 @@ fn civilization_and_street_products_slice_and_every_process_maps_to_a_container(
         let err = super::products::load_product(store.clone(), &missing, None, None).unwrap_err();
         assert!(
             !err.contains("Unknown generation product owner"),
-            "Process {} missing from store::products::load_outcome: {err}",
-            spec.id
+            "Process {owner} missing from store::products::load_product: {err}"
         );
     }
 }

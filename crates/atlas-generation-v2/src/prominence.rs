@@ -1,12 +1,13 @@
 //! Prominence: how a kind of thing stands in the world, beside how publication shows it
 //! ([ADR 0022](../../../docs/adr/0022-prominence-everyday-rare-and-individuals.md)).
 //!
-//! Declarative catalogue [`PROMINENCE_CATALOGUE`] separates prominence tiers and standing
-//! rules from [`standing_out`]. Everyday kinds fill the world as distributions; rare kinds
-//! exist as instances whose number their process sets; singular kinds are individuals by
-//! nature. An instance of any kind that declares a standing becomes a named individual when
-//! it stands out from its kind around it.
+//! The [`PROMINENCE`] catalogue holds the tier and standing of the published kinds that are
+//! not everyday; [`standing_out`] applies the standings. Everyday kinds fill the world as
+//! distributions; rare kinds exist as instances whose number their process sets; singular
+//! kinds are individuals by nature. An instance of any kind that declares a standing
+//! becomes a named individual when it stands out from its kind around it.
 use crate::spatial::Point;
+use atlas_catalogue::{Catalogue, CatalogueItem, Entry};
 use atlas_map::Id;
 use serde::{Deserialize, Serialize};
 
@@ -25,7 +26,8 @@ pub enum Tier {
 /// When an instance of a kind stands out from its kind around it: it exceeds every other
 /// within `within_m` by the share `margin`, and where none is that near, it is at least
 /// as great as the kind's middle instance.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Standing {
     pub within_m: f64,
     pub margin: f64,
@@ -34,20 +36,29 @@ pub struct Standing {
     pub per_seat: bool,
 }
 
-/// A kind's place in the world.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Prominence {
+/// A published kind by its layer and kind, as records carry them.
+pub type KindKey = (&'static str, &'static str);
+
+/// The place in the world of one published kind of [`PROMINENCE`].
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProminenceFacts {
+    #[serde(flatten)]
+    pub entry: Entry<KindKey>,
     pub tier: Tier,
     /// Whether and how its instances become individuals; none for kinds that never do.
     pub standing: Option<Standing>,
 }
-
-/// One row of [`PROMINENCE_CATALOGUE`].
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ProminenceSpec {
-    pub layer: &'static str,
-    pub kind: &'static str,
-    pub prominence: Prominence,
+impl ProminenceFacts {
+    /// The tier of a kind the catalogue does not list: everyday. An unlisted kind has no
+    /// standing, so its instances never become individuals.
+    pub const UNLISTED: Tier = Tier::Everyday;
+}
+impl CatalogueItem for ProminenceFacts {
+    type Key = KindKey;
+    fn entry(&self) -> &Entry<KindKey> {
+        &self.entry
+    }
 }
 
 /// One discrete thing a process made: its identity, the kind it belongs to, the class
@@ -67,16 +78,24 @@ pub struct Instance {
 /// Metres within which two landmarks of the same kind belong to the same city/seat.
 const SAME_SEAT_M: f64 = 5_000.;
 
-const EVERYDAY: Prominence = Prominence {
-    tier: Tier::Everyday,
-    standing: None,
-};
-const RARE: Prominence = Prominence {
-    tier: Tier::Rare,
-    standing: None,
-};
-const fn standing(tier: Tier, within_m: f64, margin: f64) -> Prominence {
-    Prominence {
+/// A rare kind whose instances never become individuals.
+const fn rare(key: KindKey, name: &'static str) -> ProminenceFacts {
+    ProminenceFacts {
+        entry: Entry::new(key, name),
+        tier: Tier::Rare,
+        standing: None,
+    }
+}
+/// A kind whose instances become individuals when they exceed every other within
+/// `within_m` by the share `margin`.
+const fn standing(
+    key: KindKey,
+    name: &'static str,
+    tier: Tier,
+    [within_m, margin]: [f64; 2],
+) -> ProminenceFacts {
+    ProminenceFacts {
+        entry: Entry::new(key, name),
         tier,
         standing: Some(Standing {
             within_m,
@@ -85,103 +104,112 @@ const fn standing(tier: Tier, within_m: f64, margin: f64) -> Prominence {
         }),
     }
 }
-const fn seat_standing(tier: Tier, within_m: f64, margin: f64) -> Prominence {
-    Prominence {
-        tier,
-        standing: Some(Standing {
-            within_m,
-            margin,
-            per_seat: true,
-        }),
+/// A standing in which the works of one seat stand together against rival seats.
+const fn seat_standing(
+    key: KindKey,
+    name: &'static str,
+    tier: Tier,
+    within_margin: [f64; 2],
+) -> ProminenceFacts {
+    let mut facts = standing(key, name, tier, within_margin);
+    if let Some(s) = &mut facts.standing {
+        s.per_seat = true;
     }
-}
-const fn spec(layer: &'static str, kind: &'static str, prominence: Prominence) -> ProminenceSpec {
-    ProminenceSpec {
-        layer,
-        kind,
-        prominence,
-    }
+    facts
 }
 
-/// Declarative catalogue of prominence tiers and standing rules by `(layer, kind)`.
-/// Anything not listed defaults to [`EVERYDAY`].
-pub const PROMINENCE_CATALOGUE: &[ProminenceSpec] = &[
-    // Physical & geological features.
-    // The great mountain of its country stands a ninth above every summit near it.
-    spec("geology", "summit", standing(Tier::Everyday, 400_000., 1.1)),
-    spec("geology", "volcano", RARE),
-    spec("geology", "shield-volcano", RARE),
-    spec("geology", "caldera", RARE),
-    spec("geology", "cinder-cone", RARE),
-    spec("geology", "crater", RARE),
-    spec("geology", "steam-fractures", RARE),
-    spec("rivers", "waterfall", RARE),
-    spec("ice", "relict-icefield", RARE),
-    // Settlements & fallen seats.
-    spec(
-        "settlements",
-        "settlement",
-        standing(Tier::Everyday, 800_000., 2.0),
-    ),
-    spec(
-        "settlements",
-        "ruin",
-        standing(Tier::Rare, 1_200_000., 1.30),
-    ),
-    // Landmarks & civic/magical works.
-    spec(
-        "landmarks",
-        "temple",
-        seat_standing(Tier::Rare, 1_200_000., 1.5),
-    ),
-    spec(
-        "landmarks",
-        "palace",
-        seat_standing(Tier::Rare, 1_200_000., 1.5),
-    ),
-    spec(
-        "landmarks",
-        "great-work",
-        seat_standing(Tier::Rare, 900_000., 1.3),
-    ),
-    spec(
-        "landmarks",
-        "academy",
-        seat_standing(Tier::Rare, 1_000_000., 1.35),
-    ),
-    spec(
-        "landmarks",
-        "fortress",
-        seat_standing(Tier::Rare, 1_000_000., 1.35),
-    ),
-    spec(
-        "landmarks",
-        "battlefield",
-        standing(Tier::Rare, 1_200_000., 1.25),
-    ),
-    spec("landmarks", "sanctuary", RARE),
-    spec("landmarks", "dam", RARE),
-    spec("landmarks", "forge-hall", RARE),
-    spec("landmarks", "ice-archive", RARE),
-    spec("landmarks", "sounding-station", RARE),
-    spec("landmarks", "oath-court", RARE),
-    spec("landmarks", "healing-spring", RARE),
-    spec("landmarks", "door-house", RARE),
-    // Wildlife & magic.
-    spec("wildlife", "lair", standing(Tier::Rare, 1_500_000., 1.15)),
-    spec("wildlife", "grove", standing(Tier::Rare, 1_500_000., 1.15)),
-    spec("magic", "door", RARE),
-    spec("magic", "wild-zone", RARE),
-    spec("magic", "ward-interior", RARE),
-];
-
-/// The prominence of each kind publication shows, by its layer and kind.
-pub fn prominence(layer: &str, kind: &str) -> Prominence {
-    PROMINENCE_CATALOGUE
-        .iter()
-        .find(|row| row.layer == layer && row.kind == kind)
-        .map_or(EVERYDAY, |row| row.prominence)
-}
+/// The tier and standing of every published kind that is not everyday, by layer and
+/// kind. A kind it does not list is [`ProminenceFacts::UNLISTED`].
+pub static PROMINENCE: Catalogue<ProminenceFacts> = Catalogue {
+    id: "prominence",
+    name: "Prominence",
+    about: "How each published kind stands in the world: everyday kinds fill it, rare \
+            kinds are counted one by one, and a kind with a standing names the instances \
+            that stand out from their kind around them.",
+    items: &[
+        rare(("geology", "caldera"), "Caldera"),
+        rare(("geology", "cinder-cone"), "Cinder cone"),
+        rare(("geology", "crater"), "Crater"),
+        rare(("geology", "shield-volcano"), "Shield volcano"),
+        rare(("geology", "steam-fractures"), "Steam fractures"),
+        // The great mountain of its country stands a ninth above every summit near it.
+        standing(
+            ("geology", "summit"),
+            "Summit",
+            Tier::Everyday,
+            [400_000., 1.1],
+        ),
+        rare(("geology", "volcano"), "Volcano"),
+        rare(("ice", "relict-icefield"), "Relict icefield"),
+        seat_standing(
+            ("landmarks", "academy"),
+            "Academy",
+            Tier::Rare,
+            [1_000_000., 1.35],
+        ),
+        standing(
+            ("landmarks", "battlefield"),
+            "Battlefield",
+            Tier::Rare,
+            [1_200_000., 1.25],
+        ),
+        rare(("landmarks", "dam"), "Dam"),
+        rare(("landmarks", "door-house"), "Door house"),
+        rare(("landmarks", "forge-hall"), "Forge hall"),
+        seat_standing(
+            ("landmarks", "fortress"),
+            "Fortress",
+            Tier::Rare,
+            [1_000_000., 1.35],
+        ),
+        seat_standing(
+            ("landmarks", "great-work"),
+            "Great work",
+            Tier::Rare,
+            [900_000., 1.3],
+        ),
+        rare(("landmarks", "healing-spring"), "Healing spring"),
+        rare(("landmarks", "ice-archive"), "Ice archive"),
+        rare(("landmarks", "oath-court"), "Oath court"),
+        seat_standing(
+            ("landmarks", "palace"),
+            "Palace",
+            Tier::Rare,
+            [1_200_000., 1.5],
+        ),
+        rare(("landmarks", "sanctuary"), "Sanctuary"),
+        rare(("landmarks", "sounding-station"), "Sounding station"),
+        seat_standing(
+            ("landmarks", "temple"),
+            "Temple",
+            Tier::Rare,
+            [1_200_000., 1.5],
+        ),
+        rare(("magic", "door"), "Door"),
+        rare(("magic", "ward-interior"), "Ward interior"),
+        rare(("magic", "wild-zone"), "Wild zone"),
+        rare(("rivers", "waterfall"), "Waterfall"),
+        standing(
+            ("settlements", "ruin"),
+            "Ruin",
+            Tier::Rare,
+            [1_200_000., 1.30],
+        ),
+        standing(
+            ("settlements", "settlement"),
+            "Settlement",
+            Tier::Everyday,
+            [800_000., 2.0],
+        ),
+        standing(
+            ("wildlife", "grove"),
+            "Grove",
+            Tier::Rare,
+            [1_500_000., 1.15],
+        ),
+        standing(("wildlife", "lair"), "Lair", Tier::Rare, [1_500_000., 1.15]),
+    ],
+};
 
 /// How far a standing reaches on a map of this scale: a refined map compares things
 /// with their nearer neighbours.
@@ -224,7 +252,8 @@ pub fn standing_out(all: &[Instance], scale: f64) -> Vec<&Instance> {
         groups.entry(peers).or_default().push(i);
     }
     for (peers, members) in groups {
-        let Some(s) = prominence(peers.layer, peers.kind).standing else {
+        let listed = PROMINENCE.find(|&(l, k)| (l, k).cmp(&(peers.layer, peers.kind)));
+        let Some(s) = listed.and_then(|p| p.standing) else {
             continue;
         };
         let within = s.within_m * scale;
@@ -324,14 +353,33 @@ mod tests {
         assert_eq!(near, [Id::v5(Id::NIL, &[5])]);
     }
 
+    fn listed(layer: &str, kind: &str) -> Option<&'static ProminenceFacts> {
+        PROMINENCE.find(|&(l, k)| (l, k).cmp(&(layer, kind)))
+    }
+
+    #[test]
+    fn the_catalogue_keeps_the_contract() {
+        assert_eq!(PROMINENCE.check(), Ok(()));
+        assert_eq!(
+            listed("geology", "summit").map(|p| p.id()),
+            Some("geology:summit".into())
+        );
+    }
+
     /// Everyday kinds without a standing never yield individuals.
     #[test]
     fn kinds_without_a_standing_never_stand_out() {
         let mut v = peak(1, [0., 0.], 1.);
         v.kind = "volcano".into();
         assert!(standing_out(&[v], 1.).is_empty());
-        assert_eq!(prominence("geology", "volcano").tier, Tier::Rare);
-        assert_eq!(prominence("biomes", "swamp").tier, Tier::Everyday);
+        assert_eq!(
+            listed("geology", "volcano").map(|p| p.tier),
+            Some(Tier::Rare)
+        );
+        assert!(listed("biomes", "swamp").is_none());
+        let mut swamp = peak(2, [0., 0.], 1.);
+        (swamp.layer, swamp.kind) = ("biomes".into(), "swamp".into());
+        assert!(standing_out(&[swamp], 1.).is_empty());
     }
 
     /// Two great works in the same metropolis do not mutually annihilate: the foremost
@@ -371,7 +419,7 @@ mod tests {
             ("landmarks", "battlefield"),
             ("settlements", "ruin"),
         ] {
-            let p = prominence(layer, kind);
+            let p = listed(layer, kind).unwrap();
             assert_eq!(p.tier, Tier::Rare, "{layer}/{kind}");
             assert!(
                 p.standing.is_some(),

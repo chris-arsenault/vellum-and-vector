@@ -235,7 +235,11 @@ pub fn compose(k: &dyn SpatialKernel, offers: Vec<Offer>) -> Result<Vec<Offer>, 
 const PLACE_KINDS: usize = 24;
 /// Mark `offer` with the tier of its kind.
 fn tier(offer: &mut Offer) {
-    let tier = crate::prominence::prominence(&offer.layer, &offer.kind).tier;
+    use crate::prominence::{ProminenceFacts, PROMINENCE};
+    let (layer, kind) = (offer.layer.as_str(), offer.kind.as_str());
+    let tier = PROMINENCE
+        .find(|&(l, k)| (l, k).cmp(&(layer, kind)))
+        .map_or(ProminenceFacts::UNLISTED, |p| p.tier);
     if let Some(attributes) = offer.attributes.as_object_mut() {
         attributes.insert("tier".into(), json!(tier));
     }

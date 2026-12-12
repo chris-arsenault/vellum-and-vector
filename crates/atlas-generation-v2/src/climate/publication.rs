@@ -1,6 +1,8 @@
-use super::{Moisture, Ocean, Thermal, Wind, MOISTURE, OCEAN, THERMAL, WIND};
-use crate::{spatial::Point, stage::ProcessFeature};
+use super::{Moisture, Ocean, Thermal, Wind, OCEAN, WIND};
+use crate::{processes::ProcessId, spatial::Point, stage::ProcessFeature};
+use atlas_catalogue::{Catalogue, CatalogueItem, CatalogueKey, Closed, Entry};
 use atlas_map::{DisplayUnit, Geometry, Position, RasterBand};
+use serde::Serialize;
 use serde_json::json;
 
 fn line(points: &[Point]) -> Geometry {
@@ -75,7 +77,9 @@ impl Ocean {
         routes.chain(storms).collect()
     }
 }
-#[derive(Clone, Copy, Debug)]
+/// A climate field published as a raster band.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum ClimateBand {
     Temperature,
     SeasonalRange,
@@ -84,6 +88,123 @@ pub enum ClimateBand {
     WindSpeed,
     Precipitation,
     Aridity,
+}
+/// One [`ClimateBand`] of [`CLIMATE_BANDS`].
+#[derive(Debug, Serialize)]
+pub struct ClimateBandFacts {
+    #[serde(flatten)]
+    pub entry: Entry<ClimateBand>,
+    /// The process whose product the band samples.
+    pub process: ProcessId,
+    pub unit: &'static str,
+    /// The values the band's display range spans.
+    pub range: (f64, f64),
+}
+impl CatalogueItem for ClimateBandFacts {
+    type Key = ClimateBand;
+    fn entry(&self) -> &Entry<ClimateBand> {
+        &self.entry
+    }
+}
+impl CatalogueKey for ClimateBand {
+    type Item = ClimateBandFacts;
+    fn catalogue() -> &'static Catalogue<ClimateBandFacts> {
+        &CLIMATE_BANDS
+    }
+}
+impl Closed for ClimateBand {
+    const KEYS: &'static [Self] = &Self::ALL;
+    fn ordinal(self) -> usize {
+        self as usize
+    }
+}
+const fn band(
+    key: ClimateBand,
+    name: &'static str,
+    process: ProcessId,
+    unit: &'static str,
+    range: (f64, f64),
+) -> ClimateBandFacts {
+    ClimateBandFacts {
+        entry: Entry::new(key, name),
+        process,
+        unit,
+        range,
+    }
+}
+pub static CLIMATE_BANDS: Catalogue<ClimateBandFacts> = Catalogue {
+    id: "climate-band",
+    name: "Climate bands",
+    about: "The climate fields a map publishes as raster bands, each sampled from the \
+            product of one climate process.",
+    items: &[
+        band(
+            ClimateBand::Temperature,
+            "Mean temperature",
+            ProcessId::Temperature,
+            "°C",
+            (-45., 40.),
+        ),
+        band(
+            ClimateBand::SeasonalRange,
+            "Seasonal temperature range",
+            ProcessId::Temperature,
+            "°C",
+            (0., 55.),
+        ),
+        band(
+            ClimateBand::MarineExposure,
+            "Marine exposure",
+            ProcessId::OceanCirculation,
+            "relative",
+            (0., 1.),
+        ),
+        band(
+            ClimateBand::SeaTemperature,
+            "Sea surface temperature",
+            ProcessId::OceanCirculation,
+            "°C",
+            (-2., 32.),
+        ),
+        band(
+            ClimateBand::WindSpeed,
+            "Prevailing wind speed",
+            ProcessId::Wind,
+            "relative",
+            (0., 1.6),
+        ),
+        band(
+            ClimateBand::Precipitation,
+            "Annual precipitation",
+            ProcessId::Moisture,
+            "mm/year",
+            (0., 3500.),
+        ),
+        band(
+            ClimateBand::Aridity,
+            "Climatic aridity",
+            ProcessId::Moisture,
+            "fraction",
+            (0., 1.),
+        ),
+    ],
+};
+impl ClimateBandFacts {
+    /// The band as a published raster declares it.
+    pub fn definition(&self) -> RasterBand {
+        RasterBand {
+            id: self.id(),
+            name: self.entry.name.into(),
+            unit: self.unit.into(),
+            display: DisplayUnit {
+                unit: self.unit.into(),
+                factor: 1.,
+            },
+            nodata: Some(-9999.),
+            categories: vec![],
+            range: Some(self.range),
+        }
+    }
 }
 impl ClimateBand {
     pub const ALL: [Self; 7] = [
@@ -95,52 +216,7 @@ impl ClimateBand {
         Self::Precipitation,
         Self::Aridity,
     ];
-    pub fn owner(self) -> &'static str {
-        match self {
-            Self::Temperature | Self::SeasonalRange => THERMAL,
-            Self::MarineExposure | Self::SeaTemperature => OCEAN,
-            Self::WindSpeed => WIND,
-            Self::Precipitation | Self::Aridity => MOISTURE,
-        }
-    }
-    pub fn definition(self) -> RasterBand {
-        let (id, name, unit, range) = match self {
-            Self::Temperature => ("temperature", "Mean temperature", "°C", (-45., 40.)),
-            Self::SeasonalRange => (
-                "seasonal-range",
-                "Seasonal temperature range",
-                "°C",
-                (0., 55.),
-            ),
-            Self::MarineExposure => ("marine-exposure", "Marine exposure", "relative", (0., 1.)),
-            Self::SeaTemperature => (
-                "sea-temperature",
-                "Sea surface temperature",
-                "°C",
-                (-2., 32.),
-            ),
-            Self::WindSpeed => ("wind-speed", "Prevailing wind speed", "relative", (0., 1.6)),
-            Self::Precipitation => (
-                "precipitation",
-                "Annual precipitation",
-                "mm/year",
-                (0., 3500.),
-            ),
-            Self::Aridity => ("aridity", "Climatic aridity", "fraction", (0., 1.)),
-        };
-        RasterBand {
-            id: id.into(),
-            name: name.into(),
-            unit: unit.into(),
-            display: DisplayUnit {
-                unit: unit.into(),
-                factor: 1.,
-            },
-            nodata: Some(-9999.),
-            categories: vec![],
-            range: Some(range),
-        }
-    }
+    /// The band's value at `p`, read from the climate products.
     pub fn sample_products(
         self,
         t: &Thermal,
@@ -161,5 +237,31 @@ impl ClimateBand {
             Self::Precipitation => m.sample(p)?.annual_mm,
             Self::Aridity => m.sample(p)?.aridity,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_climate_band_is_published_under_its_id_from_a_climate_process() {
+        assert_eq!(atlas_catalogue::check_closed::<ClimateBand>(), Ok(()));
+        let ids: Vec<_> = CLIMATE_BANDS.iter().map(|b| b.definition().id).collect();
+        assert_eq!(
+            ids,
+            [
+                "temperature",
+                "seasonal-range",
+                "marine-exposure",
+                "sea-temperature",
+                "wind-speed",
+                "precipitation",
+                "aridity"
+            ]
+        );
+        for band in CLIMATE_BANDS.iter() {
+            assert_eq!(band.process.item().stage, "Climate", "{}", band.id());
+        }
     }
 }

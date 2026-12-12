@@ -1,12 +1,10 @@
 use super::*;
-use crate::{
-    crafts::{Magic, WorldChange},
-    geology::{LAND, ROCK},
-};
+use crate::crafts::{Magic, WorldChange};
 use atlas_map::{Bounds, Geometry, Id};
 use std::collections::BTreeMap;
 
-type Changes<'a> = BTreeMap<(&'static str, &'static str), Vec<(Id, &'a Geometry)>>;
+/// What each process changed of each product it does not own, by (owner, producer).
+type Changes<'a> = BTreeMap<(ProcessId, ProcessId), Vec<(Id, &'a Geometry)>>;
 
 impl Geology {
     /// Immutable source products remain available to earlier consumers after later owners
@@ -42,8 +40,8 @@ impl Geology {
                     WorldChange::WarmWater { .. } | WorldChange::RootedBanks { .. } => {
                         WaterNetwork::ID
                     }
-                    WorldChange::Rock { .. } => ROCK,
-                    WorldChange::Coast { .. } => LAND,
+                    WorldChange::Rock { .. } => ProcessId::GeologicalProvinces,
+                    WorldChange::Coast { .. } => ProcessId::LandmassTopology,
                 };
                 changes
                     .entry((owner, craft))
@@ -62,7 +60,7 @@ impl Geology {
             .filter(|w| w.kind == "emergent-shore")
         {
             changes
-                .entry((LAND, WaterNetwork::ID))
+                .entry((ProcessId::LandmassTopology, WaterNetwork::ID))
                 .or_default()
                 .push((w.id, &w.geometry));
         }
@@ -118,12 +116,11 @@ impl Geology {
         changes: Changes<'_>,
     ) -> Result<Vec<Revision<Vec<Id>>>, String> {
         let mut grouped: Vec<_> = changes.into_iter().collect();
-        grouped.sort_by_key(|((_, producer), _)| order(producer));
+        grouped.sort_by_key(|((_, producer), _)| *producer);
         let mut bases = BTreeMap::new();
         let mut revisions = vec![];
         for ((owner, producer), features) in grouped {
-            let (Some(cause), Some(owner_rev)) =
-                (self.products.get(producer), self.products.get(owner))
+            let (Some(cause), Some(owner_rev)) = (self.revision(producer), self.revision(owner))
             else {
                 continue;
             };
@@ -139,8 +136,8 @@ impl Geology {
                 );
             }
             let origin = Origin {
-                owner: owner.into(),
-                producer: producer.into(),
+                owner: owner.owner().into(),
+                producer: producer.owner().into(),
                 base: Some(base),
                 cause: Some(cause.id),
                 inputs: vec![base, cause.id],

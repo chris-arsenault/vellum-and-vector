@@ -88,7 +88,7 @@ pub(super) fn notables(
     g: &Geology,
     up: &Upstream<'_>,
 ) -> Result<Outcome, String> {
-    up.declares("landform-definitions")?;
+    up.declares(crate::processes::ProcessId::LandformDefinitions)?;
     let mut instances = g.forms()?.summits();
     if let Some(s) = up.optional::<Settlements>()? {
         instances.extend(s.instances());

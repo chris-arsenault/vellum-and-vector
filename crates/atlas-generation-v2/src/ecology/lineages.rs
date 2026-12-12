@@ -10,12 +10,13 @@
 //! group of its own species. A species living across several climates takes a form for
 //! each. Ground is measured in square kilometres of the places that hold it, the same on
 //! any map.
-use super::bestiary::{Entry, Known, Need, BESTIARY};
+use super::bestiary::{BestiarySpeciesFacts, CreatureFacts, Need, BESTIARY_SPECIES, CREATURES};
 use super::species::*;
 use super::*;
 use crate::chance::ticket;
 use crate::continents::LandOrigin;
 use crate::past::{EpisodeKind, WorldPast};
+use atlas_catalogue::CatalogueItem;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Square kilometres of a role's ground a land needs to grow its own lineage for a role
@@ -134,15 +135,13 @@ struct Grounds {
 impl Grounds {
     fn new(pool: &Pool<'_>) -> Result<Self, String> {
         let mut near = BTreeMap::new();
-        for entry in BESTIARY {
-            for k in entry.species {
-                for need in k.ground {
-                    if let Need::Near(kind, metres) = *need {
-                        if let std::collections::btree_map::Entry::Vacant(e) =
-                            near.entry((kind, metres as u64))
-                        {
-                            e.insert(pool.within(kind, metres)?);
-                        }
+        for k in BESTIARY_SPECIES.iter() {
+            for need in k.ground {
+                if let Need::Near(kind, metres) = *need {
+                    if let std::collections::btree_map::Entry::Vacant(e) =
+                        near.entry((kind, metres as u64))
+                    {
+                        e.insert(pool.within(kind, metres)?);
                     }
                 }
             }
@@ -809,22 +808,23 @@ impl<'a> Pool<'a> {
         let draw = Chance::for_seed(self.seed, "bestiary");
         let root = self.d.id("bestiary", 0);
         let grounds = Grounds::new(self)?;
-        for (n, entry) in BESTIARY.iter().enumerate() {
-            let asked = |list: &[String]| list.iter().any(|x| x.eq_ignore_ascii_case(entry.name));
-            let favour = self.favour(entry)?;
+        for creature in CREATURES.iter() {
+            let key = creature.entry.key;
+            let draw = draw.about(creature.id().as_bytes());
+            let favour = self.favour(creature)?;
             let favoured = favour.iter().any(|&f| f);
-            let wanted = asked(&self.c.include) || favoured;
+            let wanted = self.c.include.contains(&key) || favoured;
             // A world at the familiar end holds each creature as often as its rarity
             // allows; toward the strange end, fewer and fewer of them.
             let lean = (self.c.familiar * FAMILIAR_FULL).min(1.);
-            let present = wanted || draw.unit([n as f64, 0.]) < lean * entry.rarity.presence();
-            if asked(&self.c.exclude) || !present {
+            let present = wanted || draw.unit([0., 0.]) < lean * creature.rarity.presence();
+            if self.c.exclude.contains(&key) || !present {
                 continue;
             }
             // Room for so many of its territories.
-            let least = entry.rarity.least_territories() * entry.territory_km2;
-            let lands: Vec<Vec<usize>> = entry
-                .species
+            let least = creature.rarity.least_territories() * creature.territory_km2;
+            let kinds: Vec<&BestiarySpeciesFacts> = creature.species().collect();
+            let lands: Vec<Vec<usize>> = kinds
                 .iter()
                 .map(|k| grounds.meeting(self, k.ground))
                 .collect();
@@ -833,18 +833,18 @@ impl<'a> Pool<'a> {
                 let held: Vec<usize> = lands[j].iter().copied().filter(|&i| favour[i]).collect();
                 self.area(&held) >= least
             };
-            let mut chosen: Vec<usize> = (0..entry.species.len())
+            let mut chosen: Vec<usize> = (0..kinds.len())
                 .filter(|&j| self.area(&lands[j]) >= least)
                 .filter(|&j| {
                     inside(j)
                         || wanted && !favoured
-                        || draw.unit([n as f64, j as f64 + 1.])
+                        || draw.about(kinds[j].id().as_bytes()).unit([1., 0.])
                             < KIND_CHANCE[0] + KIND_CHANCE[1] * self.c.familiar
                 })
                 .collect();
             if chosen.is_empty() {
                 chosen.extend(
-                    (0..entry.species.len())
+                    (0..kinds.len())
                         .filter(|&j| self.area(&lands[j]) >= least)
                         .max_by(|&a, &b| {
                             self.area(&lands[a])
@@ -856,29 +856,26 @@ impl<'a> Pool<'a> {
             if chosen.is_empty() {
                 continue;
             }
-            let id = Id::v5(root, entry.name.as_bytes());
-            self.creature(id, entry, &chosen, &lands, &favour);
+            let id = Id::v5(root, creature.id().as_bytes());
+            self.creature(id, creature, &chosen, &lands, &favour);
             let zones = self.c.favoured.iter();
-            self.favoured.extend(
-                zones
-                    .filter(|z| z.kind.eq_ignore_ascii_case(entry.name))
-                    .map(|z| Zone {
-                        id: z.id,
-                        geometry: z.geometry.clone(),
-                        kind: id,
-                    }),
-            );
+            self.favoured
+                .extend(zones.filter(|z| z.kind == key).map(|z| Zone {
+                    id: z.id,
+                    geometry: z.geometry.clone(),
+                    kind: id,
+                }));
         }
         Ok(())
     }
-    /// The places most of which an author's areas favouring `entry` cover.
-    fn favour(&self, entry: &Entry) -> Result<Vec<bool>, String> {
+    /// The places most of which an author's areas favouring `creature` cover.
+    fn favour(&self, creature: &CreatureFacts) -> Result<Vec<bool>, String> {
         let k = self.d.k;
         let zones: Vec<Geometry> = self
             .c
             .favoured
             .iter()
-            .filter(|z| z.kind.eq_ignore_ascii_case(entry.name))
+            .filter(|z| z.kind == creature.entry.key)
             .map(|z| z.geometry.clone())
             .collect();
         if zones.is_empty() {
@@ -898,11 +895,12 @@ impl<'a> Pool<'a> {
     fn creature(
         &mut self,
         id: Id,
-        entry: &Entry,
+        creature: &CreatureFacts,
         chosen: &[usize],
         lands: &[Vec<usize>],
         favour: &[bool],
     ) {
+        let kinds: Vec<&BestiarySpeciesFacts> = creature.species().collect();
         let all: Vec<usize> = chosen
             .iter()
             .flat_map(|&j| lands[j].iter().copied())
@@ -921,27 +919,28 @@ impl<'a> Pool<'a> {
             return;
         };
         let reached: BTreeSet<u16> = self
-            .spread(home, entry.dispersal)
+            .spread(home, creature.dispersal)
             .into_iter()
             .flatten()
             .collect();
         let origin = self.points[all[0]];
+        let folk_name = creature.id();
         let known = |taxa: &mut Vec<Taxon>, id: Id, parent: Option<Id>, rank, name: &str, at| {
             taxa.push(Taxon {
                 id,
                 parent,
                 rank,
-                kingdom: entry.kingdom,
+                kingdom: creature.kingdom,
                 epithet: Epithet::Known(name.into()),
-                descriptor: entry.name.into(),
+                descriptor: folk_name.clone(),
                 origin: at,
                 voice: None,
             });
         };
-        known(&mut self.taxa, id, None, Rank::Lineage, entry.name, origin);
+        known(&mut self.taxa, id, None, Rank::Lineage, &folk_name, origin);
         let mut groups: BTreeMap<&str, Id> = BTreeMap::new();
         for &j in chosen {
-            let k = &entry.species[j];
+            let k = kinds[j];
             let cells: Vec<usize> = lands[j]
                 .iter()
                 .copied()
@@ -962,10 +961,17 @@ impl<'a> Pool<'a> {
                 }),
                 None => id,
             };
-            let sid = Id::v5(id, k.name.as_bytes());
+            let sid = Id::v5(id, k.epithet.as_bytes());
             let at = self.points[first];
-            known(&mut self.taxa, sid, Some(parent), Rank::Species, k.name, at);
-            let mut base = self.known_species(sid, id, entry, k, &cells);
+            known(
+                &mut self.taxa,
+                sid,
+                Some(parent),
+                Rank::Species,
+                k.epithet,
+                at,
+            );
+            let mut base = self.known_species(sid, id, creature, k, &cells);
             base.favoured = cells.iter().any(|&i| favour[i]);
             self.place_species(base, &cells, true);
         }
@@ -975,8 +981,8 @@ impl<'a> Pool<'a> {
         &self,
         id: Id,
         lineage: Id,
-        entry: &Entry,
-        k: &Known,
+        creature: &CreatureFacts,
+        k: &BestiarySpeciesFacts,
         cells: &[usize],
     ) -> Species {
         let t = self.typical(cells);
@@ -985,16 +991,16 @@ impl<'a> Pool<'a> {
             draw: Chance::for_seed(self.seed, "species").about(&id.to_bytes()),
             niche: Niche {
                 habitat,
-                kingdom: entry.kingdom,
-                role: entry.role,
-                form: entry.form,
+                kingdom: creature.kingdom,
+                role: creature.role,
+                form: creature.form,
             },
             style: self.arenas[self.arena[t.place].saturating_sub(1) as usize].style,
         };
-        let mut traits: Vec<Trait> = entry.traits.iter().chain(k.traits).copied().collect();
+        let mut traits: Vec<Trait> = creature.traits.iter().chain(k.traits).copied().collect();
         traits.sort();
         traits.dedup();
-        let [low, high] = entry.size_m;
+        let [low, high] = creature.size_m;
         let mut families: Vec<Family> = cells
             .iter()
             .filter_map(|&i| self.habitat[i].map(Family::of))
@@ -1005,22 +1011,22 @@ impl<'a> Pool<'a> {
             id,
             lineage,
             band: None,
-            kingdom: entry.kingdom,
-            role: entry.role,
-            form: entry.form,
+            kingdom: creature.kingdom,
+            role: creature.role,
+            form: creature.form,
             leaf: choose.leaf(&t),
-            dispersal: entry.dispersal,
-            grouping: entry.grouping,
+            dispersal: creature.dispersal,
+            grouping: creature.grouping,
             season: Season::Resident,
             size_m: low * (high / low).powf(choose.draw.unit([13., 0.])),
             tolerance: choose.tolerance(&t, &traits),
             traits,
             families,
             arenas: vec![],
-            abundance: entry.rarity.abundance(),
-            counted: (entry.rarity.tier() == crate::prominence::Tier::Rare).then_some(Counted {
-                territory_km2: entry.territory_km2,
-                occupancy: entry.rarity.occupancy(),
+            abundance: creature.rarity.abundance(),
+            counted: (creature.rarity.tier() == crate::prominence::Tier::Rare).then_some(Counted {
+                territory_km2: creature.territory_km2,
+                occupancy: creature.rarity.occupancy(),
             }),
             origin: self.points[t.place],
             voice: None,

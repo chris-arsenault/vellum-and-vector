@@ -1,4 +1,5 @@
 //! One accepted selection of immutable products, with independent candidate branches.
+use crate::processes::{ProcessFacts, ProcessId};
 use atlas_map::{Bounds, Id};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -56,42 +57,34 @@ impl<T> Revision<T> {
         })
     }
 }
-#[derive(Clone, Debug)]
-pub struct Process<'a> {
-    pub product: &'a str,
-    pub reads: &'a [&'a str],
-}
 /// Select the transitive dependents in dependency order, including a stage with external inputs.
-pub fn schedule<'a>(
-    processes: &'a [Process<'a>],
-    available: &[&str],
-    changed: &[&str],
-) -> Result<Vec<&'a str>, String> {
+pub fn schedule(
+    processes: &[&ProcessFacts],
+    available: &[ProcessId],
+    changed: &[ProcessId],
+) -> Result<Vec<ProcessId>, String> {
     let mut ready: BTreeSet<_> = available.iter().copied().collect();
     let mut dirty: BTreeSet<_> = changed.iter().copied().collect();
-    let mut remaining: Vec<_> = processes.iter().collect();
+    let mut remaining = processes.to_vec();
     let mut selected = vec![];
-    let names: BTreeSet<_> = processes.iter().map(|p| p.product).collect();
-    if names.len() != processes.len() {
-        return Err("A product needs one owner".into());
-    }
-    for name in &names {
-        ready.remove(name);
+    for process in processes {
+        ready.remove(&process.entry.key);
     }
     while !remaining.is_empty() {
         let i = remaining
             .iter()
             .position(|p| p.reads.iter().all(|id| ready.contains(id)))
             .ok_or("A stage input is missing or cyclic")?;
-        let process = remaining.remove(i);
-        if dirty.contains(process.product)
-            || process.reads.iter().any(|id| dirty.contains(id))
-            || !available.contains(&process.product)
+        let facts = remaining.remove(i);
+        let process = facts.entry.key;
+        if dirty.contains(&process)
+            || facts.reads.iter().any(|id| dirty.contains(id))
+            || !available.contains(&process)
         {
-            dirty.insert(process.product);
-            selected.push(process.product);
+            dirty.insert(process);
+            selected.push(process);
         }
-        ready.insert(process.product);
+        ready.insert(process);
     }
     Ok(selected)
 }
@@ -140,20 +133,26 @@ impl<T> Checkpoint<T> {
         }
         Id::v5(base, &ids)
     }
-    pub fn revision_id(&self, owner: &str) -> Option<Id> {
+    /// The process's loaded revision.
+    pub fn revision(&self, owner: ProcessId) -> Option<&Arc<Revision<T>>> {
+        self.products.get(owner.owner())
+    }
+    pub fn revision_id(&self, owner: ProcessId) -> Option<Id> {
+        let owner = owner.owner();
         self.products
             .get(owner)
             .map(|r| r.id)
             .or_else(|| self.stored.get(owner).map(|s| s.id))
     }
-    pub fn origin_of(&self, owner: &str) -> Option<&Origin> {
+    pub fn origin_of(&self, owner: ProcessId) -> Option<&Origin> {
+        let owner = owner.owner();
         self.products
             .get(owner)
             .map(|r| &r.origin)
             .or_else(|| self.stored.get(owner).map(|s| &s.origin))
     }
-    pub fn has_product(&self, owner: &str) -> bool {
-        self.products.contains_key(owner) || self.stored.contains_key(owner)
+    pub fn has_product(&self, owner: ProcessId) -> bool {
+        self.products.contains_key(owner.owner()) || self.stored.contains_key(owner.owner())
     }
     pub fn is_empty(&self) -> bool {
         self.products.is_empty() && self.stored.is_empty()
@@ -226,9 +225,9 @@ impl<T: Clone> Checkpoint<T> {
 }
 impl<T> Candidate<T> {
     /// Remove an owner's product, as for a stage that has not been run.
-    pub fn withdraw(&mut self, owner: &str) {
-        let removed_loaded = self.checkpoint.products.remove(owner).is_some();
-        let removed_stored = self.checkpoint.stored.remove(owner).is_some();
+    pub fn withdraw(&mut self, owner: ProcessId) {
+        let removed_loaded = self.checkpoint.products.remove(owner.owner()).is_some();
+        let removed_stored = self.checkpoint.stored.remove(owner.owner()).is_some();
         if removed_loaded || removed_stored {
             self.checkpoint.id = Checkpoint::compute_id(
                 self.base,
@@ -278,26 +277,20 @@ impl<T> Candidate<T> {
 mod tests {
     use super::*;
     #[test]
-    fn independent_stage_can_consume_a_previous_stage_and_only_reroll_its_dependents() {
-        let steps = [
-            Process {
-                product: "biome",
-                reads: &["temperature", "rain"],
-            },
-            Process {
-                product: "rain",
-                reads: &["terrain"],
-            },
-            Process {
-                product: "temperature",
-                reads: &["terrain"],
-            },
+    fn a_changed_process_reruns_with_its_dependents_only_and_needs_its_inputs() {
+        use crate::processes::PROCESSES;
+        use ProcessId::{Elevation, GeologicalProvinces, LandformDefinitions, LandmassTopology};
+        let geology: Vec<_> = PROCESSES.iter().take(4).collect();
+        let existing = [
+            LandmassTopology,
+            GeologicalProvinces,
+            LandformDefinitions,
+            Elevation,
         ];
-        let existing = ["terrain", "rain", "temperature", "biome"];
         assert_eq!(
-            schedule(&steps, &existing, &["rain"]).unwrap(),
-            ["rain", "biome"]
+            schedule(&geology, &existing, &[GeologicalProvinces]).unwrap(),
+            [GeologicalProvinces, LandformDefinitions, Elevation]
         );
-        assert!(schedule(&steps, &[], &[]).is_err());
+        assert!(schedule(&geology[1..], &[], &[]).is_err());
     }
 }

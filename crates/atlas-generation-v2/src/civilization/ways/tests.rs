@@ -197,7 +197,7 @@ fn overland_road_detours_around_dragon_lair_and_protected_zone() {
         ..Default::default()
     };
     let veil = CraftProduct::default();
-    let magic = Magic::from_products(vec![("magic-veil", &veil)]);
+    let magic = Magic::from_products(vec![(crate::processes::ProcessId::MagicVeil, &veil)]);
     let water = WaterNetwork::default();
     let cultures = Cultures::default();
     let realms = Realms::default();
@@ -321,7 +321,7 @@ fn surveyed_causeway_runs_straighter_than_winding_herd_track() {
         ..Default::default()
     };
     let veil = CraftProduct::default();
-    let magic = Magic::from_products(vec![("magic-veil", &veil)]);
+    let magic = Magic::from_products(vec![(crate::processes::ProcessId::MagicVeil, &veil)]);
     let water = WaterNetwork::default();
     let cultures = Cultures::default();
     let realms = Realms::default();
@@ -521,7 +521,7 @@ fn river_route_follows_meander_and_overland_road_places_bridge_and_pass() {
         ..Default::default()
     };
     let veil = CraftProduct::default();
-    let magic = Magic::from_products(vec![("magic-veil", &veil)]);
+    let magic = Magic::from_products(vec![(crate::processes::ProcessId::MagicVeil, &veil)]);
     let cultures = Cultures::default();
     let realms = Realms::default();
 
@@ -656,7 +656,7 @@ fn sea_lane_rounds_headland_and_short_strait_is_ferry() {
         ..Default::default()
     };
     let veil = CraftProduct::default();
-    let magic = Magic::from_products(vec![("magic-veil", &veil)]);
+    let magic = Magic::from_products(vec![(crate::processes::ProcessId::MagicVeil, &veil)]);
     let water = WaterNetwork::default();
     let cultures = Cultures::default();
     let realms = Realms::default();
@@ -780,7 +780,7 @@ fn controls_move_classes_monotonically_and_region_inheritance_deduplicates() {
         wrap: None,
     };
     let veil = CraftProduct::default();
-    let magic = Magic::from_products(vec![("magic-veil", &veil)]);
+    let magic = Magic::from_products(vec![(crate::processes::ProcessId::MagicVeil, &veil)]);
     let water = WaterNetwork::default();
     let cultures = Cultures::default();
 
@@ -962,7 +962,7 @@ fn seam_split_multilinestring_river_and_unpublished_creek_spawn_zero_phantom_bri
         ..Default::default()
     };
     let veil = CraftProduct::default();
-    let magic = Magic::from_products(vec![("magic-veil", &veil)]);
+    let magic = Magic::from_products(vec![(crate::processes::ProcessId::MagicVeil, &veil)]);
     let cultures = Cultures::default();
     let realms = Realms::default();
     let inputs = WaysInputs {

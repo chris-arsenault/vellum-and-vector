@@ -377,10 +377,15 @@ fn the_endemism_control_parts_flyers_across_the_strait_by_the_stated_rule() {
             ..Default::default()
         };
         let b = biota_forested(&d, &c, 3);
+        // The bestiary's creatures spread by their own rule and are left out.
+        let known = |l: Id| {
+            b.taxon(l)
+                .is_some_and(|t| matches!(t.epithet, Epithet::Known(_)))
+        };
         let flyers: Vec<&Species> = b
             .species
             .iter()
-            .filter(|s| s.dispersal == Dispersal::Flight)
+            .filter(|s| s.dispersal == Dispersal::Flight && !known(s.lineage))
             .collect();
         let both = flyers.iter().filter(|s| s.arenas.len() > 1).count();
         let apart = flyers
@@ -471,9 +476,13 @@ fn rare_creatures_keep_lairs_instead_of_ranges() {
     let d = Domain::new(&k, &t, Detail::World, Lineage::of_world(9), &[], &air).unwrap();
     let all = BiotaControls {
         familiar: 1.,
-        include: ["dragon", "gryphon", "unicorn", "treant", "sea serpent"]
-            .map(str::to_owned)
-            .to_vec(),
+        include: vec![
+            Creature::Dragon,
+            Creature::Gryphon,
+            Creature::Unicorn,
+            Creature::Treant,
+            Creature::SeaSerpent,
+        ],
         ..Default::default()
     };
     let regions = natural(&d, None);
@@ -604,12 +613,12 @@ fn continent_wildlife(
 fn dragons(favoured: bool) -> BiotaControls {
     BiotaControls {
         familiar: 1.,
-        include: vec!["dragon".into()],
+        include: vec![Creature::Dragon],
         favoured: if favoured {
             vec![Zone {
                 id: Id::from_name("dragon country"),
                 geometry: rectangle(Bounds(0., 0., 1_000_000., 1_000_000.)),
-                kind: "dragon".into(),
+                kind: Creature::Dragon,
             }]
         } else {
             vec![]
@@ -739,7 +748,7 @@ fn a_dragons_prey_and_lesser_hunters_fall_back_around_its_lairs() {
         ..Default::default()
     };
     let none = BiotaControls {
-        exclude: vec!["dragon".into()],
+        exclude: vec![Creature::Dragon],
         ..dragons(false)
     };
     let region =
@@ -1114,7 +1123,7 @@ fn bestiary_creatures_live_on_their_ground_and_follow_the_familiar_control() {
     };
     let familiar = BiotaControls {
         familiar: 1.,
-        include: vec!["dragon".into()],
+        include: vec![Creature::Dragon],
         ..Default::default()
     };
     let b = biota_with(&d, None, &familiar);
@@ -1140,7 +1149,7 @@ fn bestiary_creatures_live_on_their_ground_and_follow_the_familiar_control() {
         );
     }
     let kept_out = BiotaControls {
-        exclude: vec!["dragon".into()],
+        exclude: vec![Creature::Dragon],
         ..familiar.clone()
     };
     assert!(known(&biota_with(&d, None, &kept_out), "dragon").is_none());
@@ -1185,7 +1194,7 @@ fn an_author_can_favour_a_creature_over_an_area() {
         favoured: vec![Zone {
             id: Id::from_name("dragon country"),
             geometry: rectangle(Bounds(370_000., 20_000., 580_000., 280_000.)),
-            kind: "dragon".into(),
+            kind: Creature::Dragon,
         }],
         ..strange
     };
@@ -2002,11 +2011,11 @@ fn sea_serpents_find_marine_prey_while_unicorns_never_emit_monster_lairs() {
     let biomes = Biomes::generate(&d, &up, 2, &Default::default(), None).unwrap();
     let biota_c = BiotaControls {
         familiar: 1.,
-        include: vec!["sea serpent".into(), "unicorn".into()],
+        include: vec![Creature::SeaSerpent, Creature::Unicorn],
         favoured: vec![Zone {
             id: Id::from_name("serpent-deep"),
             geometry: rectangle(frame),
-            kind: "sea serpent".into(),
+            kind: Creature::SeaSerpent,
         }],
         ..Default::default()
     };

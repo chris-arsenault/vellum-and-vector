@@ -18,9 +18,10 @@ use crate::{
         SaltCraft, VeilCraft,
     },
     geography::Outcome,
-    geology::{Product, FORMS, HEIGHT, LAND, ROCK},
+    geology::Product,
     notables::Notables,
     past::WorldPast,
+    processes::ProcessId as P,
     stage::Revision,
     urban::CityProgram,
 };
@@ -149,17 +150,19 @@ pub fn load_product(
     reattach: Option<TerrainContext>,
 ) -> Result<Revision<Product>, String> {
     let key = stored.pack.key.clone();
-    let value = match stored.origin.owner.as_str() {
-        LAND => Product::Land(Arc::new(geology_climate::load_continents(
+    let owner = &stored.origin.owner;
+    let owner = P::of(owner).ok_or_else(|| format!("Unknown generation product owner {owner}"))?;
+    let value = match owner {
+        P::LandmassTopology => Product::Land(Arc::new(geology_climate::load_continents(
             store, key, slice,
         )?)),
-        ROCK => Product::Rock(Arc::new(geology_climate::load_structure(
+        P::GeologicalProvinces => Product::Rock(Arc::new(geology_climate::load_structure(
             store, key, slice,
         )?)),
-        FORMS => Product::Forms(Arc::new(geology_climate::load_landforms(
+        P::LandformDefinitions => Product::Forms(Arc::new(geology_climate::load_landforms(
             store, key, slice,
         )?)),
-        HEIGHT => {
+        P::Elevation => {
             let ctx = reattach.ok_or("Missing geology context for Terrain")?;
             Product::Height(Arc::new(geology_climate::load_terrain(store, key, ctx)?))
         }
@@ -173,7 +176,7 @@ pub fn load_product(
 }
 
 fn load_outcome(
-    owner: &str,
+    owner: P,
     store: Arc<dyn ByteStore>,
     key: String,
     slice: Option<Bounds>,
@@ -181,83 +184,85 @@ fn load_outcome(
     use civilization_urban as cu;
     use hydrology_ecology_magic as hem;
     match owner {
-        "wind" => Ok(Outcome::Wind(geology_climate::load_wind(
+        P::Wind => Ok(Outcome::Wind(geology_climate::load_wind(
             store, key, slice,
         )?)),
-        "temperature" => Ok(Outcome::Temperature(geology_climate::load_thermal(
+        P::Temperature => Ok(Outcome::Temperature(geology_climate::load_thermal(
             store, key, slice,
         )?)),
-        "moisture" => Ok(Outcome::Moisture(geology_climate::load_moisture(
+        P::Moisture => Ok(Outcome::Moisture(geology_climate::load_moisture(
             store, key, slice,
         )?)),
-        "ocean-circulation" => Ok(Outcome::Currents(geology_climate::load_ocean(
+        P::OceanCirculation => Ok(Outcome::Currents(geology_climate::load_ocean(
             store, key, slice,
         )?)),
-        "magic-sources" => Ok(Outcome::Sources(hem::load_magic_sources(
+        P::MagicSources => Ok(Outcome::Sources(hem::load_magic_sources(
             store, key, slice,
         )?)),
-        "ice" => Ok(Outcome::Ice(hem::load_ice(store, key, slice)?)),
-        "rivers-lakes" => Ok(Outcome::Drainage(hem::load_water(store, key, slice)?)),
-        "magic-fire" => Ok(Outcome::Fire(FireCraft(hem::load_craft(
+        P::Ice => Ok(Outcome::Ice(hem::load_ice(store, key, slice)?)),
+        P::RiversLakes => Ok(Outcome::Drainage(hem::load_water(store, key, slice)?)),
+        P::MagicFire => Ok(Outcome::Fire(FireCraft(hem::load_craft(
             store, key, slice,
         )?))),
-        "magic-aurora" => Ok(Outcome::Aurora(AuroraCraft(hem::load_craft(
+        P::MagicAurora => Ok(Outcome::Aurora(AuroraCraft(hem::load_craft(
             store, key, slice,
         )?))),
-        "magic-pressure" => Ok(Outcome::Pressure(PressureCraft(hem::load_craft(
+        P::MagicPressure => Ok(Outcome::Pressure(PressureCraft(hem::load_craft(
             store, key, slice,
         )?))),
-        "magic-salt" => Ok(Outcome::Salt(SaltCraft(hem::load_craft(
+        P::MagicSalt => Ok(Outcome::Salt(SaltCraft(hem::load_craft(
             store, key, slice,
         )?))),
-        "magic-greenwood" => Ok(Outcome::Greenwood(GreenwoodCraft(hem::load_craft(
+        P::MagicGreenwood => Ok(Outcome::Greenwood(GreenwoodCraft(hem::load_craft(
             store, key, slice,
         )?))),
-        "magic-veil" => Ok(Outcome::Veil(VeilCraft(hem::load_craft(
+        P::MagicVeil => Ok(Outcome::Veil(VeilCraft(hem::load_craft(
             store, key, slice,
         )?))),
-        "magic-barrows" => Ok(Outcome::Barrows(BarrowCraft(hem::load_craft(
+        P::MagicBarrows => Ok(Outcome::Barrows(BarrowCraft(hem::load_craft(
             store, key, slice,
         )?))),
-        "magic-hallowed" => Ok(Outcome::Hallowed(HallowedCraft(hem::load_craft(
+        P::MagicHallowed => Ok(Outcome::Hallowed(HallowedCraft(hem::load_craft(
             store, key, slice,
         )?))),
-        "natural-regions" => Ok(Outcome::Regions(hem::load_regions(store, key, slice)?)),
-        "soils" => Ok(Outcome::Soils(hem::load_soils(store, key)?)),
-        "biomes" => Ok(Outcome::Biomes(hem::load_biomes(store, key, slice)?)),
-        "biogeography" => Ok(Outcome::Biota(hem::load_biota(store, key)?)),
-        "surface-cover" => Ok(Outcome::Cover(hem::load_cover(store, key, slice)?)),
-        "fauna" => Ok(Outcome::Fauna(hem::load_wildlife(store, key, slice)?)),
-        "resources" => Ok(Outcome::Resources(hem::load_resources(store, key, slice)?)),
-        "language-families" => Ok(Outcome::Families(cu::load_languages(store, key, slice)?)),
-        "cultures" => Ok(Outcome::Cultures(cu::load_cultures(store, key, slice)?)),
-        "settlements" => Ok(Outcome::Settlements(cu::load_settlements(
+        P::NaturalRegions => Ok(Outcome::Regions(hem::load_regions(store, key, slice)?)),
+        P::Soils => Ok(Outcome::Soils(hem::load_soils(store, key)?)),
+        P::Biomes => Ok(Outcome::Biomes(hem::load_biomes(store, key, slice)?)),
+        P::Biogeography => Ok(Outcome::Biota(hem::load_biota(store, key)?)),
+        P::SurfaceCover => Ok(Outcome::Cover(hem::load_cover(store, key, slice)?)),
+        P::Fauna => Ok(Outcome::Fauna(hem::load_wildlife(store, key, slice)?)),
+        P::Resources => Ok(Outcome::Resources(hem::load_resources(store, key, slice)?)),
+        P::LanguageFamilies => Ok(Outcome::Families(cu::load_languages(store, key, slice)?)),
+        P::Cultures => Ok(Outcome::Cultures(cu::load_cultures(store, key, slice)?)),
+        P::Settlements => Ok(Outcome::Settlements(cu::load_settlements(
             store, key, slice,
         )?)),
-        "productive-land" => Ok(Outcome::WorkingLand(cu::load_working_land(
+        P::ProductiveLand => Ok(Outcome::WorkingLand(cu::load_working_land(
             store, key, slice,
         )?)),
-        "realms" => Ok(Outcome::Realms(cu::load_realms(store, key, slice)?)),
-        "regional-ways" => Ok(Outcome::Ways(cu::load_ways(store, key, slice)?)),
-        "regional-places" => Ok(Outcome::Places(cu::load_places(store, key, slice)?)),
-        "city-layout" => Ok(Outcome::CityLayout(cu::load_city_layout(
+        P::Realms => Ok(Outcome::Realms(cu::load_realms(store, key, slice)?)),
+        P::RegionalWays => Ok(Outcome::Ways(cu::load_ways(store, key, slice)?)),
+        P::RegionalPlaces => Ok(Outcome::Places(cu::load_places(store, key, slice)?)),
+        P::CityLayout => Ok(Outcome::CityLayout(cu::load_city_layout(
             store, key, slice,
         )?)),
-        "street-layout" => Ok(Outcome::Streets(cu::load_streets(store, key, slice)?)),
-        "local-holdings" => Ok(Outcome::Holdings(cu::load_holdings(store, key, slice)?)),
-        "premises" => Ok(Outcome::Premises(cu::load_premises(store, key, slice)?)),
-        "local-works" => Ok(Outcome::Services(cu::load_services(store, key, slice)?)),
-        "world-past" => Ok(Outcome::Past(cu::load_document::<WorldPast>(store, key)?)),
-        "world-chronicle" => Ok(Outcome::Chronicle(cu::load_document::<WorldChronicle>(
+        P::StreetLayout => Ok(Outcome::Streets(cu::load_streets(store, key, slice)?)),
+        P::LocalHoldings => Ok(Outcome::Holdings(cu::load_holdings(store, key, slice)?)),
+        P::Premises => Ok(Outcome::Premises(cu::load_premises(store, key, slice)?)),
+        P::LocalWorks => Ok(Outcome::Services(cu::load_services(store, key, slice)?)),
+        P::WorldPast => Ok(Outcome::Past(cu::load_document::<WorldPast>(store, key)?)),
+        P::WorldChronicle => Ok(Outcome::Chronicle(cu::load_document::<WorldChronicle>(
             store, key,
         )?)),
-        "economy" => Ok(Outcome::Economy(cu::load_document::<Economy>(store, key)?)),
-        "notables" => Ok(Outcome::Notables(cu::load_document::<Notables>(
+        P::Economy => Ok(Outcome::Economy(cu::load_document::<Economy>(store, key)?)),
+        P::Notables => Ok(Outcome::Notables(cu::load_document::<Notables>(
             store, key,
         )?)),
-        "city-program" => Ok(Outcome::CityProgram(cu::load_document::<CityProgram>(
+        P::CityProgram => Ok(Outcome::CityProgram(cu::load_document::<CityProgram>(
             store, key,
         )?)),
-        unknown => Err(format!("Unknown generation product owner {unknown}")),
+        P::LandmassTopology | P::GeologicalProvinces | P::LandformDefinitions | P::Elevation => {
+            Err(format!("{owner} makes a geology product, not an outcome"))
+        }
     }
 }

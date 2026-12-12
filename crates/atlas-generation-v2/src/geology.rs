@@ -2,49 +2,17 @@ use crate::{
     continents::{CoastControls, Continents, Landmass},
     elevation::{HeightAnchor, Terrain},
     landforms::{Form, FormControls, Landforms},
+    processes::{ProcessId, PROCESSES},
     spatial::valid,
-    stage::{schedule, Candidate, Change, Checkpoint, Origin, Process, Revision},
+    stage::{schedule, Candidate, Change, Checkpoint, Origin, Revision},
     structure::{Province, Structure, StructureControls},
 };
+use atlas_catalogue::Closed;
 use atlas_map::{spatial::SpatialKernel, Bounds, Id};
 use atlas_publication::identity::Lineage;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
-
-pub const LAND: &str = "landmass-topology";
-pub const ROCK: &str = "geological-provinces";
-pub const FORMS: &str = "landform-definitions";
-pub const HEIGHT: &str = "elevation";
-const PROCESSES: [Process; 4] = [
-    Process {
-        product: LAND,
-        reads: &[],
-    },
-    Process {
-        product: ROCK,
-        reads: &[LAND],
-    },
-    Process {
-        product: FORMS,
-        reads: &[LAND, ROCK],
-    },
-    Process {
-        product: HEIGHT,
-        reads: &[LAND, ROCK, FORMS],
-    },
-];
-const WORLD: [&str; 4] = [
-    "world-composition",
-    "continental-provinces",
-    "macro-landforms",
-    "macro-relief",
-];
-const REGION: [&str; 4] = [
-    "regional-coast",
-    "regional-structure",
-    "regional-landforms",
-    "regional-relief",
-];
+use ProcessId::{Elevation, GeologicalProvinces, LandformDefinitions, LandmassTopology};
 /// Local geology shares its owners across outdoor map kinds. Ground and street
 /// publications keep the creator's chosen hex size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -79,7 +47,7 @@ pub struct Instructions {
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
     /// Per-owner rerolls and authoring settings for stages downstream of geology.
-    pub processes: std::collections::BTreeMap<String, crate::processes::ProcessSettings>,
+    pub processes: std::collections::BTreeMap<ProcessId, crate::processes::ProcessSettings>,
     pub scale: crate::scale::Scale,
     #[serde(default)]
     pub geography: Option<crate::scale::Geography>,
@@ -136,7 +104,7 @@ pub fn amend_form(
     amendment: FormAmendment<'_>,
 ) -> Result<Bounds, String> {
     let g = &candidate.checkpoint;
-    if g.products.get(FORMS).map(|p| p.id) != Some(amendment.base) {
+    if g.products.get(LandformDefinitions.owner()).map(|p| p.id) != Some(amendment.base) {
         return Err("The landform amendment is based on an earlier product".into());
     }
     let mut forms = (**g.forms()?).clone();
@@ -153,8 +121,8 @@ pub fn amend_form(
     let support = Bounds(a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3));
     *slot = Arc::new(replacement);
     let forms = Arc::new(forms);
-    let revise = |owner: &str| {
-        let previous = &g.products[owner];
+    let revise = |owner: ProcessId| {
+        let previous = &g.products[owner.owner()];
         Origin {
             producer: amendment.producer.into(),
             base: Some(previous.id),
@@ -166,13 +134,13 @@ pub fn amend_form(
     let form_revision = Revision::create(
         Origin {
             instructions: amendment.instructions,
-            ..revise(FORMS)
+            ..revise(LandformDefinitions)
         },
         Product::Forms(forms.clone()),
     )?;
-    let mut elevation = revise(HEIGHT);
+    let mut elevation = revise(Elevation);
     for input in &mut elevation.inputs {
-        if *input == g.products[FORMS].id {
+        if *input == g.products[LandformDefinitions.owner()].id {
             *input = form_revision.id;
         }
     }
@@ -182,7 +150,11 @@ pub fn amend_form(
     };
     let height_revision = Revision::create(elevation, Product::Height(Arc::new(terrain)))?;
     candidate.install(vec![form_revision, height_revision], |products| {
-        if !products[HEIGHT].origin.inputs.contains(&products[FORMS].id) {
+        if !products[Elevation.owner()]
+            .origin
+            .inputs
+            .contains(&products[LandformDefinitions.owner()].id)
+        {
             return Err("Terrain must consume the edited landform revision".into());
         }
         Ok(())
@@ -190,32 +162,32 @@ pub fn amend_form(
     Ok(support)
 }
 impl Geology {
-    fn value(&self, key: &str) -> Result<&Product, String> {
+    fn value(&self, key: ProcessId) -> Result<&Product, String> {
         self.products
-            .get(key)
+            .get(key.owner())
             .map(|r| &r.value)
-            .ok_or_else(|| format!("Missing geology product {key}"))
+            .ok_or_else(|| format!("Missing geology product {}", key.owner()))
     }
     pub fn land(&self) -> Result<&Arc<Continents>, String> {
-        match self.value(LAND)? {
+        match self.value(LandmassTopology)? {
             Product::Land(p) => Ok(p),
             _ => Err("Invalid land revision".into()),
         }
     }
     pub fn rock(&self) -> Result<&Arc<Structure>, String> {
-        match self.value(ROCK)? {
+        match self.value(GeologicalProvinces)? {
             Product::Rock(p) => Ok(p),
             _ => Err("Invalid structure revision".into()),
         }
     }
     pub fn forms(&self) -> Result<&Arc<Landforms>, String> {
-        match self.value(FORMS)? {
+        match self.value(LandformDefinitions)? {
             Product::Forms(p) => Ok(p),
             _ => Err("Invalid landform revision".into()),
         }
     }
     pub fn terrain(&self) -> Result<&Arc<Terrain>, String> {
-        match self.value(HEIGHT)? {
+        match self.value(Elevation)? {
             Product::Height(p) => Ok(p),
             _ => Err("Invalid elevation revision".into()),
         }
@@ -231,7 +203,8 @@ impl Geology {
         }
     }
     /// Fault in a single product revision from [`crate::store::ByteStore`] if it is still lazy.
-    pub fn ensure_loaded(&mut self, owner: &str) -> Result<(), String> {
+    pub fn ensure_loaded(&mut self, process: ProcessId) -> Result<(), String> {
+        let owner = process.owner();
         if self.products.contains_key(owner) {
             return Ok(());
         }
@@ -242,10 +215,10 @@ impl Geology {
             .backing
             .clone()
             .ok_or_else(|| format!("Missing ByteStore backing for lazy product {owner}"))?;
-        let reattach = if owner == HEIGHT {
-            self.ensure_loaded(LAND)?;
-            self.ensure_loaded(ROCK)?;
-            self.ensure_loaded(FORMS)?;
+        let reattach = if process == Elevation {
+            self.ensure_loaded(LandmassTopology)?;
+            self.ensure_loaded(GeologicalProvinces)?;
+            self.ensure_loaded(LandformDefinitions)?;
             Some(crate::store::ledger::TerrainContext {
                 continents: self.land()?.clone(),
                 structure: self.rock()?.clone(),
@@ -265,37 +238,32 @@ impl Geology {
         self.stored.remove(owner);
         Ok(())
     }
-    /// Ensure the four core geology products (`LAND`, `ROCK`, `FORMS`, `HEIGHT`) are loaded.
+    /// Ensure the four geology products are loaded.
     pub fn ensure_geology_loaded(&mut self) -> Result<(), String> {
-        for owner in [LAND, ROCK, FORMS, HEIGHT] {
+        for owner in ProcessId::GEOLOGY {
             self.ensure_loaded(owner)?;
         }
         Ok(())
     }
-    /// Load only the upstream products declared in `ProcessSpec::reads` for `owner`.
-    pub fn ensure_reads_for(&mut self, owner: &str) -> Result<(), String> {
-        let Some(spec) = crate::processes::PROCESSES.iter().find(|s| s.id == owner) else {
-            return Ok(());
-        };
-        for &dep in spec.reads {
+    /// Load only the upstream products the process declares among its reads.
+    pub fn ensure_reads_for(&mut self, owner: ProcessId) -> Result<(), String> {
+        for &dep in owner.item().reads {
             self.ensure_loaded(dep)?;
         }
         Ok(())
     }
     /// Fault in every remaining lazy product (used before full-map GIS publication or preview).
     pub fn ensure_all_loaded(&mut self) -> Result<(), String> {
-        let keys: Vec<String> = [LAND, ROCK, FORMS, HEIGHT]
-            .into_iter()
-            .map(str::to_owned)
-            .chain(
-                self.stored
-                    .keys()
-                    .filter(|k| !crate::store::ledger::is_geology_owner(k))
-                    .cloned(),
-            )
-            .collect();
-        for key in keys {
-            self.ensure_loaded(&key)?;
+        let mut owners = ProcessId::GEOLOGY.to_vec();
+        for key in self.stored.keys() {
+            let owner = ProcessId::of(key)
+                .ok_or_else(|| format!("Unknown generation product owner {key}"))?;
+            if !owner.is_geology() {
+                owners.push(owner);
+            }
+        }
+        for owner in owners {
+            self.ensure_loaded(owner)?;
         }
         Ok(())
     }
@@ -307,13 +275,14 @@ pub struct Stage<'a> {
     pub settings: &'a Settings,
 }
 impl Stage<'_> {
-    pub fn instruction(&self, i: usize) -> Result<Id, String> {
+    /// The identity of the author controls a geology process runs with.
+    pub fn instruction(&self, process: ProcessId) -> Result<Id, String> {
         let s = self.settings;
         let pins = &s.instructions;
-        let bytes = match i {
-            0 => serde_json::to_vec(&(&s.coasts, &pins.land, &pins.adopted_coasts)),
-            1 => serde_json::to_vec(&(&s.structure, &pins.provinces)),
-            2 => serde_json::to_vec(&(&s.landforms, &pins.forms)),
+        let bytes = match process {
+            LandmassTopology => serde_json::to_vec(&(&s.coasts, &pins.land, &pins.adopted_coasts)),
+            GeologicalProvinces => serde_json::to_vec(&(&s.structure, &pins.provinces)),
+            LandformDefinitions => serde_json::to_vec(&(&s.landforms, &pins.forms)),
             _ => serde_json::to_vec(&(s.roughness, &pins.heights)),
         }
         .map_err(|e| e.to_string())?;
@@ -324,7 +293,7 @@ impl Stage<'_> {
         let declarations = pins
             .declarations
             .iter()
-            .filter(|d| d.outcome.owner() == PROCESSES[i].product)
+            .filter(|d| d.outcome.owner() == process)
             .collect::<Vec<_>>();
         if !declarations.is_empty() {
             bytes.extend(serde_json::to_vec(&declarations).map_err(|e| e.to_string())?);
@@ -371,37 +340,41 @@ impl Stage<'_> {
             pin.validate()?;
         }
         let mut candidate = base.branch();
-        let (start, strategies): (usize, &[_]) = if s.local.is_some() {
+        let regional = self.parent.is_some() || s.instructions.adopted_region;
+        let run: Vec<_> = PROCESSES
+            .iter()
+            .filter(|p| p.entry.key.is_geology())
+            .filter_map(|p| Some((p, p.strategy(s.local, regional, false)?)))
+            .collect();
+        if s.local.is_some() {
             let parent = self
                 .parent
                 .ok_or("Local geology needs an accepted parent")?;
-            for owner in [LAND, ROCK] {
-                let revision = parent
-                    .products
-                    .get(owner)
-                    .ok_or("Missing inherited geology")?;
+            // A local map inherits the geology processes that do not run at its scale.
+            for owner in ProcessId::GEOLOGY {
+                if run.iter().any(|(p, _)| p.entry.key == owner) {
+                    continue;
+                }
+                let revision = parent.revision(owner).ok_or("Missing inherited geology")?;
                 candidate
                     .checkpoint
                     .products
-                    .insert(owner.into(), revision.clone());
+                    .insert(owner.owner().into(), revision.clone());
             }
-            (2, &["local-landforms", "local-terrain"])
-        } else if self.parent.is_some() || s.instructions.adopted_region {
-            (0, &REGION)
-        } else {
-            (0, &WORLD)
-        };
-        let mut origins = vec![];
+        }
+        let mut origins = std::collections::BTreeMap::new();
         let mut changed = vec![];
-        for (i, p) in PROCESSES.iter().enumerate().skip(start) {
+        for &(p, strategy) in &run {
+            let process = p.entry.key;
+            let i = process.ordinal();
             // An unchanged roll keeps the actual seed pinned in the accepted product.
             let seed = previous_settings
                 .filter(|old| old.seed == s.seed && old.rolls[i] == s.rolls[i])
-                .and_then(|_| base.origin_of(p.product))
+                .and_then(|_| base.origin_of(process))
                 .map_or_else(
                     || {
                         u64::from(
-                            crate::chance::Chance::named(s.seed, p.product)
+                            crate::chance::Chance::named(s.seed, process.owner())
                                 .nth(s.rolls[i] as i32)
                                 .seed() as u32,
                         )
@@ -410,50 +383,51 @@ impl Stage<'_> {
                 );
             let origin = Origin {
                 notices: Default::default(),
-                owner: p.product.into(),
-                producer: p.product.into(),
-                strategy: strategies[i - start].into(),
+                owner: process.owner().into(),
+                producer: process.owner().into(),
+                strategy: strategy.into(),
                 seed,
-                instructions: self.instruction(i)?,
+                instructions: self.instruction(process)?,
                 inputs: self
                     .parent
-                    .and_then(|parent| parent.revision_id(p.product))
+                    .and_then(|parent| parent.revision_id(process))
                     .map(|id| vec![id])
                     .unwrap_or_default(),
                 base: None,
-                cause: if i == 0 {
+                cause: if process == LandmassTopology {
                     s.instructions.adopted_coasts.as_ref().map(|m| m.revision)
                 } else {
                     None
                 },
                 change: Change::Whole,
             };
-            if base.origin_of(p.product).is_none_or(|o| {
+            if base.origin_of(process).is_none_or(|o| {
                 o.seed != seed
                     || o.instructions != origin.instructions
                     || o.strategy != origin.strategy
                     || !o.inputs.starts_with(&origin.inputs)
             }) {
-                changed.push(p.product);
+                changed.push(process);
             }
-            origins.push(origin);
+            origins.insert(process, origin);
         }
-        let available: Vec<String> = candidate
+        let available: Vec<ProcessId> = candidate
             .checkpoint
             .products
             .keys()
             .chain(candidate.checkpoint.stored.keys())
-            .cloned()
+            .filter_map(|owner| ProcessId::of(owner))
             .collect();
-        let available_refs: Vec<&str> = available.iter().map(String::as_str).collect();
-        for owner in schedule(&PROCESSES[start..], &available_refs, &changed)? {
-            let i = PROCESSES.iter().position(|p| p.product == owner).unwrap();
-            let mut origin = origins[i - start].clone();
-            for input in PROCESSES[i].reads {
+        let processes: Vec<_> = run.iter().map(|&(p, _)| p).collect();
+        for owner in schedule(&processes, &available, &changed)? {
+            let mut origin = origins[&owner].clone();
+            for &input in owner.item().reads {
                 candidate.checkpoint.ensure_loaded(input)?;
-                origin.inputs.push(candidate.checkpoint.products[*input].id);
+                origin
+                    .inputs
+                    .push(candidate.checkpoint.products[input.owner()].id);
             }
-            let mut value = self.produce(kernel, &candidate.checkpoint, i, origin.seed)?;
+            let mut value = self.produce(kernel, &candidate.checkpoint, owner, origin.seed)?;
             origin.notices = self.realize_declarations(
                 kernel,
                 &candidate.checkpoint,
@@ -541,7 +515,7 @@ impl Stage<'_> {
         &self,
         k: &dyn SpatialKernel,
         g: &Geology,
-        i: usize,
+        process: ProcessId,
         seed: u64,
     ) -> Result<Product, String> {
         let s = self.settings;
@@ -551,9 +525,9 @@ impl Stage<'_> {
                 .map(|f| crate::spatial::Boundary::new(k, f))
                 .transpose()
         };
-        Ok(match i {
-            0 => self.continents(k, seed)?,
-            1 => {
+        Ok(match process {
+            LandmassTopology => self.continents(k, seed)?,
+            GeologicalProvinces => {
                 let mut rock = if let Some(p) = self.parent {
                     let parent = p.rock()?;
                     let images = self
@@ -586,7 +560,7 @@ impl Stage<'_> {
                 rock.adopt(k, &pins.provinces, g.land()?)?;
                 Product::Rock(Arc::new(rock))
             }
-            2 => {
+            LandformDefinitions => {
                 let mut forms = if s.local.is_some() {
                     let p = self.parent.ok_or("Local landforms need a parent")?;
                     Landforms::local(k, self.frame, edge()?.as_ref(), p, seed, s)?

@@ -146,14 +146,9 @@ impl Stage<'_> {
                     .cloned()
                     .collect();
                 let reference = |id| {
-                    [
-                        crate::geology::LAND,
-                        crate::geology::ROCK,
-                        crate::geology::FORMS,
-                        crate::geology::HEIGHT,
-                    ]
-                    .into_iter()
-                    .find_map(|owner| g.products.get(owner)?.value.feature_geometry(id))
+                    ProcessId::GEOLOGY
+                        .into_iter()
+                        .find_map(|owner| g.revision(owner)?.value.feature_geometry(id))
                 };
                 let mut network = WaterNetwork::generate_with_intents(
                     &domain,

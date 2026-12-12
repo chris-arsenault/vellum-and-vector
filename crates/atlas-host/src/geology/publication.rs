@@ -3,7 +3,8 @@ use crate::authored_maps::{
     catalogue_of, descriptor, publish_terrain, vocabulary, AuthoredProfile, NewMapRequest,
 };
 use atlas_generation_v2::{
-    geology::{Geology, LocalScale, Settings, FORMS, HEIGHT, LAND, ROCK},
+    geology::{Geology, LocalScale, Settings},
+    processes::ProcessId,
     spatial::{at, Sample},
     summits::SummitWorkspace,
 };
@@ -401,17 +402,26 @@ fn records(
         });
         Ok(())
     };
+    let land_owner = ProcessId::LandmassTopology.owner();
+    let rock_owner = ProcessId::GeologicalProvinces.owner();
     let land = g.effective_land(k)?;
     for m in &land.land {
         let affinity = land_facts(m);
-        add(m.id, "landmasses", "landmass", &m.geometry, LAND, affinity)?;
+        add(
+            m.id,
+            "landmasses",
+            "landmass",
+            &m.geometry,
+            land_owner,
+            affinity,
+        )?;
         if let Some(coast) = m.coastline(k, coords)? {
             add(
                 Id::v5(m.id, b"coastline"),
                 "landmasses",
                 "coastline",
                 &coast,
-                LAND,
+                land_owner,
                 json!({}),
             )?;
         }
@@ -426,7 +436,7 @@ fn records(
             "oceans",
             "ocean",
             &water.geometry,
-            LAND,
+            land_owner,
             json!({"openOcean":water.open,"setting":if water.open {"open-ocean"}else{"inland-sea"}}),
         )?;
     }
@@ -436,7 +446,7 @@ fn records(
             "geology",
             "province",
             &p.geometry,
-            ROCK,
+            rock_owner,
             json!({"crust":p.crust,"bearing":p.bearing}),
         )?;
         for e in &p.corridors.edges {
@@ -451,7 +461,7 @@ fn records(
                 "faults",
                 &format!("{:?}", e.attribute).to_lowercase(),
                 &line,
-                ROCK,
+                rock_owner,
                 json!({"province":p.id}),
             )?;
         }
@@ -462,7 +472,7 @@ fn records(
             "faults",
             belt.kind.name(),
             &belt.geometry(),
-            ROCK,
+            rock_owner,
             json!({"system":belt.system,"widthMetres":belt.width}),
         )?;
     }
@@ -540,7 +550,14 @@ fn record_forms(
 ) -> Result<(), String> {
     for f in &g.forms()?.forms {
         let facts = form_facts(f, surface, fidelity)?;
-        add(f.id, "geology", f.kind.name(), &f.geometry(), FORMS, facts)?;
+        add(
+            f.id,
+            "geology",
+            f.kind.name(),
+            &f.geometry(),
+            ProcessId::LandformDefinitions.owner(),
+            facts,
+        )?;
         if !f.kind.summited() {
             continue;
         }
@@ -554,7 +571,7 @@ fn record_forms(
             &Geometry::Point {
                 coordinates: Position::XY(point),
             },
-            HEIGHT,
+            ProcessId::Elevation.owner(),
             json!({"landform":f.id,"heightMetres":height,"prominenceMetres":prominence}),
         )?;
     }
@@ -734,7 +751,7 @@ pub fn write_pending(
             epoch: None,
             feature_ids: g
                 .changed_surfaces()
-                .find(|(owner, _)| *owner == revision.origin.producer)
+                .find(|(owner, _)| owner.owner() == revision.origin.producer)
                 .map(|(_, ops)| ops.into_iter().map(|(id, _)| id).collect())
                 .unwrap_or_default(),
             attributes: BTreeMap::from([("lineage".into(), json!(revision.origin))]),
@@ -812,7 +829,7 @@ fn publish_climate(
     coverage: Option<&[bool]>,
 ) -> io::Result<()> {
     use atlas_generation_v2::{
-        climate::{ClimateBand, Moisture, Ocean, Thermal, Wind},
+        climate::{Moisture, Ocean, Thermal, Wind, CLIMATE_BANDS},
         geography::Owned,
     };
     // Climate rasters exist once the climate stage has run.
@@ -824,8 +841,9 @@ fn publish_climate(
     ) else {
         return Ok(());
     };
-    for band in ClimateBand::ALL {
-        let definition = band.definition();
+    for facts in CLIMATE_BANDS.iter() {
+        let band = facts.entry.key;
+        let definition = facts.definition();
         let name = definition.name.clone();
         let id = format!("climate:{}", definition.id);
         let encoded = atlas_publication::heightmap::encode_field(

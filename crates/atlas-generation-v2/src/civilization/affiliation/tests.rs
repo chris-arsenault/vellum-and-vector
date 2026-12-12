@@ -146,7 +146,7 @@ fn make_settlement(
 }
 
 fn empty_magic<'a>(veil: &'a CraftProduct) -> Magic<'a> {
-    Magic::from_products(vec![("magic-veil", veil)])
+    Magic::from_products(vec![(crate::processes::ProcessId::MagicVeil, veil)])
 }
 
 #[allow(clippy::too_many_arguments)]

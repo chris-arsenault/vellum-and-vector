@@ -24,7 +24,7 @@ use crate::{
     magic_foundations::{MagicSources, SourceControls},
     notables::{NotableControls, Notables},
     past::{PastControls, WorldPast},
-    processes::{ProcessPanel, ProcessSpec, PROCESSES},
+    processes::{ProcessFacts, ProcessId, ProcessPanel, PROCESSES},
     stage::{Candidate, Change, Origin, ProcessFeature, Revision},
     street::{
         AccessNetwork, HoldingControls, Holdings, LocalWorks, Premises, PremisesControls,
@@ -55,46 +55,26 @@ pub struct StageStatus {
     pub run: bool,
 }
 
-fn is_earthwork_owner(id: &str) -> bool {
-    matches!(
-        id,
-        "rivers-lakes"
-            | "magic-fire"
-            | "magic-aurora"
-            | "magic-pressure"
-            | "magic-salt"
-            | "magic-greenwood"
-            | "magic-veil"
-            | "magic-barrows"
-            | "magic-hallowed"
-            | "settlements"
-            | "regional-ways"
-            | "city-layout"
-            | "street-layout"
-            | "local-holdings"
-            | "local-works"
-    )
-}
-
 fn ensure_effective_height(
     k: &dyn SpatialKernel,
     checkpoint: &mut Geology,
-    spec_id: &str,
+    process: ProcessId,
 ) -> Result<Option<atlas_map::Id>, String> {
-    for prev in PROCESSES.iter().take_while(|p| p.id != spec_id) {
-        if checkpoint.has_product(prev.id) && is_earthwork_owner(prev.id) {
-            checkpoint.ensure_loaded(prev.id)?;
+    for prev in PROCESSES.iter().take_while(|p| p.entry.key < process) {
+        if prev.earthworks && checkpoint.has_product(prev.entry.key) {
+            checkpoint.ensure_loaded(prev.entry.key)?;
         }
     }
-    checkpoint.ensure_loaded(crate::geology::HEIGHT)?;
+    checkpoint.ensure_loaded(ProcessId::Elevation)?;
     Ok(checkpoint
         .terrain_revisions(k)?
         .into_iter()
-        .rfind(|r| order(&r.origin.producer) < order(spec_id))
+        .rfind(|r| process_of(&r.origin.producer) < process)
         .map(|r| r.id))
 }
 
-fn inherit_parent_product(parent: &Geology, candidate: &mut Candidate<Product>, owner: &str) {
+fn inherit_parent_product(parent: &Geology, candidate: &mut Candidate<Product>, owner: ProcessId) {
+    let owner = owner.owner();
     if let Some(revision) = parent.products.get(owner) {
         candidate
             .checkpoint
@@ -146,19 +126,12 @@ fn outcome_notices(outcome: &Outcome) -> std::collections::BTreeMap<atlas_map::I
     }
 }
 
-fn order(owner: &str) -> usize {
-    PROCESSES
-        .iter()
-        .position(|p| p.id == owner)
-        .expect("registered outcome owner")
-}
-/// Whether `prod_owner` runs before process index `cutoff`: geology products (not in
-/// `PROCESSES`) always precede every post-geology process.
-fn precedes(prod_owner: &str, cutoff: usize) -> bool {
-    PROCESSES
-        .iter()
-        .position(|p| p.id == prod_owner)
-        .is_none_or(|pos| pos < cutoff)
+/// The process a product's owner text names.
+///
+/// # Panics
+/// When the text names no process: every product is made by one.
+fn process_of(owner: &str) -> ProcessId {
+    ProcessId::of(owner).unwrap_or_else(|| panic!("{owner} is not a registered process"))
 }
 struct CandidateInputs {
     lineage: Lineage,
@@ -168,16 +141,17 @@ struct CandidateInputs {
 
 /// Each owner selects its own serializable representation and authoring controls.
 pub trait Owned: Sized {
-    const ID: &'static str;
+    const ID: ProcessId;
     type Controls: Default + Serialize + DeserializeOwned;
     fn get(checkpoint: &Geology) -> Option<&Self>;
     fn require(checkpoint: &Geology) -> Result<&Self, String> {
-        Self::get(checkpoint).ok_or_else(|| format!("Missing upstream revision for {}", Self::ID))
+        Self::get(checkpoint)
+            .ok_or_else(|| format!("Missing upstream revision for {}", Self::ID.owner()))
     }
 }
 
 macro_rules! outcomes {
-    ($($variant:ident($ty:ty, $controls:ty) => $id:literal),+ $(,)?) => {
+    ($($variant:ident($ty:ty, $controls:ty) => $id:ident),+ $(,)?) => {
         #[derive(Clone, Debug, Serialize, Deserialize)]
         pub enum Outcome {
             $($variant($ty)),+
@@ -191,10 +165,10 @@ macro_rules! outcomes {
             }
         }
         $(impl Owned for $ty {
-            const ID: &'static str = $id;
+            const ID: ProcessId = ProcessId::$id;
             type Controls = $controls;
             fn get(checkpoint: &Geology) -> Option<&Self> {
-                match &checkpoint.products.get($id)?.value {
+                match &checkpoint.revision(ProcessId::$id)?.value {
                     Product::Geography(product) => match product.as_ref() {
                         Outcome::$variant(value) => Some(value),
                         _ => None,
@@ -203,61 +177,63 @@ macro_rules! outcomes {
                 }
             }
         })+
-        fn defaults(owner: &str) -> Result<Value, String> {
+        fn defaults(owner: ProcessId) -> Result<Value, String> {
             match owner {
-                $($id => serde_json::to_value(<$controls>::default()).map_err(|e| e.to_string()),)+
-                _ => Err(format!("Unknown generation process {owner}")),
+                $(ProcessId::$id => serde_json::to_value(<$controls>::default())
+                    .map_err(|e| e.to_string()),)+
+                _ => Err(format!("{} has no authoring controls", owner.owner())),
             }
         }
-        pub fn canonical_controls(owner: &str, value: Value) -> Result<Value, String> {
+        pub fn canonical_controls(owner: ProcessId, value: Value) -> Result<Value, String> {
             match owner {
-                $($id => serde_json::from_value::<$controls>(value)
-                    .and_then(serde_json::to_value).map_err(|e| format!("{} settings: {e}", $id)),)+
-                _ => Err(format!("Unknown generation process {owner}")),
+                $(ProcessId::$id => serde_json::from_value::<$controls>(value)
+                    .and_then(serde_json::to_value)
+                    .map_err(|e| format!("{} settings: {e}", owner.owner())),)+
+                _ => Err(format!("{} has no authoring controls", owner.owner())),
             }
         }
     };
 }
 outcomes! {
-    Sources(MagicSources, SourceControls) => "magic-sources",
-    Past(WorldPast, PastControls) => "world-past",
-    Temperature(Thermal, ThermalControls) => "temperature",
-    Currents(Ocean, CurrentControls) => "ocean-circulation",
-    Wind(Wind, WindControls) => "wind",
-    Moisture(Moisture, MoistureControls) => "moisture",
-    Ice(IceGeography, IceControls) => "ice",
-    Drainage(WaterNetwork, WaterControls) => "rivers-lakes",
-    Families(LanguageFamilies, LanguageControls) => "language-families",
-    Fire(FireCraft, CraftControls) => "magic-fire",
-    Aurora(AuroraCraft, CraftControls) => "magic-aurora",
-    Pressure(PressureCraft, CraftControls) => "magic-pressure",
-    Salt(SaltCraft, CraftControls) => "magic-salt",
-    Regions(NaturalRegions, RegionControls) => "natural-regions",
-    Soils(Soils, SoilControls) => "soils",
-    Biomes(Biomes, BiomeControls) => "biomes",
-    Greenwood(GreenwoodCraft, CraftControls) => "magic-greenwood",
-    Veil(VeilCraft, CraftControls) => "magic-veil",
-    Biota(Biota, BiotaControls) => "biogeography",
-    Cover(Cover, CoverControls) => "surface-cover",
-    Fauna(Wildlife, FaunaControls) => "fauna",
-    Resources(Resources, ResourceControls) => "resources",
-    Chronicle(WorldChronicle, ChronicleControls) => "world-chronicle",
-    Settlements(Settlements, SettlementControls) => "settlements",
-    WorkingLand(WorkingLand, LandUseControls) => "productive-land",
-    Economy(Economy, EconomyControls) => "economy",
-    Cultures(Cultures, CultureControls) => "cultures",
-    Realms(Realms, RealmControls) => "realms",
-    Ways(RegionalWays, WayControls) => "regional-ways",
-    Places(RegionalPlaces, PlaceControls) => "regional-places",
-    Barrows(BarrowCraft, CraftControls) => "magic-barrows",
-    Hallowed(HallowedCraft, CraftControls) => "magic-hallowed",
-    Notables(Notables, NotableControls) => "notables",
-    CityProgram(CityProgram, ProgramControls) => "city-program",
-    CityLayout(CityLayout, LayoutControls) => "city-layout",
-    Streets(AccessNetwork, StreetControls) => "street-layout",
-    Holdings(Holdings, HoldingControls) => "local-holdings",
-    Premises(Premises, PremisesControls) => "premises",
-    Services(LocalWorks, ServiceControls) => "local-works",
+    Sources(MagicSources, SourceControls) => MagicSources,
+    Past(WorldPast, PastControls) => WorldPast,
+    Temperature(Thermal, ThermalControls) => Temperature,
+    Currents(Ocean, CurrentControls) => OceanCirculation,
+    Wind(Wind, WindControls) => Wind,
+    Moisture(Moisture, MoistureControls) => Moisture,
+    Ice(IceGeography, IceControls) => Ice,
+    Drainage(WaterNetwork, WaterControls) => RiversLakes,
+    Families(LanguageFamilies, LanguageControls) => LanguageFamilies,
+    Fire(FireCraft, CraftControls) => MagicFire,
+    Aurora(AuroraCraft, CraftControls) => MagicAurora,
+    Pressure(PressureCraft, CraftControls) => MagicPressure,
+    Salt(SaltCraft, CraftControls) => MagicSalt,
+    Regions(NaturalRegions, RegionControls) => NaturalRegions,
+    Soils(Soils, SoilControls) => Soils,
+    Biomes(Biomes, BiomeControls) => Biomes,
+    Greenwood(GreenwoodCraft, CraftControls) => MagicGreenwood,
+    Veil(VeilCraft, CraftControls) => MagicVeil,
+    Biota(Biota, BiotaControls) => Biogeography,
+    Cover(Cover, CoverControls) => SurfaceCover,
+    Fauna(Wildlife, FaunaControls) => Fauna,
+    Resources(Resources, ResourceControls) => Resources,
+    Chronicle(WorldChronicle, ChronicleControls) => WorldChronicle,
+    Settlements(Settlements, SettlementControls) => Settlements,
+    WorkingLand(WorkingLand, LandUseControls) => ProductiveLand,
+    Economy(Economy, EconomyControls) => Economy,
+    Cultures(Cultures, CultureControls) => Cultures,
+    Realms(Realms, RealmControls) => Realms,
+    Ways(RegionalWays, WayControls) => RegionalWays,
+    Places(RegionalPlaces, PlaceControls) => RegionalPlaces,
+    Barrows(BarrowCraft, CraftControls) => MagicBarrows,
+    Hallowed(HallowedCraft, CraftControls) => MagicHallowed,
+    Notables(Notables, NotableControls) => Notables,
+    CityProgram(CityProgram, ProgramControls) => CityProgram,
+    CityLayout(CityLayout, LayoutControls) => CityLayout,
+    Streets(AccessNetwork, StreetControls) => StreetLayout,
+    Holdings(Holdings, HoldingControls) => LocalHoldings,
+    Premises(Premises, PremisesControls) => Premises,
+    Services(LocalWorks, ServiceControls) => LocalWorks,
 }
 
 impl Outcome {
@@ -310,12 +286,13 @@ impl Outcome {
 impl Stage<'_> {
     pub fn inherited_magic_settings(
         &self,
-    ) -> Result<std::collections::BTreeMap<String, crate::processes::ProcessSettings>, String> {
+    ) -> Result<std::collections::BTreeMap<ProcessId, crate::processes::ProcessSettings>, String>
+    {
         let mut child = std::collections::BTreeMap::new();
         if self
             .settings
             .processes
-            .get(MagicSources::ID)
+            .get(&MagicSources::ID)
             .and_then(|s| s.controls.as_ref())
             .is_some()
         {
@@ -323,7 +300,7 @@ impl Stage<'_> {
             sources.requests.clear();
             sources.pins.clear();
             child.insert(
-                MagicSources::ID.into(),
+                MagicSources::ID,
                 crate::processes::ProcessSettings {
                     roll: 0,
                     controls: Some(serde_json::to_value(sources).map_err(|e| e.to_string())?),
@@ -345,7 +322,7 @@ impl Stage<'_> {
             let Some(value) = self
                 .settings
                 .processes
-                .get(craft)
+                .get(&craft)
                 .and_then(|s| s.controls.clone())
             else {
                 continue;
@@ -357,7 +334,7 @@ impl Stage<'_> {
                 ..Default::default()
             };
             child.insert(
-                craft.into(),
+                craft,
                 crate::processes::ProcessSettings {
                     roll: 0,
                     controls: Some(serde_json::to_value(inherited).map_err(|e| e.to_string())?),
@@ -367,15 +344,16 @@ impl Stage<'_> {
         Ok(child)
     }
     /// The stages after geology this map runs, in order, each with the owners it runs.
-    pub fn process_stages(&self) -> Vec<(&'static str, Vec<&'static str>)> {
-        let mut stages: Vec<(&'static str, Vec<&'static str>)> = vec![];
-        for spec in PROCESSES {
+    pub fn process_stages(&self) -> Vec<(&'static str, Vec<ProcessId>)> {
+        let mut stages: Vec<(&'static str, Vec<ProcessId>)> = vec![];
+        for spec in ProcessId::after_geology() {
             if self.strategy(spec, false).is_none() && self.strategy(spec, true).is_none() {
                 continue;
             }
+            let id = spec.entry.key;
             match stages.last_mut() {
-                Some((name, owners)) if *name == spec.stage => owners.push(spec.id),
-                _ => stages.push((spec.stage, vec![spec.id])),
+                Some((name, owners)) if *name == spec.stage => owners.push(id),
+                _ => stages.push((spec.stage, vec![id])),
             }
         }
         stages
@@ -389,14 +367,7 @@ impl Stage<'_> {
                 "Continental geology"
             }
             .into(),
-            owners: [
-                crate::geology::LAND,
-                crate::geology::ROCK,
-                crate::geology::FORMS,
-                crate::geology::HEIGHT,
-            ]
-            .map(String::from)
-            .into(),
+            owners: ProcessId::GEOLOGY.map(|p| p.owner().into()).into(),
             run: true,
         };
         let later = self
@@ -405,21 +376,21 @@ impl Stage<'_> {
             .enumerate()
             .map(|(i, (name, owners))| StageStatus {
                 name: name.into(),
-                owners: owners.into_iter().map(String::from).collect(),
+                owners: owners.into_iter().map(|p| p.owner().into()).collect(),
                 run: i < self.settings.through,
             });
         std::iter::once(geology).chain(later).collect()
     }
     /// The number of stages after geology that a change to `owner` leaves run: the stage
     /// that owns it stays, every later one returns to pending. Geology leaves none.
-    pub fn reach_after_change(&self, owner: &str) -> usize {
+    pub fn reach_after_change(&self, owner: ProcessId) -> usize {
         let index = self
             .process_stages()
             .iter()
             .position(|(_, owners)| owners.contains(&owner));
         index.map_or(0, |i| (i + 1).min(self.settings.through))
     }
-    fn strategy(&self, spec: &ProcessSpec, district: bool) -> Option<&'static str> {
+    fn strategy(&self, spec: &ProcessFacts, district: bool) -> Option<&'static str> {
         spec.strategy(
             self.settings.local,
             self.parent.is_some() || self.settings.instructions.adopted_region,
@@ -427,10 +398,10 @@ impl Stage<'_> {
         )
     }
     pub fn panels(&self, g: &Geology) -> Result<Vec<ProcessPanel>, String> {
-        PROCESSES
-            .iter()
+        ProcessId::after_geology()
             .filter_map(|spec| {
-                let origin = g.origin_of(spec.id)?;
+                let id = spec.entry.key;
+                let origin = g.origin_of(id)?;
                 let strategy = [false, true]
                     .into_iter()
                     .filter_map(|district| self.strategy(spec, district))
@@ -438,14 +409,14 @@ impl Stage<'_> {
                 let controls = self
                     .settings
                     .processes
-                    .get(spec.id)
+                    .get(&id)
                     .and_then(|s| s.controls.clone());
                 Some(
                     controls
-                        .map_or_else(|| defaults(spec.id), Ok)
+                        .map_or_else(|| defaults(id), Ok)
                         .map(|controls| ProcessPanel {
-                            owner: spec.id.into(),
-                            name: spec.name.into(),
+                            owner: id.owner().into(),
+                            name: spec.entry.name.into(),
                             stage: spec.stage.into(),
                             strategy: strategy.into(),
                             controls,
@@ -460,11 +431,11 @@ impl Stage<'_> {
         match self
             .settings
             .processes
-            .get(T::ID)
+            .get(&T::ID)
             .and_then(|s| s.controls.as_ref())
         {
             Some(value) => serde_json::from_value(value.clone())
-                .map_err(|e| format!("{} controls: {e}", T::ID)),
+                .map_err(|e| format!("{} controls: {e}", T::ID.owner())),
             None => Ok(Default::default()),
         }
     }
@@ -486,38 +457,31 @@ impl Stage<'_> {
         let mut effective_height = None;
         let district = self.captured_district(k)?;
         let stages = self.process_stages();
-        for spec in PROCESSES {
+        for spec in ProcessId::after_geology() {
+            let id = spec.entry.key;
             let stage = stages.iter().position(|(name, _)| *name == spec.stage);
-            let parent_id = self.parent.and_then(|g| g.revision_id(spec.id));
+            let parent_id = self.parent.and_then(|g| g.revision_id(id));
             let Some(strategy) = self.strategy(spec, district) else {
                 if let Some(parent) = self.parent {
-                    inherit_parent_product(parent, candidate, spec.id);
+                    inherit_parent_product(parent, candidate, id);
                 }
                 continue;
             };
             // Generation pauses after each stage; a stage not yet run has no products.
             if stage.is_none_or(|i| i >= self.settings.through) {
-                candidate.withdraw(spec.id);
+                candidate.withdraw(id);
                 continue;
             }
-            if matches!(
-                spec.id,
-                "rivers-lakes"
-                    | "magic-manifestations"
-                    | "soils"
-                    | "city-program"
-                    | "local-holdings"
-                    | "local-works"
-            ) {
-                effective_height = ensure_effective_height(k, &mut candidate.checkpoint, spec.id)?;
+            if spec.on_worked_ground {
+                effective_height = ensure_effective_height(k, &mut candidate.checkpoint, id)?;
             }
-            let settings = self.settings.processes.get(spec.id);
-            let seed = Chance::named(self.settings.seed, spec.id)
+            let settings = self.settings.processes.get(&id);
+            let seed = Chance::named(self.settings.seed, id.owner())
                 .about(&lineage.area.to_bytes())
                 .nth(settings.map_or(0, |s| s.roll) as i32)
                 .seed() as u32;
             let mut instructions = lineage.made(
-                spec.id.as_bytes(),
+                id.owner().as_bytes(),
                 &serde_json::to_vec(&(
                     self.settings.scale,
                     self.settings.geography,
@@ -531,13 +495,13 @@ impl Stage<'_> {
                 .instructions
                 .declarations
                 .iter()
-                .filter(|d| d.outcome.owner() == spec.id)
+                .filter(|d| d.outcome.owner() == id)
                 .collect();
             if !declarations.is_empty() {
                 let bytes = serde_json::to_vec(&declarations).map_err(|e| e.to_string())?;
                 instructions = atlas_map::Id::v5(instructions, &bytes);
             }
-            let inherited_working_land = (spec.id == Cover::ID && self.settings.local.is_some())
+            let inherited_working_land = (id == Cover::ID && self.settings.local.is_some())
                 .then(|| self.parent?.revision_id(WorkingLand::ID))
                 .flatten();
             let inputs: Vec<_> = parent_id
@@ -546,13 +510,13 @@ impl Stage<'_> {
                 .chain(
                     spec.reads
                         .iter()
-                        .filter_map(|owner| match (*owner, effective_height) {
-                            (crate::geology::HEIGHT, Some(id)) => Some(id),
+                        .filter_map(|&owner| match (owner, effective_height) {
+                            (ProcessId::Elevation, Some(id)) => Some(id),
                             _ => candidate.checkpoint.revision_id(owner),
                         }),
                 )
                 .collect();
-            if candidate.checkpoint.origin_of(spec.id).is_some_and(|o| {
+            if candidate.checkpoint.origin_of(id).is_some_and(|o| {
                 o.strategy == strategy
                     && o.seed == u64::from(seed)
                     && o.instructions == instructions
@@ -560,18 +524,18 @@ impl Stage<'_> {
             }) {
                 continue;
             }
-            // Fault in ONLY the upstream products declared in `ProcessSpec::reads` for this process.
-            candidate.checkpoint.ensure_reads_for(spec.id)?;
-            if matches!(spec.id, Thermal::ID | Ocean::ID | Wind::ID | Moisture::ID) {
+            // Fault in ONLY the upstream products this process declares among its reads.
+            candidate.checkpoint.ensure_reads_for(id)?;
+            if matches!(id, Thermal::ID | Ocean::ID | Wind::ID | Moisture::ID) {
                 candidate.checkpoint.ensure_geology_loaded()?;
             }
             let outcome = self
-                .produce_outcome(k, &candidate.checkpoint, spec.id, u64::from(seed), &mut run)
-                .map_err(|err| format!("{} ({strategy}): {err}", spec.name))?;
+                .produce_outcome(k, &candidate.checkpoint, id, u64::from(seed), &mut run)
+                .map_err(|err| format!("{} ({strategy}): {err}", spec.entry.name))?;
             let notices = outcome_notices(&outcome);
             let origin = Origin {
-                owner: spec.id.into(),
-                producer: spec.id.into(),
+                owner: id.owner().into(),
+                producer: id.owner().into(),
                 strategy: strategy.into(),
                 seed: u64::from(seed),
                 instructions,
@@ -595,7 +559,7 @@ impl Stage<'_> {
         &self,
         k: &dyn SpatialKernel,
         g: &Geology,
-        id: &str,
+        id: ProcessId,
         seed: u64,
         run: &mut CandidateInputs,
     ) -> Result<Outcome, String> {
@@ -653,7 +617,7 @@ impl Stage<'_> {
             | Holdings::ID
             | Premises::ID
             | LocalWorks::ID => self.local_outcome(k, g, &up, seed, lineage),
-            _ => Err(format!("Missing owner implementation for {id}")),
+            _ => Err(format!("Missing owner implementation for {}", id.owner())),
         }
     }
 }
@@ -700,7 +664,7 @@ mod staging {
         let s = stage(&settings);
         // Climate is the second stage after geology.
         assert_eq!(s.reach_after_change(Wind::ID), 2);
-        assert_eq!(s.reach_after_change(crate::geology::LAND), 0);
+        assert_eq!(s.reach_after_change(ProcessId::LandmassTopology), 0);
         // A stage not yet run leaves the reach as it was.
         let early = Settings {
             through: 1,
@@ -711,11 +675,10 @@ mod staging {
 
     #[test]
     fn geology_products_precede_all_post_geology_processes() {
-        assert!(precedes(crate::geology::LAND, 0));
-        assert!(precedes(crate::geology::HEIGHT, 0));
-        let eco = order(NaturalRegions::ID);
-        assert!(precedes(WaterNetwork::ID, eco));
-        assert!(!precedes(Soils::ID, eco));
+        let first_later = ProcessId::after_geology().next().unwrap().entry.key;
+        assert!(ProcessId::GEOLOGY.iter().all(|&g| g < first_later));
+        assert!(WaterNetwork::ID < NaturalRegions::ID);
+        assert!(Soils::ID > NaturalRegions::ID);
     }
 
     #[test]
@@ -731,8 +694,8 @@ mod staging {
         let rev = crate::stage::Revision::create(
             crate::stage::Origin {
                 notices: Default::default(),
-                owner: WorkingLand::ID.into(),
-                producer: WorkingLand::ID.into(),
+                owner: WorkingLand::ID.owner().into(),
+                producer: WorkingLand::ID.owner().into(),
                 strategy: "test".into(),
                 seed: 1,
                 instructions: atlas_map::Id::NIL,
@@ -745,7 +708,7 @@ mod staging {
         )
         .unwrap();
         g.products
-            .insert(WorkingLand::ID.into(), std::sync::Arc::new(rev));
+            .insert(WorkingLand::ID.owner().into(), std::sync::Arc::new(rev));
         // Cover has not run yet (geology-only stage): must return empty, not panic.
         let revisions = g.geographic_amendments(&k, None).unwrap();
         assert!(revisions.is_empty());

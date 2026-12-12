@@ -5,6 +5,7 @@ use crate::{
     geology::Geology,
     hydrology::{HydroFeature, IceGeography, WaterNetwork},
     magic_foundations::MagicSources,
+    processes::ProcessId,
 };
 use atlas_map::{
     spatial::{Overlay, Predicate, SpatialKernel},
@@ -25,7 +26,7 @@ pub enum GroundAlteration {
 
 /// The crafts present to one reader, each with the owner that made it.
 pub struct Magic<'a> {
-    crafts: Vec<(&'static str, &'a CraftProduct)>,
+    crafts: Vec<(ProcessId, &'a CraftProduct)>,
 }
 /// How the crafts' landscapes change the air at points: within one craft the landscape
 /// that changes it most, nested landscapes reading their innermost; the crafts together.
@@ -65,7 +66,7 @@ macro_rules! each_craft {
         ]
     };
 }
-fn declared<'a, T>(up: &Upstream<'a>) -> Result<Option<(&'static str, &'a CraftProduct)>, String>
+fn declared<'a, T>(up: &Upstream<'a>) -> Result<Option<(ProcessId, &'a CraftProduct)>, String>
 where
     T: Owned + std::ops::Deref<Target = CraftProduct> + 'static,
 {
@@ -74,7 +75,7 @@ where
     }
     Ok(up.optional::<T>()?.map(|t| (T::ID, &**t)))
 }
-fn present<T>(g: &Geology) -> Option<(&'static str, &CraftProduct)>
+fn present<T>(g: &Geology) -> Option<(ProcessId, &CraftProduct)>
 where
     T: Owned + std::ops::Deref<Target = CraftProduct> + 'static,
 {
@@ -99,14 +100,14 @@ impl<'a> Magic<'a> {
         }
     }
     #[cfg(test)]
-    pub(crate) fn from_products(crafts: Vec<(&'static str, &'a CraftProduct)>) -> Self {
+    pub(crate) fn from_products(crafts: Vec<(ProcessId, &'a CraftProduct)>) -> Self {
         Self { crafts }
     }
     pub fn is_empty(&self) -> bool {
         self.crafts.is_empty()
     }
     /// The owners of the crafts present, with what each made.
-    pub fn crafts(&self) -> impl Iterator<Item = (&'static str, &'a CraftProduct)> + '_ {
+    pub fn crafts(&self) -> impl Iterator<Item = (ProcessId, &'a CraftProduct)> + '_ {
         self.crafts.iter().copied()
     }
     pub fn landscapes(&self) -> impl Iterator<Item = &'a Landscape> + '_ {
@@ -115,7 +116,7 @@ impl<'a> Magic<'a> {
     pub fn meetings(&self) -> impl Iterator<Item = &'a Meeting> + '_ {
         self.crafts.iter().flat_map(|(_, c)| &c.meetings)
     }
-    pub fn changes(&self) -> impl Iterator<Item = (&'static str, &'a WorldChange)> + '_ {
+    pub fn changes(&self) -> impl Iterator<Item = (ProcessId, &'a WorldChange)> + '_ {
         self.crafts
             .iter()
             .flat_map(|(owner, c)| c.changes.iter().map(move |x| (*owner, x)))
