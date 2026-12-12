@@ -210,7 +210,7 @@ resource "aws_lb_listener_rule" "api_mcp" {
       additional_claim {
         name   = "aud"
         format = "single-string"
-        values = ["https://${local.api_hostname}/mcp", "https://${local.api_hostname}"]
+        values = ["https://${local.api_hostname}/mcp"]
       }
       additional_claim {
         name   = "ahara_apps"
