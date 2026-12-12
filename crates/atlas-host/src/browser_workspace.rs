@@ -60,6 +60,12 @@ impl BrowserWorkspace {
         call.execute(self.maps.access(), &MapFiles::new(ASSETS))
             .map_err(error)
     }
+    /// The engine's catalogues and the odds of a weighed one; no map is needed.
+    pub fn catalogues(&self, request: &str) -> Result<String, JsValue> {
+        let call: crate::catalogues::CatalogueCall =
+            serde_json::from_str(request).map_err(error)?;
+        serde_json::to_string(&call.answer().map_err(error)?).map_err(error)
+    }
     pub async fn navigate(&self, request: &str) -> Result<Vec<u8>, JsValue> {
         let call: NavigationCall = serde_json::from_str(request).map_err(error)?;
         self.ensure(call.reference()).map_err(error)?;

@@ -55,8 +55,10 @@ function decodeEmail(idToken: string): string | null {
   }
 }
 
+// The session lives in localStorage so it survives closing the tab: the
+// refresh token lasts 30 days, the managed login cookie about an hour.
 export function readCognitoSession(): CognitoSession | null {
-  const raw = window.sessionStorage.getItem(SESSION_KEY);
+  const raw = window.localStorage.getItem(SESSION_KEY);
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw) as CognitoSession;
@@ -67,8 +69,8 @@ export function readCognitoSession(): CognitoSession | null {
 }
 
 function saveSession(session: CognitoSession | null) {
-  if (session) window.sessionStorage.setItem(SESSION_KEY, JSON.stringify(session));
-  else window.sessionStorage.removeItem(SESSION_KEY);
+  if (session) window.localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+  else window.localStorage.removeItem(SESSION_KEY);
 }
 
 export async function startCognitoSignIn(config: HostedRuntimeConfig) {

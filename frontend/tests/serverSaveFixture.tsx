@@ -27,6 +27,7 @@ export async function openServerSaveFixture(reference: MapRef) {
         open={unexpected}
         create={unexpected}
         lore={unexpected}
+        catalogues={unexpected}
         library={unexpected}
         refine={unexpected}
         generation={{ regenerate: unexpected, openRevision: unexpected }}

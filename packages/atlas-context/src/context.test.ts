@@ -9,6 +9,7 @@ const suppliedServices = async (): Promise<ContextServices> => ({
   editing: {} as MapEditing,
   library: {} as MapLibrary,
   contexts: {} as ContextServices["contexts"],
+  catalogues: {} as ContextServices["catalogues"],
   dispose: async () => {},
 });
 

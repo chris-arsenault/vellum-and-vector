@@ -14,7 +14,9 @@ use std::{
 };
 
 /// A naming culture: a speech whose place names the atlas samples.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum Culture {
     Marches,
@@ -25,7 +27,7 @@ pub enum Culture {
 }
 /// A naming culture's corpus: the names its models learn from, and the roots, endings and
 /// qualifiers its compounds are made of.
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema)]
 pub struct CultureFacts {
     #[serde(flatten)]
     pub entry: Entry<Culture>,

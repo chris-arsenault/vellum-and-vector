@@ -277,7 +277,15 @@ impl ProvinceField {
         let mut relief = vec![[0.0_f32; 4]; n];
         let mut strike = vec![[0.0_f32; 2]; n];
         let mut crust = vec![Crust::Sedimentary; n];
-        let default_relief = Crust::Sedimentary.item().relief.map(|v| v as f32);
+        let pack_relief = |r: atlas_materials::SettingRelief| {
+            [
+                r.base_m as f32,
+                r.swells_m as f32,
+                r.hills_m as f32,
+                r.ridged as f32,
+            ]
+        };
+        let default_relief = pack_relief(Crust::Sedimentary.item().relief);
 
         for r in 0..rows {
             let v = r as f64 / (rows - 1) as f64;
@@ -293,7 +301,7 @@ impl ProvinceField {
                 if let Some(p_idx) = provinces.at([x, y])? {
                     let p = &structure.provinces[p_idx];
                     crust[idx] = p.crust;
-                    relief[idx] = p.crust.item().relief.map(|val| val as f32);
+                    relief[idx] = pack_relief(p.crust.item().relief);
                     let (s, cs) = (2. * p.bearing).sin_cos();
                     strike[idx] = [cs as f32, s as f32];
                 } else {
@@ -387,7 +395,7 @@ impl ProvinceField {
         }
     }
 
-    fn sample(&self, p: Point) -> ([f64; 4], Crust, f64) {
+    fn sample(&self, p: Point) -> (atlas_materials::SettingRelief, Crust, f64) {
         let (i, i_next, fx, ni) = if let Some(w) = self.wrap_x {
             let u = ((p[0] - self.bounds.0).rem_euclid(w) / w.max(1e-9)) * self.cols as f64;
             let i0 = (u.floor() as usize) % self.cols;
@@ -453,7 +461,16 @@ impl ProvinceField {
         );
         let bearing = 0.5 * sy.atan2(sx);
         let nj = v.round().clamp(0., (self.rows - 1) as f64) as usize;
-        (rel, self.crust[nj * self.cols + ni], bearing)
+        (
+            atlas_materials::SettingRelief {
+                base_m: rel[0],
+                swells_m: rel[1],
+                hills_m: rel[2],
+                ridged: rel[3],
+            },
+            self.crust[nj * self.cols + ni],
+            bearing,
+        )
     }
 
     fn strike_at(&self, p: Point) -> f64 {

@@ -5,10 +5,13 @@
 use crate::ecology::ResourceKind;
 use atlas_catalogue::{Catalogue, CatalogueItem, CatalogueKey, Closed, Entry};
 use atlas_materials::Commodity;
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// The broad trade a place lives by, as its local maps read it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum Trade {
     Grain,
@@ -25,7 +28,7 @@ pub enum Trade {
 }
 
 /// Economic class of a traded good.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum GoodCategory {
     Staple,
@@ -37,7 +40,9 @@ pub enum GoodCategory {
 }
 
 /// A kind of traded good, an item of [`GOODS`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum Good {
     Grain,
@@ -72,7 +77,7 @@ pub enum Good {
 pub const GOOD_COUNT: usize = 27;
 
 /// Economic facts for one [`Good`].
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct GoodFacts {
     #[serde(flatten)]

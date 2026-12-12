@@ -31,7 +31,9 @@ use serde::{Deserialize, Serialize};
 use std::rc::Rc;
 
 /// The ways people get their living from the land.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum Living {
     Cultivation,

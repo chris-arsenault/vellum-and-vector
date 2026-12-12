@@ -14,6 +14,8 @@ export { httpMapLibrary } from "./httpMapLibrary";
 export { cborOptions } from "./cbor";
 export { RpcContextManagement, httpContextManagement } from "./contexts";
 export type { ContextCall } from "./contexts";
+export { RpcCatalogueReader, httpCatalogueReader } from "./catalogues";
+export type { CatalogueCall } from "./catalogues";
 export type { TokenProvider } from "./httpAuth";
 export { httpGenerationJobs } from "./httpGenerationJobs";
 export type {

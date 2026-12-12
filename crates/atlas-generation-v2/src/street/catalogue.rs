@@ -15,11 +15,15 @@ use crate::{
     chance::Chance,
     civilization::{LandUse, Trade},
     crafts::Craft,
-    urban::{CivicOrder, Demand, DistrictTrait, SocialCharacter, SocialGrain, SocialParcels},
+    urban::{CivicOrder, DistrictTrait, SocialCharacter, SocialGrain, SocialParcels},
 };
-use atlas_catalogue::{Catalogue, CatalogueItem, CatalogueKey, Closed, Entry, Weighed};
+use atlas_catalogue::{
+    added, level, scaled, Added, Catalogue, CatalogueItem, CatalogueKey, Closed, Entry, Inputs,
+    Level, Scaled, Weighed,
+};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::f64::consts::FRAC_PI_4;
+use std::{borrow::Cow, f64::consts::FRAC_PI_4};
 
 /// Maximum stream width (m) crossed by an unbridged ford.
 pub const FORD_MAX_WIDTH_M: f64 = 4.0;
@@ -65,21 +69,12 @@ macro_rules! closed_catalogue {
     };
 }
 
-/// The summed weight `pulls` give `key`.
-fn pull<K: PartialEq>(pulls: &[(K, f64)], key: K) -> f64 {
-    pulls
-        .iter()
-        .filter(|(k, _)| *k == key)
-        .map(|(_, w)| w)
-        .sum()
-}
-
 // ---------------------------------------------------------------------------
 // Street tiers
 // ---------------------------------------------------------------------------
 
 /// One tier of the metric street hierarchy in [`STREET_TIERS`].
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct StreetTierFacts {
     #[serde(flatten)]
@@ -160,7 +155,9 @@ pub static STREET_TIERS: Catalogue<StreetTierFacts> = Catalogue {
 /// Distinct street-plan style selected from existing civic, social, craft, trait, and
 /// physical-site identifiers. Every style drives the same continuous street grower via
 /// declarative tensor weights, branching kinematics, and open-space expression.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "kebab-case")]
 pub enum StreetStyle {
     /// Crisp axial avenues and rectilinear cross-streets (Autocracy, planned seats, Salt courts).
@@ -195,7 +192,7 @@ impl StreetStyle {
 }
 
 /// Geometric silhouette and naming family for open spaces formed within a street style.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum SquareForm {
     FormalRect,
@@ -207,32 +204,49 @@ pub enum SquareForm {
     WidenedCrossroads,
 }
 
+/// Weight added once a site measure passes its threshold: a fixed amount at the threshold,
+/// and a further amount per unit the measure runs past it.
+#[derive(Clone, Copy, Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Ramp {
+    /// Weight added where the measure first passes its threshold.
+    pub start: f64,
+    /// Weight added per unit of the measure past its threshold.
+    pub per_unit: f64,
+}
+impl Ramp {
+    const NONE: Self = Self::new(0., 0.);
+    pub const fn new(start: f64, per_unit: f64) -> Self {
+        Self { start, per_unit }
+    }
+}
+
 /// What draws a neighborhood toward a street style: its order, people, craft, traits,
 /// ground and demand, and the order control.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct StylePull {
     /// Added under each civic order.
-    pub orders: &'static [(CivicOrder, f64)],
+    pub orders: &'static [Added<CivicOrder>],
     /// Added per unit of the order posture's planning, citadel focus and lack of planning.
     pub planned: f64,
     pub citadel: f64,
     pub unplanned: f64,
     /// Added for each social character.
-    pub socials: &'static [(SocialCharacter, f64)],
+    pub socials: &'static [Added<SocialCharacter>],
     /// Added where the area has no social character, and further where it wants green.
     pub unsocial: f64,
     pub unsocial_green: f64,
     /// Added for the craft the city practises.
-    pub crafts: &'static [(Craft, f64)],
+    pub crafts: &'static [Added<Craft>],
     /// Added for each district trait present.
-    pub traits: &'static [(DistrictTrait, f64)],
+    pub traits: &'static [Added<DistrictTrait>],
     /// On sloping ground: the share of the weight kept, then the weight added at the slope's
     /// start and per unit of steepness.
     pub slope_keep: f64,
-    pub slope: [f64; 2],
+    pub slope: Ramp,
     /// On a shore: added at the shore's start and per unit of frontage.
-    pub shore: [f64; 2],
+    pub shore: Ramp,
     /// Added on windy ground.
     pub windy: f64,
     /// Added per unit of the area's work, green and civic demand.
@@ -258,8 +272,8 @@ impl StylePull {
         crafts: &[],
         traits: &[],
         slope_keep: 1.,
-        slope: [0., 0.],
-        shore: [0., 0.],
+        slope: Ramp::NONE,
+        shore: Ramp::NONE,
         windy: 0.,
         work: 0.,
         green: 0.,
@@ -273,7 +287,7 @@ impl StylePull {
 
 /// One [`StreetStyle`] of [`STREET_STYLES`]: tensor, growth-kinematics, open-space and
 /// parcel parameters, and what draws a neighborhood to it.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct StreetStyleFacts {
     #[serde(flatten)]
@@ -326,60 +340,159 @@ closed_catalogue!(StreetStyle, StreetStyleFacts, STREET_STYLES);
 /// social, trait, and magic identifiers to resolve its [`StreetStyle`].
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SiteSignals {
+    /// Mean terrain slope across the area's dry ground, as rise over run.
     pub mean_slope: f64,
+    /// Share of the area's dry ground within 75 m of water, nought to one.
     pub water_frontage: f64,
+    /// Mean prevailing wind speed, relative to a plain wind of one.
     pub wind_strength: f64,
 }
 
-/// What a neighborhood brings to the choice of its street style.
-pub struct StyleGround<'a> {
-    pub area: &'a Neighborhood,
-    pub site: SiteSignals,
-    pub controls: &'a StreetControls,
+/// What a neighborhood brings to the choice of its street style: its order, people, craft,
+/// traits and demand, the ground it stands on, and the order control.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct StyleGround {
+    /// The civic order governing the neighborhood's town.
+    pub civic_order: CivicOrder,
+    /// How strongly that order plans its streets, nought to one.
+    pub planned_order: f64,
+    /// How tightly that order draws its town around a ruling citadel, nought to one.
+    pub citadel_focus: f64,
+    /// The neighborhood's social character; none in a standalone town.
+    pub social: Option<SocialCharacter>,
+    /// The magic craft the city practises, if any.
+    pub practised_craft: Option<Craft>,
+    /// The district traits the neighborhood holds.
+    pub traits: Vec<DistrictTrait>,
+    /// The neighborhood's demand for working ground, counted from nought to one.
+    pub work_demand: f64,
+    /// Its demand for gardens and open ground, counted from nought to one.
+    pub green_demand: f64,
+    /// Its demand for civic ground, counted from nought to one.
+    pub civic_demand: f64,
+    /// Mean terrain slope across its dry ground, as rise over run.
+    pub mean_slope: f64,
+    /// Share of its dry ground within 75 m of water, nought to one.
+    pub water_frontage: f64,
+    /// Mean prevailing wind speed over its ground, relative to a plain wind of one.
+    pub wind_strength: f64,
+    /// The order control: how regular streets are asked to be, nought (organic) to one
+    /// (ordered).
+    pub order_control: f64,
+}
+impl StyleGround {
+    pub fn new(area: &Neighborhood, site: SiteSignals, c: &StreetControls) -> Self {
+        Self {
+            civic_order: area.civic_order,
+            planned_order: area.posture.planned_order,
+            citadel_focus: area.posture.citadel_focus,
+            social: area.social,
+            practised_craft: area.practised_craft,
+            traits: area.traits.clone(),
+            work_demand: area.demand.work,
+            green_demand: area.demand.green,
+            civic_demand: area.demand.civic,
+            mean_slope: site.mean_slope,
+            water_frontage: site.water_frontage,
+            wind_strength: site.wind_strength,
+            order_control: c.order,
+        }
+    }
+}
+impl Inputs for StyleGround {
+    fn typical() -> Self {
+        let order = CivicOrder::CouncilOfElders;
+        let posture = order.item().posture;
+        Self {
+            civic_order: order,
+            planned_order: posture.planned_order,
+            citadel_focus: posture.citadel_focus,
+            social: Some(SocialCharacter::Guild),
+            practised_craft: None,
+            traits: Vec::new(),
+            work_demand: 0.4,
+            green_demand: 0.3,
+            civic_demand: 0.4,
+            mean_slope: 0.03,
+            water_frontage: 0.,
+            wind_strength: 0.6,
+            order_control: StreetControls::default().order,
+        }
+    }
 }
 /// Weight every style starts from.
 const STYLE_BASE_WEIGHT: f64 = 0.22;
 /// Sharpness of the style draw: the strongest pulls win most neighborhoods.
 const STYLE_SHARPNESS: f64 = 2.5;
+/// Least pull a style keeps before [`STYLE_SHARPNESS`], so every style stays possible.
+const STYLE_LEAST_PULL: f64 = 0.01;
+/// Green demand above which a neighborhood with no social character takes a style's
+/// `unsocial_green` pull as well as its `unsocial` one.
+const UNSOCIAL_GREEN_DEMAND: f64 = 0.45;
+/// Mean slope (rise over run) past which a style's slope pull applies.
+const SLOPE_FROM: f64 = 0.065;
+/// Slope (rise over run) past [`SLOPE_FROM`] that makes one unit of steepness.
+const SLOPE_PER_UNIT: f64 = 0.06;
+/// Most units of steepness a slope counts for.
+const SLOPE_MOST_UNITS: f64 = 3.5;
+/// Share of ground near water past which a style's shore pull applies.
+const SHORE_FROM: f64 = 0.06;
+/// Share of ground near water past [`SHORE_FROM`] that makes one unit of frontage.
+const SHORE_PER_UNIT: f64 = 0.16;
+/// Most units of frontage a shore counts for.
+const SHORE_MOST_UNITS: f64 = 3.0;
+/// Relative wind speed past which ground counts as windy.
+const WINDY_FROM: f64 = 0.85;
+/// Order control at and above which the ordered push applies.
+const ORDERED_FROM: f64 = 0.72;
+/// Order control past [`ORDERED_FROM`] that makes a full push.
+const ORDERED_SPAN: f64 = 0.28;
+/// Order control at and below which the unordered push applies; it makes a full push
+/// at nought.
+const UNORDERED_FROM: f64 = 0.22;
 
-impl Weighed<StyleGround<'_>> for StreetStyleFacts {
-    fn weight(&self, g: &StyleGround<'_>) -> f64 {
-        let (a, site, c, p) = (g.area, g.site, g.controls, &self.pull);
-        let social = match a.social {
-            Some(s) => pull(p.socials, s),
-            None if a.demand.green > 0.45 => p.unsocial + p.unsocial_green,
+impl Weighed<StyleGround> for StreetStyleFacts {
+    fn weight(&self, g: &StyleGround) -> f64 {
+        let p = &self.pull;
+        let social = match g.social {
+            Some(s) => added(p.socials, &s),
+            None if g.green_demand > UNSOCIAL_GREEN_DEMAND => p.unsocial + p.unsocial_green,
             None => p.unsocial,
         };
         let mut w = STYLE_BASE_WEIGHT
-            + pull(p.orders, a.civic_order)
-            + p.planned * a.posture.planned_order
-            + p.citadel * a.posture.citadel_focus
-            + p.unplanned * (1. - a.posture.planned_order)
+            + added(p.orders, &g.civic_order)
+            + p.planned * g.planned_order
+            + p.citadel * g.citadel_focus
+            + p.unplanned * (1. - g.planned_order)
             + social
-            + a.practised_craft.map_or(0., |k| pull(p.crafts, k))
-            + a.traits.iter().map(|t| pull(p.traits, *t)).sum::<f64>();
-        if site.mean_slope > 0.065 {
-            let steepness = ((site.mean_slope - 0.065) / 0.06).clamp(0., 3.5);
-            w = w * p.slope_keep + p.slope[0] + p.slope[1] * steepness;
+            + g.practised_craft.map_or(0., |k| added(p.crafts, &k))
+            + g.traits.iter().map(|t| added(p.traits, t)).sum::<f64>();
+        if g.mean_slope > SLOPE_FROM {
+            let steepness =
+                ((g.mean_slope - SLOPE_FROM) / SLOPE_PER_UNIT).clamp(0., SLOPE_MOST_UNITS);
+            w = w * p.slope_keep + p.slope.start + p.slope.per_unit * steepness;
         }
-        if site.water_frontage > 0.06 {
-            let shore = ((site.water_frontage - 0.06) / 0.16).clamp(0., 3.0);
-            w += p.shore[0] + p.shore[1] * shore;
+        if g.water_frontage > SHORE_FROM {
+            let shore =
+                ((g.water_frontage - SHORE_FROM) / SHORE_PER_UNIT).clamp(0., SHORE_MOST_UNITS);
+            w += p.shore.start + p.shore.per_unit * shore;
         }
-        if site.wind_strength > 0.85 {
+        if g.wind_strength > WINDY_FROM {
             w += p.windy;
         }
-        w += p.work * a.demand.work.clamp(0., 1.)
-            + p.green * a.demand.green.clamp(0., 1.)
-            + p.civic * a.demand.civic.clamp(0., 1.);
-        if c.order >= 0.72 {
-            let push = (c.order - 0.72) / 0.28;
+        w += p.work * g.work_demand.clamp(0., 1.)
+            + p.green * g.green_demand.clamp(0., 1.)
+            + p.civic * g.civic_demand.clamp(0., 1.);
+        let order = g.order_control;
+        if order >= ORDERED_FROM {
+            let push = (order - ORDERED_FROM) / ORDERED_SPAN;
             w = (w + p.ordered * push) * (1. - p.ordered_loss * push);
-        } else if c.order <= 0.22 {
-            let push = (0.22 - c.order) / 0.22;
+        } else if order <= UNORDERED_FROM {
+            let push = (UNORDERED_FROM - order) / UNORDERED_FROM;
             w = (w + p.unordered * push) * (1. - p.unordered_loss * push);
         }
-        w.max(0.01).powf(STYLE_SHARPNESS)
+        w.max(STYLE_LEAST_PULL).powf(STYLE_SHARPNESS)
     }
 }
 
@@ -416,20 +529,20 @@ pub static STREET_STYLES: Catalogue<StreetStyleFacts> = Catalogue {
             garden_gap: 0.,
             pull: StylePull {
                 orders: &[
-                    (CivicOrder::Autocracy, 2.6),
-                    (CivicOrder::PrincelySeat, 1.5),
-                    (CivicOrder::Theocracy, 1.1),
-                    (CivicOrder::SlaveHolding, 2.1),
-                    (CivicOrder::MerchantCouncil, 0.9),
-                    (CivicOrder::Democracy, 1.0),
+                    Added::new(CivicOrder::Autocracy, 2.6),
+                    Added::new(CivicOrder::PrincelySeat, 1.5),
+                    Added::new(CivicOrder::Theocracy, 1.1),
+                    Added::new(CivicOrder::SlaveHolding, 2.1),
+                    Added::new(CivicOrder::MerchantCouncil, 0.9),
+                    Added::new(CivicOrder::Democracy, 1.0),
                 ],
                 planned: 1.6,
                 socials: &[
-                    (SocialCharacter::Estates, 0.6),
-                    (SocialCharacter::Guild, 0.9),
+                    Added::new(SocialCharacter::Estates, 0.6),
+                    Added::new(SocialCharacter::Guild, 0.9),
                 ],
-                crafts: &[(Craft::Salt, 2.8)],
-                traits: &[(DistrictTrait::Ossuary, 2.4)],
+                crafts: &[Added::new(Craft::Salt, 2.8)],
+                traits: &[Added::new(DistrictTrait::Ossuary, 2.4)],
                 slope_keep: 0.45,
                 ordered: 5.5,
                 unordered_loss: 0.85,
@@ -462,18 +575,21 @@ pub static STREET_STYLES: Catalogue<StreetStyleFacts> = Catalogue {
             garden_gap: 0.,
             pull: StylePull {
                 orders: &[
-                    (CivicOrder::Autocracy, 1.4),
-                    (CivicOrder::PrincelySeat, 2.4),
-                    (CivicOrder::Theocracy, 3.0),
-                    (CivicOrder::CouncilOfElders, 0.4),
+                    Added::new(CivicOrder::Autocracy, 1.4),
+                    Added::new(CivicOrder::PrincelySeat, 2.4),
+                    Added::new(CivicOrder::Theocracy, 3.0),
+                    Added::new(CivicOrder::CouncilOfElders, 0.4),
                 ],
                 citadel: 1.6,
-                socials: &[(SocialCharacter::Estates, 0.9)],
-                crafts: &[(Craft::Hallowed, 3.2), (Craft::Aurora, 1.2)],
+                socials: &[Added::new(SocialCharacter::Estates, 0.9)],
+                crafts: &[
+                    Added::new(Craft::Hallowed, 3.2),
+                    Added::new(Craft::Aurora, 1.2),
+                ],
                 traits: &[
-                    (DistrictTrait::HallowedGround, 3.6),
-                    (DistrictTrait::AuroraSpire, 1.4),
-                    (DistrictTrait::Spring, 0.7),
+                    Added::new(DistrictTrait::HallowedGround, 3.6),
+                    Added::new(DistrictTrait::AuroraSpire, 1.4),
+                    Added::new(DistrictTrait::Spring, 0.7),
                 ],
                 civic: 0.9,
                 ordered: 1.4,
@@ -506,20 +622,23 @@ pub static STREET_STYLES: Catalogue<StreetStyleFacts> = Catalogue {
             garden_gap: 0.,
             pull: StylePull {
                 orders: &[
-                    (CivicOrder::SlaveHolding, 0.4),
-                    (CivicOrder::MerchantCouncil, 0.9),
-                    (CivicOrder::Freehold, 2.5),
-                    (CivicOrder::CouncilOfElders, 2.2),
-                    (CivicOrder::Democracy, 1.6),
+                    Added::new(CivicOrder::SlaveHolding, 0.4),
+                    Added::new(CivicOrder::MerchantCouncil, 0.9),
+                    Added::new(CivicOrder::Freehold, 2.5),
+                    Added::new(CivicOrder::CouncilOfElders, 2.2),
+                    Added::new(CivicOrder::Democracy, 1.6),
                 ],
                 unplanned: 1.4,
                 socials: &[
-                    (SocialCharacter::Tenements, 1.8),
-                    (SocialCharacter::Newcomers, 2.2),
-                    (SocialCharacter::FreeCommons, 1.5),
+                    Added::new(SocialCharacter::Tenements, 1.8),
+                    Added::new(SocialCharacter::Newcomers, 2.2),
+                    Added::new(SocialCharacter::FreeCommons, 1.5),
                 ],
                 unsocial: 1.8,
-                traits: &[(DistrictTrait::Ruins, 0.8), (DistrictTrait::OldWall, 0.8)],
+                traits: &[
+                    Added::new(DistrictTrait::Ruins, 0.8),
+                    Added::new(DistrictTrait::OldWall, 0.8),
+                ],
                 ordered_loss: 0.8,
                 unordered: 4.2,
                 ..StylePull::NONE
@@ -550,9 +669,9 @@ pub static STREET_STYLES: Catalogue<StreetStyleFacts> = Catalogue {
             diversity_mult: 1.0,
             garden_gap: 0.,
             pull: StylePull {
-                crafts: &[(Craft::Aurora, 2.2)],
-                traits: &[(DistrictTrait::AuroraSpire, 2.4)],
-                slope: [2.8, 2.6],
+                crafts: &[Added::new(Craft::Aurora, 2.2)],
+                traits: &[Added::new(DistrictTrait::AuroraSpire, 2.4)],
+                slope: Ramp::new(2.8, 2.6),
                 ..StylePull::NONE
             },
         },
@@ -581,11 +700,11 @@ pub static STREET_STYLES: Catalogue<StreetStyleFacts> = Catalogue {
             diversity_mult: 1.0,
             garden_gap: 0.,
             pull: StylePull {
-                orders: &[(CivicOrder::MerchantCouncil, 1.2)],
-                socials: &[(SocialCharacter::Guild, 0.7)],
-                crafts: &[(Craft::Pressure, 2.4)],
-                traits: &[(DistrictTrait::PressureVault, 2.8)],
-                shore: [2.4, 2.4],
+                orders: &[Added::new(CivicOrder::MerchantCouncil, 1.2)],
+                socials: &[Added::new(SocialCharacter::Guild, 0.7)],
+                crafts: &[Added::new(Craft::Pressure, 2.4)],
+                traits: &[Added::new(DistrictTrait::PressureVault, 2.8)],
+                shore: Ramp::new(2.4, 2.4),
                 windy: 0.5,
                 ..StylePull::NONE
             },
@@ -616,20 +735,20 @@ pub static STREET_STYLES: Catalogue<StreetStyleFacts> = Catalogue {
             garden_gap: 0.22,
             pull: StylePull {
                 orders: &[
-                    (CivicOrder::Freehold, 0.9),
-                    (CivicOrder::CouncilOfElders, 0.8),
-                    (CivicOrder::Democracy, 0.7),
+                    Added::new(CivicOrder::Freehold, 0.9),
+                    Added::new(CivicOrder::CouncilOfElders, 0.8),
+                    Added::new(CivicOrder::Democracy, 0.7),
                 ],
                 socials: &[
-                    (SocialCharacter::Estates, 2.4),
-                    (SocialCharacter::FreeCommons, 1.6),
+                    Added::new(SocialCharacter::Estates, 2.4),
+                    Added::new(SocialCharacter::FreeCommons, 1.6),
                 ],
                 unsocial_green: 1.1,
-                crafts: &[(Craft::Greenwood, 3.8)],
+                crafts: &[Added::new(Craft::Greenwood, 3.8)],
                 traits: &[
-                    (DistrictTrait::Greenwood, 3.8),
-                    (DistrictTrait::Rookery, 3.8),
-                    (DistrictTrait::Spring, 1.4),
+                    Added::new(DistrictTrait::Greenwood, 3.8),
+                    Added::new(DistrictTrait::Rookery, 3.8),
+                    Added::new(DistrictTrait::Spring, 1.4),
                 ],
                 green: 1.4,
                 unordered: 1.5,
@@ -662,14 +781,14 @@ pub static STREET_STYLES: Catalogue<StreetStyleFacts> = Catalogue {
             garden_gap: 0.,
             pull: StylePull {
                 socials: &[
-                    (SocialCharacter::Tenements, 0.6),
-                    (SocialCharacter::Newcomers, 1.7),
+                    Added::new(SocialCharacter::Tenements, 0.6),
+                    Added::new(SocialCharacter::Newcomers, 1.7),
                 ],
-                crafts: &[(Craft::Veil, 4.2)],
+                crafts: &[Added::new(Craft::Veil, 4.2)],
                 traits: &[
-                    (DistrictTrait::Veil, 4.5),
-                    (DistrictTrait::Ruins, 2.2),
-                    (DistrictTrait::OldWall, 2.2),
+                    Added::new(DistrictTrait::Veil, 4.5),
+                    Added::new(DistrictTrait::Ruins, 2.2),
+                    Added::new(DistrictTrait::OldWall, 2.2),
                 ],
                 ..StylePull::NONE
             },
@@ -700,20 +819,20 @@ pub static STREET_STYLES: Catalogue<StreetStyleFacts> = Catalogue {
             garden_gap: 0.,
             pull: StylePull {
                 orders: &[
-                    (CivicOrder::Autocracy, 0.6),
-                    (CivicOrder::SlaveHolding, 1.4),
-                    (CivicOrder::MerchantCouncil, 1.5),
+                    Added::new(CivicOrder::Autocracy, 0.6),
+                    Added::new(CivicOrder::SlaveHolding, 1.4),
+                    Added::new(CivicOrder::MerchantCouncil, 1.5),
                 ],
                 socials: &[
-                    (SocialCharacter::Tenements, 1.1),
-                    (SocialCharacter::Guild, 2.1),
+                    Added::new(SocialCharacter::Tenements, 1.1),
+                    Added::new(SocialCharacter::Guild, 2.1),
                 ],
                 crafts: &[
-                    (Craft::Fire, 3.4),
-                    (Craft::Pressure, 1.1),
-                    (Craft::Salt, 0.8),
+                    Added::new(Craft::Fire, 3.4),
+                    Added::new(Craft::Pressure, 1.1),
+                    Added::new(Craft::Salt, 0.8),
                 ],
-                traits: &[(DistrictTrait::FireHearth, 3.8)],
+                traits: &[Added::new(DistrictTrait::FireHearth, 3.8)],
                 windy: 0.8,
                 work: 1.4,
                 ..StylePull::NONE
@@ -733,11 +852,7 @@ pub fn resolve_street_style(
     if area.farm.is_some() {
         return StreetStyle::OrganicWeb;
     }
-    let ground = StyleGround {
-        area,
-        site,
-        controls: c,
-    };
+    let ground = StyleGround::new(area, site, c);
     Chance::for_seed(seed, "street plan style")
         .about(&area.id.to_bytes())
         .item(&STREET_STYLES, [1., 0.], &ground)
@@ -940,7 +1055,7 @@ impl ParcelProfile {
 
 /// A multiplier on a holding use where its neighborhood practises one of `crafts` or
 /// holds one of `traits`, applied once however many match.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UseLift {
     pub crafts: &'static [Craft],
@@ -948,15 +1063,14 @@ pub struct UseLift {
     pub factor: f64,
 }
 impl UseLift {
-    fn applies(&self, area: &Neighborhood) -> bool {
-        area.practised_craft
-            .is_some_and(|c| self.crafts.contains(&c))
-            || area.traits.iter().any(|t| self.traits.contains(t))
+    fn applies(&self, practised_craft: Option<Craft>, traits: &[DistrictTrait]) -> bool {
+        practised_craft.is_some_and(|c| self.crafts.contains(&c))
+            || traits.iter().any(|t| self.traits.contains(t))
     }
 }
 
 /// One [`HoldingUse`] of [`HOLDING_USES`].
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct HoldingUseFacts {
     #[serde(flatten)]
@@ -964,37 +1078,150 @@ pub struct HoldingUseFacts {
     /// Published feature kind.
     pub feature_kind: &'static str,
     /// Multiplier under each social character.
-    pub socials: &'static [(SocialCharacter, f64)],
+    pub socials: &'static [Scaled<SocialCharacter>],
     /// Multiplier where the area has no social character (standalone towns).
     pub unsocial: f64,
+    /// Multipliers where the neighborhood practises a craft or holds a trait.
     pub lifts: &'static [UseLift],
     /// Multiplier under each street style.
-    pub styles: &'static [(StreetStyle, f64)],
+    pub styles: &'static [Scaled<StreetStyle>],
+    /// What draws a town parcel to the use, before its people, craft, traits and style.
+    pub draw: HoldingDraw,
 }
 impl HoldingUseFacts {
-    /// How strongly `area`'s people, craft, traits and street style favour this use.
-    pub fn bias(&self, area: &Neighborhood) -> f64 {
-        let social = area.social.map_or(self.unsocial, |s| {
-            self.socials
-                .iter()
-                .find(|(k, _)| *k == s)
-                .map_or(1., |(_, w)| *w)
-        });
+    /// How strongly the site's people, craft, traits and street style favour this use.
+    pub fn bias(&self, h: &HoldingSite<'_>) -> f64 {
+        let social = h.social.map_or(self.unsocial, |s| scaled(self.socials, &s));
         let lifts: f64 = self
             .lifts
             .iter()
-            .filter(|l| l.applies(area))
+            .filter(|l| l.applies(h.practised_craft, &h.traits))
             .map(|l| l.factor)
             .product();
-        let styles: f64 = self
-            .styles
-            .iter()
-            .filter(|(s, _)| *s == area.style)
-            .map(|(_, w)| w)
-            .product();
-        social * lifts * styles
+        social * lifts * scaled(self.styles, &h.style)
     }
 }
+
+/// What draws a town parcel to a holding use.
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum HoldingDraw {
+    /// A farm holding: the land gives it, and a town parcel never draws it.
+    Farm,
+    /// A town use: the site's demand for `demand`, times `times`, times the lot's local
+    /// intensity where `with_local_intensity`, times the pull of `open_ground` where it
+    /// keeps open ground, times the first of `frontage` that holds for the lot (one where
+    /// none holds).
+    #[serde(rename_all = "camelCase")]
+    Town {
+        /// The demand the use answers.
+        demand: SiteDemand,
+        /// Multiplier on that demand.
+        times: f64,
+        /// Whether the weight scales with the lot's local intensity (nought to one).
+        with_local_intensity: bool,
+        /// The open ground the use keeps, if any.
+        open_ground: Option<OpenGround>,
+        /// Multipliers by the lot's frontage, checked in order.
+        frontage: &'static [FrontageTimes],
+    },
+}
+
+/// One of a neighborhood's demands, as felt at a parcel's site.
+#[derive(Clone, Copy, Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum SiteDemand {
+    Housing,
+    Work,
+    Trade,
+    Civic,
+    Green,
+}
+
+/// The pull of open ground a town keeps on a parcel: the control's amount, plus
+/// `per_unit` for each unit of the lot's `measure`.
+#[derive(Clone, Copy, Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenGround {
+    /// The control that sets how much such ground a town keeps.
+    pub control: OpenControl,
+    /// The lot's ground measure that favours it.
+    pub measure: GroundMeasure,
+    /// Added per unit of that measure.
+    pub per_unit: f64,
+}
+/// A holding control setting how much open ground a town keeps.
+#[derive(Clone, Copy, Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum OpenControl {
+    Gardens,
+    Commons,
+}
+/// A measure of a lot's ground, nought to one.
+#[derive(Clone, Copy, Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum GroundMeasure {
+    /// Soil fertility.
+    Fertility,
+    /// Woodland cover.
+    Woodland,
+}
+
+/// A multiplier on a holding use's weight for lots of one frontage: `times`, plus
+/// `per_mixing` for each unit of the civic order's use mixing, times the site's trade
+/// intensity where `with_trade_intensity`.
+#[derive(Clone, Copy, Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FrontageTimes {
+    /// The lots it applies to.
+    pub frontage: Frontage,
+    /// Multiplier on such a lot.
+    pub times: f64,
+    /// Added to the multiplier per unit of the civic order's use mixing (nought to one).
+    pub per_mixing: f64,
+    /// Whether the multiplier scales with the site's trade intensity, which rises with its
+    /// local intensity between a floor and a ceiling (`TRADE_INTENSITY_*`).
+    pub with_trade_intensity: bool,
+}
+impl FrontageTimes {
+    /// `times` for lots of `frontage`, with no mixing or intensity.
+    pub const fn at(frontage: Frontage, times: f64) -> Self {
+        Self {
+            frontage,
+            times,
+            per_mixing: 0.,
+            with_trade_intensity: false,
+        }
+    }
+}
+/// Which lots a [`FrontageTimes`] applies to.
+#[derive(Clone, Copy, Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum Frontage {
+    /// Every lot.
+    Any,
+    /// A lot facing a square.
+    Square,
+    /// A lot on a corner.
+    Corner,
+    /// A lot on a corner of a thoroughfare or street.
+    MainCorner,
+    /// A lot fronting a street of this tier.
+    Street(StreetKind),
+    /// A lot in a dense urban district outside the estates.
+    Dense,
+    /// A lot outside a dense urban district.
+    NotDense,
+}
+
+/// Local intensity at and above which a district parcel outside the estates is dense urban.
+const DENSE_URBAN_INTENSITY: f64 = 0.56;
+/// Trade intensity of a site with no local intensity, and the least it takes.
+const TRADE_INTENSITY_BASE: f64 = 0.32;
+/// Trade intensity added per unit of a site's local intensity.
+const TRADE_INTENSITY_PER: f64 = 0.90;
+/// Most trade intensity a site takes.
+const TRADE_INTENSITY_MOST: f64 = 1.15;
 impl HoldingUse {
     pub const ALL: [Self; 11] = [
         Self::Dwelling,
@@ -1038,23 +1265,60 @@ pub struct ParcelSiteContext {
     pub ground: StreetGround,
 }
 
-/// What a parcel's site brings to the choice of its use.
+/// What a parcel's site brings to the choice of its use: the neighborhood's people, craft,
+/// traits and style, its demand as felt at the site, the lot's frontage and ground, and
+/// the open-ground controls.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct HoldingSite<'a> {
-    pub area: &'a Neighborhood,
-    pub site: ParcelSiteContext,
-    pub controls: &'a HoldingControls,
-    /// The area's demand as felt at this site.
-    demand: Demand,
-    /// Whether the site lies in a dense urban district outside the estates.
-    dense_urban: bool,
-    /// Whether the site faces a square or holds a corner of a main street.
-    prime_front: bool,
+    /// The neighborhood's social character; none in a standalone town.
+    pub social: Option<SocialCharacter>,
+    /// The magic craft the city practises, if any.
+    pub practised_craft: Option<Craft>,
+    /// The district traits the neighborhood holds.
+    pub traits: Cow<'a, [DistrictTrait]>,
+    /// The neighborhood's street style.
+    pub style: StreetStyle,
+    /// How strongly the civic order mixes trade and housing on one street, nought to one.
+    pub use_mixing: f64,
+    /// Demand for housing as felt at the site: the neighborhood's, less on steep, wet or
+    /// thinly built ground.
+    pub housing_demand: f64,
+    /// Demand for working ground as felt at the site: less on steep or wet ground and off
+    /// busy streets.
+    pub work_demand: f64,
+    /// Demand for trade as felt at the site: less off busy streets.
+    pub trade_demand: f64,
+    /// Demand for civic ground as felt at the site: less on steep or wet ground and off
+    /// busy streets.
+    pub civic_demand: f64,
+    /// Demand for gardens and open ground as felt at the site: less where built up or
+    /// steep.
+    pub green_demand: f64,
+    /// The tier of the street the lot fronts.
+    pub street_kind: StreetKind,
+    /// Whether the lot holds a corner.
+    pub corner: bool,
+    /// Whether the lot faces a square.
+    pub square_facing: bool,
+    /// Whether the lot lies in a dense urban district outside the estates.
+    pub dense_urban: bool,
+    /// Urban intensity around the lot, nought to one.
+    pub local_intensity: f64,
+    /// Soil fertility of the lot, nought to one.
+    pub fertility: f64,
+    /// Woodland cover of the lot, nought to one.
+    pub woodland: f64,
+    /// The gardens control: how much ground a town keeps as gardens, nought to one.
+    pub gardens: f64,
+    /// The commons control: how much ground a town keeps as commons, nought to one.
+    pub commons: f64,
 }
 impl<'a> HoldingSite<'a> {
     pub fn new(
         area: &'a Neighborhood,
         site: ParcelSiteContext,
-        controls: &'a HoldingControls,
+        controls: &HoldingControls,
     ) -> Self {
         let demand = area.demand.at_site(
             site.street_kind.item().frontage_access,
@@ -1062,102 +1326,133 @@ impl<'a> HoldingSite<'a> {
             site.ground.hazard,
             site.grade,
         );
-        let dense_urban = area.district.is_some()
-            && site.local_intensity >= 0.56
-            && area.social != Some(SocialCharacter::Estates);
-        let prime_front = site.square_facing
-            || (site.corner
-                && matches!(site.street_kind, StreetKind::Principal | StreetKind::Street));
         Self {
-            area,
-            site,
-            controls,
-            demand,
-            dense_urban,
-            prime_front,
+            social: area.social,
+            practised_craft: area.practised_craft,
+            traits: Cow::Borrowed(area.traits.as_slice()),
+            style: area.style,
+            use_mixing: area.posture.use_mixing,
+            housing_demand: demand.housing,
+            work_demand: demand.work,
+            trade_demand: demand.trade,
+            civic_demand: demand.civic,
+            green_demand: demand.green,
+            street_kind: site.street_kind,
+            corner: site.corner,
+            square_facing: site.square_facing,
+            dense_urban: area.district.is_some()
+                && site.local_intensity >= DENSE_URBAN_INTENSITY
+                && area.social != Some(SocialCharacter::Estates),
+            local_intensity: site.local_intensity,
+            fertility: site.ground.fertility,
+            woodland: site.ground.woodland,
+            gardens: controls.gardens,
+            commons: controls.commons,
         }
     }
-    /// Dense active street frontages avoid punching random empty green holes.
-    fn green_suppress(&self) -> f64 {
-        if self.prime_front {
-            0.04
-        } else if self.dense_urban {
-            0.14
-        } else {
-            1.0
+}
+impl HoldingSite<'_> {
+    fn demand(&self, demand: SiteDemand) -> f64 {
+        match demand {
+            SiteDemand::Housing => self.housing_demand,
+            SiteDemand::Work => self.work_demand,
+            SiteDemand::Trade => self.trade_demand,
+            SiteDemand::Civic => self.civic_demand,
+            SiteDemand::Green => self.green_demand,
         }
     }
-    /// Prime corners and market squares strongly attract trading premises.
-    fn trade_boost(&self) -> f64 {
-        let s = &self.site;
-        let trade_intensity = (0.32 + 0.90 * s.local_intensity).clamp(0.32, 1.15);
-        if s.square_facing {
-            2.35
-        } else if s.corner && matches!(s.street_kind, StreetKind::Principal | StreetKind::Street) {
-            1.55 * trade_intensity
-        } else if s.street_kind == StreetKind::Principal {
-            (1.15 + 0.35 * self.area.posture.use_mixing) * trade_intensity
-        } else if s.street_kind == StreetKind::Alley {
-            0.28
-        } else {
-            0.72 * trade_intensity
+    fn has(&self, frontage: Frontage) -> bool {
+        match frontage {
+            Frontage::Any => true,
+            Frontage::Square => self.square_facing,
+            Frontage::Corner => self.corner,
+            Frontage::MainCorner => {
+                self.corner
+                    && matches!(self.street_kind, StreetKind::Principal | StreetKind::Street)
+            }
+            Frontage::Street(kind) => self.street_kind == kind,
+            Frontage::Dense => self.dense_urban,
+            Frontage::NotDense => !self.dense_urban,
         }
     }
-    fn civic_boost(&self) -> f64 {
-        let s = &self.site;
-        if s.square_facing {
-            2.10
-        } else if s.corner {
-            1.25
-        } else if s.street_kind == StreetKind::Alley {
-            0.35
-        } else {
-            1.0
-        }
+    fn trade_intensity(&self) -> f64 {
+        (TRADE_INTENSITY_BASE + TRADE_INTENSITY_PER * self.local_intensity)
+            .clamp(TRADE_INTENSITY_BASE, TRADE_INTENSITY_MOST)
     }
-    fn work_boost(&self) -> f64 {
-        let s = &self.site;
-        if matches!(s.street_kind, StreetKind::Alley | StreetKind::Lane) && !s.square_facing {
-            1.20
-        } else {
-            1.0
-        }
+    /// The first multiplier of `frontage` that holds for the lot; one where none holds.
+    fn frontage(&self, frontage: &[FrontageTimes]) -> f64 {
+        frontage
+            .iter()
+            .find(|f| self.has(f.frontage))
+            .map_or(1., |f| {
+                let times = f.times + f.per_mixing * self.use_mixing;
+                if f.with_trade_intensity {
+                    times * self.trade_intensity()
+                } else {
+                    times
+                }
+            })
     }
-    fn dwelling_boost(&self) -> f64 {
-        let s = &self.site;
-        if s.street_kind == StreetKind::Alley {
-            1.35
-        } else if s.square_facing {
-            0.72
-        } else if !self.dense_urban {
-            1.45
-        } else {
-            1.0
+    fn open_ground(&self, open: OpenGround) -> f64 {
+        let control = match open.control {
+            OpenControl::Gardens => self.gardens,
+            OpenControl::Commons => self.commons,
+        };
+        let measure = match open.measure {
+            GroundMeasure::Fertility => self.fertility,
+            GroundMeasure::Woodland => self.woodland,
+        };
+        control + measure * open.per_unit
+    }
+}
+impl Inputs for HoldingSite<'static> {
+    fn typical() -> Self {
+        let controls = HoldingControls::default();
+        Self {
+            social: Some(SocialCharacter::Guild),
+            practised_craft: None,
+            traits: Cow::Owned(Vec::new()),
+            style: StreetStyle::OrganicWeb,
+            use_mixing: CivicOrder::CouncilOfElders.item().posture.use_mixing,
+            housing_demand: 0.45,
+            work_demand: 0.3,
+            trade_demand: 0.35,
+            civic_demand: 0.25,
+            green_demand: 0.2,
+            street_kind: StreetKind::Street,
+            corner: false,
+            square_facing: false,
+            dense_urban: true,
+            local_intensity: 0.6,
+            fertility: 0.4,
+            woodland: 0.1,
+            gardens: controls.gardens,
+            commons: controls.commons,
         }
     }
 }
 impl Weighed<HoldingSite<'_>> for HoldingUseFacts {
     fn weight(&self, h: &HoldingSite<'_>) -> f64 {
-        let (d, s, c) = (&h.demand, &h.site, h.controls);
-        let site = match self.entry.key {
-            HoldingUse::Dwelling => d.housing * h.dwelling_boost(),
-            HoldingUse::WorkYard => d.work * h.work_boost(),
-            HoldingUse::Trading => d.trade * h.trade_boost(),
-            HoldingUse::Civic => d.civic * 0.65 * h.civic_boost(),
-            HoldingUse::Court => d.civic * s.local_intensity * 0.22 * h.green_suppress(),
-            HoldingUse::Garden => {
-                d.green * (c.gardens + s.ground.fertility * 0.32) * h.green_suppress()
-            }
-            HoldingUse::Common => {
-                d.green * (c.commons + s.ground.woodland * 0.42) * h.green_suppress()
-            }
-            // Farm holdings follow the land, never a town parcel's draw.
-            HoldingUse::Field
-            | HoldingUse::Pasture
-            | HoldingUse::Orchard
-            | HoldingUse::Farmstead => 0.,
+        let HoldingDraw::Town {
+            demand,
+            times,
+            with_local_intensity,
+            open_ground,
+            frontage,
+        } = self.draw
+        else {
+            return 0.;
         };
-        site * self.bias(h.area)
+        let mut site = h.demand(demand);
+        if with_local_intensity {
+            site *= h.local_intensity;
+        }
+        site *= times;
+        if let Some(open) = open_ground {
+            site *= h.open_ground(open);
+        }
+        site *= h.frontage(frontage);
+        site * self.bias(h)
     }
 }
 
@@ -1167,26 +1462,25 @@ const FLOOD_DWELLING: UseLift = UseLift {
     traits: &[DistrictTrait::Flood],
     factor: 0.78,
 };
+/// Open ground keeps off prime and dense frontage: squares and main-street corners keep
+/// their custom, and dense districts their built rows.
+const OPEN_FRONTAGE: &[FrontageTimes] = &[
+    FrontageTimes::at(Frontage::Square, 0.04),
+    FrontageTimes::at(Frontage::MainCorner, 0.04),
+    FrontageTimes::at(Frontage::Dense, 0.14),
+];
 
-const fn holding_use(
-    entry: Entry<HoldingUse>,
-    feature_kind: &'static str,
-    socials: &'static [(SocialCharacter, f64)],
-    unsocial: f64,
-    lifts: &'static [UseLift],
-) -> HoldingUseFacts {
+/// A farm holding, which the land gives rather than the town.
+const fn farm_use(entry: Entry<HoldingUse>, feature_kind: &'static str) -> HoldingUseFacts {
     HoldingUseFacts {
         entry,
         feature_kind,
-        socials,
-        unsocial,
-        lifts,
+        socials: &[],
+        unsocial: 1.,
+        lifts: &[],
         styles: &[],
+        draw: HoldingDraw::Farm,
     }
-}
-/// A farm holding, which the land gives rather than the town.
-const fn farm_use(entry: Entry<HoldingUse>, feature_kind: &'static str) -> HoldingUseFacts {
-    holding_use(entry, feature_kind, &[], 1., &[])
 }
 
 use SocialCharacter::{Estates, FreeCommons, Guild, Newcomers, Tenements};
@@ -1197,94 +1491,163 @@ pub static HOLDING_USES: Catalogue<HoldingUseFacts> = Catalogue {
     about: "What a parcel of a town or its fields is used for, and how a neighborhood's \
             people, craft, traits and street style favour each use.",
     items: &[
-        holding_use(
-            Entry::new(HoldingUse::Dwelling, "House lot"),
-            "house-lot",
-            &[
-                (Tenements, 1.45),
-                (Estates, 1.15),
-                (Guild, 0.95),
-                (Newcomers, 1.25),
-                (FreeCommons, 1.05),
-            ],
-            1.30,
-            &[FLOOD_DWELLING],
-        ),
         HoldingUseFacts {
-            styles: &[(StreetStyle::FoundrySpines, 1.30)],
-            ..holding_use(
-                Entry::new(HoldingUse::WorkYard, "Work yard"),
-                "work-yard",
-                &[
-                    (Tenements, 0.85),
-                    (Estates, 0.35),
-                    (Guild, 1.45),
-                    (Newcomers, 1.15),
-                    (FreeCommons, 0.90),
+            entry: Entry::new(HoldingUse::Dwelling, "House lot"),
+            feature_kind: "house-lot",
+            socials: &[
+                Scaled::new(Tenements, 1.45),
+                Scaled::new(Estates, 1.15),
+                Scaled::new(Guild, 0.95),
+                Scaled::new(Newcomers, 1.25),
+                Scaled::new(FreeCommons, 1.05),
+            ],
+            unsocial: 1.30,
+            lifts: &[FLOOD_DWELLING],
+            styles: &[],
+            // Homes crowd alleys, keep off squares, and spread outside dense districts.
+            draw: HoldingDraw::Town {
+                demand: SiteDemand::Housing,
+                times: 1.,
+                with_local_intensity: false,
+                open_ground: None,
+                frontage: &[
+                    FrontageTimes::at(Frontage::Street(StreetKind::Alley), 1.35),
+                    FrontageTimes::at(Frontage::Square, 0.72),
+                    FrontageTimes::at(Frontage::NotDense, 1.45),
                 ],
-                0.90,
-                &[UseLift {
-                    crafts: &[Craft::Fire],
-                    traits: &[DistrictTrait::FireHearth, DistrictTrait::PressureVault],
-                    factor: 1.45,
-                }],
-            )
+            },
         },
-        holding_use(
-            Entry::new(HoldingUse::Trading, "Trading lot"),
-            "trading-lot",
-            &[
-                (Tenements, 0.90),
-                (Estates, 0.45),
-                (Guild, 1.30),
-                (Newcomers, 1.15),
-                (FreeCommons, 0.95),
+        HoldingUseFacts {
+            entry: Entry::new(HoldingUse::WorkYard, "Work yard"),
+            feature_kind: "work-yard",
+            socials: &[
+                Scaled::new(Tenements, 0.85),
+                Scaled::new(Estates, 0.35),
+                Scaled::new(Guild, 1.45),
+                Scaled::new(Newcomers, 1.15),
+                Scaled::new(FreeCommons, 0.90),
             ],
-            0.85,
-            &[],
-        ),
-        holding_use(
-            Entry::new(HoldingUse::Civic, "Civic lot"),
-            "civic-lot",
-            &[
-                (Tenements, 0.65),
-                (Estates, 0.90),
-                (Guild, 1.15),
-                (Newcomers, 0.70),
-                (FreeCommons, 1.15),
+            unsocial: 0.90,
+            lifts: &[UseLift {
+                crafts: &[Craft::Fire],
+                traits: &[DistrictTrait::FireHearth, DistrictTrait::PressureVault],
+                factor: 1.45,
+            }],
+            styles: &[Scaled::new(StreetStyle::FoundrySpines, 1.30)],
+            // Yards take the back lanes and alleys, away from squares.
+            draw: HoldingDraw::Town {
+                demand: SiteDemand::Work,
+                times: 1.,
+                with_local_intensity: false,
+                open_ground: None,
+                frontage: &[
+                    FrontageTimes::at(Frontage::Square, 1.),
+                    FrontageTimes::at(Frontage::Street(StreetKind::Alley), 1.20),
+                    FrontageTimes::at(Frontage::Street(StreetKind::Lane), 1.20),
+                ],
+            },
+        },
+        HoldingUseFacts {
+            entry: Entry::new(HoldingUse::Trading, "Trading lot"),
+            feature_kind: "trading-lot",
+            socials: &[
+                Scaled::new(Tenements, 0.90),
+                Scaled::new(Estates, 0.45),
+                Scaled::new(Guild, 1.30),
+                Scaled::new(Newcomers, 1.15),
+                Scaled::new(FreeCommons, 0.95),
             ],
-            0.85,
-            &[UseLift {
+            unsocial: 0.85,
+            lifts: &[],
+            styles: &[],
+            // Market squares and main-street corners strongly attract trading premises.
+            draw: HoldingDraw::Town {
+                demand: SiteDemand::Trade,
+                times: 1.,
+                with_local_intensity: false,
+                open_ground: None,
+                frontage: &[
+                    FrontageTimes::at(Frontage::Square, 2.35),
+                    FrontageTimes {
+                        with_trade_intensity: true,
+                        ..FrontageTimes::at(Frontage::MainCorner, 1.55)
+                    },
+                    FrontageTimes {
+                        per_mixing: 0.35,
+                        with_trade_intensity: true,
+                        ..FrontageTimes::at(Frontage::Street(StreetKind::Principal), 1.15)
+                    },
+                    FrontageTimes::at(Frontage::Street(StreetKind::Alley), 0.28),
+                    FrontageTimes {
+                        with_trade_intensity: true,
+                        ..FrontageTimes::at(Frontage::Any, 0.72)
+                    },
+                ],
+            },
+        },
+        HoldingUseFacts {
+            entry: Entry::new(HoldingUse::Civic, "Civic lot"),
+            feature_kind: "civic-lot",
+            socials: &[
+                Scaled::new(Tenements, 0.65),
+                Scaled::new(Estates, 0.90),
+                Scaled::new(Guild, 1.15),
+                Scaled::new(Newcomers, 0.70),
+                Scaled::new(FreeCommons, 1.15),
+            ],
+            unsocial: 0.85,
+            lifts: &[UseLift {
                 crafts: &[Craft::Hallowed],
                 traits: &[DistrictTrait::HallowedGround, DistrictTrait::AuroraSpire],
                 factor: 1.55,
             }],
-        ),
-        holding_use(
-            Entry::new(HoldingUse::Court, "Court"),
-            "court",
-            &[
-                (Tenements, 1.50),
-                (Estates, 0.45),
-                (Guild, 0.90),
-                (Newcomers, 0.95),
-                (FreeCommons, 0.75),
+            styles: &[],
+            draw: HoldingDraw::Town {
+                demand: SiteDemand::Civic,
+                times: 0.65,
+                with_local_intensity: false,
+                open_ground: None,
+                frontage: &[
+                    FrontageTimes::at(Frontage::Square, 2.10),
+                    FrontageTimes::at(Frontage::Corner, 1.25),
+                    FrontageTimes::at(Frontage::Street(StreetKind::Alley), 0.35),
+                ],
+            },
+        },
+        HoldingUseFacts {
+            entry: Entry::new(HoldingUse::Court, "Court"),
+            feature_kind: "court",
+            socials: &[
+                Scaled::new(Tenements, 1.50),
+                Scaled::new(Estates, 0.45),
+                Scaled::new(Guild, 0.90),
+                Scaled::new(Newcomers, 0.95),
+                Scaled::new(FreeCommons, 0.75),
             ],
-            0.30,
-            &[],
-        ),
-        holding_use(
-            Entry::new(HoldingUse::Garden, "Garden"),
-            "garden",
-            &[
-                (Tenements, 0.20),
-                (Estates, 1.95),
-                (Guild, 0.55),
-                (Newcomers, 0.45),
-                (FreeCommons, 1.30),
+            unsocial: 0.30,
+            lifts: &[],
+            styles: &[],
+            // Courts open inside intense blocks.
+            draw: HoldingDraw::Town {
+                demand: SiteDemand::Civic,
+                times: 0.22,
+                with_local_intensity: true,
+                open_ground: None,
+                frontage: OPEN_FRONTAGE,
+            },
+        },
+        HoldingUseFacts {
+            entry: Entry::new(HoldingUse::Garden, "Garden"),
+            feature_kind: "garden",
+            socials: &[
+                Scaled::new(Tenements, 0.20),
+                Scaled::new(Estates, 1.95),
+                Scaled::new(Guild, 0.55),
+                Scaled::new(Newcomers, 0.45),
+                Scaled::new(FreeCommons, 1.30),
             ],
-            1.25,
-            &[
+            unsocial: 1.25,
+            lifts: &[
                 UseLift {
                     crafts: &[Craft::Greenwood],
                     traits: &[DistrictTrait::Greenwood],
@@ -1296,19 +1659,31 @@ pub static HOLDING_USES: Catalogue<HoldingUseFacts> = Catalogue {
                     factor: 1.30,
                 },
             ],
-        ),
-        holding_use(
-            Entry::new(HoldingUse::Common, "Common"),
-            "common",
-            &[
-                (Tenements, 0.25),
-                (Estates, 0.80),
-                (Guild, 0.50),
-                (Newcomers, 0.40),
-                (FreeCommons, 1.35),
+            styles: &[],
+            draw: HoldingDraw::Town {
+                demand: SiteDemand::Green,
+                times: 1.,
+                with_local_intensity: false,
+                open_ground: Some(OpenGround {
+                    control: OpenControl::Gardens,
+                    measure: GroundMeasure::Fertility,
+                    per_unit: 0.32,
+                }),
+                frontage: OPEN_FRONTAGE,
+            },
+        },
+        HoldingUseFacts {
+            entry: Entry::new(HoldingUse::Common, "Common"),
+            feature_kind: "common",
+            socials: &[
+                Scaled::new(Tenements, 0.25),
+                Scaled::new(Estates, 0.80),
+                Scaled::new(Guild, 0.50),
+                Scaled::new(Newcomers, 0.40),
+                Scaled::new(FreeCommons, 1.35),
             ],
-            0.95,
-            &[
+            unsocial: 0.95,
+            lifts: &[
                 UseLift {
                     crafts: &[Craft::Greenwood],
                     traits: &[DistrictTrait::Greenwood],
@@ -1320,7 +1695,19 @@ pub static HOLDING_USES: Catalogue<HoldingUseFacts> = Catalogue {
                     factor: 1.40,
                 },
             ],
-        ),
+            styles: &[],
+            draw: HoldingDraw::Town {
+                demand: SiteDemand::Green,
+                times: 1.,
+                with_local_intensity: false,
+                open_ground: Some(OpenGround {
+                    control: OpenControl::Commons,
+                    measure: GroundMeasure::Woodland,
+                    per_unit: 0.42,
+                }),
+                frontage: OPEN_FRONTAGE,
+            },
+        },
         farm_use(Entry::new(HoldingUse::Field, "Field"), "field"),
         farm_use(Entry::new(HoldingUse::Pasture, "Pasture"), "pasture"),
         farm_use(Entry::new(HoldingUse::Orchard, "Orchard"), "orchard"),
@@ -1360,7 +1747,9 @@ pub fn allocate_holding_use(
 // ---------------------------------------------------------------------------
 
 /// Palette-swappable TTRPG trade or magic-craft specialty carried by economic or craft premises.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum TradeSpecialty {
     Smith,
@@ -1416,150 +1805,280 @@ impl TradeSpecialty {
 
 /// One [`TradeSpecialty`] of [`TRADES`] — standing/nuisance influence, mixed-use
 /// residential share, economy affinities, and optional magic-craft requirement.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TradeFacts {
     #[serde(flatten)]
     pub entry: Entry<TradeSpecialty>,
     /// The trade's name on published premises.
     pub published_as: &'static str,
+    /// What its premises are occupied as.
     pub occupation: Occupation,
+    /// Shift in its street's standing for each premises carrying it, on the nought-to-one
+    /// standing scale.
     pub standing_delta: f64,
+    /// Its pull on passing custom, nought to one.
     pub trade_draw: f64,
+    /// How much noise, smoke and stench it makes, nought to one.
     pub nuisance: f64,
+    /// Share of its premises lived in, nought to one.
     pub residential_share: f64,
+    /// Least lot standing it seeks, nought to one.
     pub min_standing: f64,
     /// The craft whose practice or landscape the trade needs.
     pub craft: Option<Craft>,
     /// The settlement economies the trade serves.
     pub economies: &'static [Trade],
     /// Added to its weight as a signature trade under each street style.
-    pub styles: &'static [(StreetStyle, f64)],
+    pub styles: &'static [Added<StreetStyle>],
     /// Added to its weight as a signature trade for each district trait present.
-    pub traits: &'static [(DistrictTrait, f64)],
-    /// Multipliers on its weight for a lot on a square or corner, and for any other lot.
-    pub frontage: [f64; 2],
+    pub traits: &'static [Added<DistrictTrait>],
+    /// Multipliers on its weight by where the lot stands.
+    pub frontage: TradeFrontage,
+}
+
+/// Multipliers on a trade's weight by where its lot stands.
+#[derive(Clone, Copy, Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TradeFrontage {
+    /// Multiplier for a lot facing a square or holding a corner.
+    pub square_or_corner: f64,
+    /// Multiplier for any other lot.
+    pub elsewhere: f64,
+}
+impl TradeFrontage {
+    /// No preference between prime and ordinary lots.
+    const EVEN: Self = Self {
+        square_or_corner: 1.,
+        elsewhere: 1.,
+    };
 }
 impl TradeFacts {
-    /// Whether `area` practises the trade's craft or holds its landscape.
-    fn craft_open(&self, area: &Neighborhood) -> bool {
+    /// Whether a neighborhood practising `practised_craft` and holding `traits` practises
+    /// the trade's craft or holds its landscape.
+    fn craft_open(&self, practised_craft: Option<Craft>, traits: &[DistrictTrait]) -> bool {
         self.craft.is_none_or(|c| {
-            area.practised_craft == Some(c) || area.traits.contains(&DistrictTrait::of_craft(c))
+            practised_craft == Some(c) || traits.contains(&DistrictTrait::of_craft(c))
         })
     }
 }
 closed_catalogue!(TradeSpecialty, TradeFacts, TRADES);
 
+/// Least standing a trade asks for to count as genteel: estates and guild quarters draw it
+/// as a signature, and a lot above its least standing draws it the more.
+const GENTEEL_STANDING: f64 = 0.30;
+/// Social characters that draw genteel trades as signatures.
+const GENTEEL_SOCIALS: &[SocialCharacter] = &[SocialCharacter::Estates, SocialCharacter::Guild];
+/// Signature weight a craft trade starts from where its craft is open.
+const SIGNATURE_CRAFT_WEIGHT: f64 = 3.2;
+/// Signature weight a trade with no craft starts from.
+const SIGNATURE_PLAIN_WEIGHT: f64 = 0.25;
+/// Signature weight added where the trade serves the settlement's economy.
+const SIGNATURE_ECONOMY_ADD: f64 = 1.65;
+/// Signature weight added for a genteel trade in a quarter of [`GENTEEL_SOCIALS`].
+const SIGNATURE_GENTEEL_ADD: f64 = 1.25;
+
 /// What a neighborhood brings to the choice of its signature trades.
-pub struct SignatureGround<'a> {
-    pub area: &'a Neighborhood,
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SignatureGround {
+    /// The magic craft the city practises, if any.
+    pub practised_craft: Option<Craft>,
+    /// The district traits the neighborhood holds.
+    pub traits: Vec<DistrictTrait>,
+    /// The trade its settlement's economy lives by, if any.
     pub economy_trade: Option<Trade>,
+    /// The neighborhood's street style.
+    pub style: StreetStyle,
+    /// The neighborhood's social character; none in a standalone town.
+    pub social: Option<SocialCharacter>,
 }
-impl Weighed<SignatureGround<'_>> for TradeFacts {
-    fn weight(&self, g: &SignatureGround<'_>) -> f64 {
-        let area = g.area;
-        if !self.craft_open(area) {
-            return 0.;
+impl SignatureGround {
+    pub fn new(area: &Neighborhood, economy_trade: Option<Trade>) -> Self {
+        Self {
+            practised_craft: area.practised_craft,
+            traits: area.traits.clone(),
+            economy_trade,
+            style: area.style,
+            social: area.social,
         }
-        let mut w = if self.craft.is_some() { 3.2 } else { 0.25 };
-        if g.economy_trade.is_some_and(|t| self.economies.contains(&t)) {
-            w += 1.65;
-        }
-        w += pull(self.styles, area.style);
-        if matches!(
-            area.social,
-            Some(SocialCharacter::Estates | SocialCharacter::Guild)
-        ) && self.min_standing >= 0.30
-        {
-            w += 1.25;
-        }
-        w + area
-            .traits
-            .iter()
-            .map(|t| pull(self.traits, *t))
-            .sum::<f64>()
     }
 }
+impl Inputs for SignatureGround {
+    fn typical() -> Self {
+        Self {
+            practised_craft: None,
+            traits: Vec::new(),
+            economy_trade: Some(Trade::Craft),
+            style: StreetStyle::OrganicWeb,
+            social: Some(SocialCharacter::Guild),
+        }
+    }
+}
+impl Weighed<SignatureGround> for TradeFacts {
+    fn weight(&self, g: &SignatureGround) -> f64 {
+        if !self.craft_open(g.practised_craft, &g.traits) {
+            return 0.;
+        }
+        let mut w = if self.craft.is_some() {
+            SIGNATURE_CRAFT_WEIGHT
+        } else {
+            SIGNATURE_PLAIN_WEIGHT
+        };
+        if g.economy_trade.is_some_and(|t| self.economies.contains(&t)) {
+            w += SIGNATURE_ECONOMY_ADD;
+        }
+        w += added(self.styles, &g.style);
+        if g.social.is_some_and(|s| GENTEEL_SOCIALS.contains(&s))
+            && self.min_standing >= GENTEEL_STANDING
+        {
+            w += SIGNATURE_GENTEEL_ADD;
+        }
+        w + g.traits.iter().map(|t| added(self.traits, t)).sum::<f64>()
+    }
+}
+
+/// Weight every trade a lot admits starts from.
+const TRADE_BASE_WEIGHT: f64 = 0.35;
+/// Weight added per unit of a trade's pull on custom.
+const TRADE_PER_DRAW: f64 = 0.45;
+/// Multiplier on a trade where the lot stands below the trade's least standing.
+const BELOW_STANDING_TIMES: f64 = 0.20;
+/// Multiplier added on a genteel trade per unit of standing the lot holds above the trade's
+/// least.
+const GENTEEL_PER_STANDING: f64 = 1.4;
+/// Multiplier on one of the neighborhood's signature trades.
+const SIGNATURE_TIMES: f64 = 2.35;
+/// Multiplier on a trade serving the settlement's economy.
+const ECONOMY_TIMES: f64 = 1.45;
+/// Multiplier added per like trade already along the street, per unit of the clustering
+/// control.
+const CLUSTER_PER_PEER: f64 = 4.5;
+/// Most like trades along a street that count toward clustering.
+const CLUSTER_MOST_PEERS: f64 = 2.5;
+/// Nuisance (nought to one) above which a trade is pushed off high-standing streets.
+const NUISANCE_FROM: f64 = 0.4;
+/// Lot standing above which nuisance trades are pushed away.
+const NUISANCE_STANDING: f64 = 0.55;
+/// Share of a nuisance trade's weight lost per unit of nuisance and of the order's standing
+/// segregation.
+const NUISANCE_PUSH: f64 = 0.75;
+/// Least multiplier the nuisance push leaves.
+const NUISANCE_LEAST_TIMES: f64 = 0.10;
+/// Least weight any admitted trade keeps.
+const TRADE_LEAST_WEIGHT: f64 = 0.02;
 
 /// What a lot brings to the choice of the trade its premises carry.
-pub struct TradeSite<'a, 's> {
-    pub site: &'s PremisesSiteInput<'a>,
-    pub allowed: &'s [Occupation],
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TradeSite<'a> {
+    /// The occupations the lot's use admits; a trade of another occupation is left out.
+    pub allowed: Cow<'a, [Occupation]>,
+    /// The lot's standing, blended from its own and its street's, nought to one.
     pub standing: f64,
+    /// The trade clustering control: how strongly like trades gather along a street,
+    /// nought to one.
     pub clustering: f64,
+    /// The magic craft the city practises, if any.
+    pub practised_craft: Option<Craft>,
+    /// The district traits the neighborhood holds.
+    pub traits: Cow<'a, [DistrictTrait]>,
+    /// The neighborhood's signature trades.
+    pub signatures: Cow<'a, [TradeSpecialty]>,
+    /// The trade its settlement's economy lives by, if any.
+    pub economy_trade: Option<Trade>,
+    /// Trades already along the lot's street: one for each premises carrying the trade on
+    /// it, and a part for each on a street meeting it. A trade not yet there is left out.
+    pub street_trades: Cow<'a, [Level<TradeSpecialty>]>,
+    /// How strongly the civic order sorts households by standing, nought to one.
+    pub standing_segregation: f64,
+    /// Whether the lot faces a square or holds a corner.
+    pub square_or_corner: bool,
 }
-impl Weighed<TradeSite<'_, '_>> for TradeFacts {
-    fn weight(&self, t: &TradeSite<'_, '_>) -> f64 {
-        let (site, area) = (t.site, t.site.area);
-        if !t.allowed.contains(&self.occupation) || !self.craft_open(area) {
-            return 0.;
+impl<'a> TradeSite<'a> {
+    pub fn new(
+        site: &PremisesSiteInput<'a>,
+        allowed: &'a [Occupation],
+        standing: f64,
+        clustering: f64,
+    ) -> Self {
+        Self {
+            allowed: Cow::Borrowed(allowed),
+            standing,
+            clustering,
+            practised_craft: site.area.practised_craft,
+            traits: Cow::Borrowed(site.area.traits.as_slice()),
+            signatures: Cow::Borrowed(site.signatures),
+            economy_trade: site.economy_trade,
+            street_trades: Cow::Borrowed(site.street_trades),
+            standing_segregation: site.area.posture.standing_segregation,
+            square_or_corner: site.lot.square_facing || site.lot.corner,
         }
-        let mut w = 0.35 + 0.45 * self.trade_draw;
-        if t.standing < self.min_standing {
-            w *= 0.20;
-        } else if self.min_standing >= 0.30 {
-            w *= 1.0 + 1.4 * (t.standing - self.min_standing);
-        }
-        if site.signatures.contains(&self.entry.key) {
-            w *= 2.35;
-        }
-        if site
-            .economy_trade
-            .is_some_and(|tr| self.economies.contains(&tr))
-        {
-            w *= 1.45;
-        }
-        // Street trade clustering: earlier shops/workshops along this street attract peers.
-        let same_street = site.street_trades[self.entry.key.ordinal()];
-        if same_street > 0.0 {
-            w *= 1.0 + t.clustering * 4.5 * same_street.min(2.5);
-        }
-        // High-standing streets push high-nuisance workshops (tanners, heavy smithies) away.
-        if self.nuisance > 0.4 && t.standing > 0.55 {
-            w *= (1.0 - 0.75 * self.nuisance * area.posture.standing_segregation).clamp(0.10, 1.0);
-        }
-        w *= if site.lot.square_facing || site.lot.corner {
-            self.frontage[0]
-        } else {
-            self.frontage[1]
-        };
-        w.max(0.02)
     }
 }
-
-/// A trade with no style, trait or frontage leanings.
-#[allow(clippy::too_many_arguments)]
-const fn trade(
-    entry: Entry<TradeSpecialty>,
-    published_as: &'static str,
-    occupation: Occupation,
-    [standing_delta, trade_draw, nuisance, residential_share, min_standing]: [f64; 5],
-    craft: Option<Craft>,
-    economies: &'static [Trade],
-) -> TradeFacts {
-    TradeFacts {
-        entry,
-        published_as,
-        occupation,
-        standing_delta,
-        trade_draw,
-        nuisance,
-        residential_share,
-        min_standing,
-        craft,
-        economies,
-        styles: &[],
-        traits: &[],
-        frontage: [1., 1.],
+impl Inputs for TradeSite<'static> {
+    fn typical() -> Self {
+        Self {
+            allowed: Cow::Owned(vec![Occupation::Shop, Occupation::Inn]),
+            standing: 0.5,
+            clustering: PremisesControls::default().trade_clustering,
+            practised_craft: None,
+            traits: Cow::Owned(Vec::new()),
+            signatures: Cow::Owned(vec![TradeSpecialty::Baker, TradeSpecialty::Weaver]),
+            economy_trade: Some(Trade::Craft),
+            street_trades: Cow::Owned(vec![Level::new(TradeSpecialty::Baker, 1.)]),
+            standing_segregation: CivicOrder::CouncilOfElders
+                .item()
+                .posture
+                .standing_segregation,
+            square_or_corner: false,
+        }
+    }
+}
+impl Weighed<TradeSite<'_>> for TradeFacts {
+    fn weight(&self, t: &TradeSite<'_>) -> f64 {
+        if !t.allowed.contains(&self.occupation) || !self.craft_open(t.practised_craft, &t.traits) {
+            return 0.;
+        }
+        let mut w = TRADE_BASE_WEIGHT + TRADE_PER_DRAW * self.trade_draw;
+        if t.standing < self.min_standing {
+            w *= BELOW_STANDING_TIMES;
+        } else if self.min_standing >= GENTEEL_STANDING {
+            w *= 1.0 + GENTEEL_PER_STANDING * (t.standing - self.min_standing);
+        }
+        if t.signatures.contains(&self.entry.key) {
+            w *= SIGNATURE_TIMES;
+        }
+        if t.economy_trade
+            .is_some_and(|tr| self.economies.contains(&tr))
+        {
+            w *= ECONOMY_TIMES;
+        }
+        // Street trade clustering: earlier shops/workshops along this street attract peers.
+        let same_street = level(&t.street_trades, &self.entry.key);
+        if same_street > 0.0 {
+            w *= 1.0 + t.clustering * CLUSTER_PER_PEER * same_street.min(CLUSTER_MOST_PEERS);
+        }
+        // High-standing streets push high-nuisance workshops (tanners, heavy smithies) away.
+        if self.nuisance > NUISANCE_FROM && t.standing > NUISANCE_STANDING {
+            w *= (1.0 - NUISANCE_PUSH * self.nuisance * t.standing_segregation)
+                .clamp(NUISANCE_LEAST_TIMES, 1.0);
+        }
+        w *= if t.square_or_corner {
+            self.frontage.square_or_corner
+        } else {
+            self.frontage.elsewhere
+        };
+        w.max(TRADE_LEAST_WEIGHT)
     }
 }
 
 /// Trades a waterfront comb gathers on its quays.
-const QUAYSIDE: &[(StreetStyle, f64)] = &[(StreetStyle::WaterfrontComb, 1.8)];
+const QUAYSIDE: &[Added<StreetStyle>] = &[Added::new(StreetStyle::WaterfrontComb, 1.8)];
 /// Trades foundry spines gather in their yards.
-const YARDSIDE: &[(StreetStyle, f64)] = &[(StreetStyle::FoundrySpines, 1.7)];
+const YARDSIDE: &[Added<StreetStyle>] = &[Added::new(StreetStyle::FoundrySpines, 1.7)];
 /// Trades hallowed ground draws.
-const HALLOWED: &[(DistrictTrait, f64)] = &[(DistrictTrait::HallowedGround, 1.6)];
+const HALLOWED: &[Added<DistrictTrait>] = &[Added::new(DistrictTrait::HallowedGround, 1.6)];
 
 pub static TRADES: Catalogue<TradeFacts> = Catalogue {
     id: "trade-specialty",
@@ -1569,211 +2088,341 @@ pub static TRADES: Catalogue<TradeFacts> = Catalogue {
             they gather.",
     items: &[
         TradeFacts {
+            entry: Entry::new(TradeSpecialty::Smith, "Smith"),
+            published_as: "smith",
+            occupation: Occupation::Workshop,
+            standing_delta: -0.06,
+            trade_draw: 0.70,
+            nuisance: 0.55,
+            residential_share: 0.34,
+            min_standing: 0.0,
+            craft: None,
+            economies: &[Trade::Ore, Trade::Craft],
             styles: YARDSIDE,
-            ..trade(
-                Entry::new(TradeSpecialty::Smith, "Smith"),
-                "smith",
-                Occupation::Workshop,
-                [-0.06, 0.70, 0.55, 0.34, 0.0],
-                None,
-                &[Trade::Ore, Trade::Craft],
-            )
-        },
-        trade(
-            Entry::new(TradeSpecialty::Carpenter, "Carpenter"),
-            "carpenter",
-            Occupation::Workshop,
-            [-0.02, 0.55, 0.30, 0.36, 0.0],
-            None,
-            &[Trade::Timber, Trade::Craft],
-        ),
-        trade(
-            Entry::new(TradeSpecialty::Baker, "Baker"),
-            "baker",
-            Occupation::Shop,
-            [0.02, 0.80, 0.12, 0.42, 0.0],
-            None,
-            &[Trade::Grain, Trade::Service],
-        ),
-        trade(
-            Entry::new(TradeSpecialty::Weaver, "Weaver"),
-            "weaver",
-            Occupation::Shop,
-            [0.05, 0.72, 0.08, 0.44, 0.12],
-            None,
-            &[Trade::Livestock, Trade::Craft],
-        ),
-        trade(
-            Entry::new(TradeSpecialty::Tanner, "Tanner"),
-            "tanner",
-            Occupation::Workshop,
-            [-0.22, 0.35, 0.88, 0.24, 0.0],
-            None,
-            &[Trade::Livestock, Trade::Hunting],
-        ),
-        TradeFacts {
-            styles: YARDSIDE,
-            ..trade(
-                Entry::new(TradeSpecialty::Potter, "Potter"),
-                "potter",
-                Occupation::Workshop,
-                [-0.04, 0.52, 0.35, 0.36, 0.0],
-                None,
-                &[Trade::Ore, Trade::Craft],
-            )
+            traits: &[],
+            frontage: TradeFrontage::EVEN,
         },
         TradeFacts {
+            entry: Entry::new(TradeSpecialty::Carpenter, "Carpenter"),
+            published_as: "carpenter",
+            occupation: Occupation::Workshop,
+            standing_delta: -0.02,
+            trade_draw: 0.55,
+            nuisance: 0.30,
+            residential_share: 0.36,
+            min_standing: 0.0,
+            craft: None,
+            economies: &[Trade::Timber, Trade::Craft],
+            styles: &[],
+            traits: &[],
+            frontage: TradeFrontage::EVEN,
+        },
+        TradeFacts {
+            entry: Entry::new(TradeSpecialty::Baker, "Baker"),
+            published_as: "baker",
+            occupation: Occupation::Shop,
+            standing_delta: 0.02,
+            trade_draw: 0.80,
+            nuisance: 0.12,
+            residential_share: 0.42,
+            min_standing: 0.0,
+            craft: None,
+            economies: &[Trade::Grain, Trade::Service],
+            styles: &[],
+            traits: &[],
+            frontage: TradeFrontage::EVEN,
+        },
+        TradeFacts {
+            entry: Entry::new(TradeSpecialty::Weaver, "Weaver"),
+            published_as: "weaver",
+            occupation: Occupation::Shop,
+            standing_delta: 0.05,
+            trade_draw: 0.72,
+            nuisance: 0.08,
+            residential_share: 0.44,
+            min_standing: 0.12,
+            craft: None,
+            economies: &[Trade::Livestock, Trade::Craft],
+            styles: &[],
+            traits: &[],
+            frontage: TradeFrontage::EVEN,
+        },
+        TradeFacts {
+            entry: Entry::new(TradeSpecialty::Tanner, "Tanner"),
+            published_as: "tanner",
+            occupation: Occupation::Workshop,
+            standing_delta: -0.22,
+            trade_draw: 0.35,
+            nuisance: 0.88,
+            residential_share: 0.24,
+            min_standing: 0.0,
+            craft: None,
+            economies: &[Trade::Livestock, Trade::Hunting],
+            styles: &[],
+            traits: &[],
+            frontage: TradeFrontage::EVEN,
+        },
+        TradeFacts {
+            entry: Entry::new(TradeSpecialty::Potter, "Potter"),
+            published_as: "potter",
+            occupation: Occupation::Workshop,
+            standing_delta: -0.04,
+            trade_draw: 0.52,
+            nuisance: 0.35,
+            residential_share: 0.36,
+            min_standing: 0.0,
+            craft: None,
+            economies: &[Trade::Ore, Trade::Craft],
+            styles: YARDSIDE,
+            traits: &[],
+            frontage: TradeFrontage::EVEN,
+        },
+        TradeFacts {
+            entry: Entry::new(TradeSpecialty::Chandler, "Chandler"),
+            published_as: "chandler",
+            occupation: Occupation::Shop,
+            standing_delta: 0.03,
+            trade_draw: 0.76,
+            nuisance: 0.10,
+            residential_share: 0.40,
+            min_standing: 0.08,
+            craft: None,
+            economies: &[Trade::Fish, Trade::Transport, Trade::Service],
             styles: QUAYSIDE,
-            ..trade(
-                Entry::new(TradeSpecialty::Chandler, "Chandler"),
-                "chandler",
-                Occupation::Shop,
-                [0.03, 0.76, 0.10, 0.40, 0.08],
-                None,
-                &[Trade::Fish, Trade::Transport, Trade::Service],
-            )
+            traits: &[],
+            frontage: TradeFrontage::EVEN,
         },
-        trade(
-            Entry::new(TradeSpecialty::Apothecary, "Apothecary"),
-            "apothecary",
-            Occupation::Shop,
-            [0.11, 0.82, 0.06, 0.40, 0.25],
-            None,
-            &[Trade::Service, Trade::Timber, Trade::Peat],
-        ),
-        trade(
-            Entry::new(TradeSpecialty::Jeweler, "Jeweler"),
-            "jeweler",
-            Occupation::Shop,
-            [0.18, 0.90, 0.0, 0.36, 0.46],
-            None,
-            &[Trade::Ore, Trade::Craft, Trade::Service],
-        ),
         TradeFacts {
+            entry: Entry::new(TradeSpecialty::Apothecary, "Apothecary"),
+            published_as: "apothecary",
+            occupation: Occupation::Shop,
+            standing_delta: 0.11,
+            trade_draw: 0.82,
+            nuisance: 0.06,
+            residential_share: 0.40,
+            min_standing: 0.25,
+            craft: None,
+            economies: &[Trade::Service, Trade::Timber, Trade::Peat],
+            styles: &[],
+            traits: &[],
+            frontage: TradeFrontage::EVEN,
+        },
+        TradeFacts {
+            entry: Entry::new(TradeSpecialty::Jeweler, "Jeweler"),
+            published_as: "jeweler",
+            occupation: Occupation::Shop,
+            standing_delta: 0.18,
+            trade_draw: 0.90,
+            nuisance: 0.0,
+            residential_share: 0.36,
+            min_standing: 0.46,
+            craft: None,
+            economies: &[Trade::Ore, Trade::Craft, Trade::Service],
+            styles: &[],
+            traits: &[],
+            frontage: TradeFrontage::EVEN,
+        },
+        TradeFacts {
+            entry: Entry::new(TradeSpecialty::Bookseller, "Bookseller"),
+            published_as: "bookseller",
+            occupation: Occupation::Shop,
+            standing_delta: 0.16,
+            trade_draw: 0.84,
+            nuisance: 0.0,
+            residential_share: 0.38,
+            min_standing: 0.40,
+            craft: None,
+            economies: &[Trade::Service, Trade::Craft],
+            styles: &[],
             traits: HALLOWED,
-            ..trade(
-                Entry::new(TradeSpecialty::Bookseller, "Bookseller"),
-                "bookseller",
-                Occupation::Shop,
-                [0.16, 0.84, 0.0, 0.38, 0.40],
-                None,
-                &[Trade::Service, Trade::Craft],
-            )
+            frontage: TradeFrontage::EVEN,
         },
-        trade(
-            Entry::new(TradeSpecialty::Mercer, "Mercer"),
-            "mercer",
-            Occupation::Shop,
-            [0.14, 0.92, 0.0, 0.38, 0.34],
-            None,
-            &[Trade::Transport, Trade::Service, Trade::Livestock],
-        ),
         TradeFacts {
+            entry: Entry::new(TradeSpecialty::Mercer, "Mercer"),
+            published_as: "mercer",
+            occupation: Occupation::Shop,
+            standing_delta: 0.14,
+            trade_draw: 0.92,
+            nuisance: 0.0,
+            residential_share: 0.38,
+            min_standing: 0.34,
+            craft: None,
+            economies: &[Trade::Transport, Trade::Service, Trade::Livestock],
+            styles: &[],
+            traits: &[],
+            frontage: TradeFrontage::EVEN,
+        },
+        TradeFacts {
+            entry: Entry::new(TradeSpecialty::Shipwright, "Shipwright"),
+            published_as: "shipwright",
+            occupation: Occupation::Workshop,
+            standing_delta: 0.02,
+            trade_draw: 0.62,
+            nuisance: 0.42,
+            residential_share: 0.28,
+            min_standing: 0.0,
+            craft: None,
+            economies: &[Trade::Fish, Trade::Timber, Trade::Transport],
             styles: QUAYSIDE,
-            ..trade(
-                Entry::new(TradeSpecialty::Shipwright, "Shipwright"),
-                "shipwright",
-                Occupation::Workshop,
-                [0.02, 0.62, 0.42, 0.28, 0.0],
-                None,
-                &[Trade::Fish, Trade::Timber, Trade::Transport],
-            )
+            traits: &[],
+            frontage: TradeFrontage::EVEN,
         },
         TradeFacts {
+            entry: Entry::new(TradeSpecialty::Provisioner, "Provisioner"),
+            published_as: "provisioner",
+            occupation: Occupation::Warehouse,
+            standing_delta: 0.01,
+            trade_draw: 0.65,
+            nuisance: 0.18,
+            residential_share: 0.18,
+            min_standing: 0.0,
+            craft: None,
+            economies: &[Trade::Grain, Trade::Fish, Trade::Transport],
             styles: QUAYSIDE,
-            ..trade(
-                Entry::new(TradeSpecialty::Provisioner, "Provisioner"),
-                "provisioner",
-                Occupation::Warehouse,
-                [0.01, 0.65, 0.18, 0.18, 0.0],
-                None,
-                &[Trade::Grain, Trade::Fish, Trade::Transport],
-            )
+            traits: &[],
+            frontage: TradeFrontage::EVEN,
         },
         TradeFacts {
+            entry: Entry::new(TradeSpecialty::Tavern, "Tavern and inn"),
+            published_as: "tavern-inn",
+            occupation: Occupation::Inn,
+            standing_delta: 0.06,
+            trade_draw: 0.95,
+            nuisance: 0.16,
+            residential_share: 0.68,
+            min_standing: 0.0,
+            craft: None,
+            economies: &[Trade::Transport, Trade::Service, Trade::Grain],
+            styles: &[],
+            traits: &[],
             // Taverns seek the custom of squares and corners.
-            frontage: [1.65, 0.45],
-            ..trade(
-                Entry::new(TradeSpecialty::Tavern, "Tavern and inn"),
-                "tavern-inn",
-                Occupation::Inn,
-                [0.06, 0.95, 0.16, 0.68, 0.0],
-                None,
-                &[Trade::Transport, Trade::Service, Trade::Grain],
-            )
+            frontage: TradeFrontage {
+                square_or_corner: 1.65,
+                elsewhere: 0.45,
+            },
         },
-        trade(
-            Entry::new(TradeSpecialty::Stables, "Stables"),
-            "stables",
-            Occupation::Warehouse,
-            [-0.05, 0.58, 0.48, 0.16, 0.0],
-            None,
-            &[Trade::Transport, Trade::Livestock],
-        ),
         TradeFacts {
-            styles: YARDSIDE,
-            ..trade(
-                Entry::new(TradeSpecialty::FireForge, "Fire forge"),
-                "fire-forge",
-                Occupation::Workshop,
-                [0.06, 0.85, 0.65, 0.30, 0.15],
-                Some(Craft::Fire),
-                &[Trade::Ore, Trade::Craft],
-            )
+            entry: Entry::new(TradeSpecialty::Stables, "Stables"),
+            published_as: "stables",
+            occupation: Occupation::Warehouse,
+            standing_delta: -0.05,
+            trade_draw: 0.58,
+            nuisance: 0.48,
+            residential_share: 0.16,
+            min_standing: 0.0,
+            craft: None,
+            economies: &[Trade::Transport, Trade::Livestock],
+            styles: &[],
+            traits: &[],
+            frontage: TradeFrontage::EVEN,
         },
-        trade(
-            Entry::new(TradeSpecialty::AuroraObservatory, "Aurora observatory"),
-            "aurora-observatory",
-            Occupation::Institution,
-            [0.22, 0.72, 0.0, 0.25, 0.35],
-            Some(Craft::Aurora),
-            &[Trade::Service],
-        ),
-        trade(
-            Entry::new(TradeSpecialty::PressureWorks, "Pressure works"),
-            "pressure-works",
-            Occupation::Workshop,
-            [0.04, 0.78, 0.45, 0.26, 0.10],
-            Some(Craft::Pressure),
-            &[Trade::Craft, Trade::Transport],
-        ),
-        trade(
-            Entry::new(TradeSpecialty::SaltRefinery, "Salt refinery"),
-            "salt-refinery",
-            Occupation::Workshop,
-            [0.05, 0.76, 0.38, 0.26, 0.10],
-            Some(Craft::Salt),
-            &[Trade::Water, Trade::Ore, Trade::Craft],
-        ),
-        trade(
-            Entry::new(
+        TradeFacts {
+            entry: Entry::new(TradeSpecialty::FireForge, "Fire forge"),
+            published_as: "fire-forge",
+            occupation: Occupation::Workshop,
+            standing_delta: 0.06,
+            trade_draw: 0.85,
+            nuisance: 0.65,
+            residential_share: 0.30,
+            min_standing: 0.15,
+            craft: Some(Craft::Fire),
+            economies: &[Trade::Ore, Trade::Craft],
+            styles: YARDSIDE,
+            traits: &[],
+            frontage: TradeFrontage::EVEN,
+        },
+        TradeFacts {
+            entry: Entry::new(TradeSpecialty::AuroraObservatory, "Aurora observatory"),
+            published_as: "aurora-observatory",
+            occupation: Occupation::Institution,
+            standing_delta: 0.22,
+            trade_draw: 0.72,
+            nuisance: 0.0,
+            residential_share: 0.25,
+            min_standing: 0.35,
+            craft: Some(Craft::Aurora),
+            economies: &[Trade::Service],
+            styles: &[],
+            traits: &[],
+            frontage: TradeFrontage::EVEN,
+        },
+        TradeFacts {
+            entry: Entry::new(TradeSpecialty::PressureWorks, "Pressure works"),
+            published_as: "pressure-works",
+            occupation: Occupation::Workshop,
+            standing_delta: 0.04,
+            trade_draw: 0.78,
+            nuisance: 0.45,
+            residential_share: 0.26,
+            min_standing: 0.10,
+            craft: Some(Craft::Pressure),
+            economies: &[Trade::Craft, Trade::Transport],
+            styles: &[],
+            traits: &[],
+            frontage: TradeFrontage::EVEN,
+        },
+        TradeFacts {
+            entry: Entry::new(TradeSpecialty::SaltRefinery, "Salt refinery"),
+            published_as: "salt-refinery",
+            occupation: Occupation::Workshop,
+            standing_delta: 0.05,
+            trade_draw: 0.76,
+            nuisance: 0.38,
+            residential_share: 0.26,
+            min_standing: 0.10,
+            craft: Some(Craft::Salt),
+            economies: &[Trade::Water, Trade::Ore, Trade::Craft],
+            styles: &[],
+            traits: &[],
+            frontage: TradeFrontage::EVEN,
+        },
+        TradeFacts {
+            entry: Entry::new(
                 TradeSpecialty::GreenwoodConservatory,
                 "Greenwood conservatory",
             ),
-            "greenwood-conservatory",
-            Occupation::Shop,
-            [0.18, 0.80, 0.0, 0.38, 0.25],
-            Some(Craft::Greenwood),
-            &[Trade::Timber, Trade::Service],
-        ),
-        trade(
-            Entry::new(TradeSpecialty::VeilCuriosity, "Veil curiosity"),
-            "veil-curiosity",
-            Occupation::Shop,
-            [0.08, 0.86, 0.12, 0.34, 0.20],
-            Some(Craft::Veil),
-            &[Trade::Service, Trade::Craft],
-        ),
+            published_as: "greenwood-conservatory",
+            occupation: Occupation::Shop,
+            standing_delta: 0.18,
+            trade_draw: 0.80,
+            nuisance: 0.0,
+            residential_share: 0.38,
+            min_standing: 0.25,
+            craft: Some(Craft::Greenwood),
+            economies: &[Trade::Timber, Trade::Service],
+            styles: &[],
+            traits: &[],
+            frontage: TradeFrontage::EVEN,
+        },
         TradeFacts {
+            entry: Entry::new(TradeSpecialty::VeilCuriosity, "Veil curiosity"),
+            published_as: "veil-curiosity",
+            occupation: Occupation::Shop,
+            standing_delta: 0.08,
+            trade_draw: 0.86,
+            nuisance: 0.12,
+            residential_share: 0.34,
+            min_standing: 0.20,
+            craft: Some(Craft::Veil),
+            economies: &[Trade::Service, Trade::Craft],
+            styles: &[],
+            traits: &[],
+            frontage: TradeFrontage::EVEN,
+        },
+        TradeFacts {
+            entry: Entry::new(TradeSpecialty::HallowedScriptorium, "Hallowed scriptorium"),
+            published_as: "hallowed-scriptorium",
+            occupation: Occupation::Institution,
+            standing_delta: 0.24,
+            trade_draw: 0.75,
+            nuisance: 0.0,
+            residential_share: 0.28,
+            min_standing: 0.30,
+            craft: Some(Craft::Hallowed),
+            economies: &[Trade::Service],
+            styles: &[],
             traits: HALLOWED,
-            ..trade(
-                Entry::new(TradeSpecialty::HallowedScriptorium, "Hallowed scriptorium"),
-                "hallowed-scriptorium",
-                Occupation::Institution,
-                [0.24, 0.75, 0.0, 0.28, 0.30],
-                Some(Craft::Hallowed),
-                &[Trade::Service],
-            )
+            frontage: TradeFrontage::EVEN,
         },
     ],
 };
@@ -1787,10 +2436,7 @@ pub fn draw_signature_trades(
     draw: Chance,
 ) -> Vec<TradeSpecialty> {
     let count = if area.district.is_some() { 3 } else { 2 };
-    let ground = SignatureGround {
-        area,
-        economy_trade,
-    };
+    let ground = SignatureGround::new(area, economy_trade);
     draw.items(&TRADES, [7., 0.], &ground, count)
         .into_iter()
         .map(|t| t.entry.key)
@@ -1802,7 +2448,9 @@ pub fn draw_signature_trades(
 // ---------------------------------------------------------------------------
 
 /// Declarative TTRPG building archetype mapped onto a published [`Occupation`] and [`Form`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum PremisesKind {
     Cottage,
@@ -1851,81 +2499,149 @@ impl PremisesKind {
 
 /// One [`PremisesKind`] of [`PREMISES`]: architectural, coverage, occupancy, and standing
 /// properties.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PremisesFacts {
     #[serde(flatten)]
     pub entry: Entry<PremisesKind>,
     /// The premises' name on published buildings.
     pub published_as: &'static str,
+    /// What the premises are occupied as.
     pub occupation: Occupation,
+    /// The building's form.
     pub form: Form,
+    /// Its rank among premises of its occupation, one (plain) to three (grand).
     pub tier: u8,
     /// Target fraction of lot depth occupied by the main structure in dense vs open contexts.
     pub depth_share: f64,
+    /// Share of the premises lived in, nought to one.
     pub residential_share: f64,
+    /// Shift in its street's standing for each such premises, on the nought-to-one standing
+    /// scale.
     pub standing_delta: f64,
+    /// Least lot frontage it needs, in metres.
     pub min_frontage_m: f64,
+    /// Least lot area it needs, in m².
     pub min_area_m2: f64,
+    /// What draws a civic lot to house it as an institution.
+    pub draw: PremisesDraw,
 }
 closed_catalogue!(PremisesKind, PremisesFacts, PREMISES);
 
-/// What a civic lot brings to the choice of the institution it houses.
-pub struct InstitutionSite<'a, 's> {
-    pub site: &'s PremisesSiteInput<'a>,
-    pub standing: f64,
-    pub prime: bool,
+/// What draws a civic lot to house premises as an institution.
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum PremisesDraw {
+    /// Homes, shops, workshops, stores and inns: never an institution.
+    NotInstitution,
+    /// An institution: weighs `favoured` where any of `favoured_by` holds, and `otherwise`
+    /// elsewhere.
+    #[serde(rename_all = "camelCase")]
+    Institution {
+        /// What favours it; any one suffices.
+        favoured_by: &'static [Favour],
+        /// Weight where it is favoured.
+        favoured: f64,
+        /// Weight elsewhere; nought leaves it out.
+        otherwise: f64,
+    },
 }
-impl Weighed<InstitutionSite<'_, '_>> for PremisesFacts {
-    fn weight(&self, i: &InstitutionSite<'_, '_>) -> f64 {
-        let area = i.site.area;
-        let favoured = |yes: bool, [then, otherwise]: [f64; 2]| if yes { then } else { otherwise };
-        match self.entry.key {
-            PremisesKind::CivicHall => favoured(i.prime, [2.0, 0.8]),
-            PremisesKind::Guildhall => favoured(
-                matches!(
-                    area.civic_order,
-                    CivicOrder::MerchantCouncil | CivicOrder::Democracy
-                ) || area.social == Some(SocialCharacter::Guild),
-                [2.2, 0.7],
-            ),
-            PremisesKind::ShrineHall => favoured(
-                area.civic_order == CivicOrder::Theocracy
-                    || area.traits.contains(&DistrictTrait::HallowedGround),
-                [2.4, 1.0],
-            ),
-            PremisesKind::AcademyHall => favoured(
-                i.standing >= 0.55 && i.site.lot_area_m2 >= 110.,
-                [1.2, 0.35],
-            ),
-            PremisesKind::CraftSanctuary => favoured(area.practised_craft.is_some(), [2.1, 0.]),
-            // Homes, shops, workshops, stores and inns are never institutions.
-            _ => 0.,
+/// Something about a civic lot or its neighborhood that favours an institution.
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum Favour {
+    /// The lot is prime: an anchor, facing a square, or a corner of good standing.
+    PrimeLot,
+    /// The town is governed under this civic order.
+    Order(CivicOrder),
+    /// The neighborhood has this social character.
+    Social(SocialCharacter),
+    /// The neighborhood holds this district trait.
+    Trait(DistrictTrait),
+    /// The city practises a magic craft.
+    PractisedCraft,
+    /// The lot stands at least `min_standing` (nought to one) and covers at least
+    /// `min_area_m2` (m²).
+    #[serde(rename_all = "camelCase")]
+    GrandLot { min_standing: f64, min_area_m2: f64 },
+}
+impl Favour {
+    fn holds(&self, i: &InstitutionSite<'_>) -> bool {
+        match *self {
+            Favour::PrimeLot => i.prime,
+            Favour::Order(order) => i.civic_order == order,
+            Favour::Social(social) => i.social == Some(social),
+            Favour::Trait(t) => i.traits.contains(&t),
+            Favour::PractisedCraft => i.practised_craft.is_some(),
+            Favour::GrandLot {
+                min_standing,
+                min_area_m2,
+            } => i.standing >= min_standing && i.lot_area_m2 >= min_area_m2,
         }
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-const fn premises(
-    entry: Entry<PremisesKind>,
-    published_as: &'static str,
-    occupation: Occupation,
-    form: Form,
-    tier: u8,
-    [depth_share, residential_share, standing_delta]: [f64; 3],
-    [min_frontage_m, min_area_m2]: [f64; 2],
-) -> PremisesFacts {
-    PremisesFacts {
-        entry,
-        published_as,
-        occupation,
-        form,
-        tier,
-        depth_share,
-        residential_share,
-        standing_delta,
-        min_frontage_m,
-        min_area_m2,
+/// What a civic lot brings to the choice of the institution it houses.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct InstitutionSite<'a> {
+    /// Whether the lot is prime: an anchor, facing a square, or a corner of good standing.
+    pub prime: bool,
+    /// The lot's standing, blended from its own and its street's, nought to one.
+    pub standing: f64,
+    /// The lot's area, in m².
+    pub lot_area_m2: f64,
+    /// The civic order governing the town.
+    pub civic_order: CivicOrder,
+    /// The neighborhood's social character; none in a standalone town.
+    pub social: Option<SocialCharacter>,
+    /// The district traits the neighborhood holds.
+    pub traits: Cow<'a, [DistrictTrait]>,
+    /// The magic craft the city practises, if any.
+    pub practised_craft: Option<Craft>,
+}
+impl<'a> InstitutionSite<'a> {
+    pub fn new(site: &PremisesSiteInput<'a>, standing: f64, prime: bool) -> Self {
+        Self {
+            prime,
+            standing,
+            lot_area_m2: site.lot_area_m2,
+            civic_order: site.area.civic_order,
+            social: site.area.social,
+            traits: Cow::Borrowed(site.area.traits.as_slice()),
+            practised_craft: site.area.practised_craft,
+        }
+    }
+}
+impl Inputs for InstitutionSite<'static> {
+    fn typical() -> Self {
+        Self {
+            prime: false,
+            standing: 0.5,
+            lot_area_m2: 120.,
+            civic_order: CivicOrder::CouncilOfElders,
+            social: Some(SocialCharacter::Guild),
+            traits: Cow::Owned(Vec::new()),
+            practised_craft: None,
+        }
+    }
+}
+impl Weighed<InstitutionSite<'_>> for PremisesFacts {
+    fn weight(&self, i: &InstitutionSite<'_>) -> f64 {
+        match self.draw {
+            PremisesDraw::NotInstitution => 0.,
+            PremisesDraw::Institution {
+                favoured_by,
+                favoured,
+                otherwise,
+            } => {
+                if favoured_by.iter().any(|f| f.holds(i)) {
+                    favoured
+                } else {
+                    otherwise
+                }
+            }
+        }
     }
 }
 
@@ -1936,177 +2652,283 @@ pub static PREMISES: Catalogue<PremisesFacts> = Catalogue {
             occupation and form, how much of the lot they cover, who lives in them and the \
             standing they lend their street.",
     items: &[
-        premises(
-            Entry::new(PremisesKind::Cottage, "Cottage"),
-            "cottage",
-            Occupation::Home,
-            Form::Detached,
-            1,
-            [0.56, 0.90, 0.0],
-            [4.5, 24.],
-        ),
-        premises(
-            Entry::new(PremisesKind::Farmhouse, "Farmhouse"),
-            "farmhouse",
-            Occupation::Home,
-            Form::Detached,
-            1,
-            [0.42, 0.85, 0.02],
-            [7.0, 80.],
-        ),
-        premises(
-            Entry::new(PremisesKind::Townhouse, "Townhouse"),
-            "townhouse",
-            Occupation::Home,
-            Form::RowHouse,
-            2,
-            [0.84, 0.90, 0.06],
-            [4.5, 24.],
-        ),
-        premises(
-            Entry::new(PremisesKind::RowTenement, "Row tenement"),
-            "row-tenement",
-            Occupation::Home,
-            Form::Tenement,
-            1,
-            [0.90, 0.94, -0.05],
-            [4.2, 24.],
-        ),
-        premises(
-            Entry::new(PremisesKind::CourtyardHouse, "Courtyard house"),
-            "courtyard-house",
-            Occupation::Home,
-            Form::CourtHouse,
-            2,
-            [0.82, 0.84, 0.16],
-            [11.0, 140.],
-        ),
-        premises(
-            Entry::new(PremisesKind::Manor, "Manor"),
-            "manor",
-            Occupation::Home,
-            Form::Compound,
-            3,
-            [0.62, 0.72, 0.28],
-            [14.0, 260.],
-        ),
-        premises(
-            Entry::new(PremisesKind::Outbuilding, "Outbuilding"),
-            "outbuilding",
-            Occupation::Warehouse,
-            Form::Detached,
-            1,
-            [0.34, 0.0, 0.0],
-            [4.0, 20.],
-        ),
-        premises(
-            Entry::new(PremisesKind::Shopfront, "Shopfront"),
-            "shopfront",
-            Occupation::Shop,
-            Form::RowHouse,
-            1,
-            [0.85, 0.40, 0.04],
-            [4.2, 24.],
-        ),
-        premises(
-            Entry::new(PremisesKind::CountingHouse, "Counting house"),
-            "counting-house",
-            Occupation::Shop,
-            Form::Hall,
-            3,
-            [0.86, 0.30, 0.22],
-            [9.0, 110.],
-        ),
-        premises(
-            Entry::new(PremisesKind::ArtisanWorkshop, "Artisan workshop"),
-            "artisan-workshop",
-            Occupation::Workshop,
-            Form::Workshop,
-            1,
-            [0.82, 0.34, -0.02],
-            [4.5, 28.],
-        ),
-        premises(
-            Entry::new(PremisesKind::Foundry, "Foundry"),
-            "foundry",
-            Occupation::Workshop,
-            Form::Compound,
-            3,
-            [0.84, 0.24, -0.08],
-            [10.0, 120.],
-        ),
-        premises(
-            Entry::new(PremisesKind::Storehouse, "Storehouse"),
-            "storehouse",
-            Occupation::Warehouse,
-            Form::Compound,
-            2,
-            [0.84, 0.12, -0.03],
-            [6.0, 45.],
-        ),
-        premises(
-            Entry::new(PremisesKind::TavernInn, "Tavern inn"),
-            "tavern-inn",
-            Occupation::Inn,
-            Form::Hall,
-            2,
-            [0.84, 0.68, 0.05],
-            [6.0, 50.],
-        ),
-        premises(
-            Entry::new(PremisesKind::GrandInn, "Grand inn"),
-            "grand-inn",
-            Occupation::Inn,
-            Form::CourtHouse,
-            3,
-            [0.86, 0.72, 0.18],
-            [10.0, 130.],
-        ),
-        premises(
-            Entry::new(PremisesKind::ShrineHall, "Shrine hall"),
-            "shrine-hall",
-            Occupation::Institution,
-            Form::Hall,
-            2,
-            [0.72, 0.14, 0.18],
-            [6.0, 55.],
-        ),
-        premises(
-            Entry::new(PremisesKind::Guildhall, "Guildhall"),
-            "guildhall",
-            Occupation::Institution,
-            Form::Hall,
-            3,
-            [0.82, 0.12, 0.24],
-            [9.0, 110.],
-        ),
-        premises(
-            Entry::new(PremisesKind::CivicHall, "Civic hall"),
-            "civic-hall",
-            Occupation::Institution,
-            Form::Hall,
-            3,
-            [0.80, 0.10, 0.26],
-            [9.0, 110.],
-        ),
-        premises(
-            Entry::new(PremisesKind::AcademyHall, "Academy hall"),
-            "academy-hall",
-            Occupation::Institution,
-            Form::CourtHouse,
-            3,
-            [0.78, 0.24, 0.24],
-            [10.0, 120.],
-        ),
-        premises(
-            Entry::new(PremisesKind::CraftSanctuary, "Craft sanctuary"),
-            "craft-sanctuary",
-            Occupation::Institution,
-            Form::Hall,
-            3,
-            [0.78, 0.20, 0.22],
-            [7.5, 80.],
-        ),
+        PremisesFacts {
+            entry: Entry::new(PremisesKind::Cottage, "Cottage"),
+            published_as: "cottage",
+            occupation: Occupation::Home,
+            form: Form::Detached,
+            tier: 1,
+            depth_share: 0.56,
+            residential_share: 0.90,
+            standing_delta: 0.0,
+            min_frontage_m: 4.5,
+            min_area_m2: 24.,
+            draw: PremisesDraw::NotInstitution,
+        },
+        PremisesFacts {
+            entry: Entry::new(PremisesKind::Farmhouse, "Farmhouse"),
+            published_as: "farmhouse",
+            occupation: Occupation::Home,
+            form: Form::Detached,
+            tier: 1,
+            depth_share: 0.42,
+            residential_share: 0.85,
+            standing_delta: 0.02,
+            min_frontage_m: 7.0,
+            min_area_m2: 80.,
+            draw: PremisesDraw::NotInstitution,
+        },
+        PremisesFacts {
+            entry: Entry::new(PremisesKind::Townhouse, "Townhouse"),
+            published_as: "townhouse",
+            occupation: Occupation::Home,
+            form: Form::RowHouse,
+            tier: 2,
+            depth_share: 0.84,
+            residential_share: 0.90,
+            standing_delta: 0.06,
+            min_frontage_m: 4.5,
+            min_area_m2: 24.,
+            draw: PremisesDraw::NotInstitution,
+        },
+        PremisesFacts {
+            entry: Entry::new(PremisesKind::RowTenement, "Row tenement"),
+            published_as: "row-tenement",
+            occupation: Occupation::Home,
+            form: Form::Tenement,
+            tier: 1,
+            depth_share: 0.90,
+            residential_share: 0.94,
+            standing_delta: -0.05,
+            min_frontage_m: 4.2,
+            min_area_m2: 24.,
+            draw: PremisesDraw::NotInstitution,
+        },
+        PremisesFacts {
+            entry: Entry::new(PremisesKind::CourtyardHouse, "Courtyard house"),
+            published_as: "courtyard-house",
+            occupation: Occupation::Home,
+            form: Form::CourtHouse,
+            tier: 2,
+            depth_share: 0.82,
+            residential_share: 0.84,
+            standing_delta: 0.16,
+            min_frontage_m: 11.0,
+            min_area_m2: 140.,
+            draw: PremisesDraw::NotInstitution,
+        },
+        PremisesFacts {
+            entry: Entry::new(PremisesKind::Manor, "Manor"),
+            published_as: "manor",
+            occupation: Occupation::Home,
+            form: Form::Compound,
+            tier: 3,
+            depth_share: 0.62,
+            residential_share: 0.72,
+            standing_delta: 0.28,
+            min_frontage_m: 14.0,
+            min_area_m2: 260.,
+            draw: PremisesDraw::NotInstitution,
+        },
+        PremisesFacts {
+            entry: Entry::new(PremisesKind::Outbuilding, "Outbuilding"),
+            published_as: "outbuilding",
+            occupation: Occupation::Warehouse,
+            form: Form::Detached,
+            tier: 1,
+            depth_share: 0.34,
+            residential_share: 0.0,
+            standing_delta: 0.0,
+            min_frontage_m: 4.0,
+            min_area_m2: 20.,
+            draw: PremisesDraw::NotInstitution,
+        },
+        PremisesFacts {
+            entry: Entry::new(PremisesKind::Shopfront, "Shopfront"),
+            published_as: "shopfront",
+            occupation: Occupation::Shop,
+            form: Form::RowHouse,
+            tier: 1,
+            depth_share: 0.85,
+            residential_share: 0.40,
+            standing_delta: 0.04,
+            min_frontage_m: 4.2,
+            min_area_m2: 24.,
+            draw: PremisesDraw::NotInstitution,
+        },
+        PremisesFacts {
+            entry: Entry::new(PremisesKind::CountingHouse, "Counting house"),
+            published_as: "counting-house",
+            occupation: Occupation::Shop,
+            form: Form::Hall,
+            tier: 3,
+            depth_share: 0.86,
+            residential_share: 0.30,
+            standing_delta: 0.22,
+            min_frontage_m: 9.0,
+            min_area_m2: 110.,
+            draw: PremisesDraw::NotInstitution,
+        },
+        PremisesFacts {
+            entry: Entry::new(PremisesKind::ArtisanWorkshop, "Artisan workshop"),
+            published_as: "artisan-workshop",
+            occupation: Occupation::Workshop,
+            form: Form::Workshop,
+            tier: 1,
+            depth_share: 0.82,
+            residential_share: 0.34,
+            standing_delta: -0.02,
+            min_frontage_m: 4.5,
+            min_area_m2: 28.,
+            draw: PremisesDraw::NotInstitution,
+        },
+        PremisesFacts {
+            entry: Entry::new(PremisesKind::Foundry, "Foundry"),
+            published_as: "foundry",
+            occupation: Occupation::Workshop,
+            form: Form::Compound,
+            tier: 3,
+            depth_share: 0.84,
+            residential_share: 0.24,
+            standing_delta: -0.08,
+            min_frontage_m: 10.0,
+            min_area_m2: 120.,
+            draw: PremisesDraw::NotInstitution,
+        },
+        PremisesFacts {
+            entry: Entry::new(PremisesKind::Storehouse, "Storehouse"),
+            published_as: "storehouse",
+            occupation: Occupation::Warehouse,
+            form: Form::Compound,
+            tier: 2,
+            depth_share: 0.84,
+            residential_share: 0.12,
+            standing_delta: -0.03,
+            min_frontage_m: 6.0,
+            min_area_m2: 45.,
+            draw: PremisesDraw::NotInstitution,
+        },
+        PremisesFacts {
+            entry: Entry::new(PremisesKind::TavernInn, "Tavern inn"),
+            published_as: "tavern-inn",
+            occupation: Occupation::Inn,
+            form: Form::Hall,
+            tier: 2,
+            depth_share: 0.84,
+            residential_share: 0.68,
+            standing_delta: 0.05,
+            min_frontage_m: 6.0,
+            min_area_m2: 50.,
+            draw: PremisesDraw::NotInstitution,
+        },
+        PremisesFacts {
+            entry: Entry::new(PremisesKind::GrandInn, "Grand inn"),
+            published_as: "grand-inn",
+            occupation: Occupation::Inn,
+            form: Form::CourtHouse,
+            tier: 3,
+            depth_share: 0.86,
+            residential_share: 0.72,
+            standing_delta: 0.18,
+            min_frontage_m: 10.0,
+            min_area_m2: 130.,
+            draw: PremisesDraw::NotInstitution,
+        },
+        PremisesFacts {
+            entry: Entry::new(PremisesKind::ShrineHall, "Shrine hall"),
+            published_as: "shrine-hall",
+            occupation: Occupation::Institution,
+            form: Form::Hall,
+            tier: 2,
+            depth_share: 0.72,
+            residential_share: 0.14,
+            standing_delta: 0.18,
+            min_frontage_m: 6.0,
+            min_area_m2: 55.,
+            draw: PremisesDraw::Institution {
+                favoured_by: &[
+                    Favour::Order(CivicOrder::Theocracy),
+                    Favour::Trait(DistrictTrait::HallowedGround),
+                ],
+                favoured: 2.4,
+                otherwise: 1.0,
+            },
+        },
+        PremisesFacts {
+            entry: Entry::new(PremisesKind::Guildhall, "Guildhall"),
+            published_as: "guildhall",
+            occupation: Occupation::Institution,
+            form: Form::Hall,
+            tier: 3,
+            depth_share: 0.82,
+            residential_share: 0.12,
+            standing_delta: 0.24,
+            min_frontage_m: 9.0,
+            min_area_m2: 110.,
+            draw: PremisesDraw::Institution {
+                favoured_by: &[
+                    Favour::Order(CivicOrder::MerchantCouncil),
+                    Favour::Order(CivicOrder::Democracy),
+                    Favour::Social(SocialCharacter::Guild),
+                ],
+                favoured: 2.2,
+                otherwise: 0.7,
+            },
+        },
+        PremisesFacts {
+            entry: Entry::new(PremisesKind::CivicHall, "Civic hall"),
+            published_as: "civic-hall",
+            occupation: Occupation::Institution,
+            form: Form::Hall,
+            tier: 3,
+            depth_share: 0.80,
+            residential_share: 0.10,
+            standing_delta: 0.26,
+            min_frontage_m: 9.0,
+            min_area_m2: 110.,
+            draw: PremisesDraw::Institution {
+                favoured_by: &[Favour::PrimeLot],
+                favoured: 2.0,
+                otherwise: 0.8,
+            },
+        },
+        PremisesFacts {
+            entry: Entry::new(PremisesKind::AcademyHall, "Academy hall"),
+            published_as: "academy-hall",
+            occupation: Occupation::Institution,
+            form: Form::CourtHouse,
+            tier: 3,
+            depth_share: 0.78,
+            residential_share: 0.24,
+            standing_delta: 0.24,
+            min_frontage_m: 10.0,
+            min_area_m2: 120.,
+            draw: PremisesDraw::Institution {
+                favoured_by: &[Favour::GrandLot {
+                    min_standing: 0.55,
+                    min_area_m2: 110.,
+                }],
+                favoured: 1.2,
+                otherwise: 0.35,
+            },
+        },
+        PremisesFacts {
+            entry: Entry::new(PremisesKind::CraftSanctuary, "Craft sanctuary"),
+            published_as: "craft-sanctuary",
+            occupation: Occupation::Institution,
+            form: Form::Hall,
+            tier: 3,
+            depth_share: 0.78,
+            residential_share: 0.20,
+            standing_delta: 0.22,
+            min_frontage_m: 7.5,
+            min_area_m2: 80.,
+            draw: PremisesDraw::Institution {
+                favoured_by: &[Favour::PractisedCraft],
+                favoured: 2.1,
+                otherwise: 0.,
+            },
+        },
     ],
 };
 
@@ -2116,7 +2938,8 @@ pub struct PremisesSiteInput<'a> {
     pub area: &'a Neighborhood,
     pub lot_area_m2: f64,
     pub local_standing: f64,
-    pub street_trades: &'a [f64; 22],
+    /// Trades already along the lot's street; a trade not yet there is left out.
+    pub street_trades: &'a [Level<TradeSpecialty>],
     pub signatures: &'a [TradeSpecialty],
     pub economy_trade: Option<Trade>,
     pub anchor: bool,
@@ -2290,11 +3113,7 @@ fn select_civic(
     prime: bool,
     local: Chance,
 ) -> PremisesChoice {
-    let institution = InstitutionSite {
-        site,
-        standing: eff_standing,
-        prime,
-    };
+    let institution = InstitutionSite::new(site, eff_standing, prime);
     let kind = local
         .item(&PREMISES, [4.3, 0.], &institution)
         .map_or(PremisesKind::CivicHall, |p| p.entry.key);
@@ -2380,12 +3199,7 @@ fn draw_trade_for_site(
     clustering: f64,
     local: Chance,
 ) -> TradeSpecialty {
-    let ground = TradeSite {
-        site,
-        allowed,
-        standing: eff_standing,
-        clustering,
-    };
+    let ground = TradeSite::new(site, allowed, eff_standing, clustering);
     local
         .item(&TRADES, [9.1, 0.], &ground)
         .map_or(TradeSpecialty::Baker, |t| t.entry.key)
@@ -2413,7 +3227,7 @@ impl ServiceKind {
 /// One [`ServiceKind`] of [`SERVICES`] in `local-works`: physical catchment, population
 /// support, spacing, and role metadata, so identical urban checklists never stamp onto
 /// hamlets or every city block.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ServiceFacts {
     #[serde(flatten)]
@@ -2430,8 +3244,81 @@ pub struct ServiceFacts {
     pub min_density: f64,
     /// Minimum settlement/area wealth required (`0.0` = unrestricted).
     pub min_wealth: f64,
+    /// What draws the service to a lot and a neighborhood.
+    pub draw: ServiceDraw,
 }
 closed_catalogue!(ServiceKind, ServiceFacts, SERVICES);
+
+/// What draws a service to a lot and its neighborhood, as one multiplier: its frontage
+/// tiers, times each favour that holds, times each rise.
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ServiceDraw {
+    /// Its multiplier by the lot's frontage, where frontage matters to it.
+    pub frontage: Option<ServiceFrontage>,
+    /// Multipliers that apply where any of their conditions holds.
+    pub favours: &'static [ServiceFavour],
+    /// Multipliers that rise with a measure of the town.
+    pub rises: &'static [ServiceRise],
+}
+/// A service's multiplier on a lot facing a square, on a corner, or elsewhere.
+#[derive(Clone, Copy, Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ServiceFrontage {
+    pub square: f64,
+    pub corner: f64,
+    pub elsewhere: f64,
+}
+/// A multiplier on a service where any of its conditions holds; one elsewhere.
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ServiceFavour {
+    pub when: &'static [ServiceWhen],
+    pub times: f64,
+}
+/// A condition of a lot or its neighborhood that favours a service.
+#[derive(Clone, Copy, Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum ServiceWhen {
+    /// The lot faces a square.
+    SquareFacing,
+    /// The lot stands on a corner.
+    Corner,
+    /// The lot is held for this use.
+    Use(HoldingUse),
+    /// The lot's building houses these premises.
+    Premises(PremisesKind),
+    /// The neighborhood has this social character.
+    Social(SocialCharacter),
+    /// The neighborhood has this trait.
+    Trait(DistrictTrait),
+    /// The town keeps this civic order.
+    Order(CivicOrder),
+    /// The neighborhood is planned at least this much, nought to one.
+    PlannedAtLeast(f64),
+}
+/// A multiplier of `base` plus `per_unit` for each unit of a measure.
+#[derive(Clone, Copy, Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ServiceRise {
+    pub measure: ServiceMeasure,
+    pub base: f64,
+    pub per_unit: f64,
+}
+/// A measure of a town a service rises with.
+#[derive(Clone, Copy, Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum ServiceMeasure {
+    /// The town's civic demand control, nought to one.
+    CivicDemand,
+    /// How fortified the neighborhood stands, nought to one.
+    Fortification,
+}
+const NO_SERVICE_DRAW: ServiceDraw = ServiceDraw {
+    frontage: None,
+    favours: &[],
+    rises: &[],
+};
 
 impl ServiceFacts {
     /// Civic/social/premises affinity multiplier for siting this service on `lot` with its
@@ -2444,121 +3331,39 @@ impl ServiceFacts {
         c: &ServiceControls,
     ) -> f64 {
         let premises = building.and_then(|b| b.premises_kind);
-        self.site_bonus(lot, premises) * self.area_bonus(area, c)
-    }
-
-    fn site_bonus(&self, lot: &Holding, pkind: Option<PremisesKind>) -> f64 {
-        let on = |yes: bool, bonus: f64| if yes { bonus } else { 1.0 };
-        match self.entry.key {
-            ServiceKind::Well => on(lot.square_facing || lot.use_kind == HoldingUse::Court, 1.55),
-            ServiceKind::Market => {
-                let loc = if lot.square_facing {
-                    2.40
-                } else if lot.corner {
-                    1.35
-                } else {
-                    0.65
-                };
-                loc * on(
-                    matches!(
-                        pkind,
-                        Some(PremisesKind::CountingHouse | PremisesKind::GrandInn)
-                    ),
-                    1.45,
-                )
+        let holds = |when: &ServiceWhen| match *when {
+            ServiceWhen::SquareFacing => lot.square_facing,
+            ServiceWhen::Corner => lot.corner,
+            ServiceWhen::Use(u) => lot.use_kind == u,
+            ServiceWhen::Premises(p) => premises == Some(p),
+            ServiceWhen::Social(s) => area.social == Some(s),
+            ServiceWhen::Trait(t) => area.traits.contains(&t),
+            ServiceWhen::Order(o) => area.civic_order == o,
+            ServiceWhen::PlannedAtLeast(least) => area.posture.planned_order >= least,
+        };
+        let d = &self.draw;
+        let mut times = d.frontage.map_or(1., |f| {
+            if lot.square_facing {
+                f.square
+            } else if lot.corner {
+                f.corner
+            } else {
+                f.elsewhere
             }
-            ServiceKind::Workshop => on(
-                matches!(pkind, Some(PremisesKind::Guildhall | PremisesKind::Foundry)),
-                1.85,
-            ),
-            ServiceKind::Shrine => {
-                on(pkind == Some(PremisesKind::ShrineHall), 2.20) * on(lot.square_facing, 1.30)
+        });
+        for favour in d.favours {
+            if favour.when.iter().any(holds) {
+                times *= favour.times;
             }
-            ServiceKind::School => match pkind {
-                Some(PremisesKind::AcademyHall) => 2.40,
-                Some(PremisesKind::CivicHall | PremisesKind::Guildhall) => 1.20,
-                _ => 1.0,
-            },
-            ServiceKind::Common => on(lot.square_facing, 2.00),
-            ServiceKind::Watchpost => on(pkind == Some(PremisesKind::CivicHall), 1.45),
-            ServiceKind::CraftWard => {
-                on(pkind == Some(PremisesKind::CraftSanctuary), 2.40)
-                    * on(lot.square_facing || lot.corner, 1.35)
-            }
-            ServiceKind::Mill => on(
-                matches!(
-                    pkind,
-                    Some(PremisesKind::Foundry | PremisesKind::ArtisanWorkshop)
-                ),
-                1.25,
-            ),
-            ServiceKind::Sanitation => 1.0,
         }
-    }
-
-    fn area_bonus(&self, area: &Neighborhood, c: &ServiceControls) -> f64 {
-        let on = |yes: bool, bonus: f64| if yes { bonus } else { 1.0 };
-        let social = |s: SocialCharacter| area.social == Some(s);
-        match self.entry.key {
-            ServiceKind::Well => {
-                on(social(SocialCharacter::Tenements), 1.30)
-                    * on(area.traits.contains(&DistrictTrait::Spring), 1.50)
-            }
-            ServiceKind::Market => on(
-                area.civic_order == CivicOrder::MerchantCouncil || social(SocialCharacter::Guild),
-                1.35,
-            ),
-            ServiceKind::Workshop => on(social(SocialCharacter::Guild), 1.40),
-            ServiceKind::Sanitation => {
-                on(social(SocialCharacter::Tenements), 1.45)
-                    * on(area.posture.planned_order >= 0.55, 1.25)
-            }
-            ServiceKind::Shrine => on(
-                area.civic_order == CivicOrder::Theocracy
-                    || area.traits.contains(&DistrictTrait::HallowedGround),
-                1.65,
-            ),
-            ServiceKind::School => {
-                on(
-                    social(SocialCharacter::Estates) || social(SocialCharacter::Guild),
-                    1.30,
-                ) * (0.75 + 0.55 * c.civic)
-            }
-            ServiceKind::Common => on(
-                matches!(
-                    area.civic_order,
-                    CivicOrder::Freehold | CivicOrder::CouncilOfElders | CivicOrder::Democracy
-                ) || social(SocialCharacter::FreeCommons),
-                1.45,
-            ),
-            ServiceKind::Watchpost => {
-                on(
-                    matches!(
-                        area.civic_order,
-                        CivicOrder::Autocracy | CivicOrder::PrincelySeat | CivicOrder::SlaveHolding
-                    ),
-                    1.35,
-                ) * (0.65 + 1.15 * area.posture.fortification)
-            }
-            ServiceKind::CraftWard | ServiceKind::Mill => 1.0,
+        for rise in d.rises {
+            let measure = match rise.measure {
+                ServiceMeasure::CivicDemand => c.civic,
+                ServiceMeasure::Fortification => area.posture.fortification,
+            };
+            times *= rise.base + rise.per_unit * measure;
         }
-    }
-}
-
-const fn service(
-    entry: Entry<ServiceKind>,
-    feature_kind: &'static str,
-    [reach_mult, base_need, min_spacing_m]: [f64; 3],
-    [min_density, min_wealth]: [f64; 2],
-) -> ServiceFacts {
-    ServiceFacts {
-        entry,
-        feature_kind,
-        reach_mult,
-        base_need,
-        min_spacing_m,
-        min_density,
-        min_wealth,
+        times
     }
 }
 
@@ -2569,67 +3374,278 @@ pub static SERVICES: Catalogue<ServiceFacts> = Catalogue {
             mills, markets, shrines, schools, watchhouses and the rest, each with the reach \
             it serves and the need that justifies it.",
     items: &[
-        service(
-            Entry::new(ServiceKind::Well, "Well"),
-            "well",
-            [0.65, 32.0, 95.0],
-            [0.0, 0.0],
-        ),
-        service(
-            Entry::new(ServiceKind::Mill, "Mill"),
-            "mill",
-            [2.35, 120.0, 320.0],
-            [0.0, 0.0],
-        ),
-        service(
-            Entry::new(ServiceKind::Market, "Market"),
-            "market",
-            [1.95, 240.0, 290.0],
-            [0.16, 0.12],
-        ),
-        service(
-            Entry::new(ServiceKind::Workshop, "Public workshop"),
-            "public-workshop",
-            [1.75, 210.0, 260.0],
-            [0.22, 0.0],
-        ),
-        service(
-            Entry::new(ServiceKind::Sanitation, "Sanitation"),
-            "sanitation",
-            [1.05, 140.0, 155.0],
-            [0.52, 0.0],
-        ),
-        service(
-            Entry::new(ServiceKind::Shrine, "Shrine"),
-            "shrine",
-            [1.65, 150.0, 240.0],
-            [0.0, 0.0],
-        ),
-        service(
-            Entry::new(ServiceKind::School, "School"),
-            "school",
-            [2.50, 420.0, 380.0],
-            [0.35, 0.28],
-        ),
-        service(
-            Entry::new(ServiceKind::Common, "Meeting ground"),
-            "meeting-ground",
-            [1.50, 55.0, 210.0],
-            [0.0, 0.0],
-        ),
+        ServiceFacts {
+            entry: Entry::new(ServiceKind::Well, "Well"),
+            feature_kind: "well",
+            reach_mult: 0.65,
+            base_need: 32.0,
+            min_spacing_m: 95.0,
+            min_density: 0.0,
+            min_wealth: 0.0,
+            draw: ServiceDraw {
+                favours: &[
+                    ServiceFavour {
+                        when: &[
+                            ServiceWhen::SquareFacing,
+                            ServiceWhen::Use(HoldingUse::Court),
+                        ],
+                        times: 1.55,
+                    },
+                    ServiceFavour {
+                        when: &[ServiceWhen::Social(Tenements)],
+                        times: 1.30,
+                    },
+                    ServiceFavour {
+                        when: &[ServiceWhen::Trait(DistrictTrait::Spring)],
+                        times: 1.50,
+                    },
+                ],
+                ..NO_SERVICE_DRAW
+            },
+        },
+        ServiceFacts {
+            entry: Entry::new(ServiceKind::Mill, "Mill"),
+            feature_kind: "mill",
+            reach_mult: 2.35,
+            base_need: 120.0,
+            min_spacing_m: 320.0,
+            min_density: 0.0,
+            min_wealth: 0.0,
+            draw: ServiceDraw {
+                favours: &[ServiceFavour {
+                    when: &[
+                        ServiceWhen::Premises(PremisesKind::Foundry),
+                        ServiceWhen::Premises(PremisesKind::ArtisanWorkshop),
+                    ],
+                    times: 1.25,
+                }],
+                ..NO_SERVICE_DRAW
+            },
+        },
+        ServiceFacts {
+            entry: Entry::new(ServiceKind::Market, "Market"),
+            feature_kind: "market",
+            reach_mult: 1.95,
+            base_need: 240.0,
+            min_spacing_m: 290.0,
+            min_density: 0.16,
+            min_wealth: 0.12,
+            draw: ServiceDraw {
+                frontage: Some(ServiceFrontage {
+                    square: 2.40,
+                    corner: 1.35,
+                    elsewhere: 0.65,
+                }),
+                favours: &[
+                    ServiceFavour {
+                        when: &[
+                            ServiceWhen::Premises(PremisesKind::CountingHouse),
+                            ServiceWhen::Premises(PremisesKind::GrandInn),
+                        ],
+                        times: 1.45,
+                    },
+                    ServiceFavour {
+                        when: &[
+                            ServiceWhen::Order(CivicOrder::MerchantCouncil),
+                            ServiceWhen::Social(Guild),
+                        ],
+                        times: 1.35,
+                    },
+                ],
+                rises: &[],
+            },
+        },
+        ServiceFacts {
+            entry: Entry::new(ServiceKind::Workshop, "Public workshop"),
+            feature_kind: "public-workshop",
+            reach_mult: 1.75,
+            base_need: 210.0,
+            min_spacing_m: 260.0,
+            min_density: 0.22,
+            min_wealth: 0.0,
+            draw: ServiceDraw {
+                favours: &[
+                    ServiceFavour {
+                        when: &[
+                            ServiceWhen::Premises(PremisesKind::Guildhall),
+                            ServiceWhen::Premises(PremisesKind::Foundry),
+                        ],
+                        times: 1.85,
+                    },
+                    ServiceFavour {
+                        when: &[ServiceWhen::Social(Guild)],
+                        times: 1.40,
+                    },
+                ],
+                ..NO_SERVICE_DRAW
+            },
+        },
+        ServiceFacts {
+            entry: Entry::new(ServiceKind::Sanitation, "Sanitation"),
+            feature_kind: "sanitation",
+            reach_mult: 1.05,
+            base_need: 140.0,
+            min_spacing_m: 155.0,
+            min_density: 0.52,
+            min_wealth: 0.0,
+            draw: ServiceDraw {
+                favours: &[
+                    ServiceFavour {
+                        when: &[ServiceWhen::Social(Tenements)],
+                        times: 1.45,
+                    },
+                    ServiceFavour {
+                        when: &[ServiceWhen::PlannedAtLeast(0.55)],
+                        times: 1.25,
+                    },
+                ],
+                ..NO_SERVICE_DRAW
+            },
+        },
+        ServiceFacts {
+            entry: Entry::new(ServiceKind::Shrine, "Shrine"),
+            feature_kind: "shrine",
+            reach_mult: 1.65,
+            base_need: 150.0,
+            min_spacing_m: 240.0,
+            min_density: 0.0,
+            min_wealth: 0.0,
+            draw: ServiceDraw {
+                favours: &[
+                    ServiceFavour {
+                        when: &[ServiceWhen::Premises(PremisesKind::ShrineHall)],
+                        times: 2.20,
+                    },
+                    ServiceFavour {
+                        when: &[ServiceWhen::SquareFacing],
+                        times: 1.30,
+                    },
+                    ServiceFavour {
+                        when: &[
+                            ServiceWhen::Order(CivicOrder::Theocracy),
+                            ServiceWhen::Trait(DistrictTrait::HallowedGround),
+                        ],
+                        times: 1.65,
+                    },
+                ],
+                ..NO_SERVICE_DRAW
+            },
+        },
+        ServiceFacts {
+            entry: Entry::new(ServiceKind::School, "School"),
+            feature_kind: "school",
+            reach_mult: 2.50,
+            base_need: 420.0,
+            min_spacing_m: 380.0,
+            min_density: 0.35,
+            min_wealth: 0.28,
+            draw: ServiceDraw {
+                frontage: None,
+                favours: &[
+                    ServiceFavour {
+                        when: &[ServiceWhen::Premises(PremisesKind::AcademyHall)],
+                        times: 2.40,
+                    },
+                    ServiceFavour {
+                        when: &[
+                            ServiceWhen::Premises(PremisesKind::CivicHall),
+                            ServiceWhen::Premises(PremisesKind::Guildhall),
+                        ],
+                        times: 1.20,
+                    },
+                    ServiceFavour {
+                        when: &[ServiceWhen::Social(Estates), ServiceWhen::Social(Guild)],
+                        times: 1.30,
+                    },
+                ],
+                rises: &[ServiceRise {
+                    measure: ServiceMeasure::CivicDemand,
+                    base: 0.75,
+                    per_unit: 0.55,
+                }],
+            },
+        },
+        ServiceFacts {
+            entry: Entry::new(ServiceKind::Common, "Meeting ground"),
+            feature_kind: "meeting-ground",
+            reach_mult: 1.50,
+            base_need: 55.0,
+            min_spacing_m: 210.0,
+            min_density: 0.0,
+            min_wealth: 0.0,
+            draw: ServiceDraw {
+                favours: &[
+                    ServiceFavour {
+                        when: &[ServiceWhen::SquareFacing],
+                        times: 2.00,
+                    },
+                    ServiceFavour {
+                        when: &[
+                            ServiceWhen::Order(CivicOrder::Freehold),
+                            ServiceWhen::Order(CivicOrder::CouncilOfElders),
+                            ServiceWhen::Order(CivicOrder::Democracy),
+                            ServiceWhen::Social(FreeCommons),
+                        ],
+                        times: 1.45,
+                    },
+                ],
+                ..NO_SERVICE_DRAW
+            },
+        },
         // A neighborhood's watch keeps a watchhouse; the key keeps its stored name.
-        service(
-            Entry::new(ServiceKind::Watchpost, "Watchhouse"),
-            "watchhouse",
-            [2.00, 160.0, 280.0],
-            [0.14, 0.0],
-        ),
-        service(
-            Entry::new(ServiceKind::CraftWard, "Craft ward"),
-            "craft-ward",
-            [1.85, 110.0, 270.0],
-            [0.0, 0.0],
-        ),
+        ServiceFacts {
+            entry: Entry::new(ServiceKind::Watchpost, "Watchhouse"),
+            feature_kind: "watchhouse",
+            reach_mult: 2.00,
+            base_need: 160.0,
+            min_spacing_m: 280.0,
+            min_density: 0.14,
+            min_wealth: 0.0,
+            draw: ServiceDraw {
+                frontage: None,
+                favours: &[
+                    ServiceFavour {
+                        when: &[ServiceWhen::Premises(PremisesKind::CivicHall)],
+                        times: 1.45,
+                    },
+                    ServiceFavour {
+                        when: &[
+                            ServiceWhen::Order(CivicOrder::Autocracy),
+                            ServiceWhen::Order(CivicOrder::PrincelySeat),
+                            ServiceWhen::Order(CivicOrder::SlaveHolding),
+                        ],
+                        times: 1.35,
+                    },
+                ],
+                rises: &[ServiceRise {
+                    measure: ServiceMeasure::Fortification,
+                    base: 0.65,
+                    per_unit: 1.15,
+                }],
+            },
+        },
+        ServiceFacts {
+            entry: Entry::new(ServiceKind::CraftWard, "Craft ward"),
+            feature_kind: "craft-ward",
+            reach_mult: 1.85,
+            base_need: 110.0,
+            min_spacing_m: 270.0,
+            min_density: 0.0,
+            min_wealth: 0.0,
+            draw: ServiceDraw {
+                favours: &[
+                    ServiceFavour {
+                        when: &[ServiceWhen::Premises(PremisesKind::CraftSanctuary)],
+                        times: 2.40,
+                    },
+                    ServiceFavour {
+                        when: &[ServiceWhen::SquareFacing, ServiceWhen::Corner],
+                        times: 1.35,
+                    },
+                ],
+                ..NO_SERVICE_DRAW
+            },
+        },
     ],
 };
 

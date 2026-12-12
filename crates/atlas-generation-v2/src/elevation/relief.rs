@@ -10,6 +10,7 @@
 //! sedimentary swells.
 use super::*;
 use crate::chance::{Cellular, Gabor, GaborControl};
+use atlas_materials::SettingRelief;
 
 /// Typical spreads of the rolling fractals, measured; they hold at any sampling
 /// distance because every octave averages nought.
@@ -24,7 +25,7 @@ const BLEND: f64 = 35_000.;
 /// Context passed into [`ReliefProfile`] for a single ground evaluation.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct ReliefSampleCtx {
-    pub rock_relief: [f64; 4],
+    pub rock_relief: SettingRelief,
     pub crust: Crust,
     pub fidelity: f64,
     pub band_max_m: Option<f64>,
@@ -134,8 +135,8 @@ impl Relief {
     fn blended(
         p: Point,
         rock: impl Fn(Point) -> Result<Option<Crust>, String>,
-    ) -> Result<[f64; 4], String> {
-        let mut sum = [0.; 4];
+    ) -> Result<SettingRelief, String> {
+        let mut sum = SettingRelief::NONE;
         let mut weight = 0.;
         for (k, w) in [(0, 2.), (1, 1.), (2, 1.), (3, 1.), (4, 1.)] {
             let q = if k == 0 {
@@ -145,15 +146,12 @@ impl Relief {
                 [p[0] + BLEND * a.cos(), p[1] + BLEND * a.sin()]
             };
             if let Some(m) = rock(q)? {
-                let c = m.item().relief;
-                for i in 0..4 {
-                    sum[i] += w * c[i];
-                }
+                sum = sum.plus(m.item().relief, w);
                 weight += w;
             }
         }
         Ok(if weight > 0. {
-            sum.map(|s| s / weight)
+            SettingRelief::NONE.plus(sum, 1. / weight)
         } else {
             Crust::Sedimentary.item().relief
         })
@@ -176,7 +174,11 @@ impl Relief {
         ctx: ReliefSampleCtx,
     ) -> f64 {
         let crust = ctx.crust;
-        let [_, _, hilly, ridged] = ctx.rock_relief;
+        let SettingRelief {
+            hills_m: hilly,
+            ridged,
+            ..
+        } = ctx.rock_relief;
         if fidelity >= 10_000. || crust.item().marine {
             return 0.;
         }
@@ -276,7 +278,12 @@ impl Relief {
         p: Point,
         ctx: ReliefSampleCtx,
     ) -> f64 {
-        let [trend, swells, hilly, ridged] = ctx.rock_relief;
+        let SettingRelief {
+            base_m: trend,
+            swells_m: swells,
+            hills_m: hilly,
+            ridged,
+        } = ctx.rock_relief;
         let rolling = world.sample(p, |q| self.rolling.sample(q, ctx.fidelity)) / ROLLING_SPREAD;
         let hills = world.sample(p, |q| self.hills.sample(q, ctx.fidelity)) / HILL_SPREAD;
         // Macro ridge backbone holds steady at 12 km while finer ridges unlock via fine_rock_detail.
@@ -306,7 +313,11 @@ impl Relief {
         if parent_cut <= ctx.fidelity * 1.05 || ctx.crust.item().marine {
             return 0.;
         }
-        let [_, _, hilly, ridged] = ctx.rock_relief;
+        let SettingRelief {
+            hills_m: hilly,
+            ridged,
+            ..
+        } = ctx.rock_relief;
         let hills_delta =
             world.sample(p, |q| self.hills.sample_band(q, ctx.fidelity, parent_cut)) / HILL_SPREAD;
 
@@ -457,7 +468,7 @@ mod tests {
                 Crust::Sedimentary
             }))
         };
-        let at = |x: f64| Relief::blended([x, 1e6], rock).unwrap()[0];
+        let at = |x: f64| Relief::blended([x, 1e6], rock).unwrap().base_m;
         let step = at(2_000_100.) - at(1_999_900.);
         assert!(step.abs() < 0.5 * (at(1_900_000.) - at(2_100_000.)).abs());
     }

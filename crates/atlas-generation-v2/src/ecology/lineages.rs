@@ -16,7 +16,7 @@ use super::*;
 use crate::chance::ticket;
 use crate::continents::LandOrigin;
 use crate::past::{EpisodeKind, WorldPast};
-use atlas_catalogue::CatalogueItem;
+use atlas_catalogue::{CatalogueItem, Span};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Square kilometres of a role's ground a land needs to grow its own lineage for a role
@@ -137,7 +137,11 @@ impl Grounds {
         let mut near = BTreeMap::new();
         for k in BESTIARY_SPECIES.iter() {
             for need in k.ground {
-                if let Need::Near(kind, metres) = *need {
+                if let Need::Near {
+                    kind,
+                    within_m: metres,
+                } = *need
+                {
                     if let std::collections::btree_map::Entry::Vacant(e) =
                         near.entry((kind, metres as u64))
                     {
@@ -163,10 +167,10 @@ impl Grounds {
             Need::Families(f) => pool.habitat[i].is_some_and(|h| f.contains(&Family::of(h))),
             Need::Above(m) => land && c.high_m >= m,
             Need::Coast(m) => land && c.coast_km > 0. && c.coast_m() <= m.max(c.half_width_m),
-            Need::Winter(low, high) => pool.sites[i]
+            Need::Winter(Span { low, high }) => pool.sites[i]
                 .as_ref()
                 .is_some_and(|s| (low..high).contains(&s.air.winter_c())),
-            Need::Near(kind, m) => self.near[&(kind, m as u64)][i],
+            Need::Near { kind, within_m } => self.near[&(kind, within_m as u64)][i],
             Need::Deep(m) => {
                 matches!(place, Place::Body(b) if pool.natural.bodies[b].kind.sea())
                     && c.low_m <= -m
@@ -1000,7 +1004,7 @@ impl<'a> Pool<'a> {
         let mut traits: Vec<Trait> = creature.traits.iter().chain(k.traits).copied().collect();
         traits.sort();
         traits.dedup();
-        let [low, high] = creature.size_m;
+        let Span { low, high } = creature.size_m;
         let mut families: Vec<Family> = cells
             .iter()
             .filter_map(|&i| self.habitat[i].map(Family::of))

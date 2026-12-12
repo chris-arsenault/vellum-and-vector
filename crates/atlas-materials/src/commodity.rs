@@ -8,11 +8,14 @@
 //! basin, a closed dry basin, a volcano that still stirs, a craft's landscape. Each lists
 //! the commodities it carries with the share of its systems that carry each, so a world's
 //! mix of ores follows from the settings it holds.
-use atlas_catalogue::{Catalogue, CatalogueItem, CatalogueKey, Closed, Entry};
+use atlas_catalogue::{Catalogue, CatalogueItem, CatalogueKey, Closed, Entry, Share};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// What a mineral or material resource yields.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "kebab-case")]
 pub enum Commodity {
     PreciousMetal,
@@ -30,7 +33,9 @@ pub enum Commodity {
     Arcane,
 }
 /// A kind of place a mineral system forms in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "kebab-case")]
 pub enum Setting {
     VolcanicArc,
@@ -44,7 +49,7 @@ pub enum Setting {
     CraftLandscape,
 }
 /// One setting of [`SETTINGS`].
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, JsonSchema)]
 pub struct SettingFacts {
     #[serde(flatten)]
     pub entry: Entry<Setting>,
@@ -107,7 +112,7 @@ pub static SETTINGS: Catalogue<SettingFacts> = Catalogue {
     ],
 };
 /// The shape a district of a commodity takes in its setting.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum District {
     /// Along the structure that carried its fluids: a belt about the arc, fold or fault.
@@ -118,14 +123,14 @@ pub enum District {
     Floor,
 }
 /// One commodity of [`COMMODITIES`].
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CommodityFacts {
     #[serde(flatten)]
     pub entry: Entry<Commodity>,
     /// The settings its systems form in, each with the share of that setting's systems
     /// that carry it.
-    pub settings: &'static [(Setting, f64)],
+    pub settings: &'static [Share<Setting>],
     pub district: District,
     /// Kilometres its grains travel down a river before most have settled, where they are
     /// heavy and hard enough to survive it; none where they are not.
@@ -146,7 +151,7 @@ const fn yields(commodity: Commodity, name: &'static str) -> CommodityFacts {
     }
 }
 impl CommodityFacts {
-    const fn forms(self, settings: &'static [(Setting, f64)], district: District) -> Self {
+    const fn forms(self, settings: &'static [Share<Setting>], district: District) -> Self {
         Self {
             settings,
             district,
@@ -183,7 +188,11 @@ const FACTS: [CommodityFacts; 13] = [
     // fault corridors; dense and hard, they settle in placers a few reaches down.
     yields(PreciousMetal, "Gold and silver")
         .forms(
-            &[(FoldBelt, 0.35), (VolcanicArc, 0.3), (FaultCorridor, 0.2)],
+            &[
+                Share::new(FoldBelt, 0.35),
+                Share::new(VolcanicArc, 0.3),
+                Share::new(FaultCorridor, 0.2),
+            ],
             District::Belt,
         )
         .placers(60.)
@@ -193,9 +202,9 @@ const FACTS: [CommodityFacts; 13] = [
     yields(BaseMetal, "Copper, lead and zinc")
         .forms(
             &[
-                (VolcanicArc, 0.5),
-                (FaultCorridor, 0.3),
-                (MetamorphicCore, 0.3),
+                Share::new(VolcanicArc, 0.5),
+                Share::new(FaultCorridor, 0.3),
+                Share::new(MetamorphicCore, 0.3),
             ],
             District::Belt,
         )
@@ -204,7 +213,10 @@ const FACTS: [CommodityFacts; 13] = [
     // Iron: the banded ores of a shield's oldest sea floors, and ironstones in basins.
     yields(Iron, "Iron")
         .forms(
-            &[(ShieldCore, 0.6), (SedimentaryBasin, 0.2)],
+            &[
+                Share::new(ShieldCore, 0.6),
+                Share::new(SedimentaryBasin, 0.2),
+            ],
             District::Field,
         )
         .deep(30.)
@@ -213,7 +225,10 @@ const FACTS: [CommodityFacts; 13] = [
     // they travel furthest down rivers.
     yields(Gems, "Gems")
         .forms(
-            &[(MetamorphicCore, 0.4), (ShieldCore, 0.1)],
+            &[
+                Share::new(MetamorphicCore, 0.4),
+                Share::new(ShieldCore, 0.1),
+            ],
             District::Field,
         )
         .placers(120.)
@@ -221,11 +236,11 @@ const FACTS: [CommodityFacts; 13] = [
         .carried_far(),
     // Coal: the buried swamps of a sedimentary basin's floor.
     yields(Coal, "Coal")
-        .forms(&[(SedimentaryBasin, 0.5)], District::Floor)
+        .forms(&[Share::new(SedimentaryBasin, 0.5)], District::Floor)
         .deep(80.),
     // Sulphur: crusts and vents about a stirring volcano.
     yields(Sulphur, "Sulphur")
-        .forms(&[(ActiveVolcano, 0.6)], District::Field)
+        .forms(&[Share::new(ActiveVolcano, 0.6)], District::Field)
         .deep(5.),
     // Stone, clay, sand and gravel, peat: everyday ground the soils hold everywhere.
     yields(BuildingStone, "Building stone"),
@@ -233,15 +248,15 @@ const FACTS: [CommodityFacts; 13] = [
     yields(SandGravel, "Sand and gravel"),
     // Salt: the floor of a dry basin no river leaves.
     yields(Salt, "Salt")
-        .forms(&[(ClosedBasin, 1.)], District::Floor)
+        .forms(&[Share::new(ClosedBasin, 1.)], District::Floor)
         .deep(2.)
         .carried_far(),
     yields(Peat, "Peat"),
     // Heat: the ground about a stirring volcano.
-    yields(Heat, "Heat").forms(&[(ActiveVolcano, 1.)], District::Field),
+    yields(Heat, "Heat").forms(&[Share::new(ActiveVolcano, 1.)], District::Field),
     // Arcane matter: where a magic is strong in the ground.
     yields(Arcane, "Arcane matter")
-        .forms(&[(CraftLandscape, 1.)], District::Field)
+        .forms(&[Share::new(CraftLandscape, 1.)], District::Field)
         .deep(10.)
         .carried_far(),
 ];
@@ -286,8 +301,8 @@ impl CommodityFacts {
     pub fn share_in(&self, setting: Setting) -> f64 {
         self.settings
             .iter()
-            .find(|s| s.0 == setting)
-            .map_or(0., |s| s.1)
+            .find(|s| s.key == setting)
+            .map_or(0., |s| s.share)
     }
 }
 impl Setting {

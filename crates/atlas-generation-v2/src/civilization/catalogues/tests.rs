@@ -166,19 +166,12 @@ fn building_and_rite_are_drawn_toward_their_ground() {
         moisture: 0.65,
         ..Default::default()
     };
-    let building = |pattern| BuildingGround {
-        ground: &mtn,
-        pattern,
-        greenwood: 0.,
-        alpine: true,
-    };
-    let rite = RiteGround {
-        ground: &mtn,
-        pattern: Pattern::Nucleated,
-        salt: 0.7,
-        aurora: 0.,
-        fire: 0.,
-    };
+    let building = |pattern| BuildingGround::new(&mtn, pattern, 0., true);
+    let rite = RiteGround::new(
+        &mtn,
+        Pattern::Nucleated,
+        vec![atlas_catalogue::Level::new(Craft::Salt, 0.7)],
+    );
     let (mut stone, mut hide, mut salt) = (0, 0, 0);
     for seed in 0..400 {
         let draw = Chance::for_seed(seed, "ways-test");
@@ -308,17 +301,12 @@ fn form_by_seed_respects_per_seed_tolerances_and_leaves_unpeopled_empty() {
 #[test]
 fn great_works_are_drawn_from_what_the_city_allows_by_their_weight() {
     use super::places::{GreatWork, WorkSite, GREAT_WORKS};
-    use crate::civilization::{Settlement, SettlementRole};
+    use crate::civilization::SettlementRole;
     use atlas_catalogue::CatalogueItem;
-    let mut town = Settlement::new(
-        Id::v5(Id::NIL, b"port"),
-        [0., 0.],
-        rectangle(Bounds(-1_000., -1_000., 1_000., 1_000.)),
-    );
-    town.functions = vec![SettlementRole::Port];
     // A low-lying port on a river's plain: no court, no cliff, no shared lake.
     let site = WorkSite {
-        town: &town,
+        functions: vec![SettlementRole::Port],
+        faiths: 0,
         capital: false,
         stone: true,
         relief_m: 40.,

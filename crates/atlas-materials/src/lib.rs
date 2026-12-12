@@ -26,7 +26,7 @@ pub use commodity::{
     Commodity, CommodityFacts, District, Setting, SettingFacts, COMMODITIES, SETTINGS,
 };
 pub use craft::{Craft, CraftFacts, CRAFTS};
-pub use crust::{Arrangement, Crust, CrustFacts, CRUSTS};
+pub use crust::{Arrangement, Crust, CrustFacts, SettingRelief, CRUSTS};
 pub use deposit::{Deposit, DepositFacts, DEPOSITS};
 pub use rock::{Family, Rock, RockFacts, ROCKS};
 pub use soil::{

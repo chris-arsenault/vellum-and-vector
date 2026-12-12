@@ -35,6 +35,8 @@ async function operate(operation: AtlasCall): Promise<unknown> {
       );
     case "contexts":
       return manage(workspace, operation.call);
+    case "catalogues":
+      return JSON.parse(maps.catalogues(JSON.stringify(operation.call)));
     default:
       return decoder.decode(await geography(workspace, operation));
   }

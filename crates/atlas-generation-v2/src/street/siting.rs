@@ -9,7 +9,7 @@ use super::{
     StreetKind, TradeSpecialty,
 };
 use crate::{chance::Chance, civilization::Trade, spatial::xy, urban::SocialCharacter};
-use atlas_catalogue::Closed;
+use atlas_catalogue::{Closed, Level};
 use atlas_map::{
     regions::polygon,
     spatial::{Overlay, Predicate, SpatialKernel},
@@ -24,14 +24,14 @@ pub const GRADE_FOUNDATION_SLOPE: f64 = 0.18;
 /// Woodland cover above which an automatic bounded woodland clearance is emitted.
 pub const CLEAR_WOODLAND_THRESHOLD: f64 = 0.65;
 
-const ZERO_TRADES: [f64; 22] = [0.0; 22];
-
 /// Flat dense spatial fields indexed by `AccessNetwork::links` position, tracking
 /// street standing/regard and street trade affinities with 1-hop junction propagation.
 pub(super) struct StreetFields {
     link_index: BTreeMap<Id, usize>,
     link_regard: Vec<f64>,
-    link_trades: Vec<[f64; 22]>,
+    /// Trades along each link: one per premises carrying the trade on it and a part per
+    /// premises on a link meeting it. A trade not yet there is left out.
+    link_trades: Vec<Vec<Level<TradeSpecialty>>>,
     link_counts: Vec<u32>,
     link_neighbors: Vec<Vec<usize>>,
 }
@@ -62,7 +62,7 @@ impl StreetFields {
         Self {
             link_index,
             link_regard: vec![0.0; links.len()],
-            link_trades: vec![[0.0; 22]; links.len()],
+            link_trades: vec![Vec::new(); links.len()],
             link_counts: vec![0; links.len()],
             link_neighbors,
         }
@@ -77,10 +77,11 @@ impl StreetFields {
         (base_standing + shift).clamp(0.02, 0.98)
     }
 
-    pub(super) fn street_trades(&self, link_id: Id) -> &[f64; 22] {
-        self.link_index
-            .get(&link_id)
-            .map_or(&ZERO_TRADES, |&idx| &self.link_trades[idx])
+    pub(super) fn street_trades(&self, link_id: Id) -> &[Level<TradeSpecialty>] {
+        match self.link_index.get(&link_id) {
+            Some(&idx) => &self.link_trades[idx],
+            None => &[],
+        }
     }
 
     pub(super) fn record(&mut self, link_id: Id, choice: PremisesChoice, segregation: f64) {
@@ -100,10 +101,9 @@ impl StreetFields {
             self.link_regard[nb] = (self.link_regard[nb] + 0.40 * delta).clamp(-0.55, 0.55);
         }
         if let Some(tr) = choice.trade {
-            let ti = tr.ordinal();
-            self.link_trades[idx][ti] += 1.0;
+            add_trade(&mut self.link_trades[idx], tr, 1.0);
             for &nb in &self.link_neighbors[idx] {
-                self.link_trades[nb][ti] += 0.35;
+                add_trade(&mut self.link_trades[nb], tr, 0.35);
             }
         }
         self.link_counts[idx] += 1;
@@ -129,6 +129,14 @@ impl StreetFields {
             },
             segregation,
         );
+    }
+}
+
+/// Count `amount` more of `trade` along a link.
+fn add_trade(trades: &mut Vec<Level<TradeSpecialty>>, trade: TradeSpecialty, amount: f64) {
+    match trades.iter_mut().find(|t| t.key == trade) {
+        Some(t) => t.level += amount,
+        None => trades.push(Level::new(trade, amount)),
     }
 }
 

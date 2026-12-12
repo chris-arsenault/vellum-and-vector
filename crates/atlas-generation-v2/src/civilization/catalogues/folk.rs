@@ -4,7 +4,7 @@
 //! living/craft leanings, openness, urbanism, pace) with zero `match ancestry` switches,
 //! so familiar folklore rows and niche-synthesized emergent folks run through the exact
 //! same code path.
-use super::PointGround;
+use super::{Living, PointGround};
 use crate::{
     chance::Chance,
     civilization::{
@@ -24,7 +24,9 @@ pub const EMERGENT_NICHE_FIT: f64 = 0.55;
 
 /// Physical living medium of a folk kind (extensible to aquatic or subterranean rows
 /// without changing generation algorithms).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum Medium {
     Land,
@@ -90,15 +92,15 @@ impl FolkKind {
             label: a.entry.name.into(),
             medium: a.medium,
             presence: a.presence,
-            warmth_c: a.warmth_c,
-            moisture: a.moisture,
-            height_m: a.height_m,
+            warmth_c: [a.warmth_c.low, a.warmth_c.high],
+            moisture: [a.moisture.low, a.moisture.high],
+            height_m: [a.height_m.low, a.height_m.high],
             tolerates_polar: a.tolerates_polar,
             tolerates_arid: a.tolerates_arid,
             tolerates_alpine: a.tolerates_alpine,
             woodland_bias: a.woodland_bias,
-            living: a.living,
-            crafts: a.crafts,
+            living: Living::ALL.map(|l| a.living(l)),
+            crafts: Craft::ALL.map(|c| a.craft(c)),
             urbanism: a.urbanism,
             pace: a.pace,
             openness: a.openness,

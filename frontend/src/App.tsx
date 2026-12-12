@@ -10,6 +10,7 @@ import { FinishedMapLibrary } from "./FinishedMapLibrary";
 import { NewMapDialog } from "./NewMapDialog";
 import { useGeologyWorkflow } from "./useGeologyWorkflow";
 import { LoreEncyclopedia } from "./LoreEncyclopedia";
+import { CatalogueExplorer } from "./CatalogueExplorer";
 import { ErrorMessage } from "./ErrorMessage";
 import { Brand } from "./Brand";
 import { useHostedAuth, type HostedAuthState } from "./useHostedAuth";
@@ -96,6 +97,7 @@ function useAtlas(context: FinishedContext, auth: HostedAuthState, hostedBackend
   const current = useRef<MapRef | null>(null);
   const [opened, setOpened] = useState<Opened | null>(null);
   const [lore, setLore] = useState(false);
+  const [catalogues, setCatalogues] = useState(false);
   const [library, setLibrary] = useState(false);
   const [newMap, setNewMap] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -144,11 +146,13 @@ function useAtlas(context: FinishedContext, auth: HostedAuthState, hostedBackend
     opened,
     ...useGeologyWorkflow(context, map.data, { open, revise }, setError, hostedJobs),
     lore,
+    catalogues,
     library,
     error,
     map,
     open,
     setLore,
+    setCatalogues,
     setLibrary,
     newMap,
     setNewMap,
@@ -215,6 +219,10 @@ function Atlas({
   const state = useAtlas(context, auth, hostedBackend);
   const { lore, library, error, map, open, setLore, setLibrary } = state;
   if (lore) return <LoreEncyclopedia onClose={() => setLore(false)} />;
+  if (state.catalogues)
+    return (
+      <CatalogueExplorer reader={context.catalogues} onClose={() => state.setCatalogues(false)} />
+    );
   return (
     <>
       {state.hostedJobs && (
@@ -279,6 +287,7 @@ function AtlasContent({ state }: { state: ReturnType<typeof useAtlas> }) {
       create={state.createGeology}
       newMap={() => state.setNewMap(true)}
       lore={() => state.setLore(true)}
+      catalogues={() => state.setCatalogues(true)}
       library={() => state.setLibrary(true)}
       refine={(selection, name, child, realScale, city) =>
         void state.refine(selection, name, child, realScale, city)
@@ -312,6 +321,7 @@ function AtlasWelcome({ state }: { state: ReturnType<typeof useAtlas> }) {
               : "Saved maps"}
         </button>
         <button onClick={() => state.setLore(true)}>Magic lore bible</button>
+        <button onClick={() => state.setCatalogues(true)}>Catalogues</button>
         {hostedBackend && (
           <div className="hosted-account-actions">
             <button type="button" onClick={() => auth.toggleLocalMode(true)}>

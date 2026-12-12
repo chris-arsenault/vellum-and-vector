@@ -514,8 +514,8 @@ impl CityProgram {
             else {
                 continue;
             };
-            let [lo, hi] = spec.urban_area_m2;
-            let raw_area = lo + (hi - lo) * dev;
+            let lo = spec.urban_area_m2.low;
+            let raw_area = spec.urban_area_m2.at(dev);
             let area_m2 = if kind == DestinationKind::MajorWork {
                 inherited_works.push(place.kind);
                 raw_area.min((body_area * MAX_WORK_BODY_SHARE).max(lo * 0.5))
@@ -591,12 +591,7 @@ impl CityProgram {
         }
         let dev = s.development.clamp(0., 1.);
         let min_sep = (reach * 0.35).max(160.);
-        let ground = WorkGround {
-            civic_order: charter.civic_order,
-            has_water,
-            practises_craft: charter.practised_craft.is_some(),
-            inherited: inherited_kinds,
-        };
+        let ground = WorkGround::new(charter, has_water, inherited_kinds);
         // The works the city's order and crafts draw, taken in turn until enough are sited.
         let mut founded = 0;
         for spec in work_draw.item_order(&URBAN_WORKS, [2., 0.], &ground) {
@@ -619,9 +614,10 @@ impl CityProgram {
                 continue;
             };
             founded += 1;
-            let [lo, hi] = spec.area_m2;
-            let area_m2 =
-                (lo + (hi - lo) * dev).min((body_area * MAX_WORK_BODY_SHARE).max(lo * 0.5));
+            let area_m2 = spec
+                .area_m2
+                .at(dev)
+                .min((body_area * MAX_WORK_BODY_SHARE).max(spec.area_m2.low * 0.5));
             let state_u = slot_draw.unit([3., 1.]);
             let completion = if state_u < RUINED_WORK_SHARE {
                 CompletionState::Ruined
@@ -676,11 +672,7 @@ impl CityProgram {
             let d_draw = base_draw.about(&d.id.to_bytes());
             let count =
                 1 + usize::from(d_draw.unit([0., 0.]) < 0.45 * (0.5 + d.demand.trade.min(1.)));
-            let ground = HotspotGround {
-                role: d.role,
-                has_water,
-                practises_craft: charter.practised_craft.is_some(),
-            };
+            let ground = HotspotGround::new(d, charter, has_water);
             // The hotspots the district's role draws, taken in turn until enough are sited.
             let mut founded = 0;
             for spec in d_draw.item_order(&HOTSPOTS, [1., 0.], &ground) {
@@ -703,12 +695,11 @@ impl CityProgram {
                     continue;
                 };
                 founded += 1;
-                let [lo, hi] = spec.area_m2;
                 self.destinations.push(Destination {
                     id: child(d.id, &format!("hotspot {label}")),
                     settlement: s.id,
                     center: p,
-                    area_m2: lo + (hi - lo) * dev,
+                    area_m2: spec.area_m2.at(dev),
                     kind: DestinationKind::Hotspot,
                     cause: format!("{label} serving {} district", d.role.item().entry.name),
                     label,

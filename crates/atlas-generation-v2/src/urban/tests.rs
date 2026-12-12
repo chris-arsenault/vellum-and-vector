@@ -10,7 +10,7 @@ use atlas_map::{regions::rectangle, Bounds};
 #[test]
 fn major_works_follow_civic_order_water_and_inheritance() {
     assert_eq!(atlas_catalogue::check_closed::<UrbanWorkKind>(), Ok(()));
-    let first = |ground: &WorkGround<'_>| {
+    let first = |ground: &WorkGround| {
         let mut n = BTreeMap::new();
         for seed in 0..400 {
             let draw = Chance::for_seed(seed, "works-test");
@@ -24,7 +24,7 @@ fn major_works_follow_civic_order_water_and_inheritance() {
         civic_order: CivicOrder::Theocracy,
         has_water: false,
         practises_craft: false,
-        inherited: &[PlaceKind::Academy],
+        inherited: vec![PlaceKind::Academy],
     });
     let count = |n: &BTreeMap<UrbanWorkKind, usize>, k| n.get(&k).copied().unwrap_or(0);
     assert_eq!(count(&dry_temple, UrbanWorkKind::GrandHarbor), 0);
@@ -34,7 +34,7 @@ fn major_works_follow_civic_order_water_and_inheritance() {
         civic_order: CivicOrder::MerchantCouncil,
         has_water: true,
         practises_craft: false,
-        inherited: &[],
+        inherited: Vec::new(),
     });
     assert!(
         count(&dry_temple, UrbanWorkKind::Cathedral)
@@ -92,7 +92,7 @@ fn urban_catalogues_are_closed() {
     assert_eq!(check_closed::<SocialCharacter>(), Ok(()));
     assert_eq!(check_closed::<DistrictTrait>(), Ok(()));
     for order in CIVIC_ORDERS.iter() {
-        let listed: Vec<_> = order.social_weights.iter().map(|(s, _)| *s).collect();
+        let listed: Vec<_> = order.social_weights.iter().map(|s| s.key).collect();
         assert_eq!(listed, SocialCharacter::ALL, "{:?}", order.entry.key);
     }
     for craft in crate::crafts::Craft::ALL {
@@ -105,12 +105,13 @@ fn urban_catalogues_are_closed() {
 #[test]
 fn civic_order_follows_tradition_role_and_chronicle() {
     use crate::civilization::{Governance, SettlementRole};
-    let tally = |governance: &BTreeMap<Governance, f64>, role, marks: &[ChronicleMark]| {
+    use atlas_catalogue::Level;
+    let tally = |governance: Level<Governance>, role, mark: ChronicleMark| {
         let ground = CivicGround {
-            governance,
+            governance: vec![governance],
             role,
-            functions: &[],
-            marks,
+            functions: Vec::new(),
+            marks: vec![mark],
             prosperity: 0.5,
         };
         let mut n = BTreeMap::new();
@@ -124,15 +125,15 @@ fn civic_order_follows_tradition_role_and_chronicle() {
     };
     let count = |n: &BTreeMap<CivicOrder, usize>, k| n.get(&k).copied().unwrap_or(0);
     let temple = tally(
-        &BTreeMap::from([(Governance::Temple, 0.9)]),
+        Level::new(Governance::Temple, 0.9),
         SettlementRole::Sanctuary,
-        &[ChronicleMark::SacredFounded],
+        ChronicleMark::SacredFounded,
     );
     assert!(count(&temple, CivicOrder::Theocracy) > 300, "{temple:?}");
     let king = tally(
-        &BTreeMap::from([(Governance::Kingship, 0.9)]),
+        Level::new(Governance::Kingship, 0.9),
         SettlementRole::Stronghold,
-        &[ChronicleMark::RealmSeat],
+        ChronicleMark::RealmSeat,
     );
     let princely = count(&king, CivicOrder::PrincelySeat);
     let ruled =
@@ -158,27 +159,32 @@ fn district_role_and_social_character_follow_ground_and_order() {
         civic_order: CivicOrder,
         port: bool,
         [arrivals, wealth, upwind]: [f64; 3],
-    ) -> DistrictGround<'_> {
+    ) -> DistrictGround {
         DistrictGround {
-            ground: g,
             arrivals,
             industrial: false,
             food: false,
+            port,
             downwind: 0.,
             upwind,
             wealth,
             development: 0.5,
             contact: 0.1,
-            port,
             density: 0.5,
             civic_order,
             wealth_spread: civic_order.item().posture.wealth_spread,
-            previous: &[],
-            settlement: Id::NIL,
+            wetness: g.wetness,
+            soil_depth_m: g.soil_depth_m,
+            fertility: g.fertility,
+            wind_shelter: g.wind_shelter,
+            hazard: g.hazard,
+            woodland: g.woodland,
+            earlier_roles: Vec::new(),
+            earlier_characters: Vec::new(),
             diversity: 0.72,
         }
     }
-    let roles = |d: &DistrictGround<'_>| {
+    let roles = |d: &DistrictGround| {
         let mut n = BTreeMap::new();
         for seed in 0..400 {
             let draw = Chance::for_seed(seed, "district-test");
@@ -230,13 +236,10 @@ fn practised_craft_follows_its_weight_and_may_be_none() {
         source: None,
         cause: String::new(),
     };
-    let open = OpenCrafts(vec![
-        (practice(Craft::Fire), 3.0),
-        (practice(Craft::Salt), 0.3),
-    ]);
+    let open = || vec![(practice(Craft::Fire), 3.0), (practice(Craft::Salt), 0.3)];
     let (mut fire, mut salt, mut none) = (0, 0, 0);
     for seed in 0..400 {
-        match draw_practised_craft(&open, Chance::for_seed(seed, "craft-test")).map(|c| c.craft) {
+        match draw_practised_craft(open(), Chance::for_seed(seed, "craft-test")).map(|c| c.craft) {
             Some(Craft::Fire) => fire += 1,
             Some(Craft::Salt) => salt += 1,
             None => none += 1,

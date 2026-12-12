@@ -14,11 +14,14 @@ pub use uses::{
 };
 
 use atlas_catalogue::{Catalogue, CatalogueItem, CatalogueKey, Closed, Entry};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// How big a place is, read from its people. Village, town and city are one kind at
 /// different density (ADR 0016).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 pub enum Size {
     Farmstead,
     Hamlet,
@@ -27,7 +30,7 @@ pub enum Size {
     City,
 }
 /// A value for each size of place.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, JsonSchema)]
 pub struct BySize<T> {
     pub farmstead: T,
     pub hamlet: T,
@@ -57,12 +60,12 @@ impl<T: Copy> BySize<T> {
     }
 }
 /// Frontage and depth of an ordinary plot in metres.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, JsonSchema)]
 pub struct Plot {
     pub frontage: f64,
     pub depth: f64,
 }
-#[derive(Serialize)]
+#[derive(Serialize, JsonSchema)]
 pub struct SizeFacts {
     #[serde(flatten)]
     pub entry: Entry<Size>,
@@ -196,7 +199,9 @@ pub static SIZES: Catalogue<SizeFacts> = Catalogue {
 };
 
 /// A street's class, published as its `roadClass`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum StreetClass {
     /// A way as it runs through the built place.
@@ -208,7 +213,7 @@ pub enum StreetClass {
     Lane,
     Alley,
 }
-#[derive(Serialize)]
+#[derive(Serialize, JsonSchema)]
 pub struct StreetClassFacts {
     /// Keyed by the published `roadClass`; named in plain words, for history labels.
     #[serde(flatten)]

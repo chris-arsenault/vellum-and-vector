@@ -9,10 +9,13 @@
 use crate::spatial::Point;
 use atlas_catalogue::{Catalogue, CatalogueItem, Entry};
 use atlas_map::Id;
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// How common a kind of thing is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "kebab-case")]
 pub enum Tier {
     /// Fills the world: shown joined or listed, never counted out.
@@ -26,7 +29,7 @@ pub enum Tier {
 /// When an instance of a kind stands out from its kind around it: it exceeds every other
 /// within `within_m` by the share `margin`, and where none is that near, it is at least
 /// as great as the kind's middle instance.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Standing {
     pub within_m: f64,
@@ -40,7 +43,7 @@ pub struct Standing {
 pub type KindKey = (&'static str, &'static str);
 
 /// The place in the world of one published kind of [`PROMINENCE`].
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ProminenceFacts {
     #[serde(flatten)]

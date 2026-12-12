@@ -40,7 +40,9 @@ const RURAL_ANCHOR_CELL_M: f64 = 24_000.;
 const REGION_VILLAGE_SPACING_M: f64 = 12_000.;
 
 /// What a settlement does: the first is its role.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum SettlementRole {
     Market,
