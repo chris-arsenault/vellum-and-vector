@@ -32,11 +32,12 @@ Diagrams are in the [architecture canvas](architecture/subsystems.arconis).
 | ---------------------------- | ---------------------------------------------------------------------------------- |
 | `crates/atlas-map`           | The finished-map contract: published-map values and spatial contracts              |
 | `crates/atlas-gis`           | GEOS/SQLite and PostgreSQL/PostGIS storage and queries, independent of generation  |
-| `crates/atlas-publication`   | Feature records, the kind catalogue, the raster writer and lineage                 |
+| `crates/atlas-catalogue`     | The catalogue contract every authored catalogue is declared in                     |
+| `crates/atlas-publication`   | Feature records, the kind and layer catalogues, the raster writer and lineage      |
 | `crates/atlas-generation-v2` | The current generator: world, regional and local geology, adaptive terrain samples |
 | `crates/atlas-chance`        | Chance and noise                                                                   |
 | `crates/atlas-hpc`           | Packed collections and reusable numerical work buffers                             |
-| `crates/atlas-materials`     | Rock, crust, deposit and soil catalogues: each kind's facts and functions          |
+| `crates/atlas-materials`     | Craft, commodity, rock, crust, deposit and soil catalogues                         |
 | `crates/atlas-names`         | Naming                                                                             |
 | `crates/atlas-host`          | Application composition for both hosts and the MCP server                          |
 | `packages/map`               | Map and generation contracts for the frontend, generated from Rust                 |
@@ -49,6 +50,27 @@ The viewer and a generator are separate clients of storage. A generator's public
 step reads its numerical outputs and writes GIS layers and rasters through
 `atlas-publication`; the viewer reads those layers through the data-storage facade.
 Computational TypeScript values are generated from Rust with `make contracts`.
+
+## Catalogues
+
+Every authored set of kinds is a `Catalogue` from `atlas-catalogue`
+([ADR 0027](adr/0027-catalogue-contract.md)), declared in the crate that owns its
+domain: materials and crafts in `atlas-materials`; processes, climate bands, the
+bestiary, prominence, base voices and the civilization, urban and street catalogues in
+`atlas-generation-v2`; feature kinds, landmarks, layers, view presets, map profiles and
+hex sizes in `atlas-publication`; settlement sizes, street classes and building uses in
+`atlas-map`; naming cultures in `atlas-names`. A catalogue authored in Rust is a static
+table. One read from an embedded file (feature kinds and landmarks from
+`catalogue.json`, cultures from `vocabulary.json`) is a lazily loaded static of the
+same type. A closed key reads its item with `key.item()`; a text-keyed catalogue is
+read with `get` or `find`. Draws over a catalogue go through `atlas-chance`.
+
+`atlas-host` holds the one registry of every catalogue: `catalogues::catalogues()`
+returns each as a `CatalogueListing` (id, name, about, key type and its serialized
+items), and `make contracts` exports that type to `packages/map`. The registry test
+checks every catalogue's contract and that no two catalogues share an id or a key type.
+The architecture suite rejects a free `*_spec` lookup or an unwrapped row scan in a
+module that declares a catalogue.
 
 ## Execution hosts
 

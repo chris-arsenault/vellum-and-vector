@@ -116,9 +116,10 @@ mechanisms live in the documents below.
 | `crates/atlas-publication`               | Feature records, kind catalogue, raster writer, lineage                  |
 | `crates/atlas-map`                       | Published-map values and spatial contracts                               |
 | `crates/atlas-gis`                       | SQLite and PostGIS storage, GIS queries, map files                       |
-| `crates/atlas-host`                      | Job lifecycle, native and browser composition, MCP server                |
+| `crates/atlas-host`                      | Jobs, native and browser composition, MCP server, catalogue registry     |
 | `crates/atlas-names`                     | Name generation (PolyForm Noncommercial license)                         |
-| `crates/atlas-materials`                 | Rock, crust, deposit and soil catalogues, read by any generator          |
+| `crates/atlas-materials`                 | Craft, commodity, rock, crust, deposit and soil catalogues               |
+| `crates/atlas-catalogue`                 | The catalogue contract every authored catalogue is declared in           |
 | `infrastructure/terraform`               | Frontend hosting                                                         |
 
 ## Commands

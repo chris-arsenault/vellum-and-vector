@@ -4,6 +4,16 @@ All notable user-visible changes are recorded here.
 
 ## Unreleased
 
+- Every set of kinds the atlas knows, from rocks and soils through peoples' ways,
+  town quarters and street trades to map layers, feature kinds and naming cultures, is
+  one catalogue of the same shape, and the engine lists all 47 for a coming catalogue
+  explorer. Choices among a catalogue's kinds (building traditions, rites, devotions on
+  open ground, great works, governance, urban works, hotspots, street styles, holding
+  uses, signature trades and base voices) are weighted draws by each kind's own weight,
+  and bestiary draws are keyed by kind, so a seed gives different peoples, towns and
+  wildlife than before while the likely kinds stay likely.
+  [Architecture](docs/architecture.md#catalogues)
+
 - Magic landscapes take the shape their power gives them instead of blobs traced on a
   grid: Fire's warm ground runs along its fractures and out along faults, Aurora's charge
   holds in the ice itself and rimes the colder ground beside it, Pressure's beams crush
