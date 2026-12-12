@@ -33,9 +33,10 @@ fn site(p: Point) -> Site {
         },
     }
 }
-/// A source out at sea sending one ray to each coast.
+/// A source out at sea sending one ray to each coast, far enough out that where its two
+/// rays' half forces meet, about 95 km out along them, still lies off the coast's waters.
 fn source() -> Source {
-    let origin = [300_000., 40_000.];
+    let origin = [300_000., 5_000.];
     let ray = |end: Point| vec![Position::XY(origin), Position::XY(end)];
     Source {
         id: Id::v5(Id::NIL, b"deep"),

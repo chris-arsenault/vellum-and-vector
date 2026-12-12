@@ -19,7 +19,7 @@
 //!
 //! Forms return ground; a process clips, joins and takes ground away with the kernel.
 use super::lattice::Lattice;
-use super::outline::{square, valid};
+use super::outline::{signed_area, square, valid};
 use super::refine::AdaptiveLevel;
 use super::*;
 use crate::detail::DetailMap;
@@ -38,6 +38,12 @@ const CAP_SIDES: usize = 16;
 /// Corner cosine below which a path vertex is always sampled so sharp corners and
 /// headlands keep their tip.
 const SHARP_CORNER_DOT: f64 = 0.85;
+/// The share of a corridor's width by which a bend in its path may be straightened: the
+/// share by which a buffer simplifies its line in GEOS.
+const SPINE_SHARE: f64 = 0.01;
+/// The most a corridor's width may change over one step between its samples, as a share
+/// of the step: where it changes faster, or the corridor ends, samples close in.
+const WIDTH_SLOPE: f64 = 0.5;
 /// Rays a halo is drawn with.
 const HALO_RAYS: usize = 72;
 
@@ -149,25 +155,27 @@ impl<'a> Edge<'a> {
 struct CorridorSampler<'a> {
     width: &'a dyn Fn(Point, f64) -> f64,
     edge: &'a Edge<'a>,
-    noise: Option<Noise>,
-    fine_noise: Option<Noise>,
-    noise_step: f64,
 }
 struct CorridorWalk<'a> {
     next_at: f64,
     run: Vec<(Point, f64)>,
     pieces: &'a mut Vec<Geometry>,
 }
+/// A stretch of a corridor's path between two of the points it is walked through: its
+/// ends, its length, and the metres along the whole path at each end.
+struct Stretch {
+    a: Point,
+    b: Point,
+    length: f64,
+    along: [f64; 2],
+}
 impl CorridorSampler<'_> {
     fn radius(&self, p: Point, along: f64) -> Option<f64> {
         let asked = (self.width)(p, along);
-        (asked >= self.edge.finest_at(p)).then(|| {
-            let s = self
-                .edge
-                .shift(self.noise.as_ref(), self.fine_noise.as_ref(), p);
-            (asked + s).max(LEAST_SHARE * asked)
-        })
+        (asked >= self.edge.finest_at(p)).then_some(asked)
     }
+    /// The pieces of the corridor about one path: quads between samples, wedges at its
+    /// bends and caps at its ends, walked through the points `spine` keeps.
     fn path(&self, pts: &[Point], pieces: &mut Vec<Geometry>) {
         if pts.len() == 1 {
             if let Some(r) = self.radius(pts[0], 0.) {
@@ -175,30 +183,50 @@ impl CorridorSampler<'_> {
             }
             return;
         }
+        let mut along = Vec::with_capacity(pts.len());
+        let mut total = 0.;
+        for (i, &p) in pts.iter().enumerate() {
+            if i > 0 {
+                total += dist(pts[i - 1], p);
+            }
+            along.push(total);
+        }
+        let asked: Vec<f64> = pts
+            .iter()
+            .zip(&along)
+            .map(|(&p, &a)| (self.width)(p, a))
+            .collect();
+        let kept = spine(pts, &asked);
         let mut walk = CorridorWalk {
             next_at: 0.,
             run: vec![],
             pieces,
         };
-        let mut along = 0.;
+        let mut walked = 0.;
         let mut prev_dir: Option<Point> = None;
-        for w in pts.windows(2) {
-            let (a, b) = (w[0], w[1]);
+        for w in kept.windows(2) {
+            let (a, b) = (pts[w[0]], pts[w[1]]);
             let length = dist(a, b);
             if length <= 0. {
                 continue;
             }
             let dir = [(b[0] - a[0]) / length, (b[1] - a[1]) / length];
             if prev_dir.is_some_and(|pd| pd[0] * dir[0] + pd[1] * dir[1] < SHARP_CORNER_DOT) {
-                walk.next_at = walk.next_at.min(along);
+                walk.next_at = walk.next_at.min(walked);
             }
-            self.segment(a, b, length, along, &mut walk);
-            along += length;
+            let stretch = Stretch {
+                a,
+                b,
+                length,
+                along: [along[w[0]], along[w[1]]],
+            };
+            self.segment(&stretch, walked, &mut walk);
+            walked += length;
             prev_dir = Some(dir);
         }
         if walk.run.len() == 1 {
             if let Some(&end) = pts.last() {
-                if let Some(r) = self.radius(end, along) {
+                if let Some(r) = self.radius(end, total) {
                     if dist(walk.run[0].0, end) > 1e-6 {
                         walk.run.push((end, r));
                     }
@@ -207,53 +235,147 @@ impl CorridorSampler<'_> {
         }
         flush_corridor_run(&mut walk.run, walk.pieces);
     }
-    fn segment(&self, a: Point, b: Point, length: f64, along: f64, walk: &mut CorridorWalk<'_>) {
-        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-        while walk.next_at < along + length {
-            let t = (walk.next_at - along).clamp(0., length);
-            let f = t / length;
-            let p = [a[0] + f * dx, a[1] + f * dy];
-            if let Some(r) = self.radius(p, along + t) {
-                walk.run.push((p, r));
-                let local_noise = if self.noise_step.is_finite() {
-                    self.noise_step.min(0.75 * self.edge.local_mesh_m(p))
-                } else {
-                    f64::INFINITY
-                };
-                walk.next_at += (r * 0.5).min(local_noise).max(self.edge.finest_at(p));
-            } else {
+    /// Samples `s`, which starts `walked` metres into the walk. Its sides run straight
+    /// between samples, so a sample stands every half the corridor's width where the width
+    /// holds, and closer, down to the finest ground the edge draws, where the width
+    /// changes by more than `WIDTH_SLOPE` of the step or the corridor ends.
+    fn segment(&self, s: &Stretch, walked: f64, walk: &mut CorridorWalk<'_>) {
+        let (dx, dy) = (s.b[0] - s.a[0], s.b[1] - s.a[1]);
+        let at = |t: f64| {
+            let f = t / s.length;
+            (
+                [s.a[0] + f * dx, s.a[1] + f * dy],
+                s.along[0] + f * (s.along[1] - s.along[0]),
+            )
+        };
+        while walk.next_at < walked + s.length {
+            let t = (walk.next_at - walked).clamp(0., s.length);
+            let (p, along) = at(t);
+            let finest = self.edge.finest_at(p);
+            let Some(r) = self.radius(p, along) else {
                 flush_corridor_run(&mut walk.run, walk.pieces);
-                walk.next_at += self.edge.finest_at(p).max(length / 16.).max(1.);
+                walk.next_at += finest.max(s.length / 16.).max(1.);
+                continue;
+            };
+            walk.run.push((p, r));
+            let mut step = (r * 0.5).max(finest);
+            while step > finest {
+                let ahead = (t + step).min(s.length);
+                if ahead <= t {
+                    break;
+                }
+                let (q, q_along) = at(ahead);
+                let holds = self
+                    .radius(q, q_along)
+                    .is_some_and(|rq| (rq - r).abs() <= WIDTH_SLOPE * (ahead - t));
+                if holds {
+                    break;
+                }
+                step = (step * 0.5).max(finest);
             }
+            walk.next_at += step;
         }
     }
 }
 
+/// The points of a path a corridor is walked through, as indices into `pts`: a bend
+/// stays where the path strays from the chord across it by more than
+/// `SPINE_SHARE` of the narrowest width asked over that stretch. The corridor's side is
+/// that far from the path, so a smaller bend moves it by no more than that share, while
+/// walking every small bend of a wide corridor overlays thousands of pieces each as wide
+/// as the corridor.
+fn spine(pts: &[Point], asked: &[f64]) -> Vec<usize> {
+    let last = pts.len() - 1;
+    let mut keep = vec![false; pts.len()];
+    keep[0] = true;
+    keep[last] = true;
+    let mut open = vec![(0, last)];
+    while let Some((i, j)) = open.pop() {
+        if j <= i + 1 {
+            continue;
+        }
+        let narrowest = asked[i..=j].iter().copied().fold(f64::INFINITY, f64::min);
+        let tolerance = SPINE_SHARE * narrowest.max(0.);
+        let (mut far, mut far_at) = (-1., i);
+        for (m, &p) in pts.iter().enumerate().take(j).skip(i + 1) {
+            let d = segment_distance(p, pts[i], pts[j]);
+            if d > far {
+                (far, far_at) = (d, m);
+            }
+        }
+        if far > tolerance {
+            keep[far_at] = true;
+            open.push((i, far_at));
+            open.push((far_at, j));
+        }
+    }
+    (0..pts.len()).filter(|&i| keep[i]).collect()
+}
+
+/// Metres from `p` to the segment `a`–`b`.
+fn segment_distance(p: Point, a: Point, b: Point) -> f64 {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let span = dx * dx + dy * dy;
+    let t = if span > 0. {
+        (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / span).clamp(0., 1.)
+    } else {
+        0.
+    };
+    dist(p, [a[0] + t * dx, a[1] + t * dy])
+}
+
 /// The ground about `line`: at each point of it, as far either side as `width` says —
-/// given the point and the metres along its path — moved in and out by the edge's noise.
+/// given the point and the metres along its path — its edge moved by the world's warp.
 pub fn corridor(
     k: &dyn SpatialKernel,
     line: &Geometry,
     width: &dyn Fn(Point, f64) -> f64,
     edge: &Edge<'_>,
 ) -> Result<Option<Geometry>, String> {
-    let sampler = CorridorSampler {
-        width,
-        edge,
-        noise: edge.noise(),
-        fine_noise: edge.fine_noise(),
-        noise_step: if edge.pull_m > 0. && edge.scale_m > 0. {
-            edge.scale_m * 0.5
-        } else {
-            f64::INFINITY
-        },
-    };
+    let sampler = CorridorSampler { width, edge };
     let mut pieces = vec![];
     for path in crate::spatial::trace_paths(line) {
         let pts: Vec<Point> = path.into_iter().map(crate::spatial::xy).collect();
         sampler.path(&pts, &mut pieces);
     }
-    union(k, &pieces)
+    let Some(ground) = union(k, &pieces)? else {
+        return Ok(None);
+    };
+    if edge.pull_m <= 0. || edge.scale_m <= 0. {
+        return Ok(Some(ground));
+    }
+    let rings: Vec<Vec<Point>> = rings_of(&ground)
+        .iter()
+        .map(|ring| warp_ring(ring, edge, edge.mesh_m))
+        .collect();
+    valid(k, rings)
+}
+
+/// Every ring of a polygon or multipolygon without its closing point, each outer ring
+/// anticlockwise and each hole clockwise, as `valid` reads them.
+fn rings_of(g: &Geometry) -> Vec<Vec<Point>> {
+    let polygons: Vec<&atlas_map::Polygon> = match g {
+        Geometry::Polygon { coordinates } => vec![coordinates],
+        Geometry::MultiPolygon { coordinates } => coordinates.iter().collect(),
+        _ => vec![],
+    };
+    let mut rings = vec![];
+    for polygon in polygons {
+        for (i, ring) in polygon.iter().enumerate() {
+            let mut pts: Vec<Point> = ring.iter().copied().map(crate::spatial::xy).collect();
+            if pts.len() > 1 && pts.first() == pts.last() {
+                pts.pop();
+            }
+            if pts.len() < 3 {
+                continue;
+            }
+            if (signed_area(&pts) > 0.) != (i == 0) {
+                pts.reverse();
+            }
+            rings.push(pts);
+        }
+    }
+    rings
 }
 
 fn flush_corridor_run(run: &mut Vec<(Point, f64)>, pieces: &mut Vec<Geometry>) {
@@ -796,6 +918,71 @@ mod tests {
         assert!(
             (perim - expected_perim).abs() < 0.04 * expected_perim,
             "perimeter {perim:.0} m should match watertight ribbon {expected_perim:.0} m (no V-slits)"
+        );
+    }
+
+    /// A fire fracture at city scale: 12 km walked in 3 m steps that each turn sharply.
+    fn fracture() -> Vec<Point> {
+        let mut p = [0., 0.];
+        let mut pts = vec![p];
+        for i in 0..4_000 {
+            let heading: f64 = if i % 2 == 0 { 0.3 } else { -0.3 };
+            p = [p[0] + 3. * heading.cos(), p[1] + 3. * heading.sin()];
+            pts.push(p);
+        }
+        pts
+    }
+
+    #[test]
+    fn a_wide_corridor_straightens_bends_far_smaller_than_its_width_and_a_narrow_one_keeps_them() {
+        let pts = fracture();
+        let wide = spine(&pts, &vec![20_000.; pts.len()]);
+        assert!(wide.len() < 10, "wide corridor walks {} points", wide.len());
+        let narrow = spine(&pts, &vec![5.; pts.len()]);
+        assert!(
+            narrow.len() > pts.len() / 2,
+            "narrow corridor keeps {} of {} points",
+            narrow.len(),
+            pts.len()
+        );
+    }
+
+    #[test]
+    fn a_wide_warped_corridor_on_a_finely_bent_path_keeps_its_width_and_a_moved_edge() {
+        let k = NativeGeos::new(0.01).unwrap();
+        let pts = fracture();
+        let line = Geometry::LineString {
+            coordinates: pts.iter().map(|&p| Position::XY(p)).collect(),
+        };
+        let half_w = 20_000.;
+        let warped = Edge::of_map(7, "wide corridor test", 10.);
+        let still = Edge::still(7, "wide corridor test", 10.);
+        let ground = |edge: &Edge<'_>| {
+            corridor(&k, &line, &|_, _| half_w, edge)
+                .unwrap()
+                .expect("corridor ground")
+        };
+        let (moved, plain) = (ground(&warped), ground(&still));
+        let length = dist(pts[0], pts[pts.len() - 1]);
+        let expected = 2. * half_w * length + std::f64::consts::PI * half_w * half_w;
+        let area = k.area(&moved).unwrap();
+        assert!(
+            (area - expected).abs() < 0.03 * expected,
+            "area {area:.0} m² against a {expected:.0} m² ribbon"
+        );
+        // Ground the warp moves across: out past the plain edge and in from it, against
+        // the plain edge's length times the warp's pull, which its slope holds.
+        let shifted = |a: &Geometry, b: &Geometry| {
+            k.overlay(a, b, Overlay::Difference)
+                .unwrap()
+                .map_or(0., |g| k.area(&g).unwrap())
+        };
+        let crossed = shifted(&moved, &plain) + shifted(&plain, &moved);
+        let rim = k.length(&k.boundary(&plain).unwrap().unwrap()).unwrap();
+        let pull = warped.pull_m.min(WARP_SLOPE * warped.scale_m);
+        assert!(
+            crossed > 0.1 * rim * pull,
+            "the warp moves {crossed:.0} m² across a {rim:.0} m edge"
         );
     }
 }

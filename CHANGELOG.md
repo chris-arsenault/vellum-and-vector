@@ -4,6 +4,13 @@ All notable user-visible changes are recorded here.
 
 ## Unreleased
 
+- A city or street region near a fire vein finishes instead of running without end: a
+  corridor wider than the bends of its line, such as fire's warm ground along a vein's
+  fractures, is drawn along the line's larger course, with samples closing in only where
+  its width changes. Every corridor's edge now takes the world's warp where the edge
+  lies, as an area's contour does, rather than the noise under its middle line.
+  [Generation](docs/generation.md)
+
 - Every set of kinds the atlas knows, from rocks and soils through peoples' ways,
   town quarters and street trades to map layers, feature kinds and naming cultures, is
   one catalogue of the same shape, and the engine lists all 47 for a coming catalogue

@@ -38,7 +38,7 @@ pub fn without_specks(g: Geometry, mesh_m: f64) -> Option<Geometry> {
     }
 }
 /// Twice the area a ring encloses, anticlockwise positive.
-fn signed_area(ring: &[Point]) -> f64 {
+pub(super) fn signed_area(ring: &[Point]) -> f64 {
     (0..ring.len())
         .map(|i| {
             let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
