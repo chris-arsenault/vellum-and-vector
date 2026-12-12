@@ -88,7 +88,7 @@ fn default_civic_order() -> CivicOrder {
     CivicOrder::CouncilOfElders
 }
 fn default_order_posture() -> OrderPosture {
-    urban::civic_order_spec(CivicOrder::CouncilOfElders).posture
+    atlas_catalogue::Closed::item(CivicOrder::CouncilOfElders).posture
 }
 
 struct SettlementContext {

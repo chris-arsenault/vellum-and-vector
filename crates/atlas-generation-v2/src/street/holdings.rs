@@ -4,8 +4,9 @@ use super::{
     },
     *,
 };
+use atlas_catalogue::Closed;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum HoldingUse {
     Dwelling,
@@ -19,23 +20,6 @@ pub enum HoldingUse {
     Pasture,
     Orchard,
     Farmstead,
-}
-impl HoldingUse {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Dwelling => "house-lot",
-            Self::WorkYard => "work-yard",
-            Self::Trading => "trading-lot",
-            Self::Civic => "civic-lot",
-            Self::Court => "court",
-            Self::Garden => "garden",
-            Self::Common => "common",
-            Self::Field => "field",
-            Self::Pasture => "pasture",
-            Self::Orchard => "orchard",
-            Self::Farmstead => "farmstead",
-        }
-    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Holding {
@@ -224,7 +208,7 @@ impl Holdings {
                 feature(
                     h.id,
                     "plots",
-                    h.use_kind.label(),
+                    h.use_kind.item().feature_kind,
                     h.geometry.clone(),
                     json!({
                         "settlement": h.settlement,

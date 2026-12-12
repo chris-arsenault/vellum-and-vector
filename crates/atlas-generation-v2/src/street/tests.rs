@@ -8,8 +8,10 @@ use crate::{
     hydrology::WaterNetwork,
     urban::{CityWork, District},
 };
+use atlas_catalogue::Closed;
 use atlas_gis::geometry::NativeGeos;
 use atlas_map::regions::rectangle;
+mod catalogues;
 mod waterworks;
 fn run_holdings(
     i: &StreetInputs<'_>,
@@ -827,7 +829,7 @@ fn coupled_street_styles_produce_distinct_geometry_from_existing_identifiers() {
             }],
             ..Default::default()
         };
-        let posture = crate::urban::civic_order_spec(order).posture;
+        let posture = order.item().posture;
         let program = CityProgram {
             charters: vec![CityCharter {
                 settlement: sid,
@@ -1178,7 +1180,7 @@ fn parcel_profiles_couple_to_existing_identifiers_and_working_land_fields() {
             }],
             ..Default::default()
         };
-        let posture = crate::urban::civic_order_spec(order).posture;
+        let posture = order.item().posture;
         let program = CityProgram {
             charters: vec![CityCharter {
                 settlement: sid,
@@ -1511,7 +1513,7 @@ fn standing_segregation_and_trade_clustering_differentiate_streets() {
         }],
         ..Default::default()
     };
-    let posture = urban::civic_order_spec(CivicOrder::Autocracy).posture;
+    let posture = CivicOrder::Autocracy.item().posture;
     let program = CityProgram {
         charters: vec![CityCharter {
             settlement: cid,
@@ -1749,7 +1751,7 @@ fn local_works_scales_by_settlement_need_and_deduplicates_inherited_works() {
         }],
         ..Default::default()
     };
-    let posture = urban::civic_order_spec(CivicOrder::MerchantCouncil).posture;
+    let posture = CivicOrder::MerchantCouncil.item().posture;
     let base_program = CityProgram {
         charters: vec![CityCharter {
             settlement: cid,
@@ -1886,7 +1888,7 @@ fn evidenced_magic_craft_wards_appear_only_with_active_craft_or_trait() {
         }],
         ..Default::default()
     };
-    let posture = urban::civic_order_spec(CivicOrder::Theocracy).posture;
+    let posture = CivicOrder::Theocracy.item().posture;
     let make_program = |craft: Option<Craft>| CityProgram {
         charters: vec![CityCharter {
             settlement: cid,

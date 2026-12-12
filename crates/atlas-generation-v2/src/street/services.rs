@@ -1,12 +1,10 @@
-use super::{
-    catalogue::{evidenced_local_craft, service_affinity, service_spec},
-    *,
-};
+use super::{catalogue::evidenced_local_craft, *};
 use crate::{
     civilization::PlaceKind,
     crafts::Craft,
     urban::{Destination, DestinationKind},
 };
+use atlas_catalogue::Closed;
 use std::collections::BinaryHeap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -22,11 +20,6 @@ pub enum ServiceKind {
     Common,
     Watchpost,
     CraftWard,
-}
-impl ServiceKind {
-    pub fn label(self) -> &'static str {
-        service_spec(self).label
-    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Facility {
@@ -113,7 +106,7 @@ impl LocalWorks {
                 feature(
                     s.id,
                     "landmarks",
-                    s.kind.label(),
+                    s.kind.item().feature_kind,
                     published_geom,
                     json!({
                         "holding": s.lot,
@@ -227,7 +220,7 @@ impl LocalWorks {
                 c,
             };
             let mut offer = |kind, evidence, craft, base_score: f64| {
-                let aff = service_affinity(kind, area, lot, b_ref, c);
+                let aff = ServiceKind::item(kind).affinity(area, lot, b_ref, c);
                 let jitter = 0.85 + 0.30 * draw.nth(kind as i32).unit(lot.entry);
                 offers.push(Offer {
                     kind,
@@ -293,7 +286,7 @@ impl LocalWorks {
         if let Some(r) = requests.first() {
             return Err(format!(
                 "Requested {} has no supported site, access and service demand near {:?}",
-                r.kind.label(),
+                r.kind.item().entry.name,
                 r.near
             ));
         }
@@ -531,7 +524,7 @@ impl Site<'_, '_> {
             p,
             c,
         } = self;
-        let spec = service_spec(ServiceKind::Sanitation);
+        let spec = ServiceKind::Sanitation.item();
         let d = area.demand;
         if d.density < spec.min_density && !self.has_request(ServiceKind::Sanitation) {
             return Ok(());
@@ -631,7 +624,7 @@ impl Site<'_, '_> {
         }
 
         // Schools require an institutional building and sufficient civic/wealth support.
-        let school_spec = service_spec(ServiceKind::School);
+        let school_spec = ServiceKind::School.item();
         if building.is_some_and(|b| b.use_kind == Occupation::Institution)
             && ((area.wealth >= school_spec.min_wealth && d.density >= school_spec.min_density)
                 || matches!(pkind, Some(PremisesKind::AcademyHall))
@@ -691,7 +684,7 @@ impl Allocation<'_, '_> {
         let Some(area) = self.areas.get(&lot.area).copied() else {
             return Ok(());
         };
-        let spec = service_spec(o.kind);
+        let spec = o.kind.item();
         let request = self.requests.iter().position(|r| o.matches(lot, r));
         if request.is_none()
             && (self.c.coverage == 0.
@@ -787,7 +780,7 @@ impl Allocation<'_, '_> {
 
         let id = request
             .map(|r| self.requests.remove(r).id)
-            .unwrap_or_else(|| child(lot.id, o.kind.label()));
+            .unwrap_or_else(|| child(lot.id, o.kind.item().feature_kind));
         self.served.extend(users.iter().map(|u| (o.kind, *u)));
         self.taken.insert(lot.id);
         self.sites.push(Facility {

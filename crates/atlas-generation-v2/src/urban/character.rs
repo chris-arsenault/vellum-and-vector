@@ -8,8 +8,9 @@ use crate::{
     ecology::RangeKind,
 };
 use atlas_catalogue::Closed;
+use atlas_materials::CRAFTS;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum EconomicRole {
     #[serde(rename = "economic.market-exchange")]
     Market,
@@ -24,7 +25,17 @@ pub enum EconomicRole {
     #[serde(rename = "economic.learned-services")]
     Learned,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+impl EconomicRole {
+    pub const ALL: [Self; 6] = [
+        Self::Market,
+        Self::Workshops,
+        Self::Freight,
+        Self::Provision,
+        Self::Households,
+        Self::Learned,
+    ];
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum SocialCharacter {
     #[serde(rename = "social.crowded-tenements")]
     Tenements,
@@ -37,7 +48,16 @@ pub enum SocialCharacter {
     #[serde(rename = "social.free-commons")]
     FreeCommons,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+impl SocialCharacter {
+    pub const ALL: [Self; 5] = [
+        Self::Tenements,
+        Self::Estates,
+        Self::Guild,
+        Self::Newcomers,
+        Self::FreeCommons,
+    ];
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum DistrictTrait {
     #[serde(rename = "trait.ordinary")]
     Ordinary,
@@ -67,6 +87,24 @@ pub enum DistrictTrait {
     Resident,
     #[serde(rename = "trait.creature-rookery")]
     Rookery,
+}
+impl DistrictTrait {
+    pub const ALL: [Self; 14] = [
+        Self::Ordinary,
+        Self::Veil,
+        Self::Greenwood,
+        Self::Ossuary,
+        Self::FireHearth,
+        Self::AuroraSpire,
+        Self::PressureVault,
+        Self::HallowedGround,
+        Self::Flood,
+        Self::Spring,
+        Self::Ruins,
+        Self::OldWall,
+        Self::Resident,
+        Self::Rookery,
+    ];
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TraitEvidence {
@@ -183,10 +221,10 @@ impl Demand {
             density: density + 0.08 * climate_compact - 0.12 * ground.wetness,
             permeability: 0.55,
         };
-        d.apply(economic_role_spec(role).delta);
-        d.apply(social_character_spec(social).delta);
+        d.apply(role.item().delta);
+        d.apply(social.item().delta);
         for t in traits {
-            d.apply(district_trait_spec(t.kind).delta);
+            d.apply(t.kind.item().delta);
         }
         if charter.practised_craft.is_some() {
             d.civic += 0.06;
@@ -218,29 +256,6 @@ pub(super) fn opportunity_craft(kind: OpportunityKind) -> Option<Craft> {
     }
 }
 
-fn craft_label(craft: Craft) -> &'static str {
-    match craft {
-        Craft::Fire => "Fire",
-        Craft::Aurora => "Aurora",
-        Craft::Pressure => "Pressure",
-        Craft::Salt => "Salt",
-        Craft::Greenwood => "Greenwood",
-        Craft::Veil => "Veil",
-        Craft::Hallowed => "Hallowed",
-    }
-}
-
-fn governance_label(gov: Governance) -> &'static str {
-    match gov {
-        Governance::Kingship => "kingship",
-        Governance::Council => "council",
-        Governance::Merchants => "merchant governance",
-        Governance::Temple => "temple governance",
-        Governance::Clans => "clan governance",
-        Governance::Khanate => "khanate rule",
-    }
-}
-
 /// Derive a settlement's orthogonal [`CityCharter`] from upstream `Cultures`, `Economy`,
 /// `Settlement`, and local magical opportunities.
 pub(crate) fn charter(
@@ -257,7 +272,7 @@ pub(crate) fn charter(
         .find(|e| e.settlement == s.id);
     let mut causes = Vec::new();
     let civic_order = choose_civic_order(input, s, livelihood, c, seed, &mut causes);
-    let posture = civic_order_spec(civic_order).posture;
+    let posture = civic_order.item().posture;
     let practised_craft =
         choose_practised_craft(input, s, livelihood, body_radius_m, c, seed, &mut causes)?;
     Ok(CityCharter {
@@ -278,81 +293,52 @@ fn choose_civic_order(
     causes: &mut Vec<String>,
 ) -> CivicOrder {
     if let Some(locked) = c.civic_order {
-        causes.push(format!(
-            "authored civic order {}",
-            civic_order_spec(locked).label
-        ));
+        causes.push(format!("authored civic order {}", locked.item().entry.name));
         return locked;
     }
-    let prosperity = livelihood.map_or(s.development, |e| e.prosperity);
     let mut gov_shares: BTreeMap<Governance, f64> = BTreeMap::new();
     for (folk_id, share) in &s.community.peoples {
         if let Some(folk) = input.cultures.folk.iter().find(|f| f.id == *folk_id) {
             *gov_shares.entry(folk.ways.governance).or_default() += *share;
         }
     }
-    let has_realm_seat = s
+    let marks: Vec<ChronicleMark> = s
         .chronicle
         .iter()
-        .any(|e| matches!(e.kind, EventKind::RealmSeat { .. }));
-    let has_sacred = s
-        .chronicle
-        .iter()
-        .any(|e| matches!(e.kind, EventKind::SacredFounded { .. }));
-    let has_conquered = s
-        .chronicle
-        .iter()
-        .any(|e| matches!(e.kind, EventKind::Conquered { .. }));
-    let has_blended = s
-        .chronicle
-        .iter()
-        .any(|e| matches!(e.kind, EventKind::Blended { .. }));
-
+        .filter_map(|e| match e.kind {
+            EventKind::RealmSeat { .. } => Some(ChronicleMark::RealmSeat),
+            EventKind::SacredFounded { .. } => Some(ChronicleMark::SacredFounded),
+            EventKind::Conquered { .. } => Some(ChronicleMark::Conquered),
+            EventKind::Blended { .. } => Some(ChronicleMark::Blended),
+            _ => None,
+        })
+        .collect();
+    let ground = CivicGround {
+        governance: &gov_shares,
+        role: s.role,
+        functions: &s.functions,
+        marks: &marks,
+        prosperity: livelihood.map_or(s.development, |e| e.prosperity),
+    };
     let order_draw = Chance::for_seed(seed, "city civic order").about(&s.id.to_bytes());
     let chosen = order_draw
-        .weighted(
-            CIVIC_ORDERS.iter().copied(),
-            |spec| [spec.kind as u8 as f64, 1.],
-            |spec| {
-                let gov_match: f64 = spec
-                    .governance_affinity
-                    .iter()
-                    .map(|g| gov_shares.get(g).copied().unwrap_or(0.))
-                    .sum();
-                let role_match = f64::from(
-                    spec.role_affinity.contains(&s.role)
-                        || s.functions.iter().any(|f| spec.role_affinity.contains(f)),
-                );
-                let chronicle_bonus = match spec.kind {
-                    CivicOrder::PrincelySeat if has_realm_seat => 0.85,
-                    CivicOrder::Autocracy if has_conquered => 0.60,
-                    CivicOrder::Theocracy if has_sacred => 0.90,
-                    CivicOrder::MerchantCouncil if has_blended => 0.60,
-                    _ => 0.,
-                };
-                let prosperity_term = (prosperity * spec.prosperity_bias).max(0.) * 0.45;
-                0.08 + 3.6 * gov_match + 0.75 * role_match + chronicle_bonus + prosperity_term
-            },
-        )
-        .expect("CIVIC_ORDERS is non-empty")
-        .kind;
+        .item(&CIVIC_ORDERS, [1., 0.], &ground)
+        .expect("every civic order weighs above zero")
+        .entry
+        .key;
+    let order = chosen.item().entry.name;
     if let Some((top_gov, share)) = gov_shares
         .iter()
         .max_by(|a, b| a.1.total_cmp(b.1))
         .filter(|(_, share)| **share > 0.1)
     {
         causes.push(format!(
-            "{} from {:.0}% {} tradition",
-            civic_order_spec(chosen).label,
+            "{order} from {:.0}% {} tradition",
             share * 100.,
-            governance_label(*top_gov),
+            top_gov.item().entry.name,
         ));
     } else {
-        causes.push(format!(
-            "{} from {:?} settlement standing",
-            civic_order_spec(chosen).label,
-            s.role
-        ));
+        causes.push(format!("{order} from {:?} settlement standing", s.role));
     }
     chosen
 }
@@ -375,34 +361,35 @@ fn choose_practised_craft(
             craft: locked,
             strength: 1.,
             source: None,
-            cause: format!("authored {} craft", craft_label(locked)),
+            cause: format!("authored {} craft", locked.item().entry.name),
         };
         causes.push(craft.cause.clone());
         return Ok(Some(craft));
     }
     let craft_reach = (body_radius_m * 2.0).max(2_500.);
-    let mut pool: Vec<(Option<CityCraft>, f64)> = Vec::new();
+    let mut open = Vec::new();
     for craft in Craft::ALL {
-        if let Some((cc, total)) = score_city_craft(input, s, livelihood, craft, craft_reach)? {
-            pool.push((Some(cc), total));
+        if let Some(scored) = score_city_craft(input, s, livelihood, craft, craft_reach)? {
+            open.push(scored);
         }
     }
-    if pool.is_empty() {
-        return Ok(None);
-    }
-    pool.push((None, NONE_CRAFT_WEIGHT));
     let craft_draw = Chance::for_seed(seed, "city practised craft").about(&s.id.to_bytes());
-    let picked = craft_draw
-        .weighted(
-            pool,
-            |(cc, _)| [cc.as_ref().map_or(99., |c| c.craft as u8 as f64), 2.],
-            |(_, w)| *w,
-        )
-        .and_then(|(cc, _)| cc);
+    let picked = draw_practised_craft(&OpenCrafts(open), craft_draw);
     if let Some(ref cc) = picked {
         causes.push(cc.cause.clone());
     }
     Ok(picked)
+}
+
+/// The craft a city practises among those open to it; it may still practise none,
+/// weighed at [`NONE_CRAFT_WEIGHT`] beside them.
+pub(super) fn draw_practised_craft(open: &OpenCrafts, draw: Chance) -> Option<CityCraft> {
+    let total = open.total();
+    if total <= 0. || draw.unit([2., 1.]) * (total + NONE_CRAFT_WEIGHT) < NONE_CRAFT_WEIGHT {
+        return None;
+    }
+    draw.item(&CRAFTS, [2., 0.], open)
+        .and_then(|c| open.practice(c.entry.key))
 }
 
 fn score_city_craft(
@@ -465,7 +452,7 @@ fn score_city_craft(
             craft,
             strength: (total / 3.0).clamp(0.2, 1.0),
             source: econ_source.or(local_source),
-            cause: format!("{} from {}", craft_label(craft), parts.join(" & ")),
+            cause: format!("{} from {}", craft.item().entry.name, parts.join(" & ")),
         },
         total,
     )))
@@ -490,10 +477,7 @@ pub(super) fn character(
         .livelihoods
         .iter()
         .find(|e| e.settlement == s.id);
-    let wealth = livelihood.map_or(s.development, |e| e.prosperity);
     let trade = livelihood.map(|e| e.trade);
-    let industrial = matches!(trade, Some(Trade::Craft | Trade::Ore | Trade::Timber)) as u8 as f64;
-    let food = matches!(trade, Some(Trade::Fish | Trade::Grain | Trade::Livestock)) as u8 as f64;
     let mut arrivals = 0_f64;
     for way in &input.ways.segments {
         let d = input.kernel.distance(&point(p), &way.geometry)?;
@@ -516,105 +500,44 @@ pub(super) fn character(
     } else {
         0.0
     };
-    let upwind = (-downwind).max(0.0);
-    let penalty = |n: usize| 1. + n as f64 * (0.4 + 5. * c.diversity);
-
-    // EconomicRole is strictly orthogonal to CivicOrder: grounded in economy, transport,
-    // role, soils, ecology, and prevailing wind (smoky workshops downwind; provision on fertile soil).
-    use EconomicRole::*;
-    let roles = [
-        (Market, 0.7 + 2. * arrivals + 0.35 * (1. - g.wetness)),
-        (
-            Workshops,
-            0.6 + 2. * industrial
-                + 0.85 * downwind.max(0.0)
-                + 0.35 * (0.4 - g.soil_depth_m).max(0.0),
-        ),
-        (
-            Freight,
-            0.2 + 2.5 * arrivals
-                + matches!(s.role, SettlementRole::Port | SettlementRole::RiverPort) as u8 as f64,
-        ),
-        (Provision, 0.5 + 1.8 * food + 1.15 * g.fertility),
-        (Households, 0.6 + s.development + 0.3 * g.wind_shelter),
-        (
-            Learned,
-            0.3 + 1.5 * wealth + 0.45 * upwind + 0.35 * g.wind_shelter - 0.3 * g.hazard,
-        ),
-    ];
+    let ground = DistrictGround {
+        ground: &g,
+        arrivals,
+        industrial: matches!(trade, Some(Trade::Craft | Trade::Ore | Trade::Timber)),
+        food: matches!(trade, Some(Trade::Fish | Trade::Grain | Trade::Livestock)),
+        downwind: downwind.max(0.0),
+        upwind: (-downwind).max(0.0),
+        wealth: livelihood.map_or(s.development, |e| e.prosperity),
+        development: s.development,
+        contact,
+        port: matches!(s.role, SettlementRole::Port | SettlementRole::RiverPort),
+        density: c.density,
+        civic_order: charter.civic_order,
+        wealth_spread: charter.posture.wealth_spread,
+        previous,
+        settlement: s.id,
+        diversity: c.diversity,
+    };
+    // The role follows economy, transport and ground; the social character follows the
+    // civic order and the ground. Both are drawn away from what earlier districts took.
     let role = draw
-        .weighted(
-            roles,
-            |(r, _)| [*r as u8 as f64, 1.],
-            |(r, w)| {
-                w.max(0.05)
-                    / penalty(
-                        previous
-                            .iter()
-                            .filter(|d| d.settlement == s.id && d.role == *r)
-                            .count(),
-                    )
-            },
-        )
-        .unwrap()
-        .0;
-
-    // SocialCharacter shifts orthogonally with CivicOrder's declarative social_weights,
-    // plus local ecology/climate/hazards (estates seek upwind/sheltered dry ground; tenements/newcomers take margins).
-    let order_spec = civic_order_spec(charter.civic_order);
-    use SocialCharacter::*;
-    let base_societies = [
-        (
-            Tenements,
-            0.35 + c.density + (1. - wealth) + 0.75 * g.wetness + 0.65 * g.hazard,
-        ),
-        (
-            Estates,
-            (0.25 + wealth * 1.4 + 0.75 * upwind + 0.45 * g.wind_shelter
-                - 1.1 * g.wetness
-                - 1.2 * g.hazard)
-                .max(0.05),
-        ),
-        (Guild, 0.40 + industrial + wealth),
-        (
-            Newcomers,
-            0.20 + contact * 3.5 + arrivals + 0.55 * g.wetness + 0.45 * g.hazard,
-        ),
-        (
-            FreeCommons,
-            0.35 + food + charter.posture.wealth_spread + 0.45 * g.woodland + 0.4 * g.fertility,
-        ),
-    ];
-    let societies: Vec<(SocialCharacter, f64)> = base_societies
-        .into_iter()
-        .map(|(sc, base)| {
-            let mult = order_spec.social_weights[social_character_spec(sc).index];
-            (sc, (base * mult).max(0.02))
-        })
-        .collect();
+        .item(&ECONOMIC_ROLES, [1., 0.], &ground)
+        .expect("every economic role weighs above zero")
+        .entry
+        .key;
     let social = draw
-        .weighted(
-            societies,
-            |(r, _)| [*r as u8 as f64, 2.],
-            |(r, w)| {
-                w / penalty(
-                    previous
-                        .iter()
-                        .filter(|d| d.settlement == s.id && d.social == *r)
-                        .count(),
-                )
-            },
-        )
-        .unwrap()
-        .0;
+        .item(&SOCIAL_CHARACTERS, [2., 0.], &ground)
+        .expect("every social character weighs above zero")
+        .entry
+        .key;
 
     let (traits, trait_causes) = traits(input, s, p, charter, reach, c, previous, draw)?;
     let mut causes = vec![
-        format!("role {}", economic_role_spec(role).label),
+        format!("role {}", role.item().entry.name),
         format!(
             "character {} under {}",
-            social_character_spec(social).label,
-            order_spec.label
+            social.item().entry.name,
+            charter.civic_order.item().entry.name
         ),
     ];
     causes.extend(trait_causes);
@@ -666,7 +589,7 @@ fn traits(
                 kind,
                 source: Some(source),
             });
-            causes.push(format!("{} ({why})", district_trait_spec(kind).label));
+            causes.push(format!("{} ({why})", kind.item().entry.name));
         }
     }
     if traits.is_empty() {
@@ -717,11 +640,11 @@ fn collect_opportunity_and_water_traits(
                 p,
                 reach,
                 (
-                    trait_for_craft(craft),
+                    DistrictTrait::of_craft(craft),
                     e.id,
                     &e.geometry,
                     e.strength * charter_boost,
-                    format!("local {} medium", craft_label(craft)),
+                    format!("local {} medium", craft.item().entry.name),
                 ),
                 out,
             )?;

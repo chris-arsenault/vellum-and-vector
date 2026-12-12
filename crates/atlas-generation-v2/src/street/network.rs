@@ -30,7 +30,7 @@ pub(super) struct StreetField {
 
 /// Parameters controlling the local directional tensor for one neighborhood.
 pub(super) struct TensorContext<'a> {
-    pub style: &'static StreetStyleSpec,
+    pub style: &'static StreetStyleFacts,
     pub focal: Point,
     pub base_angle: f64,
     pub effective_order: f64,
@@ -858,9 +858,11 @@ pub(super) fn size_network_hierarchy(
         let touches_principal =
             principal_nodes.contains(&l.from_node) || principal_nodes.contains(&l.to_node);
         l.kind = classify_link(l, owner, (d_from, d_to), touches_principal, c);
-        let tier = street_tier_spec(l.kind);
+        let tier = atlas_catalogue::Closed::item(l.kind);
         let style_mult = if l.kind == StreetKind::Street {
-            owner.map_or(1.0, |a| street_style_spec(a.style).collector_width_mult)
+            owner.map_or(1.0, |a| {
+                atlas_catalogue::Closed::item(a.style).collector_width_mult
+            })
         } else {
             1.0
         };

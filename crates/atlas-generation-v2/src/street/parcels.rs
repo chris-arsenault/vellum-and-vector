@@ -1040,7 +1040,6 @@ fn emit_holding(
     let standing = ctx.standing_at(p, square_facing, route.kind);
     let use_kind = allocate_holding_use(
         ctx.area,
-        &ctx.profile,
         ParcelSiteContext {
             street_kind: route.kind,
             corner,

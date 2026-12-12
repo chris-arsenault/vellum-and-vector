@@ -14,6 +14,7 @@ use super::{
     *,
 };
 use crate::chance::{Chance, Noise};
+use atlas_catalogue::Closed;
 use atlas_hpc::UnionFind;
 use atlas_map::spatial::{AreaMask, BoundsIndex, Overlay, Predicate};
 use std::{
@@ -59,7 +60,7 @@ type CrossingResolution = (Option<(usize, Point)>, Option<usize>, Point, bool);
 /// Per-neighborhood continuous growth parameters and noise fields.
 struct AreaGrowContext<'a> {
     area: &'a Neighborhood,
-    style: &'static StreetStyleSpec,
+    style: &'static StreetStyleFacts,
     grain: GrainProfile,
     focal: Point,
     base_angle: f64,
@@ -148,7 +149,7 @@ impl Builder<'_, '_> {
         if area_m2 < 450. {
             return Ok(());
         }
-        let style = street_style_spec(area.style);
+        let style = area.style.item();
         let mut grain = GrainProfile::resolve(area, self.c);
         // On compact enclosed sites (< 4 ha), cap lane spacing proportionally to site width.
         if area.district.is_none() && area_m2 < 45_000. {
@@ -282,11 +283,11 @@ impl Builder<'_, '_> {
     ) -> Result<(), String> {
         self.seed_square_tips(ctx, spine_queue);
         self.seed_fixed_road_tips(ctx, state, spine_queue, local_queue);
-        if ctx.style.kind == StreetStyle::WaterfrontComb {
+        if ctx.style.entry.key == StreetStyle::WaterfrontComb {
             self.seed_waterfront_tips(ctx, state, spine_queue)?;
         }
         if spine_queue.is_empty()
-            || ctx.style.kind == StreetStyle::RadialCompass
+            || ctx.style.entry.key == StreetStyle::RadialCompass
             || ctx.area.district.is_some()
         {
             self.seed_focal_tips(ctx, ctx.focal, state, spine_queue)?;
@@ -384,7 +385,7 @@ impl Builder<'_, '_> {
                 let p = self.nodes[n];
                 let out_ang = (p[1] - sq.center[1]).atan2(p[0] - sq.center[0]);
                 let (major, minor) = self.field.tensor_axes_at(p, &tensor);
-                let (axis, heading) = if ctx.style.kind == StreetStyle::RadialCompass {
+                let (axis, heading) = if ctx.style.entry.key == StreetStyle::RadialCompass {
                     (AxisRole::Minor, out_ang)
                 } else {
                     closest_tensor_axis(out_ang, major, minor)
@@ -474,7 +475,7 @@ impl Builder<'_, '_> {
         let area_m2 = k.area(&ctx.area.geometry)?;
         if ctx.area.district.is_none()
             || area_m2 <= 110_000.
-            || ctx.style.kind == StreetStyle::RadialCompass
+            || ctx.style.entry.key == StreetStyle::RadialCompass
         {
             return Ok(());
         }
@@ -566,7 +567,7 @@ impl Builder<'_, '_> {
         }
         let tensor = ctx.tensor();
         let (major, minor) = self.field.tensor_axes_at(seed_pt, &tensor);
-        if ctx.style.kind == StreetStyle::RadialCompass {
+        if ctx.style.entry.key == StreetStyle::RadialCompass {
             // Emit 4-6 radial avenues outward from the hub.
             let spokes: usize = if ctx.grain.intensity >= 0.55 { 6 } else { 4 };
             let start = if ctx.style.compass_weight > 0.15 {
@@ -668,7 +669,7 @@ impl Builder<'_, '_> {
         };
         let mut heading = blend_directed(tip.heading, aligned, steer);
         // On RadialCompass concentric rings, gently curve around the focal center each step.
-        if ctx.style.kind == StreetStyle::RadialCompass && tip.axis == AxisRole::Major {
+        if ctx.style.entry.key == StreetStyle::RadialCompass && tip.axis == AxisRole::Major {
             let r = distance(p, ctx.focal).max(20.);
             let tang = (p[1] - ctx.focal[1]).atan2(p[0] - ctx.focal[0]) + FRAC_PI_2;
             let ring_dir = align_heading_to_axis(tip.heading, tang);
@@ -697,12 +698,13 @@ impl Builder<'_, '_> {
         let step_m = (base_span * n_mod * diffuse_stretch).clamp(20., max_step);
 
         // Try candidate heading; on steep hillside terraces, allow ±24° contour recovery.
-        let candidate_angles: &[f64] =
-            if ctx.style.kind == StreetStyle::TerracedHillside && tip.axis == AxisRole::Major {
-                &[0., 0.32, -0.32, 0.56, -0.56]
-            } else {
-                &[0., 0.22, -0.22]
-            };
+        let candidate_angles: &[f64] = if ctx.style.entry.key == StreetStyle::TerracedHillside
+            && tip.axis == AxisRole::Major
+        {
+            &[0., 0.32, -0.32, 0.56, -0.56]
+        } else {
+            &[0., 0.22, -0.22]
+        };
 
         let eff_loop = (ctx.grain.loop_share * (0.35 + 0.75 * loc_int)).clamp(0.05, 0.95);
 
@@ -759,7 +761,7 @@ impl Builder<'_, '_> {
         } else {
             tip.tier
         };
-        let tier_spec = street_tier_spec(tier);
+        let tier_spec = tier.item();
         let mut path = curve_street_trace(
             p,
             target_pt,
@@ -1024,7 +1026,7 @@ impl Builder<'_, '_> {
             return Ok(None);
         }
         let final_kind = if stairs { StreetKind::Alley } else { tier };
-        let half_w = self.c.width_m * street_tier_spec(final_kind).width_share * 0.46;
+        let half_w = self.c.width_m * final_kind.item().width_share * 0.46;
         let corridor = k.buffer(&axis, half_w)?.ok_or("Invalid access width")?;
         if self.obstacle.is_some_and(|g| {
             k.relation(&corridor, g, Predicate::Intersects)
@@ -1062,7 +1064,7 @@ impl Builder<'_, '_> {
         {
             return Ok(None);
         }
-        let width = self.c.width_m * street_tier_spec(final_kind).width_share;
+        let width = self.c.width_m * final_kind.item().width_share;
         let Some(id) = self.push_link(
             [from_node, end_node],
             path,
@@ -1313,7 +1315,7 @@ fn side_branch_tier(ctx: &AreaGrowContext<'_>, parent: GrowTip, loc_int: f64) ->
         && parent.steps_since_branch >= 2
         && loc_int >= 0.60
         && matches!(
-            ctx.style.kind,
+            ctx.style.entry.key,
             StreetStyle::FormalOrthogonal | StreetStyle::RadialCompass | StreetStyle::FoundrySpines
         )
     {

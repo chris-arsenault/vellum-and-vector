@@ -3,6 +3,7 @@
 //! countryside approaches, walked emergent multi-era walls and gates, and wall- and
 //! terrain-aware district/tract partitioning.
 use super::*;
+use crate::civilization::catalogues::places::CompoundFootprint;
 use crate::forming::{self, Edge as FormEdge};
 use std::f64::consts::{PI, TAU};
 

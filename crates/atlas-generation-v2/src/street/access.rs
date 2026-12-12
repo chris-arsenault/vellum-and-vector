@@ -11,11 +11,12 @@ use crate::{
     chance::{Chance, Noise},
     urban::{DestinationKind, DistrictTrait},
 };
+use atlas_catalogue::Closed;
 use atlas_hpc::UnionFind;
 
 pub use super::network::OpenSquare as StreetSquare;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum StreetKind {
     Principal,
@@ -25,9 +26,13 @@ pub enum StreetKind {
     Track,
 }
 impl StreetKind {
-    fn label(self) -> &'static str {
-        street_tier_spec(self).label
-    }
+    pub const ALL: [Self; 5] = [
+        Self::Principal,
+        Self::Street,
+        Self::Lane,
+        Self::Alley,
+        Self::Track,
+    ];
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct FixedWay {
@@ -165,7 +170,7 @@ impl AccessNetwork {
                 feature(
                     r.id,
                     "roads",
-                    r.kind.label(),
+                    r.kind.item().feature_kind,
                     r.axis(),
                     json!({
                         "widthM": r.width_m,
@@ -182,7 +187,7 @@ impl AccessNetwork {
             feature(
                 r.id,
                 "roads",
-                r.kind.label(),
+                r.kind.item().feature_kind,
                 r.geometry.clone(),
                 json!({"widthM": r.width_m, "pinned": true}),
             )
@@ -409,7 +414,6 @@ fn collect_standalone_places(
     result: &mut AccessNetwork,
 ) -> Result<(), String> {
     use crate::civilization::catalogues::places::UrbanPlaceRole;
-    use atlas_catalogue::Closed;
     let k = i.urban.kernel;
     let draw = Chance::for_seed(seed, "standalone place orientation");
     for place in &i.urban.places.sites {
@@ -826,7 +830,7 @@ impl Builder<'_, '_> {
             } else {
                 StreetKind::Street
             };
-            let ring_w = self.c.width_m * street_tier_spec(ring_kind).width_share;
+            let ring_w = self.c.width_m * ring_kind.item().width_share;
             for i in 0..ring_nodes.len() {
                 let a = ring_nodes[i];
                 let b = ring_nodes[(i + 1) % ring_nodes.len()];
@@ -884,7 +888,7 @@ impl Builder<'_, '_> {
             }) else {
                 continue;
             };
-            let spec = street_style_spec(area.style);
+            let spec = area.style.item();
             let grain = GrainProfile::resolve(area, self.c);
             let (road_ang, _) = self.field.anchor_at(p);
             let (form, label) = if area.district.is_none() && area.demand.green > 0.42 {
@@ -938,7 +942,7 @@ impl Builder<'_, '_> {
             }) else {
                 continue;
             };
-            let spec = street_style_spec(area.style);
+            let spec = area.style.item();
             let grain = GrainProfile::resolve(area, self.c);
             out.push(SquareCandidate {
                 id: child(h.id, "focal square"),
@@ -976,7 +980,7 @@ impl Builder<'_, '_> {
             if pop < 110. && area.demand.green < 0.44 && !draw.happens([pop, 1.], 0.35) {
                 continue;
             }
-            let spec = street_style_spec(area.style);
+            let spec = area.style.item();
             let grain = GrainProfile::resolve(area, self.c);
             let near_road = self
                 .nodes
@@ -1174,7 +1178,7 @@ impl Builder<'_, '_> {
         out: &mut Vec<SquareCandidate>,
     ) -> Result<(), String> {
         let k = self.input.urban.kernel;
-        let spec = street_style_spec(area.style);
+        let spec = area.style.item();
         let spring_bonus = if area.traits.contains(&DistrictTrait::Spring) {
             0.35
         } else {
@@ -1224,7 +1228,7 @@ impl Builder<'_, '_> {
             form,
             priority: 0.72 + area.demand.trade * 0.35 + area.demand.civic * 0.35,
             label,
-            cause: format!("{} district square", spec.label),
+            cause: format!("{} district square", spec.entry.name),
         });
         Ok(())
     }
@@ -1444,7 +1448,7 @@ impl Builder<'_, '_> {
             q,
             self.field,
             self.c.order,
-            street_tier_spec(tier).curve_share,
+            tier.item().curve_share,
             1.0,
             bend_noise,
             k,
@@ -1487,7 +1491,7 @@ impl Builder<'_, '_> {
             return Ok(false);
         }
         let kind = if stairs { StreetKind::Alley } else { tier };
-        let width = self.c.width_m * street_tier_spec(kind).width_share;
+        let width = self.c.width_m * kind.item().width_share;
         let corridor = k
             .buffer(&axis, width * 0.45)?
             .ok_or("Invalid access width")?;
@@ -1613,7 +1617,7 @@ impl Builder<'_, '_> {
             if grain.alley_cut_depth_m > 44. {
                 continue;
             }
-            let spec = street_style_spec(area.style);
+            let spec = area.style.item();
             let mask = k.prepare_area(&area.geometry)?;
             let Bounds(x0, y0, x1, y1) = k.bounds(&area.geometry)?;
             let probe_step = (grain.alley_cut_depth_m * 0.55).clamp(11., 24.);
@@ -1706,7 +1710,7 @@ impl Builder<'_, '_> {
                 distance(self.nodes[a], center).total_cmp(&distance(self.nodes[b], center))
             });
         let mid_idx = self.node(center);
-        let alley_w = self.c.width_m * street_tier_spec(StreetKind::Alley).width_share;
+        let alley_w = self.c.width_m * StreetKind::Alley.item().width_share;
         let mut added = false;
         for anchor in std::iter::once(n1).chain(n2) {
             let path = curve_street_trace(
@@ -1714,7 +1718,7 @@ impl Builder<'_, '_> {
                 center,
                 self.field,
                 grain.effective_order,
-                street_tier_spec(StreetKind::Alley).curve_share,
+                StreetKind::Alley.item().curve_share,
                 meander_mult,
                 bend_noise,
                 k,

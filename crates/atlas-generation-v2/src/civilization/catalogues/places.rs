@@ -75,6 +75,20 @@ pub enum UrbanSitePreference {
     Edge,
 }
 
+/// Architectural compound silhouette of a city-scale major work (never a plain circle).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CompoundFootprint {
+    /// Chamfered rectangular or winged courtyard compound (palaces, cathedrals, academies).
+    Courtyard,
+    /// Salient angular fortified bastion/keep (citadels, fortresses).
+    Bastion,
+    /// Elongated waterfront basin/quay apron aligned to shore (harbors).
+    Quay,
+    /// Organic walled sanctuary precinct (arcane sanctums, great works, colossus).
+    Precinct,
+}
+
 /// The hall a craft's town keeps: the place kinds that are craft halls carry one.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -113,6 +127,8 @@ pub struct PlaceKindFacts {
     pub urban_influence_m: f64,
     /// Preferred site character when sited or snapped inside a City map.
     pub site_preference: UrbanSitePreference,
+    /// The compound silhouette its ground takes on a City map.
+    pub footprint: CompoundFootprint,
     /// The craft hall this kind is, if it is one.
     pub hall: Option<CraftHall>,
 }
@@ -161,6 +177,7 @@ const fn outskirt(
         urban_area_m2: [0., 0.],
         urban_influence_m: 0.,
         site_preference: UrbanSitePreference::Edge,
+        footprint: CompoundFootprint::Precinct,
         hall: None,
     }
 }
@@ -171,12 +188,14 @@ const fn civic(
     urban_area_m2: [f64; 2],
     urban_influence_m: f64,
     site_preference: UrbanSitePreference,
+    footprint: CompoundFootprint,
 ) -> PlaceKindFacts {
     PlaceKindFacts {
         urban_role,
         urban_area_m2,
         urban_influence_m,
         site_preference,
+        footprint,
         ..base
     }
 }
@@ -186,6 +205,7 @@ const fn hall(
     feature_kind: &'static str,
     [area_lo, area_hi, influence_m]: [f64; 3],
     site_preference: UrbanSitePreference,
+    footprint: CompoundFootprint,
     hall: CraftHall,
 ) -> PlaceKindFacts {
     PlaceKindFacts {
@@ -201,10 +221,12 @@ const fn hall(
             [area_lo, area_hi],
             influence_m,
             site_preference,
+            footprint,
         )
     }
 }
 
+use CompoundFootprint::{Bastion, Courtyard, Precinct, Quay};
 use ExtentRule::{FixedM, TownScaled};
 use UrbanPlaceRole::{Hotspot, MajorWork};
 use UrbanSitePreference::{Central, HighGround, Waterfront};
@@ -227,6 +249,7 @@ pub static PLACE_KINDS: Catalogue<PlaceKindFacts> = Catalogue {
             [8_000., 30_000.],
             420.,
             Waterfront,
+            Quay,
         ),
         PlaceKindFacts {
             clears_cover: true,
@@ -256,6 +279,7 @@ pub static PLACE_KINDS: Catalogue<PlaceKindFacts> = Catalogue {
             [6_000., 22_000.],
             380.,
             HighGround,
+            Precinct,
         ),
         civic(
             outskirt(
@@ -268,6 +292,7 @@ pub static PLACE_KINDS: Catalogue<PlaceKindFacts> = Catalogue {
             [4_500., 18_000.],
             340.,
             HighGround,
+            Courtyard,
         ),
         outskirt(
             Entry::new(PlaceKind::Waystation, "Waystation"),
@@ -286,6 +311,7 @@ pub static PLACE_KINDS: Catalogue<PlaceKindFacts> = Catalogue {
             [1_200., 3_500.],
             240.,
             Central,
+            Courtyard,
         ),
         civic(
             outskirt(
@@ -298,6 +324,7 @@ pub static PLACE_KINDS: Catalogue<PlaceKindFacts> = Catalogue {
             [600., 1_600.],
             180.,
             Waterfront,
+            Quay,
         ),
         PlaceKindFacts {
             death_brine: Some(BURIAL_SALT_RITE_BRINE),
@@ -319,12 +346,14 @@ pub static PLACE_KINDS: Catalogue<PlaceKindFacts> = Catalogue {
             [1_500., 3_500.],
             260.,
             HighGround,
+            Courtyard,
         ),
         hall(
             Entry::new(PlaceKind::ForgeHall, "Forge hall"),
             "forge-hall",
             [1_000., 2_800., 220.],
             UrbanSitePreference::Edge,
+            Courtyard,
             CraftHall {
                 role: SettlementRole::Forge,
                 craft: Craft::Fire,
@@ -337,6 +366,7 @@ pub static PLACE_KINDS: Catalogue<PlaceKindFacts> = Catalogue {
             "ice-archive",
             [1_200., 3_000., 240.],
             HighGround,
+            Courtyard,
             CraftHall {
                 role: SettlementRole::Archive,
                 craft: Craft::Aurora,
@@ -349,6 +379,7 @@ pub static PLACE_KINDS: Catalogue<PlaceKindFacts> = Catalogue {
             "sounding-station",
             [800., 2_200., 200.],
             Waterfront,
+            Quay,
             CraftHall {
                 role: SettlementRole::Sounding,
                 craft: Craft::Pressure,
@@ -361,6 +392,7 @@ pub static PLACE_KINDS: Catalogue<PlaceKindFacts> = Catalogue {
             "oath-court",
             [1_000., 2_600., 220.],
             Central,
+            Courtyard,
             CraftHall {
                 role: SettlementRole::OathCourt,
                 craft: Craft::Salt,
@@ -373,6 +405,7 @@ pub static PLACE_KINDS: Catalogue<PlaceKindFacts> = Catalogue {
             "healing-spring",
             [800., 2_400., 220.],
             Waterfront,
+            Precinct,
             CraftHall {
                 role: SettlementRole::Grove,
                 craft: Craft::Greenwood,
@@ -388,6 +421,7 @@ pub static PLACE_KINDS: Catalogue<PlaceKindFacts> = Catalogue {
                 "door-house",
                 [900., 2_500., 260.],
                 Central,
+                Precinct,
                 CraftHall {
                     role: SettlementRole::DoorPort,
                     craft: Craft::Veil,
@@ -407,6 +441,7 @@ pub static PLACE_KINDS: Catalogue<PlaceKindFacts> = Catalogue {
             [8_000., 32_000.],
             480.,
             HighGround,
+            Courtyard,
         ),
         civic(
             outskirt(
@@ -419,6 +454,7 @@ pub static PLACE_KINDS: Catalogue<PlaceKindFacts> = Catalogue {
             [6_000., 26_000.],
             440.,
             HighGround,
+            Bastion,
         ),
         PlaceKindFacts {
             death_brine: Some(BATTLEFIELD_BRINE),
@@ -450,6 +486,7 @@ pub static PLACE_KINDS: Catalogue<PlaceKindFacts> = Catalogue {
             [9_000., 35_000.],
             520.,
             Central,
+            Precinct,
         ),
         PlaceKindFacts {
             clears_cover: true,

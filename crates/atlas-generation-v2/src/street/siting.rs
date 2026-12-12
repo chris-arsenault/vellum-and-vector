@@ -9,6 +9,7 @@ use super::{
     StreetKind, TradeSpecialty,
 };
 use crate::{chance::Chance, civilization::Trade, spatial::xy, urban::SocialCharacter};
+use atlas_catalogue::Closed;
 use atlas_map::{
     regions::polygon,
     spatial::{Overlay, Predicate, SpatialKernel},
@@ -89,17 +90,17 @@ impl StreetFields {
         let count = f64::from(self.link_counts[idx]);
         let decay = 1.0 / (1.0 + 0.16 * count);
         let trade_delta = choice.trade.map_or(0.0, |t| {
-            let ts = t.spec();
+            let ts = t.item();
             ts.standing_delta - 0.14 * ts.nuisance
         });
         let seg_mult = 0.65 + 0.70 * segregation.clamp(0.0, 1.0);
-        let delta = (choice.kind.spec().standing_delta + trade_delta) * decay * seg_mult;
+        let delta = (choice.kind.item().standing_delta + trade_delta) * decay * seg_mult;
         self.link_regard[idx] = (self.link_regard[idx] + delta).clamp(-0.55, 0.55);
         for &nb in &self.link_neighbors[idx] {
             self.link_regard[nb] = (self.link_regard[nb] + 0.40 * delta).clamp(-0.55, 0.55);
         }
         if let Some(tr) = choice.trade {
-            let ti = tr.index();
+            let ti = tr.ordinal();
             self.link_trades[idx][ti] += 1.0;
             for &nb in &self.link_neighbors[idx] {
                 self.link_trades[nb][ti] += 0.35;
@@ -363,7 +364,7 @@ pub(super) fn site_holding(
 
     let p = xy(k.interior_position(&geometry)?);
     let z = (ctx.inputs.urban.height)(p)?;
-    let rise = (z - (ctx.inputs.urban.height)(lot.entry)?).abs() / distance(p, lot.entry).max(1.0);
+    let rise = site_grade(ctx.inputs.urban.height, lot.entry, &geometry)?;
     let ground = (ctx.inputs.ground)(p)?;
     if rise > MAX_BUILDING_SLOPE {
         return Ok(false);
@@ -491,7 +492,7 @@ fn build_footprint(
 ) -> Result<Option<(f64, Geometry)>, String> {
     let k = ctx.inputs.urban.kernel;
     let c = ctx.controls;
-    let spec = choice.kind.spec();
+    let spec = choice.kind.item();
     let detached = choice.form == Form::Detached
         || (!dense_urban
             && !matches!(
@@ -613,6 +614,30 @@ fn build_urban_footprint(
     }
     // Fallback for tight oblique urban parcels: keep the inset parcel body itself.
     pick_largest_part(k, parcel, 13.0)
+}
+
+/// Steepest grade across a building site: between any two of its entry and footprint
+/// corners, so a site cut across a slope reads as steep as one cut down it.
+pub(super) fn site_grade(
+    height: &dyn Fn(Point) -> Result<f64, String>,
+    entry: Point,
+    footprint: &Geometry,
+) -> Result<f64, String> {
+    let mut points = vec![entry];
+    if let Geometry::Polygon { coordinates } = footprint {
+        points.extend(coordinates.iter().take(1).flatten().map(|&pos| xy(pos)));
+    }
+    let heights = points
+        .iter()
+        .map(|&p| height(p))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut grade = 0_f64;
+    for (i, (&a, za)) in points.iter().zip(&heights).enumerate() {
+        for (&b, zb) in points.iter().zip(&heights).skip(i + 1) {
+            grade = grade.max((za - zb).abs() / distance(a, b).max(1.0));
+        }
+    }
+    Ok(grade)
 }
 
 fn lot_depth_span(
@@ -779,10 +804,7 @@ fn try_add_outbuilding(
     if !k.relation(&lot.geometry, &approach, Predicate::Covers)? {
         return Ok(());
     }
-    let p = xy(k.interior_position(&geometry)?);
-    let z = (ctx.inputs.urban.height)(p)?;
-    let rise = (z - (ctx.inputs.urban.height)(lot.entry)?).abs() / distance(p, lot.entry).max(1.0);
-    if rise > MAX_BUILDING_SLOPE {
+    if site_grade(ctx.inputs.urban.height, lot.entry, &geometry)? > MAX_BUILDING_SLOPE {
         return Ok(());
     }
     ctx.out.buildings.push(Building {
@@ -911,9 +933,9 @@ fn compute_capacity(
     area: &Neighborhood,
     eff_standing: f64,
 ) -> u64 {
-    let mut res_share = choice.kind.spec().residential_share;
+    let mut res_share = choice.kind.item().residential_share;
     if let Some(tr) = choice.trade {
-        res_share = 0.5 * (res_share + tr.spec().residential_share);
+        res_share = 0.5 * (res_share + tr.item().residential_share);
     }
     // Single-story shops/workshops hold a small back-room household; multi-story ones carry
     // full mixed-use upper-floor dwellings.

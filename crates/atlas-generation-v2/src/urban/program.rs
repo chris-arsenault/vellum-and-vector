@@ -638,7 +638,7 @@ impl CityProgram {
                 kind: DestinationKind::MajorWork,
                 cause: format!(
                     "city {label} under {}",
-                    civic_order_spec(charter.civic_order).label
+                    charter.civic_order.item().entry.name
                 ),
                 label,
                 influence_m: spec.influence_m,
@@ -710,10 +710,7 @@ impl CityProgram {
                     center: p,
                     area_m2: lo + (hi - lo) * dev,
                     kind: DestinationKind::Hotspot,
-                    cause: format!(
-                        "{label} serving {} district",
-                        economic_role_spec(d.role).label
-                    ),
+                    cause: format!("{label} serving {} district", d.role.item().entry.name),
                     label,
                     influence_m: spec.influence_m,
                     completion: CompletionState::Standing,

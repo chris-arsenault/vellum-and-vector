@@ -5,6 +5,7 @@ use super::{
     },
     *,
 };
+use atlas_catalogue::Closed;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -167,8 +168,8 @@ impl Premises {
                     "entrance": b.entrance,
                     "access": b.approach,
                     "form": b.form,
-                    "premisesKind": b.premises_kind.map(|k| k.spec().label),
-                    "trade": b.trade.map(|t| t.spec().label),
+                    "premisesKind": b.premises_kind.map(|k| k.item().published_as),
+                    "trade": b.trade.map(|t| t.item().published_as),
                     "tier": b.tier,
                     "standing": b.standing,
                     "streetNumber": b.address_number,
