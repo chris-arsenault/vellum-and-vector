@@ -32,6 +32,7 @@ use crate::{
     },
     urban::{CityLayout, CityProgram, LayoutControls, ProgramControls},
 };
+use atlas_catalogue::Closed;
 use atlas_map::spatial::SpatialKernel;
 use atlas_publication::identity::Lineage;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -357,6 +358,33 @@ impl Stage<'_> {
             }
         }
         stages
+    }
+    /// Maximum number of post-geology stages eligible to run given the parent map's
+    /// completed products. Prevents refined children of an incomplete parent from silently
+    /// generating later stages without parent products.
+    pub fn parent_stage_limit(&self) -> usize {
+        let stages = self.process_stages();
+        let Some(parent) = self.parent else {
+            return stages.len();
+        };
+        let mut allowed = 0;
+        for (stage_name, owners) in &stages {
+            let ready = match *stage_name {
+                "Urban composition" | "Street composition" => {
+                    parent.has_product(ProcessId::Settlements)
+                }
+                _ => owners.iter().all(|&id| {
+                    let parent_runs = id.item().strategy(None, false, false).is_some()
+                        || id.item().strategy(None, true, false).is_some();
+                    !parent_runs || parent.has_product(id)
+                }),
+            };
+            if !ready {
+                break;
+            }
+            allowed += 1;
+        }
+        allowed
     }
     /// Every stage of this map in the order it runs, and whether it has been run.
     pub fn stages(&self) -> Vec<StageStatus> {
@@ -712,5 +740,79 @@ mod staging {
         // Cover has not run yet (geology-only stage): must return empty, not panic.
         let revisions = g.geographic_amendments(&k, None).unwrap();
         assert!(revisions.is_empty());
+    }
+
+    #[test]
+    fn parent_stage_limit_caps_child_progression_to_completed_parent_stages() {
+        let dummy_rev = |owner: ProcessId| {
+            std::sync::Arc::new(
+                crate::stage::Revision::create(
+                    crate::stage::Origin {
+                        notices: Default::default(),
+                        owner: owner.owner().into(),
+                        producer: owner.owner().into(),
+                        strategy: "test".into(),
+                        seed: 1,
+                        instructions: atlas_map::Id::NIL,
+                        inputs: vec![],
+                        base: None,
+                        cause: None,
+                        change: crate::stage::Change::Whole,
+                    },
+                    crate::geology::Product::Geography(std::sync::Arc::new(Outcome::Past(
+                        WorldPast::default(),
+                    ))),
+                )
+                .unwrap(),
+            )
+        };
+        let settings = Settings::default();
+        // World (no parent): all stages eligible.
+        let world_stage = stage(&settings);
+        assert_eq!(
+            world_stage.parent_stage_limit(),
+            world_stage.process_stages().len()
+        );
+
+        // Geology-only parent: child cannot advance past Geology (limit == 0).
+        let mut parent = Geology::default();
+        let child = Stage {
+            frame: atlas_map::Bounds(0., 0., 200_000., 200_000.),
+            footprint: None,
+            parent: Some(&parent),
+            settings: &settings,
+        };
+        assert_eq!(child.parent_stage_limit(), 0);
+
+        // Parent completes Magic foundations: child limit advances to 1.
+        parent.products.insert(
+            ProcessId::MagicSources.owner().into(),
+            dummy_rev(ProcessId::MagicSources),
+        );
+        let child = Stage {
+            frame: atlas_map::Bounds(0., 0., 200_000., 200_000.),
+            footprint: None,
+            parent: Some(&parent),
+            settings: &settings,
+        };
+        assert_eq!(child.parent_stage_limit(), 1);
+
+        // Parent also completes Climate: child limit advances to 2.
+        for id in [
+            ProcessId::WorldPast,
+            ProcessId::Wind,
+            ProcessId::OceanCirculation,
+            ProcessId::Temperature,
+            ProcessId::Moisture,
+        ] {
+            parent.products.insert(id.owner().into(), dummy_rev(id));
+        }
+        let child = Stage {
+            frame: atlas_map::Bounds(0., 0., 200_000., 200_000.),
+            footprint: None,
+            parent: Some(&parent),
+            settings: &settings,
+        };
+        assert_eq!(child.parent_stage_limit(), 2);
     }
 }

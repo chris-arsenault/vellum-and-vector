@@ -468,6 +468,31 @@ impl Stage<'_> {
             geography: self.settings.geography,
         })
     }
+    fn scale_context(&self) -> Result<crate::scale::ScaleContext, String> {
+        let s = self.settings;
+        let parent_least = self
+            .parent
+            .map(|p| {
+                p.terrain().map(|t| {
+                    crate::scale::ScaleContext::of(
+                        t.frame,
+                        s.scale,
+                        t.local.then_some(LocalScale::City),
+                        t.parent.is_some(),
+                        None,
+                    )
+                    .least_region_km2
+                })
+            })
+            .transpose()?;
+        Ok(crate::scale::ScaleContext::of(
+            self.frame,
+            s.scale,
+            s.local,
+            self.parent.is_some(),
+            parent_least,
+        ))
+    }
     fn continents(&self, k: &dyn SpatialKernel, seed: u64) -> Result<Product, String> {
         let s = self.settings;
         let pins = &s.instructions;
@@ -475,6 +500,8 @@ impl Stage<'_> {
             Continents { land: vec![] }
         } else if let Some(p) = self.parent {
             let parent = p.land()?;
+            let ctx = self.scale_context()?;
+            let parent_finest_m = p.terrain()?.detail().finest_in(self.frame);
             let images = self
                 .coordinates()?
                 .width()
@@ -486,7 +513,8 @@ impl Stage<'_> {
                 self.footprint,
                 seed,
                 s.coasts.roughness,
-                s.scale,
+                ctx,
+                parent_finest_m,
             )?
         } else {
             Continents::at_scale(k, self.coordinates()?, seed, &s.coasts, &pins.land, s.scale)?
@@ -530,6 +558,7 @@ impl Stage<'_> {
             GeologicalProvinces => {
                 let mut rock = if let Some(p) = self.parent {
                     let parent = p.rock()?;
+                    let ctx = self.scale_context()?;
                     let images = self
                         .coordinates()?
                         .width()
@@ -543,6 +572,7 @@ impl Stage<'_> {
                         seed,
                         s.structure,
                         s.scale,
+                        ctx,
                     )?
                 } else {
                     Structure::at_scale(
@@ -561,6 +591,7 @@ impl Stage<'_> {
                 Product::Rock(Arc::new(rock))
             }
             LandformDefinitions => {
+                let ctx = self.scale_context()?;
                 let mut forms = if s.local.is_some() {
                     let p = self.parent.ok_or("Local landforms need a parent")?;
                     Landforms::local(k, self.frame, edge()?.as_ref(), p, seed, s)?
@@ -571,17 +602,19 @@ impl Stage<'_> {
                         .width()
                         .map(|w| parent.in_chart(self.frame, w, false));
                     images.as_ref().unwrap_or(parent).region(
+                        k,
                         self.frame,
                         edge()?.as_ref(),
                         seed,
                         g.rock()?,
                         s.landforms,
+                        ctx,
                     )?
                 } else {
                     Landforms::world(k, g.rock()?, seed, s.landforms, &pins.forms)?
                 };
                 if s.local.is_none() {
-                    forms.resolve(s.scale, s.local);
+                    forms.resolve(ctx.spacing_m);
                 }
                 for pin in &pins.forms {
                     forms.forms.retain(|f| f.id != pin.id);
@@ -589,40 +622,59 @@ impl Stage<'_> {
                 }
                 Product::Forms(Arc::new(forms))
             }
-            _ => Product::Height(Arc::new(Terrain {
-                earthworks: vec![],
-                sampling_metres: Some(s.scale.measures(self.frame, s.local).spacing),
-                adaptive_multiplier: Some(s.scale.adaptive_multiplier(s.local)),
-                geography: s.geography,
-                constructed: true,
-                local: s.local.is_some(),
-                frame: self.frame,
-                footprint: self.footprint.cloned(),
-                wavelength: self.relief_scales()?.0,
-                belt_width: self.relief_scales()?.1,
-                seed,
-                roughness: s.roughness,
-                continents: g.land()?.clone(),
-                structure: g.rock()?.clone(),
-                forms: g.forms()?.clone(),
-                grades: if s.local.is_some() {
-                    vec![]
-                } else {
-                    self.parent
-                        .map(|p| p.terrain().map(|t| t.grades.clone()))
+            _ => {
+                let forms = g.forms()?.clone();
+                let baked_parent = self
+                    .parent
+                    .map(|p| {
+                        let effective_parent = p.effective_terrain(k)?;
+                        effective_parent
+                            .bake_for_child(
+                                k,
+                                self.frame,
+                                self.footprint,
+                                &forms,
+                                s.local.is_some(),
+                            )
+                            .map(Arc::new)
+                    })
+                    .transpose()?;
+                Product::Height(Arc::new(Terrain {
+                    earthworks: vec![],
+                    sampling_metres: Some(s.scale.measures(self.frame, s.local).spacing),
+                    adaptive_multiplier: Some(s.scale.adaptive_multiplier(s.local)),
+                    geography: s.geography,
+                    constructed: true,
+                    local: s.local.is_some(),
+                    frame: self.frame,
+                    footprint: self.footprint.cloned(),
+                    wavelength: self.relief_scales()?.0,
+                    belt_width: self.relief_scales()?.1,
+                    seed,
+                    roughness: s.roughness,
+                    continents: g.land()?.clone(),
+                    structure: g.rock()?.clone(),
+                    forms,
+                    grades: if s.local.is_some() {
+                        vec![]
+                    } else {
+                        self.parent
+                            .map(|p| p.terrain().map(|t| t.grades.clone()))
+                            .transpose()?
+                            .unwrap_or_default()
+                    },
+                    anchors: self
+                        .parent
+                        .map(|p| p.terrain().map(|t| t.anchors.clone()))
                         .transpose()?
                         .unwrap_or_default()
-                },
-                anchors: self
-                    .parent
-                    .map(|p| p.terrain().map(|t| t.anchors.clone()))
-                    .transpose()?
-                    .unwrap_or_default()
-                    .into_iter()
-                    .chain(pins.heights.iter().copied())
-                    .collect(),
-                parent: self.parent.map(|p| p.terrain().cloned()).transpose()?,
-            })),
+                        .into_iter()
+                        .chain(pins.heights.iter().copied())
+                        .collect(),
+                    parent: self.parent.map(|p| p.terrain().cloned()).transpose()?,
+                    baked_parent,
+                }))
+            }
         })
     }
 }

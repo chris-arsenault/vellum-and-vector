@@ -59,6 +59,7 @@ fn flat_terrain(frame: Bounds, continents: Continents, anchors: Vec<HeightAnchor
         anchors,
         grades: vec![],
         parent: None,
+        baked_parent: None,
     }
 }
 

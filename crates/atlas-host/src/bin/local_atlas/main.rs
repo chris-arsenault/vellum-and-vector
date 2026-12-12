@@ -174,7 +174,7 @@ const USAGE: &str = "Local atlas · Generation V2
   world [--quality draft|standard|fine] [--adaptive 1|2|4|8|16|32] [--fresh] [--name NAME] [--seed INTEGER] [--width METRES] [--height METRES] [--through STAGE]
   region --at X,Y (--width METRES [--height METRES] | --outline --choice N)
          --name NAME [--parent MAP_FOLDER] [--seed INTEGER]
-         [--level region|city|street|ground] [--hex-size SIZE] [--quality draft|standard|fine] [--adaptive 1|2|4|8|16|32]
+         [--level region|city|street|ground] [--hex-size SIZE] [--quality draft|standard|fine] [--adaptive 1|2|4|8|16|32] [--through STAGE]
   rerun MAP_FOLDER --from STAGE_OR_PROCESS [--name NAME] [--through STAGE] [--reroll]
   geology '<action JSON>'
   summary|history MAP_FOLDER
@@ -213,7 +213,7 @@ fn run() -> io::Result<()> {
         ],
         "region" => &[
             "at", "width", "height", "outline", "choice", "name", "parent", "seed", "level",
-            "hex-size", "quality", "adaptive",
+            "hex-size", "quality", "adaptive", "through",
         ],
         "rerun" => &["from", "name", "through", "reroll"],
         _ => &[],
@@ -310,14 +310,20 @@ fn generate(h: &Harness, name: &str, action: Value, through: Option<&str>) -> io
     let dir = h.map_folder(name)?;
     let mut preview: Value = h.geology(&action)?;
     if let Some(stage) = through {
+        let stage_matches = |s: &Value| {
+            let name = s["name"].as_str().unwrap_or("");
+            name == stage
+                || (stage.eq_ignore_ascii_case("geology")
+                    && matches!(name, "Continental geology" | "Local geology"))
+        };
         let ran = |p: &Value| {
             p["stages"]
                 .as_array()
-                .is_some_and(|s| s.iter().any(|s| s["name"] == stage && s["run"] == true))
+                .is_some_and(|s| s.iter().any(|s| stage_matches(s) && s["run"] == true))
         };
         let known = preview["stages"]
             .as_array()
-            .is_some_and(|s| s.iter().any(|s| s["name"] == stage));
+            .is_some_and(|s| s.iter().any(stage_matches));
         if !known {
             return Err(io::Error::other(format!("No stage named {stage}")));
         }
@@ -475,7 +481,14 @@ fn region(h: &Harness, o: &Options) -> io::Result<()> {
             "Choose --level region, city, street or ground. Street and ground accept --hex-size.",
         )),
     };
-    generate(h,name,json!({"action":"start","allStages":true,"quality":o.get("quality"),"adaptive":adaptive_opt(o)?,"local":local,"seed":roll,"selection":{"parent":parent,"spaceId":space,"geometry":geometry,"featureIds":[],"regionPath":path}}), None).map(drop)
+    let through = o.get("through");
+    generate(
+        h,
+        name,
+        json!({"action":"start","allStages":through.is_none(),"quality":o.get("quality"),"adaptive":adaptive_opt(o)?,"local":local,"seed":roll,"selection":{"parent":parent,"spaceId":space,"geometry":geometry,"featureIds":[],"regionPath":path}}),
+        through,
+    )
+    .map(drop)
 }
 /// Keeps the map in the server library, as Save map does.
 fn save(harness: &Harness, reference: &MapRef) -> io::Result<()> {

@@ -1,14 +1,15 @@
 use crate::chance::{sampled_band, Chance, Fractal, FractalShape};
-use crate::scale::{Scale, WorldFrame};
+use crate::scale::{Scale, ScaleContext, WorldFrame};
 use crate::spatial::{at, edge_distance, span, xy, LineIndex, Point};
 use atlas_map::{
-    spatial::{AreaMask, Overlay, SpatialKernel},
+    spatial::{AreaMask, Overlay, Predicate, SpatialKernel},
     Bounds, Geometry, Id, Position,
 };
 use serde::{Deserialize, Serialize};
 use std::{f64::consts::TAU, rc::Rc, sync::Arc};
 mod body;
 mod breakup;
+mod coast_profile;
 mod growth;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -365,7 +366,7 @@ impl Continents {
     }
     #[expect(
         clippy::too_many_arguments,
-        reason = "Refinement needs the child's frame and outline, its seed, coast roughness and sampling scale; none derives from another"
+        reason = "Refinement needs the child's frame, outline, seed, roughness, ScaleContext and parent finest spacing; none derives from another"
     )]
     pub fn region(
         &self,
@@ -374,39 +375,129 @@ impl Continents {
         footprint: Option<&atlas_map::RegionGeometry>,
         seed: u64,
         roughness: f64,
-        scale: Scale,
+        ctx: ScaleContext,
+        parent_finest_m: f64,
     ) -> Result<Self, String> {
-        let mut land = vec![];
+        let mut land: Vec<Arc<Landmass>> = vec![];
         let boundary = footprint
             .map(|b| crate::spatial::Boundary::new(kernel, b))
             .transpose()?;
         let coast = self.index(kernel)?;
-        for mass in &self.land {
-            if mass.pinned || !crate::spatial::intersects(kernel.bounds(&mass.geometry)?, frame) {
+        let profile = coast_profile::CoastProfile::new(seed)?;
+        let other_bounds: Vec<Bounds> = self
+            .land
+            .iter()
+            .map(|m| kernel.bounds(&m.geometry))
+            .collect::<Result<_, _>>()?;
+
+        for (idx, mass) in self.land.iter().enumerate() {
+            if mass.pinned || !crate::spatial::intersects(other_bounds[idx], frame) {
                 land.push(mass.clone());
                 continue;
             }
-            let mut parts = polygons(&mass.geometry)?.to_vec();
-            for ring in parts.iter_mut().flatten() {
-                *ring = refine_ring(ring, frame, boundary.as_ref(), seed, roughness, scale)?;
+            let base_parts = polygons(&mass.geometry)?.to_vec();
+            let mut refined_parts = Vec::with_capacity(base_parts.len() + 4);
+            for poly in &base_parts {
+                let mut refined_poly = Vec::with_capacity(poly.len());
+                for ring in poly {
+                    let next_ring = refine_ring_safe(
+                        kernel,
+                        ring,
+                        frame,
+                        boundary.as_ref(),
+                        &profile,
+                        roughness,
+                        ctx,
+                        parent_finest_m,
+                    )?;
+                    refined_poly.push(next_ring);
+                }
+                let candidate = Geometry::Polygon {
+                    coordinates: refined_poly.clone(),
+                };
+                if kernel.canonical(&candidate).is_ok() {
+                    refined_parts.push(refined_poly);
+                } else {
+                    refined_parts.push(poly.clone());
+                }
             }
-            if let Some(island) = coastal_island(
-                &parts,
+
+            // Ensure refined continent does not encroach across a narrow strait onto a neighbour.
+            let mut candidate_shape = Geometry::MultiPolygon {
+                coordinates: refined_parts.clone(),
+            };
+            let mut accepted = kernel.canonical(&candidate_shape).ok().filter(|geom| {
+                !encroaches_neighbor(kernel, geom, idx, &self.land, &land, &other_bounds)
+            });
+            if accepted.is_none() {
+                // Fall back to halved global amplitude across rings before giving up on this mass.
+                for &scale_amp in &[0.5, 0.25] {
+                    let mut fallback_parts = Vec::with_capacity(base_parts.len());
+                    for poly in &base_parts {
+                        let mut fallback_poly = Vec::with_capacity(poly.len());
+                        for ring in poly {
+                            fallback_poly.push(refine_ring(
+                                ring,
+                                frame,
+                                boundary.as_ref(),
+                                &profile,
+                                roughness * scale_amp,
+                                ctx,
+                                parent_finest_m,
+                            )?);
+                        }
+                        fallback_parts.push(fallback_poly);
+                    }
+                    candidate_shape = Geometry::MultiPolygon {
+                        coordinates: fallback_parts.clone(),
+                    };
+                    if let Some(geom) = kernel.canonical(&candidate_shape).ok().filter(|geom| {
+                        !encroaches_neighbor(kernel, geom, idx, &self.land, &land, &other_bounds)
+                    }) {
+                        refined_parts = fallback_parts;
+                        accepted = Some(geom);
+                        break;
+                    }
+                }
+            }
+
+            let mut final_parts = match accepted {
+                Some(ref g) => polygons(g)?.to_vec(),
+                None => base_parts,
+            };
+            let extra_islands = coastal_islands(
+                kernel,
+                &final_parts,
                 frame,
                 boundary.as_ref(),
                 &coast,
+                &profile,
                 seed ^ (mass.id.0 as u64 >> 2),
-                (roughness, scale),
-            )? {
-                parts.push(island);
+                roughness,
+                ctx,
+            )?;
+            for island in extra_islands {
+                let mut with_island = final_parts.clone();
+                with_island.push(island);
+                let test = Geometry::MultiPolygon {
+                    coordinates: with_island.clone(),
+                };
+                if kernel.canonical(&test).is_ok_and(|g| {
+                    !encroaches_neighbor(kernel, &g, idx, &self.land, &land, &other_bounds)
+                }) {
+                    final_parts = with_island;
+                }
             }
-            let shape = Geometry::MultiPolygon { coordinates: parts };
+
+            let shape = Geometry::MultiPolygon {
+                coordinates: final_parts,
+            };
             match kernel.canonical(&shape) {
                 Ok(geometry) => land.push(Arc::new(Landmass {
                     geometry,
                     ..(**mass).clone()
                 })),
-                Err(_) => land.push(mass.clone()), // A narrow strait can leave no room for a displacement.
+                Err(_) => land.push(mass.clone()),
             }
         }
         Ok(Self { land })
@@ -522,70 +613,220 @@ fn join_marine_components(
     }
     Ok(())
 }
-fn coastal_island(
+fn encroaches_neighbor(
+    kernel: &dyn SpatialKernel,
+    candidate: &Geometry,
+    self_idx: usize,
+    all: &[Arc<Landmass>],
+    already_refined: &[Arc<Landmass>],
+    all_bounds: &[Bounds],
+) -> bool {
+    let Ok(cb) = kernel.bounds(candidate) else {
+        return true;
+    };
+    for (j, b) in all_bounds.iter().enumerate() {
+        if j == self_idx || !crate::spatial::intersects(cb, *b) {
+            continue;
+        }
+        let other = if j < already_refined.len() {
+            &already_refined[j].geometry
+        } else {
+            &all[j].geometry
+        };
+        if kernel
+            .relation(candidate, other, Predicate::Intersects)
+            .unwrap_or(true)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Ring refinement requires spatial kernel, frame, boundary, coast profile, roughness, scale context and parent spacing"
+)]
+fn refine_ring_safe(
+    kernel: &dyn SpatialKernel,
+    ring: &[Position],
+    frame: Bounds,
+    boundary: Option<&crate::spatial::Boundary>,
+    profile: &coast_profile::CoastProfile,
+    roughness: f64,
+    ctx: ScaleContext,
+    parent_finest_m: f64,
+) -> Result<Vec<Position>, String> {
+    for &factor in &[1.0, 0.5, 0.25, 0.0] {
+        let refined = refine_ring(
+            ring,
+            frame,
+            boundary,
+            profile,
+            roughness * factor,
+            ctx,
+            parent_finest_m,
+        )?;
+        let poly = Geometry::Polygon {
+            coordinates: vec![refined.clone()],
+        };
+        if factor == 0.0 || kernel.canonical(&poly).is_ok() {
+            return Ok(refined);
+        }
+    }
+    Ok(ring.to_vec())
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Island placement checks existing rings, frame, boundary, coast index, profile, seed, roughness and scale context"
+)]
+fn coastal_islands(
+    kernel: &dyn SpatialKernel,
     parts: &[Vec<Vec<Position>>],
     frame: Bounds,
     border: Option<&crate::spatial::Boundary>,
     coast: &CoastIndex,
+    profile: &coast_profile::CoastProfile,
     seed: u64,
-    (roughness, scale): (f64, Scale),
-) -> Result<Option<Vec<Vec<Position>>>, String> {
-    let radius = span(frame) * 0.009 * roughness;
-    if radius <= 0. {
-        return Ok(None);
+    roughness: f64,
+    ctx: ScaleContext,
+) -> Result<Vec<Vec<Vec<Position>>>, String> {
+    let base_r = span(frame) * 0.008 * roughness;
+    if base_r <= 25. || roughness <= 0. {
+        return Ok(vec![]);
     }
-    let finest_m = if scale.adaptive_multiplier(None) > 1 {
-        scale.measures(frame, None).finest_spacing()
-    } else {
-        0.
-    };
+    let finest_m = if ctx.adaptive > 1 { ctx.finest_m } else { 0. };
+    // Estimate coastline length inside frame to budget islands proportionally.
+    let mut coast_in_frame = 0.;
     for ring in parts.iter().filter_map(|p| p.first()) {
+        for w in ring.windows(2) {
+            let (a, b) = (xy(w[0]), xy(w[1]));
+            let mid = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
+            if edge_distance(frame, mid) > 0. {
+                coast_in_frame += (b[1] - a[1]).hypot(b[0] - a[0]);
+            }
+        }
+    }
+    let budget = ((coast_in_frame / (span(frame) * 0.35)).ceil() as usize).clamp(2, 12);
+    let mut islands: Vec<Vec<Vec<Position>>> = Vec::new();
+    let mut centers: Vec<(Point, f64)> = Vec::new();
+    let draw = Chance::for_seed(seed, "coast.regional.island");
+
+    for (ri, ring) in parts.iter().filter_map(|p| p.first()).enumerate() {
+        let mut walked = 0.;
+        let stride = (span(frame) * 0.05).max(base_r * 6.);
+        let mut next_check = stride * 0.5;
         for (i, w) in ring.windows(2).enumerate() {
-            if Chance::for_seed(seed, "coast.regional.island").indexed(i as u64) > 0.06 {
-                continue;
+            if islands.len() >= budget {
+                break;
             }
             let (a, b) = (xy(w[0]), xy(w[1]));
             let len = (b[1] - a[1]).hypot(b[0] - a[0]);
-            if len == 0. {
+            if len <= 1e-3 {
                 continue;
             }
+            let mid = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
+            if edge_distance(frame, mid) <= 0. {
+                continue;
+            }
+            walked += len;
+            if walked < next_check {
+                continue;
+            }
+            next_check = walked + stride * (0.7 + 0.6 * draw.unit([ri as f64, i as f64]));
+
+            let rugged = profile.character_at(mid);
+            let odds = 0.24 + 0.36 * rugged;
+            if draw.unit([i as f64, ri as f64 + 17.]) > odds {
+                continue;
+            }
+
+            let bearing = (b[1] - a[1]).atan2(b[0] - a[0]);
+            let nx = (b[1] - a[1]) / len;
+            let ny = -(b[0] - a[0]) / len;
+            // Rugged coasts spawn clustered skerries/islets; smooth coasts spawn thin barrier islands.
+            let cluster = if rugged > 0.45 {
+                1 + usize::from(draw.unit([i as f64, 3.]) < 0.65)
+                    + usize::from(draw.unit([i as f64, 4.]) < 0.30)
+            } else {
+                1
+            };
+
             for side in [-1., 1.] {
-                let d = side * radius * 4. / len;
-                let p = [
-                    (a[0] + b[0]) * 0.5 + (b[1] - a[1]) * d,
-                    (a[1] + b[1]) * 0.5 - (b[0] - a[0]) * d,
-                ];
-                let room = match border {
-                    Some(v) => v.inside_distance(p)?,
-                    None => edge_distance(frame, p),
-                };
-                if room > radius * 3. && coast.distance(p)? < -radius * 2. {
-                    let shape = lobe_at_scale(
-                        p,
-                        [radius * 1.35, radius * 0.62],
-                        (b[1] - a[1]).atan2(b[0] - a[0]),
-                        seed,
-                        roughness,
-                        finest_m,
-                    );
-                    return Ok(Some(polygons(&shape)?[0].clone()));
+                let mut placed_any = false;
+                for c in 0..cluster {
+                    if islands.len() >= budget {
+                        break;
+                    }
+                    let u = draw.unit([i as f64 * 13. + c as f64, side + 9.]);
+                    let v = draw.unit([i as f64 * 19. + c as f64, side + 23.]);
+                    let (rx, ry, offset) = if rugged > 0.45 {
+                        let r = base_r * (0.45 + 0.95 * u) * (if c == 0 { 1.0 } else { 0.62 });
+                        (
+                            r * (1.2 + 0.7 * v),
+                            r * (0.45 + 0.35 * u),
+                            r * (2.8 + 2.4 * v),
+                        )
+                    } else {
+                        // Barrier island / sandspit elongated parallel to shore.
+                        let r_long = base_r * (1.5 + 1.2 * u);
+                        let r_short = base_r * (0.24 + 0.16 * v);
+                        (r_long, r_short, r_short * (4.5 + 2.5 * u))
+                    };
+                    let along_jitter = (v - 0.5) * rx * 2.8 * (c as f64);
+                    let p = [
+                        mid[0] + side * nx * offset + (b[0] - a[0]) / len * along_jitter,
+                        mid[1] + side * ny * offset + (b[1] - a[1]) / len * along_jitter,
+                    ];
+                    let max_r = rx.max(ry);
+                    let room = match border {
+                        Some(bd) => bd.inside_distance(p)?,
+                        None => edge_distance(frame, p),
+                    };
+                    let clear_others = centers
+                        .iter()
+                        .all(|&(q, qr)| (p[0] - q[0]).hypot(p[1] - q[1]) > (max_r + qr) * 1.45);
+                    if room > max_r * 2.2 && clear_others && coast.distance(p)? < -max_r * 1.6 {
+                        let shape = lobe_at_scale(
+                            p,
+                            [rx, ry],
+                            bearing + (u - 0.5) * if rugged > 0.45 { 0.55 } else { 0.12 },
+                            seed ^ ((i as u64) << 12) ^ (c as u64 * 0x9e37),
+                            roughness,
+                            finest_m,
+                        );
+                        if kernel.canonical(&shape).is_ok() {
+                            islands.push(polygons(&shape)?[0].clone());
+                            centers.push((p, max_r));
+                            placed_any = true;
+                        }
+                    }
+                }
+                if placed_any {
+                    break;
                 }
             }
         }
     }
-    Ok(None)
+    Ok(islands)
 }
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Ring subdivision reads ring, frame, boundary, coast profile, roughness, scale context and parent spacing"
+)]
 fn refine_ring(
     ring: &[Position],
     frame: Bounds,
     boundary: Option<&crate::spatial::Boundary>,
-    seed: u64,
+    profile: &coast_profile::CoastProfile,
     roughness: f64,
-    scale: Scale,
+    ctx: ScaleContext,
+    parent_finest_m: f64,
 ) -> Result<Vec<Position>, String> {
-    let mult = f64::from(scale.adaptive_multiplier(None));
-    let finest_m = scale.measures(frame, None).finest_spacing().max(25.);
-    let target_step = (scale.trace_step(span(frame), 120.) / mult.sqrt()).max(finest_m * 0.75);
+    let finest_m = ctx.finest_m.max(8.);
+    let target_step = (finest_m * 0.9).max(10.);
     let mut result = vec![];
     for pair in ring.windows(2) {
         let (a, b) = (xy(pair[0]), xy(pair[1]));
@@ -611,30 +852,26 @@ fn refine_ring(
             } else {
                 1
             };
+            let seg_step = (cut[1] - cut[0]) * len / steps as f64;
             for i in 0..steps {
                 let t = i as f64 / steps as f64;
                 let mut p = pos(cut[0] + (cut[1] - cut[0]) * t);
                 // Leave both endpoints of a segment crossing an irregular regional border on
                 // the parent course. Adjacent independently refined regions share that crossing.
                 let room = match boundary {
-                    Some(b) => b.inside_distance(p)? - len * (cut[1] - cut[0]) / steps as f64,
+                    Some(b) => b.inside_distance(p)? - seg_step,
                     None => edge_distance(frame, p),
                 };
-                if inside && room > 0. {
-                    let reach = span(frame) / 45.;
-                    let amplitude = room.min(reach * 0.28) * roughness;
-                    let offset = |key| {
-                        let base = sampled_band(key, p, reach, 1.);
-                        let fine = if mult > 1. {
-                            0.32 * sampled_band(key ^ 0x51a7, p, reach * 0.34, finest_m)
-                                + 0.11 * sampled_band(key ^ 0x9c43, p, reach * 0.12, finest_m)
-                                + 0.04 * sampled_band(key ^ 0xd2f1, p, reach * 0.045, finest_m)
-                        } else {
-                            0.
-                        };
-                        amplitude * (base + fine)
+                if inside && room > 0. && roughness > 0. {
+                    let [dx, dy] = profile.displacement(p, parent_finest_m, finest_m, roughness);
+                    let mag = dx.hypot(dy);
+                    let limit = room * 0.35;
+                    let scale = if mag > limit && mag > 0. {
+                        limit / mag
+                    } else {
+                        1.
                     };
-                    p = [p[0] + offset(seed), p[1] + offset(seed ^ 0xa39f)];
+                    p = [p[0] + dx * scale, p[1] + dy * scale];
                 }
                 result.push(Position::XY(p));
             }
@@ -685,7 +922,9 @@ mod coast_roughness {
                 level: 1,
                 adaptive: None,
             };
-            let refined = refine_ring(&shore, frame, None, 42, 0.8, scale).unwrap();
+            let ctx = ScaleContext::of(frame, scale, None, true, Some(20_000.));
+            let profile = coast_profile::CoastProfile::new(42).unwrap();
+            let refined = refine_ring(&shore, frame, None, &profile, 0.8, ctx, 2_000.).unwrap();
             let bends = refined
                 .iter()
                 .filter(|p| (xy(**p)[1] - 40_000.).abs() > 20.)
@@ -693,6 +932,67 @@ mod coast_roughness {
             assert!(
                 bends > shore.len() / 4,
                 "{quality:?}: {bends} displaced vertices"
+            );
+        }
+    }
+
+    #[test]
+    fn regional_coast_refines_narrow_bay_without_rollback_and_emits_coastal_islands() {
+        let k = atlas_gis::geometry::NativeGeos::new(0.01).unwrap();
+        let frame = Bounds(0., 0., 900_000., 900_000.);
+        // Mainland with a narrow 25 km fjord-like bay along its eastern shore.
+        let ring = vec![
+            Position::xy(50_000., 100_000.),
+            Position::xy(420_000., 100_000.),
+            Position::xy(420_000., 430_000.),
+            Position::xy(260_000., 440_000.),
+            Position::xy(420_000., 465_000.),
+            Position::xy(420_000., 800_000.),
+            Position::xy(50_000., 800_000.),
+            Position::xy(50_000., 100_000.),
+        ];
+        let parent = Continents {
+            land: vec![Arc::new(Landmass {
+                id: Id::from_name("mainland"),
+                origin: LandOrigin::default(),
+                geometry: Geometry::Polygon {
+                    coordinates: vec![ring],
+                },
+                pinned: false,
+            })],
+        };
+        let scale = Scale {
+            quality: crate::scale::Quality::Standard,
+            level: 1,
+            adaptive: None,
+        };
+        let ctx = ScaleContext::of(frame, scale, None, true, Some(20_000.));
+        let refined = parent
+            .region(&k, frame, None, 77, 0.85, ctx, 2_000.)
+            .unwrap();
+        let main_len = k
+            .length(&k.boundary(&refined.land[0].geometry).unwrap().unwrap())
+            .unwrap();
+        let orig_len = k
+            .length(&k.boundary(&parent.land[0].geometry).unwrap().unwrap())
+            .unwrap();
+        assert!(
+            main_len > orig_len * 1.03,
+            "refined coast ({main_len:.0} m) should gain detail over parent ({orig_len:.0} m) without rolling back"
+        );
+        let total_parts: usize = refined
+            .land
+            .iter()
+            .map(|m| polygons(&m.geometry).unwrap().len())
+            .sum();
+        assert!(
+            total_parts >= 2,
+            "expected coastal islands along 700 km regional coast, got {total_parts} polygon parts"
+        );
+        for m in &refined.land {
+            assert!(
+                k.area(&m.geometry).unwrap() > 0.,
+                "refined landmass must have positive valid area"
             );
         }
     }

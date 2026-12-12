@@ -809,7 +809,7 @@ impl Workspace {
                     adopt_coasts(&mut draft, store, source)?;
                 }
                 if all_stages && draft.geology.is_empty() {
-                    draft.settings.through = draft.stage().process_stages().len();
+                    draft.settings.through = draft.stage().parent_stage_limit();
                 }
                 if draft.geology.is_empty() {
                     draft.regenerate(None)?;
@@ -1223,7 +1223,7 @@ pub(crate) fn run_hosted_stage_step(
     };
     let restore_ms = t_restore.elapsed().as_millis() as u64;
 
-    let total_stages = draft.stage().process_stages().len();
+    let total_stages = draft.stage().parent_stage_limit();
     let target_through = input
         .requested_target
         .map(|t| t.min(total_stages))

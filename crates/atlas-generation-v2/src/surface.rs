@@ -177,24 +177,33 @@ impl Tile {
             return tile;
         }
         let min_step = detail.map_or(node_fidelity, |d| d.finest_in(bounds));
+        let mut prev_n: usize = 0;
+        let mut prev_heights: Vec<f64> = Vec::new();
         loop {
             let n = tile.intervals;
-            tile.heights.clear();
-            tile.heights.extend((0..(n + 1) * (n + 1)).map(|i| {
-                sample(
-                    at(
-                        bounds,
-                        (i % (n + 1)) as f64 / n as f64,
-                        (i / (n + 1)) as f64 / n as f64,
-                    ),
-                    local_fid,
-                )
-            }));
+            let stride = n + 1;
+            let mut next_heights = Vec::with_capacity(stride * stride);
+            let prev_stride = prev_n + 1;
+            for j in 0..=n {
+                for i in 0..=n {
+                    if prev_n > 0 && (i & 1) == 0 && (j & 1) == 0 {
+                        next_heights.push(prev_heights[(j / 2) * prev_stride + (i / 2)]);
+                    } else {
+                        next_heights.push(sample(
+                            at(bounds, i as f64 / n as f64, j as f64 / n as f64),
+                            local_fid,
+                        ));
+                    }
+                }
+            }
+            tile.heights = next_heights;
             let cell_step = (bounds.2 - bounds.0).min(bounds.3 - bounds.1) / n as f64;
             let can_converge = cell_step <= min_step * 1.05 || detail.is_none();
             if (can_converge && tile.within_error(tolerance, local_fid, sample)) || n == INTERVALS {
                 return tile;
             }
+            prev_n = n;
+            prev_heights = std::mem::take(&mut tile.heights);
             tile.intervals *= 2;
         }
     }
@@ -293,22 +302,21 @@ impl Tile {
         sample: &dyn Fn(Point, f64) -> f64,
     ) -> bool {
         let n = self.intervals;
+        let check = |i: usize, dx: f64, dy: f64| -> bool {
+            let (u, v) = (
+                ((i % n) as f64 + dx) / n as f64,
+                ((i / n) as f64 + dy) / n as f64,
+            );
+            (self.height(u, v) - sample(at(self.bounds, u, v), local_fid)).abs() <= tolerance
+        };
+        // Check cell centers first so non-converged tiles fail fast before quarter-probes.
+        if !(0..n * n).all(|i| check(i, 0.5, 0.5)) {
+            return false;
+        }
         (0..n * n).all(|i| {
-            [
-                (0.25, 0.25),
-                (0.5, 0.5),
-                (0.75, 0.75),
-                (0.25, 0.75),
-                (0.75, 0.25),
-            ]
-            .into_iter()
-            .all(|(dx, dy)| {
-                let (u, v) = (
-                    ((i % n) as f64 + dx) / n as f64,
-                    ((i / n) as f64 + dy) / n as f64,
-                );
-                (self.height(u, v) - sample(at(self.bounds, u, v), local_fid)).abs() <= tolerance
-            })
+            [(0.25, 0.25), (0.75, 0.75), (0.25, 0.75), (0.75, 0.25)]
+                .into_iter()
+                .all(|(dx, dy)| check(i, dx, dy))
         })
     }
 

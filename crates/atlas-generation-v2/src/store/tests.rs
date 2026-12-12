@@ -374,6 +374,7 @@ fn ledger_reuses_unchanged_packs_and_loads_only_declared_reads() {
         anchors: vec![],
         grades: vec![],
         parent: None,
+        baked_parent: None,
     });
     let mut cand = g.branch();
     cand.install(

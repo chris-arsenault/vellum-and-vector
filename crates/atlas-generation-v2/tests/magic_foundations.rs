@@ -79,6 +79,7 @@ fn terrain() -> Terrain {
         anchors: vec![],
         grades: vec![],
         parent: None,
+        baked_parent: None,
     }
 }
 fn controls() -> SourceControls {

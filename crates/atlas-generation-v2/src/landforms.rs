@@ -44,6 +44,97 @@ mod sections_test {
             "opposite sides of the join: {a} and {b} m"
         );
     }
+
+    #[test]
+    fn regional_landforms_branch_crested_spurs_with_stations_and_add_secondary_forms() {
+        use crate::scale::{Quality, Scale, ScaleContext};
+        let k = atlas_gis::geometry::NativeGeos::new(0.01).unwrap();
+        let frame = Bounds(0., 0., 200_000., 200_000.);
+        let id = Id::from_name("fold-belt");
+        let graph = Graph::drawn(
+            id,
+            &[
+                [40_000., 100_000.],
+                [100_000., 100_000.],
+                [160_000., 100_000.],
+            ],
+            1.,
+        )
+        .unwrap();
+        let stations: std::collections::BTreeMap<_, _> =
+            graph.edges.iter().map(|e| (e.id, [0.9, 0.85])).collect();
+        let fold = Form {
+            id,
+            center: [100_000., 100_000.],
+            kind: Shape::FoldBelt,
+            length: 120_000.,
+            width: 32_000.,
+            height: 1_800.,
+            bearing: 0.,
+            asymmetry: 0.3,
+            pinned: false,
+            ridges: graph,
+            framework: Some(Framework::Crests { stations }),
+        };
+        let parent_forms = Landforms {
+            forms: vec![Arc::new(fold)],
+        };
+        let structure = Structure {
+            provinces: vec![Arc::new(Province {
+                pinned: false,
+                id: Id::from_name("open-prov"),
+                parent: Id::NIL,
+                geometry: atlas_map::regions::rectangle(Bounds(
+                    10_000., 10_000., 190_000., 190_000.,
+                )),
+                center: [100_000., 100_000.],
+                crust: Crust::Sedimentary,
+                bearing: 0.2,
+                length: 140_000.,
+                corridors: Graph::default(),
+            })],
+            belts: vec![],
+        };
+        let scale = Scale {
+            quality: Quality::Standard,
+            level: 2,
+            adaptive: None,
+        };
+        let ctx = ScaleContext::of(frame, scale, None, true, Some(2_000.));
+        let controls = FormControls {
+            density: 1.0,
+            ..FormControls::default()
+        };
+        let refined = parent_forms
+            .region(&k, frame, None, 13, &structure, controls, ctx)
+            .unwrap();
+        let refined_fold = refined.forms.iter().find(|f| f.id == id).unwrap();
+        assert!(
+            refined_fold.ridges.edges.len() > 2,
+            "expected regional spurs on FoldBelt, got {} edges",
+            refined_fold.ridges.edges.len()
+        );
+        let Some(Framework::Crests { stations }) = &refined_fold.framework else {
+            panic!("FoldBelt must retain Crests framework");
+        };
+        for edge in &refined_fold.ridges.edges {
+            assert!(
+                stations.contains_key(&edge.id),
+                "every spur edge must carry an explicit crest station"
+            );
+        }
+        assert!(
+            refined.forms.len() > 1,
+            "expected scale-proportioned secondary landforms on open provincial ground"
+        );
+        for extra in refined.forms.iter().filter(|f| f.id != id) {
+            assert!(
+                extra.height < controls.prominence * 0.4,
+                "Province secondary form height {:.0} m must scale below World prominence",
+                extra.height
+            );
+        }
+    }
 }
 mod local;
 mod skeletons;
@@ -310,7 +401,13 @@ impl Form {
                 self.width * 0.21,
                 fidelity,
             );
-            return self.height * relief * (1. + 0.25 * grain + 0.23 * folded);
+            // Unlock finer flank ribs, gullies, and buttresses on regional/city zooms
+            // without altering coarse World-scale silhouettes.
+            let sub_rib = sampled_band(key ^ 0x51a7, [dx, dy], self.width * 0.075, fidelity);
+            let crag = sampled_band(key ^ 0x9b31, [dx, dy], self.width * 0.025, fidelity);
+            return self.height
+                * relief
+                * (1. + 0.25 * grain + 0.23 * folded + 0.12 * sub_rib + 0.045 * crag);
         }
         let r = if self.kind.linear() {
             index
@@ -384,12 +481,24 @@ impl Form {
             }
     }
     fn branch(&mut self, root: Node, bearing: f64, step: f64, seed: u64, steps: u8) {
+        self.branch_spur(root, (bearing, step), seed, steps, None);
+    }
+    fn branch_spur(
+        &mut self,
+        root: Node,
+        (bearing, step): (f64, f64),
+        seed: u64,
+        steps: u8,
+        root_station: Option<f64>,
+    ) {
         let mut walker = Walker {
             point: root.position,
             heading: bearing,
         };
         let drift = Chance::for_seed(seed, "landform.ridge.drift").about(&root.id.to_bytes());
         let mut last = root;
+        let denom = f64::from(steps.max(1));
+        let mut prev_station = root_station;
         for i in 0..steps {
             walker.advance(drift.signed([f64::from(i), 0.]) * 0.4, step);
             let id = Id::v5(last.id, &[seed.to_le_bytes().as_slice(), &[i]].concat());
@@ -397,13 +506,31 @@ impl Form {
                 id,
                 position: walker.point,
             };
-            self.ridges.connect(
-                last,
-                node.clone(),
-                1. - 0.55 * f64::from(i) / f64::from(steps),
-            );
+            let attr = 1. - 0.55 * f64::from(i) / denom;
+            self.ridges.connect(last, node.clone(), attr);
+            if let (Some(Framework::Crests { stations }), Some(base_s), Some(edge)) =
+                (&mut self.framework, root_station, self.ridges.edges.last())
+            {
+                let next_s = base_s * (1. - 0.72 * f64::from(i + 1) / denom).max(0.24);
+                stations.insert(edge.id, [prev_station.unwrap_or(base_s), next_s]);
+                prev_station = Some(next_s);
+            }
             last = node;
         }
+    }
+    fn node_station(&self, node_id: Id) -> Option<f64> {
+        let Some(Framework::Crests { stations }) = &self.framework else {
+            return None;
+        };
+        let mut sum = 0.;
+        let mut count = 0usize;
+        for edge in self.ridges.incident(node_id) {
+            if let Some(&[a, b]) = stations.get(&edge.id) {
+                sum += if edge.from == node_id { a } else { b };
+                count += 1;
+            }
+        }
+        Some(if count > 0 { sum / count as f64 } else { 0.72 })
     }
     fn companions(&self, province: &Province, seed: u64, c: FormControls) -> Vec<Form> {
         let draw = Chance::for_seed(seed, "structural landform assemblage");
@@ -631,11 +758,7 @@ impl Landforms {
     }
     /// Sample each newly constructed crest along its existing course. Junctions, endpoints
     /// and crest heights remain fixed as the distance between profile stations changes.
-    pub fn resolve(
-        &mut self,
-        scale: crate::scale::Scale,
-        local: Option<crate::geology::LocalScale>,
-    ) {
+    pub fn resolve(&mut self, spacing_m: f64) {
         for form in &mut self.forms {
             if form.pinned || !matches!(form.framework, Some(Framework::Crests { .. })) {
                 continue;
@@ -650,8 +773,8 @@ impl Landforms {
                 let b = graph.nodes[&e.to];
                 let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
                 let len = dx.hypot(dy);
-                let step = scale.spacing(local).max(form.width * 0.15);
-                let n = (len / step).ceil() as usize;
+                let step = spacing_m.max(form.width * 0.04).max(1.);
+                let n = ((len / step).ceil() as usize).clamp(1, 128);
                 if n < 2 {
                     graph.edges.push(e);
                     continue;
@@ -731,87 +854,311 @@ impl Landforms {
         let forms = construction::allocate(candidates, pins);
         Ok(Self { forms })
     }
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Refinement needs kernel, frame, outline, seed, structure, controls and ScaleContext; none derives from another"
+    )]
     pub fn region(
         &self,
+        kernel: &dyn atlas_map::spatial::SpatialKernel,
         frame: Bounds,
         boundary: Option<&crate::spatial::Boundary>,
         seed: u64,
         structure: &Structure,
         controls: FormControls,
+        ctx: crate::scale::ScaleContext,
     ) -> Result<Self, String> {
-        let mut forms: Vec<_> = self
+        use crate::scale::ScaleBand;
+        let (prom_lo, prom_hi, max_radius) = match ctx.band {
+            ScaleBand::Country => (0.35, 0.65, ctx.span_m * 0.18),
+            ScaleBand::Province => (0.14, 0.32, ctx.span_m * 0.16),
+            ScaleBand::Local => (0.05, 0.14, ctx.span_m * 0.15),
+            _ => (0.12, 0.28, ctx.span_m * 0.16),
+        };
+        let forms: Vec<Arc<Form>> = self
             .forms
             .iter()
             .filter(|f| intersects(f.support(), frame))
             .map(|f| -> Result<Arc<Form>, String> {
-                if f.pinned
-                    || !matches!(
-                        f.kind,
-                        Shape::Range | Shape::Valley | Shape::Escarpment | Shape::Ledge
-                    )
+                if f.pinned || !(f.kind.crested() || matches!(f.kind, Shape::Valley | Shape::Ledge))
                 {
                     return Ok(f.clone());
                 }
+                let parallel = matches!(f.kind, Shape::FoldBelt | Shape::FaultBlocks);
+                let spur_width = (f.width * 0.35)
+                    .min(ctx.span_m * 0.12)
+                    .max(ctx.spacing_m * 2.);
+                let base_spur_len = (f.length * 0.30)
+                    .min(ctx.span_m * 0.24)
+                    .max(spur_width * 1.5);
+                // Parallel fold/fault belts already have closely spaced ridges; keep their
+                // spurs as short flank buttresses so they do not criss-cross adjacent folds.
+                let spur_len = if parallel {
+                    base_spur_len.min(f.width * 0.85).max(ctx.spacing_m * 2.)
+                } else {
+                    base_spur_len
+                };
+                let min_root_sep = (spur_width * 1.6).max(ctx.span_m * 0.06);
                 let mut local = (**f).clone();
+                let mut branched_roots: Vec<Point> = Vec::new();
                 for (&id, &p) in &f.ridges.nodes {
+                    if !crate::spatial::contains(frame, p) {
+                        continue;
+                    }
+                    if branched_roots
+                        .iter()
+                        .any(|r| (r[0] - p[0]).hypot(r[1] - p[1]) < min_root_sep)
+                    {
+                        continue;
+                    }
                     let room = match boundary {
                         Some(b) => b.inside_distance(p)?,
                         None => edge_distance(frame, p),
-                    } - f.width * 1.35;
+                    } - spur_width * 1.5;
                     let draw = Chance::for_seed(seed, "regional spur")
                         .about(&frame.0.to_le_bytes())
                         .about(&frame.1.to_le_bytes())
                         .about(&frame.2.to_le_bytes())
                         .about(&frame.3.to_le_bytes())
                         .about(&id.to_bytes());
-                    if room > 0. && draw.unit([0., 0.]) < controls.density {
+                    if room > spur_len * 0.35 && draw.unit([0., 0.]) < controls.density * 0.85 {
                         let along = f.ridges.incident(id).next().map_or(f.bearing, |edge| {
                             let a = f.ridges.nodes[&edge.from];
                             let b = f.ridges.nodes[&edge.to];
                             (b[1] - a[1]).atan2(b[0] - a[0])
                         });
-                        local.branch(
+                        let side = if draw.unit([2., 0.]) < 0.5 { 1. } else { -1. };
+                        let angle = along + side * (0.65 + draw.unit([1., 0.]) * 0.75);
+                        let steps: u8 = if parallel {
+                            2
+                        } else if ctx.band == ScaleBand::Country {
+                            3
+                        } else {
+                            4
+                        };
+                        let root_station =
+                            local
+                                .node_station(id)
+                                .map(|s| if parallel { s * 0.62 } else { s });
+                        local.branch_spur(
                             Node { id, position: p },
-                            along + draw.signed([1., 0.]) * 1.5,
-                            room.min(f.length) / 8.,
+                            (angle, room.min(spur_len) / f64::from(steps)),
                             draw.seed() as u32 as u64,
-                            3,
+                            steps,
+                            root_station,
                         );
+                        branched_roots.push(p);
                     }
                 }
                 Ok(Arc::new(local))
             })
             .collect::<Result<_, _>>()?;
-        for (i, p) in structure.provinces.iter().enumerate() {
-            if structure
+
+        let mut candidates: Vec<Form> = Vec::new();
+        let regional_controls = FormControls {
+            prominence: controls.prominence * 0.5 * (prom_lo + prom_hi),
+            ..controls
+        };
+        for p in &structure.provinces {
+            if p.crust.item().marine {
+                continue;
+            }
+            let is_new_subprovince = structure
                 .provinces
                 .iter()
-                .any(|parent| parent.id == p.parent)
-                && Chance::for_seed(seed, "landform.regional.density").indexed(i as u64)
-                    < controls.density
-            {
-                let local = Form::new(p, seed + i as u64, controls);
-                if forms.iter().any(|f| f.id == local.id) {
-                    continue;
-                }
-                let room = match boundary {
-                    Some(b) => b.inside_distance(local.center)?,
-                    None => edge_distance(frame, local.center),
-                };
-                if room > local.length.max(local.width) * 1.35 {
-                    for form in local.companions(p, seed + i as u64, controls) {
-                        let room = match boundary {
-                            Some(b) => b.inside_distance(form.center)?,
-                            None => edge_distance(frame, form.center),
-                        };
-                        if room > form.length.max(form.width) * 1.65 {
-                            forms.push(Arc::new(form));
+                .any(|parent| parent.id == p.parent);
+            let p_draw = Chance::for_seed(seed, "landform.regional").about(&p.id.to_bytes());
+            if is_new_subprovince && p_draw.unit([0., 0.]) < controls.density {
+                let mut local = Form::new(p, p_draw.seed() as u32 as u64, regional_controls);
+                local.length = local.length.min(max_radius * 1.4).max(ctx.spacing_m * 3.);
+                local.width = local.width.min(max_radius).max(ctx.spacing_m * 1.5);
+                local.height = controls.prominence * p_draw.between([1., 0.], [prom_lo, prom_hi]);
+                if !forms.iter().any(|f| f.id == local.id) {
+                    let room = match boundary {
+                        Some(b) => b.inside_distance(local.center)?,
+                        None => edge_distance(frame, local.center),
+                    };
+                    if room > local.length.max(local.width) * 1.35 {
+                        construction::framework(
+                            kernel,
+                            &mut local,
+                            p,
+                            p_draw.seed() as u32 as u64,
+                        )?;
+                        for mut comp in
+                            local.companions(p, p_draw.seed() as u32 as u64, regional_controls)
+                        {
+                            comp.length = comp.length.min(max_radius).max(ctx.spacing_m * 2.);
+                            comp.width = comp.width.min(max_radius * 0.8).max(ctx.spacing_m * 1.5);
+                            let c_room = match boundary {
+                                Some(b) => b.inside_distance(comp.center)?,
+                                None => edge_distance(frame, comp.center),
+                            };
+                            if c_room > comp.length.max(comp.width) * 1.55 {
+                                let comp_key = (p_draw.seed() as u32 as u64) ^ (comp.id.0 as u64);
+                                construction::framework(kernel, &mut comp, p, comp_key)?;
+                                candidates.push(comp);
+                            }
                         }
+                        candidates.push(local);
                     }
-                    forms.push(Arc::new(local));
                 }
             }
+
+            // Secondary regional landforms on open un-featured ground inside terrestrial provinces.
+            let Some(clipped) = kernel
+                .clip_by_rect(&p.geometry, frame)?
+                .and_then(atlas_map::regions::polygon)
+            else {
+                continue;
+            };
+            let area = kernel.area(&clipped)?;
+            let min_area_m2 = ctx.least_region_km2 * 1e6 * 2.5;
+            if area < min_area_m2 {
+                continue;
+            }
+            let mask = kernel.prepare_area(&clipped)?;
+            let clip_bounds = kernel.bounds(&clipped)?;
+            let target_count =
+                ((area / (ctx.span_m * ctx.span_m * 0.22)).sqrt().ceil() as usize).clamp(1, 3);
+            let clear_radius = (ctx.span_m * 0.14).max(ctx.spacing_m * 6.);
+            for k in 0..target_count {
+                let site = p_draw.nth(10 + k as i32);
+                if site.unit([0., 0.]) >= controls.density * 0.85 {
+                    continue;
+                }
+                let mut picked = None;
+                for attempt in 0..14 {
+                    let q = crate::spatial::at(
+                        clip_bounds,
+                        site.unit([attempt as f64, 1.]),
+                        site.unit([attempt as f64, 2.]),
+                    );
+                    if !mask.covers(&Geometry::Point {
+                        coordinates: Position::XY(q),
+                    })? {
+                        continue;
+                    }
+                    let too_close = forms.iter().any(|f| {
+                        (f.center[0] - q[0]).hypot(f.center[1] - q[1])
+                            < (f.width.min(max_radius) + clear_radius * 0.5)
+                    }) || candidates
+                        .iter()
+                        .any(|f| (f.center[0] - q[0]).hypot(f.center[1] - q[1]) < clear_radius);
+                    if !too_close {
+                        picked = Some(q);
+                        break;
+                    }
+                }
+                let Some(center) = picked else {
+                    continue;
+                };
+                let radius = (ctx.span_m * site.between([3., 0.], [0.045, 0.12]))
+                    .min(max_radius)
+                    .max(ctx.spacing_m * 2.5);
+                let room = match boundary {
+                    Some(b) => b.inside_distance(center)?,
+                    None => edge_distance(frame, center),
+                };
+                if room <= radius * 1.45 {
+                    continue;
+                }
+                let kind = Self::regional_secondary_shape(p.crust, site);
+                let id = Id::v5(
+                    p.id,
+                    &[b"regional secondary".as_slice(), &(k as u64).to_be_bytes()].concat(),
+                );
+                let height = controls.prominence * site.between([4., 0.], [prom_lo, prom_hi]);
+                let length = radius
+                    * if kind.linear() {
+                        site.between([5., 0.], [1.3, 2.1])
+                    } else {
+                        1.
+                    };
+                let width = radius
+                    * if kind.linear() {
+                        site.between([6., 0.], [0.35, 0.65])
+                    } else {
+                        site.between([6., 0.], [0.7, 1.1])
+                    };
+                let bearing = p.bearing + site.signed([7., 0.]) * 0.85;
+                let mut form = Form {
+                    framework: None,
+                    id,
+                    kind,
+                    center,
+                    bearing,
+                    length,
+                    width,
+                    asymmetry: controls.asymmetry,
+                    height,
+                    ridges: Graph::default(),
+                    pinned: false,
+                };
+                if kind.linear() {
+                    let root = Node {
+                        id,
+                        position: center,
+                    };
+                    let steps = 3u8;
+                    for dir in 0..2 {
+                        form.branch(
+                            root.clone(),
+                            bearing + dir as f64 * PI,
+                            (length * 0.5) / f64::from(steps),
+                            (site.seed() as u32 as u64) ^ dir as u64,
+                            steps,
+                        );
+                    }
+                }
+                construction::framework(kernel, &mut form, p, site.seed() as u32 as u64)?;
+                candidates.push(form);
+            }
         }
-        Ok(Self { forms })
+        let allocated = construction::allocate(candidates, &forms);
+        Ok(Self { forms: allocated })
+    }
+
+    fn regional_secondary_shape(crust: Crust, site: Chance) -> Shape {
+        let r = site.unit([8., 0.]);
+        match crust {
+            Crust::Volcanic => {
+                if r < 0.45 {
+                    Shape::CinderCone
+                } else if r < 0.75 {
+                    Shape::Volcano
+                } else {
+                    Shape::Escarpment
+                }
+            }
+            Crust::Sedimentary => {
+                if r < 0.35 {
+                    Shape::Cuesta
+                } else if r < 0.7 {
+                    Shape::Mesa
+                } else {
+                    Shape::Escarpment
+                }
+            }
+            Crust::Shield => {
+                if r < 0.45 {
+                    Shape::Inselberg
+                } else if r < 0.8 {
+                    Shape::StructuralDome
+                } else {
+                    Shape::Escarpment
+                }
+            }
+            Crust::Metamorphic => {
+                if r < 0.45 {
+                    Shape::Range
+                } else if r < 0.75 {
+                    Shape::FoldBelt
+                } else {
+                    Shape::Escarpment
+                }
+            }
+            _ => Shape::Inselberg,
+        }
     }
 }

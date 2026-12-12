@@ -114,9 +114,42 @@ fn sub_grid_points(corners: [Point; 4], ids: [usize; 4], n_q: usize) -> Vec<Poin
     pts
 }
 
+fn nonzero(v: f64, scale: f64) -> f64 {
+    let eps = 1e-12 * scale.max(1.);
+    if v.abs() < eps {
+        -eps
+    } else {
+        v
+    }
+}
+
+/// Canonical linear interpolation along coarse edge `(a, b)` that yields identical values
+/// regardless of traversal direction and never lands on exact `0.0`.
+fn canonical_linear_edge(a: usize, b: usize, va: f64, vb: f64, n_q: usize) -> Vec<f64> {
+    let (v_lo, v_hi, rev) = if a < b {
+        (va, vb, false)
+    } else {
+        (vb, va, true)
+    };
+    let scale = v_lo.abs().max(v_hi.abs());
+    (0..=n_q)
+        .map(|k| {
+            let kf = if rev { n_q - k } else { k };
+            if kf == 0 {
+                return v_lo;
+            }
+            if kf == n_q {
+                return v_hi;
+            }
+            nonzero(mix(v_lo, v_hi, kf as f64 / n_q as f64), scale)
+        })
+        .collect()
+}
+
 fn upsample_1d(knots: &[f64], target_n: usize, reverse: bool) -> Vec<f64> {
     let base_n = (knots.len() - 1).max(1);
     let step = (target_n / base_n).max(1);
+    let scale = knots.iter().fold(0.0_f64, |m, &v| m.max(v.abs()));
     (0..=target_n)
         .map(|k| {
             let kf = if reverse { target_n - k } else { k };
@@ -127,7 +160,7 @@ fn upsample_1d(knots: &[f64], target_n: usize, reverse: bool) -> Vec<f64> {
             let pos = (u * base_n as f64).clamp(0., base_n as f64);
             let idx = (pos.floor() as usize).min(base_n.saturating_sub(1));
             let frac = pos - idx as f64;
-            mix(knots[idx], knots[idx + 1], frac)
+            nonzero(mix(knots[idx], knots[idx + 1], frac), scale)
         })
         .collect()
 }
@@ -280,9 +313,7 @@ impl<'a> AdaptiveLevel<'a> {
         if n_e <= 1 {
             return Ok((
                 1,
-                (0..=n_q)
-                    .map(|k| mix(self.values[a], self.values[b], k as f64 / n_q as f64))
-                    .collect(),
+                canonical_linear_edge(a, b, self.values[a], self.values[b], n_q),
             ));
         }
         let (lo, hi, rev) = if a < b { (a, b, false) } else { (b, a, true) };
@@ -303,9 +334,7 @@ impl<'a> AdaptiveLevel<'a> {
         if !edge.crosses {
             return Ok((
                 1,
-                (0..=n_q)
-                    .map(|k| mix(self.values[a], self.values[b], k as f64 / n_q as f64))
-                    .collect(),
+                canonical_linear_edge(a, b, self.values[a], self.values[b], n_q),
             ));
         }
         Ok((n_e, upsample_1d(&edge.knots, n_q, rev)))
@@ -617,9 +646,7 @@ impl<'a, S> AdaptivePlaces<'a, S> {
         };
         if n_e <= 1 || self.grown.place_at(a) == self.grown.place_at(b) {
             let (va, vb) = (sign_at(a), sign_at(b));
-            return Ok((0..=n_q)
-                .map(|k| mix(va, vb, k as f64 / n_q as f64))
-                .collect());
+            return Ok(canonical_linear_edge(a, b, va, vb, n_q));
         }
         let (lo, hi, rev) = if a < b { (a, b, false) } else { (b, a, true) };
         if !self.edges.contains_key(&(lo, hi)) {
@@ -941,7 +968,7 @@ fn canonical_side_crossing(grid: &SubGrid<'_>, side: usize, k_lo: usize) -> Poin
     let (ca, cb) = side_coarse_endpoints(grid.ids, side);
     let (lo, hi) = if ca < cb { (idx0, idx1) } else { (idx1, idx0) };
     let (vl, vh) = (grid.vals[lo], grid.vals[hi]);
-    let t = (vl / (vl - vh)).clamp(0., 1.);
+    let t = (vl / (vl - vh)).clamp(1e-5, 1. - 1e-5);
     let (p, q) = (grid.pts[lo], grid.pts[hi]);
     [p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1])]
 }
@@ -967,11 +994,24 @@ impl SideFilter {
                 drop.push(key);
             }
         }
+        let mut crossings = Vec::with_capacity(n_e);
         for j in 0..n_e {
-            on_side.push(point_key(canonical_side_crossing(grid, side, j * step)));
+            let k0 = j * step;
+            let k1 = (k0 + step).min(grid.n_q);
+            let v0 = grid.vals[side_grid_index(grid.n_q, side, k0)];
+            let v1 = grid.vals[side_grid_index(grid.n_q, side, k1)];
+            if (v0 > 0.) != (v1 > 0.) {
+                let ck = point_key(canonical_side_crossing(grid, side, k0));
+                on_side.push(ck);
+                crossings.push(ck);
+            }
         }
+        crossings.sort_unstable();
+        crossings.dedup();
         drop.sort_unstable();
         drop.dedup();
+        // Never drop a real canonical side crossing that happens to coincide with a sub-knot.
+        drop.retain(|k| crossings.binary_search(k).is_err());
         on_side.sort_unstable();
         on_side.dedup();
         Some(Self { drop, on_side })
@@ -984,11 +1024,25 @@ impl SideFilter {
     }
 }
 
+fn open_signed_area(open: &[Point]) -> f64 {
+    let n = open.len();
+    if n < 3 {
+        return 0.;
+    }
+    (0..n)
+        .map(|i| {
+            let a = open[i];
+            let b = open[(i + 1) % n];
+            a[0] * b[1] - b[0] * a[1]
+        })
+        .sum()
+}
+
 fn simplify_ring_sides(open: &[Point], filters: &[SideFilter]) -> Vec<Point> {
     let mut ring = open.to_vec();
     loop {
         let n = ring.len();
-        if n <= 3 {
+        if n < 3 {
             break;
         }
         let mut next_ring = Vec::with_capacity(n);
@@ -997,7 +1051,7 @@ fn simplify_ring_sides(open: &[Point], filters: &[SideFilter]) -> Vec<Point> {
             let prev = point_key(ring[(i + n - 1) % n]);
             let curr = point_key(ring[i]);
             let next = point_key(ring[(i + 1) % n]);
-            if n - dropped > 3 && filters.iter().any(|f| f.drops(prev, curr, next)) {
+            if filters.iter().any(|f| f.drops(prev, curr, next)) {
                 dropped += 1;
             } else {
                 next_ring.push(ring[i]);
@@ -1028,18 +1082,22 @@ fn emit_coalesced_quad(grid: &SubGrid<'_>, outline: &mut Outline) -> Result<(), 
     let filters: Vec<SideFilter> = (0..4)
         .filter_map(|side| SideFilter::of_side(grid, side))
         .collect();
-    for ring in local.rings()? {
-        if ring.len() <= 3 {
-            continue;
-        }
-        let open = &ring[..ring.len() - 1];
-        if filters.is_empty() {
-            outline.face(open);
-            continue;
-        }
-        let kept = simplify_ring_sides(open, &filters);
-        if kept.len() >= 3 {
-            outline.face(&kept);
+    for walk in local.rings()? {
+        for ring in crate::hydrology::simple(walk) {
+            if ring.len() <= 3 {
+                continue;
+            }
+            let open = &ring[..ring.len() - 1];
+            if filters.is_empty() {
+                if open_signed_area(open).abs() > 1e-12 {
+                    outline.face(open);
+                }
+                continue;
+            }
+            let kept = simplify_ring_sides(open, &filters);
+            if kept.len() >= 3 && open_signed_area(&kept).abs() > 1e-12 {
+                outline.face(&kept);
+            }
         }
     }
     Ok(())
@@ -1118,7 +1176,7 @@ fn sub_crossing(grid: &SubGrid<'_>, a: usize, b: usize) -> Point {
         (b, a)
     };
     let (vl, vh) = (grid.vals[lo], grid.vals[hi]);
-    let t = (vl / (vl - vh)).clamp(0., 1.);
+    let t = (vl / (vl - vh)).clamp(1e-5, 1. - 1e-5);
     let (p, q) = (grid.pts[lo], grid.pts[hi]);
     [p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1])]
 }

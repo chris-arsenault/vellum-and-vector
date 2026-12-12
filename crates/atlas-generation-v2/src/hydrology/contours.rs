@@ -60,15 +60,36 @@ fn key(p: Point) -> Key {
 /// in each direction and cancels, and the edges left chain into the rings of the union.
 #[derive(Default)]
 pub(crate) struct Outline {
-    edges: std::collections::BTreeMap<(Key, Key), (Point, Point)>,
+    edges: std::collections::BTreeMap<(Key, Key), (Point, Point, usize)>,
 }
 impl Outline {
     pub(crate) fn face(&mut self, ring: &[Point]) {
-        for (i, &a) in ring.iter().enumerate() {
-            let b = ring[(i + 1) % ring.len()];
-            let (ka, kb) = (key(a), key(b));
-            if ka != kb && self.edges.remove(&(kb, ka)).is_none() {
-                self.edges.insert((ka, kb), (a, b));
+        let mut clean: Vec<(Key, Point)> = Vec::with_capacity(ring.len());
+        for &p in ring {
+            let k = key(p);
+            if clean.last().is_none_or(|(prev, _)| *prev != k) {
+                clean.push((k, p));
+            }
+        }
+        while clean.len() > 1 && clean.first().unwrap().0 == clean.last().unwrap().0 {
+            clean.pop();
+        }
+        if clean.len() < 3 {
+            return;
+        }
+        for i in 0..clean.len() {
+            let (ka, a) = clean[i];
+            let (kb, b) = clean[(i + 1) % clean.len()];
+            if let Some(entry) = self.edges.get_mut(&(kb, ka)) {
+                entry.2 -= 1;
+                if entry.2 == 0 {
+                    self.edges.remove(&(kb, ka));
+                }
+            } else {
+                self.edges
+                    .entry((ka, kb))
+                    .and_modify(|entry| entry.2 += 1)
+                    .or_insert((a, b, 1));
             }
         }
     }
@@ -76,11 +97,11 @@ impl Outline {
     /// turns as far left as it can, so it closes around its own inside.
     pub(crate) fn rings(self) -> Result<Vec<Vec<Point>>, String> {
         let mut leaving = Leaving::new();
-        for ((ka, kb), (from, to)) in self.edges {
-            leaving
-                .entry(ka)
-                .or_default()
-                .push(Edge { end: kb, from, to });
+        for ((ka, kb), (from, to, count)) in self.edges {
+            let entry = leaving.entry(ka).or_default();
+            for _ in 0..count {
+                entry.push(Edge { end: kb, from, to });
+            }
         }
         let mut rings = vec![];
         while let Some(start) = leaving.keys().next().copied() {
@@ -176,7 +197,7 @@ fn take(leaving: &mut Leaving, at: Key, heading: Option<Point>) -> Option<Edge> 
 /// A closed walk split into simple rings wherever it passes a vertex twice. A region whose
 /// hole touches its outside at a point is walked as one loop through that point; the loop
 /// between the two passes is the hole, the rest the shell.
-fn simple(walk: Vec<Point>) -> Vec<Vec<Point>> {
+pub(crate) fn simple(walk: Vec<Point>) -> Vec<Vec<Point>> {
     let mut rings = vec![];
     let mut path: Vec<Point> = vec![];
     let mut seen = std::collections::BTreeMap::<Key, usize>::new();

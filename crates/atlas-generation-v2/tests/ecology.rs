@@ -76,6 +76,7 @@ fn islands() -> Terrain {
         anchors: vec![],
         grades: vec![],
         parent: None,
+        baked_parent: None,
     }
 }
 /// The islands on one rock, so under one air they hold one regime and only the strait

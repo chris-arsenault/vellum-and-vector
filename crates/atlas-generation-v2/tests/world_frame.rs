@@ -28,12 +28,51 @@ fn poles_retain_longitude_and_only_longitude_wraps() {
 
 #[test]
 fn hierarchy_and_selected_quality_both_control_the_physical_sampling() {
-    let standard = Scale::default().child(6e11, 1, None);
-    let fine = Scale::default().child(6e11, 1, Some(Quality::Fine));
-    assert!((standard.cell_area(None) / 1e6 - 10.).abs() < 1e-6);
+    use atlas_generation_v2::scale::{ScaleBand, ScaleContext};
+    let standard = Scale::default().child(7.2e11, 1, None);
+    let fine = Scale::default().child(7.2e11, 1, Some(Quality::Fine));
+    assert!((standard.cell_area(None) / 1e6 - 8.).abs() < 1e-6);
     assert!((standard.cell_area(None) / fine.cell_area(None) - 4.).abs() < 1e-6);
-    let nested = fine.child(6e11, 2, None);
-    assert!(nested.level >= fine.level + 2 && nested.spacing(None) < fine.spacing(None) / 6.);
+    let nested = fine.child(2.88e10, 1, None);
+    assert!(nested.level > fine.level && nested.spacing(None) < fine.spacing(None) / 4.);
+
+    // Continuous physical-extent spacing: a 200x150 km province jumped directly from World
+    // gets the exact same base spacing and ScaleBand as one stepped through Country.
+    let province = Bounds(0., 0., 200_000., 150_000.);
+    let direct = Scale::default().child(200_000. * 150_000., 1, None);
+    let stepped = standard.child(200_000. * 150_000., 1, None);
+    assert!(
+        (direct.measures(province, None).spacing - stepped.measures(province, None).spacing).abs()
+            < 1e-6
+    );
+
+    let country_ctx = ScaleContext::of(
+        Bounds(0., 0., 1_000_000., 720_000.),
+        standard,
+        None,
+        true,
+        Some(20_000.),
+    );
+    let province_ctx = ScaleContext::of(
+        province,
+        stepped,
+        None,
+        true,
+        Some(country_ctx.least_region_km2),
+    );
+    let local_ctx = ScaleContext::of(
+        Bounds(0., 0., 40_000., 30_000.),
+        stepped.child(1.2e9, 1, None),
+        None,
+        true,
+        Some(province_ctx.least_region_km2),
+    );
+    assert_eq!(country_ctx.band, ScaleBand::Country);
+    assert_eq!(province_ctx.band, ScaleBand::Province);
+    assert_eq!(local_ctx.band, ScaleBand::Local);
+    assert!(country_ctx.least_region_km2 < 20_000.);
+    assert!(province_ctx.least_region_km2 < country_ctx.least_region_km2 * 0.5);
+    assert!(local_ctx.least_region_km2 < province_ctx.least_region_km2 * 0.5);
 }
 
 #[test]

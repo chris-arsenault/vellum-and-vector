@@ -409,7 +409,7 @@ fn through_middle(
 fn crossing(mesh: &Lattice, values: &[f64], a: usize, b: usize) -> Point {
     let (lo, hi) = if a < b { (a, b) } else { (b, a) };
     let (vl, vh) = (values[lo], values[hi]);
-    let t = (vl / (vl - vh)).clamp(0., 1.);
+    let t = (vl / (vl - vh)).clamp(1e-5, 1. - 1e-5);
     let (p, q) = (mesh.points[lo], mesh.points[hi]);
     [p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1])]
 }
@@ -450,15 +450,35 @@ fn warped(
             side.reverse();
         }
         side.pop();
-        out.extend(side.into_iter().map(|p| warp_point(mesh, warp, *pull, p)));
+        out.extend(
+            side.into_iter()
+                .map(|p| warp_point(mesh, warp, *pull, fields.fine_warp.as_ref(), detail, p)),
+        );
     }
     out
 }
 
-fn warp_point(mesh: &Lattice, warp: &Warp, pull: f64, p: Point) -> Point {
+fn warp_point(
+    mesh: &Lattice,
+    warp: &Warp,
+    pull: f64,
+    fine_warp: Option<&(Warp, f64)>,
+    detail: Option<&DetailMap>,
+    p: Point,
+) -> Point {
     let hold = mesh.hold(p, HOLD_REACH * pull);
-    let [de, dn] = warp.pull(p);
-    [p[0] + hold * pull * de, p[1] + hold * pull * dn]
+    let [mut de, mut dn] = warp.pull(p).map(|v| hold * pull * v);
+    if let (Some((fw, fp)), Some(d)) = (fine_warp, detail) {
+        let ratio = (d.at(p) / mesh.step.max(1e-3)).clamp(0., 1.);
+        let share = (1. - ratio).clamp(0., 1.);
+        if share > 0. {
+            let [fe, fn_] = fw.pull(p);
+            let scale = hold * (*fp) * share;
+            de += scale * fe;
+            dn += scale * fn_;
+        }
+    }
+    [p[0] + de, p[1] + dn]
 }
 
 #[cfg(test)]

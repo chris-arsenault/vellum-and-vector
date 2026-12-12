@@ -211,4 +211,41 @@ impl Fractal {
         }
         sum / self.weight_sum
     }
+    /// Exact band-pass difference `sample(point, fine_span) - sample(point, coarse_span)`,
+    /// skipping octaves whose roll-off weights are identical at both spans.
+    pub fn sample_band(&self, point: [f64; 2], fine_span: f64, coarse_span: f64) -> f64 {
+        if coarse_span <= fine_span {
+            return 0.;
+        }
+        let [x, y] = point;
+        let mut sum = 0.;
+        for o in &self.octaves {
+            let p_fine = if fine_span == 0. {
+                1.
+            } else {
+                (o.field.length / (2. * fine_span) - 1.).clamp(0., 1.)
+            };
+            if p_fine == 0. {
+                break;
+            }
+            let p_coarse = (o.field.length / (2. * coarse_span) - 1.).clamp(0., 1.);
+            let w_diff =
+                p_fine * p_fine * (3. - 2. * p_fine) - p_coarse * p_coarse * (3. - 2. * p_coarse);
+            if w_diff == 0. {
+                continue;
+            }
+            let (s, c) = o.rotation;
+            let v = o
+                .field
+                .sample([c * x - s * y + o.offset[0], s * x + c * y + o.offset[1]])
+                .value;
+            let value = match self.shape {
+                FractalShape::Fbm => v,
+                FractalShape::Turbulence => v.abs(),
+                FractalShape::Ridges => (1. - v.abs()).max(0.).powi(2),
+            };
+            sum += value * o.weight * w_diff;
+        }
+        sum / self.weight_sum
+    }
 }

@@ -554,8 +554,8 @@ fn publish_spec(
             } else {
                 0
             },
-            next_area: (e - w) * (n - s) / 7.0,
-            subdivision: 7.0,
+            next_area: (e - w) * (n - s) / 25.0,
+            subdivision: 25.0,
             minimum_width: 1e-6,
             enabled: spec.profile != Profile::Local,
         },

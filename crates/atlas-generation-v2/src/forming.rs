@@ -207,6 +207,8 @@ fn form_inner<S>(
 pub(crate) struct Fields {
     pace: Option<Noise>,
     warp: Option<(Warp, f64)>,
+    /// Optional sub-mesh warp active inside `DetailMap` trigger bands (`detail.max_octaves() > 0`).
+    fine_warp: Option<(Warp, f64)>,
     /// Draws for the lattice's jitter and scattered seeds, by world position.
     jitter: Chance,
     scatter: Chance,
@@ -234,9 +236,21 @@ impl Fields {
                 style.warp.strength.min(WARP_SLOPE * style.warp.scale_m),
             )
         });
+        let fine_warp = style
+            .detail
+            .filter(|d| d.max_octaves() > 0 && style.warp.strength > 0. && mesh_m > 0.)
+            .map(|d| {
+                let fine_octaves = (d.max_octaves() as usize).clamp(1, WARP_SWELLS as usize);
+                let fine_pull = (style.warp.strength * 0.35).min(WARP_SLOPE * 0.5 * mesh_m);
+                (
+                    Warp::new([chance.nth(5), chance.nth(6)], mesh_m, fine_octaves),
+                    fine_pull,
+                )
+            });
         Self {
             pace,
             warp,
+            fine_warp,
             jitter: Chance::for_seed(style.seed, "forming lattice"),
             scatter: chance.nth(4),
         }
@@ -280,5 +294,115 @@ mod tests {
             }
             assert!(most < 5., "{octaves} swells: steepest {most:.2}");
         }
+    }
+
+    #[test]
+    fn adaptive_forming_closes_cleanly_at_dense_transitions_and_adds_fine_warp_detail() {
+        use crate::detail::{DetailMap, DetailTrigger};
+        use crate::scale::WorldFrame;
+        use atlas_gis::geometry::NativeGeos;
+        use atlas_map::{regions::rectangle, Bounds, Id};
+
+        let k = NativeGeos::new(0.01).unwrap();
+        let frame = Bounds(0., 0., 10_000., 10_000.);
+        let area = rectangle(frame);
+        let world = WorldFrame {
+            bounds: frame,
+            geography: None,
+        };
+        // Dense narrow triggers intersecting the middle seam to exercise mixed n_q / side_n=1
+        // transitions and exact-midpoint crossings.
+        let triggers = vec![
+            DetailTrigger::path(vec![[5_000., 0.], [5_000., 10_000.]], 0.),
+            DetailTrigger::path(vec![[0., 5_000.], [10_000., 5_000.]], 0.),
+            DetailTrigger::disc([5_000., 5_000.], 1_500.),
+        ];
+        let uniform_detail = DetailMap::uniform(frame, 1_000.);
+        let fine_detail = DetailMap::build(world, frame, 1_000., 8, triggers);
+
+        // 1. Stress AdaptiveLevel across symmetric zero-crossings on coarse/fine boundaries.
+        let level_field = |p: Point| {
+            let d = (p[0] - 5_000.) + 600. * (p[1] / 1_400.).sin();
+            Ok(d)
+        };
+        let contour = Contour {
+            level: 0.,
+            above: true,
+            mesh_m: 1_000.,
+        };
+        let edge_fine = Edge::of_detail(42, "adaptive level test", &fine_detail);
+        let leveled = level(&k, &area, &level_field, contour, &edge_fine)
+            .expect("adaptive level must close cleanly without unclosed-outline errors")
+            .expect("level must cover half the frame");
+        let leveled_area = k.area(&leveled).unwrap();
+        assert!(
+            (leveled_area - 5e7).abs() < 1e7,
+            "unexpected leveled area: {leveled_area}"
+        );
+
+        // 2. Stress AdaptivePlaces across symmetric seeds + triple junction + narrow parts,
+        //    and confirm fine_warp adds geometric boundary detail inside trigger bands.
+        let seeds = vec![
+            Seed {
+                cause: Some(Id::from_name("a")),
+                at: [2_500., 5_000.],
+                km2: 0.,
+                reach_m: f64::INFINITY,
+            },
+            Seed {
+                cause: Some(Id::from_name("b")),
+                at: [7_500., 5_000.],
+                km2: 0.,
+                reach_m: f64::INFINITY,
+            },
+            Seed {
+                cause: Some(Id::from_name("c")),
+                at: [5_000., 8_200.],
+                km2: 0.,
+                reach_m: f64::INFINITY,
+            },
+        ];
+        let run_places = |dm: &DetailMap| -> Vec<Place> {
+            let style = Style {
+                seed: 713,
+                purpose: "adaptive places test",
+                mesh_m: 1_000.,
+                detail: Some(dm),
+                pace: Swell {
+                    strength: 0.,
+                    scale_m: 0.,
+                },
+                warp: Swell {
+                    strength: 240.,
+                    scale_m: 2_500.,
+                },
+                sample: &|p: Point| Ok((p[0] > 5_000.) as u8),
+                favour: &|_| 1.,
+                toll: &|a: &u8, b: &u8| if a != b { 600. } else { 0. },
+                drag: None,
+                seeds: seeds.clone(),
+                scattered: None,
+                extent: Extent::Partition { least_km2: 0. },
+            };
+            let ground = Ground {
+                area: &area,
+                parts: std::slice::from_ref(&area),
+            };
+            form(&k, &ground, &style)
+                .expect("adaptive form must close cleanly without unclosed-outline errors")
+        };
+        let coarse_places = run_places(&uniform_detail);
+        let fine_places = run_places(&fine_detail);
+        assert_eq!(coarse_places.len(), 3);
+        assert_eq!(fine_places.len(), 3);
+        let perimeter = |places: &[Place]| -> f64 {
+            places.iter().map(|p| k.length(&p.geometry).unwrap()).sum()
+        };
+        assert!(
+            perimeter(&fine_places) > perimeter(&coarse_places),
+            "fine warp inside DetailMap trigger bands should increase boundary richness: fine={} vs coarse={}",
+            perimeter(&fine_places),
+            perimeter(&coarse_places)
+        );
     }
 }

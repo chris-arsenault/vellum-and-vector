@@ -24,7 +24,7 @@ mod reshaping;
 mod water;
 mod water_forms;
 mod work;
-pub(crate) use contours::{polygons_of, Outline};
+pub(crate) use contours::{polygons_of, simple, Outline};
 pub use ice::*;
 pub use network::*;
 pub use reshaping::*;

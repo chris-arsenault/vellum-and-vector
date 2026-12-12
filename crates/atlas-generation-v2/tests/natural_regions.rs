@@ -82,6 +82,7 @@ fn continent(range: bool) -> Terrain {
         anchors: vec![],
         grades: vec![],
         parent: None,
+        baked_parent: None,
     }
 }
 /// Mild everywhere; rain falls from 1,500 mm in the west toward the east against a demand

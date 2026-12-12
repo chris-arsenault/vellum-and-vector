@@ -216,8 +216,8 @@ pub(crate) fn descriptor(
         profile: request.profile.name().into(),
         region_scale: RegionScale {
             level: 0,
-            next_area: (e - w) * (n - s) / 7.0,
-            subdivision: 7.0,
+            next_area: (e - w) * (n - s) / atlas_generation_v2::scale::REGION_SUBDIVISION,
+            subdivision: atlas_generation_v2::scale::REGION_SUBDIVISION,
             minimum_width: precision,
             enabled: false,
         },

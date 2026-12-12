@@ -178,6 +178,7 @@ fn deep_water_has_offset_crests_transform_cuts_and_quiet_floor() {
         grades: vec![],
         anchors: vec![],
         parent: None,
+        baked_parent: None,
     };
     let surface = terrain.evaluator(&k).unwrap();
     let ridge = crests.iter().max_by_key(|b| b.axis.len()).unwrap();
@@ -260,6 +261,7 @@ fn a_platform_and_an_impact_have_distinct_interior_sections() {
         grades: vec![],
         anchors: vec![],
         parent: None,
+        baked_parent: None,
     };
     let terrain = build(table.clone());
     let surface = terrain.evaluator(&k).unwrap();
@@ -347,6 +349,7 @@ fn the_same_bent_trace_produces_a_range_or_a_rift_floor_and_changes_offshore_dep
             grades: vec![],
             anchors: vec![],
             parent: None,
+            baked_parent: None,
         }
     };
     let arc = build(Corridor::Margin);

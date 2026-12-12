@@ -34,7 +34,21 @@ pub(super) fn apply(d: &mut Draft, edit: Edit, previous_settings: &Settings) -> 
     // Generation pauses after each stage. A change keeps the stage it changes and returns
     // every later stage to pending; running the next stage is a change of its own.
     let stages = d.stage().process_stages();
-    d.settings.through = reach_after(d, &edit).min(stages.len());
+    let requested = reach_after(d, &edit).min(stages.len());
+    let limit = d.stage().parent_stage_limit();
+    if matches!(edit, Edit::Advance) && requested > limit {
+        let missing = stages.get(limit).map_or("the next stage", |(n, _)| *n);
+        return Err(error(format!(
+            "Run '{missing}' on the parent map before advancing this refined map"
+        )));
+    }
+    if matches!(edit, Edit::Rerun { .. }) && requested > limit {
+        let missing = stages.get(limit).map_or("the requested stage", |(n, _)| *n);
+        return Err(error(format!(
+            "Run '{missing}' on the parent map before rerunning through '{missing}'"
+        )));
+    }
+    d.settings.through = requested.min(limit);
     if matches!(edit, Edit::Advance) {
         return d.update_processes();
     }
