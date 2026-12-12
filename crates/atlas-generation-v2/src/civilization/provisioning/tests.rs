@@ -176,7 +176,7 @@ impl ProvisionFixture {
                 family: fam,
                 ancestry: Ancestry::Human,
                 origin: [300_000., 300_000.],
-                voice: Voice::simple("nordic", 1),
+                voice: Voice::simple(crate::languages::BaseVoice::Fjords, 1),
                 ways,
                 focus: None,
                 name: None,
@@ -190,7 +190,7 @@ impl ProvisionFixture {
             languages: vec![languages::Family {
                 id: fam,
                 homeland: [300_000., 300_000.],
-                voice: Voice::simple("nordic", 1),
+                voice: Voice::simple(crate::languages::BaseVoice::Fjords, 1),
                 homeground: languages::Homeground {
                     temperature_c: 13.,
                     rainfall_mm: 950.,

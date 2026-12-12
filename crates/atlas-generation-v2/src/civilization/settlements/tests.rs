@@ -106,7 +106,7 @@ fn make_folk(id: Id, origin: Point, family: Id, ways: Ways, openness: f64) -> Fo
         family,
         ancestry: Ancestry::Human,
         origin,
-        voice: Voice::simple("nordic", 1),
+        voice: Voice::simple(crate::languages::BaseVoice::Fjords, 1),
         ways,
         focus: None,
         name: None,
@@ -347,7 +347,7 @@ impl SettlementFixture {
                     parent: None,
                     devotion: Devotion::Ancestors,
                     origin: [200_000., 500_000.],
-                    voice: Voice::simple("nordic", 2),
+                    voice: Voice::simple(crate::languages::BaseVoice::Fjords, 2),
                     vow: false,
                     spreading: false,
                     name: None,
@@ -361,7 +361,7 @@ impl SettlementFixture {
                     parent: None,
                     devotion: Devotion::Sky,
                     origin: [600_000., 500_000.],
-                    voice: Voice::simple("nordic", 3),
+                    voice: Voice::simple(crate::languages::BaseVoice::Fjords, 3),
                     vow: false,
                     spreading: true,
                     name: None,
@@ -375,7 +375,7 @@ impl SettlementFixture {
                 languages::Family {
                     id: fam_iso,
                     homeland: [200_000., 500_000.],
-                    voice: Voice::simple("nordic", 10),
+                    voice: Voice::simple(crate::languages::BaseVoice::Fjords, 10),
                     homeground: languages::Homeground {
                         temperature_c: 14.,
                         rainfall_mm: 900.,
@@ -388,7 +388,7 @@ impl SettlementFixture {
                 languages::Family {
                     id: fam_open,
                     homeland: [600_000., 500_000.],
-                    voice: Voice::simple("mediterranean", 11),
+                    voice: Voice::simple(crate::languages::BaseVoice::Costa, 11),
                     homeground: languages::Homeground {
                         temperature_c: 14.,
                         rainfall_mm: 900.,
@@ -401,7 +401,7 @@ impl SettlementFixture {
                 languages::Family {
                     id: fam_mob,
                     homeland: [920_000., 500_000.],
-                    voice: Voice::simple("steppe", 12),
+                    voice: Voice::simple(crate::languages::BaseVoice::Wadis, 12),
                     homeground: languages::Homeground {
                         temperature_c: 12.,
                         rainfall_mm: 400.,
@@ -414,7 +414,7 @@ impl SettlementFixture {
                 languages::Family {
                     id: fam_east,
                     homeland: [2_350_000., 500_000.],
-                    voice: Voice::simple("celtic", 13),
+                    voice: Voice::simple(crate::languages::BaseVoice::Marches, 13),
                     homeground: languages::Homeground {
                         temperature_c: 14.,
                         rainfall_mm: 900.,
@@ -428,7 +428,7 @@ impl SettlementFixture {
             common_tongues: vec![CommonTongue {
                 id: common_tongue_id,
                 hub: port_seat_id,
-                voice: Voice::simple("mediterranean", 99),
+                voice: Voice::simple(crate::languages::BaseVoice::Costa, 99),
                 cause: "Port trade koine".into(),
                 geometry: rectangle(r1_b),
             }],

@@ -3,42 +3,105 @@
 //! The atlas has no phonotactic domains; this crate implements its configured grammar forms.
 mod markov;
 pub mod random;
+use atlas_catalogue::{Catalogue, CatalogueItem, CatalogueKey, Closed, Entry};
 use markov::Model;
 use random::Random;
-use serde::Deserialize;
-use std::{collections::BTreeMap, io, sync::OnceLock};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeMap,
+    io,
+    sync::{LazyLock, OnceLock},
+};
 
-#[derive(Deserialize)]
-struct Source {
-    id: String,
-    samples: String,
-    roots: String,
-    endings: String,
-    qualifiers: String,
+/// A naming culture: a speech whose place names the atlas samples.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Culture {
+    Marches,
+    Costa,
+    Fjords,
+    Wadis,
+    Isles,
 }
+/// A naming culture's corpus: the names its models learn from, and the roots, endings and
+/// qualifiers its compounds are made of.
+#[derive(Serialize, Deserialize)]
+pub struct CultureFacts {
+    #[serde(flatten)]
+    pub entry: Entry<Culture>,
+    /// Whether a root and an ending are written as two words.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub spaced: bool,
+    #[serde(deserialize_with = "atlas_catalogue::text")]
+    pub samples: &'static str,
+    #[serde(deserialize_with = "atlas_catalogue::text")]
+    pub roots: &'static str,
+    #[serde(deserialize_with = "atlas_catalogue::text")]
+    pub endings: &'static str,
+    #[serde(deserialize_with = "atlas_catalogue::text")]
+    pub qualifiers: &'static str,
+}
+impl CatalogueItem for CultureFacts {
+    type Key = Culture;
+    fn entry(&self) -> &Entry<Culture> {
+        &self.entry
+    }
+}
+impl CatalogueKey for Culture {
+    type Item = CultureFacts;
+    fn catalogue() -> &'static Catalogue<CultureFacts> {
+        &CULTURES
+    }
+}
+impl Closed for Culture {
+    const KEYS: &'static [Self] = &[
+        Self::Marches,
+        Self::Costa,
+        Self::Fjords,
+        Self::Wadis,
+        Self::Isles,
+    ];
+    fn ordinal(self) -> usize {
+        self as usize
+    }
+}
+/// The atlas's naming cultures, read from the embedded vocabulary.
+pub static CULTURES: LazyLock<Catalogue<CultureFacts>> = LazyLock::new(|| Catalogue {
+    id: "name-culture",
+    name: "Naming cultures",
+    about: "The speeches whose place names the atlas samples to name what it makes.",
+    items: &LazyLock::force(&VOCABULARY).cultures,
+});
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", bound(deserialize = "'de: 'static"))]
 struct Vocabulary {
-    cultures: Vec<Source>,
+    cultures: Vec<CultureFacts>,
+    /// The words a kind of work is named with, `|`-separated, keyed by the work. Each
+    /// row is naming vocabulary for a kind another catalogue owns, not a kind of its own.
     work_terms: BTreeMap<String, String>,
 }
-pub struct Culture {
-    pub id: String,
-    roots: Vec<String>,
-    endings: Vec<String>,
-    qualifiers: Vec<String>,
+static VOCABULARY: LazyLock<Vocabulary> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("vocabulary.json")).expect("Embedded atlas vocabulary")
+});
+/// A culture's corpus made ready to name with: its words and its trained models.
+struct Speech {
+    culture: &'static CultureFacts,
+    roots: Vec<&'static str>,
+    endings: Vec<&'static str>,
+    qualifiers: Vec<&'static str>,
     markov2: Model,
     markov3: Model,
 }
 pub struct Names {
-    pub cultures: Vec<Culture>,
-    work_terms: BTreeMap<String, Vec<String>>,
+    /// Each culture's speech, in the culture's order.
+    speech: Vec<Speech>,
+    work_terms: BTreeMap<&'static str, Vec<&'static str>>,
 }
-fn words(value: &str) -> Vec<String> {
-    value.split_whitespace().map(str::to_owned).collect()
+fn words(value: &'static str) -> Vec<&'static str> {
+    value.split_whitespace().collect()
 }
-fn choose<'a>(random: &mut Random, words: &'a [String]) -> &'a str {
-    &words[random.index(words.len())]
+fn choose<'a>(random: &mut Random, words: &[&'a str]) -> &'a str {
+    words[random.index(words.len())]
 }
 fn title_words(value: &str) -> String {
     value
@@ -54,15 +117,23 @@ fn title_words(value: &str) -> String {
         .collect::<Vec<_>>()
         .join(" ")
 }
-impl Culture {
-    fn from(source: Source) -> io::Result<Self> {
+/// The space between a root and an ending, where either culture writes them apart.
+fn separator(a: &CultureFacts, b: &CultureFacts) -> &'static str {
+    if a.spaced || b.spaced {
+        " "
+    } else {
+        ""
+    }
+}
+impl Speech {
+    fn of(culture: &'static CultureFacts) -> io::Result<Self> {
         Ok(Self {
-            id: source.id,
-            roots: words(&source.roots),
-            endings: words(&source.endings),
-            qualifiers: words(&source.qualifiers),
-            markov2: Model::train(&source.samples, 2)?,
-            markov3: Model::train(&source.samples, 3)?,
+            culture,
+            roots: words(culture.roots),
+            endings: words(culture.endings),
+            qualifiers: words(culture.qualifiers),
+            markov2: Model::train(culture.samples, 2)?,
+            markov3: Model::train(culture.samples, 3)?,
         })
     }
     fn form(&self, random: &mut Random) -> io::Result<String> {
@@ -72,7 +143,7 @@ impl Culture {
             2 => Ok(format!(
                 "{}{}{}",
                 choose(random, &self.roots),
-                if self.id == "wadis" { " " } else { "" },
+                separator(self.culture, self.culture),
                 choose(random, &self.endings)
             )),
             _ => Ok(format!(
@@ -86,27 +157,25 @@ impl Culture {
 impl Names {
     pub fn atlas() -> &'static Self {
         static NAMES: OnceLock<Names> = OnceLock::new();
-        NAMES.get_or_init(|| {
-            let vocabulary: Vocabulary = serde_json::from_str(include_str!("vocabulary.json"))
-                .expect("Embedded atlas vocabulary");
-            Self {
-                cultures: vocabulary
-                    .cultures
-                    .into_iter()
-                    .map(Culture::from)
-                    .collect::<io::Result<_>>()
-                    .expect("Atlas corpora train usable name models"),
-                work_terms: vocabulary
-                    .work_terms
-                    .into_iter()
-                    .map(|(kind, words)| (kind, words.split('|').map(str::to_owned).collect()))
-                    .collect(),
-            }
+        NAMES.get_or_init(|| Self {
+            speech: CULTURES
+                .iter()
+                .map(Speech::of)
+                .collect::<io::Result<_>>()
+                .expect("Atlas corpora train usable name models"),
+            work_terms: VOCABULARY
+                .work_terms
+                .iter()
+                .map(|(kind, words)| (kind.as_str(), words.split('|').collect()))
+                .collect(),
         })
     }
-    pub fn generate(&self, culture: &Culture, request: Request<'_>) -> io::Result<String> {
+    fn speech(&self, culture: Culture) -> &Speech {
+        &self.speech[culture.ordinal()]
+    }
+    pub fn generate(&self, culture: Culture, request: Request<'_>) -> io::Result<String> {
         let mut random = Random::new(request.seed);
-        let name = culture.form(&mut random)?;
+        let name = self.speech(culture).form(&mut random)?;
         self.finish_name(&name, &mut random, request)
     }
 
@@ -119,11 +188,8 @@ impl Names {
         voice: &VoiceSpec<'_>,
         request: Request<'_>,
     ) -> io::Result<String> {
-        let base = self.culture_by_id(voice.culture).ok_or_else(|| {
-            io::Error::other(format!("No atlas naming culture {}", voice.culture))
-        })?;
         let mut random = Random::new(request.seed);
-        let raw = self.form_voice(base, voice, &mut random)?;
+        let raw = self.form_voice(self.speech(voice.culture), voice, &mut random)?;
         let final_name = match voice.drift {
             Some(drift) => drift_phrase(&raw, drift),
             None => raw,
@@ -131,43 +197,31 @@ impl Names {
         self.finish_name(&final_name, &mut random, request)
     }
 
-    fn culture_by_id(&self, id: &str) -> Option<&Culture> {
-        self.cultures.iter().find(|c| c.id == id)
-    }
-
     fn form_voice(
         &self,
-        base: &Culture,
+        base: &Speech,
         voice: &VoiceSpec<'_>,
         random: &mut Random,
     ) -> io::Result<String> {
-        let partners: Vec<(&Culture, f64)> = voice
+        let partners: Vec<(&Speech, f64)> = voice
             .blend
             .iter()
-            .filter_map(|&(id, w)| {
-                (w > 0.0)
-                    .then(|| self.culture_by_id(id).map(|c| (c, w)))
-                    .flatten()
-            })
+            .filter(|&&(_, w)| w > 0.0)
+            .map(|&(culture, w)| (self.speech(culture), w))
             .collect();
         if partners.len() >= 2 {
             return form_blended(&partners, random);
         }
         if let Some(sub) = voice
             .substrate
-            .filter(|&id| id != base.id)
-            .and_then(|id| self.culture_by_id(id))
+            .filter(|&culture| culture != voice.culture)
+            .map(|culture| self.speech(culture))
         {
             if random.weighted(&[45.0, 55.0]).unwrap() == 0 {
-                let sep = if base.id == "wadis" || sub.id == "wadis" {
-                    " "
-                } else {
-                    ""
-                };
                 return Ok(format!(
                     "{}{}{}",
                     choose(random, &sub.roots),
-                    sep,
+                    separator(base.culture, sub.culture),
                     choose(random, &base.endings)
                 ));
             }
@@ -200,7 +254,7 @@ impl Names {
     }
 }
 
-fn form_blended(partners: &[(&Culture, f64)], random: &mut Random) -> io::Result<String> {
+fn form_blended(partners: &[(&Speech, f64)], random: &mut Random) -> io::Result<String> {
     let weights: Vec<f64> = partners.iter().map(|(_, w)| *w).collect();
     match random.weighted(&[45.0, 35.0, 20.0]).unwrap() {
         0 => {
@@ -216,15 +270,10 @@ fn form_blended(partners: &[(&Culture, f64)], random: &mut Random) -> io::Result
             let e_idx = random.weighted(&weights).unwrap_or(1 % partners.len());
             let rc = partners[r_idx].0;
             let ec = partners[e_idx].0;
-            let sep = if rc.id == "wadis" || ec.id == "wadis" {
-                " "
-            } else {
-                ""
-            };
             Ok(format!(
                 "{}{}{}",
                 choose(random, &rc.roots),
-                sep,
+                separator(rc.culture, ec.culture),
                 choose(random, &ec.endings)
             ))
         }
@@ -335,10 +384,10 @@ pub enum Drift {
 /// drift, weighted Markov blend shares for creoles/common tongues, and substrate culture
 /// for layered conquered/ancient toponymy.
 pub struct VoiceSpec<'a> {
-    pub culture: &'a str,
+    pub culture: Culture,
     pub drift: Option<Drift>,
-    pub blend: &'a [(&'a str, f64)],
-    pub substrate: Option<&'a str>,
+    pub blend: &'a [(Culture, f64)],
+    pub substrate: Option<Culture>,
 }
 
 pub struct Request<'a> {
@@ -352,9 +401,21 @@ pub struct Request<'a> {
 mod tests {
     use super::*;
     #[test]
+    fn the_cultures_keep_the_catalogue_contract_and_wadic_compounds_are_spaced() {
+        assert_eq!(atlas_catalogue::check_closed::<Culture>(), Ok(()));
+        assert_eq!(Culture::from_id("fjords"), Some(Culture::Fjords));
+        let spaced: Vec<Culture> = CULTURES
+            .iter()
+            .filter(|c| c.spaced)
+            .map(|c| c.key())
+            .collect();
+        assert_eq!(spaced, [Culture::Wadis]);
+        assert!(CULTURES.iter().all(|c| !c.entry.about.is_empty()));
+    }
+    #[test]
     fn atlas_profiles_keep_geographic_terms_and_work_vocabulary() {
         let names = Names::atlas();
-        for culture in &names.cultures {
+        for &culture in Culture::KEYS {
             let name = names
                 .generate(
                     culture,
@@ -390,13 +451,7 @@ mod tests {
     #[test]
     fn voice_evolution_blends_compounds_and_drifts_legibly() {
         let names = Names::atlas();
-        let ids: Vec<&str> = names
-            .cultures
-            .iter()
-            .take(2)
-            .map(|c| c.id.as_str())
-            .collect();
-        assert_eq!(ids.len(), 2);
+        let ids = [Culture::Marches, Culture::Costa];
 
         // 1. Blended voice is deterministic and legible.
         let blend_spec = VoiceSpec {
@@ -438,7 +493,7 @@ mod tests {
             let s = format!("conquered-{i}");
             let plain = names
                 .generate(
-                    &names.cultures[0],
+                    ids[0],
                     Request {
                         seed: &s,
                         kind: "settlement",
@@ -471,7 +526,7 @@ mod tests {
     #[test]
     fn branch_drifts_preserve_legibility() {
         let names = Names::atlas();
-        let culture = names.cultures[0].id.as_str();
+        let culture = Culture::Marches;
         for drift in [
             Drift::Lenition,
             Drift::Fortition,

@@ -343,7 +343,7 @@ impl EconomyFixture {
                 family: fam,
                 ancestry: Ancestry::Human,
                 origin: [500_000., 400_000.],
-                voice: Voice::simple("mediterranean", 1),
+                voice: Voice::simple(crate::languages::BaseVoice::Costa, 1),
                 ways,
                 focus: None,
                 name: None,

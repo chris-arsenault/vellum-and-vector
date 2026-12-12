@@ -267,7 +267,7 @@ fn compose_blended_folk(
     let mut terraces = false;
     let mut irrigation = false;
     let mut crafts: BTreeMap<Craft, f64> = BTreeMap::new();
-    let mut voice_map: BTreeMap<String, f64> = BTreeMap::new();
+    let mut voice_map: BTreeMap<BaseVoice, f64> = BTreeMap::new();
     let primary = out.get_folk(shares[0].0).unwrap();
 
     for &(cid, s) in shares {
@@ -284,7 +284,7 @@ fn compose_blended_folk(
             let e = crafts.entry(p.craft).or_insert(0.);
             *e = e.max(p.depth);
         }
-        *voice_map.entry(f.voice.culture.clone()).or_insert(0.) += s;
+        *voice_map.entry(f.voice.culture).or_insert(0.) += s;
     }
     let lsum: f64 = livings.iter().sum::<f64>().max(1e-9);
     livings.iter_mut().for_each(|v| *v /= lsum);
@@ -315,9 +315,9 @@ fn compose_blended_folk(
     (ways, (openness + 0.25).clamp(0.55, 0.95), voice)
 }
 
-fn normalize_voice_shares(map: BTreeMap<String, f64>) -> Vec<(String, f64)> {
+fn normalize_voice_shares(map: BTreeMap<BaseVoice, f64>) -> Vec<(BaseVoice, f64)> {
     let sum: f64 = map.values().sum::<f64>().max(1e-9);
-    let mut out: Vec<(String, f64)> = map.into_iter().map(|(k, v)| (k, v / sum)).collect();
+    let mut out: Vec<(BaseVoice, f64)> = map.into_iter().map(|(k, v)| (k, v / sum)).collect();
     out.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     out
 }
@@ -382,10 +382,10 @@ fn add_common_tongue(
         return Ok(());
     }
     let k = ctx.inputs.kernel;
-    let mut voice_map: BTreeMap<String, f64> = BTreeMap::new();
+    let mut voice_map: BTreeMap<BaseVoice, f64> = BTreeMap::new();
     for &(cid, s) in shares {
         if let Some(f) = out.get_folk(cid) {
-            *voice_map.entry(f.voice.culture.clone()).or_insert(0.) += s;
+            *voice_map.entry(f.voice.culture).or_insert(0.) += s;
         }
     }
     let voice_shares = normalize_voice_shares(voice_map);

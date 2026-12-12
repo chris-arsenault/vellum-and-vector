@@ -631,7 +631,7 @@ fn test_folk(
         family: Id::from_name("test family"),
         ancestry: Ancestry::Human,
         origin: [2000., 2000.],
-        voice: Voice::simple("nordic", 1),
+        voice: Voice::simple(crate::languages::BaseVoice::Fjords, 1),
         ways: Ways {
             livings: [0.6, 0.2, 0.1, 0.05, 0.05],
             pattern: Pattern::Urban,

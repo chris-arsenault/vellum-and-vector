@@ -86,7 +86,7 @@ fn make_folk(name: &str, origin: Point, gov: Governance, pattern: Pattern, seafa
         family: Id::from_name("lang"),
         ancestry: Ancestry::Human,
         origin,
-        voice: Voice::simple(crate::languages::VOICES[0], 1),
+        voice: Voice::simple(crate::languages::BaseVoice::Marches, 1),
         ways: make_ways(gov, pattern, seafaring),
         focus: None,
         name: None,

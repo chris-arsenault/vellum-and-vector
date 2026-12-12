@@ -3,6 +3,7 @@ use crate::{
     crafts::testing::{site, SHORE},
     hydrology::{HydroClimate, Outlet, OutletKind, Reach},
 };
+use atlas_catalogue::Closed;
 use atlas_gis::geometry::NativeGeos;
 use atlas_map::regions::rectangle;
 
@@ -116,7 +117,7 @@ fn speech_spreads_over_lowland_and_stops_at_a_ridge() {
             .map(|(n, h)| Family {
                 id: Id::from_name(&format!("fam-{n}")),
                 homeland: h.at,
-                voice: Voice::simple(VOICES[n], n as u64),
+                voice: Voice::simple(BaseVoice::KEYS[n], n as u64),
                 homeground: h.homeground,
                 expansion: None,
                 kept: 1.,
@@ -303,7 +304,7 @@ fn an_expansion_flows_round_a_highland_where_the_older_speech_survives() {
         .map(|(n, h)| Family {
             id: Id::from_name(&format!("exp-fam-{n}")),
             homeland: h.at,
-            voice: Voice::simple(VOICES[n], n as u64),
+            voice: Voice::simple(BaseVoice::KEYS[n], n as u64),
             homeground: h.homeground,
             expansion: None,
             kept: 1.,
@@ -371,7 +372,7 @@ fn a_strait_parts_a_family_into_branches() {
     let families = vec![Family {
         id: Id::from_name("strait-fam"),
         homeland: homes[0].at,
-        voice: Voice::simple("isles", 1),
+        voice: Voice::simple(BaseVoice::Isles, 1),
         homeground: homes[0].homeground,
         expansion: None,
         kept: 1.,

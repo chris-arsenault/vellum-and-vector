@@ -30,9 +30,9 @@ mod branches;
 mod history;
 #[cfg(test)]
 mod tests;
+mod voices;
+pub use voices::{BaseVoice, BaseVoiceFacts, Lean, BASE_VOICES};
 
-/// The five atlas naming base voices.
-pub const VOICES: [&str; 5] = ["marches", "costa", "fjords", "wadis", "isles"];
 /// Square metres of land a family's homeland stands for, before the diversity control,
 /// and how near another homeland may lie, as a share of the side of that much land.
 const LAND_PER_FAMILY_M2: f64 = 7.0e11;
@@ -109,19 +109,19 @@ impl VoiceDrift {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Voice {
-    pub culture: String,
+    pub culture: BaseVoice,
     pub seed: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drift: Option<VoiceDrift>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub blend: Vec<(String, f64)>,
+    pub blend: Vec<(BaseVoice, f64)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub substrate: Option<String>,
+    pub substrate: Option<BaseVoice>,
 }
 impl Voice {
-    pub fn simple(culture: impl Into<String>, seed: u64) -> Self {
+    pub fn simple(culture: BaseVoice, seed: u64) -> Self {
         Self {
-            culture: culture.into(),
+            culture,
             seed,
             drift: None,
             blend: vec![],
@@ -130,18 +130,18 @@ impl Voice {
     }
     pub fn drifted(&self, id: Id, cause: &BranchCause) -> Self {
         Self {
-            culture: self.culture.clone(),
+            culture: self.culture,
             seed: (id.0 >> 64) as u64,
             drift: VoiceDrift::from_branch(id, cause),
             blend: vec![],
-            substrate: self.substrate.clone(),
+            substrate: self.substrate,
         }
     }
-    pub fn blended(shares: Vec<(String, f64)>, seed: u64) -> Self {
+    pub fn blended(shares: Vec<(BaseVoice, f64)>, seed: u64) -> Self {
         let primary = shares
             .iter()
             .max_by(|a, b| a.1.total_cmp(&b.1))
-            .map_or_else(|| VOICES[0].to_owned(), |(c, _)| c.clone());
+            .map_or(BaseVoice::Marches, |&(c, _)| c);
         Self {
             culture: primary,
             seed,
@@ -812,24 +812,7 @@ pub(super) fn run_partition(
     forming::form(env.inputs.kernel, &ground, &style)
 }
 
-/// Terrain/climate affinity for each base naming voice so families tend to sound like their
-/// homeland while adjacent families still diverge.
-fn voice_affinity(voice: &str, h: &HomelandSeed) -> f64 {
-    let bump = |cond: bool, v: f64| if cond { v } else { 0. };
-    let cold = h.homeground.temperature_c < 7.;
-    let warm = h.homeground.temperature_c > 18.;
-    let dry = h.homeground.rainfall_mm < 450.;
-    let coastal = h.coast >= 0. && h.coast < 80_000.;
-    let high = h.homeground.height_m > 600.;
-    match voice {
-        "fjords" => 0.6 + bump(cold, 1.1) + bump(coastal || high, 0.5),
-        "wadis" => 0.5 + bump(dry, 1.3) + bump(warm, 0.6),
-        "costa" => 0.7 + bump(warm && !dry, 0.8) + bump(coastal, 0.6),
-        "isles" => 0.6 + bump(coastal, 1.0) + bump(!dry, 0.4),
-        _ => 0.8 + bump(!cold && !dry, 0.6) + bump(h.homeground.river, 0.5),
-    }
-}
-
+/// Each homeland's voice, drawn toward its ground and away from its neighbours' voices.
 fn assign_voices(
     homelands: &[HomelandSeed],
     neighbours: &[BTreeSet<usize>],
@@ -837,18 +820,20 @@ fn assign_voices(
 ) -> Vec<Voice> {
     let draw = Chance::for_seed(seed, "language voices");
     let mut voices: Vec<Voice> = Vec::with_capacity(homelands.len());
-    for (n, (h, nbs)) in homelands.iter().zip(neighbours).enumerate() {
-        let taken: Vec<&str> = nbs
+    for (n, (home, nbs)) in homelands.iter().zip(neighbours).enumerate() {
+        let taken: Vec<BaseVoice> = nbs
             .iter()
-            .filter_map(|&m| voices.get(m).map(|v| v.culture.as_str()))
+            .filter_map(|&m| voices.get(m).map(|v| v.culture))
             .collect();
-        let weights: Vec<f64> = VOICES
-            .iter()
-            .map(|v| voice_affinity(v, h) * if taken.contains(v) { 0.05 } else { 1. })
-            .collect();
-        let pick = ticket(draw.unit([n as f64, 1.]), &weights).unwrap_or(0);
+        let ground = voices::VoiceGround {
+            home,
+            taken: &taken,
+        };
+        let culture = draw
+            .item(&BASE_VOICES, [n as f64, 1.], &ground)
+            .map_or(BaseVoice::Marches, |v| v.entry.key);
         voices.push(Voice::simple(
-            VOICES[pick],
+            culture,
             seed ^ (n as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15),
         ));
     }

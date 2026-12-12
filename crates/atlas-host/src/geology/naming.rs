@@ -5,16 +5,17 @@
 //! language whose region holds them, a descendant of its family. Each language speaks
 //! with one of the atlas naming cultures. A name follows from the place's identity and its
 //! language, so the same map always names a place the same way.
+use atlas_catalogue::{id_of, Closed};
 use atlas_generation_v2::{
     civilization::{CultureLookup, Cultures},
     ecology::{Biota, Climate, Epithet, Family, Fixed, Rank, Taxon, Wildlife},
     gazetteer::{treatment, Offer, Treatment},
     geography::Owned as _,
     geology::Geology,
-    languages::{LanguageFamilies, LanguageLookup, Voice, VoiceDrift},
+    languages::{BaseVoice, LanguageFamilies, LanguageLookup, Voice, VoiceDrift},
 };
 use atlas_map::{spatial::SpatialKernel, Id, Position};
-use atlas_names::{Drift, Names, Request, VoiceSpec};
+use atlas_names::{Culture, Drift, Names, Request, VoiceSpec};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
@@ -302,13 +303,16 @@ impl<'a> Namer<'a> {
         voice: &Voice,
         style: &dyn Fn(&str) -> String,
     ) -> Result<Option<(String, String)>, String> {
-        let blend_refs: Vec<(&str, f64)> =
-            voice.blend.iter().map(|(c, w)| (c.as_str(), *w)).collect();
+        let blend = voice
+            .blend
+            .iter()
+            .map(|&(c, w)| Ok((speech(c)?, w)))
+            .collect::<Result<Vec<_>, String>>()?;
         let spec = VoiceSpec {
-            culture: &voice.culture,
+            culture: speech(voice.culture)?,
             drift: voice.drift.map(map_drift),
-            blend: &blend_refs,
-            substrate: voice.substrate.as_deref(),
+            blend: &blend,
+            substrate: voice.substrate.map(speech).transpose()?,
         };
         let mut drawn = (String::new(), String::new());
         for attempt in 0..RETRIES {
@@ -444,26 +448,16 @@ impl<'a> Namer<'a> {
             .voice
             .as_ref()
             .or_else(|| biota.chain(t.id).first().and_then(|l| l.voice.as_ref()))
-            .map(|v| (v.culture.clone(), v.seed));
+            .map(|v| (v.culture, v.seed));
         let found = self
             .lang_lookup
             .as_ref()
             .and_then(|f| f.first_at(t.origin))
-            .map(|f| (f.voice.culture.clone(), f.voice.seed));
+            .map(|f| (f.voice.culture, f.voice.seed));
         // A map without languages names its living things in the atlas's first culture.
-        let cultures = &Names::atlas().cultures;
         let (culture, voice_seed) = match carried.or(found) {
-            Some((id, seed)) => (
-                cultures
-                    .iter()
-                    .find(|c| c.id == id)
-                    .ok_or_else(|| format!("No atlas naming culture {id}"))?,
-                seed,
-            ),
-            None => (
-                cultures.first().ok_or("The atlas has no naming cultures")?,
-                0,
-            ),
+            Some((voice, seed)) => (speech(voice)?, seed),
+            None => (Culture::KEYS[0], 0),
         };
         let seed = format!("{voice_seed}:{}#{attempt}", t.id);
         Names::atlas()
@@ -512,6 +506,11 @@ impl<'a> Namer<'a> {
 /// A language that names places: its structured voice (base culture, drift, blend, substrate).
 struct Speaker {
     voice: Voice,
+}
+/// The naming culture that speaks a base voice: the one with the voice's id.
+fn speech(voice: BaseVoice) -> Result<Culture, String> {
+    let id = id_of(&voice);
+    Culture::from_id(&id).ok_or_else(|| format!("No atlas naming culture {id}"))
 }
 fn map_drift(d: VoiceDrift) -> Drift {
     match d {
@@ -638,7 +637,18 @@ mod tests {
     use atlas_gis::geometry::NativeGeos;
     use atlas_map::{regions::rectangle, Bounds, Id};
 
-    fn family(n: u8, culture: &str, area: Bounds) -> Family {
+    /// Every base voice a world's families start from is spoken by the naming culture of
+    /// its id, under the same name.
+    #[test]
+    fn every_base_voice_is_a_naming_culture() {
+        use atlas_catalogue::CatalogueItem;
+        for voice in languages::BASE_VOICES.iter() {
+            let culture = speech(voice.key()).unwrap();
+            assert_eq!(culture.item().name(), voice.name());
+        }
+    }
+
+    fn family(n: u8, culture: BaseVoice, area: Bounds) -> Family {
         Family {
             id: Id::v5(Id::NIL, &[n]),
             homeland: [area.0, area.1],
@@ -695,8 +705,8 @@ mod tests {
     fn individuals_take_names_of_their_own() {
         let k = NativeGeos::new(0.01).unwrap();
         let families = west_and_east(
-            family(1, "fjords", Bounds(0., 0., 1e4, 1e4)),
-            family(2, "costa", Bounds(1e5, 0., 1.1e5, 1e4)),
+            family(1, BaseVoice::Fjords, Bounds(0., 0., 1e4, 1e4)),
+            family(2, BaseVoice::Costa, Bounds(1e5, 0., 1.1e5, 1e4)),
         );
         let mut namer = Namer {
             k: &k,
@@ -853,8 +863,8 @@ mod tests {
         use atlas_generation_v2::ecology::Kingdom;
         let k = NativeGeos::new(0.01).unwrap();
         let families = west_and_east(
-            family(1, "fjords", Bounds(0., 0., 1e4, 1e4)),
-            family(2, "costa", Bounds(1e5, 0., 1.1e5, 1e4)),
+            family(1, BaseVoice::Fjords, Bounds(0., 0., 1e4, 1e4)),
+            family(2, BaseVoice::Costa, Bounds(1e5, 0., 1.1e5, 1e4)),
         );
         let herd = Id::v5(Id::NIL, b"herd");
         let mut biota = Biota::default();
@@ -960,8 +970,8 @@ mod tests {
     #[test]
     fn places_take_the_voice_of_their_ground() {
         let k = NativeGeos::new(0.01).unwrap();
-        let north = family(1, "fjords", Bounds(0., 0., 1e4, 1e4));
-        let south = family(2, "costa", Bounds(1e5, 0., 1.1e5, 1e4));
+        let north = family(1, BaseVoice::Fjords, Bounds(0., 0., 1e4, 1e4));
+        let south = family(2, BaseVoice::Costa, Bounds(1e5, 0., 1.1e5, 1e4));
         let families = west_and_east(north.clone(), south.clone());
         let namer = || Namer {
             k: &k,
@@ -976,11 +986,7 @@ mod tests {
         };
         let expect = |f: &Family, o: &Offer| {
             let names = Names::atlas();
-            let culture = names
-                .cultures
-                .iter()
-                .find(|c| c.id == f.voice.culture)
-                .unwrap();
+            let culture = speech(f.voice.culture).unwrap();
             let seed = format!("{}:{}#0", f.voice.seed, o.id);
             let word = names
                 .generate(

@@ -178,7 +178,7 @@ fn gather_spread_seeds(
                 .and_then(|id| out.get_folk(id))
                 .or_else(|| out.folk.first())
                 .map_or_else(
-                    || Voice::simple(VOICES[0], inputs.seed),
+                    || Voice::simple(BaseVoice::Marches, inputs.seed),
                     |f| f.voice.clone(),
                 );
             seeds.push(SpreadSeed {
@@ -199,7 +199,7 @@ fn gather_spread_seeds(
                     .and_then(|id| out.get_folk(id))
                     .or_else(|| out.folk.first())
                     .map_or_else(
-                        || Voice::simple(VOICES[0], inputs.seed),
+                        || Voice::simple(BaseVoice::Marches, inputs.seed),
                         |f| f.voice.clone(),
                     );
                 seeds.push(SpreadSeed {
@@ -292,10 +292,7 @@ fn add_syncretic_faiths(inputs: &CultureInputs<'_>, out: &mut Cultures) -> Resul
                 devotion: sp.devotion,
                 origin,
                 voice: Voice::blended(
-                    vec![
-                        (sp.voice.culture.clone(), 0.5),
-                        (anc.voice.culture.clone(), 0.5),
-                    ],
+                    vec![(sp.voice.culture, 0.5), (anc.voice.culture, 0.5)],
                     (sid.0 >> 64) as u64,
                 ),
                 vow: sp.vow || anc.vow,

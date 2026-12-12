@@ -294,7 +294,7 @@ fn resolve_speech(
         None => (
             inputs.lineage.own("language family", "0"),
             None,
-            Voice::simple(VOICES[0], inputs.seed),
+            Voice::simple(BaseVoice::Marches, inputs.seed),
         ),
     }
 }

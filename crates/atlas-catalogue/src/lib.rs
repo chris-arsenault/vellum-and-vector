@@ -13,22 +13,34 @@
 //!
 //! Authored values are item fields. A value computed from one item is a method on the
 //! item type. A choice that ranges over a catalogue is an associated function of its key.
-use serde::{Serialize, Serializer};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::fmt::Debug;
 
 mod id;
 pub use id::id_of;
 
-/// The standard head of every catalogue item.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+/// The standard head of every catalogue item. A catalogue loaded from an embedded file
+/// reads its entries from the same shape they serialize to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry<K> {
     /// The item's key; its serialized form is the item's id.
     pub key: K,
     /// The item's name as a reader sees it.
+    #[serde(deserialize_with = "text")]
     pub name: &'static str,
     /// What the item is, in a sentence or two; empty where the name says it.
-    #[serde(skip_serializing_if = "str::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "str::is_empty",
+        deserialize_with = "text"
+    )]
     pub about: &'static str,
+}
+
+/// Text of a catalogue loaded once from an embedded file, kept for the life of the
+/// program as its catalogue is.
+pub fn text<'de, D: Deserializer<'de>>(deserializer: D) -> Result<&'static str, D::Error> {
+    Ok(String::deserialize(deserializer)?.leak())
 }
 impl<K: Copy> Entry<K> {
     /// An entry with no description beyond its name.
@@ -79,6 +91,10 @@ pub trait Closed: CatalogueKey {
     /// The key's item.
     fn item(self) -> &'static Self::Item {
         &Self::catalogue().items[self.ordinal()]
+    }
+    /// The key whose id is `id`, such as text read from a record.
+    fn from_id(id: &str) -> Option<Self> {
+        Self::KEYS.iter().copied().find(|key| id_of(key) == id)
     }
 }
 
@@ -210,7 +226,7 @@ impl<I: CatalogueItem> Serialize for Catalogue<I> {
 mod tests {
     use super::*;
 
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
     #[serde(rename_all = "camelCase")]
     enum Tree {
         Oak,
@@ -280,6 +296,8 @@ mod tests {
     #[test]
     fn a_closed_key_finds_its_own_item() {
         assert_eq!(check_closed::<Tree>(), Ok(()));
+        assert_eq!(Tree::from_id("ash"), Some(Tree::Ash));
+        assert_eq!(Tree::from_id("Ash"), None);
         assert_eq!(Tree::Ash.item().height_m, 30.);
         assert!(Tree::Yew.item().evergreen);
         assert_eq!(Tree::Oak.item().name(), "Oak");
@@ -349,6 +367,16 @@ mod tests {
         assert_eq!(share(Tree::Oak), Some(0.25));
         assert_eq!(share(Tree::Ash), Some(0.75));
         assert_eq!(share(Tree::Yew), None);
+    }
+
+    #[test]
+    fn a_loaded_entry_reads_the_shape_it_serializes_to() {
+        let entry: Entry<Tree> =
+            serde_json::from_str(r#"{"key": "yew", "name": "Yew \"the dark\""}"#).unwrap();
+        assert_eq!(entry, Entry::new(Tree::Yew, "Yew \"the dark\""));
+        let json: &'static str = serde_json::to_string(&entry.about("Old.")).unwrap().leak();
+        let back: Entry<Tree> = serde_json::from_str(json).unwrap();
+        assert_eq!(back.about, "Old.");
     }
 
     #[test]
