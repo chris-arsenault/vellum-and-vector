@@ -20,6 +20,10 @@ data "aws_ssm_parameter" "app_db_database" {
   name = "/ahara/db/${local.prefix}/database"
 }
 
+data "aws_ssm_parameter" "agent_issuer" {
+  name = "/ahara-auth/agent-issuer"
+}
+
 data "aws_iam_policy_document" "api_assume" {
   statement {
     effect = "Allow"
@@ -145,8 +149,9 @@ resource "aws_lb_listener_rule" "api_health" {
   }
 }
 
-# RFC 9728 metadata naming the shared pool as authorization server. Chat
-# agents read it after a 401 from /mcp (the edge adds the challenge).
+# RFC 9728 metadata naming ahara-auth's shared OAuth discovery endpoint and
+# the full MCP URL. Chat agents read it after a 401 from /mcp (the edge adds
+# the challenge).
 resource "aws_lb_listener_rule" "api_protected_resource" {
   listener_arn = module.ctx.alb.listener_arn
   priority     = 428
@@ -169,8 +174,8 @@ resource "aws_lb_listener_rule" "api_protected_resource" {
       content_type = "application/json"
       status_code  = "200"
       message_body = jsonencode({
-        resource                 = "https://${local.api_hostname}"
-        authorization_servers    = [module.ctx.cognito.issuer]
+        resource                 = "https://${local.api_hostname}/mcp"
+        authorization_servers    = [nonsensitive(data.aws_ssm_parameter.agent_issuer.value)]
         bearer_methods_supported = ["header"]
         scopes_supported         = ["openid", "profile", "email"]
       })
@@ -205,7 +210,7 @@ resource "aws_lb_listener_rule" "api_mcp" {
       additional_claim {
         name   = "aud"
         format = "single-string"
-        values = ["https://${local.api_hostname}"]
+        values = ["https://${local.api_hostname}/mcp", "https://${local.api_hostname}"]
       }
       additional_claim {
         name   = "ahara_apps"
