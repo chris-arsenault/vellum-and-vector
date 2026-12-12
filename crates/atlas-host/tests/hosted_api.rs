@@ -171,7 +171,7 @@ async fn create_and_sculpt_alice_map(service: &Arc<HostedService>) -> MapRef {
     let created = service
         .handle(cbor_request(
             "/api/maps/editing",
-            Some("auth0|alice"),
+            Some("alice-subject"),
             &json!({"method": "newMap", "args": [{"name": "Alice Isle", "profile": "world", "width": 1000.0, "height": 500.0}]}),
         ))
         .await;
@@ -181,7 +181,7 @@ async fn create_and_sculpt_alice_map(service: &Arc<HostedService>) -> MapRef {
     let island = service
         .handle(cbor_request(
             "/api/maps/editing",
-            Some("auth0|alice"),
+            Some("alice-subject"),
             &json!({
                 "method": "edit",
                 "args": [&map_ref, {
@@ -201,7 +201,7 @@ async fn create_and_sculpt_alice_map(service: &Arc<HostedService>) -> MapRef {
     let stroke = service
         .handle(cbor_request(
             "/api/maps/editing",
-            Some("auth0|alice"),
+            Some("alice-subject"),
             &json!({
                 "method": "terrain",
                 "args": [&map_ref, {
@@ -227,7 +227,7 @@ async fn verify_cold_start_inspect(service: &Arc<HostedService>, map_ref: &MapRe
     let opened = service
         .handle(cbor_request(
             "/api/maps/read",
-            Some("auth0|alice"),
+            Some("alice-subject"),
             &json!({"method": "open", "args": [map_ref]}),
         ))
         .await;
@@ -247,7 +247,7 @@ async fn verify_cold_start_inspect(service: &Arc<HostedService>, map_ref: &MapRe
     let inspected = service
         .handle(cbor_request(
             "/api/maps/read",
-            Some("auth0|alice"),
+            Some("alice-subject"),
             &json!({
                 "method": "inspect",
                 "args": [map_ref, {
@@ -267,7 +267,7 @@ async fn verify_cold_start_terrain_undo(service: &Arc<HostedService>, map_ref: &
     let undone = service
         .handle(cbor_request(
             "/api/maps/editing",
-            Some("auth0|alice"),
+            Some("alice-subject"),
             &json!({"method": "undoTerrain", "args": [map_ref]}),
         ))
         .await;
@@ -277,7 +277,7 @@ async fn verify_cold_start_terrain_undo(service: &Arc<HostedService>, map_ref: &
     let redone = service
         .handle(cbor_request(
             "/api/maps/editing",
-            Some("auth0|alice"),
+            Some("alice-subject"),
             &json!({"method": "redoTerrain", "args": [map_ref]}),
         ))
         .await;
@@ -291,7 +291,7 @@ async fn verify_range_reads(service: &Arc<HostedService>, asset_url: &str) {
             lambda_http::http::Request::builder()
                 .method("HEAD")
                 .uri(asset_url)
-                .header("authorization", bearer("auth0|alice"))
+                .header("authorization", bearer("alice-subject"))
                 .body(Body::Empty)
                 .unwrap(),
         )
@@ -304,7 +304,7 @@ async fn verify_range_reads(service: &Arc<HostedService>, asset_url: &str) {
             lambda_http::http::Request::builder()
                 .method("GET")
                 .uri(asset_url)
-                .header("authorization", bearer("auth0|alice"))
+                .header("authorization", bearer("alice-subject"))
                 .header("range", "bytes=0-127")
                 .body(Body::Empty)
                 .unwrap(),
@@ -325,7 +325,7 @@ async fn verify_bob_isolation(service: &Arc<HostedService>, map_ref: &MapRef, as
     let bob_list = service
         .handle(cbor_request(
             "/api/maps/library",
-            Some("auth0|bob"),
+            Some("bob-subject"),
             &json!({"method": "list", "args": [null]}),
         ))
         .await;
@@ -338,7 +338,7 @@ async fn verify_bob_isolation(service: &Arc<HostedService>, map_ref: &MapRef, as
     let bob_open = service
         .handle(cbor_request(
             "/api/maps/read",
-            Some("auth0|bob"),
+            Some("bob-subject"),
             &json!({"method": "open", "args": [map_ref]}),
         ))
         .await;
@@ -349,7 +349,7 @@ async fn verify_bob_isolation(service: &Arc<HostedService>, map_ref: &MapRef, as
             lambda_http::http::Request::builder()
                 .method("GET")
                 .uri(asset_url)
-                .header("authorization", bearer("auth0|bob"))
+                .header("authorization", bearer("bob-subject"))
                 .header("range", "bytes=0-127")
                 .body(Body::Empty)
                 .unwrap(),
@@ -407,7 +407,7 @@ async fn verify_mcp_create_map_and_isolation(service: &Arc<HostedService>) {
                 .method("POST")
                 .uri("/mcp")
                 .header("content-type", "application/json")
-                .header("authorization", bearer("auth0|alice"))
+                .header("authorization", bearer("alice-subject"))
                 .body(Body::Text(
                     json!({
                         "jsonrpc": "2.0",
@@ -437,7 +437,7 @@ async fn verify_mcp_create_map_and_isolation(service: &Arc<HostedService>) {
     let bob_read = service
         .handle(cbor_request(
             "/api/maps/read",
-            Some("auth0|bob"),
+            Some("bob-subject"),
             &json!({"method": "open", "args": [&tool_json["map"]]}),
         ))
         .await;

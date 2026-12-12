@@ -1,5 +1,5 @@
 //! Hosted AWS Lambda HTTP API handler (`lambda_http`) backed by TLS PostGIS,
-//! S3 range-readable assets (`MapFiles` + `S3AssetStore`), Auth0 subject isolation
+//! S3 range-readable assets (`MapFiles` + `S3AssetStore`), account subject isolation
 //! (`map.owners`), and persisted terrain undo (`map.terrain_history`).
 #![cfg(not(target_arch = "wasm32"))]
 
