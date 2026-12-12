@@ -186,6 +186,7 @@ dependencies = [
  "atlas-generation-v2",
  "atlas-gis",
  "atlas-map",
+ "atlas-materials",
  "atlas-names",
  "atlas-publication",
  "aws-config",

@@ -35,6 +35,7 @@ atlas-catalogue.workspace = true
 atlas-map.workspace = true
 atlas-gis.workspace = true
 atlas-generation-v2.workspace = true
+atlas-materials.workspace = true
 atlas-publication.workspace = true
 atlas-names.workspace = true
 serde_json.workspace = true

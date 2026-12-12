@@ -84,6 +84,46 @@ describe("Rust generation names nothing by a stored identity", () => {
   });
 });
 
+// A catalogue's items are read through the contract (ADR 0027): `key.item()` for a closed
+// key, `CATALOGUE.get` or `find` for a keyed one. A free `*_spec` function or a row found by
+// scanning and unwrapped beside the catalogue is a second lookup path the contract replaced.
+const catalogueLookupGuidance =
+  "Each listed line looks up a catalogue row outside the contract. Read the item with " +
+  "`key.item()` (closed keys) or the catalogue's `get` or `find`, and put a value computed " +
+  "from one item in a method on the item type: crates/atlas-catalogue/src/lib.rs.";
+function catalogueLookups(path: string, text: string): string[] {
+  const code = text.split("#[cfg(test)]")[0].replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g, "");
+  if (!/\bstatic\s+[A-Z_0-9]+\s*:\s*(?:LazyLock<\s*)?Catalogue</.test(code)) return [];
+  const lookups = [/\bfn\s+\w+_spec\s*[<(]/g, /\.find\([^;]*?\)\s*\.expect\(/g];
+  return lookups.flatMap((lookup) =>
+    [...code.matchAll(lookup)].map(
+      (match) => `${path}:${code.slice(0, match.index).split("\n").length}`
+    )
+  );
+}
+
+describe("Rust catalogue contract", () => {
+  it("catalogue modules read their items only through the contract", () => {
+    const files = rustFiles(join(root, "crates"));
+    const lookups = files.flatMap((path) => catalogueLookups(path, readFileSync(path, "utf8")));
+    expect(lookups, catalogueLookupGuidance).toEqual([]);
+  });
+  it("finds a free spec lookup or an unwrapped row scan beside a catalogue", () => {
+    const declared = "pub static TREES: Catalogue<TreeFacts> = Catalogue { };\n";
+    expect(catalogueLookups("/a.rs", `${declared}fn tree_spec(t: Tree) {}`)).toHaveLength(1);
+    expect(
+      catalogueLookups(
+        "/a.rs",
+        `${declared}let t = TREES.iter()\n  .find(|t| t.x)\n  .expect("t");`
+      )
+    ).toHaveLength(1);
+    expect(catalogueLookups("/b.rs", "fn tree_spec(t: Tree) {}")).toEqual([]);
+    expect(
+      catalogueLookups("/a.rs", `${declared}#[cfg(test)]\nmod tests { fn x_spec() {} }`)
+    ).toEqual([]);
+  });
+});
+
 describe("Rust foundation architecture", () => {
   it("no crate reads the design documents", () => {
     // The process catalogue under docs/design is design documentation. A build script,
@@ -133,6 +173,46 @@ describe("Rust chance and numeric structures", () => {
   });
 });
 
+// The crates each foundation and generation crate may depend on: values, never host
+// adapters or services.
+const allowedDependencies: Record<string, string[]> = {
+  "atlas-hpc": [],
+  // The catalogue contract every authored catalogue is declared in.
+  "atlas-catalogue": ["serde", "ts-rs"],
+  // rstar: in-memory bounds index; no host capability.
+  "atlas-map": ["atlas-catalogue", "serde", "serde_json", "ts-rs", "rstar"],
+  "atlas-names": ["atlas-catalogue", "serde", "serde_json"],
+  // Rock, deposit and soil catalogues: facts only, read by any generator.
+  "atlas-materials": ["atlas-catalogue", "serde"],
+  // What a generator publishes through depends on the map values and on no generator.
+  "atlas-publication": [
+    "atlas-catalogue",
+    "atlas-map",
+    "serde",
+    "serde_json",
+    "ts-rs",
+    "bytemuck",
+    "tiff",
+    "rayon",
+  ],
+  // Spatial power spectra on the execution host; draws of catalogue items.
+  "atlas-chance": ["atlas-catalogue", "atlas-map", "rustfft"],
+  "atlas-generation-v2": [
+    "ts-rs",
+    "atlas-catalogue",
+    "atlas-hpc",
+    "atlas-chance",
+    "atlas-map",
+    "atlas-materials",
+    "atlas-publication",
+    "ciborium",
+    "flate2",
+    "rstar",
+    "serde",
+    "serde_json",
+  ],
+};
+
 describe("Rust crate dependency boundary", () => {
   it("map and generation crates depend on values, not host adapters or services", () => {
     const metadata = JSON.parse(
@@ -143,45 +223,7 @@ describe("Rust crate dependency boundary", () => {
     ) as {
       packages: { name: string; dependencies: { name: string; kind: string | null }[] }[];
     };
-    // What a generator publishes through depends on the map values and on no generator.
-    const publication = [
-      "atlas-catalogue",
-      "atlas-map",
-      "serde",
-      "serde_json",
-      "ts-rs",
-      "bytemuck",
-      "tiff",
-      "rayon",
-    ];
-    const allowedBy: Record<string, string[]> = {
-      "atlas-hpc": [],
-      // The catalogue contract every authored catalogue is declared in.
-      "atlas-catalogue": ["serde", "ts-rs"],
-      // rstar: in-memory bounds index; no host capability.
-      "atlas-map": ["atlas-catalogue", "serde", "serde_json", "ts-rs", "rstar"],
-      "atlas-names": ["atlas-catalogue", "serde", "serde_json"],
-      // Rock, deposit and soil catalogues: facts only, read by any generator.
-      "atlas-materials": ["atlas-catalogue", "serde"],
-      "atlas-publication": publication,
-      // Spatial power spectra on the execution host; draws of catalogue items.
-      "atlas-chance": ["atlas-catalogue", "atlas-map", "rustfft"],
-      "atlas-generation-v2": [
-        "ts-rs",
-        "atlas-catalogue",
-        "atlas-hpc",
-        "atlas-chance",
-        "atlas-map",
-        "atlas-materials",
-        "atlas-publication",
-        "ciborium",
-        "flate2",
-        "rstar",
-        "serde",
-        "serde_json",
-      ],
-    };
-    for (const [name, allowed] of Object.entries(allowedBy)) {
+    for (const [name, allowed] of Object.entries(allowedDependencies)) {
       const pkg = metadata.packages.find((candidate) => candidate.name === name);
       expect(pkg, name).toBeDefined();
       expect(

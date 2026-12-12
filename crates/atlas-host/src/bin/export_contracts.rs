@@ -75,6 +75,15 @@ fn main() -> std::io::Result<()> {
             .join("\n")
         ),
     )?;
+    // The catalogue registry's listing: every authored catalogue as a reader explores it.
+    let listing = <atlas_host::catalogues::CatalogueListing as ts_rs::TS>::decl(&authoring_cfg);
+    fs::write(
+        map.with_file_name("generatedCatalogues.ts"),
+        format!(
+            "{header}{}export {listing}\n",
+            imports(&core, &listing, "./generated")
+        ),
+    )?;
     Ok(())
 }
 /// The names declared in `from` that `user` mentions, imported from module `path`.

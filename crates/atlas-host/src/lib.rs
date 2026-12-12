@@ -3,6 +3,7 @@ pub mod authored_maps;
 pub mod authored_terrain;
 #[cfg(target_arch = "wasm32")]
 pub mod browser_workspace;
+pub mod catalogues;
 pub mod context_files;
 pub mod context_inventory;
 pub mod geology;

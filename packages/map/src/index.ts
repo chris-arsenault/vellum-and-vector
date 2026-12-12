@@ -11,4 +11,5 @@ export type { MapNavigation, NavigationOperations } from "./navigation";
 export type { MapEditing } from "./editing";
 export type * from "./geology";
 export type * from "./generatedGeography";
+export type * from "./generatedCatalogues";
 export { geologyProductNames } from "./geology";
