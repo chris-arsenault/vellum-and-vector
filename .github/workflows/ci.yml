@@ -15,4 +15,22 @@ jobs:
     uses: chris-arsenault/ahara/.github/workflows/ci.yml@main
     with:
       rust_extra_ci_commands: bash scripts/ci-browser-engine.sh
+      rust_result_inputs: |
+        .cargo
+        .github/workflows/ci.yml
+        Cargo.lock
+        Cargo.toml
+        Makefile
+        clippy.toml
+        crates
+        db
+        rustfmt.toml
+        scripts/ci-browser-engine.sh
+      rust_extra_ci_artifacts: packages/engine/dist
+      deploy_artifacts: |
+        target/lambda/atlas_api/bootstrap
+        target/lambda/atlas_worker/bootstrap
+        atlas/dist/atlas_server
+        frontend/dist
+        atlas/frontend/dist
     secrets: inherit
