@@ -12,6 +12,7 @@ database=vellum-local-atlas-db
 volume=vellum-local-atlas
 database_port="${ATLAS_LOCAL_DATABASE_PORT:-54338}"
 build_profile="${ATLAS_LOCAL_PROFILE:-local}"
+rust_toolchain="${ATLAS_RUST_TOOLCHAIN:-stable}"
 bin_dir="$root/target/$build_profile"
 # On a Sulion development node only ports 26000-26010 on the node's LAN address reach a
 # browser on the LAN; elsewhere the atlas stays on loopback.
@@ -156,7 +157,7 @@ server_up() {
     fi
   else
     command -v cmake >/dev/null || { echo "Put CMake on PATH to build the native server" >&2; exit 1; }
-    (cd "$root" && cargo build --profile "$build_profile" -p atlas-host --bin atlas_server --bin local_atlas)
+    (cd "$root" && cargo +"$rust_toolchain" build --profile "$build_profile" -p atlas-host --bin atlas_server --bin local_atlas)
   fi
   require_v2_harness
   local pid

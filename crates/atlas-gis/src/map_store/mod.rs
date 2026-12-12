@@ -53,6 +53,7 @@ pub struct MapStore {
 impl MapStore {
     pub fn open_database(db: Rc<Database>) -> io::Result<Self> {
         db.batch(include_str!("schema.sql"))?;
+        add_revision_times(&db)?;
         Ok(Self {
             db,
             geometry: NativeMapGeometry,
@@ -76,6 +77,25 @@ impl MapStore {
             })
             .transpose()
     }
+}
+/// The store's clock, as UTC ISO 8601 text: SQLite reads it from the host on every write.
+const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
+/// A library kept from before revisions recorded their times gains the two columns, empty
+/// for the revisions it already holds.
+fn add_revision_times(db: &Database) -> io::Result<()> {
+    let present = db
+        .value(
+            "SELECT 1 FROM pragma_table_info('maps') WHERE name='created_at'",
+            &[],
+        )?
+        .is_some();
+    if !present {
+        db.batch(
+            "ALTER TABLE maps ADD COLUMN created_at TEXT;
+             ALTER TABLE maps ADD COLUMN updated_at TEXT;",
+        )?;
+    }
+    Ok(())
 }
 fn reference_values(reference: &MapRef) -> Vec<crate::sql::Value> {
     description::key(reference)

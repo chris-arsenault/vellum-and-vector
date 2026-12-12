@@ -204,7 +204,9 @@ Private captured inputs remain on the same host for later refinement; viewing re
 the published GIS map.
 
 **Saved maps** or **Server maps** lists worlds and the regions refined from them as a
-one-line-per-map tree. A map's generation shows on its row; running, stopped or failed
+one-line-per-map tree. Each row shows the map's area in square kilometres, when the map
+was created and when it was last published, edited or saved; maps stored before these
+times were recorded show a dash. A map's generation shows on its row; running, stopped or failed
 generations sit under the map they refine, including server jobs started on another
 device. **Cancel generation** stops a running job. A stopped or failed job keeps its
 latest checkpoint, and **Resume generation** continues from it; stopping the backend

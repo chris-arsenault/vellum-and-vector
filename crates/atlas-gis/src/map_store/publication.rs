@@ -99,7 +99,10 @@ impl Publisher for MapStore {
             }
             self.require_assets(&map)?;
             self.db.execute(
-                "UPDATE maps SET complete=1 WHERE map_id=? AND revision=?",
+                &format!(
+                    "UPDATE maps SET complete=1,updated_at={} WHERE map_id=? AND revision=?",
+                    super::NOW
+                ),
                 &key(reference),
             )?;
             self.set_head(reference)

@@ -93,6 +93,19 @@ pub enum Framework {
         system: Id,
         polarity: f64,
     },
+    /// Composable parametric profile for scale-invariant geological formations:
+    /// polarity (+1 uplift/residual, -1 incision/collapse), wall steepness,
+    /// flat-top/flat-floor ratio, horizontal bedding steps, cross-slope tilt,
+    /// and optional per-edge station heights for linear skeletons.
+    Sculpted {
+        polarity: f64,
+        wall: f64,
+        flat: f64,
+        steps: u8,
+        tilt: f64,
+        #[serde(default)]
+        stations: std::collections::BTreeMap<Id, [f64; 2]>,
+    },
 }
 
 pub(super) fn framework(
@@ -273,21 +286,38 @@ impl Form {
                 last_eruption_years,
             } => {
                 // Time since the last eruption wears the cone: lower, rounder, cut by
-                // gullies, its crater filled.
+                // radial gullies (barrancos), its crater notched and partly filled.
                 let worn = wear(*last_eruption_years);
-                let apron = (direction + self.bearing - apron_bearing)
-                    .cos()
-                    .max(0.)
-                    .powi(3);
+                let dir_vec = [direction.cos(), direction.sin()];
+                let apron_align = (direction + self.bearing - apron_bearing).cos();
+                let apron = apron_align.max(0.).powi(3);
                 let flank = (1. - r).powf(1.8 - 0.7 * worn)
                     + 0.17 * apron * smooth((1. - r) * 2.) * smooth(r * 4.);
+                // Multi-octave radial flank ribs and fine lava crags unlock progressively as
+                // fidelity tightens on Province/City/Ground zooms without distorting coarse views.
+                let radial_fid = (fidelity / self.width.max(1.)).min(1.);
+                let barranco = sampled_band(roll ^ 0x41c6, dir_vec, 0.28, radial_fid)
+                    + 0.48 * sampled_band(roll ^ 0x9e37, dir_vec, 0.11, radial_fid);
+                let grain = sampled_band(roll, p, self.width * 0.38, fidelity);
+                let mid_rib = sampled_band(roll ^ 0x51a7, p, self.width * 0.12, fidelity);
+                let crag = sampled_band(roll ^ 0x9b31, p, self.width * 0.038, fidelity);
+                let flank_mod = 1.
+                    + (0.14 + 0.28 * worn) * r * grain
+                    + (0.12 + 0.16 * worn) * smooth(r * 2.5) * (1. - r) * barranco
+                    + 0.10 * mid_rib
+                    + 0.045 * crag;
                 let hollow = if self.kind == Shape::Caldera {
-                    0.85 * (1. - 0.6 * worn) * smooth((summit - r) / 0.06)
+                    let rim_var = sampled_band(roll ^ 0x7f4a, dir_vec, 0.45, radial_fid);
+                    let summit_r = (summit * (1. + 0.16 * rim_var)).clamp(0.08, 0.72);
+                    let breach = 1. - 0.28 * apron;
+                    let rim_crest = (-((r - summit_r) / 0.065).powi(2)).exp()
+                        * (0.28 + 0.12 * rim_var)
+                        * breach;
+                    0.85 * (1. - 0.55 * worn) * smooth((summit_r - r) / 0.055) - rim_crest
                 } else {
                     0.
                 };
-                let grain = sampled_band(roll, p, self.width * 0.38, fidelity);
-                Some((1. - 0.4 * worn) * flank * (1. + (0.12 + 0.3 * worn) * r * grain) - hollow)
+                Some((1. - 0.4 * worn) * flank * flank_mod - hollow)
             }
             _ => None,
         }

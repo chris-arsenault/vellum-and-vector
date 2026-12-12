@@ -26,6 +26,8 @@ CREATE TABLE IF NOT EXISTS map.revisions (
   parent_map_id uuid,
   parent_revision uuid,
   real_scale jsonb,
+  created_at timestamptz,
+  updated_at timestamptz,
   PRIMARY KEY (map_id, revision)
 );
 CREATE INDEX IF NOT EXISTS map_revision_parent ON map.revisions(parent_map_id, parent_revision);

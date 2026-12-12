@@ -11,7 +11,7 @@
   margin-left: 0;
 }
 .saved-maps-dialog {
-  width: min(820px, calc(100vw - 32px));
+  width: min(1080px, calc(100vw - 32px));
   max-height: 80vh;
   overflow: auto;
   padding: 12px 16px 16px;
@@ -43,7 +43,7 @@
 }
 .lib-row {
   display: grid;
-  grid-template-columns: minmax(180px, 300px) 64px minmax(0, 1fr) auto;
+  grid-template-columns: minmax(160px, 280px) 64px minmax(0, 1fr) 96px 150px 150px auto;
   align-items: center;
   column-gap: 8px;
   min-height: 26px;
@@ -130,6 +130,25 @@
 .lib-status em {
   font-style: normal;
   color: #9fb0a5;
+}
+.lib-detail {
+  color: #b9c4b9;
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+.lib-number {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.lib-columns,
+.lib-columns:hover {
+  background: none;
+  color: #9fb0a5;
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  border-bottom: 1px solid #405050;
+  margin-bottom: 2px;
 }
 .lib-warning {
   color: #e0a070;

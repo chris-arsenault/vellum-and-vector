@@ -30,12 +30,15 @@ impl PostgresMaps {
             self.precision(map)?,
         )?;
         let scale = &r.region_scale;
+        // A new revision keeps the time its map was created.
         self.execute(
             "INSERT INTO map.revisions(map_id,revision,expected_revision,complete,world_id,name,
              primary_space_id,profile,region_level,region_next_area,region_subdivision,
              region_minimum_width,region_enabled,footprint,bounds,parent_map_id,parent_revision,
-             real_scale) VALUES($1,$2,$3,false,$4,$5,$6,$7,$8,$9,$10,$11,$12,
-             ST_GeomFromWKB($13,0),$14,$15,$16,$17)",
+             real_scale,created_at,updated_at) VALUES($1,$2,$3,false,$4,$5,$6,$7,$8,$9,$10,$11,$12,
+             ST_GeomFromWKB($13,0),$14,$15,$16,$17,
+             coalesce((SELECT created_at FROM map.revisions WHERE map_id=$1 AND revision=$3),now()),
+             now())",
             &[
                 &uuid(r.reference.map_id),
                 &uuid(r.reference.revision),
@@ -65,7 +68,8 @@ impl PostgresMaps {
         let r = &map.reference;
         let revision = rows::revision(map, false);
         self.execute(
-            "UPDATE map.revisions SET name=$3,real_scale=$4 WHERE map_id=$1 AND revision=$2",
+            "UPDATE map.revisions SET name=$3,real_scale=$4,updated_at=now()
+             WHERE map_id=$1 AND revision=$2",
             &[
                 &uuid(r.map_id),
                 &uuid(r.revision),
@@ -84,7 +88,7 @@ impl PostgresMaps {
     }
     pub(super) fn complete_revision(&self, r: &MapRef) -> io::Result<()> {
         self.execute(
-            "UPDATE map.revisions SET complete=true WHERE map_id=$1 AND revision=$2",
+            "UPDATE map.revisions SET complete=true,updated_at=now() WHERE map_id=$1 AND revision=$2",
             &[&uuid(r.map_id), &uuid(r.revision)],
         )?;
         Ok(())

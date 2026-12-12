@@ -614,3 +614,110 @@ fn a_narrow_open_strait_exchanges_water_between_return_loops() {
         "The strait must have a return"
     );
 }
+
+#[test]
+fn local_climate_produces_windy_precipices_cold_wet_hollows_and_flat_parent_handoff() {
+    let k = NativeGeos::new(0.01).unwrap();
+    // 10 km x 10 km northern-hemisphere local domain at ~45°N with:
+    // - open flat plain in the west (x = 1500, y = 5000)
+    // - steep N-S ridge crest / precipice at x = 4500 with a gap/pass at y = 5000
+    // - deep enclosed hollow / sinkhole at (7500, 7500)
+    // - E-W ridge at y = 2500 giving south-facing (warm sun-trap) vs north-facing (shaded) slopes
+    let b = Bounds(0., 0., 10_000., 10_000.);
+    let mut d = ClimateDomain::fixture(b, 250., None, |p| {
+        let base = 400.;
+        // N-S ridge with a pass at y = 5000
+        let ridge_x = (-((p[0] - 4_500.) / 650.).powi(2)).exp();
+        let pass_cut = 1. - 0.72 * (-((p[1] - 5_000.) / 700.).powi(2)).exp();
+        let ridge = 260. * ridge_x * pass_cut;
+        // Enclosed cold hollow centered at (7500, 7500)
+        let hollow_r = (p[0] - 7_500.).hypot(p[1] - 7_500.);
+        let hollow = -180. * (-(hollow_r / 750.).powi(2)).exp();
+        // E-W sunny/shaded hill centered at (7500, 2500)
+        let hill_r = ((p[0] - 7_500.) / 1400.).hypot((p[1] - 2_500.) / 650.);
+        let hill = 220. * (-(hill_r).powi(2)).exp();
+        [base + ridge + hollow + hill, 60_000.]
+    });
+    // Place the local domain in mid-northern latitudes (~45°N) so south-facing slopes face the equator.
+    d.world = crate::scale::WorldFrame {
+        bounds: Bounds(0., -2_250_000., 6_000_000., 750_000.),
+        geography: None,
+    };
+    let mut controls = ClimateControls::default();
+    controls.wind.bearing_degrees = Some(0.); // steady westerly wind blowing east (+x)
+    let local = run(d, &controls, &quiet);
+
+    let speed = |p: Point| {
+        let v = local.wind.sample(p).unwrap().vector;
+        v[0].hypot(v[1])
+    };
+    let plain_w = speed([1_500., 5_000.]);
+    let precipice_w = speed([4_500., 7_500.]);
+    let pass_w = speed([4_500., 5_000.]);
+    let lee_w = speed([5_200., 7_500.]);
+    assert!(
+        precipice_w > plain_w * 1.15,
+        "exposed ridge precipice ({precipice_w:.2}) must blow harder than open plain ({plain_w:.2})"
+    );
+    assert!(
+        pass_w > plain_w * 1.05,
+        "mountain pass ({pass_w:.2}) must accelerate channeled wind above plain ({plain_w:.2})"
+    );
+    assert!(
+        lee_w < precipice_w * 0.65,
+        "sheltered lee ({lee_w:.2}) must be markedly calmer than precipice ({precipice_w:.2})"
+    );
+
+    // Wet cold hollow vs. its surrounding rim: colder, foggier, and less arid (damper).
+    let hollow_t = local.thermal.sample([7_500., 7_500.]).unwrap().mean_c;
+    let rim_t = local.thermal.sample([6_200., 7_500.]).unwrap().mean_c;
+    let hollow_m = local.moisture.sample([7_500., 7_500.]).unwrap();
+    let rim_m = local.moisture.sample([6_200., 7_500.]).unwrap();
+    assert!(
+        hollow_t < rim_t - 1.2,
+        "enclosed local hollow ({hollow_t:.2}°C) must pool cold air below its rim ({rim_t:.2}°C)"
+    );
+    assert!(
+        hollow_m.fog > rim_m.fog + 0.15,
+        "wet cold hollow must hold markedly more mist/fog ({:.2} vs {:.2})",
+        hollow_m.fog,
+        rim_m.fog
+    );
+    assert!(
+        hollow_m.aridity < rim_m.aridity,
+        "wet cold hollow must be less arid ({:.3}) than surrounding rim ({:.3})",
+        hollow_m.aridity,
+        rim_m.aridity
+    );
+
+    // Equator-facing (south) slope vs. shaded pole-facing (north) slope at the same height.
+    let south_t = local.thermal.sample([7_500., 2_000.]).unwrap().mean_c;
+    let north_t = local.thermal.sample([7_500., 3_000.]).unwrap().mean_c;
+    assert!(
+        south_t > north_t + 1.0,
+        "equator-facing slope ({south_t:.2}°C) must be warmer than shaded pole-facing slope ({north_t:.2}°C)"
+    );
+
+    // Flattened O(1) parent handoff: nested regional fields never stack recursive boundaries.
+    let world = run(domain(), &ClimateControls::default(), &quiet);
+    let c1_bounds = Bounds(120_000., 170_000., 600_000., 418_000.);
+    let sea1 = k
+        .overlay(&rectangle(c1_bounds), &coast(), Overlay::Intersection)
+        .unwrap();
+    let d1 = ClimateDomain::fixture(c1_bounds, 10_000., sea1, relief);
+    let r1 = testing::run(&k, &d1, &ClimateControls::default(), Some(&world));
+    let c2_bounds = Bounds(220_000., 220_000., 420_000., 360_000.);
+    let sea2 = k
+        .overlay(&rectangle(c2_bounds), &coast(), Overlay::Intersection)
+        .unwrap();
+    let d2 = ClimateDomain::fixture(c2_bounds, 4_000., sea2, relief);
+    let r2 = testing::run(&k, &d2, &ClimateControls::default(), Some(&r1));
+    assert!(
+        r2.thermal
+            .field
+            .boundary
+            .as_ref()
+            .is_some_and(|b| b.0.boundary.is_none()),
+        "nested regional climate fields must flatten parent boundary to O(1) depth"
+    );
+}

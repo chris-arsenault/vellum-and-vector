@@ -234,6 +234,11 @@ pub enum Action {
         adopt: Option<MapRef>,
         frame: Option<Bounds>,
         map: Option<MapRef>,
+        /// Optional newer revision of the same parent map to adopt when opening `map`
+        /// (for example, rerunning a child stage after updating its parent without
+        /// regenerating the child's geology).
+        #[serde(default)]
+        parent: Option<MapRef>,
         /// Open `map` as an independent copy so accepting creates a new map ID without mutating `map`.
         #[serde(default)]
         copy: bool,
@@ -657,11 +662,15 @@ impl Workspace {
                 adopt,
                 frame,
                 map,
+                parent,
                 copy,
                 selection,
                 all_stages,
             } => {
                 let adaptive = Scale::validate_adaptive(adaptive).map_err(error)?;
+                if parent.is_some() && map.is_none() {
+                    return Err(error("Parent refresh requires opening an existing map"));
+                }
                 if local.is_some() && selection.is_none()
                     || centered_width.is_some() && local.is_none()
                 {
@@ -681,7 +690,7 @@ impl Workspace {
                     if map.real_scale.is_some_and(|grid| grid.edits > 0) {
                         return Err(error("This local map has authored ground edits"));
                     }
-                    let mut d = storage::read(root, &r)?;
+                    let mut d = storage::read_with_parent(root, &r, parent.as_ref())?;
                     if copy {
                         d.base = None;
                         d.base_checkpoint = None;

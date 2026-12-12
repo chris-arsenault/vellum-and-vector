@@ -1,5 +1,6 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import type { DeleteContext } from "@atlas/context";
+import { MapDetails } from "./libraryDetails";
 import { mapKey, type LibraryNode, type MapNode } from "./libraryTree";
 import type { LibraryState } from "./useContextLibrary";
 
@@ -70,6 +71,7 @@ function Row({
       </span>
       <span className="lib-kind">{kind}</span>
       <span className="lib-status">{status}</span>
+      <MapDetails map={node.map} />
       <span className="lib-actions">{actions}</span>
     </li>
   );

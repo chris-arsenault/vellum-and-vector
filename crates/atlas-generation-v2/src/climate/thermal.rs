@@ -153,6 +153,9 @@ struct Relief {
     /// How far a station lies below its surroundings, from nought to one. Basins hold
     /// still air that bakes in summer and pools cold in winter.
     enclosure: Vec<f64>,
+    /// Local concave hollow / canyon / sinkhole enclosure at regional and local scales,
+    /// where still air pools cold and damp.
+    local_hollow: Vec<f64>,
     /// Rise of the smoothed ground toward the nearer pole, per metre. Slopes that face
     /// the equator take more sun.
     poleward_rise: Vec<f64>,
@@ -169,12 +172,27 @@ fn relief(d: &ClimateDomain) -> Relief {
     let massif = grid.blur(&ground, MASSIF_SIGMA_METRES.max(3. * step));
     let [valley, wide] = BASIN_SIGMA_METRES.map(|sigma| grid.blur(&ground, sigma.max(1.5 * step)));
     let around: Vec<f64> = valley.iter().zip(&wide).map(|(a, b)| a.max(*b)).collect();
-    let smoothed = grid.blur(&ground, SLOPE_SIGMA_METRES.max(step));
+    // Scale slope aspect blur with station resolution so regional and city sun-traps /
+    // shaded walls register sharply instead of washing out under a 25 km world blur.
+    let slope_sigma = (step * 1.5).min(SLOPE_SIGMA_METRES).max(step);
+    let smoothed = grid.blur(&ground, slope_sigma);
+    let local_weight = smooth((25_000. - step) / 20_000.);
+    let hollow_around = grid.blur(&ground, (step * 3.5).max(1.));
+    let hollow_depth = (1200. * (step * 3.5 / 80_000.).max(1e-4).powf(0.58)).max(8.);
     let sy = grid.steps()[1];
     let enclosure = (0..grid.count())
         .map(|i| {
             if d.topo.values[i][1] > 0. {
                 smooth((around[i] - ground[i]) / BASIN_DEPTH_METRES)
+            } else {
+                0.
+            }
+        })
+        .collect();
+    let local_hollow = (0..grid.count())
+        .map(|i| {
+            if d.topo.values[i][1] > 0. && local_weight > 0. {
+                local_weight * smooth((hollow_around[i] - ground[i]) / hollow_depth)
             } else {
                 0.
             }
@@ -193,6 +211,7 @@ fn relief(d: &ClimateDomain) -> Relief {
         ground,
         massif,
         enclosure,
+        local_hollow,
         poleward_rise,
     }
 }
@@ -282,14 +301,11 @@ pub fn temperature(
         );
     }
     let forcing = d.forcing(up)?;
-    let maritime = maritime_cost(d, up.get::<Wind>()?);
+    let wind = up.get::<Wind>()?;
+    let maritime = maritime_cost(d, wind);
     let relief = relief(d);
-    let marine = marine_air(
-        d,
-        up.get::<Ocean>()?,
-        up.get::<Wind>()?,
-        c.maritime_reach_metres,
-    );
+    let marine = marine_air(d, up.get::<Ocean>()?, wind, c.maritime_reach_metres);
+    let local_weight = smooth((25_000. - d.step()) / 20_000.);
     // Isotherms meander as planetary waves do, most widely in the middle latitudes.
     let belt = Noise::new(
         Chance::for_seed(seed, "climate.thermal.belts"),
@@ -297,7 +313,6 @@ pub fn temperature(
         4,
     );
     let field = Field::from_fn(&d.topo.grid, |i, p| {
-        let fade = f64::from(d.topo.values[i][2]);
         let m = forcing[i];
         let geographic = d.lat(p);
         let band = geographic.abs();
@@ -310,24 +325,41 @@ pub fn temperature(
         let continental = c.seasonality
             * (8. * smooth(1. - (band - 24.).abs() / 18.) - 9. * smooth((band - 42.) / 24.));
         let basin = relief.enclosure[i];
+        let hollow = relief.local_hollow[i];
+        let shelter = wind.near(p).shelter;
         let range = (3. + lat.sin().abs() * (9. + 25. * inland + 10. * basin)) * c.seasonality;
         let ground = relief.ground[i];
         let lapse = c.lapse_c_per_km / 1000.;
+        // Enduring topographic microclimates: sun-trap equator-facing sheltered slopes vs.
+        // shaded walls, cold-air pooling in enclosed local hollows/canyons, and dry foehn
+        // warming on sheltered leeward slopes. Continental massif heating and wide-basin
+        // extremes stay in the macro world base so regional/city zooms never recompute a
+        // 150 km blur inside a 10 km window.
+        let aspect_boost = (ASPECT_C * relief.poleward_rise[i]).clamp(-2.2, 2.2)
+            * smooth(band / 30.)
+            * (0.65 + 0.55 * shelter);
+        let hollow_chill = -3.4 * hollow * (0.45 + 0.55 * shelter);
+        let foehn = if d.topo.values[i][1] > 0. {
+            1.2 * shelter * (1. - hollow) * local_weight
+        } else {
+            0.
+        };
+        let macro_relief = MASS_HEATING * lapse * relief.massif[i].clamp(0., ground.max(0.))
+            + 0.6 * basin * continental;
         // Effects of ground finer than a parent resolves: a finer map adds their change.
-        let local = m.fire_warming_c - 3. * m.aurora.clamp(0., 1.)
-            + MASS_HEATING * lapse * relief.massif[i].clamp(0., ground.max(0.))
-            + 0.6 * basin * continental
-            + (ASPECT_C * relief.poleward_rise[i]).clamp(-2.5, 2.5) * smooth(band / 35.);
+        let local =
+            m.fire_warming_c - 3. * m.aurora.clamp(0., 1.) + aspect_boost + hollow_chill + foehn;
         let mean = 28. + c.warmth_c - c.latitude_contrast_c * lat.sin().powi(2) - lapse * ground
             + inland * continental
             + (1. - inland) * marine[i]
+            + macro_relief
             + local;
         if let Some(old) = parent.and_then(|v| v.field.at(p).zip(v.sample(p))) {
             let ([_, _, parent_ground, parent_local], temp) = old;
             let detail = -(ground - parent_ground) * lapse + local - parent_local;
             [
-                temp.mean_c + fade * detail,
-                mix(temp.seasonal_range_c, range, 0.18 * fade),
+                temp.mean_c + detail,
+                mix(temp.seasonal_range_c, range, 0.55),
                 ground,
                 local,
             ]

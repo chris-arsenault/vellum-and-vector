@@ -17,15 +17,21 @@ make local-up
 make local-world
 scripts/local-atlas.sh world --name Continental --quality standard --seed 713 --width 6000000 --height 3000000
 make local-region AT=3000000,1500000 WIDTH=600000 NAME=Interior PARENT=Continental
+make local-rerun MAP=Interior FROM=climate THROUGH=climate
 scripts/local-atlas.sh summary Interior
 scripts/local-atlas.sh compare Continental Interior
 ```
 
-The launcher builds the release server and harness during `up`. Each subsequent
-command uses that build. The default `world` reopens the kept map. To check changed
-generation code on the same inputs, run `make local-up`, then generate a named
-world with the original seed and dimensions. Compare its folder with the earlier
-one. Use `world --fresh` to replace the default kept reference in `world-v2.json`.
+The launcher builds the native server and harness during `up` using the repository's pinned
+stable Rust toolchain (`ATLAS_RUST_TOOLCHAIN`, default `stable`). Each subsequent command
+uses that build. The default `world` reopens the kept map. To check changed generation code
+on an existing map without regenerating earlier stages (such as Geology), run
+`scripts/local-atlas.sh rerun NAME --from <stage-or-process> [--through <stage>]` (or
+`make local-rerun`). Stage names are case- and separator-insensitive, and rerunning a child
+map automatically refreshes to its parent map's latest saved revision. `region --name NAME`
+refuses to overwrite an existing map name unless `--fresh` is passed, preventing accidental
+full regeneration or duplicate library entries. Use `world --fresh` to replace the default
+kept reference in `world-v2.json`.
 Use `--quality draft|standard|fine` on world or region creation. Regions inherit the parent quality when omitted.
 Historical maps and trial data stay on disk. World and region use physical metres.
 To refine a published outline, use `region --at X,Y --outline --name NAME` to list

@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS maps (
   region_minimum_width REAL NOT NULL, region_enabled INTEGER NOT NULL, footprint BLOB NOT NULL,
   min_x REAL NOT NULL, min_y REAL NOT NULL, max_x REAL NOT NULL, max_y REAL NOT NULL,
   parent_map_id BLOB, parent_revision BLOB, real_scale TEXT,
+  created_at TEXT, updated_at TEXT,
   PRIMARY KEY(map_id,revision)
 );
 CREATE INDEX IF NOT EXISTS map_parent ON maps(parent_map_id,parent_revision);

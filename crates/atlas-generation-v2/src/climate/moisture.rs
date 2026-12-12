@@ -5,7 +5,7 @@ use super::{
 use crate::{
     chance::{Chance, Noise},
     geography::Upstream,
-    spatial::{mix, span, Point},
+    spatial::{mix, smooth, span, Point},
 };
 use serde::{Deserialize, Serialize};
 
@@ -106,9 +106,8 @@ struct Trajectory {
 /// before it reaches the site, even after a later descent.
 fn trace(
     d: &ClimateDomain,
-    w: &Wind,
-    t: &Thermal,
-    ocean: &Ocean,
+    (w, t, ocean): (&Wind, &Thermal, &Ocean),
+    c: &MoistureControls,
     parent: Option<&Moisture>,
     p: Point,
 ) -> Trajectory {
@@ -120,9 +119,12 @@ fn trace(
         windward: 0.,
     };
     let mut pos = p;
-    let mut downstream = d.topo(p)[0].max(0.);
-    // Whether the trace found where its air came from: a sea or the parent's ground.
-    let mut source = false;
+    let site_h = d.topo(p)[0].max(0.);
+    let mut downstream = site_h;
+    let mut max_upwind = site_h;
+    // Track where the incoming air entered: from a sea, from the parent frame edge, or unreached.
+    let mut from_parent = false;
+    let mut from_sea = false;
     for n in 0..TRACE_STEPS {
         let direction = unit(w.near(pos).vector);
         if direction == [0., 0.] {
@@ -134,19 +136,30 @@ fn trace(
             pos[1] - direction[1] * move_by,
         ];
         let Some(next) = d.topo.grid.chart(next) else {
-            // Beyond a region's ground, the parent's rain says what the air brings,
-            // less the yield of the air it fell from.
+            // Beyond a region's ground, the parent's rain already includes continental
+            // drying and storm/monsoon baseline up to this edge; recover the remaining
+            // advected moisture supply so the child border matches smoothly without
+            // double-drying or double-counting baseline rain.
             if let Some(v) = parent.and_then(|v| v.sample(pos)) {
-                let yielded = ascent_yield(d, &w.near(pos), pos);
-                path.supply = (v.annual_mm / 1500. / yielded).clamp(0.08, 1.8);
-                source = true;
+                let edge_air = w.near(pos);
+                let yielded = ascent_yield(d, &edge_air, pos);
+                let edge_storms = ocean.storm(pos) * c.storm_contribution * 480.
+                    + edge_air.seasonal_reversal * 190.;
+                let advected = (v.annual_mm / c.wetness.max(0.05) - 95. - edge_storms).max(0.);
+                path.supply = (advected / 1500. / yielded).clamp(0.04, 1.8);
+                from_parent = true;
             }
             break;
         };
         let [up, shore, _] = d.topo(next);
-        let ascent = (downstream - up.max(0.)).max(0.);
+        let up_h = up.max(0.);
+        max_upwind = max_upwind.max(up_h);
+        let ascent = (downstream - up_h).max(0.);
         if n == 0 {
-            path.windward = ascent;
+            path.windward += ascent;
+        } else if n == 1 {
+            path.windward += 0.5 * ascent;
+            path.climbs += 0.5 * ascent;
         } else {
             path.climbs += ascent;
         }
@@ -156,15 +169,21 @@ fn trace(
                 .sample(next)
                 .map_or_else(|| t.near(next).mean_c, |s| s.temperature_c);
             path.supply = evaporation(sea_c);
-            source = true;
+            from_sea = true;
             break;
         }
-        downstream = up.max(0.);
+        downstream = up_h;
     }
-    // Air that never leaves its cell is fed from the nearest sea by mixing.
+    let net_barrier = (max_upwind - site_h).max(0.);
+    path.climbs = (path.climbs * 0.45).max(net_barrier);
+    // Air entering from a parent frame already paid for continental drying up to that edge,
+    // so only the overland distance inside this map dries it further.
     let inland = d.topo(p)[1].max(0.);
-    path.reach = if source {
-        d.world.dx(pos[0] - p[0]).hypot(pos[1] - p[1]).max(inland)
+    let travelled = d.world.dx(pos[0] - p[0]).hypot(pos[1] - p[1]);
+    path.reach = if from_parent {
+        travelled
+    } else if from_sea {
+        travelled.max(inland)
     } else {
         inland
     };
@@ -196,36 +215,66 @@ pub fn moisture(
     }
     let (t, ocean, w) = (up.get::<Thermal>()?, up.get::<Ocean>()?, up.get::<Wind>()?);
     let forcing = d.forcing(up)?;
+    let step = d.step();
+    // Orographic lift and rain shadow scale gently with grid resolution so a steep
+    // Province/City ridge gives a clear ~40-100% wet/dry contrast without compounding
+    // 4x on top of the parent's broad orographic rainfall.
+    let lift_ref = 650. * (step / 40_000.).clamp(0.08, 1.).powf(0.32);
+    let shadow_ref = 1750. * (step * 6. / 240_000.).clamp(0.08, 1.).powf(0.32);
+    let ground: Vec<f64> = d
+        .topo
+        .values
+        .iter()
+        .map(|&[h, coast, _]| if coast > 0. { f64::from(h) } else { 0. })
+        .collect();
+    let local_weight = smooth((25_000. - step) / 20_000.);
+    let hollow_around = d.topo.grid.blur(&ground, (step * 3.5).max(1.));
+    let hollow_depth = (1200. * (step * 3.5 / 80_000.).max(1e-4).powf(0.58)).max(8.);
     let noise = Noise::new(
         Chance::for_seed(seed, "climate.moisture.trajectory-mixing"),
         span(d.world.bounds) * 0.18,
         2,
     );
     let field = Field::from_fn(&d.topo.grid, |i, p| {
-        let [_, coast, fade] = d.topo(p);
+        let [_, coast, _fade] = d.topo(p);
         let air = w.near(p);
+        let wind_speed = air.vector[0].hypot(air.vector[1]);
         let monsoon = air.seasonal_reversal;
         let storm = ocean.storm(p);
         let axis = unit(air.vector);
         let heat = t.near(p).mean_c;
-        let path = trace(d, w, t, ocean, parent, p);
-        let fog = (-coast.abs() / 65_000.).exp()
+        let path = trace(d, (w, t, ocean), c, parent, p);
+        let hollow = if coast > 0. && local_weight > 0. {
+            local_weight * smooth((hollow_around[i] - ground[i]) / hollow_depth)
+        } else {
+            0.
+        };
+        let coastal_fog = (-coast.abs() / (65_000. * (1. + 0.65 * air.shelter))).exp()
             * (ocean.sample(p).map_or(0., |s| s.upwelling) + forcing[i].pressure_upwelling * 0.2)
                 .min(1.);
         let attenuation = (-path.reach / c.drying_reach_metres
-            - path.climbs * c.orographic_contrast / 1750.)
+            - path.climbs * c.orographic_contrast / shadow_ref)
             .exp();
-        let lift = 1. + c.orographic_contrast * (path.windward / 650.).min(3.);
+        let lift_cap = if parent.is_some() { 1.6 } else { 3. };
+        let lift = 1. + c.orographic_contrast * (path.windward / lift_ref).min(lift_cap);
         let yielded = path.supply * attenuation * ascent_yield(d, &air, p) * lift;
         let storms = storm * c.storm_contribution * 480. + monsoon * 190.;
-        let rain = c.wetness
-            * (95. + 1500. * yielded + storms + fog * 120.)
+        let base_rain = c.wetness * (95. + 1500. * yielded + storms);
+        let hollow_fog =
+            0.52 * hollow * (0.4 + 0.6 * air.shelter) * smooth((base_rain - 60.) / 220.);
+        let fog = (coastal_fog + hollow_fog).clamp(0., 1.);
+        let rain = (base_rain + c.wetness * fog * 140.)
             * (1. + 0.07 * d.world.sample(p, |q| noise.signed(q)));
-        let demand = 350. + 1050. * ((heat + 10.) / 43.).clamp(0., 1.4);
+        // Sheltered misty hollows lose little water to evaporation (staying lush and damp);
+        // windswept exposed precipices dry out faster.
+        let base_demand = 350. + 1050. * ((heat + 10.) / 43.).clamp(0., 1.4);
+        let demand = base_demand
+            * (1. - 0.28 * hollow - 0.16 * fog).max(0.45)
+            * (1. + 0.20 * (wind_speed - 1.0).max(0.));
         let season = (0.18 + 0.58 * monsoon + 0.12 * storm + 0.09 * axis[1].abs()).clamp(0., 1.);
         let local = [rain, demand, season, fog];
         parent.and_then(|v| v.field.at(p)).map_or(local, |old| {
-            std::array::from_fn(|i| mix(old[i], local[i], fade * 0.48))
+            std::array::from_fn(|j| mix(old[j], local[j], 0.85))
         })
     });
     Ok(Moisture {

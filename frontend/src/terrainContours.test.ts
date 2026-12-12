@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { defaultRasterPresentation } from "./rasterDefaults";
 import { contourScale } from "./terrainContours";
 
 it("retains the requested minimum and uses nested datum-anchored intervals", () => {
@@ -15,6 +16,18 @@ it("retains the requested minimum and uses nested datum-anchored intervals", () 
       expect(contourMix).toBeGreaterThanOrEqual(0);
       expect(contourMix).toBeLessThan(1);
     }
+});
+
+it("default contour interval scales continuously from ground to world zoom", () => {
+  const minimum = defaultRasterPresentation().contourInterval;
+  const ground = contourScale(minimum, 1.2).contourStep;
+  const city = contourScale(minimum, 10).contourStep;
+  const province = contourScale(minimum, 180).contourStep;
+  const world = contourScale(minimum, 6000).contourStep;
+  expect(ground).toBeLessThanOrEqual(5);
+  expect(city).toBeLessThanOrEqual(25);
+  expect(province).toBeGreaterThan(city);
+  expect(world).toBeGreaterThan(province);
 });
 
 it("crossfades into the same hierarchy on either side of a zoom transition", () => {

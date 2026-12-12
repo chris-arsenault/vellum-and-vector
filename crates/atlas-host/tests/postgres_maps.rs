@@ -229,6 +229,13 @@ fn replacement(store: &mut PostgresMaps, original: &MapRef) -> io::Result<()> {
     store.append(&right.reference, assets())?;
     assert_eq!(store.find_head(id("island"))?.as_ref(), Some(original));
     store.finish(&left.reference)?;
+    // A new revision keeps its map's creation time and covers the footprint's 100 m².
+    let rows = store.map_index()?;
+    let row = |r: &MapRef| rows.iter().find(|m| m.reference == *r).unwrap();
+    assert!(row(original).created.is_some());
+    assert_eq!(row(&left.reference).created, row(original).created);
+    assert!(row(&left.reference).updated >= row(original).updated);
+    assert!((row(&left.reference).area_km2.unwrap() - 1.0e-4).abs() < 1.0e-9);
     assert!(store.finish(&right.reference).is_err());
     store.discard(&right.reference)?;
     assert!(store.open(original)?.require_complete().is_ok());

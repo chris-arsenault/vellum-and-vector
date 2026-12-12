@@ -1,5 +1,5 @@
 //! A map description held as revision, space and layer rows in SQLite.
-use super::MapStore;
+use super::{MapStore, NOW};
 use crate::rows::{
     self, assemble, codes, from_codes, layer_rows, size_from, size_parts, surface_from,
     surface_parts, BandRow, CategoryRow, Code, FeatureTypeRow, LayerRow, LayerRows, PropertyRow,
@@ -78,12 +78,19 @@ impl MapStore {
             r.parent.as_ref().map(|p| p.map_id).into(),
             r.parent.as_ref().map(|p| p.revision).into(),
             r.real_scale.as_ref().map(json_text).transpose()?.into(),
+            r.reference.map_id.into(),
+            expected.into(),
         ]);
+        // A new revision keeps the time its map was created.
         self.db.execute(
-            "INSERT INTO maps(map_id,revision,expected_revision,world_id,name,primary_space_id,profile,
-             region_level,region_next_area,region_subdivision,region_minimum_width,region_enabled,
-             footprint,min_x,min_y,max_x,max_y,parent_map_id,parent_revision,real_scale)
-             VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            &format!(
+                "INSERT INTO maps(map_id,revision,expected_revision,world_id,name,primary_space_id,profile,
+                 region_level,region_next_area,region_subdivision,region_minimum_width,region_enabled,
+                 footprint,min_x,min_y,max_x,max_y,parent_map_id,parent_revision,real_scale,
+                 created_at,updated_at)
+                 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,
+                 coalesce((SELECT created_at FROM maps WHERE map_id=? AND revision=?),{NOW}),{NOW})"
+            ),
             &values,
         )?;
         self.write_spaces(&map.reference, &map.spaces)?;
@@ -98,7 +105,9 @@ impl MapStore {
         ];
         values.extend(key(r));
         self.db.execute(
-            "UPDATE maps SET name=?,real_scale=? WHERE map_id=? AND revision=?",
+            &format!(
+                "UPDATE maps SET name=?,real_scale=?,updated_at={NOW} WHERE map_id=? AND revision=?"
+            ),
             &values,
         )?;
         for table in ["map_layers", "map_spaces"] {

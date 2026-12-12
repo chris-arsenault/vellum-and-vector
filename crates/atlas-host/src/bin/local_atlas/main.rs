@@ -173,9 +173,9 @@ fn main() {
 const USAGE: &str = "Local atlas · Generation V2
   world [--quality draft|standard|fine] [--adaptive 1|2|4|8|16|32] [--fresh] [--name NAME] [--seed INTEGER] [--width METRES] [--height METRES] [--through STAGE]
   region --at X,Y (--width METRES [--height METRES] | --outline --choice N)
-         --name NAME [--parent MAP_FOLDER] [--seed INTEGER]
+         --name NAME [--parent MAP_FOLDER] [--seed INTEGER] [--fresh]
          [--level region|city|street|ground] [--hex-size SIZE] [--quality draft|standard|fine] [--adaptive 1|2|4|8|16|32] [--through STAGE]
-  rerun MAP_FOLDER --from STAGE_OR_PROCESS [--name NAME] [--through STAGE] [--reroll]
+  rerun MAP_FOLDER --from STAGE_OR_PROCESS [--name NAME] [--parent MAP_FOLDER] [--through STAGE] [--reroll]
   geology '<action JSON>'
   summary|history MAP_FOLDER
   raster MAP_FOLDER LAYER...
@@ -212,10 +212,10 @@ fn run() -> io::Result<()> {
             "fresh", "name", "seed", "width", "height", "quality", "adaptive", "through",
         ],
         "region" => &[
-            "at", "width", "height", "outline", "choice", "name", "parent", "seed", "level",
-            "hex-size", "quality", "adaptive", "through",
+            "at", "width", "height", "outline", "choice", "name", "parent", "seed", "fresh",
+            "level", "hex-size", "quality", "adaptive", "through",
         ],
-        "rerun" => &["from", "name", "through", "reroll"],
+        "rerun" => &["from", "name", "parent", "through", "reroll"],
         _ => &[],
     };
     for flag in options.values.keys() {
@@ -310,10 +310,19 @@ fn generate(h: &Harness, name: &str, action: Value, through: Option<&str>) -> io
     let dir = h.map_folder(name)?;
     let mut preview: Value = h.geology(&action)?;
     if let Some(stage) = through {
+        let token_eq = |a: &str, b: &str| {
+            let norm = |s: &str| {
+                s.bytes()
+                    .filter(|c| !matches!(c, b'-' | b'_' | b' '))
+                    .map(|c| c.to_ascii_lowercase())
+                    .collect::<Vec<_>>()
+            };
+            norm(a) == norm(b)
+        };
         let stage_matches = |s: &Value| {
             let name = s["name"].as_str().unwrap_or("");
-            name == stage
-                || (stage.eq_ignore_ascii_case("geology")
+            token_eq(name, stage)
+                || (token_eq(stage, "geology")
                     && matches!(name, "Continental geology" | "Local geology"))
         };
         let ran = |p: &Value| {
@@ -325,7 +334,16 @@ fn generate(h: &Harness, name: &str, action: Value, through: Option<&str>) -> io
             .as_array()
             .is_some_and(|s| s.iter().any(stage_matches));
         if !known {
-            return Err(io::Error::other(format!("No stage named {stage}")));
+            let names: Vec<&str> = preview["stages"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|s| s["name"].as_str())
+                .collect();
+            return Err(io::Error::other(format!(
+                "No stage named '{stage}'. Available stages: {}",
+                names.join(", ")
+            )));
         }
         while !ran(&preview) {
             preview = h.geology(
@@ -373,6 +391,38 @@ fn world(h: &Harness, options: &Options) -> io::Result<()> {
     }
     Ok(())
 }
+fn latest_parent_ref(
+    h: &Harness,
+    source_ref: &MapRef,
+    explicit: Option<&str>,
+) -> io::Result<Option<MapRef>> {
+    if let Some(folder) = explicit {
+        return Ok(Some(h.reference(Some(folder))?));
+    }
+    let map = h.open(source_ref)?;
+    let Ok(pinned) = serde_json::from_value::<MapRef>(map["parent"].clone()) else {
+        return Ok(None);
+    };
+    let saved: Option<Value> = h.server.call(
+        "maps/library",
+        &json!({"method": "find", "args": [pinned.map_id]}),
+    )?;
+    let Some(saved) = saved else {
+        return Ok(None);
+    };
+    let Ok(latest) = serde_json::from_value::<MapRef>(saved["reference"].clone()) else {
+        return Ok(None);
+    };
+    if latest.map_id == pinned.map_id && latest.revision != pinned.revision {
+        println!(
+            "Refreshing parent {} from revision {} to {}",
+            pinned.map_id, pinned.revision, latest.revision
+        );
+        return Ok(Some(latest));
+    }
+    Ok(None)
+}
+
 fn rerun(h: &Harness, source: &str, o: &Options) -> io::Result<()> {
     let from = o
         .get("from")
@@ -380,13 +430,18 @@ fn rerun(h: &Harness, source: &str, o: &Options) -> io::Result<()> {
     let name = o.get("name").unwrap_or(source);
     let copy = name != source;
     let source_ref = h.reference(Some(source))?;
+    let refreshed_parent = latest_parent_ref(h, &source_ref, o.get("parent"))?;
     let started = std::time::Instant::now();
-    let opened: Value = h.geology(&json!({
+    let mut start_action = json!({
         "action": "start",
         "map": source_ref,
         "copy": copy,
         "allStages": false,
-    }))?;
+    });
+    if let Some(parent_ref) = refreshed_parent {
+        start_action["parent"] = json!(parent_ref);
+    }
+    let opened: Value = h.geology(&start_action)?;
     let candidate = opened["candidate"].clone();
     let varied: Value = match h.geology(&json!({
         "action": "vary",
@@ -430,6 +485,11 @@ fn region(h: &Harness, o: &Options) -> io::Result<()> {
     let name = o
         .get("name")
         .ok_or_else(|| io::Error::other("Region requires --name"))?;
+    if !o.flag("fresh") && h.reference(Some(name)).is_ok() {
+        return Err(io::Error::other(format!(
+            "Map '{name}' already exists; use 'scripts/local-atlas.sh rerun {name} --from <stage>' to update it in place without regenerating Geology, or pass --fresh to create a new map."
+        )));
+    }
     let at = o
         .get("at")
         .and_then(|s| s.split_once(','))
@@ -596,13 +656,54 @@ fn raster(harness: &Harness, name: &str, reference: &MapRef, layers: &[String]) 
     let directory = harness.map_folder(name)?;
     fs::create_dir_all(&directory)?;
     let map = harness.open(reference)?;
-    for id in layers {
-        let layer = map["layers"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|layer| layer["id"] == json!(id) && layer["source"]["kind"] == "raster")
-            .ok_or_else(|| io::Error::other(format!("No raster layer {id}")))?;
+    let rasters: Vec<&Value> = map["layers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|layer| layer["source"]["kind"] == "raster")
+        .collect();
+    for query in layers {
+        let find_by = |pred: &dyn Fn(&Value) -> bool| rasters.iter().copied().find(|l| pred(l));
+        let layer = find_by(&|l| l["id"].as_str() == Some(query.as_str()))
+            .or_else(|| {
+                find_by(&|l| {
+                    l["id"]
+                        .as_str()
+                        .is_some_and(|s| s.eq_ignore_ascii_case(query))
+                })
+            })
+            .or_else(|| {
+                find_by(&|l| {
+                    l["name"]
+                        .as_str()
+                        .is_some_and(|s| s.eq_ignore_ascii_case(query))
+                })
+            })
+            .or_else(|| {
+                find_by(&|l| {
+                    l["id"]
+                        .as_str()
+                        .and_then(|s| s.rsplit_once(':').map(|(_, tail)| tail))
+                        .is_some_and(|tail| tail.eq_ignore_ascii_case(query))
+                })
+            })
+            .ok_or_else(|| {
+                let available: Vec<String> = rasters
+                    .iter()
+                    .map(|l| {
+                        format!(
+                            "{} ({})",
+                            l["id"].as_str().unwrap_or("?"),
+                            l["name"].as_str().unwrap_or("?")
+                        )
+                    })
+                    .collect();
+                io::Error::other(format!(
+                    "No raster layer '{query}'. Available: {}",
+                    available.join(", ")
+                ))
+            })?;
+        let canonical_id = layer["id"].as_str().unwrap_or(query.as_str());
         let asset = layer["source"]["data"]["assetId"]
             .as_str()
             .unwrap_or_default();
@@ -610,7 +711,7 @@ fn raster(harness: &Harness, name: &str, reference: &MapRef, layers: &[String]) 
             "/api/maps/{}/{}/assets/{asset}",
             reference.map_id, reference.revision
         ))?;
-        let file = directory.join(format!("{}.tif", slug(id, &['.', '-'])));
+        let file = directory.join(format!("{}.tif", slug(canonical_id, &['.', '-'])));
         fs::write(&file, bytes)?;
         println!("{}", file.display());
     }

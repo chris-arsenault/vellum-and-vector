@@ -107,6 +107,13 @@ impl MapStore {
             crate::stored::VIEW.text(&saved)?.into(),
         ]);
         self.db.execute("INSERT INTO map_saved VALUES(?,?,?,?) ON CONFLICT(map_id) DO UPDATE SET revision=excluded.revision,version=excluded.version,data=excluded.data", &values)?;
+        self.db.execute(
+            &format!(
+                "UPDATE maps SET updated_at={} WHERE map_id=? AND revision=?",
+                super::NOW
+            ),
+            &reference_values(&map.reference),
+        )?;
         self.set_head(&map.reference)?;
         Ok(saved)
     }

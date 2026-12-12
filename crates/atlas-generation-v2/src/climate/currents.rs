@@ -809,7 +809,7 @@ pub fn ocean_circulation(
 ) -> Result<Ocean, String> {
     let wind = up.get::<Wind>()?;
     let sources = d.forcing(up)?;
-    if d.local {
+    if d.local && d.water.is_none() {
         return parent
             .cloned()
             .ok_or_else(|| "Local marine climate requires the parent ocean circulation".into());
@@ -842,7 +842,25 @@ pub fn ocean_circulation(
     let mut routes = vec![];
     if let Some(water) = &d.water {
         routes = if let Some(old) = parent {
-            regional(k, d, old, water)?
+            if d.local {
+                regional(k, d, old, water)?
+            } else {
+                let mut found = regional(k, d, old, water)?;
+                // Discover newly resolved regional strait exchanges through island passages.
+                let min_sep = d.step() * 2.5;
+                for strait in straits(k, d, c, water)? {
+                    let mid = strait.points[strait.points.len() / 2];
+                    let near_existing = found.iter().any(|r| {
+                        r.points
+                            .iter()
+                            .any(|q| (q[0] - mid[0]).hypot(q[1] - mid[1]) < min_sep)
+                    });
+                    if !near_existing {
+                        found.push(strait);
+                    }
+                }
+                found
+            }
         } else {
             let mut found = streamline_routes(k, d, &flow, seed, water)?;
             found.extend(world_straits(k, d, c, water)?);

@@ -169,15 +169,16 @@ impl<const N: usize> Field<N> {
     }
     pub fn inherit(mut self, d: &ClimateDomain, parent: Option<&Self>) -> Self {
         if let Some(source) = parent {
-            let weights = d
+            // Crop parent's own station grid to the cells overlapping this child frame and
+            // bake any ancestor boundary into those stations: exact edge match with O(1)
+            // memory and O(1) lookup depth across arbitrarily deep zooms.
+            let step = self.grid.steps();
+            let collar = smooth(step[0].hypot(step[1]) / (span(self.grid.bounds) * 0.08));
+            let weights: Vec<f32> = d
                 .topo
                 .values
                 .iter()
                 .map(|v| {
-                    // Keep all corners of cells touching the selection boundary on the
-                    // parent's interpolation. Inside, fade into the more detailed product.
-                    let step = self.grid.steps();
-                    let collar = smooth(step[0].hypot(step[1]) / (span(self.grid.bounds) * 0.13));
                     if collar >= 1. {
                         v[2]
                     } else {
@@ -185,9 +186,60 @@ impl<const N: usize> Field<N> {
                     }
                 })
                 .collect();
-            self.boundary = Some(Box::new((source.clone(), weights)));
+            let flat_parent = source.cropped_flat(self.grid.bounds);
+            self.boundary = Some(Box::new((flat_parent, weights)));
         }
         self
+    }
+    /// Extract the exact sub-grid of this field covering `target` with any ancestor
+    /// boundary baked in, preserving bit-accurate bilinear interpolation on `target`.
+    fn cropped_flat(&self, target: Bounds) -> Self {
+        let [sx, sy] = self.grid.steps();
+        let b = self.grid.bounds;
+        if self.grid.full_wrap() {
+            // For a wrapping world, sample on the exact world grid spacing over the target span.
+            let c0 = ((target.0 - b.0) / sx).floor() as isize - 1;
+            let c1 = ((target.2 - b.0) / sx).ceil() as isize + 1;
+            let r0 = (((target.1 - b.1) / sy).floor() as isize - 1).max(0);
+            let r1 =
+                (((target.3 - b.1) / sy).ceil() as isize + 1).min((self.grid.rows - 1) as isize);
+            let cols = (c1 - c0 + 1).max(2) as usize;
+            let rows = (r1 - r0 + 1).max(2) as usize;
+            let cropped_grid = Grid {
+                bounds: Bounds(
+                    b.0 + c0 as f64 * sx,
+                    b.1 + r0 as f64 * sy,
+                    b.0 + (c0 + cols as isize - 1) as f64 * sx,
+                    b.1 + (r0 + rows as isize - 1) as f64 * sy,
+                ),
+                cols,
+                rows,
+                wrap: self.grid.wrap,
+            };
+            return Self::from_fn(&cropped_grid, |_, p| self.clamped(p));
+        }
+        let c0 = (((target.0 - b.0) / sx).floor() as isize - 1)
+            .clamp(0, (self.grid.cols - 2) as isize) as usize;
+        let c1 = (((target.2 - b.0) / sx).ceil() as isize + 1)
+            .clamp((c0 + 1) as isize, (self.grid.cols - 1) as isize) as usize;
+        let r0 = (((target.1 - b.1) / sy).floor() as isize - 1)
+            .clamp(0, (self.grid.rows - 2) as isize) as usize;
+        let r1 = (((target.3 - b.1) / sy).ceil() as isize + 1)
+            .clamp((r0 + 1) as isize, (self.grid.rows - 1) as isize) as usize;
+        let cols = c1 - c0 + 1;
+        let rows = r1 - r0 + 1;
+        let cropped_grid = Grid {
+            bounds: Bounds(
+                b.0 + c0 as f64 * sx,
+                b.1 + r0 as f64 * sy,
+                b.0 + c1 as f64 * sx,
+                b.1 + r1 as f64 * sy,
+            ),
+            cols,
+            rows,
+            wrap: self.grid.wrap,
+        };
+        Self::from_fn(&cropped_grid, |_, p| self.clamped(p))
     }
 }
 
@@ -217,8 +269,10 @@ impl ClimateDomain {
             Quality::Standard => 48.,
             Quality::Fine => 76.,
         };
-        // Below one kilometre the local strategies describe the shared outdoor climate.
-        let spacing = (span(frame) / density).max(1000.).max(scale.spacing(None));
+        // Scale climate station spacing continuously with frame extent (no hard 1 km
+        // floor) so Country, Province, City, and Ground all get crisp microclimate grids
+        // within the same ~48x48 station budget.
+        let spacing = (span(frame) / density).max(1.);
         let grid = Grid::new(frame, spacing, world.width());
         let heights = terrain.evaluator(k)?;
         let coasts = terrain.continents.index_for(k, world, frame)?;
@@ -247,7 +301,7 @@ impl ClimateDomain {
                 Ok::<_, String>([
                     heights.height(p, spacing)? as f32,
                     coast as f32,
-                    smooth(room / (span(frame) * 0.13)) as f32,
+                    smooth(room / (span(frame) * 0.08)) as f32,
                 ])
             }),
         )?;
@@ -361,7 +415,7 @@ impl ClimateDomain {
             forcing: vec![ClimateForcing::default(); g.count()],
             topo: Field::from_fn(&g, |_, p| {
                 let [h, c] = f(p);
-                [h, c, smooth(edge_distance(b, p) / (span(b) * 0.13))]
+                [h, c, smooth(edge_distance(b, p) / (span(b) * 0.08))]
             }),
             world: WorldFrame {
                 bounds: b,

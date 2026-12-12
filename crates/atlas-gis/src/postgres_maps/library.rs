@@ -81,6 +81,10 @@ impl PostgresMaps {
                     &VIEW.write(&saved)?,
                 ],
             )?;
+            self.execute(
+                "UPDATE map.revisions SET updated_at=now() WHERE map_id=$1 AND revision=$2",
+                &[&uuid(map.reference.map_id), &uuid(map.reference.revision)],
+            )?;
             Ok(saved)
         })
     }

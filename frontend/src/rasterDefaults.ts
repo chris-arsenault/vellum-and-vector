@@ -5,7 +5,7 @@ export function defaultRasterPresentation(): RasterPresentation {
     sunAzimuth: 315,
     sunElevation: 45,
     exaggeration: 1,
-    contourInterval: 100,
+    contourInterval: 4,
     fields: [],
   };
 }

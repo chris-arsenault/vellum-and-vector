@@ -23,6 +23,12 @@ impl NativeMapGeometry {
             .map_err(io::Error::other)?
             .ok_or_else(|| io::Error::other("Empty stored map geometry"))
     }
+    /// The planar area of a stored geometry, in its own coordinate units squared.
+    pub fn area(&self, bytes: &[u8]) -> io::Result<f64> {
+        Native::new_from_wkb(bytes)
+            .and_then(|geometry| geometry.area())
+            .map_err(io::Error::other)
+    }
     pub fn spatial(&self, precision: f64) -> io::Result<Box<dyn SpatialKernel + '_>> {
         Ok(Box::new(
             NativeGeos::new(precision).map_err(io::Error::other)?,

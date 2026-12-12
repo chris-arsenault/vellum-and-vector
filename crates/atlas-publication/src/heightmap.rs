@@ -228,17 +228,29 @@ pub fn encode_field(
         ],
         &mut storage,
     )?;
+    let mut min_val = f64::INFINITY;
+    let mut max_val = f64::NEG_INFINITY;
     for cell in 0..count {
         if let Some(value) = sample(cell) {
             if !value.is_finite() {
                 return Err(io::Error::other("Nonfinite geographic raster value"));
             }
+            min_val = min_val.min(value);
+            max_val = max_val.max(value);
             raster.coverage.set(cell, 1.)?;
             raster.planes[0].values.set(cell, value as f32)?;
             raster.planes[1]
                 .values
                 .set(cell, (value.signum() * value.abs().ln_1p()) as f32)?;
         }
+    }
+    if raster.planes[0].definition.range.is_none() && min_val.is_finite() && max_val.is_finite() {
+        let range = if (max_val - min_val).abs() < 1e-6 {
+            (min_val - 0.5, max_val + 0.5)
+        } else {
+            (min_val, max_val)
+        };
+        raster.planes[0].definition.range = Some(range);
     }
     encode_raster(&raster, &mut storage, seam)
 }

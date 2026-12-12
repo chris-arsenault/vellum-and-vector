@@ -134,12 +134,42 @@ fn read_ancestor(
 }
 
 pub(super) fn read(root: &Path, r: &MapRef) -> io::Result<Draft> {
-    read_with(fs_store(root), r)
+    read_with_parent(root, r, None)
+}
+
+pub(super) fn read_with_parent(
+    root: &Path,
+    r: &MapRef,
+    parent_override: Option<&MapRef>,
+) -> io::Result<Draft> {
+    read_with_store_and_parent(fs_store(root), r, parent_override)
 }
 
 pub(super) fn read_with(store: Arc<dyn ByteStore>, r: &MapRef) -> io::Result<Draft> {
+    read_with_store_and_parent(store, r, None)
+}
+
+fn read_with_store_and_parent(
+    store: Arc<dyn ByteStore>,
+    r: &MapRef,
+    parent_override: Option<&MapRef>,
+) -> io::Result<Draft> {
     let m = ledger::read_manifest(store.clone(), r).map_err(error)?;
-    let ancestor = match &m.parent {
+    let parent_ref = match (&m.parent, parent_override) {
+        (Some(existing), Some(override_ref)) => {
+            if existing.map_id != override_ref.map_id {
+                return Err(error(
+                    "Parent override must be a revision of the same parent map",
+                ));
+            }
+            Some(override_ref.clone())
+        }
+        (None, Some(_)) => {
+            return Err(error("Cannot override parent on a map with no parent"));
+        }
+        (existing, None) => existing.clone(),
+    };
+    let ancestor = match &parent_ref {
         Some(parent) => Some(Arc::new(read_ancestor(store.clone(), parent, m.frame)?)),
         None => None,
     };
@@ -159,7 +189,7 @@ pub(super) fn read_with(store: Arc<dyn ByteStore>, r: &MapRef) -> io::Result<Dra
         world: m.world,
         base: Some(r.clone()),
         base_checkpoint: Some(geology.id),
-        parent: m.parent,
+        parent: parent_ref,
         footprint: m.footprint,
         settings: m.settings,
         ancestor,

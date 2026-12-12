@@ -8,6 +8,8 @@ const intermediateHalfWidth = 0.45;
 const indexHalfWidth = 0.8;
 const featherStart = 2;
 const featherEnd = 6;
+const majorFeatherStart = 2.5;
+const majorFeatherEnd = 6.5;
 
 export function contourScale(minimum: number, resolution: number) {
   const level = Math.max(
@@ -48,10 +50,22 @@ function ink(interval: Expr, rise: Expr, halfWidth: number): Expr {
 }
 
 function hierarchy(interval: Expr, rise: Expr) {
-  const spacing: Expr = ["/", interval, ["case", [">", rise, 0.00001], rise, 0.00001]];
+  const safeRise: Expr = ["case", [">", rise, 0.00001], rise, 0.00001];
+  const spacing: Expr = ["/", interval, safeRise];
   const feather: Expr = ["interpolate", ["linear"], spacing, featherStart, 0, featherEnd, 1];
   const minor: Expr = ["*", feather, ink(interval, rise, intermediateHalfWidth)];
-  const major = ink(["*", indexFactor, interval], rise, indexHalfWidth);
+  const majorInterval: Expr = ["*", indexFactor, interval];
+  const majorSpacing: Expr = ["/", majorInterval, safeRise];
+  const majorFeather: Expr = [
+    "interpolate",
+    ["linear"],
+    majorSpacing,
+    majorFeatherStart,
+    0,
+    majorFeatherEnd,
+    1,
+  ];
+  const major: Expr = ["*", majorFeather, ink(majorInterval, rise, indexHalfWidth)];
   return { minor, major };
 }
 

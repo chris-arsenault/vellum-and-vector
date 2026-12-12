@@ -596,17 +596,17 @@ impl Stage<'_> {
                     let p = self.parent.ok_or("Local landforms need a parent")?;
                     Landforms::local(k, self.frame, edge()?.as_ref(), p, seed, s)?
                 } else if let Some(p) = self.parent {
+                    let world = self.coordinates()?;
                     let parent = p.forms()?;
-                    let images = self
-                        .coordinates()?
-                        .width()
-                        .map(|w| parent.in_chart(self.frame, w, false));
+                    let images = world.width().map(|w| parent.in_chart(self.frame, w, false));
                     images.as_ref().unwrap_or(parent).region(
                         k,
                         self.frame,
                         edge()?.as_ref(),
+                        Some(g.land()?),
                         seed,
                         g.rock()?,
+                        world,
                         s.landforms,
                         ctx,
                     )?
@@ -614,7 +614,11 @@ impl Stage<'_> {
                     Landforms::world(k, g.rock()?, seed, s.landforms, &pins.forms)?
                 };
                 if s.local.is_none() {
-                    forms.resolve(ctx.spacing_m);
+                    if self.parent.is_some() {
+                        forms.resolve_in_frame(self.frame, ctx.spacing_m);
+                    } else {
+                        forms.resolve(ctx.spacing_m);
+                    }
                 }
                 for pin in &pins.forms {
                     forms.forms.retain(|f| f.id != pin.id);

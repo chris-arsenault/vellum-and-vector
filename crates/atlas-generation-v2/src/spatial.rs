@@ -213,6 +213,22 @@ impl LineIndex {
             .locate_within_distance(p, radius * radius)
             .map(move |s| Self::segment_section(s, p))
     }
+    /// Nearby segments together with the closest point (`foot`) on each segment.
+    pub(crate) fn sections_with_foot(
+        &self,
+        p: Point,
+        radius: f64,
+    ) -> impl Iterator<Item = (Id, f64, f64, f64, Point)> + '_ {
+        self.0
+            .locate_within_distance(p, radius * radius)
+            .map(move |s| {
+                let (id, d, t, normal) = Self::segment_section(s, p);
+                let a = s.geom().from;
+                let b = s.geom().to;
+                let foot = [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
+                (id, d, t, normal, foot)
+            })
+    }
     fn segment_section(s: &Segment, p: Point) -> (Id, f64, f64, f64) {
         let a = s.geom().from;
         let b = s.geom().to;

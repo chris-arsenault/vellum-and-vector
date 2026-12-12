@@ -10,10 +10,16 @@ impl PostgresMaps {
         postgres_migrations::run(
             &self.db,
             Schema::Map,
-            &[Migration {
-                version: 1,
-                apply: &|| self.upgrade_map_rows(),
-            }],
+            &[
+                Migration {
+                    version: 1,
+                    apply: &|| self.upgrade_map_rows(),
+                },
+                Migration {
+                    version: 2,
+                    apply: &|| self.batch(include_str!("migration/002_revision_times.sql")),
+                },
+            ],
         )
     }
 

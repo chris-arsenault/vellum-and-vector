@@ -235,6 +235,62 @@ fn discarding_a_stream_restores_the_replaced_head_and_a_new_map_keeps_its_output
 }
 
 #[test]
+fn library_rows_carry_creation_last_write_and_ground_area() {
+    use atlas_gis::{map_store::MapStore, sql::Database};
+    use atlas_map::{PublicationState, Publisher};
+    let db = std::rc::Rc::new(Database::open(":memory:").unwrap());
+    let mut store = MapStore::open_database(db.clone()).unwrap();
+    let mut captured: MapDescriptor = serde_json::from_value(supplied_map()).unwrap();
+    captured.layers.clear();
+    captured.state = PublicationState::Incomplete;
+    // A 100 by 100 unit footprint at one kilometre a unit.
+    captured.spaces[0].metres_per_unit = 1000.0;
+    store.begin(&captured, None, true).unwrap();
+    store.finish(&captured.reference).unwrap();
+    let first = store.map_index().unwrap().remove(0);
+    assert!((first.area_km2.unwrap() - 10_000.0).abs() < 1.0);
+    assert!(first.created.is_some() && first.updated.is_some());
+    db.execute(
+        "UPDATE maps SET created_at='2026-01-01T00:00:00.000Z',updated_at=created_at",
+        &[],
+    )
+    .unwrap();
+    let mut refined = captured.clone();
+    refined.reference.revision = id("refined");
+    store
+        .begin(&refined, Some(&captured.reference), true)
+        .unwrap();
+    store.finish(&refined.reference).unwrap();
+    let rows = store.map_index().unwrap();
+    let row = rows
+        .iter()
+        .find(|row| row.reference == refined.reference)
+        .unwrap();
+    assert_eq!(row.created.as_deref(), Some("2026-01-01T00:00:00.000Z"));
+    assert!(row.updated.as_deref() > Some("2026-01-01T00:00:00.000Z"));
+}
+
+#[test]
+fn a_library_kept_from_before_revision_times_gains_empty_times() {
+    use atlas_gis::{map_store::MapStore, sql::Database};
+    let db = std::rc::Rc::new(Database::open(":memory:").unwrap());
+    db.batch(
+        "CREATE TABLE maps (
+          map_id BLOB NOT NULL, revision BLOB NOT NULL, expected_revision BLOB,
+          complete INTEGER NOT NULL DEFAULT 0, world_id BLOB NOT NULL, name TEXT NOT NULL,
+          primary_space_id BLOB NOT NULL, profile TEXT NOT NULL, region_level INTEGER NOT NULL,
+          region_next_area REAL NOT NULL, region_subdivision REAL NOT NULL,
+          region_minimum_width REAL NOT NULL, region_enabled INTEGER NOT NULL, footprint BLOB NOT NULL,
+          min_x REAL NOT NULL, min_y REAL NOT NULL, max_x REAL NOT NULL, max_y REAL NOT NULL,
+          parent_map_id BLOB, parent_revision BLOB, real_scale TEXT,
+          PRIMARY KEY(map_id,revision))",
+    )
+    .unwrap();
+    let store = MapStore::open_database(db).unwrap();
+    assert!(store.map_index().unwrap().is_empty());
+}
+
+#[test]
 fn progressive_revision_replaces_its_expected_head_and_atomic_waits_for_finish() {
     use atlas_gis::{map_store::MapStore, sql::Database};
     use atlas_map::{PublicationState, Publisher};

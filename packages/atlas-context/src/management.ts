@@ -10,6 +10,12 @@ export interface StoredContext {
   head: boolean;
   saved: boolean;
   problem: string | null;
+  /** When the map's first revision was written, UTC ISO 8601; null for revisions stored before maps recorded times. */
+  created: string | null;
+  /** When this revision was last published, edited or saved. */
+  updated: string | null;
+  /** Ground the map's footprint covers, in square kilometres. */
+  areaKm2: number | null;
 }
 export interface OrphanContext {
   kind: string;

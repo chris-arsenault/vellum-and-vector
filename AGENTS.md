@@ -49,6 +49,9 @@ mechanisms live in the documents below.
   (`crates/atlas-publication/src/identity.rs`). The identity a map is stored under is
   random: it locates records and never keys a draw, a name or an order.
 - Numerical loops use the packed collections in `crates/atlas-hpc`.
+- Do not introduce arbitrary hard caps, fixed floors, or scale-specific magic clamps in
+  generation processes; derive dimensions, amplitudes, counts, and thresholds continuously
+  from physical extent (`ScaleContext`) and domain parameters.
 - Geometry questions such as nearest, clipping, containment and distance go through the
   shared spatial kernel in `atlas-map`, backed by GEOS and R-trees.
 
@@ -129,6 +132,7 @@ mechanisms live in the documents below.
 | `pnpm dev`                                                  | Frontend dev server                                               |
 | `make ci`                                                   | Lint, format, typecheck, unit tests, architecture and Rust checks |
 | `make build`                                                | Production frontend build                                         |
+| `make test-unit`                                            | Fast `--lib` Rust unit tests (skips slow integration tests)       |
 | `cargo +stable test -p atlas-chance -p atlas-generation-v2` | Fast generation tests on explicit inputs                          |
 | `pnpm --dir frontend test <file>`                           | One frontend unit test file                                       |
 | `make test-architecture`                                    | Boundary, chance and numeric-structure checks                     |
@@ -136,4 +140,5 @@ mechanisms live in the documents below.
 | `make contracts`                                            | Regenerate TypeScript contracts from Rust                         |
 | `make test-perf`                                            | Collection and geology benchmarks                                 |
 | `make local-up`, `make local-world`, `make local-region`    | Native host, kept world and a refined selection                   |
+| `make local-rerun`                                          | Re-run a stage in place (auto-refreshes updated parent)           |
 | `make local-sql`                                            | Query the local map database                                      |

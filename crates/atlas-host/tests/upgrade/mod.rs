@@ -85,8 +85,11 @@ fn check_map(url: &str) -> Result {
 }
 
 fn check_journals(db: &mut Client) -> Result {
-    let rows = db.query("SELECT version FROM map.schema_migrations", &[])?;
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].get::<_, i32>(0), 1);
+    let rows = db.query(
+        "SELECT version FROM map.schema_migrations ORDER BY version",
+        &[],
+    )?;
+    let versions: Vec<i32> = rows.iter().map(|row| row.get(0)).collect();
+    assert_eq!(versions, [1, 2]);
     Ok(())
 }

@@ -98,7 +98,7 @@ pub(super) fn apply(d: &mut Draft, edit: Edit, previous_settings: &Settings) -> 
             d.settings.processes.entry(owner).or_default().controls = Some(controls);
             return d.update_processes();
         }
-        Edit::RerollStage { stage } if !stages.iter().any(|(name, _)| *name == stage) => {
+        Edit::RerollStage { stage } if resolve_stage(&stages, &stage).is_none() => {
             // The geology stage: every geology step rolls again.
             for roll in &mut s.rolls {
                 *roll = roll
@@ -107,6 +107,7 @@ pub(super) fn apply(d: &mut Draft, edit: Edit, previous_settings: &Settings) -> 
             }
         }
         Edit::RerollStage { stage } => {
+            let stage = resolve_stage(&stages, &stage).unwrap_or(stage.as_str());
             let owners: Vec<_> = d
                 .stage()
                 .panels(&d.geology)
@@ -352,8 +353,40 @@ pub(super) fn apply(d: &mut Draft, edit: Edit, previous_settings: &Settings) -> 
 }
 /// How many stages after geology stay run after `edit`. Geology edits leave none; a
 /// process edit keeps its own stage; running the next stage adds one.
+fn stage_token_eq(a: &str, b: &str) -> bool {
+    let mut ai = a
+        .bytes()
+        .filter(|c| !matches!(c, b'-' | b'_' | b' '))
+        .map(|c| c.to_ascii_lowercase());
+    let mut bi = b
+        .bytes()
+        .filter(|c| !matches!(c, b'-' | b'_' | b' '))
+        .map(|c| c.to_ascii_lowercase());
+    loop {
+        match (ai.next(), bi.next()) {
+            (None, None) => return true,
+            (Some(x), Some(y)) if x == y => continue,
+            _ => return false,
+        }
+    }
+}
+
+fn is_geology_stage_name(name: &str) -> bool {
+    stage_token_eq(name, "geology")
+        || stage_token_eq(name, "continental geology")
+        || stage_token_eq(name, "local geology")
+}
+
+fn resolve_stage<'a>(stages: &[(&'a str, Vec<P>)], name: &str) -> Option<&'a str> {
+    stages
+        .iter()
+        .find(|(n, _)| *n == name || stage_token_eq(n, name))
+        .map(|(n, _)| *n)
+}
+
 fn reach_after(d: &Draft, edit: &Edit) -> usize {
     let stage = d.stage();
+    let stages = stage.process_stages();
     let through = d.settings.through;
     let owned = |owner: P| stage.reach_after_change(owner);
     match edit {
@@ -362,26 +395,22 @@ fn reach_after(d: &Draft, edit: &Edit) -> usize {
             through: target, ..
         } => {
             if let Some(name) = target {
-                if name == "geology" {
+                if is_geology_stage_name(name) {
                     0
                 } else {
-                    stage
-                        .process_stages()
-                        .iter()
-                        .position(|(n, _)| n == name)
+                    resolve_stage(&stages, name)
+                        .and_then(|canonical| stages.iter().position(|(n, _)| *n == canonical))
                         .map_or(through, |i| i + 1)
                 }
             } else {
-                through.max(stage.process_stages().len())
+                through.max(stages.len())
             }
         }
         Edit::Reroll { owner } | Edit::ProcessControls { owner, .. } => {
             P::of(owner).map_or(0, owned)
         }
-        Edit::RerollStage { stage: name } => stage
-            .process_stages()
-            .iter()
-            .find(|(n, _)| n == name)
+        Edit::RerollStage { stage: name } => resolve_stage(&stages, name)
+            .and_then(|canonical| stages.iter().find(|(n, _)| *n == canonical))
             .map_or(0, |(_, owners)| owned(owners[0])),
         Edit::Declare { instructions } => instructions
             .iter()
@@ -421,14 +450,20 @@ fn check_process(d: &Draft, owner: P) -> io::Result<()> {
 fn rerun_from(d: &mut Draft, from: &str, reroll: bool, through: Option<&str>) -> io::Result<()> {
     let stages = d.stage().process_stages();
     if let Some(target) = through {
-        if target != "geology" && !stages.iter().any(|(n, _)| *n == target) {
-            return Err(error(format!("No stage named {target}")));
+        if !is_geology_stage_name(target) && resolve_stage(&stages, target).is_none() {
+            let valid: Vec<&str> = std::iter::once("geology")
+                .chain(stages.iter().map(|(n, _)| *n))
+                .collect();
+            return Err(error(format!(
+                "No stage named '{target}'. Valid stages: {}",
+                valid.join(", ")
+            )));
         }
     }
 
     // 1. Geology stage or one geology process.
     let named = P::of(from);
-    if from == "geology" || named.is_some_and(P::is_geology) {
+    if is_geology_stage_name(from) || named.is_some_and(P::is_geology) {
         let start_step = named.map_or(0, P::ordinal);
         if reroll {
             for roll in &mut d.settings.rolls[start_step..] {
@@ -446,11 +481,12 @@ fn rerun_from(d: &mut Draft, from: &str, reroll: bool, through: Option<&str>) ->
         return d.regenerate(None);
     }
 
-    // 2. Process stage name (e.g. `street`, `urban`, `civilization`) or individual process ID.
-    let (start, reroll_owners): (P, Vec<P>) = if stages.iter().any(|(n, _)| *n == from) {
+    // 2. Process stage name (case- and hyphen-insensitive) or individual process ID.
+    let (start, reroll_owners): (P, Vec<P>) = if let Some(canonical) = resolve_stage(&stages, from)
+    {
         let start = P::after_geology()
-            .find(|p| p.stage == from)
-            .ok_or_else(|| error(format!("No processes in stage {from}")))?
+            .find(|p| p.stage == canonical)
+            .ok_or_else(|| error(format!("No processes in stage {canonical}")))?
             .entry
             .key;
         let owners = d
@@ -458,12 +494,12 @@ fn rerun_from(d: &mut Draft, from: &str, reroll: bool, through: Option<&str>) ->
             .panels(&d.geology)
             .map_err(error)?
             .into_iter()
-            .filter(|p| p.stage == from)
+            .filter(|p| p.stage == canonical)
             .map(|p| named_process(&p.owner))
             .collect::<io::Result<Vec<_>>>()?;
         if owners.is_empty() {
             return Err(error(format!(
-                "Stage '{from}' is not active at this map scale"
+                "Stage '{canonical}' is not active at this map scale"
             )));
         }
         (start, owners)
@@ -757,4 +793,33 @@ fn pin(d: &mut Draft, id: Id, geometry: Option<Geometry>) -> io::Result<()> {
     pins.forms.retain(|p| p.id != id);
     pins.forms.push(Arc::new(f));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stage_matching_is_case_and_separator_insensitive() {
+        let stages = vec![
+            ("Magic foundations", vec![P::MagicSources]),
+            ("Climate", vec![P::Wind]),
+            ("Hydrology", vec![P::RiversLakes]),
+        ];
+        assert_eq!(resolve_stage(&stages, "climate"), Some("Climate"));
+        assert_eq!(resolve_stage(&stages, "CLIMATE"), Some("Climate"));
+        assert_eq!(
+            resolve_stage(&stages, "magic-foundations"),
+            Some("Magic foundations")
+        );
+        assert_eq!(
+            resolve_stage(&stages, "magic_foundations"),
+            Some("Magic foundations")
+        );
+        assert!(is_geology_stage_name("geology"));
+        assert!(is_geology_stage_name("Geology"));
+        assert!(is_geology_stage_name("continental-geology"));
+        assert!(is_geology_stage_name("Local geology"));
+        assert_eq!(resolve_stage(&stages, "nonexistent"), None);
+    }
 }

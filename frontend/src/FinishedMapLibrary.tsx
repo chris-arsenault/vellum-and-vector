@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { OrphanContext, StoredContext } from "@atlas/context";
 import { ErrorMessage } from "./ErrorMessage";
 import { DeleteButton, DeleteContextPrompt, NodeView, type TreeState } from "./FinishedContextRows";
+import { LibraryColumns, MapDetails } from "./libraryDetails";
 import { buildLibrary, mapKey } from "./libraryTree";
 import { useContextLibrary, type LibraryProps, type LibraryState } from "./useContextLibrary";
 
@@ -61,6 +62,7 @@ function LibraryContents({ library }: { library: LibraryState }) {
   return (
     <>
       {tree.roots.length === 0 && <p>No worlds yet. Generated and saved maps appear here.</p>}
+      {tree.roots.length > 0 && <LibraryColumns />}
       <ul className="lib-tree" aria-label="Worlds and regions">
         {tree.roots.map((node) => (
           <NodeView key={mapKey(node.map)} node={node} tree={state} />
@@ -97,6 +99,7 @@ function MapLine({
       <span className="lib-status" title={map.problem ?? undefined}>
         {map.problem ? `cannot open · ${map.problem}` : note}
       </span>
+      <MapDetails map={map} />
       <span className="lib-actions">
         {removable && (
           <DeleteButton
@@ -122,6 +125,7 @@ function OrphanLine({ orphan, library }: { orphan: OrphanContext; library: Libra
       </span>
       <span className="lib-kind">{orphan.kind}</span>
       <span className="lib-status">{orphan.problem ?? "no map refers to it"}</span>
+      <MapDetails />
       <span className="lib-actions">
         <button
           className="lib-text"

@@ -11,22 +11,23 @@
 
 ## Current system
 
-| Document                                                              | Contents                                                                          |
-| --------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| [Architecture](architecture.md)                                       | Components, storage and execution hosts                                           |
-| [Generation](generation.md)                                           | The current generator: design catalogues, the geology stage, libraries, checks    |
-| [Generation design catalogues](design/generation-v2/)                 | Processes, strategies and products of the current generator                       |
-| [Design directions](design/generation-v2/directions.md)               | How ecology and civilization processes are built: outcomes, chance, catalogues    |
+| Document                                                                         | Contents                                                                          |
+| -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| [Architecture](architecture.md)                                                  | Components, storage and execution hosts                                           |
+| [Generation](generation.md)                                                      | The current generator: design catalogues, the geology stage, libraries, checks    |
+| [Generation design catalogues](design/generation-v2/)                            | Processes, strategies and products of the current generator                       |
+| [Design directions](design/generation-v2/directions.md)                          | How ecology and civilization processes are built: outcomes, chance, catalogues    |
 | [City and street directions](design/generation-v2/city-and-street-directions.md) | Outcome-oriented urban and street composition design and process guidance         |
-| [Process sampling guide](process-noise.md)                            | Chance, noise, conditioned fields, fractals and path algorithms                   |
-| [Numerical collections](../crates/atlas-hpc/src/lib.rs)               | Packed work buffers, queues, membership, grouping, ordering and benchmarks        |
-| [Maps, authoring and platform](design/maps-authoring-and-platform.md) | Design notes on map kinds, authoring tools, the agent surface, viewer and storage |
-| [Development](development.md)                                         | Setup, toolchains, checks and browser scenarios                                   |
-| [Browser scenarios](../frontend/tests/README.md)                      | Fixture maps, tags and rules for browser tests                                    |
-| [Local atlas](local-atlas.md)                                         | Native server, database and kept world for checks that need a generated map       |
-| [Deployment](deployment.md)                                           | CI, public frontend hosting and the LAN package                                   |
-| [LAN backend](lan-backend.md)                                         | Build, database roles, private HTTPS and persistent storage                       |
-| [Architecture canvas](architecture/subsystems.arconis)                | Source-linked Arconis diagrams on layers                                          |
+| [Process sampling guide](process-noise.md)                                       | Chance, noise, conditioned fields, fractals and path algorithms                   |
+| [Numerical collections](../crates/atlas-hpc/src/lib.rs)                          | Packed work buffers, queues, membership, grouping, ordering and benchmarks        |
+| [Maps, authoring and platform](design/maps-authoring-and-platform.md)            | Design notes on map kinds, authoring tools, the agent surface, viewer and storage |
+| [Catalogue census](design/catalogue-census.md)                                   | Role, readers, dead facts and overlaps of every catalogue; deferred restructuring |
+| [Development](development.md)                                                    | Setup, toolchains, checks and browser scenarios                                   |
+| [Browser scenarios](../frontend/tests/README.md)                                 | Fixture maps, tags and rules for browser tests                                    |
+| [Local atlas](local-atlas.md)                                                    | Native server, database and kept world for checks that need a generated map       |
+| [Deployment](deployment.md)                                                      | CI, public frontend hosting and the LAN package                                   |
+| [LAN backend](lan-backend.md)                                                    | Build, database roles, private HTTPS and persistent storage                       |
+| [Architecture canvas](architecture/subsystems.arconis)                           | Source-linked Arconis diagrams on layers                                          |
 
 ## Decisions and change
 
@@ -42,4 +43,3 @@ The historical generator (`crates/atlas-generation`) and its documents have been
 from the working tree. [ADR 0021](adr/0021-historical-generator-removed.md) names
 reference commit `4ed62500` where the historical crate, guides, process catalogue, design
 findings and full texts of ADRs 0004–0014 and 0018 are preserved.
-

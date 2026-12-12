@@ -362,12 +362,15 @@ pub fn wind(
         .iter()
         .map(|v| f64::from(v[0].max(0.)))
         .collect();
-    let slopes = gradient(
-        d,
-        &grid.blur(&heights, TERRAIN_SIGMA_METRES.max(1.5 * step)),
-    );
+    // Scale terrain steering blur continuously with station spacing so regional valleys,
+    // passes, and cliff faces steer wind instead of washing out under a 40 km world blur.
+    let terrain_sigma = (step * 2.5).min(TERRAIN_SIGMA_METRES).max(step);
+    let slopes = gradient(d, &grid.blur(&heights, terrain_sigma));
+    let local_avg = grid.blur(&heights, (step * 3.).max(1.));
+    let relief_scale = |dist: f64| (1200. * (dist / 80_000.).max(1e-4).powf(0.58)).max(8.);
+    let crest_scale = relief_scale(step * 3.);
     let field = Field::from_fn(grid, |i, p| {
-        let [h, coast, fade] = d.topo(p);
+        let [h, coast, _fade] = d.topo(p);
         let old = parent.and_then(|v| v.sample(p));
         let mut v = old.map_or_else(|| planetary[i], |w| w.vector);
         if let Some(a) = c.bearing_degrees {
@@ -387,45 +390,64 @@ pub fn wind(
         }
         v = steer_by_terrain(v, slopes[i]);
         let axis = unit(v);
-        let look = |factor: f64| {
-            d.topo([
-                p[0] + axis[0] * step * factor,
-                p[1] + axis[1] * step * factor,
-            ])[0]
-                .max(0.)
+        let perp = [-axis[1], axis[0]];
+        let look = |along: f64, across: f64| {
+            let q = [
+                p[0] + (axis[0] * along + perp[0] * across) * step,
+                p[1] + (axis[1] * along + perp[1] * across) * step,
+            ];
+            (d.topo.grid.chart(q).is_some(), d.topo(q)[0].max(0.))
         };
-        let barrier = ((look(1.5) - h.max(0.)) / 1200.).clamp(0., 1.);
-        let shelter = ((look(-2.) - h.max(0.)) / 1200.).clamp(0., 0.88);
+        let h_dry = h.max(0.);
+        // Continuous scale-invariant barrier and leeward shelter across near and mid horizons.
+        // If an upwind ray exits a child frame, preserve the parent's shelter rather than
+        // assuming flat unsheltered ground outside the border.
+        let (_, ahead) = look(1.5, 0.);
+        let barrier = ((ahead - h_dry) / relief_scale(1.5 * step)).clamp(0., 1.);
+        let mut shelter = 0.0_f64;
+        for factor in [1.5_f64, 2.5, 4.5] {
+            let (inside, up) = look(-factor, 0.);
+            let s = if inside {
+                ((up - h_dry) / relief_scale(factor * step)).clamp(0., 0.90)
+            } else {
+                old.map_or(0., |w| w.shelter)
+            };
+            shelter = shelter.max(s);
+        }
+        // Exposed crests/precipices accelerate wind over the brow; saddles/passes funnel air
+        // when terrain rises steeply on both flanks perpendicular to the prevailing wind.
+        let crest_prom = ((h_dry - local_avg[i]) / crest_scale).clamp(0., 1.);
+        let (_, left_h) = look(0., 2.2);
+        let (_, right_h) = look(0., -2.2);
+        let left_rise = (left_h - h_dry).max(0.);
+        let right_rise = (right_h - h_dry).max(0.);
+        let pass_funnel = (left_rise.min(right_rise) / relief_scale(2.2 * step)).clamp(0., 1.);
+        let exposure_boost = if coast > 0. {
+            1. + (0.42 * crest_prom + 0.34 * pass_funnel) * (1. - shelter)
+        } else {
+            1.
+        };
         let drag = if coast > 0. && old.is_none() {
             LAND_DRAG
         } else {
             1.
         };
-        let base = if old.is_some() {
-            v[0].hypot(v[1])
+        let base = if let Some(w) = old {
+            // Undo parent's coarse terrain shelter before applying this map's finer-scale
+            // shelter, barrier, and crest/pass acceleration so lees are not double-damped.
+            v[0].hypot(v[1]) / (1. - w.shelter).max(0.25)
         } else {
             c.strength * (0.35 + 0.65 * v[0].hypot(v[1]).min(1.8))
         };
-        let speed = base * drag * (1. - shelter) * (1. - 0.38 * barrier);
-        let local = [
+        let speed = base * drag * (1. - shelter) * (1. - 0.32 * barrier) * exposure_boost;
+        [
             axis[0] * speed,
             axis[1] * speed,
             speed,
             shelter,
             reversal[i],
             old.map_or_else(|| deep[i], |w| w.deep_pressure),
-        ];
-        old.map_or(local, |w| {
-            let prior = [
-                w.vector[0],
-                w.vector[1],
-                w.vector[0].hypot(w.vector[1]),
-                w.shelter,
-                w.seasonal_reversal,
-                w.deep_pressure,
-            ];
-            std::array::from_fn(|j| mix(prior[j], local[j], fade))
-        })
+        ]
     });
     let field = field.inherit(d, parent.map(|v| &v.field));
     let streamlines = streamlines(d, &field, seed);

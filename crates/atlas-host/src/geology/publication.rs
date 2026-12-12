@@ -132,11 +132,9 @@ pub(super) fn output_grid(bounds: Bounds, settings: &Settings, child: bool) -> R
     // while keeping browser/WASM float32 rasters bounded.
     let max_long = 3_400_u32;
     let allowed = (max_long / base_w.max(base_h).max(1)).max(1);
-    let upscale = if settings.local.is_some() {
-        1
-    } else {
-        u32::from(measures.adaptive).min(allowed).max(1)
-    };
+    // Street and Ground already set `measures.adaptive == 1`, while City carries its
+    // configured adaptive multiplier so cliffs, canyons, and spires publish sharply.
+    let upscale = u32::from(measures.adaptive).min(allowed).max(1);
     let (width, height) = (base_w * upscale, base_h * upscale);
     match seam(settings, child) {
         Seam::Wraps => wrapping_grid(bounds, width),
@@ -214,6 +212,21 @@ fn form_facts(
                 json!({"summitRadiusFraction":summit,"apronBearing":apron_bearing})
             }
             Framework::Axis { system, .. } => json!({"system":system}),
+            Framework::Sculpted {
+                polarity,
+                wall,
+                flat,
+                steps,
+                tilt,
+                stations,
+            } => json!({
+                "polarity": polarity,
+                "wallSteepness": wall,
+                "flatFraction": flat,
+                "strataSteps": steps,
+                "tilt": tilt,
+                "crestSegments": stations.len()
+            }),
         };
     }
     if matches!(f.kind, Shape::Outcrop | Shape::Ledge) {
@@ -846,7 +859,11 @@ fn publish_climate(
     };
     for facts in CLIMATE_BANDS.iter() {
         let band = facts.entry.key;
-        let definition = facts.definition();
+        let mut definition = facts.definition();
+        // Publish each map's actual sampled climate range so Province/City/Ground overlays
+        // automatically stretch across their real local microclimate spread instead of
+        // compressing a 15°C mountain city into a global -45..40°C color band.
+        definition.range = None;
         let name = definition.name.clone();
         let id = format!("climate:{}", definition.id);
         let encoded = atlas_publication::heightmap::encode_field(
