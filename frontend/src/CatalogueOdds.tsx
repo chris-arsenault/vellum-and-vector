@@ -1,6 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import type { CatalogueInputs, CatalogueListing, CatalogueReader, JsonValue } from "@atlas/map";
+import type {
+  CatalogueInputs,
+  CatalogueListing,
+  CatalogueReader,
+  ItemOdds,
+  JsonValue,
+} from "@atlas/map";
 import { InputFields } from "./CatalogueInputs";
 import { about, defsOf, label, number, type Schema } from "./catalogueSchema";
 
@@ -62,28 +68,59 @@ function Weighing({
   return (
     <div className="catalogue-weighing">
       <form onSubmit={(event) => event.preventDefault()}>
-        {about(schema) && <p>{about(schema)}</p>}
+        {about(schema) && <p className="catalogue-weighing-about">{about(schema)}</p>}
         <InputFields value={values} schema={schema} defs={defsOf(schema)} onChange={setValues} />
         <button type="button" className="quiet" onClick={() => setValues(inputs.typical)}>
-          Typical case
+          Reset to typical
         </button>
       </form>
-      {odds.error && <p className="catalogue-error">{String(odds.error)}</p>}
-      <ol className="catalogue-shares">
-        {(odds.data ?? []).map((entry) => {
-          const item = listing.items.find((candidate) => candidate.id === entry.id);
-          const name = (item?.facts as { name?: string } | undefined)?.name ?? entry.id;
-          return (
-            <li key={entry.id} title={`weight ${number(entry.weight)}`}>
-              <button className="catalogue-link" onClick={() => follow(entry.id)}>
-                {name}
-              </button>
-              <meter className="catalogue-bar" min={0} max={1} value={entry.share} />
-              <span className="catalogue-number">{(entry.share * 100).toFixed(1)}%</span>
-            </li>
-          );
-        })}
-      </ol>
+      <div className="catalogue-result">
+        {odds.error && <p className="catalogue-error">{String(odds.error)}</p>}
+        <Shares odds={odds.data ?? []} listing={listing} follow={follow} />
+      </div>
     </div>
+  );
+}
+
+/** Each item's share of the draw, in catalogue order so a changed input moves bars in place. */
+function Shares({
+  odds,
+  listing,
+  follow,
+}: {
+  odds: ItemOdds[];
+  listing: CatalogueListing;
+  follow(item: string): void;
+}) {
+  const lead = Math.max(0, ...odds.map((entry) => entry.share));
+  return (
+    <ol className="catalogue-shares">
+      {odds.map((entry) => {
+        const item = listing.items.find((candidate) => candidate.id === entry.id);
+        const name = (item?.facts as { name?: string } | undefined)?.name ?? entry.id;
+        const leads = lead > 0 && entry.share === lead;
+        return (
+          <li
+            key={entry.id}
+            className={leads ? "catalogue-lead" : undefined}
+            title={`weight ${number(entry.weight)}`}
+          >
+            <button className="catalogue-link" onClick={() => follow(entry.id)}>
+              {name}
+            </button>
+            <svg
+              className="catalogue-bar"
+              viewBox="0 0 100 4"
+              preserveAspectRatio="none"
+              aria-hidden="true"
+            >
+              <rect className="catalogue-bar-track" width={100} height={4} />
+              <rect className="catalogue-bar-fill" width={entry.share * 100} height={4} />
+            </svg>
+            <span className="catalogue-number">{(entry.share * 100).toFixed(1)}%</span>
+          </li>
+        );
+      })}
+    </ol>
   );
 }

@@ -127,7 +127,11 @@ function CatalogueNav({
                 onClick={() => go({ catalogue: entry.id, item: "" })}
               >
                 {entry.name}
-                {entry.weighedBy.length > 0 && <span className="catalogue-tag">odds</span>}
+                {entry.weighedBy.length > 0 && (
+                  <span className="catalogue-tag" title="Set inputs to see its odds">
+                    odds
+                  </span>
+                )}
               </button>
             ))}
           </section>
@@ -162,7 +166,7 @@ function ItemNav({
         aria-pressed={current === ""}
         onClick={() => go({ catalogue: listing.id, item: "" })}
       >
-        All {listing.items.length}
+        All entries <span className="catalogue-count">{listing.items.length}</span>
       </button>
       {items.map((item) => (
         <button
@@ -208,7 +212,7 @@ function CatalogueArticle({
         return (
           <section key={entry.id} className="catalogue-item" aria-label={facts.name ?? entry.id}>
             <h2>
-              <button className="catalogue-link" onClick={() => follow(entry.id)}>
+              <button className="catalogue-link catalogue-entry" onClick={() => follow(entry.id)}>
                 {facts.name ?? entry.id}
               </button>
               <code>{entry.id}</code>
