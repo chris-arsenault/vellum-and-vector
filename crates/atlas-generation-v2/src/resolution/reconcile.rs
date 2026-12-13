@@ -1,15 +1,18 @@
-//! Deterministic one-to-one reconciliation separating occurrence identity from ranking.
+//! Deterministic one-to-one reconciliation and canonical child-refinement cycles.
 //!
 //! When a child map discovers finer occurrences (e.g. two drops on a refined river reach, or
-//! secondary peaks in a mountain range), a naive `(parent_id, kind)` key with a steepest-segment
+//! secondary vents in a volcanic belt), a naive `(parent_id, kind)` key with a steepest-segment
 //! winner silently transfers an established name onto a different physical feature.
 //!
-//! [`reconcile`] matches established parent subjects against child candidates by spatial and
-//! structural correspondence first—preserving parent identities where they belong, retaining
-//! unmatched parent context cleanly, and marking only genuinely new occurrences as discovered.
+//! - [`reconcile`]: matches established parent subjects against child candidates 1-to-1 by
+//!   spatial/structural correspondence, prioritizing locked (`Authored`/`Pinned`) parents.
+//! - [`refine_course_commitments`] and [`refine_locus_commitments`]: complete child refinement
+//!   helpers that match parent commitments 1-to-1, retain unmatched parent commitments cleanly
+//!   (instead of silently dropping a world landmark on sampling jitter), and mint deterministic
+//!   bucketed IDs for newly discovered peers (never single-slot `(parent, kind)` keys).
 use super::{
-    commitment::Established,
-    roles::{CourseInterval, Locus},
+    commitment::{Authority, Established},
+    roles::{deterministic_course_id, deterministic_site_id, CourseInterval, Locus},
 };
 use crate::spatial::Point;
 use atlas_map::Id;
@@ -96,6 +99,172 @@ pub fn reconcile<P, C>(
         unmatched_parents,
         discovered,
     }
+}
+
+/// How an output record in a child map came to exist during a refinement cycle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RefinementOrigin {
+    /// Continued an established parent commitment matched to refined child evidence.
+    MatchedParent,
+    /// Preserved an established parent commitment even when local evidence did not re-trigger it.
+    RetainedParent,
+    /// Newly discovered peer realized from an unresolved swath at this finer scale.
+    Discovered,
+}
+
+/// An output commitment from [`refine_course_commitments`] or [`refine_locus_commitments`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct RefinedCommitment<T> {
+    pub established: Established<T>,
+    pub origin: RefinementOrigin,
+}
+
+/// Canonical child-refinement cycle along a reference course:
+/// 1. Matches remapped parent `Established<P>` commitments against child candidates 1-to-1 via
+///    [`course_interval_correspondence`].
+/// 2. Preserves unmatched parent commitments inside the visible course via `retain_parent` (so an
+///    iconic world waterfall never vanishes just because coarse elevation was smooth).
+/// 3. Mints deterministic station-bucketed IDs (via [`deterministic_course_id`]) for genuinely
+///    new peer discoveries (never single-slot per reach), avoiding collisions with parent IDs.
+#[allow(clippy::too_many_arguments)]
+pub fn refine_course_commitments<P, C, O>(
+    course_id: Id,
+    tag: &str,
+    established: &[Established<P>],
+    candidates: &[C],
+    parent_interval: impl Fn(&P) -> CourseInterval,
+    cand_interval: impl Fn(&C) -> CourseInterval,
+    max_shift_m: f64,
+    id_bucket_m: f64,
+    on_match: impl Fn(&Established<P>, &C) -> O,
+    on_retain: impl Fn(&Established<P>) -> Option<O>,
+    on_discover: impl Fn(Id, &C) -> O,
+) -> Vec<RefinedCommitment<O>> {
+    let rec = reconcile(established, candidates, |p, c| {
+        course_interval_correspondence(&parent_interval(p), &cand_interval(c), max_shift_m)
+    });
+    let mut used_ids: Vec<Id> = established.iter().map(|e| e.id).collect();
+    let mut out = Vec::with_capacity(
+        rec.matched.len() + rec.unmatched_parents.len() + rec.discovered.len(),
+    );
+
+    for m in &rec.matched {
+        let p = &established[m.parent_index];
+        let c = &candidates[m.candidate_index];
+        out.push(RefinedCommitment {
+            established: Established {
+                id: p.id,
+                authority: p.authority,
+                subject: on_match(p, c),
+            },
+            origin: RefinementOrigin::MatchedParent,
+        });
+    }
+    for &pi in &rec.unmatched_parents {
+        let p = &established[pi];
+        if let Some(subject) = on_retain(p) {
+            out.push(RefinedCommitment {
+                established: Established {
+                    id: p.id,
+                    authority: p.authority,
+                    subject,
+                },
+                origin: RefinementOrigin::RetainedParent,
+            });
+        }
+    }
+    for &ci in &rec.discovered {
+        let c = &candidates[ci];
+        let mid = cand_interval(c).midpoint_m();
+        let mut id = deterministic_course_id(course_id, tag, mid, id_bucket_m);
+        let mut salt = 1u32;
+        while used_ids.contains(&id) {
+            id = Id::v5(id, &salt.to_le_bytes());
+            salt += 1;
+        }
+        used_ids.push(id);
+        out.push(RefinedCommitment {
+            established: Established {
+                id,
+                authority: Authority::Generated,
+                subject: on_discover(id, c),
+            },
+            origin: RefinementOrigin::Discovered,
+        });
+    }
+    out
+}
+
+/// Canonical child-refinement cycle for 2D loci (volcanoes, canyons, shrines, settlements):
+/// matches parent commitments 1-to-1 via [`locus_correspondence`], retains unmatched parents, and
+/// mints deterministic XY-bucketed IDs for newly discovered peers.
+#[allow(clippy::too_many_arguments)]
+pub fn refine_locus_commitments<P, C, O>(
+    scope_id: Id,
+    tag: &str,
+    established: &[Established<P>],
+    candidates: &[C],
+    parent_locus: impl Fn(&P) -> Locus,
+    cand_point: impl Fn(&C) -> Point,
+    fallback_radius_m: f64,
+    id_bucket_m: f64,
+    on_match: impl Fn(&Established<P>, &C) -> O,
+    on_retain: impl Fn(&Established<P>) -> Option<O>,
+    on_discover: impl Fn(Id, &C) -> O,
+) -> Vec<RefinedCommitment<O>> {
+    let rec = reconcile(established, candidates, |p, c| {
+        locus_correspondence(&parent_locus(p), cand_point(c), fallback_radius_m)
+    });
+    let mut used_ids: Vec<Id> = established.iter().map(|e| e.id).collect();
+    let mut out = Vec::with_capacity(
+        rec.matched.len() + rec.unmatched_parents.len() + rec.discovered.len(),
+    );
+
+    for m in &rec.matched {
+        let p = &established[m.parent_index];
+        let c = &candidates[m.candidate_index];
+        out.push(RefinedCommitment {
+            established: Established {
+                id: p.id,
+                authority: p.authority,
+                subject: on_match(p, c),
+            },
+            origin: RefinementOrigin::MatchedParent,
+        });
+    }
+    for &pi in &rec.unmatched_parents {
+        let p = &established[pi];
+        if let Some(subject) = on_retain(p) {
+            out.push(RefinedCommitment {
+                established: Established {
+                    id: p.id,
+                    authority: p.authority,
+                    subject,
+                },
+                origin: RefinementOrigin::RetainedParent,
+            });
+        }
+    }
+    for &ci in &rec.discovered {
+        let c = &candidates[ci];
+        let pt = cand_point(c);
+        let mut id = deterministic_site_id(scope_id, tag, pt, id_bucket_m);
+        let mut salt = 1u32;
+        while used_ids.contains(&id) {
+            id = Id::v5(id, &salt.to_le_bytes());
+            salt += 1;
+        }
+        used_ids.push(id);
+        out.push(RefinedCommitment {
+            established: Established {
+                id,
+                authority: Authority::Generated,
+                subject: on_discover(id, c),
+            },
+            origin: RefinementOrigin::Discovered,
+        });
+    }
+    out
 }
 
 /// Correspondence score in `(0, 2]` between two intervals on the same reference course.

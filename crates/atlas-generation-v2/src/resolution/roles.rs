@@ -454,3 +454,26 @@ impl Relation {
         }
     }
 }
+
+/// Deterministic identity for a newly discovered occurrence along a course, keyed by
+/// `(course_id, tag, quantized_station_bucket)` rather than a single `(course_id, kind)` slot.
+pub fn deterministic_course_id(course_id: Id, tag: &str, station_m: f64, bucket_m: f64) -> Id {
+    let q = (station_m / bucket_m.max(1.)).round() as i64;
+    let mut bytes = tag.as_bytes().to_vec();
+    bytes.push(0);
+    bytes.extend_from_slice(&q.to_le_bytes());
+    Id::v5(course_id, &bytes)
+}
+
+/// Deterministic identity for a newly discovered 2D occurrence under a parent scope/lineage,
+/// keyed by `(scope_id, tag, quantized_xy_bucket)` rather than rank or iteration order.
+pub fn deterministic_site_id(scope_id: Id, tag: &str, position: Point, bucket_m: f64) -> Id {
+    let step = bucket_m.max(1.);
+    let qx = (position[0] / step).round() as i64;
+    let qy = (position[1] / step).round() as i64;
+    let mut bytes = tag.as_bytes().to_vec();
+    bytes.push(0);
+    bytes.extend_from_slice(&qx.to_le_bytes());
+    bytes.extend_from_slice(&qy.to_le_bytes());
+    Id::v5(scope_id, &bytes)
+}

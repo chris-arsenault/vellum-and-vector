@@ -533,9 +533,11 @@
       "Units and admissible domain": "Typed directed graph and feature-specific geometries; coarse flow significance relative, metric widths/depths at appropriate scale, flood exposure and outlet conditions explicitly defined; no universal hydraulic stock.",
       "Revision and deformation contract": "Hydrology can produce explicit incision/deposition, terrain and shoreline amendments atomically with water topology; later dams/diversions can revise connected reaches, lakes and flood exposure via typed operations. Validate outlets and affected crossings against effective terrain.",
       "Commitment level": [
+        "Potential",
+        "Distribution (Whole)",
+        "Distribution (Remainder)",
         "Established",
-        "Resolved",
-        "Distribution (Remainder)"
+        "Resolved"
       ],
       "Spatial roles": [
         "Course",
@@ -546,7 +548,7 @@
         "Site",
         "Influence"
       ],
-      "Capture support": "Capture parent trunk reaches with upstream/downstream context past frame edges (for multi-scale longitudinal descent analysis and boundary continuity), established lake bodies, and cataract complexes with CourseInterval remapped onto refined child polylines via CourseProfile::remap_interval. Capture mist/floodplain/dam Influence by padded reach_m; preserve PartOf membership on partial crops."
+      "Capture support": "Capture parent trunk reaches with upstream/downstream context past frame edges, established lake bodies, steep-descent CourseSwaths (remapped via CourseSwath::remap), rare World Great Falls and regional cataract complexes (remapped via CourseProfile::remap_interval with AccountedInterval), and mist/floodplain Influence by padded reach_m; preserve PartOf membership on partial crops."
     },
     {
       "Applicability and realization": "World/Region/local; preserve topology and parent IDs; no hidden terrain writes",
@@ -1146,9 +1148,11 @@
       "Storage approach": "Typed forms retain geometry, dimensions and shape parameters. Where applicable, profiles retain crest station heights, platform shoulders, tilt and fill, or impact and edifice parameters.",
       "Units and admissible domain": "Feature-specific typed geometries, physical characteristic length/width/prominence and shape parameters; coarse values are intended character, not realized summit measurements; no universal shape schema.",
       "Commitment level": [
+        "Potential",
+        "Distribution (Whole)",
+        "Distribution (Remainder)",
         "Established",
-        "Resolved",
-        "Distribution (Remainder)"
+        "Resolved"
       ],
       "Spatial roles": [
         "Locus",
@@ -1159,7 +1163,7 @@
         "Site",
         "Influence"
       ],
-      "Capture support": "Capture all parent landforms whose full Body/apron or Influence bounds intersect the child frame (even when center Locus lies off-map). Tag inherited landforms as already baked into parent Elevation so child Elevation never doubles their relief, while keeping their structure, fissures, PartOf constituents, and AccountedFootprint visible to child Landforms, Hydrology, and Magic."
+      "Capture support": "Capture all parent landforms whose full Body/apron or Influence bounds intersect the child frame (even when center Locus lies off-map), plus inherited volcanic NetworkSwaths and plateau-rim/escarpment Potential swaths. Tag inherited landforms as already baked into parent Elevation so child Elevation never doubles their relief, applying GroundShaping only for newly realized child landforms."
     },
     {
       "Field ID": "world-past",
