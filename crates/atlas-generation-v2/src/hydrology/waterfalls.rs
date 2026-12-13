@@ -334,13 +334,11 @@ impl WaterNetwork {
             let gorge_recession_m =
                 (reach.width_m * 6.5 + subj.domain.drop_m * 8.5).max(reach.width_m * 2.5);
             let lip_offset_frac = (0.35 * reach.width_m / reach_len_m).clamp(0., 0.18);
+            let gorge_start_frac = (frac + lip_offset_frac).min(1.);
             let end_gorge_frac =
-                (frac + gorge_recession_m / reach_len_m).clamp(frac + lip_offset_frac, 1.);
-            let curved_gorge = slice_line_fraction(
-                &reach.geometry,
-                (frac + lip_offset_frac).min(end_gorge_frac),
-                end_gorge_frac,
-            );
+                (frac + gorge_recession_m / reach_len_m).clamp(gorge_start_frac, 1.);
+            let curved_gorge =
+                slice_line_fraction(&reach.geometry, gorge_start_frac, end_gorge_frac);
 
             if params.shape_metric_corridors {
                 let bow_m = 0.18 * reach.width_m * subj.domain.resistance;
@@ -355,12 +353,9 @@ impl WaterNetwork {
 
                 let earthwork_gorge_m = gorge_recession_m * 2.1;
                 let end_earthwork_frac =
-                    (frac + earthwork_gorge_m / reach_len_m).clamp(frac + lip_offset_frac, 1.);
-                let graded_gorge = slice_line_fraction(
-                    &reach.geometry,
-                    (frac + lip_offset_frac).min(end_earthwork_frac),
-                    end_earthwork_frac,
-                );
+                    (frac + earthwork_gorge_m / reach_len_m).clamp(gorge_start_frac, 1.);
+                let graded_gorge =
+                    slice_line_fraction(&reach.geometry, gorge_start_frac, end_earthwork_frac);
                 let scarp = carve_transverse_scarp(TransverseScarpProfile {
                     crest_center: pt,
                     downslope_dir: flow_dir,

@@ -542,15 +542,32 @@ pub fn sculpt_edifice_form(profile: &EdificeProfile) -> Result<Option<Form>, Str
     }))
 }
 
-/// Construct a scale-native constituent [`Form`] (`Framework::Sculpted`) such as a collapsed
-/// caldera floor (`polarity < 0`), intracaldera lava dome, rim crater, or fracture-aligned
-/// flank cone (`polarity > 0`).
+/// Construct a scale-native constituent [`Form`] such as a breached flank cinder cone
+/// (`Shape::CinderCone`), rimmed summit/collapse crater (`Shape::Crater`), intracaldera lava dome,
+/// or sculpted volcanic bench (`Framework::Sculpted`).
 pub fn sculpt_sub_edifice_form(profile: &EdificeProfile) -> Result<Option<Form>, String> {
     if profile.height_m.abs() <= 1e-3 || profile.radius_m <= 1. {
         return Ok(None);
     }
     let width = (2.0 * profile.radius_m).max(4.);
     let length = (width * profile.elongation.max(0.5)).max(width);
+    // Radial volcanic cones and craters keep their native breached-cone / rimmed-crater profiles
+    // in `Form::sample_profile` rather than flattening into generic flat-topped `Sculpted` mounds.
+    if matches!(profile.kind, Shape::CinderCone | Shape::Crater) {
+        return Ok(Some(Form {
+            id: profile.id,
+            center: profile.center,
+            kind: profile.kind,
+            length,
+            width,
+            height: profile.height_m.abs(),
+            bearing: profile.bearing_rad,
+            asymmetry: profile.asymmetry,
+            pinned: profile.pinned,
+            ridges: Graph::default(),
+            framework: None,
+        }));
+    }
     let half_spine = 0.25 * (length - width).max(0.15 * width);
     let dx = half_spine * profile.bearing_rad.cos();
     let dy = half_spine * profile.bearing_rad.sin();

@@ -859,23 +859,22 @@ fn decompose_volcanic_complex(
     let roll = Chance::for_seed(seed, "volcanic complex parts").about(&whole.place_id.to_bytes());
     let mut parts: Vec<Candidate<VolcanicDomain>> = Vec::new();
 
-    // 1. Interior structural feature: resurgent intracaldera dome for Caldera, summit collapse
-    //    crater for stratovolcano / shield volcano.
-    let (interior_shape, interior_r, interior_h, polarity, flat_share, wall) = if whole.domain.shape
-        == Shape::Caldera
-    {
-        let dome_r = (r * 0.22).clamp(params.min_vent_radius_m, params.max_new_radius_m);
-        let dome_h = (h * 0.34)
-            .min(generative::physical_relief(dome_r * 2., 0.82, params.prominence_factor) * 1.35);
-        (Shape::CinderCone, dome_r, dome_h, 1.0, 0.16, 0.66)
-    } else {
-        let pit_r = (r * 0.17).clamp(params.min_vent_radius_m, params.max_new_radius_m * 0.6);
-        let pit_d = (h * 0.22).min(pit_r * 0.45);
-        (Shape::Crater, pit_r, pit_d, -1.0, 0.42, 0.78)
-    };
-    let int_az = bearing + roll.signed([0., 0.]) * 0.4;
+    // 1. Interior structural feature: resurgent intracaldera scoria cone (Wizard Island style)
+    //    for Caldera, or deep summit collapse crater for stratovolcano / shield volcano.
+    let (interior_shape, interior_r, interior_h, polarity, flat_share, wall) =
+        if whole.domain.shape == Shape::Caldera {
+            let dome_r = (r * 0.16).clamp(params.min_vent_radius_m, params.max_new_radius_m * 0.5);
+            // Steep scoria cone rising cleanly out of the caldera floor/lake (~22-28 deg flank).
+            let dome_h = (dome_r * 0.44).max(h * 0.55).min(h * 0.90);
+            (Shape::CinderCone, dome_r, dome_h, 1.0, 0.14, 0.72)
+        } else {
+            let pit_r = (r * 0.16).clamp(params.min_vent_radius_m, params.max_new_radius_m * 0.45);
+            let pit_d = (h * 0.28).min(pit_r * 0.55);
+            (Shape::Crater, pit_r, pit_d, -1.0, 0.42, 0.78)
+        };
+    let int_az = bearing + roll.signed([0., 0.]) * 1.2;
     let int_radial = if whole.domain.shape == Shape::Caldera {
-        0.14
+        0.18
     } else {
         0.0
     };
@@ -896,31 +895,24 @@ fn decompose_volcanic_complex(
         ));
     }
 
-    // 2. Ring-fracture rim cones (Caldera) or radial-rift fracture-aligned flank vents via
-    //    `organize_on_network` (anisotropic along-strike vs cross-strike competition, zero
-    //    uniform circular exclusion!).
+    // 2. Asymmetric radial-rift fracture-aligned flank cones via `organize_on_network`:
+    //    primary rift zone aligned with tectonic strike + one organic asymmetric conjugate rift
+    //    (115-155 deg offset), spaced >= 3.4x cone radius so cones never merge into overlapping
+    //    caterpillars or artificial symmetric '+' crosses.
     let mut rift_segments: Vec<NetworkSegment> = Vec::new();
-    let arm_angles = if whole.domain.shape == Shape::Caldera {
-        vec![
-            bearing,
-            bearing + PI,
-            bearing + 0.5 * PI,
-            bearing - 0.5 * PI,
-        ]
-    } else {
-        // Primary rift axis aligned with tectonic strike + one conjugate radial flank rift.
-        let conj_sign = if roll.unit([1., 0.]) < 0.5 { 1. } else { -1. };
-        vec![bearing, bearing + PI, bearing + conj_sign * (2. * PI / 3.)]
-    };
+    let conj_sign = if roll.unit([1., 0.]) < 0.5 { 1. } else { -1. };
+    let conj_offset = conj_sign * roll.between([2., 0.], [2.0, 2.7]);
+    let primary_arm = bearing + roll.signed([3., 0.]) * 0.16;
+    let arm_angles = vec![primary_arm, primary_arm + PI, primary_arm + conj_offset];
     let inner_share = if whole.domain.shape == Shape::Caldera {
-        0.82
+        0.78
     } else {
-        0.65
+        0.52
     };
     let outer_share = if whole.domain.shape == Shape::Caldera {
         1.75
     } else {
-        1.95
+        1.65
     };
     for (a_idx, angle) in arm_angles.into_iter().enumerate() {
         let dir = [angle.cos(), angle.sin()];
@@ -959,13 +951,12 @@ fn decompose_volcanic_complex(
     }
 
     if !rift_segments.is_empty() {
-        // Block ONLY the central summit/caldera core (`0.38 * r`), NEVER the full apron!
+        // Block ONLY the central summit/caldera core (`0.42 * r`), NEVER the full apron!
         let mut core_occ = Occupied::new();
-        core_occ.insert_disc(center, r * 0.38);
+        core_occ.insert_disc(center, r * 0.42);
 
-        let along = (r * 0.28)
-            .max(params.min_vent_radius_m * 3.2)
-            .max(scale.spacing_m * 2.6);
+        let max_cone_r = (r * 0.11).clamp(params.min_vent_radius_m, params.max_new_radius_m * 0.45);
+        let along = (max_cone_r * 3.4).max(r * 0.38).max(scale.spacing_m * 2.6);
         let cross = along * 2.3;
         let org = organize_on_network(
             &rift_segments,
@@ -973,30 +964,25 @@ fn decompose_volcanic_complex(
             &NetworkOrganizeSpec {
                 seed: seed ^ (whole.place_id.0 as u64),
                 purpose: "volcanic flank rift vents",
-                sample_step_m: (along * 0.32).max(params.sample_step_m),
+                sample_step_m: (along * 0.30).max(params.sample_step_m),
                 along_strike_spacing_m: along,
                 cross_strike_spacing_m: cross,
                 junction_boost: 0.60,
-                min_score: 0.35,
+                min_score: 0.38,
             },
             &|pt, _| {
                 let d = (pt[0] - center[0]).hypot(pt[1] - center[1]);
                 let share = d / r.max(1.);
-                if share < inner_share * 0.92 || share > outer_share * 1.05 {
+                if share < inner_share * 0.94 || share > outer_share * 1.05 {
                     return Ok(0.);
                 }
                 if !site_valid_in_frame(pt, params.min_vent_radius_m, scale.frame, coasts, boundary)
                 {
                     return Ok(0.);
                 }
-                // Peak probability near caldera ring fault (`0.9 R`) or mid-flank rift (`1.0-1.4 R`).
-                let ideal = if whole.domain.shape == Shape::Caldera {
-                    0.95
-                } else {
-                    1.15
-                };
+                let ideal = 0.95;
                 let falloff = (-((share - ideal) / 0.55).powi(2)).exp();
-                Ok((0.55 + 0.55 * falloff).clamp(0., 1.2))
+                Ok((0.50 + 0.60 * falloff).clamp(0., 1.2))
             },
         );
         if let Ok(net) = org {
@@ -1005,18 +991,20 @@ fn decompose_volcanic_complex(
                 let dx = site.point[0] - center[0];
                 let dy = site.point[1] - center[1];
                 let az = dy.atan2(dx);
-                let radial_share = (dx.hypot(dy) / r.max(1.)).clamp(0.6, 2.1);
+                let radial_share = (dx.hypot(dy) / r.max(1.)).clamp(0.52, 2.0);
                 let zone = if whole.domain.shape == Shape::Caldera && radial_share <= 1.08 {
                     BodyZone::Rim
                 } else {
                     BodyZone::Flank
                 };
-                let vent_r = (r * s_roll.between([0., 0.], [0.11, 0.18]))
-                    .clamp(params.min_vent_radius_m, params.max_new_radius_m * 0.75);
-                let vent_h =
-                    (generative::physical_relief(vent_r * 2., 0.82, params.prominence_factor)
-                        * s_roll.between([1., 0.], [0.85, 1.25]))
-                    .min(h * 0.38);
+                // Cones taper downhill along the rift and carry steep real scoria-cone slopes (~20-28 deg).
+                let taper =
+                    (1.15 - 0.35 * ((radial_share - 0.55) / 1.2).clamp(0., 1.)).clamp(0.65, 1.15);
+                let vent_r = (r * taper * s_roll.between([0., 0.], [0.065, 0.105]))
+                    .clamp(params.min_vent_radius_m, max_cone_r);
+                let vent_h = (vent_r * s_roll.between([1., 0.], [0.38, 0.52]))
+                    .min(h * 0.45)
+                    .max(vent_r * 0.30);
                 let strike_rad = site.strike[1].atan2(site.strike[0]);
                 parts.push(build_part_candidate(
                     whole,
@@ -1024,7 +1012,7 @@ fn decompose_volcanic_complex(
                     site.point,
                     zone,
                     (az, radial_share),
-                    (vent_r, vent_h, 1.0, 0.20, 0.70),
+                    (vent_r, vent_h, 1.0, 0.16, 0.72),
                     strike_rad,
                     scale.spacing_m,
                 ));
@@ -1543,12 +1531,12 @@ mod tests {
             !flank_parts.is_empty(),
             "stratovolcano must decompose fracture-aligned PartOf flank cones"
         );
-        // Flank cones must align along the primary E-W rift (y ≈ 60 km) or conjugate ±120° rift.
+        // Flank cones must align along the primary E-W rift or organic conjugate rift (115-155 deg).
         for part in &flank_parts {
             let p = part.locus_point();
             let az = (p[1] - 60_000.).atan2(p[0] - 40_000.);
-            let aligned_primary = az.sin().abs() < 0.2;
-            let aligned_conj = ((az.abs() - (2. * PI / 3.)).abs()) < 0.25;
+            let aligned_primary = az.sin().abs() < 0.28;
+            let aligned_conj = az.abs() >= 1.8 && az.abs() <= 2.95;
             assert!(
                 aligned_primary || aligned_conj,
                 "flank vent at {p:?} (az={az:.2}) must align along radial rift fracture"
@@ -1738,6 +1726,150 @@ mod tests {
                 .relations
                 .contains(&SemanticRelation::ManifestationOf { cause: volcano_id }),
             "thermal spring must link back to off-map parent volcano via ManifestationOf"
+        );
+    }
+
+    #[test]
+    fn parasitic_cinder_cone_and_summit_crater_visibly_deform_host_volcano_elevation() {
+        use crate::{
+            continents::{Continents, LandOrigin, Landmass},
+            elevation::Terrain,
+            structure::Province,
+        };
+        let k = NativeGeos::new(0.01).unwrap();
+        let frame = Bounds(0., 0., 60_000., 60_000.);
+        let host_id = Id::from_name("active-stratovolcano");
+        let host = Arc::new(
+            sculpt_edifice_form(&EdificeProfile {
+                id: host_id,
+                center: [30_000., 30_000.],
+                kind: Shape::Volcano,
+                radius_m: 14_000.,
+                elongation: 1.08,
+                height_m: 2_400.,
+                bearing_rad: 0.,
+                asymmetry: 0.08,
+                flat_floor_share: 0.10,
+                wall_steepness: 0.65,
+                polarity: 1.0,
+                last_eruption_years: 300.,
+                pinned: false,
+                parent_baked: false,
+            })
+            .unwrap()
+            .unwrap(),
+        );
+        let cone_center = [41_000., 30_000.];
+        let cone = Arc::new(
+            sculpt_sub_edifice_form(&EdificeProfile {
+                id: Id::from_name("flank-scoria-cone"),
+                center: cone_center,
+                kind: Shape::CinderCone,
+                radius_m: 1_400.,
+                elongation: 1.15,
+                height_m: 520.,
+                bearing_rad: 0.,
+                asymmetry: 0.15,
+                flat_floor_share: 0.16,
+                wall_steepness: 0.72,
+                polarity: 1.0,
+                last_eruption_years: 200.,
+                pinned: false,
+                parent_baked: false,
+            })
+            .unwrap()
+            .unwrap(),
+        );
+        let crater = Arc::new(
+            sculpt_sub_edifice_form(&EdificeProfile {
+                id: Id::from_name("summit-crater"),
+                center: [30_000., 30_000.],
+                kind: Shape::Crater,
+                radius_m: 2_000.,
+                elongation: 1.05,
+                height_m: 550.,
+                bearing_rad: 0.,
+                asymmetry: 0.10,
+                flat_floor_share: 0.42,
+                wall_steepness: 0.78,
+                polarity: -1.0,
+                last_eruption_years: 200.,
+                pinned: false,
+                parent_baked: false,
+            })
+            .unwrap()
+            .unwrap(),
+        );
+
+        let land = Arc::new(Continents {
+            land: vec![Arc::new(Landmass {
+                id: Id::from_name("island"),
+                origin: LandOrigin::Continental,
+                geometry: atlas_map::regions::rectangle(Bounds(
+                    -20_000., -20_000., 80_000., 80_000.,
+                )),
+                pinned: false,
+            })],
+        });
+        let structure = Arc::new(Structure {
+            provinces: vec![Arc::new(Province {
+                pinned: false,
+                id: Id::from_name("volc-prov"),
+                parent: Id::NIL,
+                geometry: atlas_map::regions::rectangle(Bounds(
+                    -20_000., -20_000., 80_000., 80_000.,
+                )),
+                center: [30_000., 30_000.],
+                crust: Crust::Volcanic,
+                bearing: 0.,
+                length: 80_000.,
+                corridors: Graph::default(),
+            })],
+            belts: vec![],
+        });
+        let make_terrain = |forms: Vec<Arc<Form>>| Terrain {
+            earthworks: vec![],
+            belt_width: None,
+            wavelength: 60_000.,
+            sampling_metres: Some(120.),
+            adaptive_multiplier: Some(1),
+            geography: None,
+            constructed: true,
+            local: false,
+            frame,
+            footprint: None,
+            seed: 42,
+            roughness: 0.1,
+            continents: land.clone(),
+            structure: structure.clone(),
+            forms: Arc::new(Landforms {
+                forms,
+                ..Default::default()
+            }),
+            anchors: vec![],
+            grades: vec![],
+            parent: None,
+            baked_parent: None,
+        };
+
+        let host_only = make_terrain(vec![host.clone()]);
+        let with_parts = make_terrain(vec![host, cone, crater]);
+        let ev_host = host_only.evaluator(&k).unwrap();
+        let ev_parts = with_parts.evaluator(&k).unwrap();
+
+        // 1. Flank cinder cone must rise clearly ABOVE the host volcano flank (never swallowed by max!).
+        let flank_without = ev_host.height([41_000., 30_350.], 40.).unwrap();
+        let flank_with_rim = ev_parts.height([41_000., 30_350.], 40.).unwrap();
+        assert!(
+            flank_with_rim - flank_without > 180.,
+            "parasitic flank cone rim must rise >180 m above host flank slope (host={flank_without:.0}, with_cone={flank_with_rim:.0})"
+        );
+        // 2. Summit collapse crater must carve a deep crater bowl into the stratovolcano peak!
+        let peak_without = ev_host.height([30_000., 30_000.], 40.).unwrap();
+        let peak_with_crater = ev_parts.height([30_000., 30_000.], 40.).unwrap();
+        assert!(
+            peak_without - peak_with_crater > 200.,
+            "summit crater must carve >200 m into host volcano peak (without={peak_without:.0}, with_crater={peak_with_crater:.0})"
         );
     }
 }

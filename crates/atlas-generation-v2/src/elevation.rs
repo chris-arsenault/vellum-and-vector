@@ -1412,6 +1412,7 @@ impl Evaluator<'_> {
         let mut platform = base;
         let mut basins = vec![];
         let mut crest: f64 = 0.;
+        let mut parasitic_crest: f64 = 0.;
         let mut excavation: f64 = 0.;
         let mut pin = None;
         for &i in nearby.iter() {
@@ -1450,13 +1451,17 @@ impl Evaluator<'_> {
             if f.pinned && h != 0. {
                 pin = Some(base + h);
             }
-            crest = crest.max(h);
+            if matches!(f.kind, Shape::CinderCone | Shape::Crater) {
+                parasitic_crest = parasitic_crest.max(h);
+            } else {
+                crest = crest.max(h);
+            }
             excavation = excavation.min(h);
         }
         let bed = basins.iter().fold(platform, |h, &(w, target, _)| {
             h.min(target + (1. - w) * (platform - base))
         });
-        let cut = bed + crest + excavation;
+        let cut = bed + crest + parasitic_crest + excavation;
         let height = basins
             .iter()
             .fold(cut, |h, &(w, _, floor)| h.max(mix(cut, cut.max(floor), w)));
@@ -1467,16 +1472,22 @@ impl Evaluator<'_> {
         self.envelopes
             .query_into(Bounds(p[0], p[1], p[0], p[1]), &mut nearby);
         let mut crest: f64 = 0.;
+        let mut parasitic_crest: f64 = 0.;
         let mut excavation: f64 = 0.;
         for &i in nearby.iter() {
             if !selected[i] {
                 continue;
             }
-            let h = self.source.forms.forms[i].sample_profile(p, &self.ridges[i], fidelity);
-            crest = crest.max(h);
+            let f = &self.source.forms.forms[i];
+            let h = f.sample_profile(p, &self.ridges[i], fidelity);
+            if matches!(f.kind, Shape::CinderCone | Shape::Crater) {
+                parasitic_crest = parasitic_crest.max(h);
+            } else {
+                crest = crest.max(h);
+            }
             excavation = excavation.min(h);
         }
-        crest + excavation
+        crest + parasitic_crest + excavation
     }
     fn replaced_baked_relief(&self, p: Point, fidelity: f64) -> f64 {
         let Some(baked) = &self.source.baked_parent else {
