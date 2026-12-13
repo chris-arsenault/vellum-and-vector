@@ -50,6 +50,7 @@ impl SoilRegion {
                 "cause": self.cause,
                 "why": notable.map(|n| n.why),
             }),
+            subject: Default::default(),
         }
     }
 }

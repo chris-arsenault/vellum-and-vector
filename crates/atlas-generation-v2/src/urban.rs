@@ -189,6 +189,7 @@ fn feature(
         kind: kind.into(),
         geometry,
         attributes,
+        subject: Default::default(),
     }
 }
 #[cfg(test)]

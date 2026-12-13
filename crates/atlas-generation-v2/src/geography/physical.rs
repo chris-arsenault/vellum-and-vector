@@ -211,6 +211,7 @@ fn record_emergence(
             kind: "emergent-shore".into(),
             layer: "geology".into(),
             attributes: Default::default(),
+            subject: Default::default(),
         });
     }
     Ok(())

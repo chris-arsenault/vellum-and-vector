@@ -277,6 +277,7 @@ fn feature(
         kind: kind.into(),
         geometry,
         attributes,
+        subject: Default::default(),
     }
 }
 fn shares(controls: &[f64]) -> Result<(), String> {

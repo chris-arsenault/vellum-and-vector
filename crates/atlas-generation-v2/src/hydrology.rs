@@ -306,6 +306,8 @@ pub struct HydroFeature {
     pub geometry: Geometry,
     pub cause: Id,
     pub attributes: BTreeMap<String, serde_json::Value>,
+    #[serde(default)]
+    pub subject: crate::resolution::SubjectMeta,
 }
 impl HydroFeature {
     /// The subject a reader finds the feature under: a river's plains, mouths and falls
@@ -313,9 +315,12 @@ impl HydroFeature {
     /// with the land and coasts, the rest with the landforms.
     fn subject(&self) -> &'static str {
         match self.kind.as_str() {
-            "river" | "stream" | "spring" | "waterfall" | "floodplain" | "alluvial-plain"
-            | "alluvial-fan" | "delta" | "estuary" | "distributary" | "drowned-valley" => "rivers",
-            "lake" | "salt-pan" | "lake-flat" | "pluvial-lake-bed" | "old-shoreline" => "lakes",
+            "river" | "stream" | "spring" | "waterfall" | "rapids" | "floodplain"
+            | "alluvial-plain" | "alluvial-fan" | "delta" | "estuary" | "distributary"
+            | "drowned-valley" => "rivers",
+            "lake" | "pool" | "salt-pan" | "lake-flat" | "pluvial-lake-bed" | "old-shoreline" => {
+                "lakes"
+            }
             "glacier" | "ice-cap" | "snowfield" | "relict-icefield" | "preserved-ice"
             | "thawed-ground" | "sea-ice" | "seasonal-sea-ice" => "ice",
             "raised-shore" | "shore-bar" | "cliff" | "fjord" => "landmasses",
@@ -338,6 +343,7 @@ impl HydroFeature {
             kind: self.kind.clone(),
             geometry: self.geometry.clone(),
             attributes: serde_json::json!(attributes),
+            subject: self.subject.clone(),
         }
     }
     fn new(id: Id, layer: &str, kind: &str, geometry: Geometry, cause: Id) -> Self {
@@ -348,6 +354,7 @@ impl HydroFeature {
             geometry,
             cause,
             attributes: BTreeMap::new(),
+            subject: crate::resolution::SubjectMeta::default(),
         }
     }
     fn capture(&self, domain: &Domain<'_>) -> Result<Option<Self>, String> {

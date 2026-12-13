@@ -1,4 +1,7 @@
-use crate::{Bounds, DisplayUnit, Geometry, Id, MapRef, Position, RegionGeometry};
+use crate::{
+    spatial::SpatialKernel, Bounds, DisplayUnit, GeographicProfile, Geometry, Id, MapRef,
+    NamedRole, Position, RegionGeometry, SpatialRoleKind,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -17,9 +20,54 @@ pub struct MapFeature {
     pub catalog: MapFeatureCatalog,
     pub geometry: Geometry,
     pub footprint: Option<RegionGeometry>,
+    /// Cross-scale epistemic commitment, independent 6-dimension resolution state, and authoring
+    /// authority (ADR 0029). Omitted for plain real-scale drawings without cross-scale semantics.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub profile: Option<GeographicProfile>,
+    /// Named spatial roles exposing this subject's locus, body, region, course, network,
+    /// influence reach, spacing, and field references simultaneously (ADR 0029).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<NamedRole>>", optional)]
+    pub roles: Vec<NamedRole>,
     pub attributes: BTreeMap<String, Value>,
     pub relations: Vec<MapRelation>,
     pub causes: Vec<String>,
+}
+
+impl MapFeature {
+    /// Durable cross-map geographic subject identity, falling back to map-local `id` when unset.
+    pub fn subject_id(&self) -> Id {
+        self.entity_id.unwrap_or(self.id)
+    }
+
+    /// Look up a named spatial role on this feature by its role name (e.g. `"edifice"`, `"crest"`).
+    pub fn role(&self, name: &str) -> Option<&SpatialRoleKind> {
+        self.roles
+            .iter()
+            .find(|entry| entry.name == name)
+            .map(|entry| &entry.role)
+    }
+
+    /// Combined spatial capture bounds across primary geometry, optional footprint, and every
+    /// named role (including padded `Influence` reach and `Locus` search uncertainty).
+    pub fn capture_bounds(&self, kernel: &dyn SpatialKernel) -> Result<Bounds, String> {
+        let mut out = kernel.bounds(&self.geometry)?;
+        if let Some(footprint) = &self.footprint {
+            let b = kernel.bounds(&crate::regions::as_geometry(footprint))?;
+            out = union_bounds(out, b);
+        }
+        for entry in &self.roles {
+            if let Some(b) = entry.capture_bounds(kernel)? {
+                out = union_bounds(out, b);
+            }
+        }
+        Ok(out)
+    }
+}
+
+fn union_bounds(a: Bounds, b: Bounds) -> Bounds {
+    Bounds(a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3))
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]

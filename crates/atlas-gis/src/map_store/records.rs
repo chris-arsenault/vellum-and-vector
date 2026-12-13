@@ -1,5 +1,9 @@
 use super::{codec, description::key, description::pack, space, MapStore};
-use crate::{rows::SampleRow, sql::Value};
+use crate::{
+    geographic_rows::{ProfileRow, RoleRow},
+    rows::SampleRow,
+    sql::Value,
+};
 use atlas_map::{
     regions::as_geometry, Bounds, LayerSource, MapDescriptor, MapFeature, MapSample,
     PublicationBatch,
@@ -135,6 +139,64 @@ impl MapStore {
             ]);
             self.db
                 .execute("INSERT INTO map_relations VALUES(?,?,?,?,?,?,?,?)", &values)?;
+        }
+        if let Some(profile) = &feature.profile {
+            let row = ProfileRow::from_profile(profile)?;
+            let mut values = key(&map.reference);
+            values.extend([
+                feature.id.into(),
+                i64::from(row.commitment).into(),
+                row.accounting.map(i64::from).into(),
+                row.resolved_complete.into(),
+                i64::from(row.res_existence).into(),
+                i64::from(row.res_location).into(),
+                i64::from(row.res_extent).into(),
+                i64::from(row.res_structure).into(),
+                i64::from(row.res_composition).into(),
+                i64::from(row.res_relationships).into(),
+                i64::from(row.authority_default).into(),
+                row.authority_dimensions.map(|v| v.to_string()).into(),
+            ]);
+            self.db.execute(
+                "INSERT INTO map_feature_profiles VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                &values,
+            )?;
+        }
+        for (ordinal, role) in feature.roles.iter().enumerate() {
+            let r = RoleRow::from_role(&self.geometry, precision, ordinal, role)?;
+            let (bw, bs, be, bn) = r.capture_bounds.map_or((None, None, None, None), |b| {
+                (Some(b.0), Some(b.1), Some(b.2), Some(b.3))
+            });
+            let mut values = key(&map.reference);
+            values.extend([
+                feature.id.into(),
+                i64::from(r.ordinal).into(),
+                r.role_name.into(),
+                i64::from(r.role_kind).into(),
+                r.geometry_wkb.into(),
+                r.uncertainty_m.into(),
+                r.characteristic_m.into(),
+                r.reach_m.into(),
+                r.strength.into(),
+                r.clustering.into(),
+                r.course_id.into(),
+                r.start_m.into(),
+                r.end_m.into(),
+                r.total_m.into(),
+                r.product.into(),
+                r.channel.into(),
+                bw.into(),
+                bs.into(),
+                be.into(),
+                bn.into(),
+            ]);
+            self.db.execute(
+                "INSERT INTO map_feature_roles(map_id,revision,feature_id,ordinal,role_name,role_kind,geometry,uncertainty_m,characteristic_m,reach_m,strength,clustering,course_id,start_m,end_m,total_m,product,channel,bound_west,bound_south,bound_east,bound_north) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                &values,
+            )?;
+            if let Some(bounds) = r.capture_bounds {
+                self.write_bounds("role", self.last_row()?, bounds)?;
+            }
         }
         Ok(())
     }

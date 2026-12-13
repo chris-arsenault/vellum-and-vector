@@ -20,6 +20,7 @@ pub struct Offer {
     pub geometry: Geometry,
     pub owner: String,
     pub attributes: Value,
+    pub subject: crate::resolution::SubjectMeta,
 }
 
 /// The kinds of place a published map names.
@@ -373,13 +374,15 @@ fn join(k: &dyn SpatialKernel, joining: Vec<(Class, Offer)>) -> Result<Vec<Offer
             let mut ids: Vec<Id> = group.iter().map(|&i| members[i].id).collect();
             ids.sort();
             let (layer, kind) = class.published_as();
+            let place_id = Id::v5(ids[0], format!("{} place", class.name()).as_bytes());
             let mut place = Offer {
-                id: Id::v5(ids[0], format!("{} place", class.name()).as_bytes()),
+                id: place_id,
                 layer: layer.into(),
                 kind: kind.into(),
                 geometry,
                 owner: members[group[0]].owner.clone(),
                 attributes: json!({}),
+                subject: crate::resolution::SubjectMeta::default().with_subject_id(place_id),
             };
             mark(&mut place, class, &ids);
             out.push(place);

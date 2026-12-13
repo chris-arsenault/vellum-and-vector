@@ -52,6 +52,7 @@ impl Notables {
                     "salience": n.instance.salience,
                     "pinned": n.pinned,
                 }),
+                subject: Default::default(),
             })
             .collect()
     }

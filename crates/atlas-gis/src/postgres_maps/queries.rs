@@ -175,10 +175,19 @@ impl PostgresMaps {
                 .map(|v| params.bind(v))
                 .collect::<Vec<_>>()
                 .join(",");
-            clauses.push(if query.footprints {
-                format!("(f.geometry && ST_MakeEnvelope({args},0) OR f.footprint && ST_MakeEnvelope({args},0))")
+            let mut spatial_terms = vec![format!("f.geometry && ST_MakeEnvelope({args},0)")];
+            if query.footprints {
+                spatial_terms.push(format!("f.footprint && ST_MakeEnvelope({args},0)"));
+            }
+            if query.include_roles {
+                spatial_terms.push(format!(
+                    "EXISTS(SELECT 1 FROM map.feature_roles fr WHERE fr.map_id=f.map_id AND fr.revision=f.revision AND fr.feature_id=f.id AND fr.capture_envelope && ST_MakeEnvelope({args},0))"
+                ));
+            }
+            clauses.push(if spatial_terms.len() == 1 {
+                spatial_terms.pop().unwrap()
             } else {
-                format!("f.geometry && ST_MakeEnvelope({args},0)")
+                format!("({})", spatial_terms.join(" OR "))
             });
         }
         if let Some(shape) = &query.geometry {

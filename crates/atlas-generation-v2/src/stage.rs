@@ -14,6 +14,16 @@ pub struct ProcessFeature {
     pub kind: String,
     pub geometry: atlas_map::Geometry,
     pub attributes: serde_json::Value,
+    /// Cross-scale geographic representation axes (subject identity, commitment/resolution
+    /// profile, named spatial roles, and stored semantic relations; ADR 0029).
+    pub subject: crate::resolution::SubjectMeta,
+}
+
+impl ProcessFeature {
+    pub fn with_subject(mut self, subject: crate::resolution::SubjectMeta) -> Self {
+        self.subject = subject;
+        self
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

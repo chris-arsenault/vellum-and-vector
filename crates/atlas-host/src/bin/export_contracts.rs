@@ -8,12 +8,21 @@ fn main() -> std::io::Result<()> {
     fs::create_dir_all(map.parent().expect("map output parent"))?;
     let core = atlas_map::declarations();
     let editing = atlas_map::editing_declarations();
+    let feature_model = atlas_map::geographic_declarations();
     // Each file imports the other's names it uses; type-only imports may go both ways.
     fs::write(
         &map,
         format!(
-            "{header}{}{core}\n",
-            imports(&editing, &core, "./generatedEditing")
+            "{header}{}{}{core}\n",
+            imports(&editing, &core, "./generatedEditing"),
+            imports(&feature_model, &core, "./generatedFeatureModel"),
+        ),
+    )?;
+    fs::write(
+        map.with_file_name("generatedFeatureModel.ts"),
+        format!(
+            "{header}{}{feature_model}\n",
+            imports(&core, &feature_model, "./generated"),
         ),
     )?;
     fs::write(

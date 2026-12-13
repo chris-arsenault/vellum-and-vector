@@ -11,11 +11,11 @@
 //!   (instead of silently dropping a world landmark on sampling jitter), and mint deterministic
 //!   bucketed IDs for newly discovered peers (never single-slot `(parent, kind)` keys).
 use super::{
-    commitment::{Authority, Established},
+    commitment::Established,
     roles::{deterministic_course_id, deterministic_site_id, CourseInterval, Locus},
 };
 use crate::spatial::Point;
-use atlas_map::Id;
+use atlas_map::{FeatureAuthority, Id, ResolutionState};
 
 /// One-to-one correspondence between an established parent subject and a child candidate.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -52,7 +52,7 @@ pub fn reconcile<P, C>(
 ) -> Reconciliation {
     let mut pairs: Vec<(bool, f64, Id, usize, usize)> = Vec::new();
     for (pi, parent) in established.iter().enumerate() {
-        let locked = parent.authority.is_locked();
+        let locked = parent.authority.is_any_locked();
         for (ci, cand) in candidates.iter().enumerate() {
             if let Some(s) = score(&parent.subject, cand) {
                 if s.is_finite() && s > 0. {
@@ -154,7 +154,8 @@ pub fn refine_course_commitments<P, C, O>(
         out.push(RefinedCommitment {
             established: Established {
                 id: p.id,
-                authority: p.authority,
+                authority: p.authority.clone(),
+                resolution: p.resolution,
                 subject: on_match(p, c),
             },
             origin: RefinementOrigin::MatchedParent,
@@ -166,7 +167,8 @@ pub fn refine_course_commitments<P, C, O>(
             out.push(RefinedCommitment {
                 established: Established {
                     id: p.id,
-                    authority: p.authority,
+                    authority: p.authority.clone(),
+                    resolution: p.resolution,
                     subject,
                 },
                 origin: RefinementOrigin::RetainedParent,
@@ -186,7 +188,8 @@ pub fn refine_course_commitments<P, C, O>(
         out.push(RefinedCommitment {
             established: Established {
                 id,
-                authority: Authority::Generated,
+                authority: FeatureAuthority::generated(),
+                resolution: ResolutionState::determined(),
                 subject: on_discover(id, c),
             },
             origin: RefinementOrigin::Discovered,
@@ -226,7 +229,8 @@ pub fn refine_locus_commitments<P, C, O>(
         out.push(RefinedCommitment {
             established: Established {
                 id: p.id,
-                authority: p.authority,
+                authority: p.authority.clone(),
+                resolution: p.resolution,
                 subject: on_match(p, c),
             },
             origin: RefinementOrigin::MatchedParent,
@@ -238,7 +242,8 @@ pub fn refine_locus_commitments<P, C, O>(
             out.push(RefinedCommitment {
                 established: Established {
                     id: p.id,
-                    authority: p.authority,
+                    authority: p.authority.clone(),
+                    resolution: p.resolution,
                     subject,
                 },
                 origin: RefinementOrigin::RetainedParent,
@@ -258,7 +263,8 @@ pub fn refine_locus_commitments<P, C, O>(
         out.push(RefinedCommitment {
             established: Established {
                 id,
-                authority: Authority::Generated,
+                authority: FeatureAuthority::generated(),
+                resolution: ResolutionState::determined(),
                 subject: on_discover(id, c),
             },
             origin: RefinementOrigin::Discovered,

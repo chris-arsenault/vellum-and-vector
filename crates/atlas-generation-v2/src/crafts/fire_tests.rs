@@ -114,6 +114,7 @@ fn ice_cap() -> IceGeography {
         layer: "ice".into(),
         geometry: rectangle(Bounds(250_000., 170_000., 340_000., 250_000.)),
         attributes: Default::default(),
+        subject: Default::default(),
     };
     IceGeography {
         records: vec![cap],

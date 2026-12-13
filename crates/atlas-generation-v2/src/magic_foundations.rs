@@ -282,6 +282,7 @@ impl MagicSources {
                     "sourceOrigin": s.origin, "sourceBody": s.body, "evidence": s.evidence,
                     "radiusMetres": s.radius_m, "potential": s.body.potential(), "pinned": s.pinned
                 }),
+                subject: Default::default(),
             }
         })
     }

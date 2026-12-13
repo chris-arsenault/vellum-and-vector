@@ -217,6 +217,7 @@ impl Cover {
                 coordinates: Position::XY(o.point),
             },
             attributes: json!({"stand":o.stand,"crownMetres":o.crown_m,"heightMetres":o.height_m,"pinned":o.pinned}),
+            subject: Default::default(),
         }));
         out
     }

@@ -315,13 +315,16 @@ fn records(
     // Every published feature has its own identity; a second one under the same identity
     // is a defect in the product that made it, named here rather than by the database.
     let mut published = BTreeMap::<Id, String>::new();
-    let mut publish = |id: Id,
-                       layer: &str,
-                       kind: &str,
-                       shape: &Geometry,
-                       owner: &str,
-                       attributes: Value|
+    let mut publish = |o: atlas_generation_v2::gazetteer::Offer,
+                       resolved_names: &BTreeMap<Id, String>|
      -> Result<(), String> {
+        let id = o.id;
+        let layer = o.layer.as_str();
+        let kind = o.kind.as_str();
+        let shape = &o.geometry;
+        let owner = o.owner.as_str();
+        let attributes = o.attributes;
+        let subject = o.subject;
         if let Some(earlier) = published.insert(id, format!("{owner} {layer}/{kind}")) {
             return Err(format!(
                 "Feature {id} is published twice: by {earlier} and by {owner} {layer}/{kind}"
@@ -370,10 +373,22 @@ fn records(
             ("product".into(), json!(owner)),
             ("revision".into(), json!(g.products[owner].id)),
         ]);
+        let relations = subject
+            .relations
+            .iter()
+            .flat_map(|rel| {
+                rel.to_map_relations(&|target| {
+                    resolved_names
+                        .get(&target)
+                        .cloned()
+                        .unwrap_or_else(|| target.to_string())
+                })
+            })
+            .collect();
         rows.push(MapFeature {
             id,
             space_id: map.primary_space_id,
-            entity_id: None,
+            entity_id: Some(subject.subject_id.unwrap_or(id)),
             layer_id: format!("vector:{layer}"),
             name: Some(name),
             kind: kind.into(),
@@ -385,8 +400,10 @@ fn records(
             },
             geometry,
             footprint: None,
+            profile: subject.profile,
+            roles: subject.roles,
             attributes: attributes.into_iter().collect(),
-            relations: vec![],
+            relations,
             causes: vec![g.products[owner].id.to_string()],
         });
         Ok(())
@@ -394,12 +411,13 @@ fn records(
     // Every product's records are offered first; the gazetteer decides what the map shows
     // of them: reference records stay out, places are marked and joined.
     let mut offers = vec![];
-    let mut add = |id: Id,
-                   layer: &str,
-                   kind: &str,
-                   shape: &Geometry,
-                   owner: &str,
-                   attributes: Value|
+    let mut add_subject = |id: Id,
+                           layer: &str,
+                           kind: &str,
+                           shape: &Geometry,
+                           owner: &str,
+                           attributes: Value,
+                           subject: atlas_generation_v2::resolution::SubjectMeta|
      -> Result<(), String> {
         // A record kept only for later processes goes no further.
         if atlas_generation_v2::gazetteer::treatment(layer, kind)
@@ -414,15 +432,29 @@ fn records(
             geometry: shape.clone(),
             owner: owner.into(),
             attributes,
+            subject,
         });
         Ok(())
     };
+    macro_rules! add {
+        ($id:expr, $layer:expr, $kind:expr, $shape:expr, $owner:expr, $attrs:expr $(,)?) => {
+            add_subject(
+                $id,
+                $layer,
+                $kind,
+                $shape,
+                $owner,
+                $attrs,
+                atlas_generation_v2::resolution::SubjectMeta::default(),
+            )
+        };
+    }
     let land_owner = ProcessId::LandmassTopology.owner();
     let rock_owner = ProcessId::GeologicalProvinces.owner();
     let land = g.effective_land(k)?;
     for m in &land.land {
         let affinity = land_facts(m);
-        add(
+        add!(
             m.id,
             "landmasses",
             "landmass",
@@ -431,7 +463,7 @@ fn records(
             affinity,
         )?;
         if let Some(coast) = m.coastline(k, coords)? {
-            add(
+            add!(
                 Id::v5(m.id, b"coastline"),
                 "landmasses",
                 "coastline",
@@ -446,7 +478,7 @@ fn records(
         .map(|w| land.in_chart(k, coords.bounds, w, true))
         .transpose()?;
     for water in images.as_ref().unwrap_or(&land).waters_in(k, coords)? {
-        add(
+        add!(
             water.id,
             "oceans",
             "ocean",
@@ -456,7 +488,7 @@ fn records(
         )?;
     }
     for p in &g.rock()?.provinces {
-        add(
+        add!(
             p.id,
             "geology",
             "province",
@@ -471,7 +503,7 @@ fn records(
                     Position::XY(p.corridors.nodes[&e.to]),
                 ],
             };
-            add(
+            add!(
                 e.id,
                 "faults",
                 &format!("{:?}", e.attribute).to_lowercase(),
@@ -482,7 +514,7 @@ fn records(
         }
     }
     for belt in &g.rock()?.belts {
-        add(
+        add!(
             belt.id,
             "faults",
             belt.kind.name(),
@@ -491,15 +523,29 @@ fn records(
             json!({"system":belt.system,"widthMetres":belt.width}),
         )?;
     }
-    record_forms(g, summits, surface, fidelity, &mut add)?;
+    record_forms(g, summits, surface, fidelity, &mut add_subject)?;
     let magic = g.published_magic();
-    record_outcomes(g, k, magic.as_ref(), &mut add)?;
+    record_outcomes(g, k, magic.as_ref(), &mut add_subject)?;
     // Places the map shows are named in the languages of their ground; an author's name
-    // for a place still comes first.
+    // for a place still comes first. Name all composed offers before publishing so semantic
+    // relations resolve target display names cleanly.
     let mut namer = super::naming::Namer::of(k, g)?;
-    for mut o in atlas_generation_v2::gazetteer::compose(k, offers)? {
-        namer.name(&mut o)?;
-        publish(o.id, &o.layer, &o.kind, &o.geometry, &o.owner, o.attributes)?;
+    let mut composed = atlas_generation_v2::gazetteer::compose(k, offers)?;
+    let mut resolved_names: BTreeMap<Id, String> =
+        names.iter().map(|(&id, n)| (id, (*n).clone())).collect();
+    for o in &mut composed {
+        namer.name(o)?;
+        if let Some(n) = o
+            .attributes
+            .get("name")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            resolved_names.entry(o.id).or_insert_with(|| n.to_owned());
+        }
+    }
+    for o in composed {
+        publish(o, &resolved_names)?;
     }
     let amendments = g.geographic_amendments(k, magic.as_ref())?;
     tag_amendments(&mut rows, &amendments);
@@ -527,7 +573,15 @@ fn record_outcomes(
     g: &Geology,
     k: &dyn SpatialKernel,
     magic: Option<&atlas_generation_v2::crafts::Magic<'_>>,
-    mut add: impl FnMut(Id, &str, &str, &Geometry, &str, Value) -> Result<(), String>,
+    mut add: impl FnMut(
+        Id,
+        &str,
+        &str,
+        &Geometry,
+        &str,
+        Value,
+        atlas_generation_v2::resolution::SubjectMeta,
+    ) -> Result<(), String>,
 ) -> Result<(), String> {
     use atlas_generation_v2::geography::Outcome;
     for (owner, revision) in &g.products {
@@ -550,6 +604,7 @@ fn record_outcomes(
                     &feature.geometry,
                     owner,
                     feature.attributes,
+                    feature.subject,
                 )?;
             }
         }
@@ -561,17 +616,64 @@ fn record_forms(
     summits: &atlas_generation_v2::summits::Summits,
     surface: &atlas_generation_v2::surface::Surface,
     fidelity: f64,
-    mut add: impl FnMut(Id, &str, &str, &Geometry, &str, Value) -> Result<(), String>,
+    mut add: impl FnMut(
+        Id,
+        &str,
+        &str,
+        &Geometry,
+        &str,
+        Value,
+        atlas_generation_v2::resolution::SubjectMeta,
+    ) -> Result<(), String>,
 ) -> Result<(), String> {
+    use atlas_generation_v2::resolution::{
+        Commitment, DimensionResolution, FeatureAuthority, GeographicProfile, NamedRole, Relation,
+        ResolutionState, SpatialRoleKind, SubjectMeta,
+    };
     for f in &g.forms()?.forms {
         let facts = form_facts(f, surface, fidelity)?;
+        let geom = f.geometry();
+        let mut subject = SubjectMeta::default()
+            .with_subject_id(f.id)
+            .with_profile(GeographicProfile::new(
+                Commitment::Established,
+                ResolutionState::coarse_landmark(
+                    DimensionResolution::Approximate,
+                    DimensionResolution::Open,
+                ),
+                if f.pinned {
+                    FeatureAuthority::pinned()
+                } else {
+                    FeatureAuthority::generated()
+                },
+            ))
+            .with_role(NamedRole::new(
+                "center",
+                SpatialRoleKind::Locus {
+                    position: Position::XY(f.center),
+                    uncertainty_m: None,
+                },
+            ));
+        if matches!(
+            geom,
+            Geometry::Polygon { .. } | Geometry::MultiPolygon { .. }
+        ) {
+            subject = subject.with_role(NamedRole::new(
+                "edifice",
+                SpatialRoleKind::Body {
+                    geometry: geom.clone(),
+                    characteristic_m: (f.length.hypot(f.width)).max(1.),
+                },
+            ));
+        }
         add(
             f.id,
             "geology",
             f.kind.name(),
-            &f.geometry(),
+            &geom,
             ProcessId::LandformDefinitions.owner(),
             facts,
+            subject,
         )?;
         if !f.kind.summited() {
             continue;
@@ -579,6 +681,30 @@ fn record_forms(
         let Some((point, height, prominence)) = summits.of(f) else {
             continue;
         };
+        let summit_subject = SubjectMeta::default()
+            .with_subject_id(f.id)
+            .with_profile(GeographicProfile::new(
+                Commitment::Established,
+                ResolutionState {
+                    existence: DimensionResolution::Determined,
+                    location: DimensionResolution::Determined,
+                    extent: DimensionResolution::Open,
+                    structure: DimensionResolution::Open,
+                    composition: DimensionResolution::Open,
+                    relationships: DimensionResolution::Determined,
+                },
+                FeatureAuthority::generated(),
+            ))
+            .with_role(NamedRole::new(
+                "summit",
+                SpatialRoleKind::Site {
+                    position: Position::XY(point),
+                },
+            ))
+            .with_relation(Relation::RepresentationOf {
+                subject: f.id,
+                role: "summit".into(),
+            });
         add(
             Id::v5(f.id, b"summit"),
             "geology",
@@ -588,6 +714,7 @@ fn record_forms(
             },
             ProcessId::Elevation.owner(),
             json!({"landform":f.id,"heightMetres":height,"prominenceMetres":prominence}),
+            summit_subject,
         )?;
     }
     Ok(())
@@ -1317,6 +1444,8 @@ mod tests {
                 coordinates: Position::XY([0., 0.]),
             },
             footprint: None,
+            profile: None,
+            roles: Vec::new(),
             attributes: BTreeMap::new(),
             relations: vec![],
             causes: vec![],

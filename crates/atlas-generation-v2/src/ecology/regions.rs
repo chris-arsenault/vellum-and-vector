@@ -667,6 +667,7 @@ impl NaturalRegions {
                     "share": r.share,
                     "areaKm2": r.area_km2,
                 }),
+                subject: Default::default(),
             })
             .collect()
     }

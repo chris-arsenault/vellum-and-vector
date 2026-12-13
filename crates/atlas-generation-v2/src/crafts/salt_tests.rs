@@ -25,6 +25,7 @@ fn pan() -> WaterNetwork {
             layer: "lakes".into(),
             geometry: rectangle(Bounds(280_000., 235_000., 320_000., 265_000.)),
             attributes: Default::default(),
+            subject: Default::default(),
         }],
         ..Default::default()
     }

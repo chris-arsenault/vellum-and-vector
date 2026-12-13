@@ -250,6 +250,7 @@ impl WaterNetwork {
                 kind: "river".into(),
                 geometry: r.geometry.clone(),
                 attributes,
+                subject: Default::default(),
             });
         }
         let lake_areas: Vec<f64> = self
@@ -275,6 +276,7 @@ impl WaterNetwork {
                     "areaM2": area,
                     "hierarchy": hierarchy
                 }),
+                subject: Default::default(),
             });
         }
         out

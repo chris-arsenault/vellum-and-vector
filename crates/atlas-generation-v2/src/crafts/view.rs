@@ -202,6 +202,7 @@ impl<'a> Magic<'a> {
                 layer: "rivers".into(),
                 geometry: g,
                 attributes: [("carrier".into(), json!(reach)), (attr.0.into(), attr.1)].into(),
+                subject: Default::default(),
             });
         }
         Ok(water)
@@ -254,6 +255,7 @@ impl<'a> Magic<'a> {
                 layer,
                 geometry: thawed,
                 attributes: [("carrier".into(), json!(target))].into(),
+                subject: Default::default(),
             });
         }
         let mut retained = BTreeMap::<Id, f64>::new();
@@ -299,6 +301,7 @@ impl<'a> Magic<'a> {
                     ("retainedFraction".into(), json!(f)),
                 ]
                 .into(),
+                subject: Default::default(),
             });
         }
         for r in &mut ice.records {

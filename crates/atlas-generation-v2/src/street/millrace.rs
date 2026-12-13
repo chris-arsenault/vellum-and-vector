@@ -169,6 +169,7 @@ impl Millrace {
                 ("mill".into(), json!(self.mill)),
                 ("setting".into(), json!("millrace")),
             ]),
+            subject: Default::default(),
         });
         let upstream = self.reach;
         for (kind, point, from, to) in [
@@ -196,6 +197,7 @@ impl Millrace {
                     ("downstream".into(), json!(to)),
                     ("divertedM3S".into(), json!(self.flow_m3_s)),
                 ]),
+                subject: Default::default(),
             });
         }
         Ok(())

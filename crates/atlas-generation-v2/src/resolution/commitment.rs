@@ -1,127 +1,29 @@
-//! Semantic commitment types, scale readiness, swath accounting, and remainder tracking.
+//! Semantic commitment types, swath remainder accounting, and cross-scale subject state.
 //!
-//! Progressive geographic resolution depends on knowing *what a parent map actually committed to*
-//! and *what it deliberately deferred* because ordinary instances were sub-scale:
-//! - [`ScaleReadiness`] / [`ResolutionMode`]: continuous physical ratio deciding whether a
-//!   phenomenon stays deferred as a swath (promoting only rare iconic giants), realizes discrete
-//!   peers, or articulates fine internal anatomy.
-//! - [`Potential`]: favorable conditions over a region with no guaranteed count (0, 1, or many).
-//! - [`Distribution`]: aggregate 2D population intensity + qualitative character with explicit
-//!   [`Accounting`] (`WholePopulation` vs `UnresolvedRemainder`) and [`AccountedFootprint`]
-//!   discounting.
-//! - [`CourseSwath`] / [`AccountedInterval`]: linear course-based potential/distribution swath
-//!   (e.g. a steep river escarpment stretch) with 1D remainder accounting and clipping remap.
-//! - [`NetworkSwath`]: structural/corridor swath over a network (e.g. fault or volcanic rift
-//!   system) with junction-aware 2D giant discounting.
-//! - [`Established`] / [`Resolved`]: durable named subjects and partially decomposed complexes
-//!   carrying [`Authority`].
+//! Uses the canonical cross-scale feature axes from [`atlas_map::geographic`] (ADR 0029):
+//! - [`Commitment`] (`Potential`, `Distribution`, `Established`, `Resolved`)
+//! - [`PopulationAccounting`] (`WholePopulation`, `UnresolvedRemainder`)
+//! - [`ResolutionState`] / [`ResolutionDimension`] / [`DimensionResolution`] (6 *independent*
+//!   dimensions with no global completeness ladder)
+//! - [`FeatureAuthority`] / [`AuthoringLevel`] (authoring intent independent of geographic
+//!   resolution, with optional per-dimension overrides)
+//! - [`GeographicProfile`] (complete persisted profile carried on GIS features)
+//!
+//! Adds generation-side swath wrappers and remainder discounting across all three native
+//! geometries:
+//! - [`Potential`] (favorable conditions over 2D space)
+//! - [`Distribution`] + [`AccountedFootprint`] (2D aggregate intensity with giant discounting)
+//! - [`CourseSwath`] + [`AccountedInterval`] (1D course stretch with giant discounting + remap)
+//! - [`NetworkSwath`] (network corridor swath with 2D giant discounting)
+//! - [`Established`] / [`Resolved`] (durable subjects carrying full 6D [`ResolutionState`] and
+//!   [`FeatureAuthority`])
 use super::roles::{CourseInterval, CourseProfile};
 use crate::spatial::Point;
-use atlas_map::Id;
+use atlas_map::{
+    AuthoringLevel, Commitment, DimensionResolution, FeatureAuthority, GeographicProfile, Id,
+    PopulationAccounting, ResolutionDimension, ResolutionState,
+};
 use serde::{Deserialize, Serialize};
-
-/// Authoring authority for an established subject, independent of geographic resolution.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Authority {
-    /// Produced by generation and accepted into the map; survives refinement with compatible detail.
-    #[default]
-    Generated,
-    /// Requested or shaped by a worldbuilder; constraints must be honored or surfaced as notices.
-    Authored,
-    /// Explicitly locked by the author; refinement must not move or replace it.
-    Pinned,
-}
-
-impl Authority {
-    pub fn is_locked(self) -> bool {
-        matches!(self, Self::Authored | Self::Pinned)
-    }
-}
-
-/// Whether an aggregate swath or [`Distribution`] describes the whole population or only the
-/// unresolved remainder after already-established subjects have been accounted for.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Accounting {
-    /// Intensity includes already-established subjects; child refinement must discount them
-    /// before localizing additional occurrences so giants are never double-counted.
-    #[default]
-    WholePopulation,
-    /// Intensity already excludes established subjects and represents only unresolved capacity.
-    UnresolvedRemainder,
-}
-
-/// How a phenomenon should be handled at a given map resolution based on the continuous ratio
-/// between the phenomenon's physical span and the map's sampling spacing.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum ResolutionMode {
-    /// Ordinary instances are sub-scale at this map spacing: emit unresolved swath potential /
-    /// distribution, and promote only rare extreme-tail landmarks to [`Established`].
-    DeferToSwath,
-    /// Map spacing resolves individual peer occurrences: honor established parents, discount them
-    /// from parent swaths, generatively realize new peers, and carry unresolved remainder forward.
-    RealizePeers,
-    /// Map spacing is much finer than the phenomenon's characteristic span: articulate geometry,
-    /// decompose into [`super::roles::Relation::PartOf`] constituents, and shape local ground.
-    ArticulateDetail,
-}
-
-/// Continuous physical scale-readiness thresholds for deciding [`ResolutionMode`] without
-/// arbitrary scale-name switches or magic clamps.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ScaleReadiness {
-    /// Minimum `phenomenon_span_m / map_spacing_m` ratio to begin realizing ordinary discrete
-    /// instances instead of deferring them to an unresolved swath.
-    pub realize_ratio: f64,
-    /// Minimum `phenomenon_span_m / map_spacing_m` ratio to articulate internal geometry and
-    /// decompose complexes into sub-parts.
-    pub articulate_ratio: f64,
-}
-
-impl Default for ScaleReadiness {
-    fn default() -> Self {
-        Self {
-            realize_ratio: 0.75,
-            articulate_ratio: 4.0,
-        }
-    }
-}
-
-impl ScaleReadiness {
-    pub fn new(realize_ratio: f64, articulate_ratio: f64) -> Self {
-        let r = realize_ratio.max(1e-3);
-        Self {
-            realize_ratio: r,
-            articulate_ratio: articulate_ratio.max(r),
-        }
-    }
-
-    /// Classify how a phenomenon of physical size `phenomenon_span_m` behaves on a map whose
-    /// physical sampling spacing is `map_spacing_m`.
-    pub fn mode(self, phenomenon_span_m: f64, map_spacing_m: f64) -> ResolutionMode {
-        let spacing = map_spacing_m.max(1e-3);
-        let ratio = phenomenon_span_m.max(0.) / spacing;
-        if ratio < self.realize_ratio {
-            ResolutionMode::DeferToSwath
-        } else if ratio < self.articulate_ratio {
-            ResolutionMode::RealizePeers
-        } else {
-            ResolutionMode::ArticulateDetail
-        }
-    }
-
-    /// Continuous visibility factor in `0..=1` indicating how fully a phenomenon of size
-    /// `phenomenon_span_m` is resolved at `map_spacing_m` (`0` deep in swath deferral, `1` at full
-    /// articulation).
-    pub fn resolvability(self, phenomenon_span_m: f64, map_spacing_m: f64) -> f64 {
-        let spacing = map_spacing_m.max(1e-3);
-        let ratio = phenomenon_span_m.max(0.) / spacing;
-        let span = (self.articulate_ratio - self.realize_ratio * 0.25).max(1e-3);
-        ((ratio - self.realize_ratio * 0.25) / span).clamp(0., 1.)
-    }
-}
 
 /// Favorable conditions that support an occurrence without guaranteeing any count.
 ///
@@ -140,8 +42,8 @@ impl<F> Potential<F> {
     }
 }
 
-/// A known subject's 2D footprint subtracted from a [`Accounting::WholePopulation`] distribution
-/// or [`NetworkSwath`].
+/// A known subject's 2D footprint subtracted from a [`PopulationAccounting::WholePopulation`]
+/// [`Distribution`] or [`NetworkSwath`].
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountedFootprint {
@@ -163,7 +65,8 @@ impl AccountedFootprint {
     }
 }
 
-/// A known subject's 1D stretch subtracted from a [`Accounting::WholePopulation`] [`CourseSwath`].
+/// A known subject's 1D stretch subtracted from a [`PopulationAccounting::WholePopulation`]
+/// [`CourseSwath`].
 ///
 /// Inside `[interval.start_m, interval.end_m]`, the subject accounts for `weight` of local swath
 /// opportunity, tapering smoothly over `margin_m` beyond each end so adjacent portions of a long
@@ -243,7 +146,7 @@ pub struct Distribution<F, C> {
     pub intensity: F,
     pub character: C,
     #[serde(default)]
-    pub accounting: Accounting,
+    pub accounting: PopulationAccounting,
 }
 
 impl<F, C> Distribution<F, C> {
@@ -251,7 +154,7 @@ impl<F, C> Distribution<F, C> {
         Self {
             intensity,
             character,
-            accounting: Accounting::WholePopulation,
+            accounting: PopulationAccounting::WholePopulation,
         }
     }
 
@@ -259,33 +162,35 @@ impl<F, C> Distribution<F, C> {
         Self {
             intensity,
             character,
-            accounting: Accounting::UnresolvedRemainder,
+            accounting: PopulationAccounting::UnresolvedRemainder,
         }
     }
 
     /// Evaluate the remaining intensity at `p` after accounting for already-established subjects.
-    ///
-    /// When `self.accounting` is [`Accounting::UnresolvedRemainder`], returns `raw` unchanged.
-    /// When [`Accounting::WholePopulation`], discounts `raw` smoothly by each accounted subject's
-    /// Gaussian influence so refining a belt never invents a second giant to explain the same peak.
     pub fn residual_at(&self, raw: f64, p: Point, accounted: &[AccountedFootprint]) -> f64 {
         if !raw.is_finite() || raw <= 0. {
             return 0.;
         }
-        if self.accounting == Accounting::UnresolvedRemainder {
+        if self.accounting == PopulationAccounting::UnresolvedRemainder {
             return raw;
         }
         discount_2d(raw, p, accounted)
+    }
+
+    /// Canonical [`GeographicProfile`] for publishing this swath as a GIS feature.
+    pub fn profile(&self, relationships: DimensionResolution) -> GeographicProfile {
+        GeographicProfile::new(
+            Commitment::Distribution {
+                accounting: self.accounting,
+            },
+            ResolutionState::swath(relationships),
+            FeatureAuthority::generated(),
+        )
     }
 }
 
 /// An unresolved linear swath along a directed reference course (e.g. a steep escarpment stretch
 /// along a river, a cliffed coastal reach, or an upland gorge corridor).
-///
-/// Coarse maps emit `CourseSwath` instead of stamping premature sub-scale features; finer maps
-/// remap the swath onto clipped/refined courses, discount any already-established landmarks via
-/// [`AccountedInterval`], generatively realize zero, one, or many discrete occurrences, and pass
-/// unresolved remainder capacity downward.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CourseSwath<C> {
@@ -294,7 +199,7 @@ pub struct CourseSwath<C> {
     pub intensity: f64,
     pub character: C,
     #[serde(default)]
-    pub accounting: Accounting,
+    pub accounting: PopulationAccounting,
 }
 
 impl<C> CourseSwath<C> {
@@ -303,7 +208,7 @@ impl<C> CourseSwath<C> {
             interval,
             intensity: intensity.max(0.),
             character,
-            accounting: Accounting::WholePopulation,
+            accounting: PopulationAccounting::WholePopulation,
         }
     }
 
@@ -312,12 +217,12 @@ impl<C> CourseSwath<C> {
             interval,
             intensity: intensity.max(0.),
             character,
-            accounting: Accounting::UnresolvedRemainder,
+            accounting: PopulationAccounting::UnresolvedRemainder,
         }
     }
 
     /// Remaining swath intensity at `station_m` after discounting any established stretches when
-    /// `self.accounting == Accounting::WholePopulation`.
+    /// `self.accounting == PopulationAccounting::WholePopulation`.
     pub fn residual_at(&self, station_m: f64, accounted: &[AccountedInterval]) -> f64 {
         if !self.intensity.is_finite()
             || self.intensity <= 0.
@@ -326,7 +231,7 @@ impl<C> CourseSwath<C> {
         {
             return 0.;
         }
-        if self.accounting == Accounting::UnresolvedRemainder || accounted.is_empty() {
+        if self.accounting == PopulationAccounting::UnresolvedRemainder || accounted.is_empty() {
             return self.intensity;
         }
         let mut explained = 0.0f64;
@@ -357,6 +262,17 @@ impl<C> CourseSwath<C> {
             accounting: self.accounting,
         })
     }
+
+    /// Canonical [`GeographicProfile`] for publishing this course swath to GIS.
+    pub fn profile(&self) -> GeographicProfile {
+        GeographicProfile::new(
+            Commitment::Distribution {
+                accounting: self.accounting,
+            },
+            ResolutionState::swath(DimensionResolution::Determined),
+            FeatureAuthority::generated(),
+        )
+    }
 }
 
 /// An unresolved swath distributed along a polyline network (fault lines, rift belts, ridge axes).
@@ -366,7 +282,7 @@ pub struct NetworkSwath<F, C> {
     pub intensity: F,
     pub character: C,
     #[serde(default)]
-    pub accounting: Accounting,
+    pub accounting: PopulationAccounting,
 }
 
 impl<F, C> NetworkSwath<F, C> {
@@ -374,7 +290,7 @@ impl<F, C> NetworkSwath<F, C> {
         Self {
             intensity,
             character,
-            accounting: Accounting::WholePopulation,
+            accounting: PopulationAccounting::WholePopulation,
         }
     }
 
@@ -382,7 +298,7 @@ impl<F, C> NetworkSwath<F, C> {
         Self {
             intensity,
             character,
-            accounting: Accounting::UnresolvedRemainder,
+            accounting: PopulationAccounting::UnresolvedRemainder,
         }
     }
 
@@ -390,20 +306,23 @@ impl<F, C> NetworkSwath<F, C> {
         if !raw.is_finite() || raw <= 0. {
             return 0.;
         }
-        if self.accounting == Accounting::UnresolvedRemainder {
+        if self.accounting == PopulationAccounting::UnresolvedRemainder {
             return raw;
         }
         discount_2d(raw, p, accounted)
     }
 }
 
-/// A particular occurrence with durable cross-map identity that child refinement must preserve.
+/// A particular occurrence with durable cross-map identity, independent 6D [`ResolutionState`],
+/// and independent [`FeatureAuthority`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Established<T> {
     pub id: Id,
     #[serde(default)]
-    pub authority: Authority,
+    pub authority: FeatureAuthority,
+    #[serde(default)]
+    pub resolution: ResolutionState,
     pub subject: T,
 }
 
@@ -411,31 +330,52 @@ impl<T> Established<T> {
     pub fn generated(id: Id, subject: T) -> Self {
         Self {
             id,
-            authority: Authority::Generated,
+            authority: FeatureAuthority::generated(),
+            resolution: ResolutionState::coarse_landmark(
+                DimensionResolution::Open,
+                DimensionResolution::Open,
+            ),
             subject,
         }
     }
 
-    pub fn authored(id: Id, subject: T) -> Self {
-        Self {
-            id,
-            authority: Authority::Authored,
-            subject,
-        }
+    pub fn with_resolution(mut self, resolution: ResolutionState) -> Self {
+        self.resolution = resolution;
+        self
+    }
+
+    pub fn with_authority(mut self, authority: FeatureAuthority) -> Self {
+        self.authority = authority;
+        self
+    }
+
+    pub fn required(id: Id, subject: T) -> Self {
+        Self::generated(id, subject).with_authority(
+            FeatureAuthority::generated()
+                .with_dimension(ResolutionDimension::Existence, AuthoringLevel::Required),
+        )
     }
 
     pub fn pinned(id: Id, subject: T) -> Self {
-        Self {
-            id,
-            authority: Authority::Pinned,
-            subject,
-        }
+        Self::generated(id, subject)
+            .with_resolution(ResolutionState::determined())
+            .with_authority(FeatureAuthority::pinned())
+    }
+
+    /// Canonical [`GeographicProfile`] describing this established subject in GIS storage.
+    pub fn profile(&self) -> GeographicProfile {
+        GeographicProfile::new(
+            Commitment::Established,
+            self.resolution,
+            self.authority.clone(),
+        )
     }
 
     pub fn map<U>(self, f: impl FnOnce(T) -> U) -> Established<U> {
         Established {
             id: self.id,
             authority: self.authority,
+            resolution: self.resolution,
             subject: f(self.subject),
         }
     }
@@ -470,5 +410,15 @@ impl<T, P> Resolved<T, P> {
             parts,
             complete: true,
         }
+    }
+
+    pub fn profile(&self) -> GeographicProfile {
+        GeographicProfile::new(
+            Commitment::Resolved {
+                complete: self.complete,
+            },
+            self.whole.resolution,
+            self.whole.authority.clone(),
+        )
     }
 }

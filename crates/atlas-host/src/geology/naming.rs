@@ -692,6 +692,7 @@ mod tests {
             geometry: rectangle(area),
             owner: "test".into(),
             attributes: json!({ "place": class }),
+            subject: Default::default(),
         }
     }
     fn name(o: &Offer) -> Option<&str> {
@@ -921,6 +922,7 @@ mod tests {
                 geometry: rectangle(Bounds(x - 1e3, y - 1e3, x + 1e3, y + 1e3)),
                 owner: "test".into(),
                 attributes: json!({ "place": class }),
+                subject: Default::default(),
             }
         };
         let mut world = namer();

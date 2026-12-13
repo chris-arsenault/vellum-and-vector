@@ -261,6 +261,7 @@ impl Wildlife {
                         "prey": r.prey,
                         "species": [species_record(sp)],
                     }),
+                    subject: Default::default(),
                 })
             })
             .collect();
@@ -277,6 +278,7 @@ impl Wildlife {
                 "prey": l.prey,
                 "favoured": l.favoured,
             }),
+            subject: Default::default(),
         }));
         out.extend(self.communities.iter().map(|c| ProcessFeature {
             id: c.id,
@@ -286,6 +288,7 @@ impl Wildlife {
                 coordinates: Position::XY(c.at),
             },
             attributes: json!({"region": c.region, "species": records(&c.species)}),
+            subject: Default::default(),
         }));
         out.extend(self.dangerous.iter().map(|x| ProcessFeature {
             id: x.id,
@@ -297,6 +300,7 @@ impl Wildlife {
                 "peril": x.peril,
                 "chance": x.how,
             }),
+            subject: Default::default(),
         }));
         out
     }

@@ -1477,6 +1477,7 @@ impl CraftProduct {
                     "strength": s.strength, "reachMetres": s.reach_m,
                     "tear": self.tears.iter().find(|t| t.id == s.id),
                 }),
+                subject: Default::default(),
             })
             .collect();
         out.extend(self.meetings.iter().map(|m| ProcessFeature {
@@ -1491,6 +1492,7 @@ impl CraftProduct {
                 "rule": m.reaction.rule(),
                 "first": m.first, "second": m.second, "strength": m.strength, "confluence": true,
             }),
+            subject: Default::default(),
         }));
         // Rock the craft altered at the surface shows with the geology.
         out.extend(self.changes.iter().filter_map(|x| {
@@ -1508,6 +1510,7 @@ impl CraftProduct {
                 kind: serde_json::json!(alteration).as_str()?.to_owned(),
                 geometry: geometry.clone(),
                 attributes: serde_json::json!({ "cause": cause }),
+                subject: Default::default(),
             })
         }));
         // Localized regional/local magic formations carry their catalogue rule and physical cause.
@@ -1527,6 +1530,7 @@ impl CraftProduct {
                 "reason": s.reason,
                 "scaleTier": "local",
             }),
+            subject: Default::default(),
         }));
         out
     }

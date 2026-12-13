@@ -345,6 +345,8 @@ impl Planner<'_> {
             },
             geometry,
             footprint: None,
+            profile: None,
+            roles: Vec::new(),
             attributes: BTreeMap::new(),
             relations: Vec::new(),
             causes: Vec::new(),

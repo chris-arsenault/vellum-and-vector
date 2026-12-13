@@ -201,6 +201,52 @@ CREATE TABLE IF NOT EXISTS map.relations (
   FOREIGN KEY (map_id, revision, feature_id) REFERENCES map.features ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS map_relation_target ON map.relations(map_id, revision, target_id, kind);
+CREATE TABLE IF NOT EXISTS map.feature_profiles (
+  map_id uuid NOT NULL,
+  revision uuid NOT NULL,
+  feature_id uuid NOT NULL,
+  commitment smallint NOT NULL,
+  accounting smallint,
+  resolved_complete boolean,
+  res_existence smallint NOT NULL,
+  res_location smallint NOT NULL,
+  res_extent smallint NOT NULL,
+  res_structure smallint NOT NULL,
+  res_composition smallint NOT NULL,
+  res_relationships smallint NOT NULL,
+  authority_default smallint NOT NULL,
+  authority_dimensions jsonb,
+  PRIMARY KEY (map_id, revision, feature_id),
+  FOREIGN KEY (map_id, revision, feature_id) REFERENCES map.features ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS map.feature_roles (
+  map_id uuid NOT NULL,
+  revision uuid NOT NULL,
+  feature_id uuid NOT NULL,
+  ordinal integer NOT NULL,
+  role_name text NOT NULL,
+  role_kind smallint NOT NULL,
+  geometry geometry CHECK (geometry IS NULL OR (ST_IsValid(geometry) AND ST_SRID(geometry)=0)),
+  capture_envelope geometry CHECK (capture_envelope IS NULL OR (ST_IsValid(capture_envelope) AND ST_SRID(capture_envelope)=0)),
+  uncertainty_m double precision,
+  characteristic_m double precision,
+  reach_m double precision,
+  strength double precision,
+  clustering double precision,
+  course_id uuid,
+  start_m double precision,
+  end_m double precision,
+  total_m double precision,
+  product text,
+  channel text,
+  bound_west double precision,
+  bound_south double precision,
+  bound_east double precision,
+  bound_north double precision,
+  PRIMARY KEY (map_id, revision, feature_id, ordinal),
+  FOREIGN KEY (map_id, revision, feature_id) REFERENCES map.features ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS map_feature_role_envelope ON map.feature_roles USING gist(capture_envelope);
 CREATE TABLE IF NOT EXISTS map.samples (
   map_id uuid NOT NULL,
   revision uuid NOT NULL,

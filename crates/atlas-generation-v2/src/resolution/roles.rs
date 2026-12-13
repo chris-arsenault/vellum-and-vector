@@ -13,7 +13,10 @@
 //!   `ManifestationOf`); incidental spatial containment (`LocatedWithin`) is answered by spatial
 //!   queries rather than stored ownership.
 use crate::spatial::{xy, Point};
-use atlas_map::{spatial::SpatialKernel, Bounds, Geometry, Id, MapRelation, Position};
+use atlas_map::{
+    spatial::SpatialKernel, Bounds, CourseReference, GeographicProfile, Geometry, Id, MapRelation,
+    NamedRole, Position, SpatialRoleKind,
+};
 use serde::{Deserialize, Serialize};
 
 /// Location around which a geographic subject is organized, with optional positional uncertainty.
@@ -58,6 +61,17 @@ impl Locus {
         let limit = self.uncertainty_m.unwrap_or(fallback_m).max(0.);
         (self.position[0] - candidate[0]).hypot(self.position[1] - candidate[1]) <= limit
     }
+
+    /// Convert into a canonical GIS [`NamedRole`] (`SpatialRoleKind::Locus`).
+    pub fn to_named_role(self, name: impl Into<String>) -> NamedRole {
+        NamedRole::new(
+            name,
+            SpatialRoleKind::Locus {
+                position: Position::XY(self.position),
+                uncertainty_m: self.uncertainty_m,
+            },
+        )
+    }
 }
 
 /// Occupied physical extent of a discrete geographic thing (edifice, lake body, urban footprint).
@@ -80,6 +94,17 @@ impl Body {
     pub fn capture_bounds(&self, k: &dyn SpatialKernel) -> Result<Bounds, String> {
         k.bounds(&self.geometry)
     }
+
+    /// Convert into a canonical GIS [`NamedRole`] (`SpatialRoleKind::Body`).
+    pub fn to_named_role(&self, name: impl Into<String>) -> NamedRole {
+        NamedRole::new(
+            name,
+            SpatialRoleKind::Body {
+                geometry: self.geometry.clone(),
+                characteristic_m: self.characteristic_m,
+            },
+        )
+    }
 }
 
 /// Ground sharing a character or classification (province, marsh complex, climate belt).
@@ -98,6 +123,16 @@ impl Region {
 
     pub fn capture_bounds(&self, k: &dyn SpatialKernel) -> Result<Bounds, String> {
         k.bounds(&self.geometry)
+    }
+
+    /// Convert into a canonical GIS [`NamedRole`] (`SpatialRoleKind::Region`).
+    pub fn to_named_role(&self, name: impl Into<String>) -> NamedRole {
+        NamedRole::new(
+            name,
+            SpatialRoleKind::Region {
+                geometry: self.geometry.clone(),
+            },
+        )
     }
 }
 
@@ -142,6 +177,18 @@ impl Influence {
         };
         let d = k.distance(&self.origin, &pt)?;
         Ok((d <= self.reach_m).then_some(d))
+    }
+
+    /// Convert into a canonical GIS [`NamedRole`] (`SpatialRoleKind::Influence`).
+    pub fn to_named_role(&self, name: impl Into<String>) -> NamedRole {
+        NamedRole::new(
+            name,
+            SpatialRoleKind::Influence {
+                origin: self.origin.clone(),
+                reach_m: self.reach_m,
+                strength: self.strength,
+            },
+        )
     }
 }
 
@@ -234,6 +281,27 @@ impl CourseInterval {
             return 0.;
         }
         (self.end_m.min(other.end_m) - self.start_m.max(other.start_m)).max(0.)
+    }
+
+    /// Convert into a canonical GIS [`CourseReference`].
+    pub fn to_course_reference(self) -> CourseReference {
+        CourseReference {
+            course_id: self.course,
+            start_m: self.start_m,
+            end_m: self.end_m,
+            total_m: self.total_m,
+        }
+    }
+
+    /// Convert this interval together with its traced geometry into a canonical GIS [`NamedRole`].
+    pub fn to_named_role(self, name: impl Into<String>, geometry: Geometry) -> NamedRole {
+        NamedRole::new(
+            name,
+            SpatialRoleKind::Course {
+                geometry,
+                interval: Some(self.to_course_reference()),
+            },
+        )
     }
 }
 
@@ -476,4 +544,45 @@ pub fn deterministic_site_id(scope_id: Id, tag: &str, position: Point, bucket_m:
     bytes.extend_from_slice(&qx.to_le_bytes());
     bytes.extend_from_slice(&qy.to_le_bytes());
     Id::v5(scope_id, &bytes)
+}
+
+/// Cross-scale geographic representation metadata attached to a generation [`crate::stage::ProcessFeature`]
+/// and published directly into GIS [`atlas_map::MapFeature`] columns and tables (ADR 0029).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubjectMeta {
+    /// Durable cross-map geographic subject identity (published as `MapFeature.entity_id`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subject_id: Option<Id>,
+    /// Commitment, independent 6D resolution state, and authoring authority.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<GeographicProfile>,
+    /// Named spatial roles exposing locus, body, course, network, influence, spacing, or field refs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub roles: Vec<NamedRole>,
+    /// Stored semantic relationships (`RepresentationOf`, `PartOf`, `ManifestationOf`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub relations: Vec<Relation>,
+}
+
+impl SubjectMeta {
+    pub fn with_subject_id(mut self, id: Id) -> Self {
+        self.subject_id = Some(id);
+        self
+    }
+
+    pub fn with_profile(mut self, profile: GeographicProfile) -> Self {
+        self.profile = Some(profile);
+        self
+    }
+
+    pub fn with_role(mut self, role: NamedRole) -> Self {
+        self.roles.push(role);
+        self
+    }
+
+    pub fn with_relation(mut self, relation: Relation) -> Self {
+        self.relations.push(relation);
+        self
+    }
 }

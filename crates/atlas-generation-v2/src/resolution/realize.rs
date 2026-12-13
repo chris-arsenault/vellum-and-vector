@@ -16,7 +16,7 @@
 //!    finer maps.
 use super::{
     commitment::{
-        AccountedFootprint, AccountedInterval, Accounting, CourseSwath, Distribution, Established,
+        AccountedFootprint, AccountedInterval, CourseSwath, Distribution, Established,
         NetworkSwath, Potential,
     },
     roles::{
@@ -28,7 +28,10 @@ use crate::{
     chance::{Chance, Scatter},
     spatial::Point,
 };
-use atlas_map::{spatial::SpatialKernel, Geometry, Id, Position};
+use atlas_map::{
+    spatial::SpatialKernel, DimensionResolution, Geometry, Id, PopulationAccounting, Position,
+    ResolutionState,
+};
 
 // ---------------------------------------------------------------------------
 // 1. Rare-tail landmark promotion (at coarse DeferToSwath scales)
@@ -126,7 +129,14 @@ pub fn promote_rare_course_landmarks<T>(
             spec.accounted_margin_m,
             spec.accounting_weight,
         ));
-        landmarks.push(Established::generated(id, cand.subject));
+        landmarks.push(
+            Established::generated(id, cand.subject).with_resolution(
+                ResolutionState::coarse_landmark(
+                    DimensionResolution::Open,
+                    DimensionResolution::Determined,
+                ),
+            ),
+        );
     }
     RareCoursePromotion {
         landmarks,
@@ -184,7 +194,14 @@ pub fn promote_rare_site_landmarks<T>(
             spec.accounted_half_span_m,
             spec.accounting_weight,
         ));
-        landmarks.push(Established::generated(id, cand.subject));
+        landmarks.push(
+            Established::generated(id, cand.subject).with_resolution(
+                ResolutionState::coarse_landmark(
+                    DimensionResolution::Open,
+                    DimensionResolution::Determined,
+                ),
+            ),
+        );
     }
     RareSitePromotion {
         landmarks,
@@ -414,7 +431,7 @@ where
                     interval: swath.interval,
                     intensity: mean_res,
                     character: swath.character.clone(),
-                    accounting: Accounting::UnresolvedRemainder,
+                    accounting: PopulationAccounting::UnresolvedRemainder,
                 });
             }
         }

@@ -1281,6 +1281,8 @@ mod tests {
                 ]],
             },
             footprint: None,
+            profile: None,
+            roles: Vec::new(),
             attributes: attributes
                 .iter()
                 .map(|(k, v)| ((*k).to_owned(), v.clone()))

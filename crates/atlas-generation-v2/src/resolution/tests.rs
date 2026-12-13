@@ -8,21 +8,58 @@ use atlas_map::{
 };
 
 #[test]
-fn scale_readiness_transitions_continuously_without_scale_name_switches() {
-    let readiness = ScaleReadiness::default();
-    // Ordinary 200 m waterfall complex at 15 km World spacing -> DeferToSwath.
-    assert_eq!(readiness.mode(200., 15_000.), ResolutionMode::DeferToSwath);
-    assert_eq!(readiness.resolvability(200., 15_000.), 0.);
-    // Same 200 m complex at 200 m Province spacing -> RealizePeers.
-    assert_eq!(readiness.mode(200., 200.), ResolutionMode::RealizePeers);
-    // Same 200 m complex at 25 m City spacing -> ArticulateDetail.
-    assert_eq!(readiness.mode(200., 25.), ResolutionMode::ArticulateDetail);
-    assert_eq!(readiness.resolvability(200., 25.), 1.);
-    // A 30 km continental volcanic caldera is ALREADY realizable/articulable at World scale.
-    assert_eq!(
-        readiness.mode(30_000., 15_000.),
-        ResolutionMode::RealizePeers
+fn independent_six_dimension_resolution_authority_and_named_roles_project_to_gis() {
+    let river = Id::from_name("great-trunk");
+    // Rare World Major Falls: Existence & River relationship are Determined, Location is an
+    // approximate river interval, Extent/Structure/Composition remain Open, and Existence is
+    // Required while Structure stays free for generation!
+    let world_falls = Established::generated(
+        Id::from_name("niagara-falls"),
+        CourseInterval::new(river, 10_000., 14_000., 80_000.),
+    )
+    .with_resolution(ResolutionState::coarse_landmark(
+        DimensionResolution::Open,
+        DimensionResolution::Determined,
+    ))
+    .with_authority(
+        FeatureAuthority::generated()
+            .with_dimension(ResolutionDimension::Existence, AuthoringLevel::Required),
     );
+
+    let profile = world_falls.profile();
+    assert_eq!(profile.commitment, Commitment::Established);
+    assert_eq!(profile.resolution.existence, DimensionResolution::Determined);
+    assert_eq!(profile.resolution.location, DimensionResolution::Approximate);
+    assert_eq!(profile.resolution.structure, DimensionResolution::Open);
+    assert!(profile.authority.is_locked(ResolutionDimension::Existence));
+    assert!(!profile.authority.is_locked(ResolutionDimension::Structure));
+
+    // One subject exposes multiple named GIS roles simultaneously (locus + course interval + mist).
+    let meta = SubjectMeta::default()
+        .with_subject_id(world_falls.id)
+        .with_profile(profile)
+        .with_role(Locus::within([12_000., 0.], 2_000.).to_named_role("approximate-drop"))
+        .with_role(world_falls.subject.to_named_role(
+            "reach-interval",
+            Geometry::LineString {
+                coordinates: vec![Position::xy(10_000., 0.), Position::xy(14_000., 0.)],
+            },
+        ))
+        .with_role(
+            Influence::new(
+                world_falls.id,
+                Geometry::Point {
+                    coordinates: Position::xy(12_000., 0.),
+                },
+                3_000.,
+                0.85,
+            )
+            .to_named_role("mist"),
+        );
+    assert_eq!(meta.roles.len(), 3);
+    assert_eq!(meta.roles[0].name, "approximate-drop");
+    assert_eq!(meta.roles[1].name, "reach-interval");
+    assert_eq!(meta.roles[2].name, "mist");
 }
 
 #[test]
@@ -61,12 +98,8 @@ fn world_defers_steep_river_swath_promotes_rare_giant_and_region_generatively_re
     // Elevation descends 600 m across 50 km smoothly (1.2% coarse escarpment slope).
     let world_elev = |p: Point| Ok((800. - 0.012 * p[0]).max(100.));
 
-    // 1. At World scale (10 km spacing), ordinary 300 m waterfalls are DeferToSwath!
-    let readiness = ScaleReadiness::default();
-    assert_eq!(
-        readiness.mode(300., 10_000.),
-        ResolutionMode::DeferToSwath
-    );
+    // 1. At World scale (10 km spacing), ordinary waterfalls remain an unresolved WholePopulation
+    //    CourseSwath (existence = Open, location = Approximate, relationships = Determined).
     let world_swaths = probe_course_swaths(
         &world_profile,
         &world_elev,
@@ -81,7 +114,14 @@ fn world_defers_steep_river_swath_promotes_rare_giant_and_region_generatively_re
     )
     .unwrap();
     assert_eq!(world_swaths.len(), 1, "World records one steep escarpment swath");
-    assert_eq!(world_swaths[0].accounting, Accounting::WholePopulation);
+    assert_eq!(
+        world_swaths[0].accounting,
+        PopulationAccounting::WholePopulation
+    );
+    assert_eq!(
+        world_swaths[0].profile().resolution.existence,
+        DimensionResolution::Open
+    );
 
     // 2. World promotes ONLY rare iconic extreme-tail giant (Niagara-class at 12 km), discounting it.
     let promoted = promote_rare_course_landmarks(
@@ -230,7 +270,7 @@ fn world_defers_steep_river_swath_promotes_rare_giant_and_region_generatively_re
             && realization
                 .remainder
                 .iter()
-                .all(|sw| sw.accounting == Accounting::UnresolvedRemainder),
+                .all(|sw| sw.accounting == PopulationAccounting::UnresolvedRemainder),
         "must emit UnresolvedRemainder swath for finer City/Ground scales"
     );
 }
@@ -282,7 +322,7 @@ fn refine_course_commitments_preserves_parent_identity_retains_unmatched_and_dis
     let iconic_id = Id::from_name("iconic-world-falls");
     let established = vec![
         Established::generated(drop_a_id, CourseInterval::new(river, 2300., 2700., 10_000.)),
-        Established::authored(iconic_id, CourseInterval::new(river, 4800., 5200., 10_000.)),
+        Established::required(iconic_id, CourseInterval::new(river, 4800., 5200., 10_000.)),
     ];
 
     // Child terrain reveals Drop A (25 m) AND a sharper Drop B (50 m) at 7.5 km!
@@ -328,7 +368,10 @@ fn refine_course_commitments_preserves_parent_identity_retains_unmatched_and_dis
     // 2. Iconic World Falls at 5.0 km is retained cleanly rather than silently dropped!
     let iconic = refined.iter().find(|r| r.established.id == iconic_id).unwrap();
     assert_eq!(iconic.origin, RefinementOrigin::RetainedParent);
-    assert_eq!(iconic.established.authority, Authority::Authored);
+    assert!(iconic
+        .established
+        .authority
+        .is_locked(ResolutionDimension::Existence));
 
     // 3. Drop B at 7.5 km gets a fresh deterministic ID distinct from both parents!
     let b = refined

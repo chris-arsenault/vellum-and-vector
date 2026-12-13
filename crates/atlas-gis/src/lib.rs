@@ -3,6 +3,7 @@
 pub mod authoring;
 #[cfg(target_arch = "wasm32")]
 pub mod browser_map_store;
+pub(crate) mod geographic_rows;
 pub mod geometry;
 mod geometry_bulk;
 mod geometry_sites;

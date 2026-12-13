@@ -1,6 +1,7 @@
 //! Published map values. This crate has no generation, storage or execution dependency.
 // Arconis: docs/architecture/subsystems.arconis#item=gis — published GIS layer, raster and record contracts.
 pub mod authoring;
+pub mod geographic;
 mod geometry;
 pub mod hexes;
 mod identity;
@@ -18,6 +19,7 @@ pub mod town;
 pub mod underground;
 mod validation;
 
+pub use geographic::*;
 pub use geometry::*;
 pub use identity::*;
 pub use layers::*;
@@ -217,6 +219,14 @@ pub fn declarations() -> String {
     ]
     .join("\n\n")
     .replace("type ", "export type ")
+}
+/// Cross-scale geographic feature model contracts (ADR 0029), generated into their own file so
+/// `generated.ts` stays within the lint's size limit.
+pub fn geographic_declarations() -> String {
+    let cfg = ts_rs::Config::default();
+    geographic::declarations(&cfg)
+        .join("\n\n")
+        .replace("type ", "export type ")
 }
 /// The real-scale editing, town and structure contracts, generated into their own file so
 /// each generated file stays within the lint's size limit.

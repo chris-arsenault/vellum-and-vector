@@ -171,6 +171,7 @@ impl Resources {
                     "burialMetres":s.burial_m,"severity":s.severity,"pinned":s.pinned,
                     "commodity":s.commodity,"species":s.species,"episodic":s.episodic,
                     "setting":s.setting}),
+                    subject: Default::default(),
             })
             .collect()
     }

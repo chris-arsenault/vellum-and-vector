@@ -456,6 +456,7 @@ fn feature<T: Serialize>(p: &Patch<T>, layer: &'static str, kind: &str) -> Proce
         kind: kind.into(),
         geometry: p.geometry.clone(),
         attributes: json!({"source":p.source,"character":p.value,"scaleMetres":p.scale_m,"pinned":p.pinned}),
+        subject: Default::default(),
     }
 }
 fn class_name<T: Serialize>(kind: T) -> String {

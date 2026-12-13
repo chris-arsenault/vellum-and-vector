@@ -41,6 +41,7 @@ impl Wind {
                         coordinates: vec![line, barb(0.45), barb(-0.45)],
                     },
                     attributes: json!({"relativeSpeed": s.speed, "product": WIND}),
+                    subject: Default::default(),
                 })
             })
             .collect()
@@ -62,6 +63,7 @@ impl Ocean {
             geometry: line(&r.points),
             attributes: json!({"basin":r.basin,"widthMetres":r.width_metres,
             "relativeStrength":r.strength,"pressureSource":r.pressure_source,"product":OCEAN}),
+            subject: Default::default(),
         });
         let storms = self.storms.iter().map(|s| ProcessFeature {
             id: s.id,
@@ -73,6 +75,7 @@ impl Ocean {
                 "widthMetres": s.width_metres,
                 "product": OCEAN
             }),
+            subject: Default::default(),
         });
         routes.chain(storms).collect()
     }

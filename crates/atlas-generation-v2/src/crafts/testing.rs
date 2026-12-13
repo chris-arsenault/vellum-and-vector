@@ -47,5 +47,6 @@ pub fn record(name: &str, kind: &str, area: Bounds) -> HydroFeature {
         layer: "ice".into(),
         geometry: rectangle(area),
         attributes: Default::default(),
+        subject: Default::default(),
     }
 }

@@ -2,6 +2,8 @@
 
 import type { AuthoringChoices, StructureSite } from "./generatedEditing";
 
+import type { GeographicProfile, NamedRole } from "./generatedFeatureModel";
+
 export type JsonValue =
   number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
 
@@ -366,6 +368,16 @@ export type MapFeature = {
   catalog: MapFeatureCatalog;
   geometry: Geometry;
   footprint: RegionGeometry | null;
+  /**
+   * Cross-scale epistemic commitment, independent 6-dimension resolution state, and authoring
+   * authority (ADR 0029). Omitted for plain real-scale drawings without cross-scale semantics.
+   */
+  profile?: GeographicProfile;
+  /**
+   * Named spatial roles exposing this subject's locus, body, region, course, network,
+   * influence reach, spacing, and field references simultaneously (ADR 0029).
+   */
+  roles?: Array<NamedRole>;
   attributes: { [key in string]: JsonValue };
   relations: Array<MapRelation>;
   causes: Array<string>;

@@ -202,6 +202,8 @@ fn hex_feature(geometry: &Geometry, hex: Hex, layer: &MapLayer, type_id: &str) -
         },
         geometry: geometry.clone(),
         footprint: None,
+        profile: None,
+        roles: Vec::new(),
         attributes,
         relations: Vec::new(),
         causes: Vec::new(),

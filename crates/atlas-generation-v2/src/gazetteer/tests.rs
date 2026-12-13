@@ -10,6 +10,7 @@ fn offer(n: u8, layer: &str, kind: &str, area: Bounds) -> Offer {
         geometry: rectangle(area),
         owner: "test".into(),
         attributes: json!({}),
+        subject: Default::default(),
     }
 }
 fn place(o: &Offer) -> Option<&str> {

@@ -1,4 +1,5 @@
 export type * from "./generated";
+export type * from "./generatedFeatureModel";
 export type * from "./generatedEditing";
 export type * from "./generatedAuthoring";
 export type * from "./services";
