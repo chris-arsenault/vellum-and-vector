@@ -213,6 +213,7 @@ impl WaterNetwork {
             discovery_floor: params.discovery_floor,
             course_pad_frac: 0.025,
             merge_domain: Some(&merge_fn),
+            retained_magnitude: None,
             decompose: Some(&decompose_fn),
         };
 
@@ -879,6 +880,7 @@ mod tests {
             coast_distance: None,
             bed_height: None,
             fine_height: Some(Box::new(|pt, _| Ok(120. - 0.04 * pt[0]))),
+            volcanic_thermal: None,
             sample: Box::new(|pt| {
                 Ok(Site {
                     height: 120. - 0.04 * pt[0],
@@ -983,6 +985,7 @@ mod tests {
             coast_distance: Some(Box::new(|pt| Ok(3_000. - pt[0]))),
             bed_height: Some(Box::new(move |pt| Ok(terrain_h(pt)))),
             fine_height: Some(Box::new(move |pt, _| Ok(terrain_h(pt)))),
+            volcanic_thermal: None,
             sample: Box::new(move |pt| {
                 let hard = if pt[0] <= 1_005. { 0.88 } else { 0.42 };
                 Ok(Site {

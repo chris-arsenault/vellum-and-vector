@@ -123,14 +123,52 @@ impl Structure {
         Ok(Self { provinces, belts })
     }
 }
+fn volcanic_shift(
+    subj: &mut crate::resolution::Subject<crate::landforms::VolcanicDomain>,
+    dx: f64,
+) {
+    if dx == 0. {
+        return;
+    }
+    subj.geometry = atlas_map::regions::translate(&subj.geometry, dx);
+    if let Some(locus) = &mut subj.roles.locus {
+        locus.point[0] += dx;
+    }
+    if let Some(body) = &mut subj.roles.body {
+        body.geometry = atlas_map::regions::translate(&body.geometry, dx);
+    }
+    if let Some(stretch) = &mut subj.roles.stretch {
+        stretch.geometry = atlas_map::regions::translate(&stretch.geometry, dx);
+    }
+    for inf in &mut subj.roles.influences {
+        inf.origin[0] += dx;
+    }
+    if let Some(dist) = &mut subj.roles.distribution {
+        dist.support = atlas_map::regions::translate(&dist.support, dx);
+    }
+}
+
 impl Landforms {
     pub fn in_chart(&self, target: Bounds, width: f64, surrounding: bool) -> Self {
+        let shifted_volcanics: Vec<_> = self
+            .volcanics
+            .all()
+            .unwrap_or_default()
+            .into_iter()
+            .flat_map(|s| {
+                let b = crate::store::SpatialItem::item_bounds(&s);
+                images(&Arc::new(s), b, target, width, surrounding, volcanic_shift)
+                    .into_iter()
+                    .map(Arc::unwrap_or_clone)
+            })
+            .collect();
         Self {
             forms: self
                 .forms
                 .iter()
                 .flat_map(|f| images(f, f.support(), target, width, surrounding, form_shift))
                 .collect(),
+            volcanics: crate::resolution::SubjectSet::from_subjects(shifted_volcanics),
         }
     }
 }

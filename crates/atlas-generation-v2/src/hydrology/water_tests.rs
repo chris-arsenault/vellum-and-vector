@@ -22,6 +22,7 @@ fn domain<'a>(k: &'a NativeGeos, site: impl Fn(Point) -> Site + 'a) -> Domain<'a
         coast_distance: None,
         bed_height: None,
         fine_height: None,
+        volcanic_thermal: None,
         sample: Box::new(move |p| Ok(site(p))),
     }
 }
@@ -762,6 +763,7 @@ fn regional_and_local_hydrology_hug_valleys_preserve_parent_reshaping_and_genera
         coast_distance: None,
         bed_height: None,
         fine_height: None,
+        volcanic_thermal: None,
         sample: Box::new(move |p| {
             let mut s = ground(p, elev(p), 1_400., 12.);
             s.coast = 100_000.;
@@ -824,6 +826,7 @@ fn regional_and_local_hydrology_hug_valleys_preserve_parent_reshaping_and_genera
         coast_distance: None,
         bed_height: None,
         fine_height: None,
+        volcanic_thermal: None,
         sample: Box::new(|p| {
             let dx = (p[0] - 30_000.).abs();
             let h = 400. + (p[1] - 45_000.) * 0.03 + dx * 0.06;
@@ -962,6 +965,7 @@ fn features_publish_scale_aware_river_and_lake_hierarchy_and_metric_creeks() {
         coast_distance: None,
         bed_height: None,
         fine_height: None,
+        volcanic_thermal: None,
         sample: Box::new(|p| {
             let dx = (p[0] - 30_000.).abs();
             let h = 400. + (p[1] - 45_000.) * 0.03 + dx * 0.06;
@@ -1036,6 +1040,7 @@ fn parallel_inherited_rivers_never_cross_or_zigzag_on_refinement() {
         coast_distance: None,
         bed_height: None,
         fine_height: None,
+        volcanic_thermal: None,
         sample: Box::new(|p| {
             let valley = 120. * (1. - (-(((p[0] - 49_000.) / 6_000.).powi(2))).exp());
             let mut s = ground(p, 100. + p[1] * 0.002 + valley, 1_300., 12.);

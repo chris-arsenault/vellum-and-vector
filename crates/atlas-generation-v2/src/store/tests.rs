@@ -354,7 +354,7 @@ fn ledger_reuses_unchanged_packs_and_loads_only_declared_reads() {
         provinces: vec![],
         belts: vec![],
     });
-    let forms = std::sync::Arc::new(crate::landforms::Landforms { forms: vec![] });
+    let forms = std::sync::Arc::new(crate::landforms::Landforms::default());
     let terrain = std::sync::Arc::new(crate::elevation::Terrain {
         earthworks: vec![],
         geography: None,

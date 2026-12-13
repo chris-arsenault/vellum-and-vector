@@ -24,6 +24,7 @@ pub fn domain<'a>(k: &'a NativeGeos, site: impl Fn(Point) -> Site + 'a) -> Domai
         coast_distance: None,
         bed_height: None,
         fine_height: None,
+        volcanic_thermal: None,
         sample: Box::new(move |p| Ok(site(p))),
     }
 }

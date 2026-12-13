@@ -403,6 +403,43 @@ fn gather_local_anchors(
             near_ice_hint: false,
         });
     }
+    // Capture off-map volcanic edifices whose geothermal `Influence` reaches into this map frame
+    // so regional/local Fire and thermal formations manifest from off-map parent volcanoes too.
+    if let Ok(volc_subjects) = terrain.forms.volcanics.query(d.bounds) {
+        let b = d.bounds;
+        let pad_x = (b.2 - b.0) * 0.08;
+        let pad_y = (b.3 - b.1) * 0.08;
+        for subj in volc_subjects {
+            if subj.domain.is_belt {
+                continue;
+            }
+            let center = subj.locus_point();
+            if d.holds(center) || candidates.iter().any(|c| c.evidence == subj.place_id) {
+                continue;
+            }
+            let edge_pt = [
+                center[0].clamp(b.0 + pad_x, b.2 - pad_x),
+                center[1].clamp(b.1 + pad_y, b.3 - pad_y),
+            ];
+            let heat = subj
+                .roles
+                .influences
+                .iter()
+                .map(|inf| inf.weight_at(edge_pt))
+                .fold(0.0_f64, f64::max);
+            if heat > 0.05 {
+                candidates.push(LocalAnchor {
+                    evidence: subj.place_id,
+                    point: edge_pt,
+                    cause_name: format!("off-map {} geothermal heat", subj.kind),
+                    geometry: None,
+                    volcanic: true,
+                    basin: false,
+                    near_ice_hint: false,
+                });
+            }
+        }
+    }
     if let Some(w) = water {
         for f in w
             .landforms
@@ -1534,23 +1571,32 @@ impl CraftProduct {
             })
         }));
         // Localized regional/local magic formations carry their catalogue rule and physical cause.
-        out.extend(self.local_sites.iter().map(|s| ProcessFeature {
-            id: s.id,
-            layer: "magic",
-            kind: atlas_catalogue::id_of(&s.site),
-            geometry: s.geometry.clone(),
-            attributes: serde_json::json!({
-                "system": s.craft(),
-                "rule": s.rule(),
-                "title": s.site.item().entry.name,
-                "siteKind": s.site,
-                "evidence": s.evidence,
-                "strength": s.strength,
-                "reachMetres": s.reach_m,
-                "reason": s.reason,
-                "scaleTier": "local",
-            }),
-            subject: Default::default(),
+        out.extend(self.local_sites.iter().map(|s| {
+            let mut subject = crate::resolution::SubjectMeta::default().with_place_id(s.id);
+            if s.site.item().volcanic_boost >= 1.5 {
+                subject =
+                    subject.with_relation(crate::resolution::SemanticRelation::ManifestationOf {
+                        cause: s.evidence,
+                    });
+            }
+            ProcessFeature {
+                id: s.id,
+                layer: "magic",
+                kind: atlas_catalogue::id_of(&s.site),
+                geometry: s.geometry.clone(),
+                attributes: serde_json::json!({
+                    "system": s.craft(),
+                    "rule": s.rule(),
+                    "title": s.site.item().entry.name,
+                    "siteKind": s.site,
+                    "evidence": s.evidence,
+                    "strength": s.strength,
+                    "reachMetres": s.reach_m,
+                    "reason": s.reason,
+                    "scaleTier": "local",
+                }),
+                subject,
+            }
         }));
         out
     }

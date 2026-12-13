@@ -78,6 +78,7 @@ mod sections_test {
         };
         let parent_forms = Landforms {
             forms: vec![Arc::new(fold)],
+            ..Default::default()
         };
         let structure = Structure {
             provinces: vec![Arc::new(Province {
@@ -143,8 +144,10 @@ mod sections_test {
 mod generative;
 mod local;
 mod skeletons;
+mod volcanics;
 pub use construction::{volcanic_state, Framework};
 use skeletons::dome;
+pub use volcanics::{VolcanicContext, VolcanicDomain};
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Shape {
@@ -989,9 +992,13 @@ impl Form {
         form
     }
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Landforms {
     pub forms: Vec<Arc<Form>>,
+    /// Multiscale volcanic edifice, caldera, belt, and flank-vent subjects persisted in
+    /// `ByteStore` via ADR 0030 `SubjectSet` (sliced by apron + geothermal `Influence` bounds).
+    #[serde(default)]
+    pub volcanics: crate::resolution::SubjectSet<VolcanicDomain>,
 }
 impl Landforms {
     /// The summits of the forms that carry one, each as the summit publication marks,
@@ -1141,7 +1148,10 @@ impl Landforms {
             candidates.push(primary);
         }
         let forms = construction::allocate(candidates, pins);
-        Ok(Self { forms })
+        Ok(Self {
+            forms,
+            volcanics: Default::default(),
+        })
     }
     #[expect(
         clippy::too_many_arguments,
@@ -1374,7 +1384,10 @@ impl Landforms {
         candidates.extend(generated);
 
         let allocated = construction::allocate(candidates, &forms);
-        Ok(Self { forms: allocated })
+        Ok(Self {
+            forms: allocated,
+            volcanics: self.volcanics.clone(),
+        })
     }
 }
 

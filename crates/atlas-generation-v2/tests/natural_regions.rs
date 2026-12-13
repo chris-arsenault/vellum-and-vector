@@ -78,6 +78,7 @@ fn continent(range: bool) -> Terrain {
         }),
         forms: Arc::new(Landforms {
             forms: if range { vec![Arc::new(form)] } else { vec![] },
+            ..Default::default()
         }),
         anchors: vec![],
         grades: vec![],

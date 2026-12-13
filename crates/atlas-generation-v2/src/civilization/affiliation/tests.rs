@@ -1450,7 +1450,7 @@ fn ridge_terrain(frame: Bounds, mountain_box: Bounds) -> crate::elevation::Terra
             provinces: vec![],
             belts: vec![],
         }),
-        forms: Arc::new(Landforms { forms: vec![] }),
+        forms: Arc::new(Landforms::default()),
         anchors: vec![],
         grades: vec![RegionalGrade {
             id: Id::from_name("spine"),

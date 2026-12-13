@@ -302,6 +302,7 @@ mod tests {
             coast_distance: None,
             bed_height: None,
             fine_height: None,
+            volcanic_thermal: None,
             sample: Box::new(|[x, _]| {
                 Ok(Site {
                     height: 1000. - x * 0.009,
@@ -379,6 +380,7 @@ mod tests {
             coast_distance: None,
             bed_height: None,
             fine_height: None,
+            volcanic_thermal: None,
             sample: Box::new(move |[x, _]| {
                 Ok(Site {
                     height: if x < shore { -100. } else { 100. },

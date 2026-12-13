@@ -17,6 +17,7 @@ impl Landforms {
         let width = world.width();
         let inherited = parent.forms()?;
         let images = width.map(|w| inherited.in_chart(frame, w, false));
+        let inherited_volcanics = images.as_ref().unwrap_or(inherited).volcanics.clone();
         let mut forms: Vec<_> = images
             .as_ref()
             .unwrap_or(inherited)
@@ -60,6 +61,7 @@ impl Landforms {
             })?;
             let mut gen_set = Self {
                 forms: generated.into_iter().map(Arc::new).collect(),
+                ..Default::default()
             };
             gen_set.resolve(step_m);
             forms.extend(gen_set.forms);
@@ -126,6 +128,9 @@ impl Landforms {
             }
             forms.push(Arc::new(form));
         }
-        Ok(Self { forms })
+        Ok(Self {
+            forms,
+            volcanics: inherited_volcanics,
+        })
     }
 }

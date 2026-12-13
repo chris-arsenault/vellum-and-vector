@@ -203,6 +203,13 @@ pub fn copy_revision(
             let bytes = source.get(&stored.pack.key)?;
             target.put(&stored.pack.key, &bytes)?;
         }
+        for suffix in [".cascades", ".volcanics"] {
+            let sidecar = format!("{}{suffix}", stored.pack.key);
+            if !target.exists(&sidecar)? && source.exists(&sidecar)? {
+                let bytes = source.get(&sidecar)?;
+                target.put(&sidecar, &bytes)?;
+            }
+        }
     }
     if let Some(s_key) = &manifest.surface {
         if !target.exists(s_key)? && source.exists(s_key)? {

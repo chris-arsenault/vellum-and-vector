@@ -36,6 +36,7 @@ pub use runner::{
     lineage_discovery_id, project_onto_line, refine_subjects, sample_line_fraction,
     slice_line_fraction, BodyCarrierFn, Candidate, CarrierLookup, CourseCarrierFn, DecomposeFn,
     MergeDomainFn, Occupied, ProgressiveSpec, ReconciledSubject, RefinementOutcome,
+    RetainedMagnitudeFn,
 };
 pub use shaping::{
     articulate_transverse_crest, carve_transverse_scarp, carve_valley_corridor,

@@ -29,6 +29,7 @@ fn domain(k: &NativeGeos) -> Domain<'_> {
         coast_distance: None,
         bed_height: None,
         fine_height: None,
+        volcanic_thermal: None,
         sample: Box::new(|[x, y]| {
             Ok(Site {
                 height: (1000. - x) * 0.02 + (y - 300.).abs() * 0.01 * (1. - x / 1000.),

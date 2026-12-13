@@ -172,12 +172,24 @@ fn found(
     for s in d.supports(&conditions::CRAFTS) {
         found.push((BodyKind::Craft(s.kind), s.id, s.geometry.clone()));
     }
+    let mut seen_volcanoes = std::collections::BTreeSet::new();
     for f in &d.terrain.forms.forms {
         if matches!(
             f.kind,
             Shape::Volcano | Shape::ShieldVolcano | Shape::LavaPlateau | Shape::Caldera
         ) {
+            seen_volcanoes.insert(f.id);
             found.push((BodyKind::Volcano, f.id, f.geometry()));
+        }
+    }
+    if let Ok(volcanics) = d.terrain.forms.volcanics.query(d.terrain.frame) {
+        for subj in volcanics {
+            if subj.domain.is_belt || !seen_volcanoes.insert(subj.place_id) {
+                continue;
+            }
+            if let Some(body) = subj.roles.body {
+                found.push((BodyKind::Volcano, subj.place_id, body.geometry));
+            }
         }
     }
     Ok(found)

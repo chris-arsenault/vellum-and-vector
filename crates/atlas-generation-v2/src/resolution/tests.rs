@@ -154,6 +154,7 @@ fn refine_subjects_preserves_place_id_within_slack_reprojects_meanders_and_disco
         discovery_floor: 15.,
         course_pad_frac: 0.04,
         merge_domain: None,
+        retained_magnitude: None,
         decompose: None,
     };
 

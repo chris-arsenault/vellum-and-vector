@@ -75,7 +75,7 @@ fn terrain() -> Terrain {
             provinces,
             belts: vec![],
         }),
-        forms: Arc::new(Landforms { forms: vec![] }),
+        forms: Arc::new(Landforms::default()),
         anchors: vec![],
         grades: vec![],
         parent: None,

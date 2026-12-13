@@ -625,6 +625,54 @@ impl Stage<'_> {
                     forms.forms.retain(|f| f.id != pin.id);
                     forms.forms.push(pin.clone());
                 }
+                let lineage = if self.parent.is_some() {
+                    Lineage::of_world(s.seed).refined(
+                        &serde_json::to_vec(&(self.frame, self.footprint))
+                            .map_err(|e| e.to_string())?,
+                    )
+                } else {
+                    Lineage::of_world(s.seed)
+                };
+                let world_coords = self.coordinates()?;
+                let boundary = edge()?;
+                let land_src = if s.local.is_some() {
+                    self.parent.ok_or("Local landforms need a parent")?.land()?
+                } else {
+                    g.land()?
+                };
+                let coasts = land_src.index_for(k, world_coords, self.frame)?;
+                let rock_src = if s.local.is_some() {
+                    self.parent.ok_or("Local landforms need a parent")?.rock()?
+                } else {
+                    g.rock()?
+                };
+                let rock_shifted = world_coords
+                    .width()
+                    .filter(|_| self.parent.is_some())
+                    .map(|w| rock_src.in_chart(k, self.frame, w, false))
+                    .transpose()?;
+                let active_rock = rock_shifted.as_ref().unwrap_or(rock_src);
+                let parent_volcanics = if let Some(p) = self.parent {
+                    let pf = p.forms()?;
+                    let shifted = world_coords
+                        .width()
+                        .map(|w| pf.in_chart(self.frame, w, false));
+                    Some(shifted.as_ref().unwrap_or(pf).volcanics.clone())
+                } else {
+                    None
+                };
+                forms.resolve_volcanics(crate::landforms::VolcanicContext {
+                    kernel: k,
+                    structure: active_rock,
+                    coasts: Some(&coasts),
+                    boundary: boundary.as_ref(),
+                    parent: parent_volcanics.as_ref(),
+                    parent_baked_relief: s.local.is_some(),
+                    lineage,
+                    scale: ctx,
+                    seed,
+                    controls: s.landforms,
+                })?;
                 Product::Forms(Arc::new(forms))
             }
             _ => {

@@ -631,14 +631,20 @@ fn record_forms(
     ) -> Result<(), String>,
 ) -> Result<(), String> {
     use atlas_generation_v2::resolution::{SemanticRelation, SubjectMeta};
-    for f in &g.forms()?.forms {
+    let landforms = g.forms()?;
+    for f in &landforms.forms {
         let facts = form_facts(f, surface, fidelity)?;
         let geom = f.geometry();
-        let mut subject = SubjectMeta::default().with_place_id(f.id);
-        if matches!(
-            geom,
-            Geometry::Polygon { .. } | Geometry::MultiPolygon { .. }
-        ) {
+        let mut subject = landforms
+            .volcanic_subject(f.id)
+            .map(|s| s.to_meta())
+            .unwrap_or_else(|| SubjectMeta::default().with_place_id(f.id));
+        if subject.footprint.is_none()
+            && matches!(
+                geom,
+                Geometry::Polygon { .. } | Geometry::MultiPolygon { .. }
+            )
+        {
             subject = subject.with_footprint(geom.clone());
         }
         add(

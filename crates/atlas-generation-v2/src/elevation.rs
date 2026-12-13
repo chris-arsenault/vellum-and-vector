@@ -1909,7 +1909,7 @@ mod tests {
                 })],
                 belts: vec![],
             }),
-            forms: Arc::new(Landforms { forms: vec![] }),
+            forms: Arc::new(Landforms::default()),
             anchors: vec![],
             grades: vec![],
             parent: None,
@@ -2013,7 +2013,7 @@ mod tests {
                 })],
                 belts: vec![],
             }),
-            forms: Arc::new(Landforms { forms: vec![] }),
+            forms: Arc::new(Landforms::default()),
             anchors: vec![],
             grades: vec![],
             parent: None,
@@ -2098,7 +2098,7 @@ mod tests {
             roughness: 0.85,
             continents: continents.clone(),
             structure: structure.clone(),
-            forms: Arc::new(Landforms { forms: vec![] }),
+            forms: Arc::new(Landforms::default()),
             anchors: vec![],
             grades: vec![],
             parent: None,
@@ -2113,7 +2113,7 @@ mod tests {
 
         // Direct World -> City jump (10 km x 10 km) using BakedParent with parent: None.
         let city_frame = Bounds(1_200_000., 900_000., 1_210_000., 910_000.);
-        let child_forms = Arc::new(Landforms { forms: vec![] });
+        let child_forms = Arc::new(Landforms::default());
         let baked = Arc::new(
             world
                 .bake_for_child(&k, city_frame, None, &child_forms, true)

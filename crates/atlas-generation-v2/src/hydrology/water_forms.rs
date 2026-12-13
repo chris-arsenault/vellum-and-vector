@@ -156,7 +156,7 @@ impl WaterNetwork {
         });
         Ok(())
     }
-    pub(super) fn reach_forms(
+    pub(crate) fn reach_forms(
         &mut self,
         d: &Domain<'_>,
         c: &WaterControls,
@@ -188,12 +188,27 @@ impl WaterNetwork {
         if let Some(plain) = floodplain_polygon(d, c, r, dry_land)? {
             feature("floodplain", "geology", plain);
         }
-        if upstream.permeability > 0.65
+        let thermal_source = d
+            .volcanic_thermal_at(a)
+            .filter(|&(_, heat)| heat >= 0.25);
+        let perm_floor = if thermal_source.is_some() { 0.42 } else { 0.65 };
+        let spring = (upstream.permeability > perm_floor
             && upstream.climate.rainfall_mm_year > 300.
-            && !self.reaches.iter().any(|t| t.downstream == Some(r.id))
-        {
-            feature("spring", "geology", point(a));
-        }
+            && !self.reaches.iter().any(|t| t.downstream == Some(r.id)))
+        .then(|| {
+            let mut feat =
+                HydroFeature::new(Id::v5(r.id, b"spring"), "geology", "spring", point(a), r.id);
+            if let Some((cause, heat)) = thermal_source {
+                feat.attributes
+                    .insert("thermal".into(), serde_json::json!(true));
+                feat.attributes
+                    .insert("thermalStrength".into(), serde_json::json!(heat));
+                feat.subject = crate::resolution::SubjectMeta::default()
+                    .with_place_id(feat.id)
+                    .with_relation(crate::resolution::SemanticRelation::ManifestationOf { cause });
+            }
+            feat
+        });
         // On a metric map, carve a multi-width physical valley or bedrock gorge corridor along
         // the thalweg-aligned course; at coarser scales `reshaping` carries macro valley wear.
         if r.metric {
@@ -211,6 +226,9 @@ impl WaterNetwork {
             }
         }
         mouth(d, c, r, &path, &mut feature, &mut works)?;
+        if let Some(spring) = spring {
+            forms.push(spring);
+        }
         self.landforms.retain(|f| {
             !(f.cause == r.id && matches!(f.kind.as_str(), "channel-surface" | "floodplain"))
                 && !forms.iter().any(|new| new.id == f.id)

@@ -44,6 +44,7 @@ pub struct HydroClimate {
 pub type Forcing<'a> = dyn Fn(Point, f64) -> Result<HydroClimate, String> + 'a;
 pub type CoastDistance<'a> = dyn Fn(Point) -> Result<f64, String> + 'a;
 pub type FineHeight<'a> = dyn Fn(Point, f64) -> Result<f64, String> + 'a;
+pub type VolcanicThermal<'a> = dyn Fn(Point) -> Option<(Id, f64)> + 'a;
 
 #[derive(Clone, Copy)]
 pub struct Site {
@@ -74,6 +75,7 @@ pub struct Domain<'a> {
     pub coast_distance: Option<Box<CoastDistance<'a>>>,
     pub bed_height: Option<Box<CoastDistance<'a>>>,
     pub fine_height: Option<Box<FineHeight<'a>>>,
+    pub volcanic_thermal: Option<Box<VolcanicThermal<'a>>>,
     pub sample: Box<dyn Fn(Point) -> Result<Site, String> + 'a>,
 }
 impl<'a> Domain<'a> {
@@ -200,8 +202,17 @@ impl<'a> Domain<'a> {
             coast_distance: Some(Box::new(move |p| shore.distance(p))),
             bed_height: Some(Box::new(move |p| bed.height(p, finest_fidelity))),
             fine_height: Some(Box::new(move |p, fid| fine_eval.height(p, fid))),
+            volcanic_thermal: {
+                let lf = terrain.forms.clone();
+                Some(Box::new(move |p| lf.volcanic_thermal_at(p)))
+            },
             sample: Box::new(sample),
         })
+    }
+    /// Query the strongest volcanic geothermal heat source (including off-map parent volcanoes)
+    /// influencing `p`, returning `(volcano_place_id, heat_weight)`.
+    pub(crate) fn volcanic_thermal_at(&self, p: Point) -> Option<(Id, f64)> {
+        self.volcanic_thermal.as_deref().and_then(|f| f(p))
     }
     /// Sample unreshaped terrain elevation at `p` down to `fidelity`.
     pub(crate) fn height_at(&self, p: Point, fidelity: f64) -> Result<f64, String> {

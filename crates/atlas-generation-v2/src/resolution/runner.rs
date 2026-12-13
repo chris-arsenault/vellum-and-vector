@@ -151,6 +151,10 @@ pub type BodyCarrierFn<'a> = &'a dyn Fn(Id) -> Option<(Point, f64, Geometry)>;
 /// Domain merge callback invoked when an inherited subject reconciles with a local candidate.
 pub type MergeDomainFn<'a, D> = &'a dyn Fn(&Subject<D>, &Candidate<D>) -> (String, D);
 
+/// Optional magnitude extractor for inherited roots retained without a matching local candidate
+/// (e.g. off-map or `parent_baked` giant volcanoes) so `WholePopulation` budgets still discount them.
+pub type RetainedMagnitudeFn<'a, D> = &'a dyn Fn(&Subject<D>) -> f64;
+
 /// Decomposition callback emitting constituent `PartOf` candidates for an open complex.
 pub type DecomposeFn<'a, D> = &'a dyn Fn(&Subject<D>, ScaleContext) -> Vec<Candidate<D>>;
 
@@ -284,6 +288,9 @@ pub struct ProgressiveSpec<'a, D> {
     /// Optional domain merge rule when an inherited subject matches a local `Candidate<D>`.
     /// Receives `(inherited_subject, matched_candidate)` and returns `(merged_kind, merged_domain)`.
     pub merge_domain: Option<MergeDomainFn<'a, D>>,
+    /// Optional physical magnitude callback for inherited subjects retained without a matching local
+    /// candidate so `WholePopulation` belt budgets still account for off-map / `parent_baked` giants.
+    pub retained_magnitude: Option<RetainedMagnitudeFn<'a, D>>,
     /// Optional decomposition callback invoked on subjects with `decomposable == true`.
     pub decompose: Option<DecomposeFn<'a, D>>,
 }
@@ -475,6 +482,12 @@ fn reconcile_one_root<D: Clone>(
         settled_magnitudes.push((pt, cand.magnitude));
         false
     } else {
+        if let Some(mag_fn) = spec.retained_magnitude {
+            let mag = mag_fn(&subj);
+            if mag > 0. {
+                settled_magnitudes.push((subj_pt, mag));
+            }
+        }
         subj.roles.locus = Some(Locus::new(subj_pt, settled_slack_m));
         true
     };

@@ -38,6 +38,7 @@ fn mountain<'a>(k: &'a NativeGeos, temperature: f64, rain: f64) -> Domain<'a> {
         coast_distance: None,
         bed_height: None,
         fine_height: None,
+        volcanic_thermal: None,
         sample: Box::new(move |[x, y]| {
             // Tributary slopes fall toward a main valley running east to the coast.
             let coast = 6550. - x;

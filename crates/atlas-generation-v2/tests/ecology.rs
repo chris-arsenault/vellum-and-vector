@@ -72,7 +72,7 @@ fn islands() -> Terrain {
             ],
             belts: vec![],
         }),
-        forms: Arc::new(Landforms { forms: vec![] }),
+        forms: Arc::new(Landforms::default()),
         anchors: vec![],
         grades: vec![],
         parent: None,
@@ -1832,6 +1832,7 @@ fn volcanic_fields_join_and_blights_reach_beyond_their_landscape() {
             Arc::new(volcano("west cone", [100_000., 150_000.])),
             Arc::new(volcano("east cone", [125_000., 150_000.])),
         ],
+        ..Default::default()
     });
     let veil = Support::new(
         Id::from_name("a tear"),

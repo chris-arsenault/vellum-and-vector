@@ -257,7 +257,10 @@ fn a_platform_and_an_impact_have_distinct_interior_sections() {
         roughness: 0.8,
         continents: land.clone(),
         structure: rock.clone(),
-        forms: Arc::new(Landforms { forms: vec![f] }),
+        forms: Arc::new(Landforms {
+            forms: vec![f],
+            ..Default::default()
+        }),
         grades: vec![],
         anchors: vec![],
         parent: None,
