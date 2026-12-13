@@ -63,6 +63,7 @@ fn mountain<'a>(k: &'a NativeGeos, temperature: f64, rain: f64) -> Domain<'a> {
                     aurora_source: Some(Id::from_name("aurora")),
                     aurora_potential: 0.65,
                 },
+                ..Site::default()
             })
         }),
     }
@@ -186,6 +187,7 @@ fn drainage_distinguishes_inland_marine_water_from_a_closed_saline_basin() {
                     rainfall_mm_year: 450.,
                     ..Default::default()
                 },
+                ..Site::default()
             })
         }),
         ..base
@@ -292,6 +294,7 @@ fn lake_shore_tracks_the_rotated_basin_at_its_water_level() {
                     temperature_c: 15.,
                     ..Default::default()
                 },
+                ..Site::default()
             })
         }),
         ..base

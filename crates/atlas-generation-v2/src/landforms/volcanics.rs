@@ -1706,6 +1706,7 @@ mod tests {
                         rainfall_mm_year: 900.,
                         ..Default::default()
                     },
+                    ..Site::default()
                 })
             }),
         };

@@ -348,7 +348,7 @@ impl WaterNetwork {
                 water.reach_forms(d, c, i, dry_land.as_ref())?;
             }
         }
-        water.resolve_waterfalls_and_rapids(d, c, seed)?;
+        water.resolve_waterfalls_and_rapids(d, ice, c, seed)?;
         for requirement in &c.requirements {
             if !water.satisfies(d.kernel, requirement)? {
                 return Err(format!("Unmet water requirement: {requirement:?}"));

@@ -361,6 +361,38 @@ impl RockFacts {
             + THROUGH_CHANNELS * self.solubility)
             .clamp(0., 1.)
     }
+    /// Layered caprock overhang and headward-undercutting habit (`0..=1`) when `self`
+    /// overlies `under_bed`: requires coherent bedded strata (`bedding`) standing over
+    /// weaker rock (`resistance > under_bed.resistance`). Zero in uniform massive rock.
+    pub fn caprock_undercutting(&self, under_bed: &Self) -> f64 {
+        let strength_step = ((self.resistance - under_bed.resistance).max(0.)
+            / self.resistance.max(1.))
+        .clamp(0., 1.);
+        let shelf_coherence = (0.15 + 0.85 * self.bedding)
+            * (0.4 + 0.6 * (self.resistance / ORDINARY_RESISTANCE).min(2.0) * 0.5);
+        (1.8 * strength_step * shelf_coherence).clamp(0., 1.)
+    }
+    /// Monolithic, unbedded cliff integrity (`0..=1`): highest in massive crystalline rock
+    /// (`Granite`, `Gneiss`, `Quartzite`) that holds sheer walls without sapping overhangs.
+    pub fn massive_cliff_habit(&self) -> f64 {
+        (self.hardness()
+            * (1. - 0.75 * self.bedding)
+            * (1. - 0.45 * self.jointing)
+            * (1. - 0.60 * self.solubility))
+            .clamp(0., 1.)
+    }
+    /// Fracture- and joint-guided slot incision habit (`0..=1`): highest where strong rock
+    /// is cut by pervasive cooling or tectonic joints above ordinary massive block jointing
+    /// (`Basalt`, `Impactite`).
+    pub fn fracture_slot_habit(&self) -> f64 {
+        let pervasive_joints = ((self.jointing - 0.24).max(0.) / 0.56).clamp(0., 1.);
+        (pervasive_joints * (0.30 + 0.70 * self.hardness())).clamp(0., 1.)
+    }
+    /// Carbonate dissolution and tufa/travertine rimstone dam habit (`0..=1`): driven by
+    /// non-halite base-rich solubility (`Limestone`, `Tufa`, `Marble`).
+    pub fn travertine_habit(&self) -> f64 {
+        (self.solubility * self.bases * (1. - self.salt)).clamp(0., 1.)
+    }
 }
 
 #[cfg(test)]
@@ -389,6 +421,13 @@ mod tests {
         assert!(r(Quartzite).exposure() > r(Shale).exposure());
         assert!(r(Basalt).carries_fire() > r(Gneiss).carries_fire());
         assert!((r(Strata).carries_fire() - 1.).abs() < 1e-9);
+        assert!(
+            r(Sandstone).caprock_undercutting(r(Shale))
+                > r(Granite).caprock_undercutting(r(Granite)) + 0.35
+        );
+        assert!(r(Granite).massive_cliff_habit() > r(Sandstone).massive_cliff_habit() + 0.3);
+        assert!(r(Basalt).fracture_slot_habit() > r(Shale).fracture_slot_habit() + 0.35);
+        assert!(r(Limestone).travertine_habit() > 0.6 && r(Granite).travertine_habit() == 0.);
     }
     #[test]
     fn every_craft_makes_a_rock_of_its_own() {

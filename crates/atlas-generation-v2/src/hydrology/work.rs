@@ -312,6 +312,7 @@ mod tests {
                     hardness: 0.5,
                     crater: false,
                     climate: Default::default(),
+                    ..Site::default()
                 })
             }),
         };
@@ -390,6 +391,7 @@ mod tests {
                     hardness: 0.5,
                     crater: false,
                     climate: Default::default(),
+                    ..Site::default()
                 })
             }),
         };

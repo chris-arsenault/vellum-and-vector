@@ -32,6 +32,7 @@ fn site(p: Point) -> Site {
             rainfall_mm_year: 600.,
             ..Default::default()
         },
+        ..Site::default()
     }
 }
 /// A source out at sea sending one ray to each coast, far enough out that where its two

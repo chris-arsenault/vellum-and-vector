@@ -39,6 +39,7 @@ fn domain(k: &NativeGeos) -> Domain<'_> {
                 hardness: 0.5,
                 crater: false,
                 climate: Default::default(),
+                ..Site::default()
             })
         }),
     }

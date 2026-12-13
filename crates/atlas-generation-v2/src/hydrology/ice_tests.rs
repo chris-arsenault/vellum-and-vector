@@ -38,6 +38,7 @@ fn land(height: f64, temperature_c: f64) -> Site {
             rainfall_mm_year: 1500.,
             ..Default::default()
         },
+        ..Site::default()
     }
 }
 const CENTRE: Point = [200_000., 150_000.];

@@ -188,9 +188,7 @@ impl WaterNetwork {
         if let Some(plain) = floodplain_polygon(d, c, r, dry_land)? {
             feature("floodplain", "geology", plain);
         }
-        let thermal_source = d
-            .volcanic_thermal_at(a)
-            .filter(|&(_, heat)| heat >= 0.25);
+        let thermal_source = d.volcanic_thermal_at(a).filter(|&(_, heat)| heat >= 0.25);
         let perm_floor = if thermal_source.is_some() { 0.42 } else { 0.65 };
         let spring = (upstream.permeability > perm_floor
             && upstream.climate.rainfall_mm_year > 300.

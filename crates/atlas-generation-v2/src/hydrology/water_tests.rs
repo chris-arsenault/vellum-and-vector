@@ -40,6 +40,7 @@ fn ground(p: Point, height: f64, rain: f64, temperature_c: f64) -> Site {
             rainfall_mm_year: rain,
             ..Default::default()
         },
+        ..Site::default()
     }
 }
 fn run(d: &Domain<'_>) -> WaterNetwork {

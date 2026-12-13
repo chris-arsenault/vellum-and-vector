@@ -43,6 +43,7 @@ fn domain(k: &NativeGeos) -> Domain<'_> {
                     rainfall_mm_year: 700.,
                     ..Default::default()
                 },
+                ..Site::default()
             })
         }),
     }

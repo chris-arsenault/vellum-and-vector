@@ -364,3 +364,121 @@ fn organizers_and_shapers_satisfy_core_geometric_contracts() {
         "parent_baked volcano must not re-apply macro relief over BakedParent"
     );
 }
+
+#[test]
+fn compositional_locus_realizer_and_profile_stretch_decomposer_produce_non_uniform_assemblies() {
+    let k = NativeGeos::new(0.01).unwrap();
+    let course = Geometry::LineString {
+        coordinates: vec![Position::XY([0., 0.]), Position::XY([1_000., 0.])],
+    };
+
+    // 1. Multi-tier travertine assembly: stepped rimstone terraces + upstream ponded sill +
+    //    stepped benches + dammed lower tarn pool (zero recession gorge!).
+    let travertine_asm = LocusAssembly {
+        planform: PlanformOp::SteppedTiers {
+            min_tiers: 3,
+            max_tiers: 4,
+            spacing_per_width: 0.9,
+            bow_per_width: 0.12,
+        },
+        split: SplitOp::UpstreamImpoundment {
+            length_per_width: 2.2,
+            width_mult: 1.5,
+            sill_rise_share: 0.10,
+            depression_share: 0.25,
+        },
+        deform: DeformOp::SteppedBenches {
+            bench_span_per_width: 3.0,
+            bench_span_per_drop: 1.8,
+            incision_share: 0.85,
+        },
+        toe: ToeOp::DammedLowerPool {
+            length_per_width: 2.6,
+            width_mult: 1.55,
+            depression_share: 0.22,
+            sill_rise_share: 0.12,
+        },
+    };
+    let spec = CorridorLocusSpec {
+        seed: 77,
+        place_id: Id::from_name("travertine-cascades"),
+        course: &course,
+        course_len_m: 1_000.,
+        frac: 0.45,
+        locus_point: [450., 0.],
+        corridor_width_m: 36.,
+        relief_m: 18.,
+        base_incision_m: 5.,
+        rim_competence: 0.65,
+        finest_m: 6.,
+        shape_corridor: true,
+        assembly: travertine_asm,
+    };
+    let mods = corridor_locus_modulations(&spec);
+    let surface = shape_modulated_corridor(
+        &k,
+        &course,
+        &|_, _| 36.,
+        &mods,
+        &Edge::still(77, "travertine surface", 6.),
+    )
+    .unwrap()
+    .unwrap();
+    let realized = realize_corridor_locus(&k, &spec, Some(&surface)).unwrap();
+    assert!(
+        matches!(realized.crest_geometry, Geometry::MultiLineString { .. }),
+        "SteppedTiers planform must realize multiple transverse tier crests"
+    );
+    assert!(
+        realized.recession_gorge_axis.is_none(),
+        "SteppedBenches travertine deformation must not emit a deep monolithic recession gorge"
+    );
+    assert!(
+        realized.earthworks.iter().any(|e| e.displacement_m > 0.)
+            && realized.earthworks.iter().any(|e| e.displacement_m < 0.),
+        "Ponded rimstone sill + dammed lower pool must combine positive sill rims and depressed pool basins"
+    );
+
+    // 2. `decompose_course_stretch` locks onto real physical shelves at x = 360 and x = 580 rather
+    //    than uniform 1/N division (which would put 2 steps at 375 and 625, or 3 at 333, 500, 667).
+    let steps = decompose_course_stretch(
+        &StretchDecomposeSpec {
+            seed: 77,
+            whole_id: Id::from_name("stepped-stretch"),
+            course: &course,
+            course_len_m: 1_000.,
+            start_frac: 0.25,
+            end_frac: 0.75,
+            total_drop_m: 24.,
+            finest_m: 8.,
+        },
+        &|pt, _| {
+            let s1 = if pt[0] < 352. {
+                0.
+            } else if pt[0] > 368. {
+                -14.
+            } else {
+                -14. * ((pt[0] - 352.) / 16.)
+            };
+            let s2 = if pt[0] < 572. {
+                0.
+            } else if pt[0] > 588. {
+                -10.
+            } else {
+                -10. * ((pt[0] - 572.) / 16.)
+            };
+            Ok(CourseStationSample {
+                value: 150. - 0.005 * pt[0] + s1 + s2,
+                modifier: if pt[0] < 365. { 0.85 } else { 0.55 },
+                width_m: 32.,
+            })
+        },
+    )
+    .unwrap();
+    assert!(steps.len() >= 2);
+    assert!(
+        steps.iter().any(|s| (s.point[0] - 360.).abs() <= 14.)
+            && steps.iter().any(|s| (s.point[0] - 580.).abs() <= 14.),
+        "profile-driven stretch decomposition must lock onto physical shelves near x=360 and x=580, got {steps:?}"
+    );
+}

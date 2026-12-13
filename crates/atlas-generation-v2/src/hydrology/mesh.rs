@@ -18,6 +18,7 @@ const UNUSED: Site = Site {
     height: 0.,
     coast: 0.,
     inland_sea: false,
+    rock: Rock::Strata,
     permeability: 0.,
     hardness: 0.5,
     crater: false,

@@ -14,6 +14,7 @@
 //! Always derive discovery floors, spacing, and dimensions continuously from
 //! [`crate::scale::ScaleContext`] (`spacing_m`, `finest_m`) rather than branching on scale enums,
 //! and persist `SubjectSet<D>` in `ByteStore` so off-map aprons and influences slice automatically.
+pub mod compose;
 pub mod container;
 pub mod organizers;
 pub mod runner;
@@ -21,6 +22,11 @@ pub mod shaping;
 #[cfg(test)]
 mod tests;
 
+pub use compose::{
+    corridor_locus_modulations, decompose_course_stretch, draw_weighed, realize_corridor_locus,
+    scan_corridor_regimes, CorridorLocusSpec, CorridorRegimeSpec, DecomposedCourseStep, DeformOp,
+    LocusAssembly, PlanformOp, RealizedLocus, SiteContext, SplitOp, StretchDecomposeSpec, ToeOp,
+};
 pub use container::{
     Authority, Body, BodyZone, CarrierAnchor, CourseStretch, DistributionRole, Influence, Locus,
     PopulationAccounting, RoleSet, Salience, SemanticRelation, Subject, SubjectMeta, SubjectSet,

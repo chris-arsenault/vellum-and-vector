@@ -792,6 +792,7 @@ mod tests {
                 hardness: 0.5,
                 crater: false,
                 climate: HydroClimate::default(),
+                ..Site::default()
             })
         };
         let make = |adaptive: u8| {
@@ -849,6 +850,7 @@ mod tests {
                 hardness: 0.5,
                 crater: false,
                 climate: HydroClimate::default(),
+                ..Site::default()
             })
         };
         let dm = Domain {
@@ -901,6 +903,7 @@ mod tests {
                 hardness: 0.5,
                 crater: false,
                 climate: HydroClimate::default(),
+                ..Site::default()
             })
         };
         let dr = Domain {

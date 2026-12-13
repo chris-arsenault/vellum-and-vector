@@ -38,6 +38,7 @@ pub fn site(p: Point, height: f64, climate: HydroClimate) -> Site {
         hardness: 0.5,
         crater: false,
         climate,
+        ..Site::default()
     }
 }
 pub fn record(name: &str, kind: &str, area: Bounds) -> HydroFeature {

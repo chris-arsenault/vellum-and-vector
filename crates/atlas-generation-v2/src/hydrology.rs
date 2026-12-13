@@ -30,7 +30,11 @@ pub use ice::*;
 pub use network::*;
 pub use reshaping::*;
 pub use water::WaterControls;
-pub use waterfalls::{CascadeDomain, CascadeLedge};
+pub use waterfalls::{
+    BrinkPlanform, BrinkPlanformFacts, CascadeAssembly, CascadeDomain, CascadeLedge, FlowSplit,
+    FlowSplitFacts, IncisionMode, IncisionModeFacts, ToeResponse, ToeResponseFacts,
+    BRINK_PLANFORMS, FLOW_SPLITS, INCISION_MODES, TOE_RESPONSES,
+};
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct HydroClimate {
@@ -51,10 +55,25 @@ pub struct Site {
     pub height: f64,
     pub coast: f64,
     pub inland_sea: bool,
+    pub rock: Rock,
     pub permeability: f64,
     pub hardness: f64,
     pub crater: bool,
     pub climate: HydroClimate,
+}
+impl Default for Site {
+    fn default() -> Self {
+        Self {
+            height: 0.,
+            coast: 1_000.,
+            inland_sea: false,
+            rock: Rock::Strata,
+            permeability: Rock::Strata.item().permeability(),
+            hardness: Rock::Strata.item().hardness(),
+            crater: false,
+            climate: HydroClimate::default(),
+        }
+    }
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Detail {
@@ -171,6 +190,7 @@ impl<'a> Domain<'a> {
                 height,
                 coast,
                 inland_sea,
+                rock,
                 permeability: rock.item().permeability(),
                 hardness: rock.item().hardness(),
                 crater: craters.iter().any(|&b| contains(b, p)),
