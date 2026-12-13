@@ -1,6 +1,5 @@
 use crate::{
-    spatial::SpatialKernel, Bounds, DisplayUnit, GeographicProfile, Geometry, Id, MapRef,
-    NamedRole, Position, RegionGeometry, SpatialRoleKind,
+    spatial::SpatialKernel, Bounds, DisplayUnit, Geometry, Id, MapRef, Position, RegionGeometry,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -15,7 +14,7 @@ pub struct MapFeature {
     /// Optional reference to a [`MapEntity`] record (settlements, polities, peoples).
     pub entity_id: Option<Id>,
     /// Durable cross-map geographic identity shared across scale representations of the same
-    /// place (ADR 0001, ADR 0029). Distinct from `entity_id`.
+    /// place (ADR 0001, ADR 0030). Distinct from `entity_id`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub place_id: Option<Id>,
@@ -26,16 +25,6 @@ pub struct MapFeature {
     pub catalog: MapFeatureCatalog,
     pub geometry: Geometry,
     pub footprint: Option<RegionGeometry>,
-    /// Cross-scale epistemic commitment, independent 6-dimension resolution state, and authoring
-    /// authority (ADR 0029). Omitted for plain real-scale drawings without cross-scale semantics.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub profile: Option<GeographicProfile>,
-    /// Named spatial roles exposing this subject's locus, body, region, course, network,
-    /// influence reach, spacing, and field references simultaneously (ADR 0029).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[ts(as = "Option<Vec<NamedRole>>", optional)]
-    pub roles: Vec<NamedRole>,
     pub attributes: BTreeMap<String, Value>,
     pub relations: Vec<MapRelation>,
     pub causes: Vec<String>,
@@ -47,26 +36,12 @@ impl MapFeature {
         self.place_id.unwrap_or(self.id)
     }
 
-    /// Look up a named spatial role on this feature by its role name (e.g. `"edifice"`, `"crest"`).
-    pub fn role(&self, name: &str) -> Option<&SpatialRoleKind> {
-        self.roles
-            .iter()
-            .find(|entry| entry.name == name)
-            .map(|entry| &entry.role)
-    }
-
-    /// Combined spatial capture bounds across primary geometry, optional footprint, and every
-    /// named role (including padded `Influence` reach and `Locus` search uncertainty).
+    /// Combined spatial bounds across primary geometry and optional footprint.
     pub fn capture_bounds(&self, kernel: &dyn SpatialKernel) -> Result<Bounds, String> {
         let mut out = kernel.bounds(&self.geometry)?;
         if let Some(footprint) = &self.footprint {
             let b = kernel.bounds(&crate::regions::as_geometry(footprint))?;
             out = union_bounds(out, b);
-        }
-        for entry in &self.roles {
-            if let Some(b) = entry.capture_bounds(kernel)? {
-                out = union_bounds(out, b);
-            }
         }
         Ok(out)
     }

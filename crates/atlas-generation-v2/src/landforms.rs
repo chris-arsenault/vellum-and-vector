@@ -290,7 +290,7 @@ pub struct Form {
     pub length: f64,
     pub width: f64,
     #[serde(default)]
-    asymmetry: f64,
+    pub asymmetry: f64,
     pub height: f64,
     pub ridges: Graph<f64>,
     pub pinned: bool,

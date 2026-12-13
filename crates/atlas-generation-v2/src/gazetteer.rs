@@ -38,10 +38,10 @@ pub enum Class {
     Plateau,
     Basin,
     Valley,
+    Gorge,
     Crater,
     Waterfall,
     Cataract,
-    Rapids,
     Estuary,
     Delta,
     Forest,
@@ -91,6 +91,47 @@ impl Class {
     pub fn name(self) -> String {
         format!("{self:?}").to_lowercase()
     }
+    pub fn from_place_class(id: &str) -> Option<Self> {
+        match id {
+            "continent" => Some(Self::Continent),
+            "island" => Some(Self::Island),
+            "sea" => Some(Self::Sea),
+            "lake" => Some(Self::Lake),
+            "river" => Some(Self::River),
+            "glacier" => Some(Self::Glacier),
+            "range" => Some(Self::Range),
+            "peak" => Some(Self::Peak),
+            "volcano" => Some(Self::Volcano),
+            "plateau" => Some(Self::Plateau),
+            "basin" => Some(Self::Basin),
+            "valley" => Some(Self::Valley),
+            "gorge" => Some(Self::Gorge),
+            "crater" => Some(Self::Crater),
+            "waterfall" => Some(Self::Waterfall),
+            "cataract" => Some(Self::Cataract),
+            "estuary" => Some(Self::Estuary),
+            "delta" => Some(Self::Delta),
+            "forest" => Some(Self::Forest),
+            "desert" => Some(Self::Desert),
+            "marsh" => Some(Self::Marsh),
+            "fungal" => Some(Self::Fungal),
+            "grounds" => Some(Self::Grounds),
+            "rookery" => Some(Self::Rookery),
+            "lair" => Some(Self::Lair),
+            "grove" => Some(Self::Grove),
+            "current" => Some(Self::Current),
+            "settlement" => Some(Self::Settlement),
+            "realm" => Some(Self::Realm),
+            "people" => Some(Self::People),
+            "landmark" => Some(Self::Landmark),
+            "door" => Some(Self::Door),
+            "wildzone" => Some(Self::WildZone),
+            "ward" => Some(Self::Ward),
+            "barrowheath" => Some(Self::BarrowHeath),
+            "soilland" => Some(Self::SoilLand),
+            _ => None,
+        }
+    }
 }
 
 /// How publication shows one kind of record.
@@ -109,11 +150,27 @@ pub enum Treatment {
 }
 /// How publication shows a kind of record in a layer.
 pub fn treatment(layer: &str, kind: &str) -> Treatment {
+    use atlas_publication::catalogue::{FeatureKindFacts, PublicationMode};
     use Class::*;
     use Treatment::*;
     // A source record's kind is `system:rule`: the evidence a craft grew from.
     if kind.contains(':') {
         return Reference;
+    }
+    if let Some(facts) = FeatureKindFacts::of(layer, kind) {
+        if let Some(mode) = facts.publication {
+            return match mode {
+                PublicationMode::Reference => Reference,
+                PublicationMode::Mapped => Mapped,
+                PublicationMode::Describes => Describes,
+                PublicationMode::Named => {
+                    Class::from_place_class(facts.place_class).map_or(Mapped, Named)
+                }
+                PublicationMode::MappedAndNamed => {
+                    Class::from_place_class(facts.place_class).map_or(Mapped, MappedAndNamed)
+                }
+            };
+        }
     }
     match (layer, kind) {
         ("landmasses", "landmass") => Named(Island),
@@ -129,11 +186,11 @@ pub fn treatment(layer: &str, kind: &str) -> Treatment {
         ("geology", "plateau") => Named(Plateau),
         ("geology", "basin") => Named(Basin),
         ("geology", "valley") => Named(Valley),
+        ("geology", "gorge") => Named(Gorge),
         ("geology", "crater") => Named(Crater),
         ("rivers", "waterfall") => Named(Waterfall),
         ("rivers", "cataract") => Named(Cataract),
-        ("rivers", "rapids") => Named(Rapids),
-        ("rivers", "cataract-step" | "steep-reach") => Mapped,
+        ("rivers", "rapids") => Mapped,
         ("rivers", "estuary") => Named(Estuary),
         ("rivers", "delta") => Named(Delta),
         (
@@ -195,7 +252,15 @@ pub fn compose(k: &dyn SpatialKernel, offers: Vec<Offer>) -> Result<Vec<Offer>, 
     let described = Descriptions::of(&offers);
     for mut offer in offers {
         described.apply(&mut offer);
-        match treatment(&offer.layer, &offer.kind) {
+        let effective = match treatment(&offer.layer, &offer.kind) {
+            Treatment::Named(_) | Treatment::MappedAndNamed(_)
+                if offer.subject.salience == crate::resolution::Salience::Subordinate =>
+            {
+                Treatment::Mapped
+            }
+            other => other,
+        };
+        match effective {
             Treatment::Reference | Treatment::Describes => {}
             Treatment::Mapped => shown.push(offer),
             Treatment::Named(class) if class.joins_within().is_none() => {

@@ -1,10 +1,4 @@
-import type {
-  CatalogueReader,
-  MapEditing,
-  MapLibrary,
-  MapNavigation,
-  MapReader,
-} from "@atlas/map";
+import type { CatalogueReader, MapEditing, MapLibrary, MapNavigation, MapReader } from "@atlas/map";
 import type { ContextManagement } from "./management";
 
 export type AtlasMode = "browser" | "backend";

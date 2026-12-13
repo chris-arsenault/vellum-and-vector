@@ -1,59 +1,45 @@
-//! Progressive geographic resolution library built directly on [`atlas_map::geographic`] (ADR 0029).
+//! Four-pillar progressive geographic resolution library (ADR 0030).
 //!
-//! Designed for cartographic coherence rather than exact cross-scale numerical accounting:
-//! - **Independent 6D axes & named roles:** [`GeographicProfile`] and [`NamedRole`] expose
-//!   what is settled vs open without collapsing dimensions or forcing circular footprints.
-//! - **2D spatial exclusion ([`Remainder`]):** every realizer (`realize_along_course`,
-//!   `realize_along_network`, `realize_in_region`, `realize_potential_in_region`) shares one
-//!   list of [`Occupied`] 2D geometries—no 1D metre chainage or Gaussian conservation math.
-//! - **Plain stay-put reconciliation:** determined/locked parents only snap within
-//!   `snap_tolerance_m`; approximate parents only settle inside their own core; keeping a parent
-//!   in place always beats moving its name onto a neighbor.
-//! - **Lineage identity & shared kernel:** matched parents keep their `place_id`, new discoveries
-//!   derive IDs from [`atlas_publication::identity::Lineage`], and geometry goes through
-//!   [`atlas_map::spatial::SpatialKernel`].
-pub mod commitment;
-pub mod operators;
-pub mod probe;
-pub mod realize;
-pub mod reconcile;
-pub mod roles;
+//! Reference consumer: [`crate::hydrology::waterfalls`].
+//!
+//! ## Quick-Pick Guide for Domain Authors
+//!
+//! | Domain Geometry | Container & Anchor | Organizer | Physical Shaper(s) |
+//! | :--- | :--- | :--- | :--- |
+//! | **1D Course / Corridor** (rivers, coasts, faults, routes) | `SubjectSet<D>` + `CarrierAnchor::OnCourse` | [`organize_along_course`] (`atlas_hpc::PrefixProfile`) | [`carve_valley_corridor`], [`carve_transverse_scarp`], [`shape_modulated_corridor`], [`articulate_transverse_crest`] |
+//! | **1D Network / Fractures** (volcanic belts, ore lodes, springs) | `SubjectSet<D>` + `CarrierAnchor::OnBody` or `Free` | [`organize_on_network`] (anisotropic strike + junction boost) | [`sculpt_edifice_form`], [`sculpt_sub_edifice_form`] |
+//! | **2D Areal Patch / Margin** (wetlands, forests, tarns, districts) | `SubjectSet<D>` + `CarrierAnchor::OnBody` (`Interior` / `Margin`) | [`organize_patches_and_margins`] (`DominantMargins`, `InterfaceClusters`, `SillDelineatedBasin`) | [`grade_sill_and_basin`] |
+//! | **Dual-Manifold Interface** (crossings, fords, passes, landings) | `SubjectSet<D>` + `CarrierAnchor::OnCourse` | [`organize_interface_sites`] (opposing-bank / constriction pairing) | [`shape_modulated_corridor`], [`articulate_transverse_crest`] |
+//!
+//! Always derive discovery floors, spacing, and dimensions continuously from
+//! [`crate::scale::ScaleContext`] (`spacing_m`, `finest_m`) rather than branching on scale enums,
+//! and persist `SubjectSet<D>` in `ByteStore` so off-map aprons and influences slice automatically.
+pub mod container;
+pub mod organizers;
+pub mod runner;
 pub mod shaping;
 #[cfg(test)]
 mod tests;
 
-pub use atlas_map::{
-    AuthoringLevel, Commitment, DimensionResolution, FeatureAuthority, GeographicProfile,
-    NamedRole, PopulationAccounting, ResolutionDimension, ResolutionState, SpatialRoleKind,
+pub use container::{
+    Authority, Body, BodyZone, CarrierAnchor, CourseStretch, DistributionRole, Influence, Locus,
+    PopulationAccounting, RoleSet, Salience, SemanticRelation, Subject, SubjectMeta, SubjectSet,
 };
-pub use commitment::{
-    CourseSwath, Distribution, Established, NetworkSwath, Occupied, Potential, Remainder, Resolved,
+pub use organizers::{
+    organize_along_course, organize_interface_sites, organize_on_network,
+    organize_patches_and_margins, CourseImpulse, CourseOrganizeSpec, CourseRegime, CourseSegment,
+    CourseStationSample, DistributionRegime, InterfaceOrganizeSpec, InterfaceProbe, InterfaceSite,
+    NetworkCluster, NetworkOrganization, NetworkOrganizeSpec, NetworkSegment, NetworkSite,
+    OrganizedPatch, PatchOrganizeSpec,
 };
-pub use operators::{
-    articulate_body_contour, articulate_course_crest, decompose_complex, delineate_field,
-    delineate_potential, generalize_envelope, generalize_locus, manifest_from,
-    BodyArticulationSpec, Constituent, DecomposeSpec, DelineationSpec, Manifested,
+pub use runner::{
+    lineage_discovery_id, project_onto_line, refine_subjects, sample_line_fraction,
+    slice_line_fraction, BodyCarrierFn, Candidate, CarrierLookup, CourseCarrierFn, DecomposeFn,
+    MergeDomainFn, Occupied, ProgressiveSpec, ReconciledSubject, RefinementOutcome,
 };
-pub use probe::{
-    probe_course_profile, probe_course_swaths, BreakMorphology, CourseBreak, CourseProfileSpec,
-    CourseSwathProbeSpec, SlopeSwathEvidence,
+pub use shaping::{
+    articulate_transverse_crest, carve_transverse_scarp, carve_valley_corridor,
+    grade_sill_and_basin, sculpt_edifice_form, sculpt_sub_edifice_form, shape_modulated_corridor,
+    BasinProfile, CorridorModulation, EarthworkPiece, EdificeProfile, TransverseScarp,
+    TransverseScarpProfile, ValleyCorridor, ValleyProfile,
 };
-pub use realize::{
-    coarse_course_landmark_state, coarse_site_landmark_state, promote_rare_landmarks,
-    realize_along_course, realize_along_network, realize_in_region, realize_potential_in_region,
-    CourseDecider, CourseGround, CourseOpportunity, CourseOutcome, CourseRealizeSpec, CourseRule,
-    NetworkGround, NetworkRealizeSpec, NetworkRule, RareLandmarkCandidate, RarePromotion,
-    RarePromotionSpec, Realization, Realized, RegionGround, RegionRealizeSpec, RegionRule,
-    SiteDecider, SiteOpportunity, SiteOutcome,
-};
-pub use reconcile::{
-    locus_match_distance, reconcile, refine_course_commitments, refine_locus_commitments,
-    stretch_match_distance, CourseRefineCallbacks, DiscoverHandler, LocusRefineCallbacks,
-    MatchHandler, ReconcileMatch, Reconciliation, RefineScope, RefinedCommitment, RefinedSubject,
-    RefinementOrigin, RetainHandler, StretchTolerance,
-};
-pub use roles::{
-    lineage_discovery_id, sample_line_fraction, slice_line_fraction, Body, CourseStretch,
-    Influence, Locus, Region, Relation, Spacing, SubjectMeta,
-};
-pub use shaping::{GroundShaping, Shaped};

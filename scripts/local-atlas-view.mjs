@@ -15,6 +15,8 @@ const { values, positionals } = parseArgs({
     "metres-per-pixel": { type: "string" },
     name: { type: "string" },
     opening: { type: "boolean" },
+    "no-labels": { type: "boolean" },
+    labels: { type: "boolean" },
   },
 });
 if (positionals.length !== 1)
@@ -97,6 +99,24 @@ try {
   await row.click();
   const canvas = page.getByRole("application", { name: "World map canvas" });
   await canvas.locator("canvas").first().waitFor({ state: "attached" });
+  if (values["no-labels"] || values.labels) {
+    const wantLabels = Boolean(values.labels) && !values["no-labels"];
+    await page.getByRole("button", { name: "Layers", exact: true }).click();
+    const drawer = page.locator("#map-drawer");
+    await drawer.waitFor();
+    const styleButtons = drawer.locator('button[aria-label^="Style "]');
+    const count = await styleButtons.count();
+    for (let i = 0; i < count; i++) {
+      await styleButtons.nth(i).click();
+      const labelCheck = drawer.locator(".vector-appearance").getByLabel("Labels", { exact: true });
+      if ((await labelCheck.count()) && (await labelCheck.isChecked()) !== wantLabels) {
+        if (wantLabels) await labelCheck.check();
+        else await labelCheck.uncheck();
+      }
+      await drawer.getByRole("button", { name: "← Back to map layers" }).click();
+    }
+    await drawer.getByRole("button", { name: "Close panel" }).click();
+  }
   await page.getByRole("button", { name: "Pan", exact: true }).click();
   const box = await canvas.boundingBox();
   const x = box.x + box.width / 2,

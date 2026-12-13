@@ -626,9 +626,9 @@ fn discover_local_sites(
             parent_craft_strength,
             rival_craft_strength,
         };
-        let Some(chosen) = draw
-            .about(&anchor.evidence.to_bytes())
-            .item(&LOCAL_MAGIC_SITES, p, &cond)
+        let Some(chosen) =
+            draw.about(&anchor.evidence.to_bytes())
+                .item(&LOCAL_MAGIC_SITES, p, &cond)
         else {
             continue;
         };
@@ -651,9 +651,8 @@ fn discover_local_sites(
         }
         let reach_m = (chosen.reach_fraction * span_m * c.extent).max(ground.mesh_m() * 2.);
         let strength = (weight / (weight + 4.0) * c.strength).clamp(0.18, 1.0);
-        let fault_geom = nearest_fault.and_then(|(idx, dist)| {
-            (dist <= fault_reach).then(|| &faults[idx])
-        });
+        let fault_geom =
+            nearest_fault.and_then(|(idx, dist)| (dist <= fault_reach).then(|| &faults[idx]));
         let Some(geometry) = carve_regional_formation(
             ground,
             chosen,
@@ -755,12 +754,22 @@ fn carve_regional_formation(
             let sources = match &anchor.geometry {
                 Some(g) => {
                     let rim = ground.rim(g)?;
-                    if rim.is_empty() { vec![p] } else { rim }
+                    if rim.is_empty() {
+                        vec![p]
+                    } else {
+                        rim
+                    }
                 }
                 None => vec![p],
             };
             let run = plume(k, &sources, &downhill, carry, &edge)?;
-            match (run, anchor.geometry.as_ref().and_then(|g| atlas_map::regions::polygon(g.clone()))) {
+            match (
+                run,
+                anchor
+                    .geometry
+                    .as_ref()
+                    .and_then(|g| atlas_map::regions::polygon(g.clone())),
+            ) {
                 (Some(r), Some(base)) => union(k, &[base, r])?,
                 (Some(r), None) => Some(r),
                 (None, Some(base)) => Some(base),
@@ -781,7 +790,11 @@ fn carve_regional_formation(
             let sources = match &anchor.geometry {
                 Some(g) => {
                     let rim = ground.rim(g)?;
-                    if rim.is_empty() { vec![p] } else { rim }
+                    if rim.is_empty() {
+                        vec![p]
+                    } else {
+                        rim
+                    }
                 }
                 None => vec![p],
             };
@@ -822,7 +835,11 @@ fn carve_regional_formation(
             let craft = chosen.craft;
             let sample = |q: Point| {
                 let s = ground.site(q)?;
-                Ok((s.height, s.climate.temperature_c, s.climate.rainfall_mm_year))
+                Ok((
+                    s.height,
+                    s.climate.temperature_c,
+                    s.climate.rainfall_mm_year,
+                ))
             };
             let favour = |(h, t, rain): &(f64, f64, f64)| -> f64 {
                 let dh = (h - base_h).abs() / relief_scale;
@@ -930,7 +947,10 @@ fn describe_formation(
     if chosen.aridity_boost >= 1.5 {
         drivers.push(format!("{:.0} mm/yr arid basin", cond.rainfall_mm_year));
     } else if chosen.cold_boost >= 1.5 {
-        drivers.push(format!("{:.1}°C, {:.0} m", cond.temperature_c, cond.elevation_m));
+        drivers.push(format!(
+            "{:.1}°C, {:.0} m",
+            cond.temperature_c, cond.elevation_m
+        ));
     } else if chosen.moisture_boost >= 1.5 {
         drivers.push(format!("{:.0} mm/yr wet ground", cond.rainfall_mm_year));
     } else if cond.coastal {

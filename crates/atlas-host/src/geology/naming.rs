@@ -162,14 +162,21 @@ impl<'a> Namer<'a> {
         }
         // A place that says what it is by a title of its own is called by it: the Ice
         // Library, the Fleet Cradle.
-        let kind = offer
+        let custom_title = offer
             .attributes
             .get("title")
             .and_then(Value::as_str)
-            .map_or_else(|| offer.kind.clone(), str::to_owned);
-        if let Some((_, name)) =
-            self.draw_for(offer, &class, &|word| styled(&class, &kind, word))?
-        {
+            .map(str::to_owned);
+        let facts = atlas_publication::catalogue::FeatureKindFacts::of(&offer.layer, &offer.kind);
+        let kind = custom_title.clone().unwrap_or_else(|| offer.kind.clone());
+        if let Some((_, name)) = self.draw_for(offer, &class, &|word| {
+            if custom_title.is_none() {
+                if let Some(formatted) = facts.and_then(|f| f.format_place_name(word)) {
+                    return formatted;
+                }
+            }
+            styled(&class, &kind, word)
+        })? {
             if let Some(attributes) = offer.attributes.as_object_mut() {
                 attributes.insert("name".into(), json!(name));
             }
@@ -599,10 +606,10 @@ fn styled(class: &str, kind: &str, word: &str) -> String {
         "plateau" => format!("{word} Plateau"),
         "basin" => format!("{word} Basin"),
         "valley" => format!("{word} Valley"),
+        "gorge" => format!("{word} Gorge"),
         "crater" => format!("{word} Crater"),
         "waterfall" => format!("{word} Falls"),
         "cataract" => format!("{word} Cataract"),
-        "rapids" => format!("{word} Rapids"),
         "estuary" => format!("{word} Estuary"),
         "delta" => format!("{word} Delta"),
         "forest" => format!("{word} Forest"),

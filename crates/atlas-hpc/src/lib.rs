@@ -12,6 +12,7 @@
 //! | Dense label to its members | [`LabelGroups::rebuild`] fills offsets and contiguous members in source order |
 //! | Stable IDs for integer pairs | [`IntPairIndex`]. For sparse identity metadata use a standard map |
 //! | Repeated numeric ordering | [`RadixScratch`] reuses its temporary buffers. [`radix_order`] returns a one-shot owned result |
+//! | 1D multi-window profile scans | [`PrefixProfile`] answers window drops, mean grades, and local-vs-background contrast in $O(\log n)$ |
 //!
 //! Run `make test-perf` to compare cold setup and repeated use against standard collections
 //! and the previous V2 summit sweep. It prints median microseconds, allocation calls,
@@ -23,6 +24,7 @@ mod groups;
 mod heap;
 mod membership;
 mod pair_index;
+mod profile;
 mod queues;
 mod radix;
 
@@ -30,6 +32,7 @@ pub use groups::{group_by_label, ComponentRoots, LabelGroups, UnionFind};
 pub use heap::{Direction, KeyedHeap, MultiKeyHeap, TopK};
 pub use membership::{BitSet, EpochStamps, SmallIntSet, Worklist};
 pub use pair_index::IntPairIndex;
+pub use profile::PrefixProfile;
 pub use queues::{CellQueue, RecordQueue};
 pub use radix::{radix_order, NumericKey, RadixScratch};
 

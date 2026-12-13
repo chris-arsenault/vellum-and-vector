@@ -143,6 +143,54 @@ impl ScaleContext {
         }
     }
 
+    /// Build a [`ScaleContext`] directly from an active sampling grid (`frame`, `spacing_m`,
+    /// `adaptive`, whether the domain is a metric local map, and whether it refines a parent).
+    pub fn from_sampling(
+        frame: Bounds,
+        spacing_m: f64,
+        adaptive: u8,
+        local_metric: bool,
+        regional: bool,
+    ) -> Self {
+        let w = (frame.2 - frame.0).abs().max(1.);
+        let h = (frame.3 - frame.1).abs().max(1.);
+        let frame_area_km2 = (w * h) / 1e6;
+        let span_m = w.min(h);
+        let diagonal_m = w.hypot(h);
+        let local = local_metric.then_some(LocalScale::City);
+        let band = ScaleBand::classify(frame_area_km2, local, regional);
+        let least_region_km2 = match band {
+            ScaleBand::World => 20_000.,
+            ScaleBand::Country | ScaleBand::Province | ScaleBand::Local => {
+                (frame_area_km2 * 0.002).clamp(0.5, 5_000.)
+            }
+            ScaleBand::City | ScaleBand::Street | ScaleBand::Ground => {
+                (frame_area_km2 * 0.005).clamp(0.05, 5.)
+            }
+        };
+        let eff_adaptive = adaptive.max(1);
+        let eff_spacing = spacing_m.max(0.5);
+        Self {
+            band,
+            frame,
+            frame_area_km2,
+            span_m,
+            diagonal_m,
+            spacing_m: eff_spacing,
+            finest_m: (eff_spacing / f64::from(eff_adaptive)).max(0.25),
+            adaptive: eff_adaptive,
+            regional,
+            least_region_km2,
+            parent_least_km2: None,
+        }
+    }
+
+    /// True when a feature of physical width/span `extent_m` spans at least `1.5×` the finest
+    /// resolved grid cell on this map and can therefore be shaped as an areal polygon/corridor.
+    pub fn resolves_extent(self, extent_m: f64) -> bool {
+        extent_m >= 1.5 * self.finest_m
+    }
+
     /// Characteristic linear length `sqrt(frame_area)` in metres.
     pub fn characteristic_m(self) -> f64 {
         (self.frame_area_km2 * 1e6).sqrt()

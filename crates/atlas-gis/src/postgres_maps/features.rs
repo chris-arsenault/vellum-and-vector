@@ -1,13 +1,9 @@
-//! Features as rows: typed columns, WKB geometry, geographic profiles, named roles, and relations.
+//! Features as rows: typed columns, WKB geometry, footprints, and relations.
 use super::{description::get, id, records::Open, uuid, uuids, PostgresMaps, Wkb};
-use crate::{
-    geographic_rows::{ProfileRow, RoleRow},
-    map_store::space,
-};
+use crate::map_store::space;
 use atlas_map::{
     regions::{as_geometry, as_region},
-    Bounds, GeographicProfile, Id, LayerSource, MapFeature, MapFeatureCatalog, MapRef, MapRelation,
-    NamedRole,
+    Id, LayerSource, MapFeature, MapFeatureCatalog, MapRef, MapRelation,
 };
 use postgres::{
     binary_copy::BinaryCopyInWriter,
@@ -56,8 +52,6 @@ impl PostgresMaps {
         ];
         let mut writer = BinaryCopyInWriter::new(sink, &types);
         let mut relations = Vec::new();
-        let mut profiles = Vec::new();
-        let mut roles = Vec::new();
         for feature in features {
             feature.validate_people().map_err(io::Error::other)?;
             open.check(&feature)?;
@@ -96,143 +90,11 @@ impl PostgresMaps {
                 &feature.causes,
             ];
             writer.write(&row).map_err(super::database_error)?;
-            if let Some(profile) = feature.profile {
-                profiles.push((feature.id, ProfileRow::from_profile(&profile)?));
-            }
-            if !feature.roles.is_empty() {
-                let mut encoded_roles = Vec::with_capacity(feature.roles.len());
-                for (ordinal, role) in feature.roles.iter().enumerate() {
-                    encoded_roles.push(RoleRow::from_role(
-                        &self.geometry,
-                        precision,
-                        ordinal,
-                        role,
-                    )?);
-                }
-                roles.push((feature.id, encoded_roles));
-            }
             relations.push((feature.id, feature.relations));
         }
         writer.finish().map_err(super::database_error)?;
         drop(db);
-        self.write_relations(&map.reference, relations)?;
-        self.write_profiles(&map.reference, profiles)?;
-        self.write_roles(&map.reference, roles)
-    }
-    fn write_profiles(&self, r: &MapRef, profiles: Vec<(Id, ProfileRow)>) -> io::Result<()> {
-        if profiles.is_empty() {
-            return Ok(());
-        }
-        let (map_id, revision) = (uuid(r.map_id), uuid(r.revision));
-        let mut db = self.db.borrow_mut();
-        let sink = db.copy_in("COPY map.feature_profiles(map_id,revision,feature_id,commitment,accounting,resolved_complete,res_existence,res_location,res_extent,res_structure,res_composition,res_relationships,authority_default,authority_dimensions) FROM STDIN BINARY").map_err(super::database_error)?;
-        let types = [
-            Type::UUID,
-            Type::UUID,
-            Type::UUID,
-            Type::INT2,
-            Type::INT2,
-            Type::BOOL,
-            Type::INT2,
-            Type::INT2,
-            Type::INT2,
-            Type::INT2,
-            Type::INT2,
-            Type::INT2,
-            Type::INT2,
-            Type::JSONB,
-        ];
-        let mut writer = BinaryCopyInWriter::new(sink, &types);
-        for (feature, p) in profiles {
-            let feature = uuid(feature);
-            let row: Vec<&(dyn ToSql + Sync)> = vec![
-                &map_id,
-                &revision,
-                &feature,
-                &p.commitment,
-                &p.accounting,
-                &p.resolved_complete,
-                &p.res_existence,
-                &p.res_location,
-                &p.res_extent,
-                &p.res_structure,
-                &p.res_composition,
-                &p.res_relationships,
-                &p.authority_default,
-                &p.authority_dimensions,
-            ];
-            writer.write(&row).map_err(super::database_error)?;
-        }
-        writer.finish().map_err(super::database_error)?;
-        Ok(())
-    }
-    fn write_roles(&self, r: &MapRef, roles: Vec<(Id, Vec<RoleRow>)>) -> io::Result<()> {
-        if roles.is_empty() {
-            return Ok(());
-        }
-        let (map_id, revision) = (uuid(r.map_id), uuid(r.revision));
-        let geometry = self.geometry_type()?;
-        let mut db = self.db.borrow_mut();
-        let sink = db.copy_in("COPY map.feature_roles(map_id,revision,feature_id,ordinal,role_name,role_kind,geometry,capture_envelope,uncertainty_m,characteristic_m,reach_m,strength,clustering,course_id,product,channel,bound_west,bound_south,bound_east,bound_north) FROM STDIN BINARY").map_err(super::database_error)?;
-        let types = [
-            Type::UUID,
-            Type::UUID,
-            Type::UUID,
-            Type::INT4,
-            Type::TEXT,
-            Type::INT2,
-            geometry.clone(),
-            geometry,
-            Type::FLOAT8,
-            Type::FLOAT8,
-            Type::FLOAT8,
-            Type::FLOAT8,
-            Type::FLOAT8,
-            Type::UUID,
-            Type::TEXT,
-            Type::TEXT,
-            Type::FLOAT8,
-            Type::FLOAT8,
-            Type::FLOAT8,
-            Type::FLOAT8,
-        ];
-        let mut writer = BinaryCopyInWriter::new(sink, &types);
-        for (feature, list) in roles {
-            let feature = uuid(feature);
-            for item in list {
-                let geom = item.geometry_wkb.map(Wkb);
-                let env = item.capture_envelope_wkb.map(Wkb);
-                let course = item.course_id.map(uuid);
-                let (bw, bs, be, bn) = item.capture_bounds.map_or((None, None, None, None), |b| {
-                    (Some(b.0), Some(b.1), Some(b.2), Some(b.3))
-                });
-                let row: Vec<&(dyn ToSql + Sync)> = vec![
-                    &map_id,
-                    &revision,
-                    &feature,
-                    &item.ordinal,
-                    &item.role_name,
-                    &item.role_kind,
-                    &geom,
-                    &env,
-                    &item.uncertainty_m,
-                    &item.characteristic_m,
-                    &item.reach_m,
-                    &item.strength,
-                    &item.clustering,
-                    &course,
-                    &item.product,
-                    &item.channel,
-                    &bw,
-                    &bs,
-                    &be,
-                    &bn,
-                ];
-                writer.write(&row).map_err(super::database_error)?;
-            }
-        }
-        writer.finish().map_err(super::database_error)?;
-        Ok(())
+        self.write_relations(&map.reference, relations)
     }
     fn write_relations(
         &self,
@@ -296,7 +158,7 @@ impl PostgresMaps {
         self.geometry_type.replace(Some(found.clone()));
         Ok(found)
     }
-    /// Features from rows selected with `FEATURE_COLUMNS`, with profiles, roles, and relations.
+    /// Features from rows selected with `FEATURE_COLUMNS`, with their relations.
     pub(super) fn features_from(&self, rows: &[Row]) -> io::Result<Vec<MapFeature>> {
         let mut features = rows
             .iter()
@@ -310,8 +172,6 @@ impl PostgresMaps {
                 .push(get(row, "id")?);
         }
         let mut relations: BTreeMap<Id, Vec<MapRelation>> = BTreeMap::new();
-        let mut profiles: BTreeMap<Id, GeographicProfile> = BTreeMap::new();
-        let mut roles: BTreeMap<Id, Vec<NamedRole>> = BTreeMap::new();
         for ((map_id, revision), ids) in by_map {
             for row in self.query(
                 "SELECT feature_id,kind,target_id,target_map_id,target_name FROM map.relations
@@ -328,66 +188,8 @@ impl PostgresMaps {
                         kind: get(&row, "kind")?,
                     });
             }
-            for row in self.query(
-                "SELECT feature_id,commitment,accounting,resolved_complete,res_existence,res_location,res_extent,res_structure,res_composition,res_relationships,authority_default,authority_dimensions FROM map.feature_profiles
-                 WHERE map_id=$1 AND revision=$2 AND feature_id=ANY($3)",
-                &[&map_id, &revision, &ids],
-            )? {
-                let fid = id(get(&row, "feature_id")?);
-                let p = ProfileRow {
-                    commitment: get(&row, "commitment")?,
-                    accounting: get(&row, "accounting")?,
-                    resolved_complete: get(&row, "resolved_complete")?,
-                    res_existence: get(&row, "res_existence")?,
-                    res_location: get(&row, "res_location")?,
-                    res_extent: get(&row, "res_extent")?,
-                    res_structure: get(&row, "res_structure")?,
-                    res_composition: get(&row, "res_composition")?,
-                    res_relationships: get(&row, "res_relationships")?,
-                    authority_default: get(&row, "authority_default")?,
-                    authority_dimensions: get(&row, "authority_dimensions")?,
-                }
-                .into_profile()?;
-                profiles.insert(fid, p);
-            }
-            for row in self.query(
-                "SELECT feature_id,ordinal,role_name,role_kind,ST_AsBinary(geometry) AS geometry_wkb,uncertainty_m,characteristic_m,reach_m,strength,clustering,course_id,product,channel,bound_west,bound_south,bound_east,bound_north FROM map.feature_roles
-                 WHERE map_id=$1 AND revision=$2 AND feature_id=ANY($3) ORDER BY feature_id,ordinal",
-                &[&map_id, &revision, &ids],
-            )? {
-                let fid = id(get(&row, "feature_id")?);
-                let capture_bounds = match (
-                    get::<Option<f64>>(&row, "bound_west")?,
-                    get::<Option<f64>>(&row, "bound_south")?,
-                    get::<Option<f64>>(&row, "bound_east")?,
-                    get::<Option<f64>>(&row, "bound_north")?,
-                ) {
-                    (Some(w), Some(s), Some(e), Some(n)) => Some(Bounds(w, s, e, n)),
-                    _ => None,
-                };
-                let role = RoleRow {
-                    ordinal: get(&row, "ordinal")?,
-                    role_name: get(&row, "role_name")?,
-                    role_kind: get(&row, "role_kind")?,
-                    geometry_wkb: get(&row, "geometry_wkb")?,
-                    capture_bounds,
-                    capture_envelope_wkb: None,
-                    uncertainty_m: get(&row, "uncertainty_m")?,
-                    characteristic_m: get(&row, "characteristic_m")?,
-                    reach_m: get(&row, "reach_m")?,
-                    strength: get(&row, "strength")?,
-                    clustering: get(&row, "clustering")?,
-                    course_id: get::<Option<uuid::Uuid>>(&row, "course_id")?.map(id),
-                    product: get(&row, "product")?,
-                    channel: get(&row, "channel")?,
-                }
-                .into_role(&self.geometry)?;
-                roles.entry(fid).or_default().push(role);
-            }
         }
         for feature in &mut features {
-            feature.profile = profiles.remove(&feature.id);
-            feature.roles = roles.remove(&feature.id).unwrap_or_default();
             feature.relations = relations.remove(&feature.id).unwrap_or_default();
         }
         Ok(features)
@@ -417,8 +219,6 @@ impl PostgresMaps {
                 .map(as_region)
                 .transpose()
                 .map_err(io::Error::other)?,
-            profile: None,
-            roles: Vec::new(),
             attributes: serde_json::from_value(get(row, "attributes")?)?,
             relations: Vec::new(),
             causes: get(row, "causes")?,

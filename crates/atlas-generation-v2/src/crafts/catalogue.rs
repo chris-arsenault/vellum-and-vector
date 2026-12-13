@@ -261,7 +261,10 @@ impl Weighed<LocalMagicGround> for LocalMagicSiteFacts {
             }
             gate *= (hydro / 0.4).clamp(0., 1.);
         }
-        if self.volcanic_boost >= 1.5 && !g.volcanic && !g.fault_near && g.parent_craft_strength <= 0.15
+        if self.volcanic_boost >= 1.5
+            && !g.volcanic
+            && !g.fault_near
+            && g.parent_craft_strength <= 0.15
         {
             gate *= 0.05;
         }

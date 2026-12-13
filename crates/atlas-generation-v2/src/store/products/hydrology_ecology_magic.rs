@@ -11,8 +11,8 @@ use crate::{
         StandSample, Taxon, WildRange, Wildlife, Zone,
     },
     hydrology::{
-        Amendment, AuroraBinding, HydroFeature, IceGeography, Lake, Meltwater, Reach, Reshaping,
-        RiverBinding, WaterNetwork,
+        Amendment, AuroraBinding, CascadeDomain, HydroFeature, IceGeography, Lake, Meltwater,
+        Reach, Reshaping, RiverBinding, WaterNetwork,
     },
     magic_foundations::{MagicSources, Source, SourceBinding, SourceNotice},
     spatial::{intersects, xy, Point},
@@ -121,6 +121,9 @@ pub fn write_water(
         detail_triggers: w.detail_triggers.clone(),
     };
     SpatialGraph::from_parts_with_meta(nodes, edges, &meta)?.write_to(store, key)?;
+    if !w.cascades.is_empty() {
+        w.cascades.write_to(store, &format!("{key}.cascades"))?;
+    }
     Ok(ContainerKind::SpatialGraph)
 }
 
@@ -129,6 +132,16 @@ pub fn load_water(
     key: String,
     slice: Option<Bounds>,
 ) -> Result<WaterNetwork, String> {
+    let cascades_key = format!("{key}.cascades");
+    let cascades = if store.exists(&cascades_key)? {
+        crate::resolution::SubjectSet::<CascadeDomain>::load_from(
+            store.clone(),
+            cascades_key,
+            slice,
+        )?
+    } else {
+        crate::resolution::SubjectSet::default()
+    };
     let graph = SpatialGraph::<HydroNode, HydroEdge>::open(store, key)?;
     let meta: WaterMeta = graph.meta()?;
     let edges = match slice {
@@ -158,6 +171,7 @@ pub fn load_water(
         bindings: meta.bindings,
         notices: meta.notices,
         detail_triggers: meta.detail_triggers,
+        cascades,
     })
 }
 

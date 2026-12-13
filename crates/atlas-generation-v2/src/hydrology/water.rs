@@ -424,7 +424,13 @@ impl WaterNetwork {
             }
         }
         self.capture_bindings(p);
+        self.cascades = p.cascades.slice_bounds(d.bounds)?;
         for f in &p.landforms {
+            // Reach-derived channel surfaces and floodplains are regenerated along the child's
+            // thalweg-aligned courses rather than carried as coarse unaligned parent strips.
+            if matches!(f.kind.as_str(), "channel-surface" | "floodplain") {
+                continue;
+            }
             if let Some(g) = f.capture(d)? {
                 self.landforms.push(g);
             }

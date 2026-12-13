@@ -63,6 +63,9 @@ pub struct WaterNetwork {
     /// Adaptive resolution triggers along major rivers, gorges, waterfalls, and lake shores.
     #[serde(default)]
     pub detail_triggers: Vec<crate::detail::DetailTrigger>,
+    /// Multiscale progressive waterfall, cataract, and rapids subjects persisted in `ByteStore`.
+    #[serde(default)]
+    pub cascades: crate::resolution::SubjectSet<super::waterfalls::CascadeDomain>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RiverBinding {
@@ -213,6 +216,12 @@ impl WaterNetwork {
     }
     pub fn features(&self) -> Vec<crate::stage::ProcessFeature> {
         let mut out: Vec<_> = self.landforms.iter().map(HydroFeature::published).collect();
+        let surface_causes: std::collections::BTreeSet<Id> = self
+            .landforms
+            .iter()
+            .filter(|f| f.kind == "channel-surface")
+            .map(|f| f.cause)
+            .collect();
         let reach_ranks = reach_hierarchies(&self.reaches);
         for (r, hierarchy) in self.reaches.iter().zip(reach_ranks) {
             let yield_m_yr = r.runoff_m3_s / r.contributing_area_m2.max(1.0) * 3.155_76e7;
@@ -238,7 +247,8 @@ impl WaterNetwork {
                 "downstreamStageM": r.stages_m[1],
                 "widthM": r.width_m,
                 "depthM": r.depth_m,
-                "gradient": r.slope
+                "gradient": r.slope,
+                "hasChannelSurface": surface_causes.contains(&r.id)
             });
             if let Some((id, binding)) = self.bindings.iter().find(|(_, b)| b.reach == r.id) {
                 attributes["instructionId"] = serde_json::json!(id);

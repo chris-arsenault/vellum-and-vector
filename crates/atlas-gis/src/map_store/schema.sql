@@ -98,35 +98,11 @@ CREATE TABLE IF NOT EXISTS map_relations (
   FOREIGN KEY(map_id,revision,feature_id) REFERENCES map_features(map_id,revision,id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS map_relation_target ON map_relations(map_id,revision,target_id,kind);
-CREATE TABLE IF NOT EXISTS map_feature_profiles (
-  map_id BLOB NOT NULL, revision BLOB NOT NULL, feature_id BLOB NOT NULL,
-  commitment INTEGER NOT NULL, accounting INTEGER, resolved_complete INTEGER,
-  res_existence INTEGER NOT NULL, res_location INTEGER NOT NULL, res_extent INTEGER NOT NULL,
-  res_structure INTEGER NOT NULL, res_composition INTEGER NOT NULL, res_relationships INTEGER NOT NULL,
-  authority_default INTEGER NOT NULL, authority_dimensions TEXT,
-  PRIMARY KEY(map_id,revision,feature_id),
-  FOREIGN KEY(map_id,revision,feature_id) REFERENCES map_features(map_id,revision,id) ON DELETE CASCADE
-);
-CREATE TABLE IF NOT EXISTS map_feature_roles (
-  row_id INTEGER PRIMARY KEY, map_id BLOB NOT NULL, revision BLOB NOT NULL, feature_id BLOB NOT NULL,
-  ordinal INTEGER NOT NULL, role_name TEXT NOT NULL, role_kind INTEGER NOT NULL,
-  geometry BLOB, uncertainty_m REAL, characteristic_m REAL, reach_m REAL, strength REAL,
-  clustering REAL, course_id BLOB,
-  product TEXT, channel TEXT,
-  bound_west REAL, bound_south REAL, bound_east REAL, bound_north REAL,
-  UNIQUE(map_id,revision,feature_id,ordinal),
-  FOREIGN KEY(map_id,revision,feature_id) REFERENCES map_features(map_id,revision,id) ON DELETE CASCADE
-);
-CREATE INDEX IF NOT EXISTS map_feature_role_scope ON map_feature_roles(map_id,revision,feature_id,ordinal);
 CREATE VIRTUAL TABLE IF NOT EXISTS map_feature_bounds USING rtree(row_id,min_x,max_x,min_y,max_y);
 CREATE VIRTUAL TABLE IF NOT EXISTS map_footprint_bounds USING rtree(row_id,min_x,max_x,min_y,max_y);
-CREATE VIRTUAL TABLE IF NOT EXISTS map_role_bounds USING rtree(row_id,min_x,max_x,min_y,max_y);
 CREATE TRIGGER IF NOT EXISTS map_feature_remove AFTER DELETE ON map_features BEGIN
   DELETE FROM map_feature_bounds WHERE row_id=old.row_id;
   DELETE FROM map_footprint_bounds WHERE row_id=old.row_id;
-END;
-CREATE TRIGGER IF NOT EXISTS map_role_remove AFTER DELETE ON map_feature_roles BEGIN
-  DELETE FROM map_role_bounds WHERE row_id=old.row_id;
 END;
 CREATE TABLE IF NOT EXISTS map_samples (
   row_id INTEGER PRIMARY KEY, map_id BLOB NOT NULL, revision BLOB NOT NULL,

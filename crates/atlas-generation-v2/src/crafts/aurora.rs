@@ -158,9 +158,7 @@ impl Charge {
         // High-altitude glaciers and snowfields catch additional sky-charge from thin alpine air
         // and ridge winds even at mid-latitudes; active ice persisting at high elevation always
         // carries a non-zero alpine cold factor.
-        let wind_speed = wind
-            .and_then(|w| w(heart))
-            .map_or(0., |v| v[0].hypot(v[1]));
+        let wind_speed = wind.and_then(|w| w(heart)).map_or(0., |v| v[0].hypot(v[1]));
         let cold_factor = ((13. - air.temperature_c) / 18.).clamp(0.25, 1.);
         let alpine_boost = ((site.height - 1_100.) / 1_800.).clamp(0., 0.75) * cold_factor
             + ((wind_speed - 5.) / 12.).clamp(0., 0.4) * cold_factor;
@@ -205,9 +203,7 @@ fn charged(
     }
     let k = g.k();
     let body_scale = k.area(&body.geometry)?.sqrt();
-    let strip_m = (body_scale * 0.14)
-        .min(MELT_STRIP_M)
-        .max(g.mesh_m() * 1.2);
+    let strip_m = (body_scale * 0.14).min(MELT_STRIP_M).max(g.mesh_m() * 1.2);
     let strip = shore(
         k,
         &body.geometry,

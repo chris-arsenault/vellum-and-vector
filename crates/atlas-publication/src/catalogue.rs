@@ -11,6 +11,23 @@ pub use styles::{presets, style, Layer};
 
 /// A kind of feature as the layer it lies in and its kind there.
 pub type KindKey = (LayerId, &'static str);
+
+/// How publication composes a feature kind into the map's gazetteer and vector layers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum PublicationMode {
+    /// Kept in its product for downstream processes; not drawn on the map.
+    Reference,
+    /// Drawn as cartographic geometry without creating a named place.
+    Mapped,
+    /// Named as a place (or joined into a multi-patch place of `place_class`).
+    Named,
+    /// Both drawn as its own geometry and joined into a named place of `place_class`.
+    MappedAndNamed,
+    /// Describes another record rather than standing as its own feature.
+    Describes,
+}
+
 /// A kind of feature a map holds. A reader finds it under its layer, then its group.
 #[derive(Serialize, Deserialize, schemars::JsonSchema)]
 pub struct FeatureKindFacts {
@@ -26,6 +43,25 @@ pub struct FeatureKindFacts {
     /// definition authoring reads from the published feature types.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<KindSize>,
+    /// Single-point gazetteer treatment when declared directly on the vocabulary entry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub publication: Option<PublicationMode>,
+    /// Place class identifier when `publication` names a place (e.g. `"waterfall"`, `"gorge"`).
+    #[serde(
+        default,
+        rename = "placeClass",
+        skip_serializing_if = "str::is_empty",
+        deserialize_with = "atlas_catalogue::text"
+    )]
+    pub place_class: &'static str,
+    /// Place naming template containing `{word}` (e.g. `"{word} Falls"`, `"Mount {word}"`).
+    #[serde(
+        default,
+        rename = "namingPattern",
+        skip_serializing_if = "str::is_empty",
+        deserialize_with = "atlas_catalogue::text"
+    )]
+    pub naming_pattern: &'static str,
     /// Where it stands among its layer's kinds: its place in the vocabulary.
     #[serde(skip_deserializing)]
     pub rank: usize,
@@ -35,6 +71,10 @@ impl FeatureKindFacts {
     pub fn of(layer: &str, kind: &str) -> Option<&'static Self> {
         let layer = LayerId::of(layer)?;
         FEATURE_KINDS.find(|&(l, k)| (l, k).cmp(&(layer, kind)))
+    }
+    /// Formats a drawn word using this kind's single-point `naming_pattern`, if declared.
+    pub fn format_place_name(&self, word: &str) -> Option<String> {
+        (!self.naming_pattern.is_empty()).then(|| self.naming_pattern.replace("{word}", word))
     }
 }
 impl CatalogueItem for FeatureKindFacts {
@@ -297,9 +337,7 @@ mod tests {
             "spring",
             "waterfall",
             "cataract",
-            "cataract-step",
             "rapids",
-            "steep-reach",
             "floodplain",
             "alluvial-plain",
             "delta",
@@ -310,6 +348,17 @@ mod tests {
             assert!(delivered("rivers"), "{kind}");
             assert!(!delivered("geology"), "{kind}");
         }
+        assert!(FeatureKindFacts::of("rivers", "steep-reach").is_none());
+        assert!(FeatureKindFacts::of("rivers", "cataract-step").is_none());
+        let falls = FeatureKindFacts::of("rivers", "waterfall").unwrap();
+        assert_eq!(falls.publication, Some(PublicationMode::Named));
+        assert_eq!(falls.place_class, "waterfall");
+        assert_eq!(
+            falls.format_place_name("Southmere").as_deref(),
+            Some("Southmere Falls")
+        );
+        let rapids = FeatureKindFacts::of("rivers", "rapids").unwrap();
+        assert_eq!(rapids.publication, Some(PublicationMode::Mapped));
     }
     /// Kinds only the historical generator makes are never offered on a new map.
     #[test]

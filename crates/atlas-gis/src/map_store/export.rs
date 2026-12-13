@@ -44,7 +44,7 @@ impl dyn MapAccess + '_ {
 }
 fn geojson(feature: MapFeature) -> serde_json::Value {
     let mut properties = serde_json::Map::from_iter(feature.attributes);
-    let resolved = json!({"name":feature.name,"layerId":feature.layer_id,"spaceId":feature.space_id,"entityId":feature.entity_id,"placeId":feature.place_id,"kind":feature.kind,"typeId":feature.type_id,"catalog":feature.catalog,"footprint":feature.footprint,"profile":feature.profile,"roles":feature.roles,"relations":feature.relations,"causes":feature.causes});
+    let resolved = json!({"name":feature.name,"layerId":feature.layer_id,"spaceId":feature.space_id,"entityId":feature.entity_id,"placeId":feature.place_id,"kind":feature.kind,"typeId":feature.type_id,"catalog":feature.catalog,"footprint":feature.footprint,"relations":feature.relations,"causes":feature.causes});
     properties.extend(resolved.as_object().unwrap().clone());
     json!({"type":"Feature","id":feature.id,"geometry":feature.geometry,"properties":properties})
 }

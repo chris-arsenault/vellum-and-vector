@@ -335,8 +335,6 @@ fn shell_feature(
             coordinates: Position::xy(0.0, 0.0),
         },
         footprint: None,
-        profile: None,
-        roles: Vec::new(),
         attributes: BTreeMap::new(),
         relations: Vec::new(),
         causes: Vec::new(),

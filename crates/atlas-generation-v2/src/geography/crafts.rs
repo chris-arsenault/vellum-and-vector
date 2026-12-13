@@ -34,6 +34,9 @@ pub(super) fn languages(
         None
     } else {
         k.union_all(&land_geoms)?
+            .map(|u| k.overlay(&u, &d.outline, atlas_map::spatial::Overlay::Intersection))
+            .transpose()?
+            .flatten()
             .and_then(atlas_map::regions::polygon)
     };
     let detail = terrain.detail();

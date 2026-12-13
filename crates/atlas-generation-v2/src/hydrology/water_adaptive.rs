@@ -60,10 +60,10 @@ pub(super) fn refine_network(
     d: &Domain<'_>,
     ice: &IceGeography,
     c: &WaterControls,
-    (seed, inherited): (u64, usize),
+    (seed, _inherited): (u64, usize),
     water: &mut WaterNetwork,
 ) -> Result<(), String> {
-    if d.adaptive <= 1 || d.detail == Detail::Metric {
+    if d.adaptive <= 1 {
         return Ok(());
     }
     let reader = BedReader {
@@ -76,22 +76,20 @@ pub(super) fn refine_network(
             .transpose()?,
         seed,
     };
-    refine_all_courses(&reader, inherited, water)?;
-    attach_fine_reshaping(d, c, inherited, water);
+    refine_all_courses(&reader, water)?;
+    if d.detail != Detail::Metric {
+        attach_fine_reshaping(d, c, water);
+    }
     populate_triggers(d, water);
     Ok(())
 }
 
-fn refine_all_courses(
-    reader: &BedReader<'_>,
-    inherited: usize,
-    water: &mut WaterNetwork,
-) -> Result<(), String> {
+fn refine_all_courses(reader: &BedReader<'_>, water: &mut WaterNetwork) -> Result<(), String> {
     let d = reader.d;
-    if water.reaches.len() <= inherited {
+    if water.reaches.is_empty() {
         return Ok(());
     }
-    let order = trunk_first_order(&water.reaches, inherited);
+    let order = trunk_first_order(&water.reaches);
     // Pre-populate `settled` with ALL reaches (inherited + newly drawn) and update each
     // slot in-place so refining one reach can NEVER jump sideways across another reach.
     let mut settled = collect_all_reaches(d, &water.reaches)?;
@@ -101,7 +99,11 @@ fn refine_all_courses(
         .map(|l| Ok((d.kernel.bounds(&l.geometry)?, l.geometry.clone())))
         .collect::<Result<_, String>>()?;
     let octaves = d.adaptive.ilog2().min(5) as usize;
-    let floor_m = if d.detail == Detail::World { 350. } else { 35. };
+    let floor_m = match d.detail {
+        Detail::World => 350.,
+        Detail::Region => (0.12 * d.spacing).clamp(24., 120.),
+        Detail::Metric => (0.28 * d.spacing).clamp(10., 22.),
+    };
 
     for idx in order {
         if water.reaches[idx].pinned {
@@ -208,7 +210,7 @@ fn find_settled_geom(id: Id, settled: &[(Id, Bounds, Geometry)]) -> Option<Geome
         .map(|(_, _, g)| g.clone())
 }
 
-fn trunk_first_order(reaches: &[Reach], inherited: usize) -> Vec<usize> {
+fn trunk_first_order(reaches: &[Reach]) -> Vec<usize> {
     let id_to_idx: BTreeMap<Id, usize> =
         reaches.iter().enumerate().map(|(i, r)| (r.id, i)).collect();
     let depth = |start: usize| -> usize {
@@ -226,7 +228,7 @@ fn trunk_first_order(reaches: &[Reach], inherited: usize) -> Vec<usize> {
         }
         hops
     };
-    let mut indices: Vec<usize> = (inherited..reaches.len()).collect();
+    let mut indices: Vec<usize> = (0..reaches.len()).collect();
     indices.sort_by(|&a, &b| {
         depth(a)
             .cmp(&depth(b))
@@ -382,13 +384,16 @@ fn refine_single_path(
     octaves: usize,
     floor_m: f64,
 ) -> Result<Vec<Point>, String> {
+    let initial_len = path_length(&pts);
+    let initial_chord_m = initial_len / (pts.len().saturating_sub(1).max(1) as f64);
     let mut prev_h = f64::INFINITY;
     for pass in 1..=octaves {
         let len = path_length(&pts);
         if len <= floor_m * 2. {
             break;
         }
-        let target_h = ((reader.d.spacing * 0.35) / f64::from(1_u32 << pass))
+        let coarse_step = reader.d.spacing.max(initial_chord_m * 0.45);
+        let target_h = ((coarse_step * 0.35) / f64::from(1_u32 << pass))
             .max(floor_m)
             .max(len / 1_600.);
         if target_h >= prev_h * 0.8 {
@@ -399,7 +404,8 @@ fn refine_single_path(
         if spine.len() < 3 {
             break;
         }
-        let next = route_ribbon_thalweg(reader, &spine, stages_m, (pass, target_h))?;
+        let next =
+            route_ribbon_thalweg(reader, &spine, stages_m, (pass, target_h, initial_chord_m))?;
         let next = untangle_loops(&smooth_interior(&next));
         if next.len() < 2 || has_self_intersection(&next) {
             break;
@@ -450,11 +456,14 @@ fn route_ribbon_thalweg(
     reader: &BedReader<'_>,
     spine: &[Point],
     stages_m: [f64; 2],
-    (pass, h_k): (usize, f64),
+    (pass, h_k, initial_chord_m): (usize, f64, f64),
 ) -> Result<Vec<Point>, String> {
     let n = spine.len();
     let lat_step = if pass == 1 {
-        0.16 * reader.d.spacing
+        let base_half_w = 0.16 * reader.d.spacing * CENTER_NODE as f64;
+        let chord_half_w =
+            (0.30 * initial_chord_m).min(0.20 * crate::spatial::span(reader.d.bounds));
+        base_half_w.max(chord_half_w) / CENTER_NODE as f64
     } else {
         0.45 * h_k
     };
@@ -615,12 +624,7 @@ struct RiverChunk {
     segs: Vec<(Point, Point, SegMeta)>,
 }
 
-fn attach_fine_reshaping(
-    d: &Domain<'_>,
-    c: &WaterControls,
-    inherited: usize,
-    water: &mut WaterNetwork,
-) {
+fn attach_fine_reshaping(d: &Domain<'_>, c: &WaterControls, water: &mut WaterNetwork) {
     let Some(existing) = water.reshaping.as_mut() else {
         return;
     };
@@ -630,7 +634,7 @@ fn attach_fine_reshaping(
     } else {
         140.
     });
-    let chunks = build_corridor_chunks(d, &water.reaches[inherited..], base_m, patch_step);
+    let chunks = build_corridor_chunks(d, &water.reaches, base_m, patch_step);
     if chunks.is_empty() {
         return;
     }

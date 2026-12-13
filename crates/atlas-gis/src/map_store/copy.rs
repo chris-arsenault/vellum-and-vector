@@ -212,25 +212,16 @@ impl MapStore {
         self.db.execute("INSERT INTO map_sample_bounds SELECT d.row_id,b.min_x,b.max_x,b.min_y,b.max_y FROM imported.map_samples s JOIN map_samples d ON d.map_id=s.map_id AND d.revision=s.revision AND d.id=s.id JOIN imported.map_sample_bounds b ON b.row_id=s.row_id WHERE s.map_id=? AND s.revision=?", &values)?;
         self.copy_features(&values)
     }
-    /// Feature rows, their profiles, named roles, relations, and bounds.
+    /// Feature rows, their relations, and bounds.
     fn copy_features(&self, values: &[crate::sql::Value]) -> io::Result<()> {
         self.db.execute("INSERT INTO map_features(map_id,revision,id,space_id,layer_id,type_id,kind,name,entity_id,place_id,origin,map_only,geometry,footprint,attributes,catalog,causes) SELECT map_id,revision,id,space_id,layer_id,type_id,kind,name,entity_id,place_id,origin,map_only,geometry,footprint,attributes,catalog,causes FROM imported.map_features WHERE map_id=? AND revision=?", values)?;
         self.db.execute(
             "INSERT INTO map_relations SELECT * FROM imported.map_relations WHERE map_id=? AND revision=?",
             values,
         )?;
-        self.db.execute(
-            "INSERT INTO map_feature_profiles SELECT * FROM imported.map_feature_profiles WHERE map_id=? AND revision=?",
-            values,
-        )?;
-        self.db.execute(
-            "INSERT INTO map_feature_roles(map_id,revision,feature_id,ordinal,role_name,role_kind,geometry,uncertainty_m,characteristic_m,reach_m,strength,clustering,course_id,product,channel,bound_west,bound_south,bound_east,bound_north) SELECT map_id,revision,feature_id,ordinal,role_name,role_kind,geometry,uncertainty_m,characteristic_m,reach_m,strength,clustering,course_id,product,channel,bound_west,bound_south,bound_east,bound_north FROM imported.map_feature_roles WHERE map_id=? AND revision=?",
-            values,
-        )?;
         for bounds in ["map_feature_bounds", "map_footprint_bounds"] {
             self.db.execute(&format!("INSERT INTO {bounds} SELECT d.row_id,b.min_x,b.max_x,b.min_y,b.max_y FROM imported.map_features s JOIN map_features d ON d.map_id=s.map_id AND d.revision=s.revision AND d.id=s.id JOIN imported.{bounds} b ON b.row_id=s.row_id WHERE s.map_id=? AND s.revision=?"), values)?;
         }
-        self.db.execute("INSERT INTO map_role_bounds SELECT d.row_id,b.min_x,b.max_x,b.min_y,b.max_y FROM imported.map_feature_roles s JOIN map_feature_roles d ON d.map_id=s.map_id AND d.revision=s.revision AND d.feature_id=s.feature_id AND d.ordinal=s.ordinal JOIN imported.map_role_bounds b ON b.row_id=s.row_id WHERE s.map_id=? AND s.revision=?", values)?;
         Ok(())
     }
     /// Replace this catalog's copy of an authored revision with the imported one: its

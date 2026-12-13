@@ -30,6 +30,7 @@ pub use ice::*;
 pub use network::*;
 pub use reshaping::*;
 pub use water::WaterControls;
+pub use waterfalls::{CascadeDomain, CascadeLedge};
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct HydroClimate {
@@ -76,6 +77,18 @@ pub struct Domain<'a> {
     pub sample: Box<dyn Fn(Point) -> Result<Site, String> + 'a>,
 }
 impl<'a> Domain<'a> {
+    /// Physical scale context of this domain (`spacing_m`, `finest_m`, `frame_area_km2`, `band`),
+    /// used to parameterize discovery and physical shaping continuously without `Detail` buckets.
+    pub fn scale_context(&self) -> crate::scale::ScaleContext {
+        crate::scale::ScaleContext::from_sampling(
+            self.bounds,
+            self.spacing,
+            self.adaptive,
+            self.detail == Detail::Metric,
+            self.detail != Detail::World,
+        )
+    }
+
     pub fn new(
         k: &'a dyn SpatialKernel,
         terrain: &'a Terrain,
@@ -109,11 +122,7 @@ impl<'a> Domain<'a> {
         let evaluator = std::rc::Rc::new(terrain.evaluator(k)?);
         let bed = evaluator.clone();
         let fine_eval = evaluator.clone();
-        let adaptive = if metric {
-            1
-        } else {
-            terrain.adaptive_multiplier()
-        };
+        let adaptive = terrain.adaptive_multiplier();
         let finest_fidelity = (fidelity / f64::from(adaptive.max(1))).max(0.1);
         let world = terrain.coordinates();
         let coasts = std::rc::Rc::new(terrain.continents.index_for(k, world, terrain.frame)?);
@@ -316,9 +325,9 @@ impl HydroFeature {
     /// with the land and coasts, the rest with the landforms.
     fn subject(&self) -> &'static str {
         match self.kind.as_str() {
-            "river" | "stream" | "spring" | "waterfall" | "cataract" | "cataract-step"
-            | "rapids" | "steep-reach" | "floodplain" | "alluvial-plain" | "alluvial-fan"
-            | "delta" | "estuary" | "distributary" | "drowned-valley" => "rivers",
+            "river" | "stream" | "spring" | "waterfall" | "cataract" | "rapids" | "floodplain"
+            | "alluvial-plain" | "alluvial-fan" | "delta" | "estuary" | "distributary"
+            | "drowned-valley" => "rivers",
             "lake" | "pool" | "salt-pan" | "lake-flat" | "pluvial-lake-bed" | "old-shoreline" => {
                 "lakes"
             }

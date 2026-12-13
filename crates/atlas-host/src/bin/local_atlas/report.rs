@@ -1113,9 +1113,7 @@ fn draw_hydrology_feature(canvas: &mut Canvas, kind: &str, geometry: &Geometry) 
             }
         }
         "cataract" => canvas.outline(geometry, 0., 2.8, "#0284c7"),
-        "cataract-step" => canvas.outline(geometry, 0., 2.0, "#7dd3fc"),
         "rapids" => canvas.outline(geometry, 0., 2.0, "#38bdf8"),
-        "steep-reach" => {}
         "delta" | "estuary" | "spring" => canvas.mark(geometry, 3.5, "#1d4ed8"),
         _ => {
             canvas.fill(geometry, &kind_colour(kind), None);
@@ -1292,8 +1290,6 @@ mod tests {
                 ]],
             },
             footprint: None,
-            profile: None,
-            roles: Vec::new(),
             attributes: attributes
                 .iter()
                 .map(|(k, v)| ((*k).to_owned(), v.clone()))

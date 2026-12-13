@@ -3,11 +3,9 @@ use atlas_gis::{
     sql::Database,
 };
 use atlas_map::{
-    AuthoringLevel, Bounds, Commitment, DimensionResolution, FeatureAuthority, GeographicProfile,
-    Geometry, Id, LayerCatalog, LayerSource, MapDescriptor, MapFeature, MapFeatureCatalog,
-    MapFeatureType, MapLayer, MapRelation, NamedRole, PopulationAccounting, Position,
-    PublicationBatch, PublishedAsset, Publisher, ResolutionDimension, ResolutionState,
-    SpatialRoleKind, VectorSource,
+    regions::as_region, Bounds, Geometry, Id, LayerCatalog, LayerSource, MapDescriptor, MapFeature,
+    MapFeatureCatalog, MapFeatureType, MapLayer, MapRelation, Position, PublicationBatch,
+    PublishedAsset, Publisher, VectorSource,
 };
 use serde_json::json;
 use std::{collections::BTreeMap, rc::Rc};
@@ -56,7 +54,7 @@ fn test_map() -> MapDescriptor {
                 path: vec!["Landforms".into()],
                 count: 1,
                 geometries: vec![],
-                footprints: false,
+                footprints: true,
                 true_size: None,
                 magic_depiction: None,
             }],
@@ -75,116 +73,30 @@ fn test_map() -> MapDescriptor {
 }
 
 #[test]
-fn gis_round_trips_geographic_profile_named_roles_and_captures_off_map_influence() {
+fn lean_gis_round_trips_place_id_footprint_and_semantic_relations() {
     let mut store = MapStore::open_database(Rc::new(Database::open(":memory:").unwrap())).unwrap();
     let map = test_map();
-    let subject_id = id("mount-caldera-subject");
-    let river_id = id("great-river");
+    let place_id = id("mount-caldera-place");
+    let province_id = id("volcanic-province");
     let volcano_id = id("mount-caldera-record");
 
-    let profile = GeographicProfile::new(
-        Commitment::Distribution {
-            accounting: PopulationAccounting::WholePopulation,
-        },
-        ResolutionState {
-            existence: DimensionResolution::Determined,
-            location: DimensionResolution::Determined,
-            extent: DimensionResolution::Approximate,
-            structure: DimensionResolution::Open,
-            composition: DimensionResolution::Open,
-            relationships: DimensionResolution::Determined,
-        },
-        FeatureAuthority::generated()
-            .with_dimension(ResolutionDimension::Existence, AuthoringLevel::Required)
-            .with_dimension(ResolutionDimension::Location, AuthoringLevel::Pinned),
-    );
-
-    let edifice_poly = Geometry::Polygon {
+    // Volcano summit sits at x=-10_000, while its edifice apron footprint extends east to x=+12_000.
+    let apron = as_region(Geometry::Polygon {
         coordinates: vec![vec![
-            Position::xy(-12_000., -2_000.),
-            Position::xy(-12_000., 2_000.),
-            Position::xy(-8_000., 2_000.),
-            Position::xy(-8_000., -2_000.),
-            Position::xy(-12_000., -2_000.),
+            Position::xy(-25_000., -15_000.),
+            Position::xy(-25_000., 15_000.),
+            Position::xy(12_000., 15_000.),
+            Position::xy(12_000., -15_000.),
+            Position::xy(-25_000., -15_000.),
         ]],
-    };
-    let roles = vec![
-        NamedRole::new(
-            "center",
-            SpatialRoleKind::Locus {
-                position: Position::xy(-10_000., 0.),
-                uncertainty_m: Some(1_500.),
-            },
-        ),
-        NamedRole::new(
-            "summit",
-            SpatialRoleKind::Site {
-                position: Position::xy(-10_000., 0.),
-            },
-        ),
-        NamedRole::new(
-            "edifice",
-            SpatialRoleKind::Body {
-                geometry: edifice_poly.clone(),
-                characteristic_m: 4_000.,
-            },
-        ),
-        NamedRole::new(
-            "belt",
-            SpatialRoleKind::Region {
-                geometry: edifice_poly,
-            },
-        ),
-        NamedRole::new(
-            "fissure-axis",
-            SpatialRoleKind::Course {
-                geometry: Geometry::LineString {
-                    coordinates: vec![Position::xy(-11_000., 0.), Position::xy(-9_000., 0.)],
-                },
-                course_id: Some(river_id),
-            },
-        ),
-        NamedRole::new(
-            "fissures",
-            SpatialRoleKind::Network {
-                geometry: Geometry::MultiLineString {
-                    coordinates: vec![vec![Position::xy(-11_000., 0.), Position::xy(-9_000., 0.)]],
-                },
-            },
-        ),
-        // Geothermal reach extends 25 km east into x in [0, 20_000]!
-        NamedRole::new(
-            "geothermal",
-            SpatialRoleKind::Influence {
-                origin: Geometry::Point {
-                    coordinates: Position::xy(-10_000., 0.),
-                },
-                reach_m: 25_000.,
-                strength: 0.9,
-            },
-        ),
-        NamedRole::new(
-            "vent-spacing",
-            SpatialRoleKind::Spacing {
-                characteristic_m: 3_000.,
-                clustering: 0.65,
-            },
-        ),
-        NamedRole::new(
-            "heat-band",
-            SpatialRoleKind::FieldRef {
-                product: "magic-fire".into(),
-                channel: "warmth".into(),
-                bounds: Bounds(-20_000., -10_000., 0., 10_000.),
-            },
-        ),
-    ];
+    })
+    .unwrap();
 
     let volcano = MapFeature {
         id: volcano_id,
         space_id: id("surface"),
         entity_id: None,
-        place_id: Some(subject_id),
+        place_id: Some(place_id),
         layer_id: "vector:geology".into(),
         name: Some("Mount Caldera".into()),
         kind: "volcano".into(),
@@ -197,15 +109,13 @@ fn gis_round_trips_geographic_profile_named_roles_and_captures_off_map_influence
         geometry: Geometry::Point {
             coordinates: Position::xy(-10_000., 0.),
         },
-        footprint: None,
-        profile: Some(profile.clone()),
-        roles: roles.clone(),
+        footprint: Some(apron.clone()),
         attributes: BTreeMap::new(),
         relations: vec![MapRelation {
-            target_id: river_id,
+            target_id: province_id,
             target_map_id: None,
-            target_name: "Great River".into(),
-            kind: "manifestationOf".into(),
+            target_name: "Cinder Belt".into(),
+            kind: "partOf".into(),
         }],
         causes: vec!["landforms".into()],
     };
@@ -230,59 +140,46 @@ fn gis_round_trips_geographic_profile_named_roles_and_captures_off_map_influence
         .unwrap();
     store.finish(&map.reference).unwrap();
 
-    // Child window lies wholly east of Mount Caldera (x in [5_000, 25_000]), so the volcano's
-    // primary point geometry at x=-10_000 is OFF-MAP, while its 25 km geothermal Influence reaches
-    // x=+15_000 inside the child frame!
-    let child_window = Bounds(5_000., -5_000., 25_000., 5_000.);
+    let eastern_window = Bounds(5_000., -5_000., 25_000., 5_000.);
 
-    let without_roles = store
+    let geometry_only = store
         .features(
             &map.reference,
             &FeatureQuery {
                 space_id: id("surface"),
-                bounds: Some(child_window),
-                include_roles: false,
+                bounds: Some(eastern_window),
+                footprints: false,
                 ..Default::default()
             },
         )
         .unwrap();
     assert!(
-        without_roles.items.is_empty(),
-        "geometry-only query should not match off-map center"
+        geometry_only.items.is_empty(),
+        "geometry-only query should not match off-window summit point"
     );
 
-    let with_roles = store
+    let with_footprints = store
         .features(
             &map.reference,
             &FeatureQuery {
                 space_id: id("surface"),
-                bounds: Some(child_window),
-                include_roles: true,
+                bounds: Some(eastern_window),
+                footprints: true,
                 ..Default::default()
             },
         )
         .unwrap();
-    assert_eq!(
-        with_roles.items.len(),
-        1,
-        "include_roles spatial query must capture off-map volcano whose Influence enters child frame"
-    );
-    let loaded = &with_roles.items[0];
-    assert_eq!(
-        loaded.entity_id, None,
-        "entity_id stays reserved for MapEntity references"
-    );
-    assert_eq!(loaded.place_id, Some(subject_id));
-    assert_eq!(loaded.geographic_id(), subject_id);
-    assert_eq!(loaded.profile.as_ref(), Some(&profile));
-    assert_eq!(loaded.roles, roles);
-    assert!(loaded.role("geothermal").is_some());
+    assert_eq!(with_footprints.items.len(), 1);
+    let loaded = &with_footprints.items[0];
+    assert_eq!(loaded.entity_id, None);
+    assert_eq!(loaded.place_id, Some(place_id));
+    assert_eq!(loaded.geographic_id(), place_id);
+    assert_eq!(loaded.footprint.as_ref(), Some(&apron));
     assert_eq!(loaded.relations.len(), 1);
-    assert_eq!(loaded.relations[0].kind, "manifestationOf");
+    assert_eq!(loaded.relations[0].kind, "partOf");
 
-    // Verify map_store::copy_from preserves profiles, named roles, and role spatial index!
     let src_path =
-        std::env::temp_dir().join(format!("vellum-geo-src-{}.sqlite", std::process::id()));
+        std::env::temp_dir().join(format!("vellum-geo-lean-{}.sqlite", std::process::id()));
     let _ = std::fs::remove_file(&src_path);
     let mut disk_store =
         MapStore::open_database(Rc::new(Database::open(src_path.to_str().unwrap()).unwrap()))
@@ -311,13 +208,14 @@ fn gis_round_trips_geographic_profile_named_roles_and_captures_off_map_influence
             &map.reference,
             &FeatureQuery {
                 space_id: id("surface"),
-                bounds: Some(child_window),
-                include_roles: true,
+                bounds: Some(eastern_window),
+                footprints: true,
                 ..Default::default()
             },
         )
         .unwrap();
     assert_eq!(copied_hits.items.len(), 1);
-    assert_eq!(copied_hits.items[0].profile.as_ref(), Some(&profile));
-    assert_eq!(copied_hits.items[0].roles, roles);
+    assert_eq!(copied_hits.items[0].place_id, Some(place_id));
+    assert_eq!(copied_hits.items[0].footprint.as_ref(), Some(&apron));
+    assert_eq!(copied_hits.items[0].relations[0].kind, "partOf");
 }

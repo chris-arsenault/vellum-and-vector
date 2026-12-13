@@ -376,8 +376,8 @@ fn records(
         let relations = subject
             .relations
             .iter()
-            .flat_map(|rel| {
-                rel.to_map_relations(&|target| {
+            .map(|rel| {
+                rel.to_map_relation(&|target| {
                     resolved_names
                         .get(&target)
                         .cloned()
@@ -385,6 +385,11 @@ fn records(
                 })
             })
             .collect();
+        let footprint = subject
+            .footprint
+            .as_ref()
+            .and_then(|g| atlas_map::regions::polygon(g.clone()))
+            .and_then(|g| atlas_map::regions::as_region(g).ok());
         rows.push(MapFeature {
             id,
             space_id: map.primary_space_id,
@@ -400,9 +405,7 @@ fn records(
                 map_only: false,
             },
             geometry,
-            footprint: None,
-            profile: subject.profile,
-            roles: subject.roles,
+            footprint,
             attributes: attributes.into_iter().collect(),
             relations,
             causes: vec![g.products[owner].id.to_string()],
@@ -627,45 +630,16 @@ fn record_forms(
         atlas_generation_v2::resolution::SubjectMeta,
     ) -> Result<(), String>,
 ) -> Result<(), String> {
-    use atlas_generation_v2::resolution::{
-        Commitment, DimensionResolution, FeatureAuthority, GeographicProfile, NamedRole, Relation,
-        ResolutionState, SpatialRoleKind, SubjectMeta,
-    };
+    use atlas_generation_v2::resolution::{SemanticRelation, SubjectMeta};
     for f in &g.forms()?.forms {
         let facts = form_facts(f, surface, fidelity)?;
         let geom = f.geometry();
-        let mut subject = SubjectMeta::default()
-            .with_place_id(f.id)
-            .with_profile(GeographicProfile::new(
-                Commitment::Established,
-                ResolutionState::coarse_landmark(
-                    DimensionResolution::Approximate,
-                    DimensionResolution::Open,
-                ),
-                if f.pinned {
-                    FeatureAuthority::pinned()
-                } else {
-                    FeatureAuthority::generated()
-                },
-            ))
-            .with_role(NamedRole::new(
-                "center",
-                SpatialRoleKind::Locus {
-                    position: Position::XY(f.center),
-                    uncertainty_m: None,
-                },
-            ));
+        let mut subject = SubjectMeta::default().with_place_id(f.id);
         if matches!(
             geom,
             Geometry::Polygon { .. } | Geometry::MultiPolygon { .. }
         ) {
-            subject = subject.with_role(NamedRole::new(
-                "edifice",
-                SpatialRoleKind::Body {
-                    geometry: geom.clone(),
-                    characteristic_m: (f.length.hypot(f.width)).max(1.),
-                },
-            ));
+            subject = subject.with_footprint(geom.clone());
         }
         add(
             f.id,
@@ -682,30 +656,12 @@ fn record_forms(
         let Some((point, height, prominence)) = summits.of(f) else {
             continue;
         };
-        let summit_subject = SubjectMeta::default()
-            .with_place_id(f.id)
-            .with_profile(GeographicProfile::new(
-                Commitment::Established,
-                ResolutionState {
-                    existence: DimensionResolution::Determined,
-                    location: DimensionResolution::Determined,
-                    extent: DimensionResolution::Open,
-                    structure: DimensionResolution::Open,
-                    composition: DimensionResolution::Open,
-                    relationships: DimensionResolution::Determined,
-                },
-                FeatureAuthority::generated(),
-            ))
-            .with_role(NamedRole::new(
-                "summit",
-                SpatialRoleKind::Site {
-                    position: Position::XY(point),
-                },
-            ))
-            .with_relation(Relation::RepresentationOf {
+        let summit_subject = SubjectMeta::default().with_place_id(f.id).with_relation(
+            SemanticRelation::RepresentationOf {
                 subject: f.id,
                 role: "summit".into(),
-            });
+            },
+        );
         add(
             Id::v5(f.id, b"summit"),
             "geology",
@@ -1436,8 +1392,6 @@ mod tests {
                 coordinates: Position::XY([0., 0.]),
             },
             footprint: None,
-            profile: None,
-            roles: Vec::new(),
             attributes: BTreeMap::new(),
             relations: vec![],
             causes: vec![],

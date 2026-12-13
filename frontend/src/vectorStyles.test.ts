@@ -229,3 +229,23 @@ it("renders terrain-carved local magic formations with craft colour and readable
   expect(rendered.getText()?.getText()).toBe("Ember spring");
   expect(rendered.getZIndex()).toBeGreaterThan(30);
 });
+
+it("suppresses ordinal fallback labels on unnamed and subordinate water features", () => {
+  const rivers = { ...layer, layerId: "vector:rivers", color: "#3878b0", labels: true };
+  const subordinateFalls: RenderFeature = {
+    ...river([]),
+    name: "Waterfalls 536",
+    kind: "waterfall",
+    layerId: "rivers",
+    attributes: { dropMetres: 24, nameStatus: "label" },
+  };
+  const namedFalls: RenderFeature = {
+    ...subordinateFalls,
+    name: "Namso Falls",
+    attributes: { dropMetres: 120, place: "waterfall" },
+  };
+  const subStyles = featureStyle(subordinateFalls, rivers, 10) as Style[];
+  const namedStyles = featureStyle(namedFalls, rivers, 10) as Style[];
+  expect(subStyles.every((s) => !s.getText())).toBe(true);
+  expect(namedStyles.some((s) => s.getText()?.getText() === "Namso Falls")).toBe(true);
+});

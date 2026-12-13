@@ -1,1097 +1,365 @@
 use super::*;
-use crate::{chance::Chance, forming::Edge, spatial::Point};
-use atlas_gis::geometry::NativeGeos;
-use atlas_map::{
-    regions::rectangle,
-    spatial::{Predicate, SpatialKernel},
-    Bounds, Geometry, Id, Position,
+use crate::{
+    forming::Edge,
+    landforms::Shape,
+    scale::{Quality, Scale, ScaleContext},
+    store::MemoryStore,
 };
+use atlas_gis::geometry::NativeGeos;
+use atlas_map::{spatial::SpatialKernel, Bounds, Geometry, Id, Position};
 use atlas_publication::identity::Lineage;
+use serde::{Deserialize, Serialize};
 
-fn poly_rect(w: f64, s: f64, e: f64, n: f64) -> Geometry {
-    rectangle(Bounds(w, s, e, n))
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct TestDomain {
+    power: f64,
 }
 
-fn line(pts: &[Point]) -> Geometry {
-    Geometry::LineString {
-        coordinates: pts.iter().copied().map(Position::XY).collect(),
-    }
+fn test_scale(frame: Bounds, regional: bool) -> ScaleContext {
+    ScaleContext::of(
+        frame,
+        Scale {
+            quality: Quality::Standard,
+            level: if regional { 2 } else { 0 },
+            adaptive: None,
+        },
+        None,
+        regional,
+        None,
+    )
 }
 
-fn diamond_body(center: Point, half_x: f64, half_y: f64) -> Body {
-    let geom = Geometry::Polygon {
+#[test]
+fn subject_set_persists_in_bytestore_and_slices_off_map_influence_and_body() {
+    let volcano_id = Id::from_name("off-map-volcano");
+    let summit = Geometry::Point {
+        coordinates: Position::XY([-12_000., 0.]),
+    };
+    let apron = Geometry::Polygon {
         coordinates: vec![vec![
-            Position::xy(center[0], center[1] - half_y),
-            Position::xy(center[0] + half_x, center[1]),
-            Position::xy(center[0], center[1] + half_y),
-            Position::xy(center[0] - half_x, center[1]),
-            Position::xy(center[0], center[1] - half_y),
+            Position::XY([-22_000., -10_000.]),
+            Position::XY([-22_000., 10_000.]),
+            Position::XY([4_000., 10_000.]),
+            Position::XY([4_000., -10_000.]),
+            Position::XY([-22_000., -10_000.]),
         ]],
     };
-    Body::new(geom, (2. * half_x * half_y).sqrt())
+    let roles = RoleSet::default()
+        .with_locus([-12_000., 0.], 1_000.)
+        .with_body(Body::new(apron, 13_000.).with_parent_baked(true))
+        .with_influence(Influence::new([-12_000., 0.], 28_000., 0.9));
+    let subject =
+        Subject::new(volcano_id, "volcano", summit, TestDomain { power: 95. }).with_roles(roles);
+
+    let store = std::sync::Arc::new(MemoryStore::default());
+    let set = SubjectSet::from_subjects(vec![subject]);
+    set.write_to(store.as_ref(), "test/volcanoes").unwrap();
+
+    // Child window sits wholly east of the summit (`x = -12_000`) and east of the apron (`x = 4_000`),
+    // but inside the 28 km geothermal `Influence` (`reaches x = +16_000`).
+    let child_frame = Bounds(6_000., -5_000., 20_000., 5_000.);
+    let sliced =
+        SubjectSet::<TestDomain>::load_from(store, "test/volcanoes", Some(child_frame)).unwrap();
+    assert_eq!(sliced.len(), 1);
+    let captured = sliced.get(volcano_id).unwrap().unwrap();
+    assert!(captured.roles.body.as_ref().unwrap().parent_baked);
+    assert!(captured.roles.influences[0].weight_at([8_000., 0.]) > 0.1);
 }
 
 #[test]
-fn independent_six_dimension_resolution_authority_and_named_roles_project_to_gis() {
-    let river = Id::from_name("great-trunk");
-    let stretch = CourseStretch::new(river, line(&[[10_000., 0.], [14_000., 0.]]));
-    let world_falls = Established::generated(Id::from_name("niagara-falls"), stretch.clone())
-        .with_resolution(coarse_course_landmark_state())
-        .with_authority(
-            FeatureAuthority::generated()
-                .with_dimension(ResolutionDimension::Existence, AuthoringLevel::Required),
-        );
-
-    let profile = world_falls.profile();
-    assert_eq!(profile.commitment, Commitment::Established);
-    assert_eq!(
-        profile.resolution.existence,
-        DimensionResolution::Determined
-    );
-    assert_eq!(
-        profile.resolution.location,
-        DimensionResolution::Approximate
-    );
-    assert_eq!(profile.resolution.structure, DimensionResolution::Open);
-    assert!(profile.authority.is_locked(ResolutionDimension::Existence));
-    assert!(!profile.authority.is_locked(ResolutionDimension::Structure));
-
-    let meta = SubjectMeta::default()
-        .with_place_id(world_falls.id)
-        .with_profile(profile)
-        .with_role(Locus::within([12_000., 0.], 2_000.).to_named_role("approximate-drop"))
-        .with_role(stretch.to_named_role("reach-stretch"))
-        .with_role(
-            Influence::new(
-                world_falls.id,
-                Geometry::Point {
-                    coordinates: Position::xy(12_000., 0.),
-                },
-                3_000.,
-                0.85,
-            )
-            .to_named_role("mist"),
-        );
-    assert_eq!(meta.place_id, Some(world_falls.id));
-    assert_eq!(meta.roles.len(), 3);
-}
-
-#[test]
-fn radius_test_separates_locus_influence_and_spacing() {
+fn refine_subjects_preserves_place_id_within_slack_reprojects_meanders_and_discounts_whole_population(
+) {
     let k = NativeGeos::new(0.01).unwrap();
-    let locus = Locus::within([1000., 2000.], 500.);
-    assert_eq!(locus.capture_bounds(), Bounds(500., 1500., 1500., 2500.));
-    assert!(locus.accepts(&k, [1300., 2000.], 10.).unwrap());
-    assert!(!locus.accepts(&k, [1600., 2000.], 10.).unwrap());
+    let river_id = Id::from_name("great-river");
+    let falls_id = Id::from_name("southmere-falls");
+    let belt_id = Id::from_name("volcanic-belt");
 
-    let inf = Influence::new(
-        Id::from_name("off-map-volcano"),
+    // Parent waterfall sits on a straight chord at (5_000, 0) with 1_200 m slack.
+    let parent_falls = Subject::new(
+        falls_id,
+        "waterfall",
         Geometry::Point {
-            coordinates: Position::XY([0., 0.]),
+            coordinates: Position::XY([5_000., 0.]),
         },
-        50_000.,
-        1.0,
-    );
-    assert_eq!(
-        inf.capture_bounds(&k).unwrap(),
-        Bounds(-50_000., -50_000., 50_000., 50_000.)
-    );
-    assert!(inf.distance_within(&k, [30_000., 0.]).unwrap().is_some());
-    assert!(inf.distance_within(&k, [60_000., 0.]).unwrap().is_none());
+        TestDomain { power: 40. },
+    )
+    .with_anchor(CarrierAnchor::course_point(river_id, 0.5))
+    .with_slack(1_200.);
 
-    let regular = Spacing::new(1000., 0.0);
-    let clustered = Spacing::new(1000., 0.7);
-    assert!(clustered.min_separation(200., 200.) < regular.min_separation(200., 200.));
-}
+    // Parent distribution with WholePopulation budget = 100 covering the whole frame.
+    let belt_poly = atlas_map::regions::rectangle(Bounds(0., -5_000., 12_000., 5_000.));
+    let parent_belt = Subject::new(
+        belt_id,
+        "volcanic-field",
+        belt_poly.clone(),
+        TestDomain { power: 100. },
+    )
+    .with_roles(RoleSet::default().with_distribution(DistributionRole {
+        support: belt_poly,
+        characteristic_spacing_m: 3_000.,
+        accounting: PopulationAccounting::WholePopulation,
+        total_budget: 100.,
+    }));
 
-#[test]
-fn keeping_parent_beats_moving_its_name_on_courses_and_2d_loci() {
-    let k = NativeGeos::new(0.01).unwrap();
-    let lineage = Lineage::of_world(101).refined(b"province-a");
+    let parent_set = SubjectSet::from_subjects(vec![parent_falls, parent_belt]);
 
-    // --- 1. Course stretch: parent waterfall's own peak disappears ---
-    let river = Id::from_name("rim-test-river");
-    let parent_fall_id = Id::from_name("old-falls");
-    let established_course = vec![Established::generated(
-        parent_fall_id,
-        CourseStretch::new(river, line(&[[1_000., 0.], [4_000., 0.]])),
-    )];
-    // Two neighbors remain: one on the far outer rim [3_600..4_000] (midpoint 3_800, outside the
-    // parent's central core [1_750..3_250]) and one across a gap [4_300..4_700].
-    let course_cands = vec![
-        CourseStretch::new(river, line(&[[3_600., 0.], [4_000., 0.]])),
-        CourseStretch::new(river, line(&[[4_300., 0.], [4_700., 0.]])),
-    ];
-    let course_cb = CourseRefineCallbacks {
-        parent_stretch: &|s: &CourseStretch| s.clone(),
-        cand_stretch: &|s: &CourseStretch| s.clone(),
-        on_match: &|_, c| RefinedSubject::new(c.clone(), ResolutionState::determined()),
-        on_retain: &|p| Some(RefinedSubject::new(p.subject.clone(), p.resolution)),
-        on_discover: &|_, c| RefinedSubject::new(c.clone(), coarse_course_landmark_state()),
+    // Child river meanders south to y = -350 at x = 5_000, and has a stronger distant drop at x = 9_500.
+    let child_river = Geometry::LineString {
+        coordinates: vec![
+            Position::XY([0., 0.]),
+            Position::XY([5_000., -350.]),
+            Position::XY([10_000., 0.]),
+        ],
     };
-    let course_out = refine_course_commitments(
+    let near_cand = Candidate {
+        kind: "waterfall".into(),
+        cause_id: river_id,
+        geometry: Geometry::Point {
+            coordinates: Position::XY([5_150., -340.]),
+        },
+        anchor: CarrierAnchor::course_point(river_id, 0.51),
+        roles: RoleSet::default().with_locus([5_150., -340.], 120.),
+        salience: Salience::Landmark,
+        decomposable: false,
+        magnitude: 38.,
+        clearance_m: 1_000.,
+        domain: TestDomain { power: 38. },
+    };
+    let distant_bigger_cand = Candidate {
+        kind: "waterfall".into(),
+        cause_id: river_id,
+        geometry: Geometry::Point {
+            coordinates: Position::XY([9_500., -18.]),
+        },
+        anchor: CarrierAnchor::course_point(river_id, 0.95),
+        roles: RoleSet::default().with_locus([9_500., -18.], 120.),
+        salience: Salience::Landmark,
+        decomposable: false,
+        magnitude: 75.,
+        clearance_m: 1_000.,
+        domain: TestDomain { power: 75. },
+    };
+
+    let frame = Bounds(0., -5_000., 12_000., 5_000.);
+    let course_lookup = |cid: Id| (cid == river_id).then(|| child_river.clone());
+    let spec = ProgressiveSpec {
+        lineage: Lineage::of_world(11).refined(b"province"),
+        scale: test_scale(frame, true),
+        tag: "cascade",
+        carriers: CarrierLookup {
+            course: Some(&course_lookup),
+            body: None,
+        },
+        landmark_magnitude: 25.,
+        discovery_floor: 15.,
+        course_pad_frac: 0.04,
+        merge_domain: None,
+        decompose: None,
+    };
+
+    let out = refine_subjects(
         &k,
-        RefineScope {
-            lineage,
-            scope_id: river,
-            tag: "waterfall",
-        },
-        &established_course,
-        &course_cands,
-        StretchTolerance {
-            snap_m: 150.,
-            corridor_m: 200.,
-        },
-        &course_cb,
+        Some(&parent_set),
+        Vec::new(),
+        vec![near_cand, distant_bigger_cand],
+        &spec,
     )
     .unwrap();
-    let retained = course_out
+
+    // Inherited falls kept its place_id near (5_150, -340) instead of teleporting to x = 9_500,
+    // and the distant drop was discovered as a second distinct waterfall!
+    let kept = out
+        .records
         .iter()
-        .find(|r| r.established.id == parent_fall_id)
-        .expect("parent waterfall must be retained in place");
-    assert_eq!(retained.origin, RefinementOrigin::RetainedParent);
-    assert_eq!(
-        course_out
+        .find(|r| r.subject.place_id == falls_id)
+        .expect("inherited waterfall preserved");
+    assert!((kept.subject.locus_point()[0] - 5_150.).abs() < 1.);
+    assert!((kept.subject.locus_point()[1] - (-340.)).abs() < 1.);
+    assert!(
+        out.records
             .iter()
-            .filter(|r| r.origin == RefinementOrigin::Discovered)
-            .count(),
-        2,
-        "rim and gap neighbors must become fresh discoveries, never stealing parent ID"
+            .filter(|r| r.subject.kind == "waterfall")
+            .count()
+            == 2
     );
-
-    // --- 2. 2D Loci (volcano / ward): outer-rim and off-site neighbors cannot steal parent name ---
-    let scope_id = Id::from_name("volcanic-province");
-    let approx_volcano_id = Id::from_name("mount-cinder");
-    let pinned_ward_id = Id::from_name("sanctuary-ward");
-    let established_sites = vec![
-        Established::generated(approx_volcano_id, Locus::within([5_000., 5_000.], 1_000.)),
-        Established::pinned(pinned_ward_id, Locus::exact([9_000., 5_000.])),
-    ];
-    let locus_cb = LocusRefineCallbacks {
-        parent_locus: &|l: &Locus| *l,
-        cand_point: &|p: &Point| *p,
-        on_match: &|_, &pt| RefinedSubject::new(Locus::exact(pt), ResolutionState::determined()),
-        on_retain: &|p| Some(RefinedSubject::new(p.subject, p.resolution)),
-        on_discover: &|_, &pt| RefinedSubject::new(Locus::exact(pt), coarse_site_landmark_state()),
-    };
-    let site_out = refine_locus_commitments(
-        &k,
-        RefineScope {
-            lineage,
-            scope_id,
-            tag: "site",
-        },
-        &established_sites,
-        &[[5_700., 5_000.], [9_260., 5_000.]],
-        150.,
-        &locus_cb,
-    )
-    .unwrap();
-    for parent_id in [approx_volcano_id, pinned_ward_id] {
-        let entry = site_out
-            .iter()
-            .find(|r| r.established.id == parent_id)
-            .unwrap();
-        assert_eq!(entry.origin, RefinementOrigin::RetainedParent);
-    }
-    assert_eq!(
-        site_out
-            .iter()
-            .filter(|r| r.origin == RefinementOrigin::Discovered)
-            .count(),
-        2
-    );
-
-    // Genuine settling inside core / snap tolerance matches cleanly.
-    let matched_out = refine_locus_commitments(
-        &k,
-        RefineScope {
-            lineage,
-            scope_id,
-            tag: "site",
-        },
-        &established_sites,
-        &[[5_250., 5_000.], [9_040., 5_000.]],
-        150.,
-        &locus_cb,
-    )
-    .unwrap();
-    assert_eq!(matched_out.len(), 2);
-    assert!(matched_out
-        .iter()
-        .all(|r| r.origin == RefinementOrigin::MatchedParent));
+    assert_eq!(out.distribution_remainders, vec![(belt_id, 62.)]);
 }
 
 #[test]
-fn refine_advances_matched_resolution_monotonically_and_keeps_discoveries_truthful() {
-    let k = NativeGeos::new(0.01).unwrap();
-    let lineage = Lineage::of_world(202).refined(b"province-b");
-    let river = Id::from_name("advancing-river");
-    let parent_id = Id::from_name("coarse-cataract");
-
-    let established = vec![Established::generated(
-        parent_id,
-        CourseStretch::new(river, line(&[[2_000., 0.], [3_000., 0.]])),
-    )
-    .with_resolution(coarse_course_landmark_state())];
-
-    let child_state = ResolutionState {
-        existence: DimensionResolution::Determined,
-        location: DimensionResolution::Determined,
-        extent: DimensionResolution::Approximate,
-        structure: DimensionResolution::Open,
-        composition: DimensionResolution::Open,
-        relationships: DimensionResolution::Determined,
-    };
-    let cb = CourseRefineCallbacks {
-        parent_stretch: &|s: &CourseStretch| s.clone(),
-        cand_stretch: &|s: &CourseStretch| s.clone(),
-        on_match: &|_, c| RefinedSubject::new(c.clone(), child_state),
-        on_retain: &|p| Some(RefinedSubject::new(p.subject.clone(), p.resolution)),
-        on_discover: &|_, c| RefinedSubject::new(c.clone(), child_state),
-    };
-    let out = refine_course_commitments(
-        &k,
-        RefineScope {
-            lineage,
-            scope_id: river,
-            tag: "falls",
-        },
-        &established,
-        &[
-            CourseStretch::new(river, line(&[[2_350., 0.], [2_650., 0.]])),
-            CourseStretch::new(river, line(&[[7_200., 0.], [7_500., 0.]])),
-        ],
-        StretchTolerance {
-            snap_m: 100.,
-            corridor_m: 150.,
-        },
-        &cb,
-    )
-    .unwrap();
-
-    let matched = out
-        .iter()
-        .find(|r| r.origin == RefinementOrigin::MatchedParent)
-        .unwrap();
-    assert_eq!(matched.established.id, parent_id);
-    assert_eq!(
-        matched.established.resolution.location,
-        DimensionResolution::Determined
-    );
-    assert_eq!(
-        matched.established.resolution.extent,
-        DimensionResolution::Approximate
-    );
-    assert_eq!(
-        matched.established.resolution.structure,
-        DimensionResolution::Open
-    );
-
-    let discovered = out
-        .iter()
-        .find(|r| r.origin == RefinementOrigin::Discovered)
-        .unwrap();
-    assert_eq!(discovered.established.resolution, child_state);
-    assert_ne!(
-        discovered.established.resolution,
-        ResolutionState::determined()
-    );
-}
-
-#[test]
-fn unified_remainder_excludes_prior_passes_in_course_network_and_region() {
+fn organizers_and_shapers_satisfy_core_geometric_contracts() {
     let k = NativeGeos::new(0.01).unwrap();
 
-    // --- 1. Course two-pass remainder ---
-    let river = Id::from_name("two-pass-river");
-    let river_line = line(&[[0., 0.], [20_000., 0.]]);
-    let swaths = vec![CourseSwath::whole(
-        CourseStretch::new(river, river_line.clone()),
-        2.0,
-        "escarpment",
-    )];
-    let pass1_rule = CourseRule {
-        probe: &|p| Ok((p[0] - 6_000.).abs() < 600.),
-        decide: &|opp, _| {
-            opp.local_evidence.then(|| CourseOutcome {
-                outcome: "pass1-fall",
-                half_span_m: 600.,
-                clearance_m: 1_200.,
-                priority: opp.swath_strength,
-                shaping: vec![],
-            })
-        },
+    // 1. Anisotropic fracture network organizer allows close along-strike vents while blocking close cross-strike peers.
+    let seg_a = NetworkSegment {
+        id: Id::from_name("fissure-a"),
+        points: vec![[0., 0.], [6_000., 0.]],
+        weight: 1.0,
     };
-    let c1 = realize_along_course(
-        CourseGround {
-            kernel: &k,
-            course: river,
-            line: &river_line,
-        },
-        &swaths,
-        &Remainder::default(),
-        &pass1_rule,
-        CourseRealizeSpec {
-            sample_step_m: 400.,
-            swath_corridor_m: 200.,
-            spacing: Spacing::new(3_000., 0.2),
-            min_swath_strength: 0.5,
-        },
-        Chance::for_seed(11, "course-pass1"),
-    )
-    .unwrap();
-    assert_eq!(c1.realized.len(), 1);
-    assert_eq!(c1.remainder.occupied.len(), 1);
-    assert_eq!(
-        c1.remainder.accounting,
-        PopulationAccounting::UnresolvedRemainder
-    );
-    assert!(c1.remainder.claims_point(&k, [6_000., 0.]).unwrap());
-    assert!(!c1.remainder.claims_point(&k, [14_000., 0.]).unwrap());
-
-    let pass2_rule = CourseRule {
-        probe: &|p| Ok((p[0] - 6_000.).abs() < 600. || (p[0] - 14_000.).abs() < 600.),
-        decide: &|opp, _| {
-            opp.local_evidence.then(|| CourseOutcome {
-                outcome: "pass2-fall",
-                half_span_m: 400.,
-                clearance_m: 800.,
-                priority: opp.swath_strength,
-                shaping: vec![],
-            })
-        },
+    let seg_b = NetworkSegment {
+        id: Id::from_name("fissure-parallel"),
+        points: vec![[0., 400.], [6_000., 400.]],
+        weight: 0.9,
     };
-    let c2 = realize_along_course(
-        CourseGround {
-            kernel: &k,
-            course: river,
-            line: &river_line,
-        },
-        &swaths,
-        &c1.remainder,
-        &pass2_rule,
-        CourseRealizeSpec {
-            sample_step_m: 300.,
-            swath_corridor_m: 200.,
-            spacing: Spacing::new(2_000., 0.2),
-            min_swath_strength: 0.5,
-        },
-        Chance::for_seed(12, "course-pass2"),
-    )
-    .unwrap();
-    assert_eq!(c2.realized.len(), 1);
-    assert!((c2.realized[0].position[0] - 14_000.).abs() < 800.);
-    assert_eq!(c2.remainder.occupied.len(), 2);
-
-    // --- 2. Network two-pass remainder ---
-    let faults = vec![
-        line(&[[0., 5_000.], [10_000., 5_000.]]),
-        line(&[[3_000., 0.], [3_000., 10_000.]]),
-        line(&[[8_000., 0.], [8_000., 10_000.]]),
-    ];
-    let net_swath = NetworkSwath::whole(|_: Point| Ok(0.7), "rift");
-    let net_pass1 = NetworkRule {
-        probe: &|p, at_junc| Ok(at_junc && p[0] < 5_000.),
-        decide: &|opp, _| {
-            opp.local_evidence.then(|| {
-                let body = diamond_body(opp.position, 600., 400.);
-                SiteOutcome {
-                    outcome: "pass1-vent",
-                    footprint: body.geometry.clone(),
-                    characteristic_size_m: body.characteristic_m,
-                    clearance_m: 1_000.,
-                    priority: opp.strength,
-                    shaping: vec![GroundShaping::BuildEdifice {
-                        footprint: body,
-                        summit: Locus::exact(opp.position),
-                        height_m: 200.,
-                        crater: None,
-                    }],
-                }
-            })
-        },
-    };
-    let n1 = realize_along_network(
-        NetworkGround {
-            kernel: &k,
-            lines: &faults,
-        },
-        &net_swath,
-        &Remainder::default(),
-        &net_pass1,
-        NetworkRealizeSpec {
-            step_m: 400.,
-            spacing: Spacing::new(2_000., 0.2),
-            junction_radius_m: 350.,
-            junction_boost: 2.0,
-            min_strength: 0.9,
-        },
-        Chance::for_seed(21, "net-pass1"),
-    )
-    .unwrap();
-    assert_eq!(n1.realized.len(), 1);
-    assert_eq!(n1.remainder.occupied.len(), 1);
-
-    let net_pass2 = NetworkRule {
-        probe: &|_, at_junc| Ok(at_junc),
-        decide: &|opp, _| {
-            opp.local_evidence.then(|| {
-                let body = diamond_body(opp.position, 500., 350.);
-                SiteOutcome {
-                    outcome: "pass2-vent",
-                    footprint: body.geometry,
-                    characteristic_size_m: body.characteristic_m,
-                    clearance_m: 800.,
-                    priority: opp.strength,
-                    shaping: vec![],
-                }
-            })
-        },
-    };
-    let n2 = realize_along_network(
-        NetworkGround {
-            kernel: &k,
-            lines: &faults,
-        },
-        &net_swath,
-        &n1.remainder,
-        &net_pass2,
-        NetworkRealizeSpec {
-            step_m: 400.,
-            spacing: Spacing::new(2_000., 0.2),
-            junction_radius_m: 350.,
-            junction_boost: 2.0,
-            min_strength: 0.9,
-        },
-        Chance::for_seed(22, "net-pass2"),
-    )
-    .unwrap();
-    assert_eq!(n2.realized.len(), 1);
-    assert!((n2.realized[0].position[0] - 8_000.).abs() < 450.);
-
-    // --- 3. Region two-pass remainder ---
-    let basin = poly_rect(0., 0., 10_000., 10_000.);
-    let pot = Potential::new(|_: Point| Ok(1.0));
-    let reg_pass1 = RegionRule {
-        probe: &|p| Ok(p[0] < 4_000.),
-        decide: &|opp, _| {
-            opp.local_evidence.then(|| {
-                let body = diamond_body(opp.position, 1_400., 1_200.);
-                SiteOutcome {
-                    outcome: "pass1-feature",
-                    footprint: body.geometry,
-                    characteristic_size_m: body.characteristic_m,
-                    clearance_m: 600.,
-                    priority: opp.strength,
-                    shaping: vec![],
-                }
-            })
-        },
-    };
-    let r1 = realize_potential_in_region(
-        RegionGround {
-            kernel: &k,
-            area: &basin,
-        },
-        &pot,
-        &Remainder::default(),
-        &reg_pass1,
-        RegionRealizeSpec {
-            oversample_density: 8.,
-            spacing: Spacing::new(4_000., 0.1),
-            min_strength: 0.5,
-        },
-        Chance::for_seed(31, "reg-pass1"),
-    )
-    .unwrap();
-    assert!(!r1.realized.is_empty());
-
-    let reg_pass2 = RegionRule {
-        probe: &|_| Ok(true),
-        decide: &|opp, _| {
-            let body = diamond_body(opp.position, 800., 600.);
-            Some(SiteOutcome {
-                outcome: "pass2-feature",
-                footprint: body.geometry,
-                characteristic_size_m: body.characteristic_m,
-                clearance_m: 400.,
-                priority: opp.strength,
-                shaping: vec![],
-            })
-        },
-    };
-    let r2 = realize_potential_in_region(
-        RegionGround {
-            kernel: &k,
-            area: &basin,
-        },
-        &pot,
-        &r1.remainder,
-        &reg_pass2,
-        RegionRealizeSpec {
-            oversample_density: 8.,
-            spacing: Spacing::new(3_000., 0.1),
-            min_strength: 0.5,
-        },
-        Chance::for_seed(32, "reg-pass2"),
-    )
-    .unwrap();
-    assert!(!r2.realized.is_empty());
-    for p2 in &r2.realized {
-        for occ in &r1.remainder.occupied {
-            assert!(k.distance(&occ.footprint, &p2.footprint).unwrap() > occ.clearance_m);
-        }
-    }
-}
-
-#[test]
-fn identity_comes_from_matched_parent_or_lineage_never_coordinates() {
-    let k = NativeGeos::new(0.01).unwrap();
-    let lineage = Lineage::of_world(303).refined(b"clipped-child");
-    let other_lineage = Lineage::of_world(303).refined(b"other-child");
-    let whole_id = Id::from_name("caldera-complex");
-    let existing_vent_id = Id::from_name("east-vent");
-    let existing = vec![Established::generated(
-        existing_vent_id,
-        Locus::within([4_999.9, 5_000.0], 100.),
-    )];
-    let frame = Bounds(0., 0., 10_000., 10_000.);
-
-    let members = decompose_complex(
-        &k,
-        DecomposeSpec {
-            lineage,
-            whole_id,
-            tag: "vent",
-            frame,
-            min_separation_m: 200.,
-            snap_tolerance_m: 100.,
-        },
-        &existing,
-        vec![
-            ("east-shifted", [5_000.1, 5_000.0]),
-            ("south-new", [5_000., 2_000.]),
-        ],
-        |d| d.1,
-    )
-    .unwrap();
-    let east = members.iter().find(|m| m.data.0 == "east-shifted").unwrap();
-    let south = members.iter().find(|m| m.data.0 == "south-new").unwrap();
-    assert_eq!(east.id, existing_vent_id);
-
-    // Slightly moving the new constituent keeps its lineage ID; a different lineage mints a new ID.
-    let members_moved = decompose_complex(
-        &k,
-        DecomposeSpec {
-            lineage,
-            whole_id,
-            tag: "vent",
-            frame,
-            min_separation_m: 200.,
-            snap_tolerance_m: 100.,
-        },
-        &existing,
-        vec![
-            ("east-shifted", [5_000.1, 5_000.0]),
-            ("south-new", [5_001.2, 2_000.3]),
-        ],
-        |d| d.1,
-    )
-    .unwrap();
-    assert_eq!(
-        south.id,
-        members_moved
-            .iter()
-            .find(|m| m.data.0 == "south-new")
-            .unwrap()
-            .id
-    );
-
-    let members_other = decompose_complex(
-        &k,
-        DecomposeSpec {
-            lineage: other_lineage,
-            whole_id,
-            tag: "vent",
-            frame,
-            min_separation_m: 200.,
-            snap_tolerance_m: 100.,
-        },
-        &existing,
-        vec![
-            ("east-shifted", [5_000.1, 5_000.0]),
-            ("south-new", [5_000., 2_000.]),
-        ],
-        |d| d.1,
-    )
-    .unwrap();
-    assert_ne!(
-        south.id,
-        members_other
-            .iter()
-            .find(|m| m.data.0 == "south-new")
-            .unwrap()
-            .id
-    );
-}
-
-#[test]
-fn kernel_geometry_continuous_sampling_and_non_circular_exclusion_and_shaping() {
-    let k = NativeGeos::new(0.01).unwrap();
-
-    // Elongated asymmetric Occupied polygon excludes along its real shape (not a circle).
-    let ridge_poly = poly_rect(2_000., 4_800., 8_000., 5_200.);
-    let rem = Remainder::new(vec![Occupied::new(ridge_poly, 200.)]);
-    assert!(rem.claims_point(&k, [7_500., 5_000.]).unwrap());
-    assert!(!rem.claims_point(&k, [5_000., 7_500.]).unwrap());
-
-    // Continuous area-derived sampling in realize_in_region (no fixed sample_count).
-    let small_area = poly_rect(0., 0., 5_000., 5_000.);
-    let large_area = poly_rect(0., 0., 10_000., 10_000.);
-    let uniform = Distribution::whole(|_: Point| Ok(1.0), "karst");
-    let rule = RegionRule {
-        probe: &|_| Ok(()),
-        decide: &|opp, _| {
-            let body = diamond_body(opp.position, 250., 180.);
-            Some(SiteOutcome {
-                outcome: "sinkhole",
-                footprint: body.geometry.clone(),
-                characteristic_size_m: body.characteristic_m,
-                clearance_m: 150.,
-                priority: opp.strength,
-                shaping: vec![GroundShaping::DepressBasin {
-                    footprint: body,
-                    depth_m: 22.,
-                }],
-            })
-        },
-    };
-    let spec = RegionRealizeSpec {
-        oversample_density: 8.,
-        spacing: Spacing::new(1_500., 0.1),
-        min_strength: 0.5,
-    };
-    let small_res = realize_in_region(
-        RegionGround {
-            kernel: &k,
-            area: &small_area,
-        },
-        &uniform,
-        &Remainder::default(),
-        &rule,
-        spec,
-        Chance::for_seed(41, "small-karst"),
-    )
-    .unwrap();
-    let large_res = realize_in_region(
-        RegionGround {
-            kernel: &k,
-            area: &large_area,
-        },
-        &uniform,
-        &Remainder::default(),
-        &rule,
-        spec,
-        Chance::for_seed(41, "large-karst"),
-    )
-    .unwrap();
-    assert!(large_res.realized.len() >= small_res.realized.len() * 2);
-    assert!(matches!(
-        large_res.realized[0].shaping.as_slice(),
-        [GroundShaping::DepressBasin { .. }]
-    ));
-
-    // probe_course_swaths has no arbitrary 4.0 ceiling.
-    let river = Id::from_name("extreme-escarpment");
-    let pts: Vec<Point> = (0..=10).map(|i| [i as f64 * 2_000., 0.]).collect();
-    let swaths = probe_course_swaths(
-        &k,
-        river,
-        &line(&pts),
-        &|p: Point| Ok((2_000. - 0.08 * p[0]).max(0.)),
-        CourseSwathProbeSpec {
-            sample_step_m: 500.,
-            window_m: 2_000.,
-            min_grade: 0.008,
-            min_total_drop_m: 100.,
-            merge_gap_m: 1_000.,
-        },
-    )
-    .unwrap();
-    assert_eq!(swaths.len(), 1);
-    assert!(swaths[0].strength > 4.0);
-}
-
-#[test]
-fn world_defers_steep_swath_and_clipped_meandering_region_realizes_competing_peers() {
-    let k = NativeGeos::new(0.01).unwrap();
-    let lineage = Lineage::of_world(77);
-    let river = Id::from_name("escarpment-trunk");
-    let world_line = line(
-        &(0..=5)
-            .map(|i| [i as f64 * 10_000., 0.])
-            .collect::<Vec<_>>(),
-    );
-    let world_elev = |p: Point| Ok((800. - 0.012 * p[0]).max(100.));
-
-    // 1. World defers ordinary falls as a 2D CourseSwath and promotes only the rare giant.
-    let world_swaths = probe_course_swaths(
-        &k,
-        river,
-        &world_line,
-        &world_elev,
-        CourseSwathProbeSpec {
-            sample_step_m: 2_500.,
-            window_m: 10_000.,
-            min_grade: 0.008,
-            min_total_drop_m: 100.,
-            merge_gap_m: 5_000.,
-        },
-    )
-    .unwrap();
-    assert_eq!(world_swaths.len(), 1);
-
-    let promoted = promote_rare_landmarks(
-        &k,
-        lineage,
-        "major-waterfall",
-        vec![
-            RareLandmarkCandidate {
-                scope: river,
-                footprint: line(&[[11_000., 0.], [13_000., 0.]]),
-                prominence: 9.5,
-                subject: "Niagara".to_string(),
-            },
-            RareLandmarkCandidate {
-                scope: river,
-                footprint: line(&[[30_000., 0.], [31_000., 0.]]),
-                prominence: 2.0,
-                subject: "Ordinary".to_string(),
-            },
-        ],
-        coarse_course_landmark_state(),
-        RarePromotionSpec {
-            min_prominence: 7.0,
-            min_separation_m: 15_000.,
-            clearance_m: 2_000.,
-        },
-    )
-    .unwrap();
-    assert_eq!(promoted.landmarks.len(), 1);
-    assert_eq!(promoted.landmarks[0].subject, "Niagara");
-
-    // 2. Clipped AND meandering child river consumes the parent 2D swath directly—zero 1D
-    //    station remapping!
-    let child_pts: Vec<Point> = (0..=80)
-        .map(|i| {
-            let x = 5_000. + i as f64 * 500.;
-            let y = ((x - 5_000.) / 1_500.).sin() * 90.;
-            [x, y]
-        })
-        .collect();
-    let child_line = line(&child_pts);
-
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    enum WaterForm {
-        SingleWaterfall,
-        Rapids,
-    }
-
-    let rule = CourseRule {
-        probe: &|p| {
-            let caprock = if (p[0] - 24_000.).abs() < 800. || (p[0] - 38_000.).abs() < 800. {
-                0.75
-            } else {
-                0.05
-            };
-            Ok((0.015 + 0.04 * caprock, caprock))
-        },
-        decide: &|opp, _| {
-            let (grade, caprock) = *opp.local_evidence;
-            if caprock > 0.4 {
-                let normal = [-opp.tangent[1], opp.tangent[0]];
-                let crest = line(&[
-                    [
-                        opp.position[0] - normal[0] * 22.,
-                        opp.position[1] - normal[1] * 22.,
-                    ],
-                    [
-                        opp.position[0] + normal[0] * 22.,
-                        opp.position[1] + normal[1] * 22.,
-                    ],
-                ]);
-                Some(CourseOutcome {
-                    outcome: WaterForm::SingleWaterfall,
-                    half_span_m: 350.,
-                    clearance_m: 800.,
-                    priority: opp.swath_strength * (1. + caprock * 3.),
-                    shaping: vec![GroundShaping::StepDrop {
-                        crest,
-                        downstream_tangent: opp.tangent,
-                        drop_m: 18.,
-                        pool: Some((diamond_body(opp.position, 45., 30.), 6.)),
-                    }],
-                })
-            } else if grade >= 0.012 && (opp.position[0] - 31_000.).abs() < 1_500. {
-                Some(CourseOutcome {
-                    outcome: WaterForm::Rapids,
-                    half_span_m: 1_200.,
-                    clearance_m: 600.,
-                    priority: opp.swath_strength,
-                    shaping: vec![],
-                })
-            } else {
-                None
-            }
-        },
-    };
-    let realization = realize_along_course(
-        CourseGround {
-            kernel: &k,
-            course: river,
-            line: &child_line,
-        },
-        &world_swaths,
-        &Remainder::new(promoted.occupied),
-        &rule,
-        CourseRealizeSpec {
-            sample_step_m: 500.,
-            swath_corridor_m: 250.,
-            spacing: Spacing::new(4_000., 0.3),
-            min_swath_strength: 0.5,
-        },
-        Chance::for_seed(77, "regional falls"),
-    )
-    .unwrap();
-
-    let falls: Vec<_> = realization
-        .realized
-        .iter()
-        .filter(|r| r.outcome == WaterForm::SingleWaterfall)
-        .collect();
-    let rapids: Vec<_> = realization
-        .realized
-        .iter()
-        .filter(|r| r.outcome == WaterForm::Rapids)
-        .collect();
-    assert_eq!(falls.len(), 2);
-    assert_eq!(rapids.len(), 1);
-    assert!(realization
-        .realized
-        .iter()
-        .all(|r| (r.position[0] - 12_000.).abs() > 2_500.));
-    assert!(falls
-        .iter()
-        .all(|f| matches!(f.shaping.as_slice(), [GroundShaping::StepDrop { .. }])));
-    assert_eq!(realization.remainder.occupied.len(), 4);
-}
-
-#[test]
-fn probe_course_profile_distinguishes_drops_and_uniform_rapids() {
-    let k = NativeGeos::new(0.01).unwrap();
-    let river = Id::from_name("paired-drop-river");
-    let river_line = line(&(0..=100).map(|i| [i as f64 * 100., 0.]).collect::<Vec<_>>());
-    let fine_elev = |p: Point| {
-        let x = p[0];
-        let base = 400. - 0.002 * x;
-        let drop_a = 25. / (1. + ((x - 2500.) / 55.).exp());
-        let drop_b = 50. / (1. + ((x - 7500.) / 45.).exp());
-        Ok(base + drop_a + drop_b)
-    };
-    let spec = CourseProfileSpec {
-        sample_step_m: 25.,
-        windows_m: vec![100., 250.],
-        background_window_m: 1500.,
-        min_drop_m: 10.,
-        min_grade: 0.05,
-        drop_contrast_ratio: 2.0,
-        merge_gap_m: 300.,
-    };
-    let probed = probe_course_profile(&k, river, &river_line, &fine_elev, &spec).unwrap();
-    assert_eq!(probed.len(), 2);
-
-    let rapids =
-        probe_course_profile(&k, river, &river_line, &|p| Ok(1000. - 0.08 * p[0]), &spec).unwrap();
-    assert_eq!(rapids.len(), 1);
-    assert_eq!(rapids[0].morphology, BreakMorphology::Rapids);
-}
-
-#[test]
-fn crest_articulation_splits_into_multiple_arms_around_channel_island() {
-    let k = NativeGeos::new(0.01).unwrap();
-    let outer = vec![
-        Position::xy(0., -100.),
-        Position::xy(1000., -100.),
-        Position::xy(1000., 100.),
-        Position::xy(0., 100.),
-        Position::xy(0., -100.),
-    ];
-    let island = vec![
-        Position::xy(460., -25.),
-        Position::xy(540., -25.),
-        Position::xy(540., 25.),
-        Position::xy(460., 25.),
-        Position::xy(460., -25.),
-    ];
-    let channel = Geometry::Polygon {
-        coordinates: vec![outer, island],
-    };
-
-    let arms = articulate_course_crest(&k, &channel, [500., 0.], [1., 0.], 150.).unwrap();
-    assert_eq!(arms.len(), 2);
-}
-
-#[test]
-fn delineate_potential_with_hysteresis_rejects_specks_and_preserves_dry_island() {
-    let k = NativeGeos::new(0.01).unwrap();
-    let area = poly_rect(0., 0., 10_000., 10_000.);
-    let marsh_potential = Potential::new(|p: Point| -> Result<f64, String> {
-        let d_marsh = (p[0] - 5000.).hypot(p[1] - 5000.);
-        let d_puddle = (p[0] - 1200.).hypot(p[1] - 1200.);
-        let main: f64 = if d_marsh < 800. {
-            0.15
-        } else if d_marsh < 2400. {
-            0.85
-        } else if d_marsh < 3000. {
-            0.48
-        } else {
-            0.05
-        };
-        let puddle: f64 = if d_puddle < 700. { 0.50 } else { 0.0 };
-        Ok(main.max(puddle))
-    });
-
-    let edge = Edge::still(11, "wetland-test", 250.);
-    let regions = delineate_potential(
-        &k,
-        &area,
-        &marsh_potential,
-        DelineationSpec {
-            threshold: 0.70,
-            hysteresis_low: Some(0.40),
-            min_area_km2: 0.2,
-            mesh_m: 250.,
-        },
-        &edge,
-    )
-    .unwrap();
-
-    assert_eq!(regions.len(), 1);
-    let center = Geometry::Point {
-        coordinates: Position::XY([5000., 5000.]),
-    };
-    let ring = Geometry::Point {
-        coordinates: Position::XY([5000., 6600.]),
-    };
-    assert!(k
-        .relation(&regions[0].geometry, &ring, Predicate::Covers)
-        .unwrap());
-    assert!(!k
-        .relation(&regions[0].geometry, &center, Predicate::Covers)
-        .unwrap());
-}
-
-#[test]
-fn decompose_complex_preserves_part_of_across_partial_frame_crop() {
-    let k = NativeGeos::new(0.01).unwrap();
-    let complex_id = Id::from_name("great-cataract-complex");
-    let members = decompose_complex(
-        &k,
-        DecomposeSpec {
-            lineage: Lineage::of_world(99).refined(b"crop"),
-            whole_id: complex_id,
-            tag: "step",
-            frame: Bounds(3000., 0., 6000., 2000.),
-            min_separation_m: 200.,
-            snap_tolerance_m: 100.,
-        },
-        &[],
-        vec![
-            ("upper-step", [1000., 1000.]),
-            ("lower-step", [4500., 1000.]),
-        ],
-        |d| d.1,
-    )
-    .unwrap();
-    assert_eq!(members.len(), 1);
-    assert_eq!(members[0].data.0, "lower-step");
-    assert_eq!(members[0].whole_id, complex_id);
-    assert_eq!(members[0].relation, Relation::PartOf { whole: complex_id });
-}
-
-#[test]
-fn manifest_from_links_off_map_influence_with_explicit_manifestation_of() {
-    let k = NativeGeos::new(0.01).unwrap();
-    let volcano_id = Id::from_name("off-map-caldera");
-    let heat = Influence::new(
-        volcano_id,
-        Geometry::Point {
-            coordinates: Position::XY([-2000., 5000.]),
-        },
-        6000.,
-        0.9,
-    );
-    assert!(heat.capture_bounds(&k).unwrap().2 >= 0.);
-
-    let outcomes = manifest_from(
-        &k,
-        &[heat],
-        &[
-            (Id::from_name("valley-spring-near"), [1500., 5000.]),
-            (Id::from_name("valley-spring-far"), [9000., 5000.]),
-        ],
-        |_, _, active| {
-            let (inf, dist) = active[0];
-            Ok(Some((
-                format!("thermal-spring:{dist:.0}m"),
-                format!("heated by off-map source (strength {:.1})", inf.strength),
-            )))
-        },
-    )
-    .unwrap();
-
-    assert_eq!(outcomes.len(), 1);
-    assert_eq!(outcomes[0].causes, vec![volcano_id]);
-    let map_rels = outcomes[0]
-        .relation
-        .to_map_relations(&|_| "Mount Caldera".into());
-    assert_eq!(map_rels[0].kind, "manifestationOf");
-    assert_eq!(map_rels[0].target_id, volcano_id);
-}
-
-#[test]
-fn articulate_body_and_generalize_produce_asymmetric_extent_and_summary() {
-    let k = NativeGeos::new(0.01).unwrap();
-    let area = poly_rect(0., 0., 10_000., 10_000.);
-    let locus = Locus::within([5000., 5000.], 600.);
-    let ridge_elev = |p: Point| {
-        let dy = (p[1] - 5000.).abs();
-        let dx = (p[0] - 5000.).abs();
-        Ok(1000. - 0.05 * dx - 0.35 * dy)
-    };
-    let body = articulate_body_contour(
-        &k,
-        &area,
-        locus,
-        &ridge_elev,
-        BodyArticulationSpec {
-            characteristic_m: 1200.,
-            relief_scale_m: 150.,
-            mesh_m: 200.,
+    let net_out = organize_on_network(
+        &[seg_a, seg_b],
+        &Occupied::new(),
+        &NetworkOrganizeSpec {
             seed: 42,
-            purpose: "test-edifice",
+            purpose: "flank vents",
+            sample_step_m: 300.,
+            along_strike_spacing_m: 900.,
+            cross_strike_spacing_m: 1_500.,
+            junction_boost: 0.4,
+            min_score: 0.3,
         },
+        &|_, _| Ok(0.8),
+    )
+    .unwrap();
+    assert!(net_out.sites.len() >= 4);
+    assert!(
+        net_out.sites.iter().all(|s| s.point[1].abs() < 1.),
+        "anisotropic cross-strike exclusion must suppress parallel 400 m fissure while allowing 900 m along-strike chain"
+    );
+
+    // 2. Modulated corridor shaper enforces exact total width (not 2x half-width!) and splits
+    //    transverse crests cleanly around mid-corridor islands.
+    let river = Geometry::LineString {
+        coordinates: vec![Position::XY([0., 0.]), Position::XY([600., 0.])],
+    };
+    let plain_corridor = shape_modulated_corridor(
+        &k,
+        &river,
+        &|_, _| 72.,
+        &[],
+        &Edge::still(7, "plain corridor", 8.),
     )
     .unwrap()
-    .expect("should produce a body polygon");
+    .unwrap();
+    let plain_area = k.area(&plain_corridor).unwrap();
+    assert!(
+        (38_000.0..=52_000.0).contains(&plain_area),
+        "600 m x 72 m corridor must have ~43,200 m^2 area (catching 2x half-width bugs), got {plain_area}"
+    );
 
-    let b = body.capture_bounds(&k).unwrap();
-    assert!((b.2 - b.0) > (b.3 - b.1) * 1.15);
+    let mods = [
+        CorridorModulation::Pinch {
+            along_m: 300.,
+            span_m: 90.,
+            width_share: 0.78,
+        },
+        CorridorModulation::Flare {
+            along_m: 320.,
+            length_m: 140.,
+            flare_width_m: 110.,
+            asymmetry: 0.2,
+        },
+        CorridorModulation::Island {
+            center: [300., 0.],
+            length_m: 55.,
+            width_m: 22.,
+            bearing_rad: 0.,
+        },
+    ];
+    let surface = shape_modulated_corridor(
+        &k,
+        &river,
+        &|_, _| 72.,
+        &mods,
+        &Edge::still(7, "test corridor", 8.),
+    )
+    .unwrap()
+    .unwrap();
+    let crest =
+        articulate_transverse_crest(&k, [300., 0.], [1., 0.], 72., 6., Some(&surface)).unwrap();
+    assert!(
+        matches!(crest, Geometry::MultiLineString { .. }),
+        "mid-corridor island must split articulated transverse crest into MultiLineString arms"
+    );
 
-    let env = generalize_envelope(&k, &[body]).unwrap().unwrap();
-    assert!(k.area(&env.geometry).unwrap() > 0.);
-    let gl = generalize_locus(&[([1000., 0.], 1.), ([3000., 0.], 1.)]).unwrap();
-    assert!((gl.position[0] - 2000.).abs() < 1e-6);
-    assert!((gl.uncertainty_m.unwrap() - 1000.).abs() < 1e-6);
+    // 3. Asymmetric transverse scarp holds upper bench, drops sharply across the brink, and opens
+    //    monotonically downhill through its 5-tier graded lower canyon mouth (no closed dam!).
+    let scarp = carve_transverse_scarp(TransverseScarpProfile {
+        crest_center: [300., 0.],
+        downslope_dir: [1., 0.],
+        corridor_width_m: 50.,
+        drop_m: 24.,
+        base_incision_m: 12.,
+        rim_competence: 0.85,
+        recession_length_m: 480.,
+    });
+    assert!(scarp.evaluate([290., 0.]) >= 0.);
+    assert!(scarp.evaluate([335., 0.]) < -15.);
+
+    let valley_axis = Geometry::LineString {
+        coordinates: vec![Position::XY([0., 0.]), Position::XY([1_000., 0.])],
+    };
+    let valley = carve_valley_corridor(
+        valley_axis,
+        ValleyProfile {
+            channel_width_m: 50.,
+            valley_half_width_m: 160.,
+            incision_depth_m: 12.,
+            floor_flat_share: 0.45,
+            wall_steepness: 0.65,
+        },
+    );
+    let mut pieces = valley
+        .earthwork_pieces(&k, &Edge::still(9, "test valley", 8.))
+        .unwrap();
+    pieces.extend(scarp.earthwork_pieces());
+    let amendments: Vec<crate::hydrology::Amendment> = pieces
+        .into_iter()
+        .map(|p| {
+            let support = k.buffer(&p.axis, p.radius_m).unwrap().unwrap();
+            crate::hydrology::Amendment {
+                cause: Id::from_name("test-scarp"),
+                kind: crate::hydrology::Earthwork::ChannelBed,
+                axis: p.axis,
+                support,
+                radius_m: p.radius_m,
+                displacement_m: p.displacement_m,
+            }
+        })
+        .collect();
+    let works = crate::hydrology::Earthworks::new(&k, &amendments).unwrap();
+    let macro_h = |x: f64| 200. - 0.055 * (x - 300.);
+    let eff_h = |x: f64| macro_h(x) + works.displacement([x, 0.]).unwrap();
+    assert!(
+        eff_h(270.) - eff_h(330.) > 24.,
+        "transverse scarp must drop sharply across brink: up={}, down={}",
+        eff_h(270.),
+        eff_h(330.)
+    );
+    let mut prev_h = eff_h(330.);
+    for step in 1..=26 {
+        let x = 330. + (step as f64) * 20.;
+        let h = eff_h(x);
+        assert!(
+            h <= prev_h + 1.5,
+            "graded lower canyon mouth must open downhill without closed dam wall at x={x}: {h} > {prev_h}"
+        );
+        prev_h = h.min(prev_h);
+    }
+
+    let baked_edifice = sculpt_edifice_form(&EdificeProfile {
+        id: Id::from_name("baked-volcano"),
+        center: [0., 0.],
+        kind: Shape::Volcano,
+        radius_m: 8_000.,
+        elongation: 1.1,
+        height_m: 2_200.,
+        bearing_rad: 0.,
+        asymmetry: 0.,
+        flat_floor_share: 0.1,
+        wall_steepness: 0.6,
+        polarity: 1.0,
+        last_eruption_years: 500.,
+        pinned: false,
+        parent_baked: true,
+    })
+    .unwrap();
+    assert!(
+        baked_edifice.is_none(),
+        "parent_baked volcano must not re-apply macro relief over BakedParent"
+    );
 }

@@ -194,23 +194,27 @@ impl WaterNetwork {
         {
             feature("spring", "geology", point(a));
         }
-        // On a metric map a river's own channel is cut into the ground; at coarser scales
-        // the ground water reshaped over the whole map (`reshaping`) carries its valley.
+        // On a metric map, carve a multi-width physical valley or bedrock gorge corridor along
+        // the thalweg-aligned course; at coarser scales `reshaping` carries macro valley wear.
         if r.metric {
-            if let Some(work) = c.shaping.amendment(
-                d,
-                r.id,
-                Earthwork::ChannelBed,
-                &r.geometry,
-                r.width_m * (0.5 + 1.5 * c.incision),
-                -r.depth_m * (0.4 + 1.6 * c.incision),
-            )? {
-                works.push(work);
+            for piece in metric_valley_pieces(d, c, r)? {
+                if let Some(work) = c.shaping.amendment(
+                    d,
+                    r.id,
+                    Earthwork::ChannelBed,
+                    &piece.axis,
+                    piece.radius_m,
+                    piece.displacement_m,
+                )? {
+                    works.push(work);
+                }
             }
         }
         mouth(d, c, r, &path, &mut feature, &mut works)?;
-        self.landforms
-            .retain(|f| !forms.iter().any(|new| new.id == f.id));
+        self.landforms.retain(|f| {
+            !(f.cause == r.id && matches!(f.kind.as_str(), "channel-surface" | "floodplain"))
+                && !forms.iter().any(|new| new.id == f.id)
+        });
         self.amendments.retain(|a| {
             !works
                 .iter()
@@ -220,6 +224,61 @@ impl WaterNetwork {
         self.amendments.extend(works);
         Ok(())
     }
+}
+
+pub(super) fn metric_valley_profile(
+    d: &Domain<'_>,
+    c: &WaterControls,
+    r: &Reach,
+) -> Result<crate::resolution::ValleyProfile, String> {
+    let mut comp_sum = 0.;
+    let mut samples = 0usize;
+    for frac in [0.1, 0.3, 0.5, 0.7, 0.9] {
+        if let Some((pt, _)) = crate::resolution::sample_line_fraction(&r.geometry, frac) {
+            let s = (d.sample)(pt)?;
+            comp_sum += (0.7 * s.hardness + 0.3 * (1. - s.permeability)).clamp(0., 1.);
+            samples += 1;
+        }
+    }
+    let competence = if samples > 0 {
+        comp_sum / samples as f64
+    } else {
+        0.5
+    };
+    let incision_factor = 0.45 + 1.15 * c.incision;
+    let channel_depth = r.depth_m * (0.95 + 1.05 * c.incision);
+    let steep_share = (1. - (-r.slope.max(0.) * 35.).exp()).clamp(0., 1.);
+    let valley_relief =
+        r.depth_m * (0.75 + 1.15 * competence + 1.35 * steep_share) * incision_factor;
+    let incision_depth_m = (channel_depth + valley_relief).max(r.depth_m * 1.15);
+
+    let wall_steepness = (0.22 + 0.48 * competence + 0.25 * steep_share).clamp(0.18, 0.94);
+    let floor_flat_share = (0.62 - 0.26 * competence - 0.14 * steep_share).clamp(0.20, 0.72);
+    let half_w_mult = (5.4 - 2.1 * competence - 0.9 * steep_share).clamp(2.1, 5.6);
+    let valley_half_width_m = (r.width_m * half_w_mult + 1.8 * incision_depth_m)
+        .max(r.width_m * (1.1 + 1.4 * c.incision))
+        .max(6.);
+
+    Ok(crate::resolution::ValleyProfile {
+        channel_width_m: r.width_m.max(1.5),
+        valley_half_width_m,
+        incision_depth_m,
+        floor_flat_share,
+        wall_steepness,
+    })
+}
+
+fn metric_valley_pieces(
+    d: &Domain<'_>,
+    c: &WaterControls,
+    r: &Reach,
+) -> Result<Vec<crate::resolution::EarthworkPiece>, String> {
+    let profile = metric_valley_profile(d, c, r)?;
+    let mesh_m = (d.spacing / f64::from(d.adaptive.max(1))).clamp(4., 32.);
+    let seed = u64::from_le_bytes(r.id.to_bytes()[..8].try_into().unwrap_or([0; 8]));
+    let edge = crate::forming::Edge::of_map(seed ^ 0x7a11_e9c0, "metric river valley", mesh_m);
+    let corridor = crate::resolution::carve_valley_corridor(r.geometry.clone(), profile);
+    corridor.earthwork_pieces(d.kernel, &edge)
 }
 fn floodplain_polygon(
     d: &Domain<'_>,

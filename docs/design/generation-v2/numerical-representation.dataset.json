@@ -465,7 +465,7 @@
         "Region",
         "Influence"
       ],
-      "Capture support": "Capture all parent sources whose geometry, conduit network, or padded Influence::capture_bounds intersects the child frame (including off-map Pressure rays, upstream Fire veins, and volcanic heat sources), carrying AccountedFootprint so child maps discount established giants."
+      "Capture support": "Capture all parent sources whose geometry, conduit network, or padded Influence::capture_bounds intersects the child frame (including off-map Pressure rays, upstream Fire veins, and volcanic heat sources), carrying Occupied bounds + WholePopulation discounting so child maps discount established giants."
     },
     {
       "Applicability and realization": "World/Region; preserve incoming/outgoing current paths across bounds",
@@ -548,7 +548,7 @@
         "Site",
         "Influence"
       ],
-      "Capture support": "Capture parent trunk reaches with upstream/downstream context past frame edges, established lake bodies, steep-descent CourseSwaths (remapped via CourseSwath::remap), rare World Great Falls and regional cataract complexes (remapped via CourseProfile::remap_interval with AccountedInterval), and mist/floodplain Influence by padded reach_m; preserve PartOf membership on partial crops."
+      "Capture support": "Capture parent trunk reaches with upstream/downstream context past frame edges, established lake bodies, rare World Great Falls and regional cataract complexes (remapped via CarrierAnchor::OnCourse re-projection with Occupied course spans), and mist/floodplain Influence by padded reach_m; preserve PartOf membership on partial crops."
     },
     {
       "Applicability and realization": "World/Region/local; preserve topology and parent IDs; no hidden terrain writes",
@@ -1125,7 +1125,7 @@
       "Persistence justification": "Retain coarse authorable population character separately from realized settlement records to support painting/locking density intent and rerolling site/footprint; no requirement for separate backing arrays.",
       "Refinement and boundaries": "Differentiate across connected donor cells using inherited centres, boundary context and characteristic reach; no parent-cell stock fitting or historical time evolution.",
       "Representation": "Composite product",
-      "Revision and deformation contract": "Read-only by default; later modifications require an explicit owner-defined operation and declared writer, or affected dependents are marked stale/conflicted. ",
+      "Revision and deformation contract": "Read-only by default; later modifications require an explicit owner-defined operation and declared writer, or affected dependents are marked stale/conflicted.",
       "Spatial access": "Typed queries for occupation character and reach at meaningful physical fidelity, including contributions of rural areas and settlement centres; evaluate finer patterns from actual geographic and social support.",
       "Status": "Implemented",
       "Storage approach": "The settlement revision stores occupation centres and their reach and strength alongside settled centres. The intensity query combines rural influence and centre development.",
@@ -1142,7 +1142,7 @@
       "Persistence justification": "Persist authored/generated landform identity and shape descriptors; metric properties may be derived and cached. No mandatory global field.",
       "Refinement and boundaries": "Retain identity, parent skeletons/envelopes and shared edge anchors; add scale-appropriate branching, peaks and shape detail without per-cell numerical conservation.",
       "Representation": "Composite product",
-      "Revision and deformation contract": "Landform definition can be modified by subsequent processes via explicit geometry/attribute amendments with retained identity or declared split/retirement; realized summit metrics derived from current terrain. ",
+      "Revision and deformation contract": "Landform definition can be modified by subsequent processes via explicit geometry/attribute amendments with retained identity or declared split/retirement; realized summit metrics derived from current terrain.",
       "Spatial access": "Landform lookup, geometry intersection, local shape contribution and point/bulk sampling at physical fidelity; typed shape and explicit support, overlap rules and boundaries.",
       "Status": "Implemented",
       "Storage approach": "Typed forms retain geometry, dimensions and shape parameters. Where applicable, profiles retain crest station heights, platform shoulders, tilt and fill, or impact and edifice parameters.",
@@ -1163,7 +1163,7 @@
         "Site",
         "Influence"
       ],
-      "Capture support": "Capture all parent landforms whose full Body/apron or Influence bounds intersect the child frame (even when center Locus lies off-map), plus inherited volcanic NetworkSwaths and plateau-rim/escarpment Potential swaths. Tag inherited landforms as already baked into parent Elevation so child Elevation never doubles their relief, applying GroundShaping only for newly realized child landforms."
+      "Capture support": "Capture all parent landforms whose full Body/apron or Influence bounds intersect the child frame (even when center Locus lies off-map), plus inherited volcanic structural belt SubjectSets and plateau-rim/escarpment Potential swaths. Tag inherited landforms as already baked into parent Elevation so child Elevation never doubles their relief, applying resolution::shaping only for newly realized child landforms."
     },
     {
       "Field ID": "world-past",

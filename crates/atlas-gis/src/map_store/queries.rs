@@ -23,10 +23,6 @@ pub struct FeatureQuery {
     /// Bounds meet a feature's footprint as well as its geometry, as hex marks do.
     #[serde(default)]
     pub footprints: bool,
-    /// Bounds meet any named role's capture bounds (including padded Influence reach and Locus
-    /// uncertainty) so off-map parent causes are captured uniformly (ADR 0029).
-    #[serde(default)]
-    pub include_roles: bool,
 }
 #[derive(Serialize, Deserialize)]
 pub struct Page<T> {
@@ -117,26 +113,18 @@ impl MapStore {
             query.cursor.unwrap_or(Id::NIL).into(),
         ]);
         let window: [Value; 4] = [w.into(), e.into(), s.into(), n.into()];
-        // A feature meets the window by its geometry, footprint (when asked), or named role
-        // capture bounds (when `include_roles` is set).
-        let mut row_sets = vec![format!("SELECT row_id FROM map_feature_bounds b WHERE {WINDOW}")];
+        // A feature meets the window by its geometry or footprint (when asked).
+        let mut row_sets = vec![format!(
+            "SELECT row_id FROM map_feature_bounds b WHERE {WINDOW}"
+        )];
         values.extend(window.clone());
         if query.footprints {
             row_sets.push(format!(
                 "SELECT row_id FROM map_footprint_bounds b WHERE {WINDOW}"
             ));
-            values.extend(window.clone());
-        }
-        let within = if query.include_roles {
-            let by_row = format!("f.row_id IN ({})", row_sets.join(" UNION "));
-            values.extend(key(reference));
             values.extend(window);
-            format!(
-                "({by_row} OR f.id IN (SELECT r.feature_id FROM map_feature_roles r JOIN map_role_bounds b USING(row_id) WHERE r.map_id=? AND r.revision=? AND {WINDOW}))"
-            )
-        } else {
-            format!("f.row_id IN ({})", row_sets.join(" UNION "))
-        };
+        }
+        let within = format!("f.row_id IN ({})", row_sets.join(" UNION "));
         let mut clauses = vec![format!(
             "f.map_id=? AND f.revision=? AND f.space_id=? AND f.id>? AND {within}"
         )];

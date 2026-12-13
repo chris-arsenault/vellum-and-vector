@@ -834,6 +834,10 @@ impl Workspace {
                 if draft.geology.is_empty() {
                     draft.regenerate(None)?;
                 } else {
+                    draft.settings.through = draft
+                        .settings
+                        .through
+                        .min(draft.stage().parent_stage_limit());
                     draft.update_processes()?;
                 }
                 if let Some(name) = publish_as {

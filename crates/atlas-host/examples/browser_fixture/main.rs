@@ -196,8 +196,6 @@ pub fn make_feature(spec: FeatureSpec<'_>) -> MapFeature {
         place_id: None,
         geometry: spec.geometry,
         footprint: None,
-        profile: None,
-        roles: Vec::new(),
         attributes: spec
             .attributes
             .as_object()
@@ -296,8 +294,6 @@ pub fn build_hexes(
                 place_id: None,
                 geometry: grid.polygon(hex),
                 footprint: None,
-                profile: None,
-                roles: Vec::new(),
                 attributes: attrs,
                 relations: Vec::new(),
                 causes: Vec::new(),
