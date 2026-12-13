@@ -229,6 +229,28 @@ impl Canvas {
             is_area(geometry),
         );
     }
+    /// Draws every line of a geometry with a pixel dash pattern.
+    pub fn dashed_outline(
+        &mut self,
+        geometry: &Geometry,
+        width: f64,
+        least: f64,
+        hex: &str,
+        dash: &[f32],
+    ) {
+        let Some(path) = self.path(&parts(geometry), is_area(geometry)) else {
+            return;
+        };
+        let mut stroke = self.stroke(width, least);
+        stroke.dash = tiny_skia::StrokeDash::new(dash.to_vec(), 0.0);
+        self.pixmap.stroke_path(
+            &path,
+            &Self::paint(hex),
+            &stroke,
+            Transform::identity(),
+            None,
+        );
+    }
     /// A beaten tread keeps its measured width, even below one pixel.
     pub fn footpath(&mut self, lines: &[Vec<Point>], width: f64, wear: Option<f64>) {
         let wear = wear.unwrap_or(4.).max(0.);

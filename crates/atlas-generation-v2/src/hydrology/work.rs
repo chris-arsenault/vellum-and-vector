@@ -308,6 +308,7 @@ mod tests {
                     coast: 1e6,
                     inland_sea: false,
                     permeability: 0.5,
+                    hardness: 0.5,
                     crater: false,
                     climate: Default::default(),
                 })
@@ -384,6 +385,7 @@ mod tests {
                     coast: x - shore,
                     inland_sea: false,
                     permeability: 0.5,
+                    hardness: 0.5,
                     crater: false,
                     climate: Default::default(),
                 })

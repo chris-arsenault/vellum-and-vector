@@ -484,25 +484,16 @@ fn rerun_from(d: &mut Draft, from: &str, reroll: bool, through: Option<&str>) ->
     // 2. Process stage name (case- and hyphen-insensitive) or individual process ID.
     let (start, reroll_owners): (P, Vec<P>) = if let Some(canonical) = resolve_stage(&stages, from)
     {
-        let start = P::after_geology()
-            .find(|p| p.stage == canonical)
-            .ok_or_else(|| error(format!("No processes in stage {canonical}")))?
-            .entry
-            .key;
-        let owners = d
-            .stage()
-            .panels(&d.geology)
-            .map_err(error)?
-            .into_iter()
-            .filter(|p| p.stage == canonical)
-            .map(|p| named_process(&p.owner))
-            .collect::<io::Result<Vec<_>>>()?;
-        if owners.is_empty() {
-            return Err(error(format!(
+        let (_, stage_owners) = stages
+            .iter()
+            .find(|(n, _)| *n == canonical)
+            .ok_or_else(|| error(format!("No processes in stage {canonical}")))?;
+        let start = *stage_owners.first().ok_or_else(|| {
+            error(format!(
                 "Stage '{canonical}' is not active at this map scale"
-            )));
-        }
-        (start, owners)
+            ))
+        })?;
+        (start, stage_owners.clone())
     } else if let Some(process) = named {
         check_process(d, process)?;
         (process, vec![process])

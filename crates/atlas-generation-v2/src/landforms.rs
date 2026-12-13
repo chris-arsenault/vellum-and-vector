@@ -375,17 +375,39 @@ impl Form {
         self.length = length;
         Ok(())
     }
+    pub(crate) fn ridge_index(&self) -> LineIndex {
+        let (stations, fallback) = match &self.framework {
+            Some(Framework::Crests { stations }) => (Some(stations), [0.66, 0.48]),
+            Some(Framework::Sculpted { stations, .. }) => (Some(stations), [1., 1.]),
+            _ => (None, [1., 1.]),
+        };
+        if let Some(stations) = stations {
+            LineIndex::with_stations(self.ridges.edges.iter().filter_map(|e| {
+                let st = stations.get(&e.id).copied().unwrap_or(fallback);
+                Some((
+                    e.id,
+                    *self.ridges.nodes.get(&e.from)?,
+                    *self.ridges.nodes.get(&e.to)?,
+                    st,
+                ))
+            }))
+        } else {
+            self.ridges.index()
+        }
+    }
     pub fn contribution(&self, p: Point, index: &LineIndex) -> f64 {
         self.sample_profile(p, index, 1.)
     }
     pub(crate) fn sample_profile(&self, p: Point, index: &LineIndex, fidelity: f64) -> f64 {
-        let (s, c) = self.bearing.sin_cos();
         let (dx, dy) = (p[0] - self.center[0], p[1] - self.center[1]);
-        let along = (c * dx + s * dy) / self.length;
-        let across = (-s * dx + c * dy) / self.width;
         let key = self.id.0 as u64;
-        let grain = sampled_band(key, [dx, dy], self.width * 0.64, fidelity);
         if let Some(Framework::Crests { stations }) = &self.framework {
+            // Maximum Lipschitz-bounded warp magnitude is (0.14*0.34 + 0.15*0.11 + 0.14*0.036) < 0.08 * width.
+            // Reject points outside reach + max_warp before paying for 12+ noise band evaluations.
+            let reach = self.width * 1.5;
+            if !index.has_within(p, reach + 0.08 * self.width) {
+                return 0.;
+            }
             // Multi-scale Lipschitz-bounded warp gated by fidelity: coarse World silhouettes
             // stay fixed while Country/Province/City ridge spines meander organically instead
             // of staying ruler-straight segments.
@@ -403,17 +425,29 @@ impl Form {
             let col_mod = 1.
                 + 0.16 * sampled_band(key ^ 0x42a1, q, self.width * 0.28, fidelity)
                 + 0.09 * sampled_band(key ^ 0x63b2, q, self.width * 0.09, fidelity);
-            let reach = self.width * 1.5;
-            let mut relief = 0.0_f64;
-            for (edge, d, t, normal, foot) in index.sections_with_foot(q, reach) {
-                let [a, b] = stations.get(&edge).copied().unwrap_or([0.66, 0.48]);
+            // Pass 1: collect segments within half_w (fast sqrt, zero noise) and track the
+            // highest candidate base. Polynomial smooth_max(a, b, 0.14) is identically `a`
+            // whenever `b <= a - 0.14`, so shadowed segments skip both flank-valley noise
+            // evaluations completely.
+            const SMAX_K: f64 = 0.14;
+            let tilted = self.kind.tilted();
+            let inv_flank_w = 1. / (self.width * 0.32).max(1e-6);
+            let mut stack_buf = [(0.0_f64, 0.0_f64, [0.0_f64; 2]); 16];
+            let mut stack_len = 0usize;
+            let mut overflow: Vec<(f64, f64, Point)> = Vec::new();
+            let mut max_base = 0.0_f64;
+            let mut best_stack = 0usize;
+            for (edge, stored_st, d, t, normal, foot) in index.sections_with_foot_meta(q, reach) {
+                let [a, b] = stored_st
+                    .or_else(|| stations.get(&edge).copied())
+                    .unwrap_or([0.66, 0.48]);
                 let station =
                     (crate::spatial::mix(a, b, crate::spatial::smooth(t)) * col_mod).max(0.05);
-                let flank = if self.kind.tilted() {
+                let flank = if tilted {
                     crate::spatial::mix(
                         0.28,
                         1.,
-                        crate::spatial::smooth(0.5 + normal / (self.width * 0.32)),
+                        crate::spatial::smooth(0.5 + normal * inv_flank_w),
                     )
                 } else {
                     1.
@@ -423,7 +457,42 @@ impl Form {
                 if r >= 1. {
                     continue;
                 }
-                let base = station * (1. - r).powf(1.52);
+                let one_minus_r = 1. - r;
+                // (1 - r)^1.5 matches (1 - r)^1.52 within 0.7% using hardware sqrt instead of libm pow.
+                let base = station * one_minus_r * one_minus_r.sqrt();
+                // Even at maximum valley dissection (0.44), a segment whose undissected base is
+                // far below an already-found peak cannot affect smooth_max.
+                if base <= max_base * 0.56 - SMAX_K {
+                    continue;
+                }
+                if stack_len < stack_buf.len() {
+                    if base > max_base {
+                        max_base = base;
+                        best_stack = stack_len;
+                    }
+                    stack_buf[stack_len] = (base, r, foot);
+                    stack_len += 1;
+                } else {
+                    if base > max_base {
+                        max_base = base;
+                        // Keep the tallest entry in stack_buf[0] so pass 2 evaluates it first.
+                        let prev = stack_buf[best_stack];
+                        stack_buf[best_stack] = (base, r, foot);
+                        overflow.push(prev);
+                    } else {
+                        overflow.push((base, r, foot));
+                    }
+                }
+            }
+            if stack_len == 0 {
+                return 0.;
+            }
+            stack_buf.swap(0, best_stack);
+            let mut relief = 0.0_f64;
+            for &(base, r, foot) in stack_buf[..stack_len].iter().chain(overflow.iter()) {
+                if base <= relief - SMAX_K {
+                    continue;
+                }
                 // Project 75% toward the closest point on the ridge crest so ridged noise forms
                 // continuous radiating arêtes and deep carved flank valleys perpendicular to
                 // every curved spine and branching spur, with zero jump across vertices.
@@ -437,8 +506,15 @@ impl Form {
                 let valley_env =
                     crate::spatial::smooth(r / 0.16) * crate::spatial::smooth((1. - r) / 0.25);
                 let dissected = base * (1. - valley_env * (0.28 * (1. - v1) + 0.16 * (1. - v2)));
-                relief = smooth_max(relief, dissected, 0.14);
+                relief = smooth_max(relief, dissected, SMAX_K);
             }
+            if relief <= 0. {
+                return 0.;
+            }
+            let (s, c) = self.bearing.sin_cos();
+            let along = (c * dx + s * dy) / self.length;
+            let across = (-s * dx + c * dy) / self.width;
+            let grain = sampled_band(key, [dx, dy], self.width * 0.64, fidelity);
             let folded = sampled_band(
                 key ^ 995,
                 [along * self.length * 0.4, across * self.width],
@@ -466,7 +542,7 @@ impl Form {
                 p,
                 index,
                 fidelity,
-                (along, across, dx, dy, grain),
+                (dx, dy),
                 SculptedRef {
                     polarity: *polarity,
                     wall: *wall,
@@ -477,17 +553,30 @@ impl Form {
                 },
             );
         }
-        let r = if self.kind.linear() {
-            index
+        let (s, c) = self.bearing.sin_cos();
+        let along = (c * dx + s * dy) / self.length;
+        let across = (-s * dx + c * dy) / self.width;
+        let (r, grain) = if self.kind.linear() {
+            if !index.has_within(p, self.width * 1.31) {
+                return 0.;
+            }
+            let grain = sampled_band(key, [dx, dy], self.width * 0.64, fidelity);
+            let r = index
                 .nearest(p)
-                .map_or(1., |(_, d)| d / (self.width * (1. + 0.30 * grain)))
+                .map_or(1., |(_, d)| d / (self.width * (1. + 0.30 * grain)));
+            (r, grain)
         } else {
-            let r = along.hypot(across);
-            if r == 0. {
+            let raw = along.hypot(across);
+            let r = if raw == 0. {
                 0.
             } else {
-                r / self.edge([along / r, across / r])
+                raw / self.edge([along / raw, across / raw])
+            };
+            if r >= 1. {
+                return 0.;
             }
+            let grain = sampled_band(key, [dx, dy], self.width * 0.64, fidelity);
+            (r, grain)
         };
         if r >= 1. {
             return 0.;
@@ -593,7 +682,7 @@ impl Form {
         p: Point,
         index: &LineIndex,
         fidelity: f64,
-        (along, across, dx, dy, grain): (f64, f64, f64, f64, f64),
+        (dx, dy): (f64, f64),
         spec: SculptedRef<'_>,
     ) -> f64 {
         let SculptedRef {
@@ -605,16 +694,25 @@ impl Form {
             stations,
         } = spec;
         let key = self.id.0 as u64;
-        let sub_rib = sampled_band(key ^ 0x51a7, [dx, dy], self.width * 0.24, fidelity);
-        let crag = sampled_band(key ^ 0x9b31, [dx, dy], self.width * 0.09, fidelity);
         if !self.ridges.edges.is_empty() {
             let reach = self.width * (1.5 + 0.65 * tilt.abs());
+            if !index.has_within(p, reach) {
+                return 0.;
+            }
+            let grain = sampled_band(key, [dx, dy], self.width * 0.64, fidelity);
+            let sub_rib = sampled_band(key ^ 0x51a7, [dx, dy], self.width * 0.24, fidelity);
             let relief = index
-                .sections(p, reach)
-                .map(|(edge, d, t, normal)| {
-                    let [a, b] = stations.get(&edge).copied().unwrap_or([1., 1.]);
+                .sections_meta(p, reach)
+                .map(|(edge, stored_st, d, t, normal)| {
+                    let [a, b] = stored_st
+                        .or_else(|| stations.get(&edge).copied())
+                        .unwrap_or([1., 1.]);
                     let station = crate::spatial::mix(a, b, crate::spatial::smooth(t));
-                    let side = (normal / (self.width * 0.25).max(1e-6)).tanh() * tilt;
+                    let side = if tilt != 0. {
+                        (normal / (self.width * 0.25).max(1e-6)).tanh() * tilt
+                    } else {
+                        0.
+                    };
                     let flank = (1. - 0.62 * side).clamp(0.28, 1.65);
                     let denom = (self.width
                         * (0.45 + 0.55 * station)
@@ -622,16 +720,27 @@ impl Form {
                         * (1. + 0.20 * grain + 0.09 * sub_rib))
                         .max(1e-6);
                     let r = (d / denom).abs();
-                    station * sculpted_curve(r, wall, flat, steps)
+                    if r >= 1. {
+                        0.
+                    } else {
+                        station * sculpted_curve(r, wall, flat, steps)
+                    }
                 })
                 .fold(0., f64::max);
+            if relief <= 0. {
+                return 0.;
+            }
             let surface_mod = if polarity < 0. {
                 1. + 0.07 * grain + 0.04 * sub_rib
             } else {
+                let crag = sampled_band(key ^ 0x9b31, [dx, dy], self.width * 0.09, fidelity);
                 1. + 0.14 * grain + 0.08 * sub_rib + 0.035 * crag
             };
             return polarity * self.height * relief * surface_mod;
         }
+        let (s, c) = self.bearing.sin_cos();
+        let along = (c * dx + s * dy) / self.length;
+        let across = (-s * dx + c * dy) / self.width;
         let raw_r = along.hypot(across);
         let mut r = if raw_r == 0. {
             0.
@@ -642,8 +751,17 @@ impl Form {
             let side = across.tanh() * tilt;
             r /= (1. - 0.52 * side).clamp(0.35, 1.6);
         }
+        if r >= 1.25 {
+            return 0.;
+        }
+        let sub_rib = sampled_band(key ^ 0x51a7, [dx, dy], self.width * 0.24, fidelity);
+        let crag = sampled_band(key ^ 0x9b31, [dx, dy], self.width * 0.09, fidelity);
         let r_eff = r / (1. + 0.12 * sub_rib + 0.05 * crag).max(0.4);
         let relief = sculpted_curve(r_eff, wall, flat, steps);
+        if relief <= 0. {
+            return 0.;
+        }
+        let grain = sampled_band(key, [dx, dy], self.width * 0.64, fidelity);
         let surface_mod = if polarity < 0. {
             1. + 0.06 * grain
         } else {

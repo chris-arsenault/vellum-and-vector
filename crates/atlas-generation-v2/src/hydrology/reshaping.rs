@@ -166,6 +166,89 @@ impl Reshaping {
             .filter(|_| thickness > 0.1)
             .map(|d| (d, thickness))
     }
+    /// Sample net elevation displacement (metres) at `p`, including any fine corridor patches.
+    pub fn moved_at(&self, p: Point) -> f64 {
+        let mut out = self.grid.blend(&self.moved, p);
+        for patch in &self.patches {
+            let q = normalize_for_patch(p, patch.grid.bounds, self.grid.wrap);
+            if !crate::spatial::contains(patch.grid.bounds, q) {
+                continue;
+            }
+            let w = patch.grid.blend(&patch.weight, q).clamp(0., 1.);
+            if w > 0. {
+                let fine = patch.grid.blend(&patch.moved, q);
+                out = crate::spatial::mix(out, fine, w);
+            }
+        }
+        out
+    }
+    /// Sample relief amplitude and texture kind at `p`, including fine corridor patches.
+    fn relief_at(&self, p: Point) -> (f64, Texture) {
+        for patch in &self.patches {
+            let q = normalize_for_patch(p, patch.grid.bounds, self.grid.wrap);
+            if !crate::spatial::contains(patch.grid.bounds, q) {
+                continue;
+            }
+            let w = patch.grid.blend(&patch.weight, q).clamp(0., 1.);
+            if w > 0.45 {
+                if let Some(c) = patch.grid.around(q) {
+                    if let Some(&(i, _)) = c.iter().max_by(|a, b| a.1.total_cmp(&b.1)) {
+                        let amp = patch.grid.blend(&patch.relief, q);
+                        if patch.texture[i] != Texture::None && amp > 0.1 {
+                            return (amp, patch.texture[i]);
+                        }
+                    }
+                }
+            }
+        }
+        let Some(c) = self.grid.around(p) else {
+            return (0., Texture::None);
+        };
+        let Some(&(i, _)) = c.iter().max_by(|a, b| a.1.total_cmp(&b.1)) else {
+            return (0., Texture::None);
+        };
+        (self.grid.blend(&self.relief, p), self.texture[i])
+    }
+    /// Bake an immediate parent's reshaping into a child's single flat reshaping grid so
+    /// queries stay O(1) at any zoom depth. When `include_parent_height` is true (regional
+    /// zooms whose interior elevation is rebuilt from geology), parent carving and deposition
+    /// are preserved via signed envelope dominance (avoiding both loss and double-carving).
+    /// When false (City/Ground maps whose parent elevation is already baked into `BakedParent`),
+    /// only new local height deltas are kept while parent deposits carry forward for Soils.
+    pub fn compose_over(parent: &Self, mut local: Self, include_parent_height: bool) -> Self {
+        let [sx, sy] = local.grid.step();
+        let cols = local.grid.cols;
+        let rows = local.grid.rows;
+        for row in 0..rows {
+            let y = local.grid.bounds.1 + (row as f64 + 0.5) * sy;
+            for col in 0..cols {
+                let x = local.grid.bounds.0 + (col as f64 + 0.5) * sx;
+                let p = [x, y];
+                let i = row * cols + col;
+                if include_parent_height {
+                    let pm = parent.moved_at(p);
+                    let lm = f64::from(local.moved[i]);
+                    let down = pm.min(0.).min(lm.min(0.));
+                    let up = pm.max(0.).max(lm.max(0.));
+                    local.moved[i] = (down + up) as f32;
+                    if local.texture[i] == Texture::None || local.relief[i] <= 0.1 {
+                        let (pr, pt) = parent.relief_at(p);
+                        if pt != Texture::None && pr > 0.1 {
+                            local.relief[i] = pr as f32;
+                            local.texture[i] = pt;
+                        }
+                    }
+                }
+                if let Some((pdep, plaid)) = parent.deposit_at(p) {
+                    if local.deposit[i].is_none() || plaid > f64::from(local.laid[i]) {
+                        local.deposit[i] = Some(pdep);
+                        local.laid[i] = plaid as f32;
+                    }
+                }
+            }
+        }
+        local
+    }
 }
 
 fn normalize_for_patch(mut p: Point, patch_bounds: Bounds, wrap: Option<f64>) -> Point {

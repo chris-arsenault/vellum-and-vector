@@ -27,6 +27,17 @@ use std::{collections::BTreeMap, io, path::Path, sync::Arc};
 fn error(e: impl std::fmt::Display) -> io::Error {
     io::Error::other(e.to_string())
 }
+fn adaptive_surface_fidelity(frame: Bounds, settings: &Settings, pixel_fidelity: f64) -> f64 {
+    if settings.geography.is_none() {
+        return pixel_fidelity;
+    }
+    let measures = settings.scale.measures(frame, settings.local);
+    if measures.adaptive > 1 {
+        measures.spacing.max(pixel_fidelity)
+    } else {
+        pixel_fidelity
+    }
+}
 fn new_id() -> Id {
     Id::from_bytes(*uuid::Uuid::new_v4().as_bytes())
 }
@@ -918,10 +929,18 @@ impl Workspace {
         let kernel = draft.kernel()?;
         let grid = publication::output_grid(draft.frame, &draft.settings, draft.parent.is_some());
         let fidelity = grid.pixel_span().into_iter().fold(f64::INFINITY, f64::min);
+        let surface_fidelity = adaptive_surface_fidelity(draft.frame, &draft.settings, fidelity);
+        if draft
+            .published
+            .as_ref()
+            .is_some_and(|s| (s.fidelity() - surface_fidelity).abs() > surface_fidelity * 0.01)
+        {
+            draft.published = None;
+        }
         let high = draft.published.get_or_insert(
             Surface::new(
                 draft.frame,
-                fidelity,
+                surface_fidelity,
                 publication::tolerance(&draft.settings, fidelity, 12.),
             )
             .map_err(error)?,
@@ -966,16 +985,27 @@ impl Workspace {
             publication::grid(d.frame, size)
         };
         let fidelity = grid.pixel_span().into_iter().fold(f64::INFINITY, f64::min);
+        let surface_fidelity = if d.viewer {
+            adaptive_surface_fidelity(d.frame, &d.settings, fidelity)
+        } else {
+            fidelity
+        };
         let kernel = d.kernel()?;
         let target = if d.viewer {
             &mut d.published
         } else {
             &mut d.surface
         };
+        if target
+            .as_ref()
+            .is_some_and(|s| (s.fidelity() - surface_fidelity).abs() > surface_fidelity * 0.01)
+        {
+            *target = None;
+        }
         let surface = target.get_or_insert(
             Surface::new(
                 d.frame,
-                fidelity,
+                surface_fidelity,
                 publication::tolerance(&d.settings, fidelity, tolerance),
             )
             .map_err(error)?,
@@ -1168,10 +1198,18 @@ impl Draft {
         let kernel = self.kernel()?;
         let grid = publication::output_grid(self.frame, &self.settings, self.parent.is_some());
         let fidelity = grid.pixel_span().into_iter().fold(f64::INFINITY, f64::min);
+        let surface_fidelity = adaptive_surface_fidelity(self.frame, &self.settings, fidelity);
+        if self
+            .published
+            .as_ref()
+            .is_some_and(|s| (s.fidelity() - surface_fidelity).abs() > surface_fidelity * 0.01)
+        {
+            self.published = None;
+        }
         let high = self.published.get_or_insert(
             Surface::new(
                 self.frame,
-                fidelity,
+                surface_fidelity,
                 publication::tolerance(&self.settings, fidelity, 12.),
             )
             .map_err(error)?,

@@ -52,6 +52,7 @@ fn mountain<'a>(k: &'a NativeGeos, temperature: f64, rain: f64) -> Domain<'a> {
                 coast,
                 inland_sea: false,
                 permeability: 0.24,
+                hardness: 0.5,
                 crater: false,
                 climate: HydroClimate {
                     temperature_c: temperature - h * 0.013,
@@ -176,6 +177,7 @@ fn drainage_distinguishes_inland_marine_water_from_a_closed_saline_basin() {
                 coast,
                 inland_sea: true,
                 permeability: 0.2,
+                hardness: 0.5,
                 crater: bowl < 0.8,
                 // Semi-arid: the bowl's own catchment fills it part way and no further.
                 climate: HydroClimate {
@@ -281,6 +283,7 @@ fn lake_shore_tracks_the_rotated_basin_at_its_water_level() {
                 coast: 6400. - p[0],
                 inland_sea: false,
                 permeability: 0.4,
+                hardness: 0.5,
                 crater: false,
                 // Semi-arid: the basin holds a closed lake short of its rim.
                 climate: HydroClimate {

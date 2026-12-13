@@ -194,8 +194,11 @@ impl WaterNetwork {
         {
             feature("spring", "geology", point(a));
         }
-        if let Some(p) = waterfall(d, &path)? {
-            feature("waterfall", "geology", point(p));
+        let min_waterfall_q = if r.metric { 0.08 } else { 0.5 };
+        if r.runoff_m3_s >= min_waterfall_q {
+            if let Some(p) = waterfall(d, &path)? {
+                feature("waterfall", "geology", point(p));
+            }
         }
         // On a metric map a river's own channel is cut into the ground; at coarser scales
         // the ground water reshaped over the whole map (`reshaping`) carries its valley.
@@ -230,11 +233,7 @@ fn floodplain_polygon(
     r: &Reach,
     dry_land: Option<&Geometry>,
 ) -> Result<Option<Geometry>, String> {
-    let min_flood_q = if d.spacing >= 1_000. {
-        (d.spacing * d.spacing * 0.01 / 31_557_600.).max(0.05)
-    } else {
-        0.
-    };
+    let min_flood_q = (d.spacing * d.spacing * 0.01 / 31_557_600.).max(0.05);
     if r.slope >= 0.015 || r.runoff_m3_s < min_flood_q || c.floodplains <= 0. {
         return Ok(None);
     }
@@ -257,11 +256,7 @@ fn floodplain_polygon(
 }
 
 fn is_delta_mouth(d: &Domain<'_>, c: &WaterControls, r: &Reach, exposure: f64) -> bool {
-    let min_delta_area = if d.spacing >= 1_000. {
-        d.spacing * d.spacing * 12.
-    } else {
-        0.
-    };
+    let min_delta_area = d.spacing * d.spacing * 12.;
     r.contributing_area_m2 >= min_delta_area
         && r.slope < 0.006
         && exposure < (0.24 + 0.45 * c.deltas) / (1. + r.slope * 40.)
@@ -275,7 +270,7 @@ fn waterfall(d: &Domain<'_>, path: &[Position]) -> Result<Option<Point>, String>
         let q = xy(seg[1]);
         let drop = (d.sample)(p)?.height - (d.sample)(q)?.height;
         let grade = drop / (p[0] - q[0]).hypot(p[1] - q[1]).max(0.1);
-        if drop > 2. && grade > 0.075 && fall.is_none_or(|(_, max)| grade > max) {
+        if drop > 6. && grade > 0.14 && fall.is_none_or(|(_, max)| grade > max) {
             fall = Some((p, grade));
         }
     }

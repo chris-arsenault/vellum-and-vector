@@ -588,6 +588,9 @@ pub fn report(server: &Server, reference: &MapRef, directory: &Path) -> io::Resu
             Ok(canvas)
         };
         let mut canvas = base()?;
+        if let Some(hydro) = layered.get("hydrology") {
+            draw_map_hydrology(&mut canvas, hydro);
+        }
         draw_exposures(&mut canvas, &exposures);
         let path = directory.join("map.png");
         canvas.save(&path)?;
@@ -666,6 +669,49 @@ fn record_layer_feature(
             .entry(bucket.to_owned())
             .or_default()
             .push((tag, feature.geometry.clone()));
+    } else if matches!(layer, "rivers" | "lakes" | "ice") {
+        let tag = match feature.kind.as_str() {
+            "river" | "stream" | "canal" => {
+                let hierarchy = feature
+                    .attributes
+                    .get("hierarchy")
+                    .and_then(Value::as_str)
+                    .unwrap_or(if feature.kind == "stream" {
+                        "stream"
+                    } else {
+                        "minor"
+                    });
+                let regime = feature
+                    .attributes
+                    .get("regime")
+                    .and_then(Value::as_str)
+                    .unwrap_or("perennial");
+                let width_m = feature
+                    .attributes
+                    .get("widthM")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0);
+                format!("river:{hierarchy}:{regime}:{width_m:.2}")
+            }
+            "lake" => {
+                let hierarchy = feature
+                    .attributes
+                    .get("hierarchy")
+                    .and_then(Value::as_str)
+                    .unwrap_or("minor");
+                let saline = feature
+                    .attributes
+                    .get("saline")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                format!("lake:{hierarchy}:{saline}")
+            }
+            _ => feature.kind.clone(),
+        };
+        layered
+            .entry("hydrology".to_owned())
+            .or_default()
+            .push((tag, feature.geometry.clone()));
     } else if LAYER_PICTURES.contains(&layer) {
         let tag = if layer == "settlements" {
             let status = feature
@@ -699,6 +745,29 @@ fn layer_pictures(
     let mut written = vec![];
     for (id, features) in layered {
         let mut canvas = base()?;
+        if id == "hydrology" {
+            for (kind, geometry) in features {
+                if !kind.starts_with("river:") && !matches!(geometry, Geometry::Point { .. }) {
+                    draw_hydrology_feature(&mut canvas, kind, geometry);
+                }
+            }
+            for tier in ["stream", "minor", "major", "trunk"] {
+                for (kind, geometry) in features {
+                    if kind.starts_with("river:") && river_tag_parts(kind).0 == tier {
+                        draw_river_tag(&mut canvas, kind, geometry, 1.15);
+                    }
+                }
+            }
+            for (kind, geometry) in features {
+                if matches!(geometry, Geometry::Point { .. }) {
+                    draw_hydrology_feature(&mut canvas, kind, geometry);
+                }
+            }
+            let path = directory.join(format!("layer-{id}.png"));
+            canvas.save(&path)?;
+            written.push(path.display().to_string());
+            continue;
+        }
         for (kind, geometry) in features {
             if matches!(geometry, Geometry::Point { .. }) {
                 let (size, hex) = settlement_mark(kind);
@@ -712,6 +781,8 @@ fn layer_pictures(
             } else if kind.starts_with("common-tongue:") {
                 canvas.fill(geometry, &kind_colour_alpha(kind, 0x55), None);
                 canvas.outline(geometry, 0., 1.8, "#1e4d6b");
+            } else if id == "hydrology" {
+                draw_hydrology_feature(&mut canvas, kind, geometry);
             } else {
                 canvas.fill(geometry, &kind_colour(kind), None);
                 canvas.outline(geometry, 0., 1., "#2b2b2b");
@@ -876,6 +947,110 @@ fn picture(things: &[Drawn], frame: Frame, directory: &Path, file: &str) -> io::
 }
 fn text(value: &Value) -> String {
     value.as_str().unwrap_or_default().to_owned()
+}
+
+fn draw_lake_tag(canvas: &mut Canvas, tag: &str, geometry: &Geometry) {
+    let mut parts = tag.split(':');
+    let _kind = parts.next();
+    let hierarchy = parts.next().unwrap_or("minor");
+    let saline = parts.next() == Some("true");
+    if saline {
+        let rim = if hierarchy == "major" { 1.4 } else { 0.9 };
+        canvas.fill(geometry, "#68b0b8cc", Some(("#d8d2b2", rim)));
+        return;
+    }
+    match hierarchy {
+        "major" => canvas.fill(geometry, "#3b7ab5dd", Some(("#1c4f7d", 1.3))),
+        "pond" => canvas.fill(geometry, "#7bb0d9bb", Some(("#4b7ea8", 0.55))),
+        _ => canvas.fill(geometry, "#5591c4cc", Some(("#2f6594", 0.85))),
+    }
+}
+
+fn river_tag_parts(tag: &str) -> (&str, &str, f64) {
+    let mut parts = tag.split(':');
+    let _kind = parts.next();
+    let hierarchy = parts.next().unwrap_or("minor");
+    let regime = parts.next().unwrap_or("perennial");
+    let width_m = parts
+        .next()
+        .and_then(|s| s.parse::<f64>().ok())
+        .unwrap_or(0.0);
+    (hierarchy, regime, width_m)
+}
+
+fn draw_river_tag(canvas: &mut Canvas, tag: &str, geometry: &Geometry, bold_boost: f64) {
+    let (hierarchy, regime, width_m) = river_tag_parts(tag);
+    let (least, hex) = match (hierarchy, regime) {
+        ("trunk", "dry") => (2.5 * bold_boost, "#4a6c85"),
+        ("trunk", _) => (3.4 * bold_boost, "#104578"),
+        ("major", "dry") => (1.8 * bold_boost, "#5f8199"),
+        ("major", _) => (2.4 * bold_boost, "#1b5a94"),
+        ("stream", "dry") => (0.65 * bold_boost, "#8ca5b5"),
+        ("stream", _) => (0.78 * bold_boost, "#6a9cc4"),
+        (_, "dry") => (1.0 * bold_boost, "#7796ab"),
+        _ => (1.35 * bold_boost, "#3878b0"),
+    };
+    match regime {
+        "seasonal" => canvas.dashed_outline(geometry, width_m, least * 0.9, hex, &[7.0, 4.5]),
+        "dry" => canvas.dashed_outline(geometry, width_m, least * 0.85, hex, &[2.0, 4.5]),
+        _ => canvas.outline(geometry, width_m, least, hex),
+    }
+}
+
+fn draw_map_hydrology(canvas: &mut Canvas, hydro: &[(String, Geometry)]) {
+    for (kind, geometry) in hydro {
+        if kind.starts_with("lake:") {
+            draw_lake_tag(canvas, kind, geometry);
+        } else if matches!(
+            kind.as_str(),
+            "pool" | "lagoon" | "reservoir" | "channel-surface"
+        ) {
+            canvas.fill(geometry, "#5c92c4", Some(("#30608c", 0.8)));
+        } else if matches!(kind.as_str(), "glacier" | "ice-cap" | "snowfield") {
+            canvas.fill(geometry, "#edf6ffaa", Some(("#90b4d2", 0.7)));
+        }
+    }
+    for tier in ["stream", "minor", "major", "trunk"] {
+        for (kind, geometry) in hydro {
+            if kind.starts_with("river:") && river_tag_parts(kind).0 == tier {
+                draw_river_tag(canvas, kind, geometry, 1.0);
+            }
+        }
+    }
+}
+
+fn draw_hydrology_feature(canvas: &mut Canvas, kind: &str, geometry: &Geometry) {
+    if kind.starts_with("lake:") {
+        draw_lake_tag(canvas, kind, geometry);
+        return;
+    }
+    if kind.starts_with("river:") {
+        draw_river_tag(canvas, kind, geometry, 1.15);
+        return;
+    }
+    match kind {
+        "lake" | "pool" | "lagoon" | "reservoir" | "channel-surface" => {
+            canvas.fill(geometry, "#4f86b8", Some(("#285580", 1.0)));
+        }
+        "river" | "stream" | "canal" => {
+            canvas.outline(geometry, 0., 1.8, "#25639a");
+        }
+        "floodplain" => canvas.fill(geometry, "#7aa89966", None),
+        "alluvial-fan" | "alluvial-plain" | "lake-flat" => {
+            canvas.fill(geometry, "#b8c78a55", None);
+        }
+        "pluvial-lake-bed" | "salt-pan" => canvas.fill(geometry, "#d8cf9e66", None),
+        "old-shoreline" => canvas.outline(geometry, 0., 1.0, "#7c6b4d"),
+        "glacier" | "ice-cap" | "snowfield" | "seasonal-sea-ice" => {
+            canvas.fill(geometry, "#eef7ffbb", Some(("#7da7c9", 1.0)));
+        }
+        "relict-icefield" => canvas.outline(geometry, 0., 1.0, "#8aa4b866"),
+        "waterfall" => canvas.mark(geometry, 3.0, "#0ea5e9"),
+        "delta" | "estuary" | "spring" => canvas.mark(geometry, 3.5, "#1d4ed8"),
+        _ => {
+            canvas.fill(geometry, &kind_colour(kind), None);
+        }
+    }
 }
 
 fn draw_exposures(canvas: &mut Canvas, exposures: &[(String, Geometry)]) {

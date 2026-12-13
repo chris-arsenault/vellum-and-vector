@@ -213,9 +213,33 @@ impl WaterNetwork {
     }
     pub fn features(&self) -> Vec<crate::stage::ProcessFeature> {
         let mut out: Vec<_> = self.landforms.iter().map(HydroFeature::published).collect();
-        for r in &self.reaches {
-            let kind = if r.width_m < 4. { "stream" } else { "river" };
-            let mut attributes = serde_json::json!({"downstream":r.downstream,"outlet":r.outlet,"catchmentM2":r.contributing_area_m2,"perennial":r.perennial,"flowSignificance":r.runoff_m3_s.sqrt(),"upstreamStageM":r.stages_m[0],"downstreamStageM":r.stages_m[1],"widthM":r.metric.then_some(r.width_m),"depthM":r.metric.then_some(r.depth_m),"gradient":r.slope});
+        let reach_ranks = reach_hierarchies(&self.reaches);
+        for (r, hierarchy) in self.reaches.iter().zip(reach_ranks) {
+            let yield_m_yr = r.runoff_m3_s / r.contributing_area_m2.max(1.0) * 3.155_76e7;
+            let regime = if r.perennial {
+                "perennial"
+            } else if r.outlet.kind == OutletKind::ClosedBasin
+                && r.downstream.is_none()
+                && yield_m_yr < 0.025
+            {
+                "dry"
+            } else {
+                "seasonal"
+            };
+            let mut attributes = serde_json::json!({
+                "downstream": r.downstream,
+                "outlet": r.outlet,
+                "catchmentM2": r.contributing_area_m2,
+                "perennial": r.perennial,
+                "regime": regime,
+                "hierarchy": hierarchy,
+                "flowSignificance": r.runoff_m3_s.sqrt(),
+                "upstreamStageM": r.stages_m[0],
+                "downstreamStageM": r.stages_m[1],
+                "widthM": r.width_m,
+                "depthM": r.depth_m,
+                "gradient": r.slope
+            });
             if let Some((id, binding)) = self.bindings.iter().find(|(_, b)| b.reach == r.id) {
                 attributes["instructionId"] = serde_json::json!(id);
                 attributes["name"] = serde_json::json!(binding.name);
@@ -223,14 +247,35 @@ impl WaterNetwork {
             out.push(crate::stage::ProcessFeature {
                 id: r.id,
                 layer: "rivers",
-                kind: kind.into(),
+                kind: "river".into(),
                 geometry: r.geometry.clone(),
                 attributes,
             });
         }
-        for lake in &self.lakes {
-            out.push(crate::stage::ProcessFeature { id:lake.id,layer:"lakes",kind:"lake".into(),geometry:lake.geometry.clone(),
-                attributes:serde_json::json!({"waterStageM":lake.stage_m,"bedM":lake.bed_m,"outlet":lake.outlet,"spill":lake.spill,"saline":lake.saline,"crater":lake.crater}) });
+        let lake_areas: Vec<f64> = self
+            .lakes
+            .iter()
+            .map(|l| polygon_area_m2(&l.geometry))
+            .collect();
+        let is_metric = self.reaches.iter().any(|r| r.metric);
+        let lake_ranks = lake_hierarchies(&lake_areas, is_metric);
+        for ((lake, area), hierarchy) in self.lakes.iter().zip(lake_areas).zip(lake_ranks) {
+            out.push(crate::stage::ProcessFeature {
+                id: lake.id,
+                layer: "lakes",
+                kind: "lake".into(),
+                geometry: lake.geometry.clone(),
+                attributes: serde_json::json!({
+                    "waterStageM": lake.stage_m,
+                    "bedM": lake.bed_m,
+                    "outlet": lake.outlet,
+                    "spill": lake.spill,
+                    "saline": lake.saline,
+                    "crater": lake.crater,
+                    "areaM2": area,
+                    "hierarchy": hierarchy
+                }),
+            });
         }
         out
     }
@@ -404,4 +449,140 @@ pub struct Crossing {
     pub width_m: f64,
     pub depth_m: f64,
     pub slope: f64,
+}
+
+fn percentile_sorted(sorted: &[f64], frac: f64) -> f64 {
+    if sorted.is_empty() {
+        return 0.0;
+    }
+    let idx = ((sorted.len() - 1) as f64 * frac.clamp(0.0, 1.0)).round() as usize;
+    sorted[idx.min(sorted.len() - 1)]
+}
+
+fn reach_hierarchies(reaches: &[Reach]) -> Vec<&'static str> {
+    if reaches.is_empty() {
+        return Vec::new();
+    }
+    let mut logs: Vec<f64> = reaches
+        .iter()
+        .map(|r| (1.0 + r.runoff_m3_s.max(0.0)).ln())
+        .collect();
+    logs.sort_by(f64::total_cmp);
+    let lo = logs.first().copied().unwrap_or(0.0);
+    let hi = logs.last().copied().unwrap_or(0.0);
+    let span = hi - lo;
+    let trunk_cut = percentile_sorted(&logs, 0.94).max(lo + 0.78 * span);
+    let major_cut = percentile_sorted(&logs, 0.80).max(lo + 0.58 * span);
+    let minor_cut = percentile_sorted(&logs, 0.42).max(lo + 0.28 * span);
+
+    reaches
+        .iter()
+        .map(|r| {
+            let lq = (1.0 + r.runoff_m3_s.max(0.0)).ln();
+            if r.metric {
+                if r.width_m >= 50.0 {
+                    "trunk"
+                } else if r.width_m >= 5.0
+                    || r.runoff_m3_s >= 2.0
+                    || (span > 0.5 && lq >= major_cut)
+                {
+                    "major"
+                } else if r.width_m >= 1.5
+                    || r.runoff_m3_s >= 0.25
+                    || (span > 0.35 && lq >= minor_cut)
+                {
+                    "minor"
+                } else {
+                    "stream"
+                }
+            } else if r.width_m >= 50.0 && (span < 0.2 || lq >= trunk_cut) {
+                "trunk"
+            } else if span < 0.2 {
+                if r.runoff_m3_s >= 10.0 || r.pinned {
+                    "major"
+                } else if r.runoff_m3_s >= 1.0 {
+                    "minor"
+                } else {
+                    "stream"
+                }
+            } else if lq >= major_cut || (r.pinned && lq >= minor_cut) {
+                "major"
+            } else if lq >= minor_cut {
+                "minor"
+            } else {
+                "stream"
+            }
+        })
+        .collect()
+}
+
+fn lake_hierarchies(areas: &[f64], is_metric: bool) -> Vec<&'static str> {
+    if areas.is_empty() {
+        return Vec::new();
+    }
+    let mut logs: Vec<f64> = areas.iter().map(|a| (1.0 + a.max(0.0)).ln()).collect();
+    logs.sort_by(f64::total_cmp);
+    let lo = logs.first().copied().unwrap_or(0.0);
+    let hi = logs.last().copied().unwrap_or(0.0);
+    let span = hi - lo;
+    let major_cut = percentile_sorted(&logs, 0.78).max(lo + 0.60 * span);
+    let minor_cut = percentile_sorted(&logs, 0.35).max(lo + 0.25 * span);
+    let min_major_area = if is_metric { 15_000.0 } else { 250_000.0 };
+    let min_minor_area = if is_metric { 2_500.0 } else { 25_000.0 };
+
+    areas
+        .iter()
+        .map(|&area| {
+            let la = (1.0 + area.max(0.0)).ln();
+            if area >= min_major_area && (span < 0.25 || la >= major_cut) {
+                "major"
+            } else if area >= min_minor_area && (span < 0.25 || la >= minor_cut) {
+                "minor"
+            } else {
+                "pond"
+            }
+        })
+        .collect()
+}
+
+fn ring_area_m2(ring: &[Position]) -> f64 {
+    if ring.len() < 3 {
+        return 0.0;
+    }
+    let mut sum = 0.0;
+    for w in ring.windows(2) {
+        let a = xy(w[0]);
+        let b = xy(w[1]);
+        sum += a[0] * b[1] - b[0] * a[1];
+    }
+    let first = xy(ring[0]);
+    let last = xy(ring[ring.len() - 1]);
+    if (first[0] - last[0]).abs() > 1e-6 || (first[1] - last[1]).abs() > 1e-6 {
+        sum += last[0] * first[1] - first[0] * last[1];
+    }
+    (sum * 0.5).abs()
+}
+
+fn polygon_area_m2(g: &Geometry) -> f64 {
+    match g {
+        Geometry::Polygon { coordinates } => {
+            let Some(outer) = coordinates.first() else {
+                return 0.0;
+            };
+            let holes: f64 = coordinates.iter().skip(1).map(|r| ring_area_m2(r)).sum();
+            (ring_area_m2(outer) - holes).max(0.0)
+        }
+        Geometry::MultiPolygon { coordinates } => coordinates
+            .iter()
+            .map(|poly| {
+                let Some(outer) = poly.first() else {
+                    return 0.0;
+                };
+                let holes: f64 = poly.iter().skip(1).map(|r| ring_area_m2(r)).sum();
+                (ring_area_m2(outer) - holes).max(0.0)
+            })
+            .sum(),
+        Geometry::GeometryCollection { geometries } => geometries.iter().map(polygon_area_m2).sum(),
+        _ => 0.0,
+    }
 }

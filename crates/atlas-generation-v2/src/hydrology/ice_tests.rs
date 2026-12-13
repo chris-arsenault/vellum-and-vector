@@ -29,6 +29,7 @@ fn land(height: f64, temperature_c: f64) -> Site {
         coast: 1e6,
         inland_sea: false,
         permeability: 0.5,
+        hardness: 0.5,
         crater: false,
         climate: HydroClimate {
             temperature_c,
@@ -249,4 +250,72 @@ fn coastal_ice_wears_fjords_the_sea_floods() {
         .unwrap();
     let kinds: Vec<&str> = ice.records.iter().map(|f| f.kind.as_str()).collect();
     assert!(kinds.contains(&"drowned-ground"), "{kinds:?}");
+}
+
+#[test]
+fn regional_ice_preserves_parent_reshaping_and_classifies_by_physical_area() {
+    let k = NativeGeos::new(0.01).unwrap();
+    let mut parent_reshaping =
+        Reshaping::empty(Bounds(0., 0., 100_000., 100_000.), 10, 10, None, 5);
+    for i in 0..parent_reshaping.moved.len() {
+        parent_reshaping.moved[i] = -90.0;
+        parent_reshaping.laid[i] = 18.0;
+        parent_reshaping.deposit[i] = Some(Deposit::Till);
+    }
+    let parent = IceGeography {
+        reshaping: Some(std::sync::Arc::new(parent_reshaping)),
+        ..IceGeography::default()
+    };
+    // Small 40 x 40 km mountain province with a cold summit (< 2,500 km²): must classify as
+    // a snowfield rather than a continental ice-cap, while preserving parent glacial carving & till.
+    let bounds = Bounds(30_000., 30_000., 70_000., 70_000.);
+    let d = Domain {
+        kernel: &k,
+        bounds,
+        outline: rectangle(bounds),
+        spacing: 2_500.,
+        adaptive: 1,
+        lineage: Lineage::of_world(7),
+        detail: Detail::Region,
+        wrap: None,
+        protected: vec![],
+        coast_distance: None,
+        bed_height: None,
+        fine_height: None,
+        sample: Box::new(|p| {
+            let r = (p[0] - 50_000.).hypot(p[1] - 50_000.);
+            let h = 2_800. * (-(r / 12_000.).powi(2)).exp();
+            let temp = -12. + r / 1_200.;
+            let mut s = land(h, temp);
+            s.climate.rainfall_mm_year = 1_600.;
+            Ok(s)
+        }),
+    };
+    let ice = IceGeography::generate(
+        &d,
+        3,
+        &IceControls::default(),
+        &WorldPast::typical(),
+        Some(&parent),
+    )
+    .unwrap();
+    assert!(
+        ice.records.iter().any(|f| f.kind == "snowfield")
+            && !ice.records.iter().any(|f| f.kind == "ice-cap"),
+        "sub-2,500 km² regional snow patch must classify as snowfield, not ice-cap: {:?}",
+        ice.records
+            .iter()
+            .map(|f| f.kind.as_str())
+            .collect::<Vec<_>>()
+    );
+    let r = ice.reshaping.as_ref().expect("regional ice reshaping");
+    assert!(
+        r.moved_at([35_000., 35_000.]) <= -85.0,
+        "regional ice must preserve parent glacial carving (got {:.1} m)",
+        r.moved_at([35_000., 35_000.])
+    );
+    assert_eq!(
+        r.deposit_at([35_000., 35_000.]).map(|(dep, _)| dep),
+        Some(Deposit::Till)
+    );
 }

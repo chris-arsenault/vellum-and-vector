@@ -19,6 +19,7 @@ const UNUSED: Site = Site {
     coast: 0.,
     inland_sea: false,
     permeability: 0.,
+    hardness: 0.5,
     crater: false,
     climate: crate::hydrology::HydroClimate {
         temperature_c: 0.,

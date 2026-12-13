@@ -156,11 +156,8 @@ fn deltas(
         let Some(drain) = f.drains[i].as_ref() else {
             continue;
         };
-        let min_basin = if d.spacing >= 1_000. {
-            m.area() * 12.
-        } else {
-            0.
-        };
+        // Continuous physical catchment requirement (never drops to 0 below 1 km spacing).
+        let min_basin = m.area() * 12.;
         if ledger.left[i] <= 0.
             || water.area[i] < min_basin
             || m.sites[i].coast < 0.

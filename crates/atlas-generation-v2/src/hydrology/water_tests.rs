@@ -31,6 +31,7 @@ fn ground(p: Point, height: f64, rain: f64, temperature_c: f64) -> Site {
         coast: p[1] - SHORE,
         inland_sea: false,
         permeability: 0.35,
+        hardness: 0.5,
         crater: false,
         climate: HydroClimate {
             temperature_c,
@@ -524,28 +525,44 @@ fn wrapping_world_has_no_polar_external_drains_and_zero_river_crossings() {
         "wrapping World must not emit External polar drains"
     );
     for (i, a) in water.reaches.iter().enumerate() {
-        let a_ends = line_endpoints(&a.geometry);
+        assert!(
+            !geom_has_self_intersection(&a.geometry),
+            "river {:?} self-intersects",
+            a.id
+        );
+        let a_paths: Vec<Vec<Point>> = crate::spatial::trace_paths(&a.geometry)
+            .into_iter()
+            .map(|p| p.into_iter().map(xy).collect())
+            .collect();
         for b in &water.reaches[i + 1..] {
-            let b_ends = line_endpoints(&b.geometry);
-            let interior_hits = k
-                .crossings(&a.geometry, &b.geometry)
-                .unwrap()
+            let b_paths: Vec<Vec<Point>> = crate::spatial::trace_paths(&b.geometry)
                 .into_iter()
-                .filter(|hit| {
-                    let pt = xy(*hit);
-                    !a_ends
-                        .iter()
-                        .chain(&b_ends)
-                        .any(|&e| (pt[0] - e[0]).hypot(pt[1] - e[1]) < 5.)
-                })
-                .count();
-            assert_eq!(
-                interior_hits, 0,
-                "rivers {:?} and {:?} cross each other",
+                .map(|p| p.into_iter().map(xy).collect())
+                .collect();
+            let crosses = a_paths
+                .iter()
+                .any(|pa| b_paths.iter().any(|pb| paths_cross_internally(pa, pb)));
+            assert!(
+                !crosses,
+                "rivers {:?} and {:?} cross each other internally",
                 a.id, b.id
             );
         }
     }
+    // Verify the crossing and self-intersection predicates catch real X-crossings and loops.
+    let horiz = trace(&[[0., 50.], [100., 50.]]);
+    let vert = trace(&[[50., 0.], [50., 100.]]);
+    let placed = vec![(Id::from_name("h"), k.bounds(&horiz).unwrap(), horiz)];
+    assert!(crosses_any(&k, Id::from_name("v"), &vert, &placed).unwrap());
+    let t_junction = trace(&[[50., 0.], [50., 50.]]);
+    assert!(!crosses_any(&k, Id::from_name("t"), &t_junction, &placed).unwrap());
+    assert!(has_self_intersection(&[
+        [0., 0.],
+        [100., 0.],
+        [100., 50.],
+        [50., -10.]
+    ]));
+    assert!(!has_self_intersection(&[[0., 0.], [50., 10.], [100., 0.]]));
     // Drowned valleys carve seafloor amendments rather than publishing as river features.
     let past = crate::past::WorldPast::typical();
     let ice = IceGeography::default();
@@ -685,5 +702,371 @@ fn adaptive_valley_routing_threads_sub_cell_thalweg_sharpens_reshaping_and_conse
     assert!(
         !fine.reshaping.as_ref().unwrap().patches.is_empty(),
         "8x adaptive reshaping attaches localized fine valley patches"
+    );
+}
+
+#[test]
+fn regional_and_local_hydrology_hug_valleys_preserve_parent_reshaping_and_generate_city_creeks() {
+    let k = NativeGeos::new(0.01).unwrap();
+    // 1. Parent river enters straight along x = 50 km, while the child's finer terrain
+    //    carves a curved valley bottom shifted east by up to 4 km in the middle.
+    let child_bounds = Bounds(20_000., 20_000., 80_000., 80_000.);
+    let valley_x =
+        |y: f64| 50_000. + 3_200. * ((y - 20_000.) / 60_000. * std::f64::consts::PI).sin();
+    let elev = move |p: Point| {
+        let dx = (p[0] - valley_x(p[1])).abs();
+        let trough = 180. * (1. - (-((dx / 4_500.).powi(2))).exp());
+        120. + (p[1] - 20_000.) * 0.002 + trough
+    };
+    let mut parent_reshaping =
+        Reshaping::empty(Bounds(0., 0., 100_000., 100_000.), 10, 10, None, 7);
+    for i in 0..parent_reshaping.moved.len() {
+        parent_reshaping.moved[i] = -65.0;
+        parent_reshaping.laid[i] = 12.0;
+        parent_reshaping.deposit[i] = Some(Deposit::Alluvium);
+    }
+    let trunk_id = Id::from_name("parent-trunk");
+    let parent = WaterNetwork {
+        reaches: vec![Reach {
+            id: trunk_id,
+            pinned: false,
+            downstream: None,
+            outlet: Outlet {
+                id: Id::from_name("south-sea"),
+                kind: OutletKind::Ocean,
+                position: [50_000., 0.],
+            },
+            geometry: trace(&[[50_000., 80_000.], [50_000., 20_000.]]),
+            contributing_area_m2: 12_000_000_000.,
+            runoff_m3_s: 420.,
+            perennial: true,
+            width_m: 85.,
+            depth_m: 4.5,
+            stages_m: [240., 120.],
+            slope: 0.002,
+            metric: false,
+        }],
+        reshaping: Some(std::sync::Arc::new(parent_reshaping)),
+        ..WaterNetwork::default()
+    };
+    let regional_domain = Domain {
+        kernel: &k,
+        bounds: child_bounds,
+        outline: rectangle(child_bounds),
+        spacing: 4_000.,
+        adaptive: 1,
+        lineage: Lineage::of_world(42),
+        detail: Detail::Region,
+        wrap: None,
+        protected: vec![],
+        coast_distance: None,
+        bed_height: None,
+        fine_height: None,
+        sample: Box::new(move |p| {
+            let mut s = ground(p, elev(p), 1_400., 12.);
+            s.coast = 100_000.;
+            Ok(s)
+        }),
+    };
+    let ice = IceGeography::default();
+    let up = Upstream::of(WaterNetwork::ID).with(&ice);
+    let regional = WaterNetwork::generate(
+        &regional_domain,
+        &up,
+        11,
+        &WaterControls::default(),
+        Some(&parent),
+    )
+    .unwrap();
+    let refined_trunk = regional
+        .reaches
+        .iter()
+        .find(|r| r.id == trunk_id)
+        .expect("inherited parent trunk preserved");
+    let mid_pts: Vec<Point> = crate::spatial::trace_paths(&refined_trunk.geometry)
+        .into_iter()
+        .flatten()
+        .map(xy)
+        .filter(|p| (35_000.0..=65_000.0).contains(&p[1]))
+        .collect();
+    assert!(!mid_pts.is_empty());
+    let refined_h: f64 = mid_pts.iter().map(|&p| elev(p)).sum::<f64>() / mid_pts.len() as f64;
+    let straight_h: f64 =
+        mid_pts.iter().map(|&p| elev([50_000., p[1]])).sum::<f64>() / mid_pts.len() as f64;
+    assert!(
+        refined_h + 10. < straight_h,
+        "inherited reach must snap into the lower valley floor ({refined_h:.1} m vs straight {straight_h:.1} m)"
+    );
+    let reg_reshape = regional.reshaping.as_ref().expect("regional reshaping");
+    assert!(
+        reg_reshape.moved_at([30_000., 50_000.]) <= -60.0,
+        "regional reshaping must preserve parent broad valley carving (got {:.1} m)",
+        reg_reshape.moved_at([30_000., 50_000.])
+    );
+    assert_eq!(
+        reg_reshape.deposit_at([30_000., 50_000.]).map(|(d, _)| d),
+        Some(Deposit::Alluvium)
+    );
+
+    // 2. City-scale (Detail::Metric, 10x10 km wet valley) generates local creeks/brooks,
+    //    carries forward parent deposits, and does NOT double-apply parent's -65 m height delta.
+    let city_bounds = Bounds(25_000., 45_000., 35_000., 55_000.);
+    let city_domain = Domain {
+        kernel: &k,
+        bounds: city_bounds,
+        outline: rectangle(city_bounds),
+        spacing: 400.,
+        adaptive: 1,
+        lineage: Lineage::of_world(42),
+        detail: Detail::Metric,
+        wrap: None,
+        protected: vec![],
+        coast_distance: None,
+        bed_height: None,
+        fine_height: None,
+        sample: Box::new(|p| {
+            let dx = (p[0] - 30_000.).abs();
+            let h = 400. + (p[1] - 45_000.) * 0.03 + dx * 0.06;
+            let mut s = ground(p, h, 2_200., 10.);
+            s.coast = 100_000.;
+            Ok(s)
+        }),
+    };
+    let city = WaterNetwork::generate(
+        &city_domain,
+        &up,
+        19,
+        &WaterControls::default(),
+        Some(&regional),
+    )
+    .unwrap();
+    assert!(
+        city.reaches.iter().any(|r| r.metric),
+        "wet City-scale valley must generate local metric creeks/streams"
+    );
+    let city_reshape = city.reshaping.as_ref().expect("city reshaping");
+    assert_eq!(
+        city_reshape.deposit_at([30_000., 50_000.]).map(|(d, _)| d),
+        Some(Deposit::Alluvium),
+        "City reshaping must preserve parent Alluvium deposits for Soils"
+    );
+    assert!(
+        city_reshape.moved_at([26_000., 50_000.]) > -20.0,
+        "City reshaping must not double-apply parent's -65 m height delta (got {:.1} m)",
+        city_reshape.moved_at([26_000., 50_000.])
+    );
+}
+
+#[test]
+fn climate_aridity_and_geomorphic_resistance_control_channel_formation() {
+    let k = NativeGeos::new(0.01).unwrap();
+    // 1. Climate water balance: hot arid ground yields far less runoff and fewer perennial
+    //    rivers than cool humid ground on the exact same slope.
+    let slope = |p: Point| {
+        let valley = 18. * ((p[0] / 90_000.) * std::f64::consts::TAU).sin();
+        30. + p[1] * 0.002 + valley
+    };
+    let wet = run(&domain(&k, |p| ground(p, slope(p), 1_400., 10.)));
+    let hot_arid = run(&domain(&k, |p| ground(p, slope(p), 220., 30.)));
+    let wet_perennial = wet.reaches.iter().filter(|r| r.perennial).count();
+    let arid_perennial = hot_arid.reaches.iter().filter(|r| r.perennial).count();
+    assert!(
+        wet_perennial > arid_perennial,
+        "cool wet slope ({wet_perennial} perennial) must produce more perennial rivers than hot arid slope ({arid_perennial})"
+    );
+
+    // 2. Geomorphic channelization resistance: a hard, porous convex volcanic dome suppresses
+    //    surface river initiation compared to soft, impermeable concave terrain under identical
+    //    rainfall, while a summit crater lake still cuts a persistent outflow river.
+    let dome_h = |p: Point| {
+        let dx = p[0] - 250_000.;
+        let dy = p[1] - 280_000.;
+        let r2 = dx * dx + dy * dy;
+        40. + p[1] * 0.0005 + 1_100. * (-r2 / (2. * 95_000f64.powi(2))).exp()
+    };
+    let soft_valley = |p: Point| {
+        let dx = (p[0] - 250_000.).abs();
+        40. + p[1] * 0.0018 + 300. * (dx / 250_000.).powi(2)
+    };
+    let hard_dome = run(&domain(&k, |p| {
+        let mut s = ground(p, dome_h(p), 1_200., 15.);
+        s.hardness = 0.92;
+        s.permeability = 0.65;
+        s.crater = (p[0] - 250_000.).hypot(p[1] - 280_000.) < 110_000.;
+        s
+    }));
+    let soft_basin = run(&domain(&k, |p| {
+        let mut s = ground(p, soft_valley(p), 1_200., 15.);
+        s.hardness = 0.2;
+        s.permeability = 0.15;
+        s
+    }));
+    let hard_len: f64 = hard_dome.reaches.iter().map(|r| r.runoff_m3_s).sum();
+    let soft_len: f64 = soft_basin.reaches.iter().map(|r| r.runoff_m3_s).sum();
+    assert!(
+        hard_dome.reaches.len() < soft_basin.reaches.len() && hard_len < soft_len * 0.6,
+        "hard porous convex dome ({} reaches, {:.1} m³/s) must form fewer channels than soft concave valley ({} reaches, {:.1} m³/s)",
+        hard_dome.reaches.len(),
+        hard_len,
+        soft_basin.reaches.len(),
+        soft_len
+    );
+}
+
+#[test]
+fn features_publish_scale_aware_river_and_lake_hierarchy_and_metric_creeks() {
+    let k = NativeGeos::new(0.01).unwrap();
+    let wet = run(&domain(&k, |p| ground(p, hollow(p), 1_400., 8.)));
+    let published = wet.features();
+    let rivers: Vec<_> = published
+        .iter()
+        .filter(|f| f.layer == "rivers" && f.kind == "river")
+        .collect();
+    assert!(!rivers.is_empty(), "continental network publishes rivers");
+    for r in &rivers {
+        assert!(r.attributes["widthM"].as_f64().is_some_and(|w| w > 0.0));
+        assert!(matches!(
+            r.attributes["regime"].as_str(),
+            Some("perennial" | "seasonal" | "dry")
+        ));
+        assert!(matches!(
+            r.attributes["hierarchy"].as_str(),
+            Some("trunk" | "major" | "minor" | "stream")
+        ));
+    }
+    let lakes: Vec<_> = published
+        .iter()
+        .filter(|f| f.layer == "lakes" && f.kind == "lake")
+        .collect();
+    assert!(!lakes.is_empty(), "wet hollow publishes a lake");
+    for l in &lakes {
+        assert!(l.attributes["areaM2"].as_f64().is_some_and(|a| a > 0.0));
+        assert!(matches!(
+            l.attributes["hierarchy"].as_str(),
+            Some("major" | "minor" | "pond")
+        ));
+    }
+
+    // Metric (City-scale) creeks publish as kind="river" with hierarchy="stream" so gazetteer keeps them.
+    let city_bounds = Bounds(25_000., 45_000., 35_000., 55_000.);
+    let city_domain = Domain {
+        kernel: &k,
+        bounds: city_bounds,
+        outline: rectangle(city_bounds),
+        spacing: 400.,
+        adaptive: 1,
+        lineage: Lineage::of_world(42),
+        detail: Detail::Metric,
+        wrap: None,
+        protected: vec![],
+        coast_distance: None,
+        bed_height: None,
+        fine_height: None,
+        sample: Box::new(|p| {
+            let dx = (p[0] - 30_000.).abs();
+            let h = 400. + (p[1] - 45_000.) * 0.03 + dx * 0.06;
+            let mut s = ground(p, h, 2_200., 10.);
+            s.coast = 100_000.;
+            Ok(s)
+        }),
+    };
+    let city = run(&city_domain);
+    let city_rivers: Vec<_> = city
+        .features()
+        .into_iter()
+        .filter(|f| f.layer == "rivers" && f.kind == "river")
+        .collect();
+    assert!(
+        !city_rivers.is_empty(),
+        "metric creeks must publish as kind='river' so gazetteer does not drop them"
+    );
+    assert!(
+        city_rivers
+            .iter()
+            .any(|f| f.attributes["hierarchy"].as_str() == Some("stream")),
+        "small city-scale creeks should be classified as hierarchy='stream'"
+    );
+}
+
+#[test]
+fn parallel_inherited_rivers_never_cross_or_zigzag_on_refinement() {
+    let k = NativeGeos::new(0.01).unwrap();
+    let child_bounds = Bounds(0., 0., 100_000., 100_000.);
+    // Put a single deep valley halfway between two closely-spaced inherited rivers (smaller
+    // river listed FIRST in parent.reaches) to prove refinement never lets them cross or
+    // explode into jagged staircases.
+    let small_id = Id::from_name("small-parallel");
+    let trunk_id = Id::from_name("big-parallel");
+    let mk_reach = |id: Id, x: f64, q: f64, w: f64| Reach {
+        id,
+        pinned: false,
+        downstream: None,
+        outlet: Outlet {
+            id: Id::from_name("south-sea"),
+            kind: OutletKind::Ocean,
+            position: [x, 0.],
+        },
+        geometry: trace(&[[x, 100_000.], [x + 1_200., 50_000.], [x, 0.]]),
+        contributing_area_m2: q * 2e7,
+        runoff_m3_s: q,
+        perennial: true,
+        width_m: w,
+        depth_m: 3.0,
+        stages_m: [300., 100.],
+        slope: 0.002,
+        metric: false,
+    };
+    let parent = WaterNetwork {
+        reaches: vec![
+            mk_reach(small_id, 46_000., 120., 28.),
+            mk_reach(trunk_id, 52_000., 680., 68.),
+        ],
+        ..WaterNetwork::default()
+    };
+    let d = Domain {
+        kernel: &k,
+        bounds: child_bounds,
+        outline: rectangle(child_bounds),
+        spacing: 5_000.,
+        adaptive: 4,
+        lineage: Lineage::of_world(42),
+        detail: Detail::Region,
+        wrap: None,
+        protected: vec![],
+        coast_distance: None,
+        bed_height: None,
+        fine_height: None,
+        sample: Box::new(|p| {
+            let valley = 120. * (1. - (-(((p[0] - 49_000.) / 6_000.).powi(2))).exp());
+            let mut s = ground(p, 100. + p[1] * 0.002 + valley, 1_300., 12.);
+            s.coast = 80_000.;
+            Ok(s)
+        }),
+    };
+    let ice = IceGeography::default();
+    let up = Upstream::of(WaterNetwork::ID).with(&ice);
+    let out = WaterNetwork::generate(&d, &up, 7, &WaterControls::default(), Some(&parent)).unwrap();
+    let r_small = out.reaches.iter().find(|r| r.id == small_id).unwrap();
+    let r_trunk = out.reaches.iter().find(|r| r.id == trunk_id).unwrap();
+    let pa: Vec<Point> = crate::spatial::trace_paths(&r_small.geometry)
+        .into_iter()
+        .flatten()
+        .map(xy)
+        .collect();
+    let pb: Vec<Point> = crate::spatial::trace_paths(&r_trunk.geometry)
+        .into_iter()
+        .flatten()
+        .map(xy)
+        .collect();
+    assert!(!has_self_intersection(&pa) && !has_self_intersection(&pb));
+    assert!(
+        !paths_cross_internally(&pa, &pb),
+        "refined parallel inherited rivers must never cross each other"
+    );
+    let len_small = k.length(&r_small.geometry).unwrap();
+    let len_trunk = k.length(&r_trunk.geometry).unwrap();
+    assert!(
+        len_small < 125_000. && len_trunk < 125_000.,
+        "refined inherited rivers must stay smooth without zigzag length blowup ({len_small:.0} m, {len_trunk:.0} m)"
     );
 }

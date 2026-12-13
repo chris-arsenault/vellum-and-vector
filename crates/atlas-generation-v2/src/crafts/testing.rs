@@ -34,6 +34,7 @@ pub fn site(p: Point, height: f64, climate: HydroClimate) -> Site {
         coast: p[1] - SHORE,
         inland_sea: false,
         permeability: 0.35,
+        hardness: 0.5,
         crater: false,
         climate,
     }

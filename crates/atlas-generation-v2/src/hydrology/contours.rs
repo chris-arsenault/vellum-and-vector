@@ -789,6 +789,7 @@ mod tests {
                 coast: 50_000.,
                 inland_sea: false,
                 permeability: 0.3,
+                hardness: 0.5,
                 crater: false,
                 climate: HydroClimate::default(),
             })
@@ -844,6 +845,7 @@ mod tests {
                 coast: 50_000.,
                 inland_sea: false,
                 permeability: 0.3,
+                hardness: 0.5,
                 crater: false,
                 climate: HydroClimate::default(),
             })
@@ -894,6 +896,7 @@ mod tests {
                 coast: 50_000.,
                 inland_sea: false,
                 permeability: 0.3,
+                hardness: 0.5,
                 crater: false,
                 climate: HydroClimate::default(),
             })

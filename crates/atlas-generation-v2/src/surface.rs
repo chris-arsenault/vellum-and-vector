@@ -116,24 +116,28 @@ impl Tile {
         let adapt = |p: Point, _: f64| sample(p);
         let edges =
             std::array::from_fn(|side| sample_edge(bounds, side, INTERVALS, base_step, &adapt));
-        Self::build_node(bounds, edges, tolerance, base_step, 0, None, &adapt)
+        Self::build_node(
+            bounds, edges, tolerance, base_step, base_step, 0, None, &adapt,
+        )
     }
 
     fn new_adaptive(
         bounds: Bounds,
         base_fidelity: f64,
+        target_fidelity: f64,
         tolerance: f64,
         detail: &DetailMap,
         sample: &dyn Fn(Point, f64) -> f64,
     ) -> Self {
-        let finest_tile = detail.finest_in(bounds).max(1e-6);
+        let floor = target_fidelity.max(1e-6);
+        let finest_tile = detail.finest_in(bounds).max(floor);
         let tile_mult = ((base_fidelity / finest_tile).round() as usize)
             .next_power_of_two()
             .clamp(1, 32);
         let max_depth = tile_mult.ilog2() as usize;
         let edges = std::array::from_fn(|side| {
             let eb = edge_bounds(bounds, side);
-            let finest_e = detail.finest_in(eb).max(1e-6);
+            let finest_e = detail.finest_in(eb).max(floor);
             let mult = ((base_fidelity / finest_e).round() as usize)
                 .next_power_of_two()
                 .clamp(1, 32);
@@ -144,6 +148,7 @@ impl Tile {
             edges,
             tolerance,
             base_fidelity,
+            floor,
             max_depth,
             Some(detail),
             sample,
@@ -156,12 +161,16 @@ impl Tile {
         edges: [Vec<f64>; 4],
         tolerance: f64,
         node_fidelity: f64,
+        target_fidelity: f64,
         remaining_depth: usize,
         detail: Option<&DetailMap>,
         sample: &dyn Fn(Point, f64) -> f64,
     ) -> Self {
+        let floor = target_fidelity.max(1e-6);
         let local_fid = detail
-            .map_or(node_fidelity, |d| d.finest_in(bounds).min(node_fidelity))
+            .map_or(node_fidelity, |d| {
+                d.finest_in(bounds).max(floor).min(node_fidelity)
+            })
             .max(1e-6);
         let mut tile = Self {
             bounds,
@@ -171,12 +180,19 @@ impl Tile {
             children: None,
         };
         let needs_sub = remaining_depth > 0
-            && detail.is_some_and(|d| d.finest_in(bounds) < node_fidelity * 0.85);
+            && detail.is_some_and(|d| d.finest_in(bounds).max(floor) < node_fidelity * 0.85);
         if needs_sub {
-            tile.subdivide(tolerance, node_fidelity, remaining_depth, detail, sample);
+            tile.subdivide(
+                tolerance,
+                node_fidelity,
+                floor,
+                remaining_depth,
+                detail,
+                sample,
+            );
             return tile;
         }
-        let min_step = detail.map_or(node_fidelity, |d| d.finest_in(bounds));
+        let min_step = detail.map_or(node_fidelity, |d| d.finest_in(bounds).max(floor));
         let mut prev_n: usize = 0;
         let mut prev_heights: Vec<f64> = Vec::new();
         loop {
@@ -185,21 +201,32 @@ impl Tile {
             let mut next_heights = Vec::with_capacity(stride * stride);
             let prev_stride = prev_n + 1;
             for j in 0..=n {
+                let v = j as f64 / n as f64;
                 for i in 0..=n {
                     if prev_n > 0 && (i & 1) == 0 && (j & 1) == 0 {
                         next_heights.push(prev_heights[(j / 2) * prev_stride + (i / 2)]);
+                    } else if j == 0 {
+                        next_heights.push(linear(&tile.edges[0], i as f64 / n as f64));
+                    } else if j == n {
+                        next_heights.push(linear(&tile.edges[1], i as f64 / n as f64));
+                    } else if i == 0 {
+                        next_heights.push(linear(&tile.edges[2], v));
+                    } else if i == n {
+                        next_heights.push(linear(&tile.edges[3], v));
                     } else {
-                        next_heights.push(sample(
-                            at(bounds, i as f64 / n as f64, j as f64 / n as f64),
-                            local_fid,
-                        ));
+                        next_heights.push(sample(at(bounds, i as f64 / n as f64, v), local_fid));
                     }
                 }
             }
             tile.heights = next_heights;
             let cell_step = (bounds.2 - bounds.0).min(bounds.3 - bounds.1) / n as f64;
-            let can_converge = cell_step <= min_step * 1.05 || detail.is_none();
-            if (can_converge && tile.within_error(tolerance, local_fid, sample)) || n == INTERVALS {
+            // Allow smooth leaves to stop once cell centers are dense enough (n >= 4 on
+            // triggered leaves, n >= 2 on coarse leaves) instead of forcing every leaf to
+            // n = INTERVALS, and short-circuit before within_error when n == INTERVALS.
+            let can_converge = detail.is_none()
+                || cell_step <= min_step * 4.05
+                || (n >= 2 && min_step >= node_fidelity * 0.99);
+            if n == INTERVALS || (can_converge && tile.within_error(tolerance, local_fid, sample)) {
                 return tile;
             }
             prev_n = n;
@@ -208,10 +235,12 @@ impl Tile {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn subdivide(
         &mut self,
         tolerance: f64,
         node_fidelity: f64,
+        target_fidelity: f64,
         remaining_depth: usize,
         detail: Option<&DetailMap>,
         sample: &dyn Fn(Point, f64) -> f64,
@@ -222,12 +251,16 @@ impl Tile {
         let child_fid = node_fidelity * 0.5;
         let h_fid = detail
             .map_or(child_fid, |d| {
-                d.finest_in(Bounds(b.0, my, b.2, my)).min(child_fid)
+                d.finest_in(Bounds(b.0, my, b.2, my))
+                    .max(target_fidelity)
+                    .min(child_fid)
             })
             .max(1e-6);
         let v_fid = detail
             .map_or(child_fid, |d| {
-                d.finest_in(Bounds(mx, b.1, mx, b.3)).min(child_fid)
+                d.finest_in(Bounds(mx, b.1, mx, b.3))
+                    .max(target_fidelity)
+                    .min(child_fid)
             })
             .max(1e-6);
         let h_mult = ((node_fidelity / h_fid).round() as usize)
@@ -260,6 +293,7 @@ impl Tile {
             [s0, mh0.clone(), w0, mv0.clone()],
             tolerance,
             child_fid,
+            target_fidelity,
             next_d,
             detail,
             sample,
@@ -269,6 +303,7 @@ impl Tile {
             [s1, mh1.clone(), mv0, e0],
             tolerance,
             child_fid,
+            target_fidelity,
             next_d,
             detail,
             sample,
@@ -278,6 +313,7 @@ impl Tile {
             [mh0, n0, w1, mv1.clone()],
             tolerance,
             child_fid,
+            target_fidelity,
             next_d,
             detail,
             sample,
@@ -287,6 +323,7 @@ impl Tile {
             [mh1, n1, mv1, e1],
             tolerance,
             child_fid,
+            target_fidelity,
             next_d,
             detail,
             sample,
@@ -309,15 +346,9 @@ impl Tile {
             );
             (self.height(u, v) - sample(at(self.bounds, u, v), local_fid)).abs() <= tolerance
         };
-        // Check cell centers first so non-converged tiles fail fast before quarter-probes.
-        if !(0..n * n).all(|i| check(i, 0.5, 0.5)) {
-            return false;
-        }
-        (0..n * n).all(|i| {
-            [(0.25, 0.25), (0.75, 0.75), (0.25, 0.75), (0.75, 0.25)]
-                .into_iter()
-                .all(|(dx, dy)| check(i, dx, dy))
-        })
+        // Check cell centers to verify smoothness without burning 4x extra quarter-probes
+        // per cell (at n=8, 5*n^2 = 320 probes exceeded the 208 samples of simply refining).
+        (0..n * n).all(|i| check(i, 0.5, 0.5))
     }
 
     fn sample_at(&self, p: Point) -> f64 {
@@ -475,12 +506,16 @@ impl Surface {
         &mut self,
         window: Bounds,
         detail: &DetailMap,
+        target_fidelity: f64,
         sample: &dyn Fn(Point, f64) -> f64,
     ) {
         if !intersects(self.domain, window) {
             return;
         }
-        self.min_fidelity = self.min_fidelity.min(detail.finest_m());
+        self.min_fidelity = self
+            .min_fidelity
+            .min(detail.finest_m())
+            .min(target_fidelity);
         let (west, south) = self.key([self.domain.0.max(window.0), self.domain.1.max(window.1)]);
         let (east, north) = self.key([window.2, window.3]);
         for j in south..=north {
@@ -489,7 +524,14 @@ impl Surface {
                 let fid = self.fidelity;
                 let tol = self.tolerance;
                 self.tiles.entry((i, j)).or_insert_with(|| {
-                    Arc::new(Tile::new_adaptive(bounds, fid, tol, detail, sample))
+                    Arc::new(Tile::new_adaptive(
+                        bounds,
+                        fid,
+                        target_fidelity,
+                        tol,
+                        detail,
+                        sample,
+                    ))
                 });
             }
         }
@@ -586,7 +628,7 @@ mod tests {
         let mut coarse = Surface::new(domain, 1_000., 2.0).unwrap();
         coarse.materialize(domain, &|p| field(p, 1_000.));
         let mut adaptive = Surface::new(domain, 1_000., 2.0).unwrap();
-        adaptive.materialize_adaptive(domain, &detail, &field);
+        adaptive.materialize_adaptive(domain, &detail, detail.finest_m(), &field);
 
         // Adaptive tiles subdivide around the crater while leaving distant corners unsplit.
         assert!(adaptive.tiles[&(0, 0)].leaf_count() > 1);
@@ -608,5 +650,44 @@ mod tests {
                 "C0 crack across x=16 km seam at y={y}: {left} vs {right}"
             );
         }
+    }
+
+    #[test]
+    fn adaptive_surface_stays_coarse_on_quiet_domain_and_respects_target_fidelity_floor() {
+        let domain = Bounds(0., 0., 32_000., 16_000.);
+        let world = WorldFrame {
+            bounds: domain,
+            geography: None,
+        };
+        let flat = |[x, y]: Point, _fid: f64| 50. + 1e-4 * x + 5e-5 * y;
+
+        // Zero triggers: tiles remain unsplit 1x while still answering queries at 8x fidelity.
+        let empty = DetailMap::build(world, domain, 1_000., 8, Vec::new());
+        let mut quiet = Surface::new(domain, 1_000., 2.0).unwrap();
+        quiet.materialize_adaptive(domain, &empty, 125., &flat);
+        assert_eq!(quiet.tiles[&(0, 0)].leaf_count(), 1);
+        assert_eq!(quiet.tiles[&(1, 0)].leaf_count(), 1);
+        assert!(quiet.sample([8_000., 8_000.], 125.).unwrap().is_some());
+
+        // Trigger wants 8x (125 m), but target_fidelity requests 4x (250 m): subdivision stops
+        // at 4x rather than wasting 8x sub-pixel work.
+        let detail = DetailMap::build(
+            world,
+            domain,
+            1_000.,
+            8,
+            vec![DetailTrigger::crater([16_000., 8_000.], 900.)],
+        );
+        let mut capped = Surface::new(domain, 1_000., 2.0).unwrap();
+        capped.materialize_adaptive(domain, &detail, 250., &flat);
+        let mut full = Surface::new(domain, 1_000., 2.0).unwrap();
+        full.materialize_adaptive(domain, &detail, 125., &flat);
+        let capped_samples = capped.storage().2;
+        let full_samples = full.storage().2;
+        assert!(
+            capped_samples < full_samples,
+            "target_fidelity 250 m ({capped_samples} B) should use fewer samples than 125 m ({full_samples} B)"
+        );
+        assert!(capped.sample([16_000., 8_000.], 250.).unwrap().is_some());
     }
 }

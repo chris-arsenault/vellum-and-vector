@@ -1088,30 +1088,29 @@ impl Terrain {
             if p.crust.item().marine {
                 continue;
             }
-            out.extend(DetailTrigger::from_geometry(
-                &p.geometry,
-                0.25 * base_m,
-                MAX_ADAPTIVE_OCTAVES,
-            ));
+            // Rock contacts are broad lithologic transitions: 2x (1 octave) keeps contacts
+            // crisp without pushing quiet sedimentary interiors to 8x.
+            out.extend(DetailTrigger::from_geometry(&p.geometry, 0.2 * base_m, 1));
             if !p.corridors.edges.is_empty() {
                 out.extend(DetailTrigger::from_geometry(
                     &p.corridors.geometry(),
-                    0.5 * base_m,
-                    MAX_ADAPTIVE_OCTAVES,
+                    0.35 * base_m,
+                    2,
                 ));
             }
         }
         for belt in &self.structure.belts {
             if belt.axis.len() >= 2 {
-                out.push(DetailTrigger::path(
-                    belt.axis.clone(),
-                    (belt.width * 0.35).min(1.5 * base_m),
-                ));
+                out.push(DetailTrigger::Path {
+                    points: belt.axis.clone(),
+                    extra_half_width_m: (belt.width * 0.3).min(base_m),
+                    max_octaves: 2,
+                });
             }
         }
         self.append_landform_triggers(base_m, &mut out);
         for a in &self.anchors {
-            out.push(DetailTrigger::disc(a.point, a.radius.min(2.5 * base_m)));
+            out.push(DetailTrigger::disc(a.point, a.radius.min(2.0 * base_m)));
         }
         out
     }
@@ -1119,7 +1118,7 @@ impl Terrain {
         use crate::detail::{DetailTrigger, MAX_ADAPTIVE_OCTAVES};
         for f in &self.forms.forms {
             if matches!(f.framework, Some(Framework::Sculpted { .. })) {
-                let half_w = (f.width * 0.65).max(base_m * 0.35);
+                let half_w = (f.width * 0.5).clamp(base_m * 0.25, base_m * 1.2);
                 out.extend(DetailTrigger::from_geometry(
                     &f.geometry(),
                     half_w,
@@ -1132,41 +1131,50 @@ impl Terrain {
                 Shape::Crater | Shape::Caldera => {
                     out.push(DetailTrigger::crater(f.center, r));
                 }
-                Shape::Volcano
-                | Shape::CinderCone
-                | Shape::ShieldVolcano
-                | Shape::Seamount
-                | Shape::StructuralDome
-                | Shape::Inselberg
-                | Shape::Outcrop
-                | Shape::Ledge => {
+                Shape::Volcano | Shape::CinderCone | Shape::Outcrop | Shape::Ledge => {
                     out.push(DetailTrigger::disc(
                         f.center,
-                        (f.width * 1.1).clamp(base_m * 0.5, 2.5 * base_m),
+                        (f.width * 0.9).clamp(base_m * 0.4, 2.0 * base_m),
                     ));
                 }
-                Shape::Escarpment
-                | Shape::FaultBlocks
-                | Shape::Cuesta
-                | Shape::Range
+                Shape::ShieldVolcano
+                | Shape::Seamount
+                | Shape::StructuralDome
+                | Shape::Inselberg => {
+                    out.push(DetailTrigger::Disc {
+                        center: f.center,
+                        radius_m: (f.width * 0.85).clamp(base_m * 0.4, 1.8 * base_m),
+                        max_octaves: 2,
+                    });
+                }
+                Shape::Escarpment | Shape::FaultBlocks | Shape::Cuesta | Shape::Trench => {
+                    out.extend(DetailTrigger::from_geometry(
+                        &f.geometry(),
+                        (f.width * 0.35).min(base_m),
+                        MAX_ADAPTIVE_OCTAVES,
+                    ));
+                }
+                Shape::Range
                 | Shape::FoldBelt
                 | Shape::Valley
                 | Shape::RiftFloor
-                | Shape::Trench
                 | Shape::SpreadingRidge
                 | Shape::Transform => {
                     out.extend(DetailTrigger::from_geometry(
                         &f.geometry(),
-                        (f.width * 0.45).min(1.5 * base_m),
-                        MAX_ADAPTIVE_OCTAVES,
+                        (f.width * 0.35).min(base_m),
+                        2,
                     ));
                 }
-                Shape::Plateau | Shape::LavaPlateau | Shape::Mesa | Shape::Basin => {
+                Shape::Plateau | Shape::LavaPlateau | Shape::Mesa => {
                     out.extend(DetailTrigger::from_geometry(
                         &f.geometry(),
-                        0.45 * base_m,
-                        MAX_ADAPTIVE_OCTAVES.min(3),
+                        0.35 * base_m,
+                        2,
                     ));
+                }
+                Shape::Basin => {
+                    out.extend(DetailTrigger::from_geometry(&f.geometry(), 0.3 * base_m, 1));
                 }
             }
         }
@@ -1180,16 +1188,17 @@ impl Terrain {
         kernel: &'a dyn SpatialKernel,
         depth: usize,
     ) -> Result<Evaluator<'a>, String> {
-        // Depth-0 local handoff: local maps with active roughness, parent earthworks,
-        // or a local parent evaluate O(1) directly against their BakedParent; zero-roughness
-        // bare local maps and regional maps evaluate their immediate parent at depth 1
-        // while deeper ancestors always stop at their BakedParent (depth cap = 1).
+        // Depth-0 handoff: regional maps and local maps (with active roughness, parent
+        // earthworks, or a local parent) read O(1) directly from their BakedParent so
+        // border collars never recursively re-evaluate ancestor landform/coast trees.
+        // Zero-roughness bare local maps and tests without a BakedParent fall back to
+        // evaluating their immediate parent at depth 1.
         let use_baked_only = self.baked_parent.as_ref().is_some_and(|b| {
             depth >= 1
-                || (self.local
-                    && (self.roughness > 0.
-                        || b.has_parent_earthworks
-                        || self.parent.as_ref().is_some_and(|p| p.local)))
+                || !self.local
+                || self.roughness > 0.
+                || b.has_parent_earthworks
+                || self.parent.as_ref().is_some_and(|p| p.local)
         });
         let parent = if use_baked_only {
             None
@@ -1294,7 +1303,7 @@ impl Terrain {
             .iter()
             .map(|f| {
                 envelopes.push(f.support());
-                f.ridges.index()
+                f.ridge_index()
             })
             .collect();
         let platforms = self
@@ -1347,7 +1356,7 @@ impl Terrain {
             if let Some(baked) = &self.baked_parent {
                 for f in &baked.replaced_forms {
                     replaced_envelopes.push(f.support());
-                    replaced_ridges.push(f.ridges.index());
+                    replaced_ridges.push(f.ridge_index());
                 }
             }
         }
@@ -1809,11 +1818,15 @@ impl Evaluator<'_> {
         let error = RefCell::new(None);
         let target = fidelity.max(self.detail.finest_m());
         if self.source.adaptive_multiplier() > 1 && surface.fidelity() > target * 1.15 {
-            surface.materialize_adaptive(window, &self.detail, &|p, local_fid| {
-                self.height(p, fidelity.max(local_fid)).unwrap_or_else(|e| {
-                    *error.borrow_mut() = Some(e);
-                    0.
-                })
+            surface.materialize_adaptive(window, &self.detail, fidelity, &|p, _local_fid| {
+                // Sample at the local DetailMap cell fidelity (telescoping smoothly around
+                // each feature) rather than the rectangular Surface tile's minimum, so fine
+                // hillside grain never pops on as square tile stamps around small outcrops.
+                self.height(p, fidelity.max(self.detail.at(p)))
+                    .unwrap_or_else(|e| {
+                        *error.borrow_mut() = Some(e);
+                        0.
+                    })
             });
         } else {
             surface.materialize(window, &|p| {

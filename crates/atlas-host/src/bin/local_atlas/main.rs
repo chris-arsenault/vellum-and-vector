@@ -82,10 +82,21 @@ impl Harness {
                 path.display()
             ))
         })?;
-        if !self.geology::<bool>(&json!({"action":"available","map":kept.reference}))? {
+        let mut reference = kept.reference;
+        if let Ok(Some(saved)) = self.server.call::<Option<Value>>(
+            "maps/library",
+            &json!({"method": "find", "args": [reference.map_id]}),
+        ) {
+            if let Ok(latest) = serde_json::from_value::<MapRef>(saved["reference"].clone()) {
+                if latest.map_id == reference.map_id {
+                    reference = latest;
+                }
+            }
+        }
+        if !self.geology::<bool>(&json!({"action":"available","map":reference}))? {
             return Err(io::Error::other("This map has no V2 geology checkpoint"));
         }
-        Ok(kept.reference)
+        Ok(reference)
     }
     fn geology<T: DeserializeOwned>(&self, action: &Value) -> io::Result<T> {
         self.server
@@ -442,7 +453,9 @@ fn rerun(h: &Harness, source: &str, o: &Options) -> io::Result<()> {
         start_action["parent"] = json!(parent_ref);
     }
     let opened: Value = h.geology(&start_action)?;
+    let open_s = started.elapsed().as_secs_f64();
     let candidate = opened["candidate"].clone();
+    let t_vary = std::time::Instant::now();
     let varied: Value = match h.geology(&json!({
         "action": "vary",
         "candidate": candidate,
@@ -459,7 +472,9 @@ fn rerun(h: &Harness, source: &str, o: &Options) -> io::Result<()> {
             return Err(e);
         }
     };
+    let vary_s = t_vary.elapsed().as_secs_f64();
     let next_candidate = &varied["candidate"];
+    let t_accept = std::time::Instant::now();
     let reference: MapRef = match h.geology(&json!({
         "action": "accept",
         "candidate": next_candidate,
@@ -472,11 +487,14 @@ fn rerun(h: &Harness, source: &str, o: &Options) -> io::Result<()> {
             return Err(e);
         }
     };
+    let accept_s = t_accept.elapsed().as_secs_f64();
+    let t_report = std::time::Instant::now();
     let dir = h.map_folder(name)?;
     save(h, &reference)?;
     report::report(&h.server, &reference, &dir)?;
+    let report_s = t_report.elapsed().as_secs_f64();
     println!(
-        "Reran {source} from '{from}' -> {name} in {:.1}s",
+        "Reran {source} from '{from}' -> {name} in {:.1}s (open {open_s:.1}s, compute {vary_s:.1}s, publish {accept_s:.1}s, report {report_s:.1}s)",
         started.elapsed().as_secs_f64()
     );
     Ok(())

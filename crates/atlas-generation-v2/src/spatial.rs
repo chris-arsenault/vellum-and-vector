@@ -182,27 +182,65 @@ pub trait Sample {
     }
 }
 
-type Segment = GeomWithData<Line<Point>, Id>;
+#[derive(Clone, Copy)]
+struct SegmentMeta {
+    id: Id,
+    stations: Option<[f64; 2]>,
+    inv_len2: f64,
+    inv_len: f64,
+}
+type Segment = GeomWithData<Line<Point>, SegmentMeta>;
 #[derive(Default)]
 pub struct LineIndex(RTree<Segment>);
 impl LineIndex {
     pub fn new(lines: impl IntoIterator<Item = (Id, Point, Point)>) -> Self {
+        Self::from_segments(lines.into_iter().map(|(id, a, b)| (id, a, b, None)))
+    }
+    pub(crate) fn with_stations(
+        lines: impl IntoIterator<Item = (Id, Point, Point, [f64; 2])>,
+    ) -> Self {
+        Self::from_segments(lines.into_iter().map(|(id, a, b, st)| (id, a, b, Some(st))))
+    }
+    fn from_segments(
+        lines: impl IntoIterator<Item = (Id, Point, Point, Option<[f64; 2]>)>,
+    ) -> Self {
         Self(RTree::bulk_load(
             lines
                 .into_iter()
-                .map(|(id, a, b)| GeomWithData::new(Line::new(a, b), id))
+                .map(|(id, a, b, stations)| {
+                    let dx = b[0] - a[0];
+                    let dy = b[1] - a[1];
+                    let len2 = dx.mul_add(dx, dy * dy).max(f64::MIN_POSITIVE);
+                    let inv_len2 = 1. / len2;
+                    let inv_len = inv_len2.sqrt();
+                    GeomWithData::new(
+                        Line::new(a, b),
+                        SegmentMeta {
+                            id,
+                            stations,
+                            inv_len2,
+                            inv_len,
+                        },
+                    )
+                })
                 .collect(),
         ))
     }
     pub fn nearest(&self, p: Point) -> Option<(Id, f64)> {
         self.0
             .nearest_neighbor(p)
-            .map(|s| (s.data, s.distance_2(&p).sqrt()))
+            .map(|s| (s.data.id, s.distance_2(&p).sqrt()))
+    }
+    pub(crate) fn has_within(&self, p: Point, radius: f64) -> bool {
+        self.0
+            .locate_within_distance(p, radius * radius)
+            .next()
+            .is_some()
     }
     /// Normal distance measured to the left of the directed segment, and position along it.
     pub fn section(&self, p: Point) -> Option<(Id, f64, f64)> {
-        let (id, d, t, _) = Self::segment_section(self.0.nearest_neighbor(p)?, p);
-        Some((id, d, t))
+        let (meta, d, t, _, _) = Self::segment_section_full(self.0.nearest_neighbor(p)?, p);
+        Some((meta.id, d, t))
     }
     pub(crate) fn sections(
         &self,
@@ -211,38 +249,51 @@ impl LineIndex {
     ) -> impl Iterator<Item = (Id, f64, f64, f64)> + '_ {
         self.0
             .locate_within_distance(p, radius * radius)
-            .map(move |s| Self::segment_section(s, p))
+            .map(move |s| {
+                let (meta, d, t, normal, _) = Self::segment_section_full(s, p);
+                (meta.id, d, t, normal)
+            })
     }
-    /// Nearby segments together with the closest point (`foot`) on each segment.
-    pub(crate) fn sections_with_foot(
+    pub(crate) fn sections_meta(
         &self,
         p: Point,
         radius: f64,
-    ) -> impl Iterator<Item = (Id, f64, f64, f64, Point)> + '_ {
+    ) -> impl Iterator<Item = (Id, Option<[f64; 2]>, f64, f64, f64)> + '_ {
         self.0
             .locate_within_distance(p, radius * radius)
             .map(move |s| {
-                let (id, d, t, normal) = Self::segment_section(s, p);
-                let a = s.geom().from;
-                let b = s.geom().to;
-                let foot = [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
-                (id, d, t, normal, foot)
+                let (meta, d, t, normal, _) = Self::segment_section_full(s, p);
+                (meta.id, meta.stations, d, t, normal)
             })
     }
-    fn segment_section(s: &Segment, p: Point) -> (Id, f64, f64, f64) {
+    /// Nearby segments together with pre-stored station weights and the closest point (`foot`).
+    pub(crate) fn sections_with_foot_meta(
+        &self,
+        p: Point,
+        radius: f64,
+    ) -> impl Iterator<Item = (Id, Option<[f64; 2]>, f64, f64, f64, Point)> + '_ {
+        self.0
+            .locate_within_distance(p, radius * radius)
+            .map(move |s| {
+                let (meta, d, t, normal, foot) = Self::segment_section_full(s, p);
+                (meta.id, meta.stations, d, t, normal, foot)
+            })
+    }
+    #[inline]
+    fn segment_section_full(s: &Segment, p: Point) -> (SegmentMeta, f64, f64, f64, Point) {
         let a = s.geom().from;
         let b = s.geom().to;
         let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-        let cross = dx * (p[1] - a[1]) - dy * (p[0] - a[0]);
-        let side = cross.signum();
-        let t = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy)
-            / dx.mul_add(dx, dy * dy).max(f64::MIN_POSITIVE);
-        (
-            s.data,
-            s.distance_2(&p).sqrt() * if side < 0. { -1. } else { 1. },
-            t.clamp(0., 1.),
-            cross / dx.hypot(dy).max(f64::MIN_POSITIVE),
-        )
+        let (px, py) = (p[0] - a[0], p[1] - a[1]);
+        let cross = dx * py - dy * px;
+        let t = (px * dx + py * dy)
+            .mul_add(s.data.inv_len2, 0.)
+            .clamp(0., 1.);
+        let foot = [a[0] + t * dx, a[1] + t * dy];
+        let (fx, fy) = (p[0] - foot[0], p[1] - foot[1]);
+        let dist = fx.mul_add(fx, fy * fy).sqrt();
+        let d = if cross < 0. { -dist } else { dist };
+        (s.data, d, t, cross * s.data.inv_len, foot)
     }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]

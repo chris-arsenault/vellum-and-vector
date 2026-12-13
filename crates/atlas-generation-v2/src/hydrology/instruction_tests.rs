@@ -35,6 +35,7 @@ fn domain(k: &NativeGeos) -> Domain<'_> {
                 coast: 1000. - x,
                 inland_sea: false,
                 permeability: 0.5,
+                hardness: 0.5,
                 crater: false,
                 climate: Default::default(),
             })

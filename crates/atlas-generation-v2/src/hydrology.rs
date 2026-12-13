@@ -49,6 +49,7 @@ pub struct Site {
     pub coast: f64,
     pub inland_sea: bool,
     pub permeability: f64,
+    pub hardness: f64,
     pub crater: bool,
     pub climate: HydroClimate,
 }
@@ -159,6 +160,7 @@ impl<'a> Domain<'a> {
                 coast,
                 inland_sea,
                 permeability: rock.item().permeability(),
+                hardness: rock.item().hardness(),
                 crater: craters.iter().any(|&b| contains(b, p)),
                 climate: forcing(p, height)?,
             })

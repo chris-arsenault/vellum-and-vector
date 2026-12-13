@@ -24,6 +24,7 @@ fn site(p: Point) -> Site {
         coast: p[1] - COAST,
         inland_sea: false,
         permeability: 0.35,
+        hardness: 0.5,
         crater: false,
         climate: HydroClimate {
             temperature_c: 12.,

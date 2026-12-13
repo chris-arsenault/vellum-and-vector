@@ -8,7 +8,10 @@
 //! conserving coarse discharge and outlet/confluence topology, then overlays sparse
 //! `FinePatch` valley incision and alluvial deposition onto `Reshaping`.
 use super::reshaping::{FinePatch, StationGrid};
-use super::{crosses_any, trim_river_at_lakes};
+use super::{
+    crosses_any, geom_has_self_intersection, has_self_intersection, paths_cross_internally,
+    trim_river_at_lakes, truncate_at_first_crossing, untangle_geometry, untangle_loops,
+};
 use crate::chance::sampled_band;
 use crate::detail::{DetailTrigger, MAX_ADAPTIVE_OCTAVES};
 use crate::hydrology::{
@@ -89,7 +92,9 @@ fn refine_all_courses(
         return Ok(());
     }
     let order = trunk_first_order(&water.reaches, inherited);
-    let mut settled = collect_initial_settled(d, &water.reaches, inherited)?;
+    // Pre-populate `settled` with ALL reaches (inherited + newly drawn) and update each
+    // slot in-place so refining one reach can NEVER jump sideways across another reach.
+    let mut settled = collect_all_reaches(d, &water.reaches)?;
     let lakes: Vec<(Bounds, Geometry)> = water
         .lakes
         .iter()
@@ -100,51 +105,99 @@ fn refine_all_courses(
 
     for idx in order {
         if water.reaches[idx].pinned {
-            push_settled(d, &water.reaches[idx], &mut settled)?;
             continue;
         }
+        let my_id = water.reaches[idx].id;
+        // Exclude this reach's own upstream tributaries when checking crossings: they will
+        // re-snap to this trunk's refined valley course when they run later in `order`.
+        let others: Vec<(Id, Bounds, Geometry)> = settled
+            .iter()
+            .enumerate()
+            .filter(|&(j, _)| !is_upstream_of(&water.reaches, j, my_id))
+            .map(|(_, entry)| entry.clone())
+            .collect();
         let parent_geom = water.reaches[idx]
             .downstream
             .and_then(|pid| find_settled_geom(pid, &settled));
-        let refined = refine_reach_geometry(
-            reader,
-            &water.reaches[idx],
-            parent_geom.as_ref(),
-            (octaves, floor_m),
-        )?;
-        if let Some(geom) = accept_candidate(d, water.reaches[idx].id, refined, &settled, &lakes)? {
+        let reach = &water.reaches[idx];
+        let reach_octaves =
+            if reach.width_m >= 20. || reach.runoff_m3_s >= 25. || reach.slope >= 0.01 {
+                octaves
+            } else if reach.width_m >= 6. || reach.runoff_m3_s >= 3. || reach.slope >= 0.004 {
+                octaves.min(2)
+            } else {
+                1
+            };
+        let mut chosen = None;
+        for try_oct in (1..=reach_octaves).rev() {
+            let refined =
+                refine_reach_geometry(reader, reach, parent_geom.as_ref(), (try_oct, floor_m))?;
+            if let Some(geom) = accept_candidate(d, my_id, refined, &others, &lakes)? {
+                chosen = Some(geom);
+                break;
+            }
+        }
+        if let Some(geom) = chosen {
             let len = d.kernel.length(&geom)?.max(0.1);
             let stages = water.reaches[idx].stages_m;
             water.reaches[idx].slope = ((stages[0] - stages[1]) / len).max(0.);
             water.reaches[idx].geometry = geom;
+            update_settled(d, idx, &water.reaches[idx], &mut settled)?;
+        } else if crosses_any(d.kernel, my_id, &water.reaches[idx].geometry, &others)? {
+            if let Some(trimmed) =
+                truncate_geom_at_crossing(d, my_id, &water.reaches[idx].geometry, &others)?
+            {
+                let len = d.kernel.length(&trimmed)?.max(0.1);
+                let stages = water.reaches[idx].stages_m;
+                water.reaches[idx].slope = ((stages[0] - stages[1]) / len).max(0.);
+                water.reaches[idx].geometry = trimmed;
+                update_settled(d, idx, &water.reaches[idx], &mut settled)?;
+            }
         }
-        push_settled(d, &water.reaches[idx], &mut settled)?;
     }
     Ok(())
 }
 
-fn collect_initial_settled(
-    d: &Domain<'_>,
-    reaches: &[Reach],
-    inherited: usize,
-) -> Result<Vec<(Id, Bounds, Geometry)>, String> {
-    let mut out = Vec::with_capacity(reaches.len());
-    for r in &reaches[..inherited.min(reaches.len())] {
-        out.push((r.id, d.kernel.bounds(&r.geometry)?, r.geometry.clone()));
+fn is_upstream_of(reaches: &[Reach], start: usize, target: Id) -> bool {
+    let mut cur = reaches[start].downstream;
+    let mut hops = 0;
+    while let Some(next_id) = cur {
+        if next_id == target {
+            return true;
+        }
+        hops += 1;
+        if hops > reaches.len() {
+            break;
+        }
+        cur = reaches
+            .iter()
+            .find(|r| r.id == next_id)
+            .and_then(|r| r.downstream);
     }
-    Ok(out)
+    false
 }
 
-fn push_settled(
+fn collect_all_reaches(
     d: &Domain<'_>,
+    reaches: &[Reach],
+) -> Result<Vec<(Id, Bounds, Geometry)>, String> {
+    reaches
+        .iter()
+        .map(|r| Ok((r.id, d.kernel.bounds(&r.geometry)?, r.geometry.clone())))
+        .collect()
+}
+
+fn update_settled(
+    d: &Domain<'_>,
+    idx: usize,
     reach: &Reach,
-    settled: &mut Vec<(Id, Bounds, Geometry)>,
+    settled: &mut [(Id, Bounds, Geometry)],
 ) -> Result<(), String> {
-    settled.push((
+    settled[idx] = (
         reach.id,
         d.kernel.bounds(&reach.geometry)?,
         reach.geometry.clone(),
-    ));
+    );
     Ok(())
 }
 
@@ -174,8 +227,39 @@ fn trunk_first_order(reaches: &[Reach], inherited: usize) -> Vec<usize> {
         hops
     };
     let mut indices: Vec<usize> = (inherited..reaches.len()).collect();
-    indices.sort_by_key(|&i| depth(i));
+    indices.sort_by(|&a, &b| {
+        depth(a)
+            .cmp(&depth(b))
+            .then_with(|| reaches[b].runoff_m3_s.total_cmp(&reaches[a].runoff_m3_s))
+    });
     indices
+}
+
+fn truncate_geom_at_crossing(
+    d: &Domain<'_>,
+    id: Id,
+    geom: &Geometry,
+    settled: &[(Id, Bounds, Geometry)],
+) -> Result<Option<Geometry>, String> {
+    let mut parts: Vec<Vec<Position>> = Vec::new();
+    for raw in crate::spatial::trace_paths(geom) {
+        let pts: Vec<Point> = raw.into_iter().map(xy).collect();
+        let trimmed = truncate_at_first_crossing(&pts, id, settled);
+        if trimmed.len() >= 2 {
+            parts.push(trimmed.into_iter().map(Position::XY).collect());
+        }
+    }
+    let out = match parts.len() {
+        0 => return Ok(None),
+        1 => Geometry::LineString {
+            coordinates: parts.into_iter().next().unwrap(),
+        },
+        _ => Geometry::MultiLineString { coordinates: parts },
+    };
+    if geom_has_self_intersection(&out) || crosses_any(d.kernel, id, &out, settled)? {
+        return Ok(None);
+    }
+    Ok(Some(out))
 }
 
 fn accept_candidate(
@@ -191,8 +275,14 @@ fn accept_candidate(
     let Some(trimmed) = trim_river_at_lakes(d.kernel, clipped, lakes)? else {
         return Ok(None);
     };
-    if crosses_any(d.kernel, id, &trimmed, settled)? {
+    let Some(trimmed) = untangle_geometry(&trimmed) else {
         return Ok(None);
+    };
+    if geom_has_self_intersection(&trimmed) {
+        return Ok(None);
+    }
+    if crosses_any(d.kernel, id, &trimmed, settled)? {
+        return truncate_geom_at_crossing(d, id, &trimmed, settled);
     }
     Ok(Some(trimmed))
 }
@@ -208,7 +298,7 @@ fn refine_reach_geometry(
         return Ok(reach.geometry.clone());
     }
     let last_idx = paths.len() - 1;
-    let mut refined_paths = Vec::with_capacity(paths.len());
+    let mut refined_pts: Vec<Vec<Point>> = Vec::with_capacity(paths.len());
     for (p_idx, raw) in paths.into_iter().enumerate() {
         let mut pts: Vec<Point> = raw.into_iter().map(xy).collect();
         if pts.len() < 2 {
@@ -219,9 +309,24 @@ fn refine_reach_geometry(
                 snap_end_to_parent(reader.d, &mut pts, pg);
             }
         }
-        pts = refine_single_path(reader, reach.stages_m, pts, octaves, floor_m)?;
-        refined_paths.push(pts.into_iter().map(Position::XY).collect::<Vec<_>>());
+        let mut kept = pts.clone();
+        for try_oct in (1..=octaves).rev() {
+            let candidate =
+                refine_single_path(reader, reach.stages_m, pts.clone(), try_oct, floor_m)?;
+            if !refined_pts
+                .iter()
+                .any(|prev| paths_cross_internally(prev, &candidate))
+            {
+                kept = candidate;
+                break;
+            }
+        }
+        refined_pts.push(kept);
     }
+    let mut refined_paths: Vec<Vec<Position>> = refined_pts
+        .into_iter()
+        .map(|pts| pts.into_iter().map(Position::XY).collect())
+        .collect();
     Ok(match refined_paths.len() {
         0 => reach.geometry.clone(),
         1 => Geometry::LineString {
@@ -294,8 +399,12 @@ fn refine_single_path(
         if spine.len() < 3 {
             break;
         }
-        pts = route_ribbon_thalweg(reader, &spine, stages_m, (pass, target_h))?;
-        pts = smooth_interior(&pts);
+        let next = route_ribbon_thalweg(reader, &spine, stages_m, (pass, target_h))?;
+        let next = untangle_loops(&smooth_interior(&next));
+        if next.len() < 2 || has_self_intersection(&next) {
+            break;
+        }
+        pts = next;
     }
     let _ = trace;
     Ok(pts)
@@ -360,9 +469,12 @@ fn route_ribbon_thalweg(
         let normal = spine_normal(spine, s);
         let ref_z = mix(stages_m[0], stages_m[1], s as f64 / (n - 1) as f64);
         let fade = (s.min(n - 1 - s) as f64 / 3.).min(1.);
+        // Pass 1 searches the full 15-node valley ribbon; passes 2+ polish an already-seated
+        // thalweg across the inner 7 nodes (~2.1x fewer terrain evaluations per station).
+        let lateral_half = if pass == 1 { CENTER_NODE } else { 3 };
         sample_cross_section(
             reader,
-            (spine[s], normal, lat_step * fade, ref_z, h_k),
+            (spine[s], normal, lat_step * fade, ref_z, h_k, lateral_half),
             (&mut grid_pts[s], &mut node_pot[s]),
         )?;
     }
@@ -379,12 +491,14 @@ fn spine_normal(spine: &[Point], s: usize) -> Point {
 
 fn sample_cross_section(
     reader: &BedReader<'_>,
-    (center, normal, lat_step, ref_z, h_k): (Point, Point, f64, f64, f64),
+    (center, normal, lat_step, ref_z, h_k, lateral_half): (Point, Point, f64, f64, f64, usize),
     (pts_row, pot_row): (&mut [Point; LATERAL_NODES], &mut [f64; LATERAL_NODES]),
 ) -> Result<(), String> {
+    let lo = CENTER_NODE.saturating_sub(lateral_half);
+    let hi = (CENTER_NODE + lateral_half).min(LATERAL_NODES - 1);
     let mut raw_z = [f64::INFINITY; LATERAL_NODES];
     let mut row_min = f64::INFINITY;
-    for l in 0..LATERAL_NODES {
+    for l in lo..=hi {
         let off = (l as f64 - CENTER_NODE as f64) * lat_step;
         let q = [center[0] + normal[0] * off, center[1] + normal[1] * off];
         pts_row[l] = q;
@@ -395,7 +509,8 @@ fn sample_cross_section(
         raw_z[l] = z;
         row_min = row_min.min(z);
     }
-    for (l, &z) in raw_z.iter().enumerate() {
+    for l in lo..=hi {
+        let z = raw_z[l];
         if !z.is_finite() {
             pot_row[l] = f64::INFINITY;
             continue;
@@ -750,12 +865,15 @@ fn populate_triggers(d: &Domain<'_>, water: &mut WaterNetwork) {
     }
     let base_m = (d.spacing / 3.).max(1.);
     for r in &water.reaches {
-        let octaves = if r.width_m >= 6. || r.slope >= 0.004 {
-            MAX_ADAPTIVE_OCTAVES
-        } else {
-            (MAX_ADAPTIVE_OCTAVES - 1).max(2)
-        };
-        let half_w = (r.width_m * 8.).clamp(0.25 * base_m, 1.4 * base_m);
+        let (octaves, width_scale, max_hw) =
+            if r.width_m >= 25. || (r.width_m >= 8. && r.slope >= 0.01) {
+                (MAX_ADAPTIVE_OCTAVES, 6., 0.9 * base_m)
+            } else if r.width_m >= 6. || r.slope >= 0.004 {
+                (2, 4., 0.55 * base_m)
+            } else {
+                (1, 3., 0.35 * base_m)
+            };
+        let half_w = (r.width_m * width_scale).clamp(0.15 * base_m, max_hw);
         water
             .detail_triggers
             .extend(DetailTrigger::from_geometry(&r.geometry, half_w, octaves));
@@ -763,8 +881,8 @@ fn populate_triggers(d: &Domain<'_>, water: &mut WaterNetwork) {
     for lake in &water.lakes {
         water.detail_triggers.extend(DetailTrigger::from_geometry(
             &lake.geometry,
-            0.4 * base_m,
-            MAX_ADAPTIVE_OCTAVES,
+            0.3 * base_m,
+            2,
         ));
     }
 }

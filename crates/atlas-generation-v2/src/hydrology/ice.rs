@@ -218,13 +218,43 @@ impl IceGeography {
         {
             return Err("Ice controls must lie between zero and one".into());
         }
+        let parent_reshaping = parent.and_then(|p| p.reshaping.clone());
         let mut ice = Self::default();
         if let Some(p) = parent {
             ice = p.capture(domain)?;
         }
         match domain.detail {
-            Detail::Metric => ice.contacts(domain)?,
-            _ => ice.compose(domain, seed, controls, past)?,
+            Detail::Metric => {
+                // Re-contour any inherited snowfield/ice-cap polygons onto the local City/Ground
+                // elevation & temperature mesh so snowlines hug real ridges instead of keeping
+                // straight-edged parent trapezoids.
+                if ice
+                    .records
+                    .iter()
+                    .any(|f| matches!(f.kind.as_str(), "snowfield" | "ice-cap"))
+                {
+                    let mesh = Mesh::sample(domain, seed)?;
+                    let now = Accumulation::new(&mesh, Regime::present(controls, past));
+                    ice.recontour_inherited_icefields(domain, &mesh, &now)?;
+                }
+                ice.contacts(domain)?;
+                // Parent glacial height carving is already baked into the local terrain's
+                // `BakedParent` snapshot; carry forward only parent glacial deposits (Till,
+                // Outwash) on a zero-displacement grid so Soils sees them without double-carving.
+                if let Some(pr) = parent_reshaping.as_deref() {
+                    let cols = ((domain.bounds.2 - domain.bounds.0) / domain.spacing)
+                        .ceil()
+                        .max(2.) as usize;
+                    let rows = ((domain.bounds.3 - domain.bounds.1) / domain.spacing)
+                        .ceil()
+                        .max(2.) as usize;
+                    let empty = Reshaping::empty(domain.bounds, cols, rows, domain.wrap, seed);
+                    ice.reshaping = Some(std::sync::Arc::new(Reshaping::compose_over(
+                        pr, empty, false,
+                    )));
+                }
+            }
+            _ => ice.compose(domain, seed, controls, past, parent_reshaping.as_deref())?,
         }
         for pin in &controls.pins {
             ice.adopt(domain, pin)?;
@@ -238,17 +268,17 @@ impl IceGeography {
         }
         let base_m = (domain.spacing / 3.).max(1.);
         for rec in &self.records {
-            if matches!(
-                rec.kind.as_str(),
-                "glacier" | "drowned-ground" | "fjord" | "moraine"
-            ) {
-                self.detail_triggers
-                    .extend(crate::detail::DetailTrigger::from_geometry(
-                        &rec.geometry,
-                        0.45 * base_m,
-                        crate::detail::MAX_ADAPTIVE_OCTAVES,
-                    ));
-            }
+            let octaves = match rec.kind.as_str() {
+                "glacier" | "drowned-ground" | "fjord" => 2,
+                "moraine" => 1,
+                _ => continue,
+            };
+            self.detail_triggers
+                .extend(crate::detail::DetailTrigger::from_geometry(
+                    &rec.geometry,
+                    0.35 * base_m,
+                    octaves,
+                ));
         }
     }
     fn capture(&self, domain: &Domain<'_>) -> Result<Self, String> {
@@ -349,6 +379,7 @@ impl IceGeography {
         seed: u64,
         c: &IceControls,
         past: &WorldPast,
+        parent_reshaping: Option<&Reshaping>,
     ) -> Result<(), String> {
         let mesh = Mesh::sample(domain, seed)?;
         let now = Accumulation::new(&mesh, Regime::present(c, past));
@@ -356,13 +387,158 @@ impl IceGeography {
         self.icefields(domain, &mesh, &now)?;
         self.scoured_ground(domain, &mesh, &now, &relict)?;
         let (field, forms) = reshape(domain, &mesh, &now, &relict, &c.shaping, seed)?;
+        let field = match parent_reshaping {
+            Some(pr) => Reshaping::compose_over(pr, field, true),
+            None => field,
+        };
         self.reshaping = Some(std::sync::Arc::new(field));
-        self.records.extend(forms);
+        self.push_dedup_records(domain, forms)?;
         let draw = Chance::for_seed(seed, "glacier widths");
         let today = IceFlow::route(&mesh, c, Regime::present(c, past), now)?;
         self.tongues(domain, &mesh, &today, Extent::Today, draw)?;
         let great_cold = IceFlow::route(&mesh, c, Regime::present(c, past), relict)?;
         self.tongues(domain, &mesh, &great_cold, Extent::Relict, draw.nth(1))
+    }
+    /// Append regional glacial landforms while skipping duplicates already covered by an
+    /// inherited parent landform of the same kind.
+    fn push_dedup_records(
+        &mut self,
+        domain: &Domain<'_>,
+        forms: Vec<HydroFeature>,
+    ) -> Result<(), String> {
+        if domain.detail == Detail::World || self.records.is_empty() {
+            self.records.extend(forms);
+            return Ok(());
+        }
+        let mut by_kind: BTreeMap<&str, Vec<std::rc::Rc<dyn atlas_map::spatial::AreaMask>>> =
+            BTreeMap::new();
+        for f in &self.records {
+            if matches!(
+                f.geometry,
+                Geometry::Polygon { .. } | Geometry::MultiPolygon { .. }
+            ) {
+                by_kind
+                    .entry(f.kind.as_str())
+                    .or_default()
+                    .push(domain.kernel.prepare_area(&f.geometry)?);
+            }
+        }
+        let mut keep = Vec::with_capacity(forms.len());
+        for f in forms {
+            let dup = if let Some(masks) = by_kind.get(f.kind.as_str()) {
+                let mut covered = false;
+                for m in masks {
+                    if m.covers(&f.geometry)? {
+                        covered = true;
+                        break;
+                    }
+                }
+                covered
+            } else {
+                false
+            };
+            if !dup {
+                keep.push(f);
+            }
+        }
+        self.records.extend(keep);
+        Ok(())
+    }
+    fn recontour_inherited_icefields(
+        &mut self,
+        domain: &Domain<'_>,
+        mesh: &Mesh,
+        snow: &Accumulation,
+    ) -> Result<(), String> {
+        let indices: Vec<usize> = self
+            .records
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, f)| {
+                matches!(f.kind.as_str(), "snowfield" | "ice-cap").then_some(idx)
+            })
+            .collect();
+        if indices.is_empty() {
+            return Ok(());
+        }
+        let groups = mesh.groups(&snow.labels);
+        let regime = snow.regime;
+        for idx in indices {
+            let mask = domain.kernel.prepare_area(&self.records[idx].geometry)?;
+            let mut parts = Vec::new();
+            for (label, cells) in &groups {
+                if *label != ICE || cells.len() < 2 {
+                    continue;
+                }
+                let overlaps = cells
+                    .iter()
+                    .step_by((cells.len() / 6).max(1))
+                    .any(|&c| mask.covers(&point(mesh.points[c])).unwrap_or(false));
+                if overlaps {
+                    if let Some(g) = mesh.field_outline(
+                        domain,
+                        cells,
+                        &|j| regime.margin(&mesh.sites[j], ICE),
+                        Some(&|p, _| Ok(regime.margin(&(domain.sample)(p)?, ICE))),
+                    )? {
+                        parts.push(g);
+                    }
+                }
+            }
+            if let Some(merged) = crate::spatial::gather(domain.kernel, parts)? {
+                self.records[idx].geometry = merged;
+                continue;
+            }
+            // If local temperatures are slightly warmer than the coarse parent snowline,
+            // re-contour the inherited snowfield onto the child's actual elevation contour
+            // matching its covered area so the snow edge hugs the local ridge rather than
+            // keeping straight parent polygon chords.
+            let inside: Vec<usize> = (0..mesh.points.len())
+                .filter(|&i| {
+                    mesh.active.has(i)
+                        && mesh.sites[i].coast >= 0.
+                        && mask.covers(&point(mesh.points[i])).unwrap_or(false)
+                })
+                .collect();
+            if inside.len() < 3 {
+                continue;
+            }
+            let mut heights: Vec<f64> = inside.iter().map(|&i| mesh.sites[i].height).collect();
+            heights.sort_by(f64::total_cmp);
+            // Match the inherited snowfield's lower perimeter elevation (~15th percentile).
+            let snowline = heights[(heights.len() / 7).min(heights.len() - 1)];
+            let labels: Vec<u8> = (0..mesh.points.len())
+                .map(|i| {
+                    u8::from(
+                        mesh.active.has(i)
+                            && mesh.sites[i].coast >= 0.
+                            && mesh.sites[i].height >= snowline,
+                    )
+                })
+                .collect();
+            let mut contour_parts = Vec::new();
+            for (_, cells) in mesh.groups(&labels) {
+                if cells.len() < 2 {
+                    continue;
+                }
+                let overlaps = cells
+                    .iter()
+                    .step_by((cells.len() / 6).max(1))
+                    .any(|&c| mask.covers(&point(mesh.points[c])).unwrap_or(false));
+                if !overlaps {
+                    continue;
+                }
+                if let Some(g) =
+                    mesh.field_outline(domain, &cells, &|j| mesh.sites[j].height - snowline, None)?
+                {
+                    contour_parts.push(g);
+                }
+            }
+            if let Some(merged) = crate::spatial::gather(domain.kernel, contour_parts)? {
+                self.records[idx].geometry = merged;
+            }
+        }
+        Ok(())
     }
     fn icefields(
         &mut self,
@@ -370,37 +546,64 @@ impl IceGeography {
         mesh: &Mesh,
         snow: &Accumulation,
     ) -> Result<(), String> {
-        let inherited: Vec<_> = self
-            .records
-            .iter()
-            .filter(|f| {
-                matches!(
-                    f.kind.as_str(),
-                    "ice-cap" | "snowfield" | "sea-ice" | "seasonal-sea-ice"
-                )
-            })
-            .map(|f| domain.kernel.prepare_area(&f.geometry))
-            .collect::<Result<_, _>>()?;
-        for (label, cells) in mesh.groups(&snow.labels) {
-            if cells.len() < 2
-                || (domain.detail != Detail::World && cells.iter().any(|&i| mesh.edge(i)))
-            {
+        let mut inherited_idx: Vec<(usize, std::rc::Rc<dyn atlas_map::spatial::AreaMask>)> =
+            Vec::new();
+        for (idx, f) in self.records.iter().enumerate() {
+            if matches!(
+                f.kind.as_str(),
+                "ice-cap" | "snowfield" | "sea-ice" | "seasonal-sea-ice"
+            ) {
+                inherited_idx.push((idx, domain.kernel.prepare_area(&f.geometry)?));
+            }
+        }
+        let mut recontoured: BTreeMap<usize, Vec<Geometry>> = BTreeMap::new();
+        let groups = mesh.groups(&snow.labels);
+        for (label, cells) in groups {
+            if cells.len() < 2 {
                 continue;
             }
             let Some(peak) = snow.peak(&cells) else {
                 continue;
             };
-            let mut prior = false;
-            for mask in &inherited {
-                if mask.covers(&point(mesh.points[peak]))? {
-                    prior = true;
+            let mut matched_parent = None;
+            for &(idx, ref mask) in &inherited_idx {
+                if mask.covers(&point(mesh.points[peak]))?
+                    || cells
+                        .iter()
+                        .step_by((cells.len() / 5).max(1))
+                        .any(|&c| mask.covers(&point(mesh.points[c])).unwrap_or(false))
+                {
+                    matched_parent = Some(idx);
                     break;
                 }
             }
-            if prior {
+            if let Some(pidx) = matched_parent {
+                // Re-contour inherited snowfields/ice-caps onto the child's higher-resolution
+                // terrain & temperature field instead of keeping coarse parent trapezoids.
+                if domain.detail != Detail::World
+                    && matches!(self.records[pidx].kind.as_str(), "snowfield" | "ice-cap")
+                {
+                    let regime = snow.regime;
+                    if let Some(g) = mesh.field_outline(
+                        domain,
+                        &cells,
+                        &|j| regime.margin(&mesh.sites[j], label),
+                        Some(&|p, _| Ok(regime.margin(&(domain.sample)(p)?, label))),
+                    )? {
+                        recontoured.entry(pidx).or_default().push(g);
+                    }
+                }
+                continue;
+            }
+            if domain.detail != Detail::World && cells.iter().any(|&i| mesh.edge(i)) {
                 continue;
             }
             self.icefield(domain, mesh, snow, label, &cells)?;
+        }
+        for (pidx, parts) in recontoured {
+            if let Some(merged) = crate::spatial::gather(domain.kernel, parts)? {
+                self.records[pidx].geometry = merged;
+            }
         }
         Ok(())
     }
@@ -416,8 +619,27 @@ impl IceGeography {
         let labels: Vec<u8> = (0..mesh.points.len())
             .map(|i| u8::from(mesh.active.has(i) && field(&mesh.sites[i]) > 0.))
             .collect();
+        let inherited: Vec<_> = self
+            .records
+            .iter()
+            .filter(|f| f.kind == "relict-icefield")
+            .map(|f| domain.kernel.prepare_area(&f.geometry))
+            .collect::<Result<_, _>>()?;
         for (_, cells) in mesh.groups(&labels) {
-            if cells.len() < 3 {
+            if cells.len() < 3
+                || (domain.detail != Detail::World && cells.iter().any(|&i| mesh.edge(i)))
+            {
+                continue;
+            }
+            let sample_pt = point(mesh.points[cells[cells.len() / 2]]);
+            let mut covered = false;
+            for mask in &inherited {
+                if mask.covers(&sample_pt)? {
+                    covered = true;
+                    break;
+                }
+            }
+            if covered {
                 continue;
             }
             let Some(outline) = mesh.field_outline(
@@ -441,9 +663,16 @@ impl IceGeography {
         Ok(())
     }
 }
-/// Metres of rock ice wears from ground of unit erodibility, per square root of the
-/// stations whose ice flows through, on gentle ground.
+/// Metres of rock ice wears from ground of unit erodibility, per square root of
+/// physical catchment area normalized to `REF_ICE_AREA_M2`, on gentle ground.
 const ICE_WEAR_M: f64 = 25.;
+/// Reference glacial catchment area (m²): a 10 km × 10 km glacial basin unit, so
+/// glacial erosion scales physically with catchment area rather than grid cell count.
+const REF_ICE_AREA_M2: f64 = 100_000_000.;
+/// Physical lithospheric flexural wavelength (metres) over which ice weight depresses crust.
+const FLEXURAL_LENGTH_M: f64 = 120_000.;
+/// Physical area threshold (m²) separating a continental/regional ice cap from a mountain snowfield.
+const ICE_CAP_MIN_AREA_M2: f64 = 2_500_000_000.;
 /// Deepest a glacier or ice sheet wears ground, in metres.
 const ICE_WEAR_LIMIT_M: f64 = 900.;
 /// Share of the crust's full response to an ice load still felt: all of it under today's
@@ -474,13 +703,14 @@ fn reshape(
     let heights: Vec<f64> = mesh.sites.iter().map(|s| s.height).collect();
     let order =
         radix_order(&[NumericKey::Float(&heights)], Direction::Descending).unwrap_or_default();
-    // Ice flows downhill: the stations whose ice passes through each one.
-    let mut flux = vec![0f64; n];
+    // Ice flows downhill: physical catchment area (m²) whose ice passes through each station.
+    let mut flux_m2 = vec![0f64; n];
+    let cell_area = mesh.area();
     for &i in &order {
         if ice[i] > 0. {
-            flux[i] += 1.;
+            flux_m2[i] += cell_area;
             if let Some(j) = relict.downhill[i].filter(|&j| ice[j] > 0.) {
-                flux[j] += flux[i];
+                flux_m2[j] += flux_m2[i];
             }
         }
     }
@@ -493,7 +723,8 @@ fn reshape(
         let s = mesh.sites[i];
         let erodible = 0.3 + 0.7 * s.permeability;
         let slope = relict.downhill[i].map_or(0., |j| (s.height - mesh.sites[j].height) / step);
-        let worn = (ICE_WEAR_M * erodible * flux[i].sqrt() * (0.5 + (slope / 0.01).min(3.)))
+        let flux_units = (flux_m2[i] / REF_ICE_AREA_M2).max(0.);
+        let worn = (ICE_WEAR_M * erodible * flux_units.sqrt() * (0.5 + (slope / 0.01).min(3.)))
             .min(ICE_WEAR_LIMIT_M);
         ledger.worn[i] = worn;
         if slope < 0.004 && ice[i] > 400. {
@@ -545,7 +776,8 @@ fn reshape(
             LOAD_TODAY * today + LOAD_RELICT * (ice[i] - today).max(0.)
         })
         .collect();
-    ledger.pressed = super::work::spread(mesh, &load, 6.);
+    let spread_cells = (FLEXURAL_LENGTH_M / step.max(1.)).clamp(1.5, 24.);
+    ledger.pressed = super::work::spread(mesh, &load, spread_cells);
     let cause = d.id("ice work", 0);
     let mut forms = ledger.landforms(d, mesh, cause)?;
     forms.extend(ledger.drowned(d, mesh, cause)?);
@@ -601,8 +833,9 @@ impl IceGeography {
         let Some(peak) = snow.peak(cells) else {
             return Ok(());
         };
+        let area_m2 = cells.len() as f64 * mesh.area();
         let kind = match label {
-            ICE if cells.len() >= 16 => "ice-cap",
+            ICE if area_m2 >= ICE_CAP_MIN_AREA_M2 => "ice-cap",
             ICE => "snowfield",
             RELICT => "relict-icefield",
             SEA_ICE => "sea-ice",
@@ -713,18 +946,20 @@ impl IceGeography {
         let inherited_axes: Vec<_> = self
             .records
             .iter()
-            .filter(|f| f.kind == "glacier")
+            .filter(|f| matches!(f.kind.as_str(), "glacier" | "glacial-trough"))
             .map(|f| f.geometry.clone())
             .collect();
         let axes = domain.kernel.index(&inherited_axes)?;
         for nodes in ice.stems(mesh, extent) {
             let head = nodes[0];
-            // A region leaves stems crossing its edge, or already drawn by its world.
+            // A region leaves stems crossing its edge, too short to form a valley tongue,
+            // or already drawn by its parent.
             if domain.detail != Detail::World
-                && (nodes.iter().any(|&v| mesh.edge(v))
+                && (nodes.len() < 3
+                    || nodes.iter().any(|&v| mesh.edge(v))
                     || axes
                         .nearest_with_distance(Position::XY(mesh.points[head]))?
-                        .is_some_and(|(_, d)| d < domain.spacing))
+                        .is_some_and(|(_, d)| d < domain.spacing * 2.5))
             {
                 continue;
             }
@@ -948,7 +1183,12 @@ impl IceFlow {
         let mut donors = vec![0usize; n];
         let mut main = vec![None::<usize>; n];
         let mut gathered = supply.clone();
-        let threshold = mesh.area() * (4. - 3.5 * c.density);
+        // On finer regional meshes, require proportionally deeper multi-cell snow accumulation
+        // before initiating a valley glacier stem so steep ridges do not spawn hundreds of
+        // tiny 2-cell trough fragments.
+        let step = mesh.step[0].min(mesh.step[1]);
+        let fine_mult = 1. + 3.5 * crate::spatial::smooth((15_000. - step) / 14_000.);
+        let threshold = mesh.area() * (4. - 3.5 * c.density) * fine_mult;
         for &i in &order {
             let Some(j) = downhill[i].filter(|&j| mesh.sites[j].coast >= 0.) else {
                 continue;

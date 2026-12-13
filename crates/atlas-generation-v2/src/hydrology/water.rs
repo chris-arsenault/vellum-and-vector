@@ -97,20 +97,6 @@ impl<'d, 'a> Drainage<'d, 'a> {
             }
         }
         mask_drowned_stations(d, &mut m, ice)?;
-        // Refine inherited parent World reaches onto Region resolution BEFORE watershed
-        // routing so regional tributaries terminate exactly on the refined parent course.
-        if d.detail == Detail::Region {
-            let refine_bends = crate::chance::Noise::new(
-                crate::chance::Chance::for_seed(seed, "region river refine"),
-                d.spacing * 1.4,
-                3,
-            );
-            for reach in &mut water.reaches {
-                reach.geometry =
-                    refine_parent_reach(d, &m, &reach.geometry, reach.slope, &refine_bends)?;
-            }
-        }
-        let scoured = scoured_stations(&m, ice);
         let bed: Box<dyn Fn(Point) -> Result<f64, String> + 'd> =
             Box::new(move |p| -> Result<f64, String> {
                 let h = match &d.bed_height {
@@ -119,9 +105,63 @@ impl<'d, 'a> Drainage<'d, 'a> {
                 };
                 Ok(h + shaped(p)?)
             });
-        // Re-contour inherited World lakes onto the fine Regional elevation surface before
-        // watershed routing so regional shores hug elevation contours and tributaries meet them.
-        if d.detail == Detail::Region && !water.lakes.is_empty() {
+        // Refine inherited parent reaches along actual valley floors BEFORE watershed routing
+        // so regional/local tributaries terminate exactly on the terrain-hugging parent course.
+        // Process trunks largest-first; check against all non-tributary siblings so no river
+        // jumps across another, and only truncate against already-settled larger trunks.
+        if d.detail != Detail::World {
+            let refine_bends = crate::chance::Noise::new(
+                crate::chance::Chance::for_seed(seed, "region river refine"),
+                d.spacing * 1.4,
+                3,
+            );
+            let mut refined_placed: Vec<(Id, Bounds, Geometry)> = water
+                .reaches
+                .iter()
+                .map(|r| Ok((r.id, d.kernel.bounds(&r.geometry)?, r.geometry.clone())))
+                .collect::<Result<_, String>>()?;
+            let mut order: Vec<usize> = (0..water.reaches.len()).collect();
+            order.sort_by(|&a, &b| {
+                water.reaches[b]
+                    .runoff_m3_s
+                    .total_cmp(&water.reaches[a].runoff_m3_s)
+            });
+            let mut settled_mask = vec![false; water.reaches.len()];
+            for idx in order {
+                let my_id = water.reaches[idx].id;
+                let others: Vec<(Id, Bounds, Geometry)> = refined_placed
+                    .iter()
+                    .enumerate()
+                    .filter(|&(j, _)| j != idx && !is_upstream_reach(&water.reaches, j, my_id))
+                    .map(|(_, e)| e.clone())
+                    .collect();
+                let settled_only: Vec<(Id, Bounds, Geometry)> = refined_placed
+                    .iter()
+                    .enumerate()
+                    .filter(|&(j, _)| {
+                        settled_mask[j] && !is_upstream_reach(&water.reaches, j, my_id)
+                    })
+                    .map(|(_, e)| e.clone())
+                    .collect();
+                let geom = refine_parent_reach(
+                    d,
+                    &m,
+                    &*bed,
+                    &water.reaches[idx],
+                    &refine_bends,
+                    &others,
+                    &settled_only,
+                )?;
+                let b = d.kernel.bounds(&geom)?;
+                water.reaches[idx].geometry = geom.clone();
+                refined_placed[idx] = (my_id, b, geom);
+                settled_mask[idx] = true;
+            }
+        }
+        let scoured = scoured_stations(&m, ice);
+        // Re-contour inherited lakes onto the fine regional/local elevation surface before
+        // watershed routing so shores hug elevation contours and tributaries meet them.
+        if d.detail != Detail::World && !water.lakes.is_empty() {
             refine_parent_lakes(d, &m, &*bed, &mut water.lakes)?;
         }
         let f = Watershed::route(d, &m, seed, &water.reaches, &water.lakes)?;
@@ -242,32 +282,53 @@ impl WaterNetwork {
         {
             return Err("Drainage controls must lie between zero and one".into());
         }
+        let parent_reshaping = parent.and_then(|p| p.reshaping.clone());
         let mut water = Self::default();
         if let Some(p) = parent {
             water.capture(d, p)?;
         }
         let inherited = water.reaches.len();
-        let mut dry_land = None;
+        let mut net = Drainage::over(d, ice, seed, &mut water)?;
+        // Water reaching each hollow decides whether it holds a lake, how full, and
+        // what spills on; the rivers then carry what the lakes let pass.
+        let inflow = net
+            .f
+            .accumulate(d, &net.m, ice, &[], &water.reaches[..inherited])?;
+        let past = up.optional::<crate::past::WorldPast>()?;
+        let pluvial = past
+            .and_then(|p| p.episode(crate::past::EpisodeKind::Pluvial))
+            .map(Era::of);
+        let losses = water.basins(c, &mut net, &inflow, pluvial)?;
+        let passed = net
+            .f
+            .accumulate(d, &net.m, ice, &losses, &water.reaches[..inherited])?;
+        let (mut field, forms) = reshape::reshape(&net, c, &passed, seed)?;
+        if d.detail == Detail::Metric {
+            // On City/Ground maps, smooth vector ChannelBed earthworks carve creeks at full
+            // raster resolution; zero out coarse watershed-grid elevation deltas so 100 m
+            // watershed cells never stamp stair-step blocks onto the 4 m terrain raster.
+            field.moved.fill(0.);
+            field.relief.fill(0.);
+            field.texture.fill(Texture::None);
+        }
+        let composed = match parent_reshaping.as_deref() {
+            // Regional maps compose parent + fine reshaping into one flat grid; City/Ground
+            // maps already have parent elevation baked into `BakedParent`, so keep only
+            // local deposits + parent deposits for Soils without double-applying height.
+            Some(pr) => Reshaping::compose_over(pr, field, d.detail != Detail::Metric),
+            None => field,
+        };
+        water.reshaping = Some(std::sync::Arc::new(composed));
         if d.detail != Detail::Metric {
-            let mut net = Drainage::over(d, ice, seed, &mut water)?;
-            // Water reaching each hollow decides whether it holds a lake, how full, and
-            // what spills on; the rivers then carry what the lakes let pass.
-            let inflow = net.f.accumulate(d, &net.m, ice, &[])?;
-            let past = up.optional::<crate::past::WorldPast>()?;
-            let pluvial = past
-                .and_then(|p| p.episode(crate::past::EpisodeKind::Pluvial))
-                .map(Era::of);
-            let losses = water.basins(c, &mut net, &inflow, pluvial)?;
-            let passed = net.f.accumulate(d, &net.m, ice, &losses)?;
-            let (field, forms) = reshape::reshape(&net, c, &passed, seed)?;
-            water.reshaping = Some(std::sync::Arc::new(field));
-            water.landforms.extend(forms);
-            water.emit_channels(c, &net, passed, seed)?;
+            water.push_dedup_landforms(d, forms)?;
+        }
+        water.emit_channels(c, &net, ice, passed, seed)?;
+        if d.detail != Detail::Metric {
             if let Some(past) = past {
                 water.past_shores(d, &net.m, past)?;
             }
-            dry_land = net.dry_land.take();
         }
+        let dry_land = net.dry_land.take();
         water.pin_courses(d, c)?;
         water.realize_rivers(d, seed, declarations)?;
         adaptive::refine_network(d, ice, c, (seed, inherited), &mut water)?;
@@ -293,6 +354,51 @@ impl WaterNetwork {
             }
         }
         Ok(water)
+    }
+    /// Append newly carved/deposited water landforms while skipping duplicates already
+    /// covered by an inherited parent landform of the same kind.
+    fn push_dedup_landforms(
+        &mut self,
+        d: &Domain<'_>,
+        forms: Vec<HydroFeature>,
+    ) -> Result<(), String> {
+        if d.detail == Detail::World || self.landforms.is_empty() {
+            self.landforms.extend(forms);
+            return Ok(());
+        }
+        let mut by_kind: BTreeMap<&str, Vec<std::rc::Rc<dyn atlas_map::spatial::AreaMask>>> =
+            BTreeMap::new();
+        for f in &self.landforms {
+            if matches!(
+                f.geometry,
+                Geometry::Polygon { .. } | Geometry::MultiPolygon { .. }
+            ) {
+                by_kind
+                    .entry(f.kind.as_str())
+                    .or_default()
+                    .push(d.kernel.prepare_area(&f.geometry)?);
+            }
+        }
+        let mut keep = Vec::with_capacity(forms.len());
+        for f in forms {
+            let dup = if let Some(masks) = by_kind.get(f.kind.as_str()) {
+                let mut covered = false;
+                for m in masks {
+                    if m.covers(&f.geometry)? {
+                        covered = true;
+                        break;
+                    }
+                }
+                covered
+            } else {
+                false
+            };
+            if !dup {
+                keep.push(f);
+            }
+        }
+        self.landforms.extend(keep);
+        Ok(())
     }
     fn capture(&mut self, d: &Domain<'_>, p: &Self) -> Result<(), String> {
         // A region stands on ground its world's water already reshaped.
@@ -555,7 +661,7 @@ impl WaterNetwork {
                 outlet: end.clone(),
                 spill,
                 saline: closed,
-                crater: crater_dominated(m, flooded),
+                crater: fill.crater_basin,
             });
             if closed {
                 f.close_basin(m, bed, member, end);
@@ -634,7 +740,7 @@ fn breach_open_basin(
     scoured: &BitSet,
     fill: &mut Fill<'_>,
 ) -> bool {
-    if fill.flooded.is_empty() || crater_dominated(m, &fill.flooded) {
+    if fill.flooded.is_empty() || fill.crater_basin {
         return true;
     }
     if d.detail != Detail::Region && d.spacing < 20_000. {
@@ -662,7 +768,14 @@ fn breach_open_basin(
     let stream_cut = (25. + 95. * c.incision) * (spill_q / 100.).powf(0.45);
     let max_cut = rim_drop * (0.45 + 0.50 * c.incision);
     let incised = (fill.level - stream_cut.min(max_cut)).max(m.sites[fill.bed].height);
-    if stream_cut >= rim_drop * 0.65 && fill.flooded.len() >= 3 && !scoured.has(fill.bed) {
+    // Humid overflowing tectonic troughs (such as parallel fold-belt grooves) incise a
+    // water gap through their down-valley sill over geological time instead of filling
+    // wall-to-wall; crater bowls, glacial scours, and closed arid basins remain intact.
+    let humid_overflow = spill_q > fill.evaporation * 1.5 && spill_q >= 8.;
+    if !scoured.has(fill.bed)
+        && fill.flooded.len() >= 3
+        && (stream_cut >= rim_drop * 0.55 || (humid_overflow && fill.flooded.len() >= 4))
+    {
         return false;
     }
     fill.level = incised;
@@ -854,6 +967,8 @@ struct Fill<'a> {
     flooded: Vec<usize>,
     /// Water the lake's surface loses each second, in cubic metres.
     evaporation: f64,
+    /// True when the topographic depression itself is predominantly a crater/caldera bowl.
+    crater_basin: bool,
 }
 /// Water open water loses in a year, in metres: evaporation rising with warmth, less the
 /// rain falling on it, and seepage into its bed; `closure` makes basins hold or lose more.
@@ -886,7 +1001,7 @@ struct Hollow<'a> {
 }
 fn open_water_loss(s: &Site, closure: f64, era: Era) -> f64 {
     let t = s.climate;
-    let evaporation = (t.temperature_c - era.cooling_c + 10.).max(0.) * 45.;
+    let evaporation = (t.temperature_c - era.cooling_c + 8.).max(1.) * 40.;
     let net = (evaporation - t.rainfall_mm_year * era.rain).max(0.) / 1000.;
     (net + 0.05 * s.permeability) * (0.6 + 1.2 * closure)
 }
@@ -913,10 +1028,20 @@ impl<'a> Fill<'a> {
             .filter(|&i| f.toward[i].is_some_and(|j| !member.has(j)))
             .min_by(|&a, &b| f.spill[a].total_cmp(&f.spill[b]))?;
         // All the water gathered in the hollow passes the cell it would leave by; in a
-        // wetter era more of it, runoff rising faster than rain.
-        let arriving = cells.iter().map(|&i| inflow.runoff[i]).fold(0., f64::max)
-            * SECONDS_YEAR
-            * era.rain.powf(1.5);
+        // wetter/cooler pluvial era, nonlinear Turc-Pike runoff rises much faster than rain.
+        let era_scale = if (era.rain - 1.).abs() > 1e-6 || era.cooling_c.abs() > 1e-6 {
+            let s = m.sites[bed];
+            let today_y = turc_pike_excess(s.climate.rainfall_mm_year, s.climate.temperature_c);
+            let era_y = turc_pike_excess(
+                s.climate.rainfall_mm_year * era.rain,
+                s.climate.temperature_c - era.cooling_c,
+            );
+            (era_y / today_y.max(1.0)).clamp(era.rain.powf(1.5), 12.0)
+        } else {
+            1.0
+        };
+        let arriving =
+            cells.iter().map(|&i| inflow.runoff[i]).fold(0., f64::max) * SECONDS_YEAR * era_scale;
         let mut floor: Vec<usize> = cells.to_vec();
         floor.sort_by(|&a, &b| m.sites[a].height.total_cmp(&m.sites[b].height));
         let mut lost = 0.;
@@ -947,6 +1072,7 @@ impl<'a> Fill<'a> {
             closed,
             flooded,
             evaporation: lost / SECONDS_YEAR,
+            crater_basin: crater_dominated(m, cells),
         })
     }
 }
@@ -1009,13 +1135,16 @@ impl Watershed {
         }
     }
     /// Gather runoff and catchment down the drainage; `losses` is water a station gives
-    /// up before passing the rest on (an open lake's evaporation at its outlet).
+    /// up before passing the rest on (an open lake's evaporation at its outlet), and
+    /// `parent_reaches` injects inherited upstream trunk discharge along parent river
+    /// corridors so gorges, floodplains, and deltas keep their real physical scale.
     fn accumulate(
         &self,
         d: &Domain<'_>,
         m: &Mesh,
         ice: &IceGeography,
         losses: &[f64],
+        parent_reaches: &[Reach],
     ) -> Result<Runoff, String> {
         let f = self;
         let n = m.points.len();
@@ -1050,6 +1179,22 @@ impl Watershed {
                 }
             }
         }
+        if !parent_reaches.is_empty() {
+            let by_id: BTreeMap<Id, (f64, f64)> = parent_reaches
+                .iter()
+                .map(|r| (r.id, (r.runoff_m3_s, r.contributing_area_m2)))
+                .collect();
+            for (i, drain) in f.drains.iter().enumerate() {
+                if let Some((q, a)) = drain
+                    .as_ref()
+                    .and_then(|dr| dr.joins)
+                    .and_then(|id| by_id.get(&id).copied())
+                {
+                    runoff[i] = runoff[i].max(q);
+                    area[i] = area[i].max(a);
+                }
+            }
+        }
         Ok(Runoff {
             area,
             runoff,
@@ -1062,10 +1207,11 @@ impl WaterNetwork {
         &mut self,
         c: &WaterControls,
         net: &Drainage<'_, '_>,
+        ice: &IceGeography,
         water: Runoff,
         seed: u64,
     ) -> Result<(), String> {
-        let channels = Channels::select(net, c, &water);
+        let channels = Channels::select(net, c, &self.lakes, ice, &water);
         // Each course rises where no river flows in and runs down its main line to the
         // sea, a lake or where it joins a larger river.
         let mut drafts = vec![];
@@ -1085,38 +1231,134 @@ struct Channels {
     main: Vec<Option<usize>>,
     ends: Vec<Option<usize>>,
 }
+/// Local resistance to surface channelization at station `i`:
+/// - Hard crystalline or porous/fractured rock (granite, basalt, karst) resists incision
+///   and disperses rain as sheetwash or groundwater, whereas soft impermeable rock channels
+///   readily.
+/// - Convex divergent topography (volcanic cones, caldera flanks, domes) spreads water
+///   radially instead of focusing it; concave valley troughs concentrate flow.
+/// - Persistent point sources (crater-lake spills, glacier termini) bypass divergence
+///   resistance and carve concentrated outflow channels.
+fn channel_resistance(d: &Domain<'_>, m: &Mesh, i: usize, point_source: bool) -> f64 {
+    if point_source {
+        return 0.65;
+    }
+    let s = m.sites[i];
+    let rock_res =
+        (1.0 + 0.95 * (s.hardness - 0.5) + 1.15 * (s.permeability - 0.35)).clamp(0.45, 2.8);
+    let mut sum_h = 0.;
+    let mut count = 0usize;
+    for j in m.neighbors(i) {
+        if m.active.has(j) && m.sites[j].coast >= 0. {
+            sum_h += m.sites[j].height;
+            count += 1;
+        }
+    }
+    let topo_res = if count >= 3 {
+        let dh = s.height - sum_h / count as f64;
+        let relief_scale = (d.spacing * 0.015).max(4.);
+        if dh > 0. {
+            1.0 + 2.2 * crate::spatial::smooth(dh / relief_scale)
+        } else {
+            1.0 - 0.35 * crate::spatial::smooth(-dh / relief_scale)
+        }
+    } else {
+        1.0
+    };
+    let crater_res = if s.crater { 1.6 } else { 1.0 };
+    rock_res * topo_res * crater_res
+}
 impl Channels {
-    fn select(net: &Drainage<'_, '_>, c: &WaterControls, water: &Runoff) -> Self {
+    fn select(
+        net: &Drainage<'_, '_>,
+        c: &WaterControls,
+        lakes: &[Lake],
+        ice: &IceGeography,
+        water: &Runoff,
+    ) -> Self {
         let Drainage { d, m, f, .. } = net;
         let n = m.points.len();
         let mut ends = vec![None; n];
         let mut active = BitSet::new(n);
-        // Initiate streams at headwater scale so continental trunks keep their full
-        // mountain-to-sea main stem; World lowers initiation slightly for cold/sub-arid
-        // northern basins while Region raises it slightly to avoid noisy upland static.
-        let minimum = if d.detail == Detail::World && d.spacing >= 20_000. {
-            m.area() * (0.5 + (1. - c.density).powi(2) * 6.) * 0.30 / SECONDS_YEAR
-        } else if d.detail == Detail::Region {
-            m.area() * (1.2 + (1. - c.density).powi(2) * 9.) * 0.45 / SECONDS_YEAR
+        let mut point_sources = BitSet::new(n);
+        for lake in lakes {
+            if let Some(p) = lake.spill {
+                if let Some(idx) = m.station(p) {
+                    point_sources.add(idx);
+                }
+            }
+        }
+        for mw in &ice.meltwater {
+            if let Some(idx) = m.station(mw.point) {
+                point_sources.add(idx);
+            }
+        }
+        let mut under_ice = BitSet::new(n);
+        for rec in &ice.records {
+            if !matches!(rec.kind.as_str(), "glacier" | "ice-cap" | "snowfield") {
+                continue;
+            }
+            let Ok(b) = d.kernel.bounds(&rec.geometry) else {
+                continue;
+            };
+            for (i, &p) in m.points.iter().enumerate() {
+                if !m.active.has(i) || under_ice.has(i) {
+                    continue;
+                }
+                if p[0] >= b.0
+                    && p[0] <= b.2
+                    && p[1] >= b.1
+                    && p[1] <= b.3
+                    && d.kernel
+                        .relation(&rec.geometry, &point(p), Predicate::Covers)
+                        .unwrap_or(false)
+                {
+                    under_ice.add(i);
+                }
+            }
+        }
+        for (i, &to) in f.toward.iter().enumerate() {
+            if under_ice.has(i) {
+                if let Some(j) = to {
+                    if !under_ice.has(j) {
+                        point_sources.add(j);
+                    }
+                }
+            }
+        }
+        // Scale stream initiation continuously with physical station spacing so World keeps
+        // full continental main stems, Country/Province resolve valley tributaries, and
+        // City/Ground initiate real valley creeks/brooks rather than hillside sheetwash.
+        let fine_t = crate::spatial::smooth((20_000. - d.spacing) / 19_500.);
+        let local_t = crate::spatial::smooth((1_500. - d.spacing) / 1_350.);
+        let base_mult = crate::spatial::mix(0.45, 3.2, fine_t) + 12.0 * local_t;
+        let density_mult = crate::spatial::mix(5.0, 14.0, fine_t) + 26.0 * local_t;
+        let scale_coeff = if d.detail == Detail::World && d.spacing >= 20_000. {
+            0.28
         } else {
-            m.area() * (0.5 + (1. - c.density).powi(2) * 6.) * 0.45 / SECONDS_YEAR
+            0.40
         };
+        let minimum =
+            m.area() * (base_mult + (1. - c.density).powi(2) * density_mult) * scale_coeff
+                / SECONDS_YEAR;
         for &i in water.order.iter().rev() {
             ends[i] = f.toward[i]
                 .and_then(|j| ends[j])
                 .or_else(|| f.drains[i].as_ref().map(|_| i));
+            let res = channel_resistance(d, m, i, point_sources.has(i));
             let flows = f.toward[i].is_some()
                 && ends[i].is_some()
-                && water.runoff[i] >= minimum
+                && !under_ice.has(i)
+                && water.runoff[i] >= minimum * res
                 && m.sites[i].coast >= 0.;
             if flows {
                 active.add(i);
             }
         }
-        propagate_active_downstream(m, f, water, &ends, minimum, &mut active);
+        propagate_active_downstream(net, water, &ends, &under_ice, minimum, &mut active);
         let mut main = compute_main(f, water, &active, n);
-        if d.detail == Detail::World && d.spacing >= 20_000. {
-            active = select_world_basins(net, c, water, &active, &main, &ends);
+        if (d.detail == Detail::World && d.spacing >= 20_000.) || d.detail == Detail::Region {
+            active = select_basins(net, c, water, &active, &main, &ends);
             main = compute_main(f, water, &active, n);
         }
         let mut donors = vec![0usize; n];
@@ -1140,13 +1382,14 @@ impl Channels {
 /// unless extreme desert seepage removes >92% of initiation flow, preventing mid-land
 /// dangling trunks.
 fn propagate_active_downstream(
-    m: &Mesh,
-    f: &Watershed,
+    net: &Drainage<'_, '_>,
     water: &Runoff,
     ends: &[Option<usize>],
+    under_ice: &BitSet,
     minimum: f64,
     active: &mut BitSet,
 ) {
+    let Drainage { m, f, .. } = net;
     let sustain = minimum * 0.08;
     for &i in &water.order {
         if !active.has(i) {
@@ -1155,6 +1398,7 @@ fn propagate_active_downstream(
         if let Some(j) = f.toward[i] {
             if f.toward[j].is_some()
                 && ends[j].is_some()
+                && !under_ice.has(j)
                 && m.sites[j].coast >= 0.
                 && water.runoff[j] > sustain
             {
@@ -1176,10 +1420,10 @@ fn compute_main(f: &Watershed, water: &Runoff, active: &BitSet, n: usize) -> Vec
     main
 }
 
-/// On planetary World maps, select whole continental drainage trees by basin catchment and
-/// keep each chosen trunk's full main stem plus its major tributaries without amputating
-/// headwaters.
-fn select_world_basins(
+/// On World and Regional maps, select whole coherent drainage trees by basin catchment so
+/// each chosen trunk keeps its full main stem plus meaningful tributaries while pruning
+/// scattered 2-cell coastal/hillside dangles.
+fn select_basins(
     net: &Drainage<'_, '_>,
     c: &WaterControls,
     water: &Runoff,
@@ -1187,9 +1431,18 @@ fn select_world_basins(
     main: &[Option<usize>],
     ends: &[Option<usize>],
 ) -> BitSet {
-    let Drainage { m, f, .. } = net;
-    let min_basin = m.area() * (3. + (1. - c.density) * 8.);
-    let min_trib = m.area() * (1.5 + (1. - c.density) * 3.);
+    let Drainage { d, m, f, .. } = net;
+    let is_region = d.detail == Detail::Region;
+    let min_basin = if is_region {
+        m.area() * (5.0 + (1. - c.density) * 10.)
+    } else {
+        m.area() * (3. + (1. - c.density) * 8.)
+    };
+    let min_trib = if is_region {
+        m.area() * (2.5 + (1. - c.density) * 4.5)
+    } else {
+        m.area() * (1.5 + (1. - c.density) * 3.)
+    };
     let mut kept = BitSet::new(m.points.len());
     let trace_stem = |start: usize, kept: &mut BitSet| {
         let mut cur = Some(start);
@@ -1208,11 +1461,13 @@ fn select_world_basins(
             continue;
         };
         let at_mouth = f.toward[i].is_some_and(|j| f.drains[j].is_some());
-        let closed = f.drains[end]
-            .as_ref()
-            .is_some_and(|dr| dr.outlet.kind == OutletKind::ClosedBasin);
+        let drain = f.drains[end].as_ref();
+        let closed = drain.is_some_and(|dr| dr.outlet.kind == OutletKind::ClosedBasin);
+        let joins_parent = drain.is_some_and(|dr| dr.joins.is_some());
         if at_mouth
-            && (water.area[end] >= min_basin || (closed && water.area[end] >= m.area() * 2.))
+            && (water.area[end] >= min_basin
+                || (joins_parent && water.area[i] >= min_trib)
+                || (closed && water.area[end] >= m.area() * 2.))
         {
             trace_stem(i, &mut kept);
         }
@@ -1304,7 +1559,7 @@ fn draft_course(
         depth_m: (0.32 * q.powf(0.31)).max(0.08),
         stages_m: [start_stage, end_stage],
         slope: ((start_stage - end_stage) / run.max(0.1)).max(0.),
-        metric: false,
+        metric: d.detail == Detail::Metric,
     };
     Ok(Some((reach, stations, joins)))
 }
@@ -1338,14 +1593,22 @@ impl Corridors {
         step * resistance
     }
 }
-/// Cubic metres a second a station's ground yields to its streams: rain less what the
-/// land evaporates, less what soaks into permeable rock.
+fn turc_pike_excess(rainfall_mm: f64, temp_c: f64) -> f64 {
+    let p = rainfall_mm.max(0.);
+    let pet = (temp_c + 6.).max(1.) * 28.;
+    let ratio = p / pet;
+    let evap = p / (1. + ratio * ratio).sqrt();
+    (p - evap).max(0.)
+}
+
+/// Cubic metres a second a station's ground yields to its streams: Turc-Pike climate
+/// water balance (rainfall against temperature-driven potential evapotranspiration), less
+/// what infiltrates permeable rock. Hot deserts yield near zero while cool or wet mountains
+/// stay productive.
 fn station_yield(m: &Mesh, i: usize) -> f64 {
     let s = m.sites[i];
-    let evap = (s.climate.temperature_c + 8.).max(0.) * 11.;
-    m.area() * (s.climate.rainfall_mm_year - evap).max(s.climate.rainfall_mm_year * 0.06) / 1000.
-        * (1. - 0.66 * s.permeability)
-        / SECONDS_YEAR
+    let excess = turc_pike_excess(s.climate.rainfall_mm_year, s.climate.temperature_c);
+    m.area() * (excess / 1000.) * (1. - 0.68 * s.permeability) / SECONDS_YEAR
 }
 /// Cubic metres a second a river of `q` leaks through its bed crossing a station: where
 /// the ground is permeable and dry, more the wider it is, so rivers shrink through
@@ -1424,7 +1687,11 @@ impl WaterNetwork {
             n
         };
         let mut sequence: Vec<usize> = (0..drafts.len()).collect();
-        sequence.sort_by_key(|&k| depth(k));
+        sequence.sort_by(|&a, &b| {
+            depth(a)
+                .cmp(&depth(b))
+                .then_with(|| drafts[b].0.runoff_m3_s.total_cmp(&drafts[a].0.runoff_m3_s))
+        });
         let mut drawn: Vec<Option<Vec<Point>>> = vec![None; drafts.len()];
         // Track all placed reaches (including inherited parent reaches) with bounding boxes
         // to reject any lateral meander swing that would create a river-to-river crossing.
@@ -1462,13 +1729,7 @@ impl WaterNetwork {
             let Some(geometry) = trim_river_at_lakes(d.kernel, raw, &lake_bounds)? else {
                 continue;
             };
-            let min_len = if d.detail == Detail::World && d.spacing >= 20_000. {
-                d.spacing * 0.45
-            } else if d.detail == Detail::Region {
-                500.
-            } else {
-                1.
-            };
+            let min_len = d.spacing * 0.45;
             if d.kernel.length(&geometry)? > min_len {
                 let gb = d.kernel.bounds(&geometry)?;
                 placed.push((reach.id, gb, geometry.clone()));
@@ -1476,7 +1737,7 @@ impl WaterNetwork {
                     geometry,
                     ..reach.clone()
                 });
-                if d.adaptive <= 1 {
+                if d.adaptive <= 1 && d.detail != Detail::Metric {
                     self.twigs(d, seed, reach, &course)?;
                 }
             }
@@ -1519,7 +1780,7 @@ fn choose_course(
     bends: &(&crate::chance::Noise, &crate::chance::Noise),
     placed: &[(Id, Bounds, Geometry)],
 ) -> Result<Option<ChosenCourse>, String> {
-    let mut fallback = None;
+    let mut fallback: Option<Vec<Point>> = None;
     for swing_scale in [1.0, 0.5, 0.25, 0.0] {
         let meander = Meander {
             slope: reach.slope,
@@ -1527,11 +1788,14 @@ fn choose_course(
             fine_bends: bends.1,
             swing_scale,
         };
-        let candidate = winding(d, m, stations, &meander)?;
+        let candidate = untangle_loops(&winding(d, m, stations, &meander)?);
+        if candidate.len() < 2 || has_self_intersection(&candidate) {
+            continue;
+        }
         let Some(geom) = d.clip(&trace(&candidate))? else {
             continue;
         };
-        if !crosses_any(d.kernel, reach.id, &geom, placed)? {
+        if !geom_has_self_intersection(&geom) && !crosses_any(d.kernel, reach.id, &geom, placed)? {
             return Ok(Some((candidate, geom)));
         }
         if fallback.is_none() {
@@ -1540,7 +1804,22 @@ fn choose_course(
     }
     let base = fallback.as_deref().unwrap_or(stations);
     let trimmed = truncate_at_first_crossing(base, reach.id, placed);
-    Ok(d.clip(&trace(&trimmed))?.map(|geom| (trimmed, geom)))
+    if trimmed.len() < 2 || has_self_intersection(&trimmed) {
+        let raw_trimmed = truncate_at_first_crossing(stations, reach.id, placed);
+        if raw_trimmed.len() < 2 || has_self_intersection(&raw_trimmed) {
+            return Ok(None);
+        }
+        return Ok(d.clip(&trace(&raw_trimmed))?.and_then(|geom| {
+            (!geom_has_self_intersection(&geom)
+                && !crosses_any(d.kernel, reach.id, &geom, placed).unwrap_or(true))
+            .then_some((raw_trimmed, geom))
+        }));
+    }
+    Ok(d.clip(&trace(&trimmed))?.and_then(|geom| {
+        (!geom_has_self_intersection(&geom)
+            && !crosses_any(d.kernel, reach.id, &geom, placed).unwrap_or(true))
+        .then_some((trimmed, geom))
+    }))
 }
 
 fn segment_intersection(a: Point, b: Point, c: Point, d: Point) -> Option<(f64, Point)> {
@@ -1562,7 +1841,7 @@ fn segment_intersection(a: Point, b: Point, c: Point, d: Point) -> Option<(f64, 
 
 /// If a candidate course still crosses an already-placed river after meander damping,
 /// terminate it cleanly at its earliest crossing point to form an exact T-junction.
-fn truncate_at_first_crossing(
+pub(super) fn truncate_at_first_crossing(
     pts: &[Point],
     id: Id,
     placed: &[(Id, Bounds, Geometry)],
@@ -1618,46 +1897,199 @@ fn truncate_at_first_crossing(
     out
 }
 
-fn line_endpoints(geom: &Geometry) -> Vec<Point> {
-    crate::spatial::trace_paths(geom)
-        .into_iter()
-        .flat_map(|p| {
-            let mut out = vec![];
-            if let Some(&a) = p.first() {
-                out.push(xy(a));
-            }
-            if let Some(&b) = p.last() {
-                out.push(xy(b));
-            }
-            out
-        })
-        .collect()
+#[inline]
+fn segs_aabb_overlap(a: Point, b: Point, c: Point, d: Point) -> bool {
+    a[0].max(b[0]) >= c[0].min(d[0])
+        && c[0].max(d[0]) >= a[0].min(b[0])
+        && a[1].max(b[1]) >= c[1].min(d[1])
+        && c[1].max(d[1]) >= a[1].min(b[1])
 }
 
-fn crosses_any(
+/// Shortcut any folded self-intersection loops (oxbow cutoffs) so a polyline is
+/// guaranteed simple without discarding valid valley routing elsewhere along the course.
+pub(super) fn untangle_loops(pts: &[Point]) -> Vec<Point> {
+    let mut out: Vec<Point> = Vec::with_capacity(pts.len());
+    for &p in pts {
+        if out
+            .last()
+            .is_none_or(|&prev| (p[0] - prev[0]).hypot(p[1] - prev[1]) > 1e-3)
+        {
+            out.push(p);
+        }
+    }
+    while out.len() >= 4 {
+        let segs = out.len() - 1;
+        let mut cut: Option<(usize, usize, Point)> = None;
+        'outer: for i in 0..segs {
+            let (a, b) = (out[i], out[i + 1]);
+            for j in (i + 2)..segs {
+                let (c, d) = (out[j], out[j + 1]);
+                if !segs_aabb_overlap(a, b, c, d) {
+                    continue;
+                }
+                if let Some((_, hit)) = segment_intersection(a, b, c, d) {
+                    if i == 0
+                        && j + 1 == segs
+                        && (hit[0] - out[0][0]).hypot(hit[1] - out[0][1]) < 1e-6
+                    {
+                        continue;
+                    }
+                    cut = Some((i, j, hit));
+                    break 'outer;
+                }
+            }
+        }
+        let Some((i, j, hit)) = cut else {
+            break;
+        };
+        let mut next = Vec::with_capacity(out.len() - (j - i) + 1);
+        next.extend_from_slice(&out[..=i]);
+        if (hit[0] - out[i][0]).hypot(hit[1] - out[i][1]) > 1e-3
+            && (hit[0] - out[j + 1][0]).hypot(hit[1] - out[j + 1][1]) > 1e-3
+        {
+            next.push(hit);
+        }
+        next.extend_from_slice(&out[j + 1..]);
+        out = next;
+    }
+    out
+}
+
+/// Untangle any folded self-loops on every path of a line geometry.
+pub(super) fn untangle_geometry(geom: &Geometry) -> Option<Geometry> {
+    match geom {
+        Geometry::LineString { coordinates } => {
+            let pts: Vec<Point> = coordinates.iter().copied().map(xy).collect();
+            let clean = untangle_loops(&pts);
+            (clean.len() >= 2).then(|| trace(&clean))
+        }
+        Geometry::MultiLineString { coordinates } => {
+            let parts: Vec<Vec<Position>> = coordinates
+                .iter()
+                .filter_map(|c| {
+                    let pts: Vec<Point> = c.iter().copied().map(xy).collect();
+                    let clean = untangle_loops(&pts);
+                    (clean.len() >= 2).then(|| clean.into_iter().map(Position::XY).collect())
+                })
+                .collect();
+            match parts.len() {
+                0 => None,
+                1 => Some(Geometry::LineString {
+                    coordinates: parts.into_iter().next().unwrap(),
+                }),
+                _ => Some(Geometry::MultiLineString { coordinates: parts }),
+            }
+        }
+        other => Some(other.clone()),
+    }
+}
+
+/// True if any two non-adjacent segments of `pts` intersect (including folded loops).
+pub(super) fn has_self_intersection(pts: &[Point]) -> bool {
+    let n = pts.len();
+    if n < 4 {
+        return false;
+    }
+    let segs = n - 1;
+    for i in 0..segs {
+        let (a, b) = (pts[i], pts[i + 1]);
+        if (b[0] - a[0]).hypot(b[1] - a[1]) < 1e-6 {
+            continue;
+        }
+        for j in (i + 2)..segs {
+            let (c, d) = (pts[j], pts[j + 1]);
+            if (d[0] - c[0]).hypot(d[1] - c[1]) < 1e-6 || !segs_aabb_overlap(a, b, c, d) {
+                continue;
+            }
+            if let Some((_, hit)) = segment_intersection(a, b, c, d) {
+                // Allow a closed ring's exact start==end touch only if nothing else meets.
+                if i == 0 && j + 1 == segs {
+                    let s = pts[0];
+                    if (hit[0] - s[0]).hypot(hit[1] - s[1]) < 1e-6 {
+                        continue;
+                    }
+                }
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// True if any path of `geom` self-intersects or two parts of a multi-line cross internally.
+pub(super) fn geom_has_self_intersection(geom: &Geometry) -> bool {
+    let paths: Vec<Vec<Point>> = crate::spatial::trace_paths(geom)
+        .into_iter()
+        .map(|p| p.into_iter().map(xy).collect())
+        .collect();
+    for path in &paths {
+        if has_self_intersection(path) {
+            return true;
+        }
+    }
+    for (i, pa) in paths.iter().enumerate() {
+        for pb in &paths[i + 1..] {
+            if paths_cross_internally(pa, pb) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// True if two polylines cross at any point other than an endpoint of either line.
+pub(super) fn paths_cross_internally(pa: &[Point], pb: &[Point]) -> bool {
+    if pa.len() < 2 || pb.len() < 2 {
+        return false;
+    }
+    let ends = [pa[0], *pa.last().unwrap(), pb[0], *pb.last().unwrap()];
+    for wa in pa.windows(2) {
+        let (a, b) = (wa[0], wa[1]);
+        for wb in pb.windows(2) {
+            let (c, d) = (wb[0], wb[1]);
+            if !segs_aabb_overlap(a, b, c, d) {
+                continue;
+            }
+            if let Some((_, hit)) = segment_intersection(a, b, c, d) {
+                let at_end = ends
+                    .iter()
+                    .any(|&e| (hit[0] - e[0]).hypot(hit[1] - e[1]) < 0.05);
+                if !at_end {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+pub(super) fn crosses_any(
     k: &dyn SpatialKernel,
     id: Id,
     geom: &Geometry,
     placed: &[(Id, Bounds, Geometry)],
 ) -> Result<bool, String> {
     let cb = k.bounds(geom)?;
-    let ends = line_endpoints(geom);
+    let my_paths: Vec<Vec<Point>> = crate::spatial::trace_paths(geom)
+        .into_iter()
+        .map(|p| p.into_iter().map(xy).collect())
+        .collect();
+    if my_paths.is_empty() {
+        return Ok(false);
+    }
     for (oid, ob, og) in placed {
         if *oid == id || !crate::spatial::intersects(cb, *ob) {
             continue;
         }
-        if !k.relation(geom, og, Predicate::Intersects)? {
-            continue;
-        }
-        let other_ends = line_endpoints(og);
-        for hit in k.crossings(geom, og)? {
-            let pt = xy(hit);
-            let at_end = ends
-                .iter()
-                .chain(&other_ends)
-                .any(|&e| (pt[0] - e[0]).hypot(pt[1] - e[1]) < 0.05);
-            if !at_end {
-                return Ok(true);
+        let other_paths: Vec<Vec<Point>> = crate::spatial::trace_paths(og)
+            .into_iter()
+            .map(|p| p.into_iter().map(xy).collect())
+            .collect();
+        for pa in &my_paths {
+            for pb in &other_paths {
+                if paths_cross_internally(pa, pb) {
+                    return Ok(true);
+                }
             }
         }
     }
@@ -1850,60 +2282,222 @@ fn on_dry_land(d: &Domain<'_>, m: &Mesh, q: Point) -> Result<bool, String> {
     Ok(d.coast(q)? >= 0.)
 }
 
-/// Refine a parent World river polyline onto Region resolution so coarse multi-kilometre
-/// World segments curve naturally over dry regional land without moving endpoints.
+fn is_upstream_reach(reaches: &[Reach], start: usize, target: Id) -> bool {
+    let mut cur = reaches[start].downstream;
+    let mut hops = 0;
+    while let Some(next_id) = cur {
+        if next_id == target {
+            return true;
+        }
+        hops += 1;
+        if hops > reaches.len() {
+            break;
+        }
+        cur = reaches
+            .iter()
+            .find(|r| r.id == next_id)
+            .and_then(|r| r.downstream);
+    }
+    false
+}
+
+/// Refine an inherited parent river polyline onto the child's higher-resolution terrain
+/// using a continuous dynamic-programming valley-ribbon solver (keeping endpoints anchored
+/// and enforcing zero self-intersections or crossings against already-placed reaches).
+#[allow(clippy::too_many_arguments)]
 fn refine_parent_reach(
     d: &Domain<'_>,
     m: &Mesh,
-    geom: &Geometry,
-    slope: f64,
+    bed: &dyn Fn(Point) -> Result<f64, String>,
+    reach: &Reach,
     bends: &crate::chance::Noise,
+    placed: &[(Id, Bounds, Geometry)],
+    settled_larger: &[(Id, Bounds, Geometry)],
 ) -> Result<Geometry, String> {
+    const NODES: usize = 11;
+    const CENTER: usize = NODES / 2;
     let step = (d.spacing * 0.45).max(1.);
-    let swing = d.spacing * 0.22 * (1. - slope / 0.01).clamp(0.35, 1.);
-    let fade = d.spacing * 1.2;
+    let meander_amp = d.spacing * 0.14 * (1. - reach.slope / 0.01).clamp(0.25, 1.);
+
     let refine_line = |coords: &[Position]| -> Result<Vec<Position>, String> {
         if coords.len() < 2 {
             return Ok(coords.to_vec());
         }
-        let mut fine = vec![xy(coords[0])];
-        for w in coords.windows(2) {
-            let [a, b] = [xy(w[0]), xy(w[1])];
-            let len = (b[0] - a[0]).hypot(b[1] - a[1]);
-            let parts = (len / step).ceil().max(1.) as usize;
-            for s in 1..=parts {
-                let t = s as f64 / parts as f64;
-                fine.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
-            }
+        let raw_pts: Vec<Point> = coords.iter().copied().map(xy).collect();
+        let seg_sum: f64 = raw_pts
+            .windows(2)
+            .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+            .sum();
+        let mean_parent_seg = seg_sum / (raw_pts.len() - 1).max(1) as f64;
+        let base_corridor = if d.detail == Detail::Metric {
+            // City/Ground inherits coarse Province rivers whose vertices may lie hundreds of
+            // metres off the local valley floor; widen the search corridor proportionally.
+            (d.spacing * 1.4)
+                .max(mean_parent_seg * 0.45)
+                .min(d.spacing * 5.0)
+        } else {
+            (d.spacing * 0.85).max(step * 1.5)
+        };
+
+        // Resample to uniform arc-length spacing `step` and gently round coarse parent corners
+        // WITHOUT exploding vertex counts on already-dense parent polylines.
+        let fine = resample_uniform(&raw_pts, step);
+        let n = fine.len();
+        if n < 3 {
+            return Ok(coords.to_vec());
         }
-        let mut along = vec![0.; fine.len()];
-        for k in 1..fine.len() {
+        let mut along = vec![0.; n];
+        for k in 1..n {
             along[k] =
                 along[k - 1] + (fine[k][0] - fine[k - 1][0]).hypot(fine[k][1] - fine[k - 1][1]);
         }
         let total = *along.last().unwrap();
-        let mut out = fine.clone();
-        for k in 1..fine.len().saturating_sub(1) {
-            let [a, b] = [fine[k - 1], fine[k + 1]];
-            let len = (b[0] - a[0]).hypot(b[1] - a[1]).max(1e-9);
-            let normal = [-(b[1] - a[1]) / len, (b[0] - a[0]) / len];
-            let edge = (along[k].min(total - along[k]) / fade).clamp(0., 1.);
-            let ease = edge * edge * (3. - 2. * edge);
-            let shift = bends.signed(fine[k]) * swing * ease;
-            for frac in [1.0, 0.5, 0.0] {
-                let q = [
-                    fine[k][0] + normal[0] * shift * frac,
-                    fine[k][1] + normal[1] * shift * frac,
-                ];
-                if frac == 0.0 || (d.holds(q) && on_dry_land(d, m, q)?) {
-                    out[k] = q;
-                    break;
+        let fade = (base_corridor * 1.35).min(total * 0.25).max(step);
+        let z0 = bed(fine[0])?;
+        let z1 = bed(fine[n - 1])?;
+
+        for scale in [1.0, 0.5, 0.25] {
+            let corridor = base_corridor * scale;
+            let anchor_cost = (d.spacing * 0.0012).clamp(0.15, 10.0);
+            let mut grid_pts = vec![[[0., 0.]; NODES]; n];
+            let mut node_pot = vec![[f64::INFINITY; NODES]; n];
+            grid_pts[0][CENTER] = fine[0];
+            node_pot[0][CENTER] = 0.;
+            grid_pts[n - 1][CENTER] = fine[n - 1];
+            node_pot[n - 1][CENTER] = 0.;
+
+            for k in 1..n - 1 {
+                let [a, b] = [fine[k - 1], fine[k + 1]];
+                let len = (b[0] - a[0]).hypot(b[1] - a[1]).max(1e-9);
+                let normal = [-(b[1] - a[1]) / len, (b[0] - a[0]) / len];
+                let edge = (along[k].min(total - along[k]) / fade).clamp(0., 1.);
+                let ease = edge * edge * (3. - 2. * edge);
+                let ref_z = z0 + (z1 - z0) * (along[k] / total.max(1e-6));
+                let prefer_frac =
+                    (bends.signed(fine[k]) * meander_amp / corridor.max(1.)).clamp(-0.35, 0.35);
+                let mut raw_z = [f64::INFINITY; NODES];
+                let mut row_min = f64::INFINITY;
+                for l in 0..NODES {
+                    let frac = (l as f64 - CENTER as f64) / CENTER as f64;
+                    let shift = frac * corridor * ease;
+                    let q = [
+                        fine[k][0] + normal[0] * shift,
+                        fine[k][1] + normal[1] * shift,
+                    ];
+                    grid_pts[k][l] = q;
+                    if l != CENTER && (!d.holds(q) || !on_dry_land(d, m, q)?) {
+                        continue;
+                    }
+                    let h = bed(q)?;
+                    raw_z[l] = h;
+                    row_min = row_min.min(h);
+                }
+                for l in 0..NODES {
+                    let z = raw_z[l];
+                    if !z.is_finite() {
+                        continue;
+                    }
+                    let frac = (l as f64 - CENTER as f64) / CENTER as f64;
+                    let dz = (z - row_min).max(0.);
+                    let barrier = (z - ref_z).max(0.);
+                    node_pot[k][l] =
+                        90. * dz + 140. * barrier + anchor_cost * (frac - prefer_frac).powi(2);
                 }
             }
+
+            // Dynamic-programming shortest smooth path down the valley ribbon (max ±1 lane step
+            // per uniform station keeps lateral angles gentle and eliminates 90° staircases).
+            let mut dp = vec![[f64::INFINITY; NODES]; n];
+            let mut prev = vec![[CENTER; NODES]; n];
+            dp[0][CENTER] = 0.;
+            for k in 1..n {
+                for l in 0..NODES {
+                    let pot = node_pot[k][l];
+                    if !pot.is_finite() {
+                        continue;
+                    }
+                    let lo = l.saturating_sub(1);
+                    let hi = (l + 1).min(NODES - 1);
+                    let mut best = (f64::INFINITY, CENTER);
+                    for p_l in lo..=hi {
+                        let pc = dp[k - 1][p_l];
+                        if !pc.is_finite() {
+                            continue;
+                        }
+                        let a = grid_pts[k - 1][p_l];
+                        let b = grid_pts[k][l];
+                        let seg_len = (b[0] - a[0]).hypot(b[1] - a[1]);
+                        let dl = (l as f64 - p_l as f64).abs();
+                        let cost = pc + pot + 0.08 * seg_len + 45. * dl * dl;
+                        if cost < best.0 {
+                            best = (cost, p_l);
+                        }
+                    }
+                    if best.0.is_finite() {
+                        dp[k][l] = best.0;
+                        prev[k][l] = best.1;
+                    }
+                }
+            }
+
+            if !dp[n - 1][CENTER].is_finite() {
+                continue;
+            }
+            let mut out = vec![[0., 0.]; n];
+            let mut cur = CENTER;
+            for k in (0..n).rev() {
+                out[k] = grid_pts[k][cur];
+                cur = prev[k][cur];
+            }
+            // Two gentle Laplacian passes on interior vertices for organic river curves.
+            for _ in 0..2 {
+                let snap = out.clone();
+                for k in 1..n - 1 {
+                    let c = [
+                        0.25 * snap[k - 1][0] + 0.5 * snap[k][0] + 0.25 * snap[k + 1][0],
+                        0.25 * snap[k - 1][1] + 0.5 * snap[k][1] + 0.25 * snap[k + 1][1],
+                    ];
+                    if d.holds(c) && on_dry_land(d, m, c)? {
+                        out[k] = c;
+                    }
+                }
+            }
+            let out = untangle_loops(&out);
+            if out.len() < 2 || has_self_intersection(&out) {
+                continue;
+            }
+            let candidate_geom = trace(&out);
+            if !crosses_any(d.kernel, reach.id, &candidate_geom, placed)? {
+                return Ok(out.into_iter().map(Position::XY).collect());
+            }
         }
-        Ok(out.into_iter().map(Position::XY).collect())
+        let smooth_fallback = untangle_loops(&fine);
+        if smooth_fallback.len() >= 2 && !has_self_intersection(&smooth_fallback) {
+            let smooth_geom = trace(&smooth_fallback);
+            if !crosses_any(d.kernel, reach.id, &smooth_geom, placed)? {
+                return Ok(smooth_fallback.into_iter().map(Position::XY).collect());
+            }
+            // If an inherited neighbor already crossed a larger settled trunk, trim cleanly at
+            // the first intersection to form a T-junction confluence rather than braiding.
+            if !settled_larger.is_empty()
+                && crosses_any(d.kernel, reach.id, &smooth_geom, settled_larger)?
+            {
+                let trimmed =
+                    truncate_at_first_crossing(&smooth_fallback, reach.id, settled_larger);
+                if trimmed.len() >= 2 && !has_self_intersection(&trimmed) {
+                    let trim_geom = trace(&trimmed);
+                    if !crosses_any(d.kernel, reach.id, &trim_geom, settled_larger)? {
+                        return Ok(trimmed.into_iter().map(Position::XY).collect());
+                    }
+                }
+            } else {
+                return Ok(smooth_fallback.into_iter().map(Position::XY).collect());
+            }
+        }
+        let fallback = untangle_loops(&raw_pts);
+        Ok(fallback.into_iter().map(Position::XY).collect())
     };
-    match geom {
+    match &reach.geometry {
         Geometry::LineString { coordinates } => Ok(Geometry::LineString {
             coordinates: refine_line(coordinates)?,
         }),
@@ -1915,6 +2509,50 @@ fn refine_parent_reach(
         }),
         other => Ok(other.clone()),
     }
+}
+
+fn resample_uniform(pts: &[Point], step: f64) -> Vec<Point> {
+    if pts.len() < 2 || step <= 0. {
+        return pts.to_vec();
+    }
+    let mut out = vec![pts[0]];
+    let mut carry = 0.0;
+    for w in pts.windows(2) {
+        let [a, b] = [w[0], w[1]];
+        let len = (b[0] - a[0]).hypot(b[1] - a[1]);
+        if len < 1e-6 {
+            continue;
+        }
+        let mut d = step - carry;
+        while d <= len {
+            let t = d / len;
+            out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+            d += step;
+        }
+        carry = len - (d - step);
+    }
+    let last = *pts.last().unwrap();
+    if out
+        .last()
+        .is_none_or(|p| (p[0] - last[0]).hypot(p[1] - last[1]) > step * 0.2)
+    {
+        out.push(last);
+    } else if let Some(tail) = out.last_mut() {
+        *tail = last;
+    }
+    // Two gentle Laplacian passes round coarse parent corners without exploding point count.
+    if out.len() >= 3 {
+        for _ in 0..2 {
+            let snap = out.clone();
+            for k in 1..out.len() - 1 {
+                out[k] = [
+                    0.25 * snap[k - 1][0] + 0.5 * snap[k][0] + 0.25 * snap[k + 1][0],
+                    0.25 * snap[k - 1][1] + 0.5 * snap[k][1] + 0.25 * snap[k + 1][1],
+                ];
+            }
+        }
+    }
+    out
 }
 
 fn chaikin_resample(stations: &[Point], step: f64) -> Vec<Point> {
@@ -2100,7 +2738,7 @@ impl Watershed {
                     joins: None,
                     contact: p,
                 })
-            } else if d.detail == Detail::World && d.wrap.is_none() && m.edge(i) {
+            } else if (d.detail != Detail::World || d.wrap.is_none()) && m.edge(i) {
                 let q = m.boundary_point(i);
                 Some(Drain {
                     outlet: Outlet {

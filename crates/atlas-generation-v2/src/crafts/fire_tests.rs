@@ -34,6 +34,7 @@ fn domain(k: &NativeGeos) -> Domain<'_> {
                 coast: p[1] - SHORE,
                 inland_sea: false,
                 permeability: 0.35,
+                hardness: 0.5,
                 crater: false,
                 climate: HydroClimate {
                     temperature_c: 4.,

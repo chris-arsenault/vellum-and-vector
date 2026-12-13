@@ -161,3 +161,47 @@ it("marks generated magic places by rule so springs, vents and crush zones diffe
   const parsed = await new Parser().writeStyle(symbols);
   expect(parsed.errors ?? []).toEqual([]);
 });
+
+it("differentiates major, minor, and stream rivers, seasonal regimes, and lake tiers", () => {
+  const mkRiver = (hierarchy: string, widthM: number, regime = "perennial"): RenderFeature => ({
+    ...river([]),
+    geometry: {
+      type: "LineString",
+      coordinates: [
+        [0, 0],
+        [1000, 500],
+      ],
+    },
+    attributes: { hierarchy, widthM, regime },
+  });
+  const trunk = styles(mkRiver("trunk", 220), 2000)[0];
+  const major = styles(mkRiver("major", 80), 2000)[0];
+  const minor = styles(mkRiver("minor", 25), 2000)[0];
+  const stream = styles(mkRiver("stream", 3), 2000)[0];
+  const seasonal = styles(mkRiver("minor", 18, "seasonal"), 2000)[0];
+  const dry = styles(mkRiver("stream", 5, "dry"), 2000)[0];
+
+  expect(trunk.getStroke()!.getWidth()!).toBeGreaterThan(major.getStroke()!.getWidth()!);
+  expect(major.getStroke()!.getWidth()!).toBeGreaterThan(minor.getStroke()!.getWidth()!);
+  expect(minor.getStroke()!.getWidth()!).toBeGreaterThan(stream.getStroke()!.getWidth()!);
+  expect(trunk.getStroke()!.getColor()).not.toBe(major.getStroke()!.getColor());
+  expect(major.getStroke()!.getColor()).not.toBe(stream.getStroke()!.getColor());
+  expect(seasonal.getStroke()!.getLineDash()).toEqual([8, 5]);
+  expect(dry.getStroke()!.getLineDash()).toEqual([2, 5]);
+
+  const lakeLayer = { ...layer, layerId: "lakes", color: "#3b7ab5" };
+  const mkLake = (hierarchy: string, saline = false): RenderFeature => ({
+    ...river([]),
+    kind: "lake",
+    layerId: "lakes",
+    geometry: rectangle(0, 0, 1000, 1000),
+    attributes: { hierarchy, saline },
+  });
+  const majorLake = featureStyle(mkLake("major"), lakeLayer, 2000) as Style;
+  const pond = featureStyle(mkLake("pond"), lakeLayer, 2000) as Style;
+  const saltLake = featureStyle(mkLake("major", true), lakeLayer, 2000) as Style;
+
+  expect(majorLake.getStroke()!.getWidth()!).toBeGreaterThan(pond.getStroke()!.getWidth()!);
+  expect(majorLake.getFill()!.getColor()).not.toBe(pond.getFill()!.getColor());
+  expect(saltLake.getStroke()!.getColor()).toBe("#d8d2b2");
+});

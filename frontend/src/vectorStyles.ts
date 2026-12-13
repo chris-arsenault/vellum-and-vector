@@ -11,6 +11,7 @@ import {
 } from "./geographySurfaces";
 import { kindFamilies } from "./biomePresentation";
 import { settlementStyle } from "./settlementStyles";
+import { waterStyle } from "./waterStyles";
 
 const wellKnownMarks: Record<MagicPlaceSymbol, WellKnownName> = {
   circle: "circle",
@@ -162,6 +163,8 @@ function magicPlaceStyle(feature: RenderFeature, style: LayerStyle) {
   });
 }
 function geographicStyle(feature: RenderFeature, style: LayerStyle, resolution: number) {
+  const water = waterStyle(feature, style, resolution);
+  if (water) return water;
   const color = ecologicalColor(feature) ?? style.color;
   const result = new Style({
     text: style.labels
@@ -287,8 +290,7 @@ function riverWidth(feature: RenderFeature) {
   return Number.isFinite(width) && width > 0 ? width : 10;
 }
 function channelStrokeWidth(width: number, resolution: number) {
-  // Unresolved rivers retain a width hierarchy. At close zoom the measured
-  // channel width, in metres per pixel, becomes the visible bank-to-bank width.
+  // Unresolved rivers retain a width hierarchy; close zoom uses bank-to-bank width.
   const symbol = 0.35 + 0.35 * Math.log2(1 + width / 10);
   return Math.max(symbol, width / resolution);
 }
