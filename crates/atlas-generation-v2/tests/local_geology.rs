@@ -35,6 +35,7 @@ fn local_exposures_respond_to_substrate_and_add_to_the_accepted_surface() {
         id: Id::from_name("island"),
         geometry: rectangle(frame),
         pinned: true,
+        reaches: Vec::new(),
     });
     let settings = Settings {
         instructions: Instructions {

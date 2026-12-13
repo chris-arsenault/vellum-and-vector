@@ -32,6 +32,7 @@ fn flat_terrain(frame: Bounds, continents: Continents, anchors: Vec<HeightAnchor
                 origin: LandOrigin::default(),
                 geometry: rectangle(frame),
                 pinned: false,
+                reaches: Vec::new(),
             })],
         }
     } else {
@@ -593,6 +594,7 @@ fn sea_lane_rounds_headland_and_short_strait_is_ferry() {
             origin: LandOrigin::default(),
             geometry: geom,
             pinned: false,
+            reaches: Vec::new(),
         })
     };
     let continents = Continents {

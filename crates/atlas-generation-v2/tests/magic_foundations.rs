@@ -23,6 +23,7 @@ fn terrain() -> Terrain {
         geometry: rectangle(continent),
         origin: Default::default(),
         pinned: false,
+        reaches: Vec::new(),
     });
     let rock = |name: &str, crust, b: Bounds, graph| {
         Arc::new(Province {

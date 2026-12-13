@@ -159,12 +159,14 @@ impl SettlementFixture {
                     origin: LandOrigin::default(),
                     geometry: cont_a,
                     pinned: false,
+                    reaches: Vec::new(),
                 }),
                 Arc::new(Landmass {
                     id: Id::from_name("cont-b"),
                     origin: LandOrigin::default(),
                     geometry: cont_b,
                     pinned: false,
+                    reaches: Vec::new(),
                 }),
             ],
         };

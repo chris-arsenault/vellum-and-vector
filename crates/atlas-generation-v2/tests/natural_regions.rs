@@ -60,6 +60,7 @@ fn continent(range: bool) -> Terrain {
                 geometry: land.clone(),
                 origin: Default::default(),
                 pinned: false,
+                reaches: Vec::new(),
             })],
         }),
         structure: Arc::new(Structure {

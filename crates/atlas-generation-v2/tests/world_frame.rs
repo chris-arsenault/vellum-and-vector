@@ -115,6 +115,7 @@ fn crossing_the_longitude_seam_keeps_the_terrain_profile_and_polar_land_has_no_e
         origin: Default::default(),
         pinned: true,
         geometry: rectangle(Bounds(30_000., 240_000., 90_000., 300_000.)),
+        reaches: Vec::new(),
     };
     let coast = mass.coastline(&k, terrain.coordinates()).unwrap().unwrap();
     assert!((k.length(&coast).unwrap() - 180_000.).abs() < 1.);

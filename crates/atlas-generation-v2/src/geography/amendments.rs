@@ -227,6 +227,7 @@ impl Geology {
                     geometry: f.geometry.clone(),
                     pinned: false,
                     origin: Default::default(),
+                    reaches: Vec::new(),
                 })),
             }
         }

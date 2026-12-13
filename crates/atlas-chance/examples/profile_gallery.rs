@@ -274,16 +274,16 @@ fn main() {
                         to: f64::MAX,
                         character,
                         realization,
+                        grain: Some(0.6),
                     }],
                 };
                 let setting = Setting {
                     finest,
                     coarsest,
                     blend: coarsest,
-                    grain: Some(0.6),
                     field: Chance::named(seed, "gallery.field"),
                 };
-                let shaped = shape(&[course], &setting);
+                let shaped = shape(&[course], &[], &setting);
                 let (courses, mut rings) = if closed {
                     (Vec::new(), shaped.courses)
                 } else {

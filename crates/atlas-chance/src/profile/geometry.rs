@@ -241,7 +241,17 @@ impl Segments {
     /// from a line's left. Lines are taken to keep one thing on their left throughout.
     /// The search widens from `start`.
     pub fn right_of(&self, p: Point, reach: f64, start: f64) -> Option<bool> {
-        let (_, s) = self.nearest_widening(p, start, reach, |_| false)?;
+        self.right_of_owners(p, reach, start, |_| true)
+    }
+    /// As [`Segments::right_of`], among the lines whose owner `keep` holds.
+    pub fn right_of_owners(
+        &self,
+        p: Point,
+        reach: f64,
+        start: f64,
+        keep: impl Fn(usize) -> bool,
+    ) -> Option<bool> {
+        let (_, s) = self.nearest_widening(p, start, reach, |s| !keep(s.owner))?;
         let right = |s: &Segment| cross(s.a, s.b, p) < 0.;
         let d = [s.b[0] - s.a[0], s.b[1] - s.a[1]];
         let q = d[0] * d[0] + d[1] * d[1];

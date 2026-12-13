@@ -501,10 +501,25 @@ impl Stage<'_> {
             Continents { land: vec![] }
         } else if let Some(p) = self.parent {
             let parent = p.land()?;
-            let ctx = self.scale_context()?;
-            let parent_finest_m = p.terrain()?.detail().finest_in(self.frame);
-            let images = self
-                .coordinates()?
+            let world = self.coordinates()?;
+            let terrain = p.terrain()?;
+            let parent_finest_m = terrain.detail().finest_in(self.frame);
+            let provinces = &p.rock()?.provinces;
+            let causes = crate::continents::ParentCauses {
+                world,
+                terrain: terrain.evaluator(k)?,
+                provinces,
+                locator: crate::structure::ProvinceLocator::new(k, provinces)?.wrapping(world),
+                fidelity: parent_finest_m,
+            };
+            let context = crate::continents::CoastContext {
+                world_seed: s.seed,
+                roughness: s.coasts.roughness,
+                scale: self.scale_context()?,
+                parent_finest_m,
+                causes: &causes,
+            };
+            let images = world
                 .width()
                 .map(|w| parent.in_chart(k, self.frame, w, false))
                 .transpose()?;
@@ -513,9 +528,7 @@ impl Stage<'_> {
                 self.frame,
                 self.footprint,
                 seed,
-                s.coasts.roughness,
-                ctx,
-                parent_finest_m,
+                &context,
             )?
         } else {
             Continents::at_scale(k, self.coordinates()?, seed, &s.coasts, &pins.land, s.scale)?

@@ -30,6 +30,16 @@ pub struct Stretch<'a> {
     pub character: &'a Character,
     /// The draws of the feature this stretch belongs to.
     pub realization: Realization,
+    /// The bearing in radians that grain runs along here, if there is one.
+    pub grain: Option<f64>,
+}
+
+/// A fixed line nothing may cross or come close to, such as the edge of the ground being
+/// shaped. What lies on its left is inside; nothing is set apart on its right.
+#[derive(Clone, Debug)]
+pub struct Fence {
+    pub points: Vec<Point>,
+    pub closed: bool,
 }
 
 /// A line to shape. A closed line joins its last point to its first and need not repeat it.
@@ -49,8 +59,6 @@ pub struct Setting {
     pub coarsest: f64,
     /// Metres over which neighbouring stretches blend.
     pub blend: f64,
-    /// The bearing in radians that grain runs along, if there is one.
-    pub grain: Option<f64>,
     /// The field every stretch reads, so stretches meet without a seam.
     pub field: Chance,
 }
@@ -87,10 +95,12 @@ struct Context<'a, 'b> {
     lengths: Vec<f64>,
     spacing: f64,
     base: Segments,
+    fences: &'b [Fence],
 }
 
-/// Shape `courses` by their stretches' characters within `setting`'s band.
-pub fn shape(courses: &[Course<'_>], setting: &Setting) -> Shaped {
+/// Shape `courses` by their stretches' characters within `setting`'s band, keeping
+/// clear of `fences`.
+pub fn shape(courses: &[Course<'_>], fences: &[Fence], setting: &Setting) -> Shaped {
     let spacing = setting.finest / 2.;
     let mut lengths = Vec::with_capacity(courses.len());
     let mut rings: Vec<Ring> = courses
@@ -126,6 +136,7 @@ pub fn shape(courses: &[Course<'_>], setting: &Setting) -> Shaped {
         lengths,
         spacing,
         base,
+        fences,
     };
     let mut k = 1;
     loop {
@@ -337,6 +348,7 @@ struct Proposal<'a> {
     sign: f64,
     motif: &'a Motif,
     chance: Chance,
+    grain: Option<f64>,
 }
 
 /// The lines already standing when an octave began, and those placed during it.
@@ -346,9 +358,15 @@ struct Occupied {
 }
 
 impl Occupied {
-    fn of(rings: &[Ring]) -> Self {
+    /// Rings are owners from nought; fences follow them.
+    fn of(rings: &[Ring], fences: &[Fence]) -> Self {
         Self {
-            standing: Segments::of(rings.iter().map(|r| (&r.points[..], r.closed))),
+            standing: Segments::of(
+                rings
+                    .iter()
+                    .map(|r| (&r.points[..], r.closed))
+                    .chain(fences.iter().map(|f| (&f.points[..], f.closed))),
+            ),
             placed: Segments::default(),
         }
     }
@@ -388,7 +406,7 @@ impl Context<'_, '_> {
     }
 
     fn motifs(&self, rings: &mut [Ring], k: u32, lambda: f64) {
-        let mut occupied = Occupied::of(rings);
+        let mut occupied = Occupied::of(rings, self.fences);
         let mut weights = Vec::new();
         let mut cuts: Vec<Vec<Cut>> = (0..rings.len()).map(|_| Vec::new()).collect();
         for (ri, ring) in rings.iter().enumerate() {
@@ -426,6 +444,7 @@ impl Context<'_, '_> {
                                 sign,
                                 motif,
                                 chance: draw,
+                                grain: st.grain,
                             });
                         }
                     }
@@ -495,7 +514,7 @@ impl Context<'_, '_> {
         } else {
             -1.
         };
-        let mut theta = follow(theta0 + side * lean, self.setting.grain, m.grain.at(w));
+        let mut theta = follow(theta0 + side * lean, p.grain, m.grain.at(w));
         let steps = (depth / (w / 2.)).ceil().max(2.);
         let h = depth / steps;
         let steps = steps as usize;
@@ -534,7 +553,23 @@ impl Context<'_, '_> {
         points.push(b);
         tags.push(w / 2.);
         let (outline, tags) = densify_tagged(&points, &tags, self.spacing);
-        if !Segments::of([(&outline[..], false)]).crossings().is_empty() {
+        let from = p.s - w / 2.;
+        let to = p.s + w / 2.;
+        // The outline as it will stand spliced into the line, with a mouth's width of the
+        // line kept either side, must not cross itself: this tests the joints too.
+        let mut spliced: Vec<Point> = measure
+            .between(from - w, from)
+            .into_iter()
+            .map(|i| ring.points[i])
+            .collect();
+        spliced.extend_from_slice(&outline);
+        spliced.extend(
+            measure
+                .between(to, to + w)
+                .into_iter()
+                .map(|i| ring.points[i]),
+        );
+        if !Segments::of([(&spliced[..], false)]).crossings().is_empty() {
             return None;
         }
         // The stretch the outline replaces may be crossed; the line a mouth's width either
@@ -566,8 +601,6 @@ impl Context<'_, '_> {
                 return None;
             }
         }
-        let from = p.s - w / 2.;
-        let to = p.s + w / 2.;
         let mut area = outline.clone();
         area.extend(
             measure
@@ -601,7 +634,7 @@ impl Context<'_, '_> {
         for ring in rings.iter() {
             let course = &self.courses[ring.course];
             let n = ring.points.len();
-            let figures: Vec<[f64; 6]> = course
+            let figures: Vec<[f64; 7]> = course
                 .stretches
                 .iter()
                 .map(|st| {
@@ -614,7 +647,8 @@ impl Context<'_, '_> {
                         r.skew.at(lambda),
                         r.patchiness.at(lambda),
                         r.grain.at(lambda).max(1e-6),
-                        0.,
+                        st.grain.map_or(0., |b| (2. * b).cos()),
+                        st.grain.map_or(0., |b| (2. * b).sin()),
                     ]
                 })
                 .collect();
@@ -627,19 +661,22 @@ impl Context<'_, '_> {
             let mut size = vec![0.; n];
             for i in 0..n {
                 self.weights(ring.course, ring.home[i], &mut weights);
-                let mut f = [0.; 6];
+                let mut f = [0.; 7];
                 for (w, g) in weights.iter().zip(&figures) {
                     for (x, y) in f.iter_mut().zip(g) {
                         *x += w * y;
                     }
                 }
                 let p = ring.points[i];
-                let q = match self.setting.grain {
-                    Some(bearing) => {
-                        let (s, c) = bearing.sin_cos();
-                        [(p[0] * c + p[1] * s) / f[4], -p[0] * s + p[1] * c]
-                    }
-                    None => p,
+                // Grain bearings blend as doubled angles; where stretches disagree the
+                // stretch along the grain fades with their agreement.
+                let coherence = f[5].hypot(f[6]);
+                let q = if coherence > 0. {
+                    let (s, c) = (f[6].atan2(f[5]) / 2.).sin_cos();
+                    let along = 1. + (f[4] - 1.) * coherence;
+                    [(p[0] * c + p[1] * s) / along, -p[0] * s + p[1] * c]
+                } else {
+                    p
                 };
                 let v = noise.signed(q);
                 let shaped = (1. - f[1]) * v + f[1] * (1. - 2. * v.abs());
@@ -703,7 +740,8 @@ impl Context<'_, '_> {
                 candidate
                     .iter()
                     .zip(rings.iter())
-                    .map(|(p, r)| (&p[..], r.closed)),
+                    .map(|(p, r)| (&p[..], r.closed))
+                    .chain(self.fences.iter().map(|f| (&f.points[..], f.closed))),
             );
             let crossings = match &check {
                 None => index.crossings(),
@@ -717,7 +755,11 @@ impl Context<'_, '_> {
             }
 
             let mut marked = std::collections::BTreeSet::new();
-            for s in crossings.iter().flat_map(|(x, y)| [x, y]) {
+            for s in crossings
+                .iter()
+                .flat_map(|(x, y)| [x, y])
+                .filter(|s| s.owner < rings.len())
+            {
                 let n = rings[s.owner].points.len() as isize;
                 for v in s.order as isize - reach..=s.order as isize + reach + 1 {
                     if rings[s.owner].closed {
@@ -748,7 +790,8 @@ impl Context<'_, '_> {
     }
 
     fn detach(&self, rings: &mut Vec<Ring>, k: u32, lambda: f64) {
-        let mut occupied = Occupied::of(rings);
+        let mut occupied = Occupied::of(rings, self.fences);
+        let standing = rings.len();
         let mut born = Vec::new();
         let mut weights = Vec::new();
         for ring in rings.iter().take(self.courses.len()) {
@@ -811,10 +854,17 @@ impl Context<'_, '_> {
                         let wide = long / d.elongation.at(length).max(1.);
                         let theta = t[1].atan2(t[0])
                             + (1. - parallel) * FRAC_PI_2 * member.signed([10., 0.]);
-                        let theta = follow(theta, self.setting.grain, d.grain.at(length));
+                        let theta = follow(theta, st.grain, d.grain.at(length));
                         let outline = ellipse(pos, long, wide, theta, self.spacing);
                         let reach = 2. * (offset + length + 3. * along);
-                        if occupied.standing.right_of(pos, reach, wide) != Some(true)
+                        if occupied
+                            .standing
+                            .right_of_owners(pos, reach, wide, |o| o < standing)
+                            != Some(true)
+                            || occupied
+                                .standing
+                                .right_of_owners(pos, reach, wide, |o| o >= standing)
+                                == Some(true)
                             || occupied.placed.right_of(pos, wide * 4., wide) == Some(false)
                             || !clear(&outline, wide / 2., &occupied)
                         {
@@ -1028,7 +1078,6 @@ mod tests {
             finest: 200.,
             coarsest: 8_000.,
             blend: 2_000.,
-            grain: None,
             field: Chance::named(seed, "test.field"),
         }
     }
@@ -1046,9 +1095,10 @@ mod tests {
                 to: f64::MAX,
                 character,
                 realization: Realization::new(Chance::named(seed, "test.feature")),
+                grain: None,
             }],
         };
-        let shaped = shape(&[course], &setting(seed));
+        let shaped = shape(&[course], &[], &setting(seed));
         assert_valid(&shaped, closed);
         shaped
     }
@@ -1204,16 +1254,18 @@ mod tests {
                         to: 15_000.,
                         character: &first,
                         realization: Realization::new(Chance::named(6, "first")),
+                        grain: None,
                     },
                     Stretch {
                         from: 15_000.,
                         to: f64::MAX,
                         character: second,
                         realization: Realization::new(Chance::named(6, "second")),
+                        grain: None,
                     },
                 ],
             };
-            shape(&[course], &setting(6)).courses.remove(0)
+            shape(&[course], &[], &setting(6)).courses.remove(0)
         };
         let (x, y) = (one(&headland()), one(&barrier()));
         let early = |l: &[Point]| {
@@ -1248,9 +1300,10 @@ mod tests {
                             to: f64::MAX,
                             character: &character,
                             realization: Realization::new(Chance::named(7, "feature").nth(i)),
+                            grain: None,
                         }],
                     };
-                    let s = shape(&[course], &setting(7));
+                    let s = shape(&[course], &[], &setting(7));
                     (
                         (length(&s.courses[0]) / 30_000.).ln(),
                         (s.bodies.len() as f64 + 1.).ln(),
@@ -1266,6 +1319,52 @@ mod tests {
         };
         let (coupled, free) = (correlation(1.), correlation(0.));
         assert!(coupled > 0.5 && coupled > free + 0.3, "{coupled} vs {free}");
+    }
+
+    #[test]
+    fn nothing_crosses_or_stands_beyond_a_fence() {
+        let fence = Fence {
+            points: vec![
+                [3_000., -6_000.],
+                [27_000., -6_000.],
+                [27_000., 6_000.],
+                [3_000., 6_000.],
+            ],
+            closed: true,
+        };
+        let points: Vec<Point> = (3..=27).map(|i| [i as f64 * 1_000., 0.]).collect();
+        let character = Character {
+            detached: barrier().detached,
+            ..headland()
+        };
+        let course = Course {
+            points,
+            closed: false,
+            stretches: vec![Stretch {
+                from: f64::MIN,
+                to: f64::MAX,
+                character: &character,
+                realization: Realization::new(Chance::named(9, "test.feature")),
+                grain: None,
+            }],
+        };
+        let shaped = shape(&[course], std::slice::from_ref(&fence), &setting(9));
+        assert!(!shaped.bodies.is_empty());
+        let lines = shaped
+            .courses
+            .iter()
+            .map(|c| (&c[..], false))
+            .chain(shaped.bodies.iter().map(|b| (&b.ring[..], true)))
+            .chain([(&fence.points[..], true)]);
+        assert!(Segments::of(lines).crossings().is_empty());
+        for p in shaped
+            .courses
+            .iter()
+            .flatten()
+            .chain(shaped.bodies.iter().flat_map(|b| &b.ring))
+        {
+            assert!(inside(&fence.points, *p) || p[0] == 3_000. || p[0] == 27_000.);
+        }
     }
 
     #[test]

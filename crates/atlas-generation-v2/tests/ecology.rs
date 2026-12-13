@@ -61,6 +61,7 @@ fn islands() -> Terrain {
                         geometry: g.clone(),
                         origin: Default::default(),
                         pinned: false,
+                        reaches: Vec::new(),
                     })
                 })
                 .to_vec(),
@@ -538,6 +539,7 @@ fn cold_continent() -> Terrain {
             geometry: land.clone(),
             origin: Default::default(),
             pinned: false,
+            reaches: Vec::new(),
         })],
     });
     t.structure = Arc::new(Structure {
@@ -1049,6 +1051,7 @@ fn distinctive_landscapes_hold_signature_species_of_their_own() {
         geometry: far.clone(),
         origin: Default::default(),
         pinned: false,
+        reaches: Vec::new(),
     }));
     t.continents = Arc::new(Continents { land });
     let mut provinces = t.structure.provinces.clone();
@@ -1979,6 +1982,7 @@ fn sea_serpents_find_marine_prey_while_unicorns_never_emit_monster_lairs() {
             geometry: isle.clone(),
             origin: Default::default(),
             pinned: false,
+            reaches: Vec::new(),
         })],
     });
     t.structure = Arc::new(Structure {

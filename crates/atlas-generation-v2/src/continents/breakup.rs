@@ -475,6 +475,7 @@ impl Islands<'_> {
                         origin: LandOrigin::ShelfChain { mainland: mass.id },
                         geometry,
                         pinned: false,
+                        reaches: Vec::new(),
                     });
                 }
             }
@@ -558,6 +559,7 @@ impl Islands<'_> {
                     origin: LandOrigin::OceanicIsland { track, radius },
                     geometry,
                     pinned: false,
+                    reaches: Vec::new(),
                 });
             }
         }

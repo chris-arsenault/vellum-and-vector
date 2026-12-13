@@ -472,6 +472,7 @@ pub(super) fn assemble(
             origin,
             geometry: shape,
             pinned: false,
+            reaches: Vec::new(),
         }));
     }
     Ok(Assembled {
@@ -1252,6 +1253,7 @@ mod resolution {
                 },
                 pinned: false,
                 origin: LandOrigin::Continental,
+                reaches: Vec::new(),
             };
             let mut world = Continents {
                 land: vec![Arc::new(mass)],

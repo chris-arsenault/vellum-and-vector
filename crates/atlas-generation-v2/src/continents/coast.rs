@@ -1,0 +1,918 @@
+//! A refined region's coasts: reaches drawn for their causes, shaped by their forms.
+//!
+//! Each coastline of the parent is cut into reaches along its whole length, from its
+//! first vertex, so every region refined from one parent cuts it the same way and a
+//! reach keeps one identity across them. Each reach takes the form its causes favour:
+//! latitude, the height behind the shore, the margin's origin, and the form of the
+//! parent's reach it refines, whose finer forms it is drawn among. The part of each
+//! coastline inside the region is then shaped by its reaches' forms in the band of
+//! lengths the parent could not show, inside a fence along the region's edge, so the
+//! coast leaves the region where the parent's did and nothing crosses into a neighbour.
+use super::coast_form::{CoastForm, CoastGround, Margin, COAST_FORMS};
+use super::{polygons, CoastControls, Continents, LandOrigin, Landmass};
+use crate::chance::Chance;
+use crate::elevation::Evaluator;
+use crate::scale::{ScaleContext, WorldFrame};
+use crate::spatial::{edge_distance, xy, Boundary, Point};
+use crate::structure::{Province, ProvinceLocator};
+use atlas_catalogue::Closed;
+use atlas_chance::profile::{
+    shape, Character, Course, Fence, Realization, Segments, Setting, Stretch,
+};
+use atlas_map::{spatial::SpatialKernel, Bounds, Geometry, Id, Position};
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+
+/// A reach is about this many of its parent's finest lengths long.
+const REACH_SPAN: f64 = 24.;
+/// Spread of the log of a reach's length about that.
+const REACH_SPREAD: f64 = 0.4;
+
+/// What a region knows of the causes of its coasts, read from its parent.
+pub trait CoastCauses {
+    /// Degrees from the equator at `p`, where the map lies on a globe.
+    fn latitude(&self, p: Point) -> Option<f64>;
+    /// The parent's ground height at `p`, in metres.
+    fn height(&self, p: Point) -> Result<f64, String>;
+    /// The bearing the parent's rock grain runs along at `p`, if it has one.
+    fn grain(&self, p: Point) -> Result<Option<f64>, String>;
+}
+
+/// The causes a region reads from its parent's ground and rock, and the world's frame.
+pub struct ParentCauses<'a> {
+    pub world: WorldFrame,
+    pub terrain: Evaluator<'a>,
+    pub provinces: &'a [Arc<Province>],
+    pub locator: ProvinceLocator<'a>,
+    /// The length the parent's heights are read at.
+    pub fidelity: f64,
+}
+impl CoastCauses for ParentCauses<'_> {
+    fn latitude(&self, p: Point) -> Option<f64> {
+        let g = self.world.geography?;
+        Some(g.latitude(self.world.bounds, p[1]).abs())
+    }
+    fn height(&self, p: Point) -> Result<f64, String> {
+        self.terrain.height(p, self.fidelity)
+    }
+    fn grain(&self, p: Point) -> Result<Option<f64>, String> {
+        Ok(self.locator.at(p)?.map(|i| self.provinces[i].bearing))
+    }
+}
+
+/// What a region's coasts are refined with.
+pub struct CoastContext<'a> {
+    /// The world's seed: reaches are drawn from it and the identity of their landmass,
+    /// so every region refined from one world cuts and draws its coasts alike.
+    pub world_seed: i32,
+    /// The authored coast roughness: how strongly forms show; the default shows them as
+    /// written.
+    pub roughness: f64,
+    pub scale: ScaleContext,
+    /// The finest length the parent shows here: the region adds only what is finer.
+    pub parent_finest_m: f64,
+    pub causes: &'a dyn CoastCauses,
+}
+
+/// A stretch of one landmass's coast with one form, and the causes it was drawn for.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CoastReach {
+    #[serde(with = "crate::store::compact_id")]
+    pub id: Id,
+    pub form: CoastForm,
+    /// The coarser reach this one refines.
+    #[serde(default)]
+    pub parent: Option<Id>,
+    pub cause: CoastGround,
+    /// The coastline it covers, as its parent drew it.
+    pub course: Vec<Point>,
+}
+
+/// Where a coastline lies among the landmasses: the landmass, its polygon and the ring.
+#[derive(Clone, Copy)]
+struct Place {
+    mass: usize,
+    part: usize,
+    ring: usize,
+}
+
+/// A landmass's polygons, each a list of rings.
+type Parts = Vec<Vec<Vec<Position>>>;
+
+/// One coastline of a landmass being refined: its points, densified near the region,
+/// their distance along it, and where it runs inside the region.
+struct Line {
+    place: Place,
+    points: Vec<Point>,
+    arcs: Vec<f64>,
+    total: f64,
+    /// Runs of consecutive points inside the region, as (first, count); a run may
+    /// wrap past the last point. One run of every point is the whole closed line.
+    runs: Vec<(usize, usize)>,
+}
+
+impl Line {
+    fn closed_whole(&self) -> bool {
+        self.runs.len() == 1 && self.runs[0].1 == self.points.len()
+    }
+    fn at(&self, s: f64) -> (Point, Point) {
+        let s = s.rem_euclid(self.total);
+        let i = self.arcs.partition_point(|&a| a <= s).max(1) - 1;
+        let n = self.points.len();
+        let (a, b) = (self.points[i], self.points[(i + 1) % n]);
+        let span = if i + 1 < n {
+            self.arcs[i + 1] - self.arcs[i]
+        } else {
+            self.total - self.arcs[i]
+        };
+        let t = if span > 0. {
+            (s - self.arcs[i]) / span
+        } else {
+            0.
+        };
+        let d = [b[0] - a[0], b[1] - a[1]];
+        let l = d[0].hypot(d[1]).max(1e-9);
+        ([a[0] + d[0] * t, a[1] + d[1] * t], [-d[1] / l, d[0] / l])
+    }
+    /// The points between two distances along the line.
+    fn between(&self, from: f64, to: f64) -> Vec<Point> {
+        let n = self.points.len();
+        let mut out = vec![self.at(from).0];
+        for i in 0..n {
+            let mut s = self.arcs[i];
+            if s < from {
+                s += self.total;
+            }
+            if s > from && s < to {
+                out.push(self.points[i]);
+            }
+        }
+        out.push(self.at(to).0);
+        out
+    }
+}
+
+fn signed_area(ring: &[Point]) -> f64 {
+    let n = ring.len();
+    (0..n)
+        .map(|i| {
+            let (a, b) = (ring[i], ring[(i + 1) % n]);
+            a[0] * b[1] - b[0] * a[1]
+        })
+        .sum::<f64>()
+        / 2.
+}
+
+/// The ring's points without the closing repeat, turned to keep land on the left: an
+/// outer ring counter-clockwise, a hole clockwise.
+fn land_left(ring: &[Position], outer: bool) -> Vec<Point> {
+    let mut points: Vec<Point> = ring.iter().map(|p| xy(*p)).collect();
+    if points.len() > 1 && points.first() == points.last() {
+        points.pop();
+    }
+    if (signed_area(&points) > 0.) != outer {
+        points.reverse();
+    }
+    points
+}
+
+fn closed(points: &[Point]) -> Vec<Position> {
+    let mut ring: Vec<Position> = points.iter().map(|p| Position::XY(*p)).collect();
+    if let Some(&first) = ring.first() {
+        ring.push(first);
+    }
+    ring
+}
+
+/// The cuts of a line of length `total` into reaches, from its start.
+fn reaches_along(total: f64, mean: f64, chance: Chance) -> Vec<(f64, f64)> {
+    let mut out: Vec<(f64, f64)> = Vec::new();
+    let mut s = 0.;
+    for i in 0.. {
+        if s >= total {
+            break;
+        }
+        let length = mean * (REACH_SPREAD * chance.nth(i).bell([0., 0.])).exp();
+        out.push((s, (s + length).min(total)));
+        s += length;
+    }
+    if out.len() > 1 && out[out.len() - 1].1 - out[out.len() - 1].0 < mean / 2. {
+        let last = out.pop().map_or(total, |r| r.1);
+        if let Some(r) = out.last_mut() {
+            r.1 = last;
+        }
+    }
+    out
+}
+
+/// The region's edge as fences, keeping what is inside on their left.
+fn fences(frame: Bounds, boundary: Option<&Boundary>) -> Result<Vec<Fence>, String> {
+    let Some(b) = boundary else {
+        let Bounds(w, s, e, n) = frame;
+        return Ok(vec![Fence {
+            points: vec![[w, s], [e, s], [e, n], [w, n]],
+            closed: true,
+        }]);
+    };
+    let mut out = Vec::new();
+    for poly in polygons(&b.geometry)? {
+        for (i, ring) in poly.iter().enumerate() {
+            out.push(Fence {
+                points: land_left(ring, i == 0),
+                closed: true,
+            });
+        }
+    }
+    Ok(out)
+}
+
+fn margin(origin: &LandOrigin) -> Margin {
+    match origin {
+        LandOrigin::Continental => Margin::Continental,
+        LandOrigin::Rifted { .. } => Margin::Rifted,
+        LandOrigin::ShelfChain { .. } => Margin::ShelfChain,
+        LandOrigin::OceanicIsland { .. } => Margin::OceanicIsland,
+    }
+}
+
+/// The parent's reaches on one landmass, indexed to find the one a point lies along.
+struct ParentReaches<'a> {
+    reaches: &'a [CoastReach],
+    index: Segments,
+}
+impl<'a> ParentReaches<'a> {
+    fn of(mass: &'a Landmass) -> Self {
+        Self {
+            reaches: &mass.reaches,
+            index: Segments::of(mass.reaches.iter().map(|r| (&r.course[..], false))),
+        }
+    }
+    fn nearest(&self, p: Point, start: f64) -> Option<&'a CoastReach> {
+        if self.reaches.is_empty() {
+            return None;
+        }
+        let (_, s) = self.index.nearest_widening(p, start, f64::MAX, |_| false)?;
+        self.reaches.get(s.owner)
+    }
+}
+
+/// A reach drawn for a line: its record and what shapes it.
+struct Drawn {
+    from: f64,
+    to: f64,
+    reach: CoastReach,
+    grain: Option<f64>,
+}
+
+impl Continents {
+    /// The parent's coastlines refined for a region inside `frame` and, if given, its
+    /// irregular `boundary`.
+    pub(super) fn refine_coasts(
+        &self,
+        kernel: &dyn SpatialKernel,
+        frame: Bounds,
+        boundary: Option<&Boundary>,
+        seed: u64,
+        cx: &CoastContext<'_>,
+    ) -> Result<Self, String> {
+        let finest = cx.scale.finest_m.max(8.);
+        let spacing = finest / 2.;
+        let coarsest = cx.parent_finest_m.max(4. * finest);
+        let inside = |p: Point| -> Result<bool, String> {
+            Ok(match boundary {
+                Some(b) => b.inside_distance(p)? > spacing,
+                None => edge_distance(frame, p) > spacing,
+            })
+        };
+        let near = Bounds(
+            frame.0 - coarsest,
+            frame.1 - coarsest,
+            frame.2 + coarsest,
+            frame.3 + coarsest,
+        );
+        let mut fences = fences(frame, boundary)?;
+        let mut lines: Vec<Line> = Vec::new();
+        for (m, mass) in self.land.iter().enumerate() {
+            if !crate::spatial::intersects(kernel.bounds(&mass.geometry)?, frame) {
+                continue;
+            }
+            for (part, poly) in polygons(&mass.geometry)?.iter().enumerate() {
+                for (ring, positions) in poly.iter().enumerate() {
+                    let given = land_left(positions, ring == 0);
+                    if mass.pinned {
+                        fences.push(Fence {
+                            points: given,
+                            closed: true,
+                        });
+                        continue;
+                    }
+                    lines.push(line(
+                        Place {
+                            mass: m,
+                            part,
+                            ring,
+                        },
+                        &given,
+                        near,
+                        spacing,
+                        &inside,
+                    )?);
+                }
+            }
+        }
+        let strength = cx.roughness / CoastControls::default().roughness;
+        let characters: Vec<Character> = CoastForm::ALL
+            .iter()
+            .map(|f| f.item().character(strength))
+            .collect();
+        let mut drawn: Vec<Vec<Drawn>> = Vec::with_capacity(lines.len());
+        for l in &lines {
+            drawn.push(self.draw_reaches(l, cx)?);
+        }
+        let mut courses = Vec::new();
+        let mut owners = Vec::new();
+        for (li, l) in lines.iter().enumerate() {
+            for (ri, &(first, count)) in l.runs.iter().enumerate() {
+                let n = l.points.len();
+                let points: Vec<Point> = (0..count).map(|o| l.points[(first + o) % n]).collect();
+                let whole = l.closed_whole();
+                let start = l.arcs[first];
+                let length = if whole {
+                    l.total
+                } else {
+                    let end = l.arcs[(first + count - 1) % n];
+                    (end - start).rem_euclid(l.total)
+                };
+                let mut stretches = Vec::new();
+                for d in &drawn[li] {
+                    for shift in [0., l.total, -l.total] {
+                        let (from, to) = (d.from + shift - start, d.to + shift - start);
+                        if to > 0. && from < length {
+                            stretches.push(Stretch {
+                                from,
+                                to,
+                                character: &characters[d.reach.form as usize],
+                                realization: Realization::new(
+                                    Chance::named(cx.world_seed, "coast.reach.character")
+                                        .about(&d.reach.id.to_bytes()),
+                                ),
+                                grain: d.grain,
+                            });
+                        }
+                    }
+                }
+                courses.push(Course {
+                    points,
+                    closed: whole,
+                    stretches,
+                });
+                owners.push((li, ri));
+            }
+        }
+        let setting = Setting {
+            finest,
+            coarsest,
+            blend: coarsest,
+            field: Chance::for_seed(seed, "coast.regional.field"),
+        };
+        let shaped = shape(&courses, &fences, &setting);
+        self.assemble(kernel, &lines, drawn, &owners, shaped)
+    }
+
+    /// Cut a line into reaches and draw the form of each that reaches the region.
+    fn draw_reaches(&self, l: &Line, cx: &CoastContext<'_>) -> Result<Vec<Drawn>, String> {
+        let mass = &self.land[l.place.mass];
+        let parents = ParentReaches::of(mass);
+        let chance = Chance::named(cx.world_seed, "coast.reach")
+            .about(&mass.id.to_bytes())
+            .nth(l.place.part as i32)
+            .about(&(l.place.ring as u32).to_le_bytes());
+        let mut out = Vec::new();
+        let in_region = |from: f64, to: f64| {
+            l.runs.iter().any(|&(first, count)| {
+                let n = l.points.len();
+                let a = l.arcs[first];
+                let b = a + if count == n {
+                    l.total
+                } else {
+                    (l.arcs[(first + count - 1) % n] - a).rem_euclid(l.total)
+                };
+                [0., l.total, -l.total]
+                    .iter()
+                    .any(|shift| to + shift > a && from + shift < b)
+            })
+        };
+        let cuts = reaches_along(l.total, REACH_SPAN * cx.parent_finest_m, chance);
+        for (i, &(from, to)) in cuts.iter().enumerate() {
+            if !in_region(from, to) {
+                continue;
+            }
+            let (mid, inland) = l.at((from + to) / 2.);
+            let behind = |d: f64| [mid[0] + inland[0] * d, mid[1] + inland[1] * d];
+            let mut relief: f64 = 0.;
+            for d in [1., 2., 4.] {
+                relief = relief.max(cx.causes.height(behind(d * cx.parent_finest_m))?);
+            }
+            let parent = parents.nearest(mid, cx.parent_finest_m);
+            let cause = CoastGround {
+                latitude: cx.causes.latitude(mid),
+                relief_m: relief,
+                margin: margin(&mass.origin),
+                parent: parent.map(|r| r.form),
+            };
+            let key = [i as f64, 0.];
+            let Some(item) = chance.item(&COAST_FORMS, key, &cause) else {
+                continue;
+            };
+            let within = parent.map_or(mass.id, |r| r.id);
+            let id = Id::v5(
+                within,
+                &[l.place.part as u64, l.place.ring as u64, i as u64]
+                    .iter()
+                    .flat_map(|v| v.to_le_bytes())
+                    .collect::<Vec<_>>(),
+            );
+            out.push(Drawn {
+                from,
+                to,
+                grain: cx.causes.grain(behind(cx.parent_finest_m))?,
+                reach: CoastReach {
+                    id,
+                    form: item.entry.key,
+                    parent: parent.map(|r| r.id),
+                    cause,
+                    course: l.between(from, to),
+                },
+            });
+        }
+        Ok(out)
+    }
+
+    /// Put each landmass back together from its shaped lines and new islands.
+    fn assemble(
+        &self,
+        kernel: &dyn SpatialKernel,
+        lines: &[Line],
+        drawn: Vec<Vec<Drawn>>,
+        owners: &[(usize, usize)],
+        shaped: atlas_chance::profile::Shaped,
+    ) -> Result<Self, String> {
+        let mut by_line: Vec<Vec<Option<Vec<Point>>>> =
+            lines.iter().map(|l| vec![None; l.runs.len()]).collect();
+        for (course, &(li, ri)) in shaped.courses.into_iter().zip(owners) {
+            by_line[li][ri] = Some(course);
+        }
+        let mut islands: Vec<Parts> = vec![Vec::new(); self.land.len()];
+        for body in shaped.bodies {
+            let (li, _) = owners[body.course];
+            islands[lines[li].place.mass].push(vec![closed(&body.ring)]);
+        }
+        let mut reaches: Vec<Vec<CoastReach>> = vec![Vec::new(); self.land.len()];
+        for (li, d) in drawn.into_iter().enumerate() {
+            reaches[lines[li].place.mass].extend(d.into_iter().map(|d| d.reach));
+        }
+        let mut rebuilt: Vec<Option<Parts>> = vec![None; self.land.len()];
+        for (li, l) in lines.iter().enumerate() {
+            let parts = rebuilt[l.place.mass].get_or_insert_with(|| {
+                polygons(&self.land[l.place.mass].geometry)
+                    .map(|p| p.to_vec())
+                    .unwrap_or_default()
+            });
+            parts[l.place.part][l.place.ring] = closed(&relink(l, &by_line[li]));
+        }
+        let mut land = Vec::with_capacity(self.land.len());
+        for (m, mass) in self.land.iter().enumerate() {
+            let Some(mut parts) = rebuilt[m].take() else {
+                land.push(mass.clone());
+                continue;
+            };
+            parts.append(&mut islands[m]);
+            let shape = Geometry::MultiPolygon { coordinates: parts };
+            match kernel.canonical(&shape) {
+                Ok(geometry) => land.push(Arc::new(Landmass {
+                    geometry,
+                    reaches: std::mem::take(&mut reaches[m]),
+                    ..(**mass).clone()
+                })),
+                Err(_) => land.push(mass.clone()),
+            }
+        }
+        Ok(Self { land })
+    }
+}
+
+/// The line with each run inside the region replaced by its shaped course.
+fn relink(l: &Line, shaped: &[Option<Vec<Point>>]) -> Vec<Point> {
+    if l.closed_whole() {
+        return shaped[0].clone().unwrap_or_else(|| l.points.clone());
+    }
+    let n = l.points.len();
+    let mut skip = vec![false; n];
+    let mut starts = vec![None; n];
+    for (ri, &(first, count)) in l.runs.iter().enumerate() {
+        for o in 0..count {
+            skip[(first + o) % n] = true;
+        }
+        starts[first] = Some(ri);
+    }
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        if let Some(ri) = starts[i] {
+            match &shaped[ri] {
+                Some(course) => out.extend_from_slice(course),
+                None => {
+                    let (first, count) = l.runs[ri];
+                    out.extend((0..count).map(|o| l.points[(first + o) % n]));
+                }
+            }
+        } else if !skip[i] {
+            out.push(l.points[i]);
+        }
+    }
+    out
+}
+
+/// A coastline densified where it comes near the region, with its runs inside it.
+fn line(
+    place: Place,
+    given: &[Point],
+    near: Bounds,
+    spacing: f64,
+    inside: &dyn Fn(Point) -> Result<bool, String>,
+) -> Result<Line, String> {
+    let n = given.len();
+    let mut points = Vec::with_capacity(n);
+    for i in 0..n {
+        let (a, b) = (given[i], given[(i + 1) % n]);
+        points.push(a);
+        let box_ab = Bounds(
+            a[0].min(b[0]),
+            a[1].min(b[1]),
+            a[0].max(b[0]),
+            a[1].max(b[1]),
+        );
+        if crate::spatial::intersects(box_ab, near) {
+            let steps = ((b[0] - a[0]).hypot(b[1] - a[1]) / spacing).ceil() as usize;
+            for k in 1..steps {
+                let t = k as f64 / steps as f64;
+                points.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+            }
+        }
+    }
+    let mut arcs = Vec::with_capacity(points.len());
+    let mut s = 0.;
+    for (i, &p) in points.iter().enumerate() {
+        if i > 0 {
+            let q: Point = points[i - 1];
+            s += (p[0] - q[0]).hypot(p[1] - q[1]);
+        }
+        arcs.push(s);
+    }
+    let last = points[points.len() - 1];
+    let total = s + (points[0][0] - last[0]).hypot(points[0][1] - last[1]);
+    let flags = points
+        .iter()
+        .map(|&p| {
+            let b = Bounds(p[0], p[1], p[0], p[1]);
+            if crate::spatial::intersects(b, near) {
+                inside(p)
+            } else {
+                Ok(false)
+            }
+        })
+        .collect::<Result<Vec<bool>, String>>()?;
+    let m = points.len();
+    let runs = if flags.iter().all(|&f| f) {
+        vec![(0, m)]
+    } else {
+        let mut runs = Vec::new();
+        let start = flags.iter().position(|&f| !f).unwrap_or(0);
+        let mut current: Option<(usize, usize)> = None;
+        for o in 1..=m {
+            let i = (start + o) % m;
+            match (flags[i], current.as_mut()) {
+                (true, Some(run)) => run.1 += 1,
+                (true, None) => current = Some((i, 1)),
+                (false, _) => {
+                    if let Some(run) = current.take().filter(|r| r.1 >= 2) {
+                        runs.push(run);
+                    }
+                }
+            }
+        }
+        if let Some(run) = current.filter(|r| r.1 >= 2) {
+            runs.push(run);
+        }
+        runs
+    };
+    Ok(Line {
+        place,
+        points,
+        arcs,
+        total,
+        runs,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scale::{Quality, Scale};
+    use atlas_gis::geometry::NativeGeos;
+
+    /// Causes read from simple rules of position, as a parent would give them.
+    struct Plain {
+        latitude: f64,
+        relief: f64,
+    }
+    impl CoastCauses for Plain {
+        fn latitude(&self, _: Point) -> Option<f64> {
+            Some(self.latitude)
+        }
+        fn height(&self, _: Point) -> Result<f64, String> {
+            Ok(self.relief)
+        }
+        fn grain(&self, _: Point) -> Result<Option<f64>, String> {
+            Ok(Some(0.3))
+        }
+    }
+
+    fn mass(name: &str, ring: &[[f64; 2]]) -> Arc<Landmass> {
+        let mut ring: Vec<Position> = ring.iter().map(|p| Position::XY(*p)).collect();
+        ring.push(ring[0]);
+        Arc::new(Landmass {
+            id: Id::from_name(name),
+            origin: LandOrigin::Rifted {
+                axis: Geometry::LineString {
+                    coordinates: vec![Position::xy(0., 0.), Position::xy(1., 1.)],
+                },
+                half_opening: 0.5,
+            },
+            geometry: Geometry::Polygon {
+                coordinates: vec![ring],
+            },
+            pinned: false,
+            reaches: Vec::new(),
+        })
+    }
+
+    fn refine(parent: &Continents, frame: Bounds, causes: &Plain, seed: u64) -> Continents {
+        let scale = Scale {
+            quality: Quality::Standard,
+            level: 1,
+            adaptive: None,
+        };
+        let context = CoastContext {
+            world_seed: 11,
+            roughness: CoastControls::default().roughness,
+            scale: ScaleContext::of(frame, scale, None, true, Some(2_000.)),
+            parent_finest_m: 2_000.,
+            causes,
+        };
+        let k = NativeGeos::new(0.01).unwrap();
+        parent.region(&k, frame, None, seed, &context).unwrap()
+    }
+
+    fn rings(c: &Continents) -> Vec<Vec<Point>> {
+        c.land
+            .iter()
+            .flat_map(|m| polygons(&m.geometry).unwrap().to_vec())
+            .flatten()
+            .map(|r| r.iter().map(|p| xy(*p)).collect())
+            .collect()
+    }
+
+    fn length(ring: &[Point]) -> f64 {
+        ring.windows(2)
+            .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+            .sum()
+    }
+
+    fn forms(c: &Continents) -> Vec<CoastForm> {
+        c.land
+            .iter()
+            .flat_map(|m| m.reaches.iter().map(|r| r.form))
+            .collect()
+    }
+
+    const FRAME: Bounds = Bounds(0., 0., 40_000., 40_000.);
+
+    /// A landmass whose east coast runs through the region, north to south.
+    fn mainland() -> Continents {
+        Continents {
+            land: vec![mass(
+                "mainland",
+                &[
+                    [-60_000., -60_000.],
+                    [20_000., -60_000.],
+                    [20_000., 100_000.],
+                    [-60_000., 100_000.],
+                ],
+            )],
+        }
+    }
+
+    /// The forms drawn for every reach of the mainland's whole coast.
+    fn drawn_forms(causes: &Plain, world_seed: i32) -> Vec<CoastForm> {
+        let parent = mainland();
+        let context = CoastContext {
+            world_seed,
+            roughness: CoastControls::default().roughness,
+            scale: ScaleContext::of(FRAME, Scale::default(), None, true, Some(2_000.)),
+            parent_finest_m: 2_000.,
+            causes,
+        };
+        let ring = land_left(&polygons(&parent.land[0].geometry).unwrap()[0][0], true);
+        let everywhere = Bounds(-1e6, -1e6, 1e6, 1e6);
+        let l = line(
+            Place {
+                mass: 0,
+                part: 0,
+                ring: 0,
+            },
+            &ring,
+            everywhere,
+            1_000.,
+            &|_| Ok(true),
+        )
+        .unwrap();
+        parent
+            .draw_reaches(&l, &context)
+            .unwrap()
+            .into_iter()
+            .map(|d| d.reach.form)
+            .collect()
+    }
+
+    #[test]
+    fn cold_high_ground_gives_fjords_and_warm_low_ground_barriers() {
+        let share = |f: &[CoastForm], form| {
+            f.iter().filter(|&&x| x == form).count() as f64 / f.len() as f64
+        };
+        let mut cold = Vec::new();
+        let mut warm = Vec::new();
+        for seed in 1..5 {
+            cold.extend(drawn_forms(
+                &Plain {
+                    latitude: 64.,
+                    relief: 1_200.,
+                },
+                seed,
+            ));
+            warm.extend(drawn_forms(
+                &Plain {
+                    latitude: 28.,
+                    relief: 10.,
+                },
+                seed,
+            ));
+        }
+        assert!(cold.len() > 20, "{}", cold.len());
+        assert!(share(&cold, CoastForm::Fjord) > 0.55, "{cold:?}");
+        assert!(share(&warm, CoastForm::BarrierAndLagoon) > 0.6, "{warm:?}");
+        assert_eq!(share(&warm, CoastForm::Fjord), 0.);
+    }
+
+    #[test]
+    fn the_refined_coast_gains_detail_and_leaves_the_region_where_the_parents_did() {
+        let parent = mainland();
+        let refined = refine(
+            &parent,
+            FRAME,
+            &Plain {
+                latitude: 64.,
+                relief: 1_200.,
+            },
+            5,
+        );
+        let before = rings(&parent);
+        let after = rings(&refined);
+        // The 40 km of coast inside the region gains at least half its length again.
+        let gained = length(&after[0]) - length(&before[0]);
+        assert!(gained > 20_000., "{gained}");
+        // Outside the region the coast is the parent's: every point of the refined
+        // mainland beyond the frame lies on the parent's line.
+        for p in &after[0] {
+            if !crate::spatial::contains(FRAME, *p) {
+                assert!(
+                    (p[0] - 20_000.).abs() < 1.
+                        || p[0] < -59_999.
+                        || p[1].abs() > 59_999. && p[1] < 0.
+                        || p[1] > 99_999.,
+                    "{p:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn neighbouring_landmasses_never_meet() {
+        let parent = Continents {
+            land: vec![
+                mass(
+                    "west",
+                    &[
+                        [-60_000., -60_000.],
+                        [19_000., -60_000.],
+                        [19_000., 100_000.],
+                        [-60_000., 100_000.],
+                    ],
+                ),
+                mass(
+                    "east",
+                    &[
+                        [21_000., -60_000.],
+                        [100_000., -60_000.],
+                        [100_000., 100_000.],
+                        [21_000., 100_000.],
+                    ],
+                ),
+            ],
+        };
+        for seed in 1..4 {
+            let refined = refine(
+                &parent,
+                FRAME,
+                &Plain {
+                    latitude: 64.,
+                    relief: 1_200.,
+                },
+                seed,
+            );
+            let k = NativeGeos::new(0.01).unwrap();
+            let shared = k
+                .intersection_areas(
+                    &refined.land[0].geometry,
+                    &[refined.land[1].geometry.clone()],
+                )
+                .unwrap();
+            assert!(shared[0] < 1., "seed {seed}: {}", shared[0]);
+        }
+    }
+
+    #[test]
+    fn a_nested_region_draws_among_its_parent_reach_children() {
+        let world = mainland();
+        let causes = Plain {
+            latitude: 28.,
+            relief: 10.,
+        };
+        let region = refine(&world, FRAME, &causes, 7);
+        assert!(forms(&region)
+            .iter()
+            .all(|&f| f == CoastForm::BarrierAndLagoon || f == CoastForm::HeadlandAndBay));
+        // Under cold high ground a nested region still follows the barrier reaches above it:
+        // no fjord is among a barrier's children.
+        let inner = Bounds(10_000., 10_000., 30_000., 30_000.);
+        let nested = refine(
+            &region,
+            inner,
+            &Plain {
+                latitude: 64.,
+                relief: 1_200.,
+            },
+            8,
+        );
+        let parents: Vec<&CoastReach> = region.land[0].reaches.iter().collect();
+        assert!(!nested.land[0].reaches.is_empty());
+        for reach in &nested.land[0].reaches {
+            let above = parents
+                .iter()
+                .find(|r| Some(r.id) == reach.parent)
+                .expect("a parent reach");
+            assert!(
+                above.form.item().child_weight(reach.form) > 0.,
+                "{:?} under {:?}",
+                reach.form,
+                above.form
+            );
+        }
+    }
+
+    #[test]
+    fn adjacent_regions_share_the_reaches_they_both_hold() {
+        let world = mainland();
+        let causes = Plain {
+            latitude: 50.,
+            relief: 300.,
+        };
+        let south = refine(&world, Bounds(0., 0., 40_000., 40_000.), &causes, 9);
+        let north = refine(&world, Bounds(0., 30_000., 40_000., 70_000.), &causes, 9);
+        let ids = |c: &Continents| {
+            c.land[0]
+                .reaches
+                .iter()
+                .map(|r| (r.id, r.form))
+                .collect::<Vec<_>>()
+        };
+        let (south, north) = (ids(&south), ids(&north));
+        let shared: Vec<_> = south
+            .iter()
+            .filter(|s| north.iter().any(|n| n.0 == s.0))
+            .collect();
+        assert!(!shared.is_empty());
+        for s in shared {
+            assert!(north.contains(s));
+        }
+    }
+}

@@ -30,4 +30,4 @@ pub use describe::{describe, dyadic_rulers, Band, Bodies, Description, Runs, Sho
 pub use geometry::{inside, Point, Segment, Segments};
 pub use realization::Realization;
 pub use scale::ScaleCurve;
-pub use shape::{shape, Body, Course, Setting, Shaped, Stretch};
+pub use shape::{shape, Body, Course, Fence, Setting, Shaped, Stretch};

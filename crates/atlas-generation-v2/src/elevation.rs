@@ -1893,6 +1893,7 @@ mod tests {
                     origin: Default::default(),
                     geometry: land_poly.clone(),
                     pinned: false,
+                    reaches: Vec::new(),
                 })],
             }),
             structure: Arc::new(Structure {
@@ -1976,6 +1977,7 @@ mod tests {
                         origin: Default::default(),
                         geometry: original_land.clone(),
                         pinned: false,
+                        reaches: Vec::new(),
                     })],
                 })),
                 SurfaceChange::Reshaping(Arc::new(reshaping)),
@@ -1997,6 +1999,7 @@ mod tests {
                     origin: Default::default(),
                     geometry: effective_poly,
                     pinned: false,
+                    reaches: Vec::new(),
                 })],
             }),
             structure: Arc::new(Structure {
@@ -2047,12 +2050,14 @@ mod tests {
                     origin: Default::default(),
                     geometry: mainland.clone(),
                     pinned: false,
+                    reaches: Vec::new(),
                 }),
                 Arc::new(Landmass {
                     id: Id::from_name("island"),
                     origin: Default::default(),
                     geometry: small_island.clone(),
                     pinned: false,
+                    reaches: Vec::new(),
                 }),
             ],
         });
