@@ -191,6 +191,8 @@ pub static PROMINENCE: Catalogue<ProminenceFacts> = Catalogue {
         rare(("magic", "door"), "Door"),
         rare(("magic", "ward-interior"), "Ward interior"),
         rare(("magic", "wild-zone"), "Wild zone"),
+        rare(("rivers", "cataract"), "Cataract"),
+        rare(("rivers", "rapids"), "Rapids"),
         rare(("rivers", "waterfall"), "Waterfall"),
         standing(
             ("settlements", "ruin"),

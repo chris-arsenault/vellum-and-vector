@@ -40,6 +40,8 @@ pub enum Class {
     Valley,
     Crater,
     Waterfall,
+    Cataract,
+    Rapids,
     Estuary,
     Delta,
     Forest,
@@ -129,6 +131,9 @@ pub fn treatment(layer: &str, kind: &str) -> Treatment {
         ("geology", "valley") => Named(Valley),
         ("geology", "crater") => Named(Crater),
         ("rivers", "waterfall") => Named(Waterfall),
+        ("rivers", "cataract") => Named(Cataract),
+        ("rivers", "rapids") => Named(Rapids),
+        ("rivers", "cataract-step" | "steep-reach") => Mapped,
         ("rivers", "estuary") => Named(Estuary),
         ("rivers", "delta") => Named(Delta),
         (

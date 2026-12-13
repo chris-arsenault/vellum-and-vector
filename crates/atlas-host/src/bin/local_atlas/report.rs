@@ -1105,7 +1105,17 @@ fn draw_hydrology_feature(canvas: &mut Canvas, kind: &str, geometry: &Geometry) 
             canvas.fill(geometry, "#eef7ffbb", Some(("#7da7c9", 1.0)));
         }
         "relict-icefield" => canvas.outline(geometry, 0., 1.0, "#8aa4b866"),
-        "waterfall" => canvas.mark(geometry, 3.0, "#0ea5e9"),
+        "waterfall" => {
+            if matches!(geometry, Geometry::Point { .. }) {
+                canvas.mark(geometry, 3.0, "#0ea5e9");
+            } else {
+                canvas.outline(geometry, 0., 2.6, "#0ea5e9");
+            }
+        }
+        "cataract" => canvas.outline(geometry, 0., 2.8, "#0284c7"),
+        "cataract-step" => canvas.outline(geometry, 0., 2.0, "#7dd3fc"),
+        "rapids" => canvas.outline(geometry, 0., 2.0, "#38bdf8"),
+        "steep-reach" => {}
         "delta" | "estuary" | "spring" => canvas.mark(geometry, 3.5, "#1d4ed8"),
         _ => {
             canvas.fill(geometry, &kind_colour(kind), None);

@@ -281,7 +281,8 @@ impl<'a> Namer<'a> {
                 }
             }
         }
-        self.draw_name(offer.id, at, class, style)
+        let place_id = offer.subject.place_id.unwrap_or(offer.id);
+        self.draw_name(place_id, at, class, style)
     }
     /// A word in the language of the ground at `at` for the place `id`, and the name
     /// `style` makes of it, drawn again while another place has that name.
@@ -600,6 +601,8 @@ fn styled(class: &str, kind: &str, word: &str) -> String {
         "valley" => format!("{word} Valley"),
         "crater" => format!("{word} Crater"),
         "waterfall" => format!("{word} Falls"),
+        "cataract" => format!("{word} Cataract"),
+        "rapids" => format!("{word} Rapids"),
         "estuary" => format!("{word} Estuary"),
         "delta" => format!("{word} Delta"),
         "forest" => format!("{word} Forest"),

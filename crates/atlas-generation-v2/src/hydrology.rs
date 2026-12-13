@@ -23,6 +23,7 @@ mod network;
 mod reshaping;
 mod water;
 mod water_forms;
+mod waterfalls;
 mod work;
 pub(crate) use contours::{polygons_of, simple, Outline};
 pub use ice::*;
@@ -315,9 +316,9 @@ impl HydroFeature {
     /// with the land and coasts, the rest with the landforms.
     fn subject(&self) -> &'static str {
         match self.kind.as_str() {
-            "river" | "stream" | "spring" | "waterfall" | "rapids" | "floodplain"
-            | "alluvial-plain" | "alluvial-fan" | "delta" | "estuary" | "distributary"
-            | "drowned-valley" => "rivers",
+            "river" | "stream" | "spring" | "waterfall" | "cataract" | "cataract-step"
+            | "rapids" | "steep-reach" | "floodplain" | "alluvial-plain" | "alluvial-fan"
+            | "delta" | "estuary" | "distributary" | "drowned-valley" => "rivers",
             "lake" | "pool" | "salt-pan" | "lake-flat" | "pluvial-lake-bed" | "old-shoreline" => {
                 "lakes"
             }

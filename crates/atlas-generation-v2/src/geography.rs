@@ -82,6 +82,7 @@ fn inherit_parent_product(parent: &Geology, candidate: &mut Candidate<Product>, 
             .products
             .insert(owner.into(), revision.clone());
         candidate.checkpoint.stored.remove(owner);
+        candidate.checkpoint.persisted.remove(owner);
     } else if let Some(stored) = parent.stored.get(owner) {
         candidate
             .checkpoint

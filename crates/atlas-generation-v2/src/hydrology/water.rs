@@ -348,6 +348,7 @@ impl WaterNetwork {
                 water.reach_forms(d, c, i, dry_land.as_ref())?;
             }
         }
+        water.resolve_waterfalls_and_rapids(d, c, seed)?;
         for requirement in &c.requirements {
             if !water.satisfies(d.kernel, requirement)? {
                 return Err(format!("Unmet water requirement: {requirement:?}"));
@@ -400,7 +401,7 @@ impl WaterNetwork {
         self.landforms.extend(keep);
         Ok(())
     }
-    fn capture(&mut self, d: &Domain<'_>, p: &Self) -> Result<(), String> {
+    pub(super) fn capture(&mut self, d: &Domain<'_>, p: &Self) -> Result<(), String> {
         // A region stands on ground its world's water already reshaped.
         self.reshaping = p.reshaping.clone();
         for r in &p.reaches {

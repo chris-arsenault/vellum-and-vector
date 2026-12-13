@@ -236,6 +236,7 @@ impl Geology {
         )?;
         self.products.insert(owner.to_owned(), Arc::new(rev));
         self.stored.remove(owner);
+        self.persisted.insert(owner.to_owned(), stored.pack.key);
         Ok(())
     }
     /// Ensure the four geology products are loaded.

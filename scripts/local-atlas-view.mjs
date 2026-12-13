@@ -82,7 +82,7 @@ try {
   const startedAt = performance.now();
   await openLibrary(page);
   const library = page.getByRole("dialog");
-  const contents = library.getByRole("list", { name: "Worlds, regions and generations" });
+  const contents = library.getByRole("list", { name: "Worlds and regions" });
   const error = library.getByRole("alert");
   await contents.or(error).first().waitFor();
   if (!(await contents.count())) throw Error(await error.innerText());

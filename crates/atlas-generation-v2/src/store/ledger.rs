@@ -117,6 +117,7 @@ pub fn open_lazy_geology(
         id: manifest.checkpoint,
         products: BTreeMap::new(),
         stored: manifest.products.clone(),
+        persisted: BTreeMap::new(),
         backing: Some(Arc::new(LazyBacking {
             store,
             slice_bounds,
@@ -136,7 +137,11 @@ pub fn write_geology_products(
     let mut entries = geology.stored.clone();
     for (owner, rev) in &geology.products {
         let key = product_key(map_id, owner, rev.id);
-        let kind = if store.exists(&key)? {
+        let unchanged = geology
+            .persisted
+            .get(owner)
+            .is_some_and(|stored_key| stored_key == &key);
+        let kind = if unchanged && store.exists(&key)? {
             product_container_kind(&rev.value) as u16
         } else {
             write_product_pack(store, &key, &rev.value)? as u16

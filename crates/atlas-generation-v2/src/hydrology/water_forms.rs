@@ -194,12 +194,6 @@ impl WaterNetwork {
         {
             feature("spring", "geology", point(a));
         }
-        let min_waterfall_q = if r.metric { 0.08 } else { 0.5 };
-        if r.runoff_m3_s >= min_waterfall_q {
-            if let Some(p) = waterfall(d, &path)? {
-                feature("waterfall", "geology", point(p));
-            }
-        }
         // On a metric map a river's own channel is cut into the ground; at coarser scales
         // the ground water reshaped over the whole map (`reshaping`) carries its valley.
         if r.metric {
@@ -263,19 +257,6 @@ fn is_delta_mouth(d: &Domain<'_>, c: &WaterControls, r: &Reach, exposure: f64) -
         && r.runoff_m3_s > 0.2
 }
 
-fn waterfall(d: &Domain<'_>, path: &[Position]) -> Result<Option<Point>, String> {
-    let mut fall = None;
-    for seg in path.windows(2) {
-        let p = xy(seg[0]);
-        let q = xy(seg[1]);
-        let drop = (d.sample)(p)?.height - (d.sample)(q)?.height;
-        let grade = drop / (p[0] - q[0]).hypot(p[1] - q[1]).max(0.1);
-        if drop > 6. && grade > 0.14 && fall.is_none_or(|(_, max)| grade > max) {
-            fall = Some((p, grade));
-        }
-    }
-    Ok(fall.map(|(p, _)| p))
-}
 fn mouth(
     d: &Domain<'_>,
     c: &WaterControls,

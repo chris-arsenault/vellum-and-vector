@@ -434,6 +434,20 @@ fn ledger_reuses_unchanged_packs_and_loads_only_declared_reads() {
     // Re-writing carries forward unloaded `world-past` and skips existing geology packs (0 writes!).
     let _ = ledger::write_geology_products(store.as_ref(), map_ref.map_id, &lazy).unwrap();
     assert_eq!(store.writes(), writes_after_rev1);
+
+    // Withdrawing a product and reinstalling it under the same revision id (e.g. a stage rerun
+    // after algorithm changes with unchanged inputs) must overwrite the stale pack on disk.
+    let rerun_rev = (**lazy.revision(Elevation).unwrap()).clone();
+    let mut cand = lazy.branch();
+    cand.withdraw(Elevation);
+    cand.install(vec![rerun_rev], |_| Ok(())).unwrap();
+    lazy.accept(cand).unwrap();
+    let _ = ledger::write_geology_products(store.as_ref(), map_ref.map_id, &lazy).unwrap();
+    assert_eq!(
+        store.writes(),
+        writes_after_rev1 + 1,
+        "withdrawn and recomputed product must overwrite stale pack even when rev.id matches"
+    );
 }
 
 #[test]

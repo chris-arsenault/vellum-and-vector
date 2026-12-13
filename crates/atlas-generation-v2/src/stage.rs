@@ -105,6 +105,10 @@ pub struct Checkpoint<T> {
     /// Manifest metadata for persisted products not yet faulted in from `backing`.
     #[serde(skip)]
     pub stored: BTreeMap<String, crate::store::StoredProduct>,
+    /// Pack keys for resident products loaded untouched from `backing` (skip rewriting if still
+    /// present on disk; cleared whenever a product is withdrawn or reinstalled).
+    #[serde(skip)]
+    pub persisted: BTreeMap<String, String>,
     /// Lazy [`ByteStore`] backing handle when opened from persistent storage.
     #[serde(skip)]
     pub backing: Option<Arc<crate::store::LazyBacking>>,
@@ -118,6 +122,7 @@ impl<T> Default for Checkpoint<T> {
             id: Id::NIL,
             products: BTreeMap::new(),
             stored: BTreeMap::new(),
+            persisted: BTreeMap::new(),
             backing: None,
             derived: Derived::default(),
         }
@@ -238,6 +243,7 @@ impl<T> Candidate<T> {
     pub fn withdraw(&mut self, owner: ProcessId) {
         let removed_loaded = self.checkpoint.products.remove(owner.owner()).is_some();
         let removed_stored = self.checkpoint.stored.remove(owner.owner()).is_some();
+        self.checkpoint.persisted.remove(owner.owner());
         if removed_loaded || removed_stored {
             self.checkpoint.id = Checkpoint::compute_id(
                 self.base,
@@ -254,6 +260,7 @@ impl<T> Candidate<T> {
     ) -> Result<(), String> {
         let mut next = self.checkpoint.products.clone();
         let mut next_stored = self.checkpoint.stored.clone();
+        let mut next_persisted = self.checkpoint.persisted.clone();
         let mut owners = BTreeSet::new();
         for revision in revisions {
             if !owners.insert(revision.origin.owner.clone()) {
@@ -269,6 +276,7 @@ impl<T> Candidate<T> {
                 }
             }
             next_stored.remove(&revision.origin.owner);
+            next_persisted.remove(&revision.origin.owner);
             next.insert(revision.origin.owner.clone(), Arc::new(revision));
         }
         validate(&next)?;
@@ -277,6 +285,7 @@ impl<T> Candidate<T> {
             id,
             products: next,
             stored: next_stored,
+            persisted: next_persisted,
             backing: self.checkpoint.backing.clone(),
             derived: self.checkpoint.derived.clone(),
         };

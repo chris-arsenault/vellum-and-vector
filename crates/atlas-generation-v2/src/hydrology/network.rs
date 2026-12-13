@@ -411,7 +411,11 @@ impl WaterNetwork {
                 near: p,
                 tolerance_m,
             } => {
-                for f in self.landforms.iter().filter(|f| f.kind == "waterfall") {
+                for f in self
+                    .landforms
+                    .iter()
+                    .filter(|f| f.kind == "waterfall" || f.kind == "cataract")
+                {
                     if k.distance(&f.geometry, &point(*p))? <= *tolerance_m {
                         return Ok(true);
                     }
