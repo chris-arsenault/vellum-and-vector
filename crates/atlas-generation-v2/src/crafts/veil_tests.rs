@@ -132,3 +132,63 @@ fn living_ground_relaxes_the_strain() {
     );
     assert!(total(&living) < 0.8 * total(&bare));
 }
+
+/// On a regional map containing only one end of a parent Door pair, the surviving Door must
+/// retain its parent partner ID and stay a Door rather than downgrading into a WildZone.
+#[test]
+fn cross_border_door_retains_partner_when_partner_lies_off_map() {
+    let k = NativeGeos::new(0.01).unwrap();
+    let d = domain(&k, |p| {
+        site(
+            p,
+            200.,
+            HydroClimate {
+                temperature_c: 12.,
+                rainfall_mm_year: 600.,
+                ..Default::default()
+            },
+        )
+    });
+    let g = Ground::new(&d, 3, d.spacing).unwrap();
+    let door_id = Id::from_name("world-door-a");
+    let partner_id = Id::from_name("world-door-b-off-map");
+    let parent = CraftProduct {
+        tears: vec![Tear {
+            id: door_id,
+            point: FRONTS[0],
+            partner: Some(partner_id),
+            alternate: None,
+        }],
+        ..Default::default()
+    };
+    let mut f = fire();
+    let mut a = aurora();
+    // Keep only ONE front on this regional map so without parent Door preservation it has
+    // no in-frame partner and would otherwise downgrade into a WildZone.
+    f.landscapes.truncate(1);
+    a.landscapes.truncate(1);
+    let child = tear_with_parent(
+        &g,
+        &Inputs {
+            fire: Some(&f),
+            aurora: Some(&a),
+            pressure: None,
+            salt: None,
+            greenwood: None,
+        },
+        &CraftControls::default(),
+        Some(&parent),
+    )
+    .unwrap();
+    let kept = child
+        .tears
+        .iter()
+        .find(|t| t.id == door_id)
+        .expect("inherited door survives regional refinement");
+    assert_eq!(kept.partner, Some(partner_id));
+    assert!(kept.alternate.is_none());
+    assert!(child
+        .landscapes
+        .iter()
+        .any(|s| s.id == door_id && s.kind == LandscapeKind::Door));
+}

@@ -13,6 +13,7 @@ use super::{
     *,
 };
 use crate::{
+    climate::Wind,
     forming::{plume, shore, Carry},
     geography::Upstream,
     hydrology::{HydroFeature, IceGeography},
@@ -68,22 +69,28 @@ pub(super) fn realize(
     up: &Upstream<'_>,
     c: &CraftControls,
 ) -> Result<CraftProduct, String> {
+    let wind = up.optional::<Wind>()?;
+    let wind_fn = |p: Point| wind.and_then(|w| w.sample(p)).map(|w| w.vector);
     gather(
         g,
         &Inputs {
             sources: &up.get::<MagicSources>()?.records,
             ice: up.get()?,
             fire: up.optional::<FireCraft>()?.map(|f| &f.0),
+            wind: Some(&wind_fn),
         },
         c,
     )
 }
+type WindFn<'a> = &'a dyn Fn(Point) -> Option<Point>;
+
 /// What Aurora reads of the world: the sources whose charge it binds, the ice that holds
-/// it, and the Fire it meets.
+/// it, the Fire it meets, and optional prevailing wind for alpine rime transport.
 pub(super) struct Inputs<'a> {
     pub sources: &'a [crate::magic_foundations::Source],
     pub ice: &'a IceGeography,
     pub fire: Option<&'a CraftProduct>,
+    pub wind: Option<WindFn<'a>>,
 }
 pub(super) fn gather(
     g: &Ground<'_>,
@@ -104,12 +111,12 @@ pub(super) fn gather(
         .collect();
     let iced = union(g.k(), &living)?;
     for &(body, hold) in &bodies {
-        let charge = Charge::of(g, body, hold, c)?;
+        let charge = Charge::of(g, body, hold, i.wind, c)?;
         if body.kind == "relict-icefield" {
             relict(g, body, charge, iced.as_ref(), &mut out)?;
         } else {
             charged(g, body, charge, &mut out)?;
-            rime(g, body, charge, c, iced.as_ref(), &mut out)?;
+            rime(g, body, charge, (i.wind, iced.as_ref()), c, &mut out)?;
         }
     }
     if let Some(fire) = i.fire {
@@ -142,11 +149,23 @@ impl Charge {
         g: &Ground<'_>,
         body: &HydroFeature,
         hold: f64,
+        wind: Option<WindFn<'_>>,
         c: &CraftControls,
     ) -> Result<Self, String> {
         let heart = crate::spatial::xy(g.k().interior_position(&body.geometry)?);
-        let air = g.site(heart)?.climate;
-        let caught = air.aurora_potential * c.strength * (CATCH[0] + CATCH[1] * hold);
+        let site = g.site(heart)?;
+        let air = site.climate;
+        // High-altitude glaciers and snowfields catch additional sky-charge from thin alpine air
+        // and ridge winds even at mid-latitudes; active ice persisting at high elevation always
+        // carries a non-zero alpine cold factor.
+        let wind_speed = wind
+            .and_then(|w| w(heart))
+            .map_or(0., |v| v[0].hypot(v[1]));
+        let cold_factor = ((13. - air.temperature_c) / 18.).clamp(0.25, 1.);
+        let alpine_boost = ((site.height - 1_100.) / 1_800.).clamp(0., 0.75) * cold_factor
+            + ((wind_speed - 5.) / 12.).clamp(0., 0.4) * cold_factor;
+        let sky = (air.aurora_potential + alpine_boost).clamp(0., 1.4);
+        let caught = sky * c.strength * (CATCH[0] + CATCH[1] * hold);
         let warm = (air.temperature_c / WARMEST_C).clamp(0., 1.);
         Ok(Self {
             kept: caught * hold * (1. - WARM_LOSS * warm),
@@ -185,10 +204,14 @@ fn charged(
         return Ok(());
     }
     let k = g.k();
+    let body_scale = k.area(&body.geometry)?.sqrt();
+    let strip_m = (body_scale * 0.14)
+        .min(MELT_STRIP_M)
+        .max(g.mesh_m() * 1.2);
     let strip = shore(
         k,
         &body.geometry,
-        &|_, _| MELT_STRIP_M,
+        &|_, _| strip_m,
         false,
         &g.edge("melt lines"),
     )?;
@@ -200,7 +223,7 @@ fn charged(
             kind: LandscapeKind::MeltLine,
             geometry,
             strength: charge.kept.min(1.),
-            reach_m: MELT_STRIP_M,
+            reach_m: strip_m,
         });
     }
     Ok(())
@@ -211,23 +234,37 @@ fn rime(
     g: &Ground<'_>,
     body: &HydroFeature,
     charge: Charge,
+    env: (Option<WindFn<'_>>, Option<&Geometry>),
     c: &CraftControls,
-    iced: Option<&Geometry>,
     out: &mut CraftProduct,
 ) -> Result<(), String> {
+    let (wind, iced) = env;
     if charge.drained <= RIME {
         return Ok(());
     }
     let k = g.k();
-    let reach_m = (DRAIN_FADE_M * (charge.drained / RIME).ln() * c.extent).min(DRAIN_REACH_M);
+    let body_scale = k.area(&body.geometry)?.sqrt().max(g.mesh_m() * 2.);
+    let physical_reach = (DRAIN_FADE_M * (charge.drained / RIME).ln() * c.extent)
+        .min(DRAIN_REACH_M)
+        .min(body_scale * 2.5);
+    let reach_m = physical_reach.max(g.mesh_m() * 2.5);
     let edge = g.rim(&body.geometry)?;
     let carry = Carry {
         reach_m,
         step_m: g.mesh_m() / 2.,
-        width_m: 2. * g.mesh_m(),
+        width_m: (2. * g.mesh_m()).max(reach_m * 0.14),
         spread: 0.3,
     };
-    let colder = |p: Point| down_the_cold(g, p);
+    let colder = |p: Point| {
+        let cold = down_the_cold(g, p)?;
+        let blown = wind.and_then(|w| downwind(w, p));
+        Ok(match (cold, blown) {
+            (Some(a), Some(b)) => unit([a[0] * 0.55 + b[0] * 0.45, a[1] * 0.55 + b[1] * 0.45]),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        })
+    };
     let Some(run) = plume(k, &edge, &colder, carry, &g.edge("rime ground"))? else {
         return Ok(());
     };

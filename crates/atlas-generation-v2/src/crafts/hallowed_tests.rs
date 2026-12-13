@@ -219,12 +219,15 @@ fn temple_domain_border_wards_scale_smoothly_with_strength() {
         )
     });
     let g = Ground::new(&d, 3, d.spacing).unwrap();
-    let border = Geometry::LineString {
-        coordinates: vec![
-            Position::XY([120_000., 160_000.]),
-            Position::XY([280_000., 160_000.]),
-        ],
-    };
+    let border = (
+        Id::from_name("temple-border"),
+        Geometry::LineString {
+            coordinates: vec![
+                Position::XY([120_000., 160_000.]),
+                Position::XY([280_000., 160_000.]),
+            ],
+        },
+    );
     let run = |strength: f64| {
         keep(
             &g,
@@ -262,5 +265,66 @@ fn temple_domain_border_wards_scale_smoothly_with_strength() {
         "higher strength must widen border ward: high={:.0} vs mid={:.0}",
         area(&high),
         area(&mid)
+    );
+}
+
+#[test]
+fn off_map_parent_ward_still_weakens_refined_child_crafts() {
+    let k = NativeGeos::new(0.01).unwrap();
+    let d = domain(&k, |p| {
+        site(
+            p,
+            200.,
+            HydroClimate {
+                temperature_c: 12.,
+                rainfall_mm_year: 700.,
+                ..Default::default()
+            },
+        )
+    });
+    let g = Ground::new(&d, 3, d.spacing).unwrap();
+    let ward_id = Id::from_name("off-map-vowed-city-ward");
+    let parent_ward = CraftProduct {
+        landscapes: vec![Landscape {
+            id: ward_id,
+            source: Id::from_name("off-map-city"),
+            carrier: Id::from_name("off-map-city"),
+            kind: LandscapeKind::WardInterior,
+            geometry: rectangle(Bounds(80_000., 120_000., 220_000., 220_000.)),
+            strength: 0.9,
+            reach_m: 30_000.,
+        }],
+        ..Default::default()
+    };
+    let rival_fire = CraftProduct {
+        landscapes: vec![Landscape {
+            id: Id::from_name("child-fire"),
+            source: Id::from_name("fire-src"),
+            carrier: Id::from_name("fire-src"),
+            kind: LandscapeKind::ActiveVein,
+            geometry: rectangle(Bounds(140_000., 140_000., 200_000., 200_000.)),
+            strength: 0.8,
+            reach_m: 15_000.,
+        }],
+        ..Default::default()
+    };
+    let out = keep_with_parent(
+        &g,
+        &Inputs {
+            practices: &[],
+            settlements: &[],
+            ways: &[],
+            borders: &[],
+            earlier: &[&rival_fire],
+        },
+        &CraftControls::default(),
+        Some(&parent_ward),
+    )
+    .unwrap();
+    assert!(
+        out.meetings
+            .iter()
+            .any(|m| m.reaction == Reaction::Warded && m.second == ward_id),
+        "inherited off-map vowed-city ward must still produce Warded meetings on child crafts"
     );
 }

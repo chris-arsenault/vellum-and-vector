@@ -180,17 +180,42 @@ function PublishedSocialFields({
     </details>
   );
 }
+function magicalOverlay(map: PublishedStyleContext["map"]) {
+  return (
+    map.layers.find((layer) => layer.id === "magic:intensity") ??
+    map.layers.find((layer) => layer.id === "magic:dominance") ??
+    map.layers.find((layer) => layer.id.startsWith("magic:")) ??
+    map.layers.find((layer) => layer.id === "raster:finalSurface") ??
+    map.layers.find((layer) => layer.id.startsWith("raster:magic:"))
+  );
+}
+function magicalPresetStyles(styles: PublishedStyleContext["value"]["styles"]) {
+  return styles.map((style) => {
+    const family = style.layerId.replace(/^vector:/, "");
+    if (family === "magic") return { ...style, visible: true, labels: true, opacity: 1 };
+    if (family === "landmasses") return { ...style, visible: true, labels: false, opacity: 0.45 };
+    return { ...style, visible: false, labels: false };
+  });
+}
 function applyPreset({ map, value, change }: PublishedStyleContext, preset: string) {
   const overlay =
     preset === "cultural"
       ? map.layers.find((layer) => layer.id.startsWith("raster:culture:"))
       : preset === "magical"
-        ? (map.layers.find((layer) => layer.id === "raster:finalSurface") ??
-          map.layers.find((layer) => layer.id.startsWith("raster:magic:")))
+        ? magicalOverlay(map)
         : undefined;
+  const baseStyles = publishedStyles(map, preset);
+  const styles = preset === "magical" ? magicalPresetStyles(baseStyles) : baseStyles;
+  const field = overlay
+    ? {
+        ...defaultFieldStyle(overlay.id),
+        palette: overlay.id === "magic:intensity" ? ("magma" as const) : ("viridis" as const),
+        opacity: overlay.id.startsWith("magic:") ? 0.5 : 0.65,
+      }
+    : null;
   change({
     ...value,
-    styles: publishedStyles(map, preset),
-    raster: { ...value.raster, fields: overlay ? [defaultFieldStyle(overlay.id)] : [] },
+    styles,
+    raster: { ...value.raster, fields: field ? [field] : [] },
   });
 }

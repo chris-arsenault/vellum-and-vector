@@ -225,7 +225,9 @@ impl SpatialItem for Source {
         self.id
     }
     fn item_bounds(&self) -> Bounds {
-        geometry_bounds(&self.geometry)
+        let b = geometry_bounds(&self.geometry);
+        let pad = self.radius_m.max(0.);
+        Bounds(b.0 - pad, b.1 - pad, b.2 + pad, b.3 + pad)
     }
 }
 
@@ -274,7 +276,9 @@ impl SpatialItem for Landscape {
         self.id
     }
     fn item_bounds(&self) -> Bounds {
-        geometry_bounds(&self.geometry)
+        let b = geometry_bounds(&self.geometry);
+        let pad = self.reach_m.max(0.);
+        Bounds(b.0 - pad, b.1 - pad, b.2 + pad, b.3 + pad)
     }
 }
 
@@ -285,6 +289,8 @@ struct CraftMeta {
     changes: Vec<WorldChange>,
     earthworks: Vec<Amendment>,
     tears: Vec<Tear>,
+    #[serde(default)]
+    local_sites: Vec<crate::crafts::LocalSite>,
     notices: BTreeMap<Id, String>,
 }
 
@@ -299,6 +305,7 @@ pub fn write_craft(
         changes: c.changes.clone(),
         earthworks: c.earthworks.clone(),
         tears: c.tears.clone(),
+        local_sites: c.local_sites.clone(),
         notices: c.notices.clone(),
     };
     SpatialSet::from_items_with_meta(c.landscapes.clone(), &meta)?.write_to(store, key)?;
@@ -323,6 +330,7 @@ pub fn load_craft(
         changes: meta.changes,
         earthworks: meta.earthworks,
         tears: meta.tears,
+        local_sites: meta.local_sites,
         notices: meta.notices,
     })
 }

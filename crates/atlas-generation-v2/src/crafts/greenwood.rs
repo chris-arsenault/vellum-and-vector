@@ -146,9 +146,11 @@ impl<'a> Rooting<'a> {
             .map(|r| r.geometry.clone())
             .collect();
         barriers.extend(i.water.lakes.iter().map(|w| w.geometry.clone()));
-        let reach = g.mesh_m();
         let mut banks = vec![];
         for r in i.water.reaches.iter().filter(|r| r.perennial) {
+            // Size riparian rooting corridors from physical river width + floodplain floor
+            // rather than collapsing with grid resolution.
+            let reach = (r.width_m * 14.).max(g.mesh_m() * 0.75).max(1_200.);
             banks.extend(corridor(
                 k,
                 &r.geometry,

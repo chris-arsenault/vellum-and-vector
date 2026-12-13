@@ -29,10 +29,9 @@ mod tests;
 const FRACTURE_REACH_PER_C: f64 = 15_000.;
 /// The turns a growing fracture weighs at each step, in radians.
 const FRACTURE_FAN: [f64; 5] = [-0.6, -0.3, 0., 0.3, 0.6];
-/// The chance a fracture forks at a step of a third of the map's terrain reading, how
-/// much of its remaining reach a fork takes with it, and the most fractures one vein
-/// opens.
-const FORK_CHANCE: f64 = 0.06;
+/// Expected forks per physical metre of fracture (scale-invariant across zoom levels),
+/// share of remaining reach a fork takes, and a safety ceiling on fracture branches.
+const FORK_RATE_PER_M: f64 = 0.06 / 10_000.;
 const FORK_REACH: f64 = 0.6;
 const MOST_FRACTURES: usize = 24;
 /// Metres warmth carries out from a fracture through ordinary rock before it falls to a
@@ -367,6 +366,7 @@ fn fractures(
             )
         })
         .collect();
+    let fork_prob = 1. - (-reach * FORK_RATE_PER_M).exp();
     let mut courses = vec![];
     let mut n = 0.;
     while let Some((mut walker, steps)) = growing.pop_front() {
@@ -377,9 +377,10 @@ fn fractures(
         let course = walker
             .walk(&stride, whims, n, steps, reach, worth)
             .map_err(|e| e.to_string())?;
-        // Each step may open a fork that carries on with part of what is left.
+        // Each step may open a fork at a constant physical rate per kilometre regardless of
+        // mesh spacing, carrying on with part of the remaining reach.
         for (s, p) in course.iter().enumerate().skip(1) {
-            if draw.happens([n, s as f64], FORK_CHANCE) {
+            if draw.happens([n, s as f64], fork_prob) {
                 let side = if draw.happens([s as f64, n], 0.5) {
                     1.
                 } else {

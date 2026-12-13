@@ -828,7 +828,8 @@ pub fn write_pending(
                 published_seam(&map),
             )?,
         )?;
-        publish_climate(store, files, &map, g, grid, coverage.as_deref())
+        publish_climate(store, files, &map, g, grid, coverage.as_deref())?;
+        publish_magic(store, files, &map, g, grid, (k, draft.footprint.as_ref()))
     })();
     if result.is_err() {
         let _ = store.discard(reference);
@@ -885,6 +886,398 @@ fn publish_climate(
         crate::authored_maps::publish_raster(store, files, map, encoded, &id, &name, "Climate")?;
     }
     Ok(())
+}
+
+/// Publish magic field rasters (`magic:dominance`, `magic:intensity`, and per-craft intensity
+/// bands) whenever any magical craft has run, so magic is immediately inspectable as an overlay
+/// at World, Country, Province, and City scale.
+fn publish_magic(
+    store: &mut dyn MapAccess,
+    files: &MapFiles,
+    map: &MapDescriptor,
+    g: &Geology,
+    grid: RasterGrid,
+    spatial: (&dyn SpatialKernel, Option<&atlas_map::RegionGeometry>),
+) -> io::Result<()> {
+    let (k, footprint) = spatial;
+    use atlas_generation_v2::{
+        crafts::{
+            AuroraCraft, BarrowCraft, CraftProduct, FireCraft, GreenwoodCraft, HallowedCraft,
+            PressureCraft, SaltCraft, VeilCraft,
+        },
+        geography::Owned,
+    };
+    use atlas_map::{Category, DisplayUnit, RasterBand};
+
+    const CRAFTS: [(&str, &str, &str, i32); 7] = [
+        ("fire", "Fire magic", "#d96b27", 1),
+        ("aurora", "Aurora magic", "#3fd9b5", 2),
+        ("pressure", "Pressure magic", "#3c629c", 3),
+        ("salt", "Salt magic", "#d9c88c", 4),
+        ("greenwood", "Greenwood magic", "#3e8c4b", 5),
+        ("veil", "Veil magic", "#945bc4", 6),
+        ("hallowed", "Hallowed magic", "#e8d084", 7),
+    ];
+
+    let groups: [Vec<&CraftProduct>; 7] = [
+        FireCraft::get(g).into_iter().map(|c| &c.0).collect(),
+        AuroraCraft::get(g).into_iter().map(|c| &c.0).collect(),
+        PressureCraft::get(g).into_iter().map(|c| &c.0).collect(),
+        SaltCraft::get(g)
+            .into_iter()
+            .map(|c| &c.0)
+            .chain(BarrowCraft::get(g).into_iter().map(|c| &c.0))
+            .collect(),
+        GreenwoodCraft::get(g).into_iter().map(|c| &c.0).collect(),
+        VeilCraft::get(g).into_iter().map(|c| &c.0).collect(),
+        HallowedCraft::get(g).into_iter().map(|c| &c.0).collect(),
+    ];
+    let has_magic = groups.iter().flatten().any(|p| {
+        !p.landscapes.is_empty() || !p.meetings.is_empty() || !p.local_sites.is_empty()
+    });
+    if !has_magic {
+        return Ok(());
+    }
+
+    let mgrid = RasterGrid {
+        width: grid.width.min(256),
+        height: grid.height.min(256),
+        bounds: grid.bounds,
+    };
+    let n = mgrid.width as usize * mgrid.height as usize;
+    let mut pts = Vec::with_capacity(n);
+    let mask = coverage(footprint, mgrid, k, &mut pts)?;
+    let span_m = (mgrid.bounds.2 - mgrid.bounds.0)
+        .abs()
+        .min((mgrid.bounds.3 - mgrid.bounds.1).abs())
+        .max(1.);
+    let cell_m = span_m / f64::from(mgrid.width.min(mgrid.height).max(1));
+
+    let mut per_craft: [Vec<f64>; 7] = std::array::from_fn(|_| vec![0.0; n]);
+    let mut total = vec![0.0f64; n];
+    let mut dominant = vec![0i32; n];
+
+    for (ci, prods) in groups.iter().enumerate() {
+        let mut canvas = MagicCanvas {
+            field: &mut per_craft[ci],
+            grid: mgrid,
+            mask: mask.as_deref(),
+        };
+        for prod in prods {
+            for site in &prod.local_sites {
+                let strength = site.strength.clamp(0.18, 1.0);
+                let halo = site.reach_m.clamp(cell_m * 1.2, span_m * 0.04);
+                canvas.splat_geometry(k, &site.geometry, halo, strength)?;
+            }
+            for land in &prod.landscapes {
+                let strength = land.strength.clamp(0.15, 1.0);
+                let halo = land.reach_m.clamp(cell_m * 1.2, span_m * 0.05);
+                canvas.splat_geometry(k, &land.geometry, halo, strength)?;
+            }
+            for meet in &prod.meetings {
+                let strength = meet.strength.clamp(0.2, 1.0);
+                let halo = cell_m * 1.5;
+                canvas.splat_geometry(k, &meet.geometry, halo, strength)?;
+            }
+        }
+        smooth_field(&mut per_craft[ci], mgrid, mask.as_deref());
+        let code = CRAFTS[ci].3;
+        for i in 0..n {
+            if per_craft[ci][i] > total[i] {
+                total[i] = per_craft[ci][i];
+                dominant[i] = code;
+            }
+        }
+    }
+
+    let max_total = total.iter().copied().fold(0.0f64, f64::max);
+    if max_total <= 0.01 {
+        return Ok(());
+    }
+
+    // 1. Categorical dominant craft overlay (each craft in its lore colour; non-magical ground transparent).
+    let categories: Vec<Category> = CRAFTS
+        .iter()
+        .enumerate()
+        .map(|(ci, (_, name, color, code))| Category {
+            value: *code,
+            label: (*name).into(),
+            color: Some((*color).into()),
+            surface: None,
+            present: dominant.contains(code) || per_craft[ci].iter().any(|&v| v > 0.04),
+            soluble: None,
+        })
+        .collect();
+    let dom_def = RasterBand {
+        id: "dominance".into(),
+        name: "Dominant magic craft".into(),
+        unit: "craft".into(),
+        display: DisplayUnit {
+            unit: "craft".into(),
+            factor: 1.,
+        },
+        nodata: Some(0.),
+        categories,
+        range: Some((1., 7.)),
+    };
+    let dom_encoded = atlas_publication::heightmap::encode_field(
+        mgrid,
+        published_seam(map),
+        dom_def,
+        |i| (total[i] >= 0.04 && dominant[i] > 0).then(|| f64::from(dominant[i])),
+    )?;
+    crate::authored_maps::publish_raster(
+        store,
+        files,
+        map,
+        dom_encoded,
+        "magic:dominance",
+        "Dominant magic craft",
+        "Magic",
+    )?;
+
+    // 2. Combined continuous intensity overlay.
+    let int_def = RasterBand {
+        id: "intensity".into(),
+        name: "Magical field intensity".into(),
+        unit: "strength".into(),
+        display: DisplayUnit {
+            unit: "strength".into(),
+            factor: 1.,
+        },
+        nodata: Some(-1.),
+        categories: vec![],
+        range: Some((0., max_total.max(0.25))),
+    };
+    let int_encoded = atlas_publication::heightmap::encode_field(
+        mgrid,
+        published_seam(map),
+        int_def,
+        |i| (total[i] >= 0.02).then_some(total[i]),
+    )?;
+    crate::authored_maps::publish_raster(
+        store,
+        files,
+        map,
+        int_encoded,
+        "magic:intensity",
+        "Magical field intensity",
+        "Magic",
+    )?;
+
+    // 3. Per-craft intensity overlays for every craft present on this map.
+    for (ci, (slug, name, _, _)) in CRAFTS.iter().enumerate() {
+        let field = &per_craft[ci];
+        let max_c = field.iter().copied().fold(0.0f64, f64::max);
+        if max_c <= 0.02 {
+            continue;
+        }
+        let def = RasterBand {
+            id: (*slug).into(),
+            name: (*name).into(),
+            unit: "strength".into(),
+            display: DisplayUnit {
+                unit: "strength".into(),
+                factor: 1.,
+            },
+            nodata: Some(-1.),
+            categories: vec![],
+            range: Some((0., max_c.max(0.25))),
+        };
+        let encoded = atlas_publication::heightmap::encode_field(
+            mgrid,
+            published_seam(map),
+            def,
+            |i| (field[i] >= 0.02).then_some(field[i]),
+        )?;
+        crate::authored_maps::publish_raster(
+            store,
+            files,
+            map,
+            encoded,
+            &format!("magic:{slug}"),
+            name,
+            "Magic",
+        )?;
+    }
+    Ok(())
+}
+
+struct MagicCanvas<'a> {
+    field: &'a mut [f64],
+    grid: RasterGrid,
+    mask: Option<&'a [bool]>,
+}
+
+impl MagicCanvas<'_> {
+    fn splat_disk(&mut self, center: [f64; 2], reach_m: f64, strength: f64) {
+        let b = self.grid.bounds;
+        let w = (b.2 - b.0).max(1.);
+        let h = (b.3 - b.1).max(1.);
+        let cutoff = reach_m * 2.2;
+        let col0 =
+            (((center[0] - cutoff - b.0) / w) * f64::from(self.grid.width)).floor() as isize;
+        let col1 = (((center[0] + cutoff - b.0) / w) * f64::from(self.grid.width)).ceil() as isize;
+        let row0 =
+            ((1. - (center[1] + cutoff - b.1) / h) * f64::from(self.grid.height)).floor() as isize;
+        let row1 =
+            ((1. - (center[1] - cutoff - b.1) / h) * f64::from(self.grid.height)).ceil() as isize;
+        let c0 = col0.clamp(0, self.grid.width as isize - 1) as usize;
+        let c1 = col1.clamp(0, self.grid.width as isize - 1) as usize;
+        let r0 = row0.clamp(0, self.grid.height as isize - 1) as usize;
+        let r1 = row1.clamp(0, self.grid.height as isize - 1) as usize;
+        let inv2 = 0.5 / (reach_m * reach_m).max(1.);
+        for r in r0..=r1 {
+            let y = b.1 + (1. - (r as f64 + 0.5) / f64::from(self.grid.height)) * h;
+            let dy = y - center[1];
+            for c in c0..=c1 {
+                let idx = r * self.grid.width as usize + c;
+                if self.mask.is_some_and(|m| !m[idx]) {
+                    continue;
+                }
+                let x = b.0 + ((c as f64 + 0.5) / f64::from(self.grid.width)) * w;
+                let d2 = (x - center[0]).powi(2) + dy * dy;
+                if d2 <= cutoff * cutoff {
+                    let v = strength * (-d2 * inv2).exp();
+                    if v > self.field[idx] {
+                        self.field[idx] = v;
+                    }
+                }
+            }
+        }
+    }
+
+    fn splat_geometry(
+        &mut self,
+        k: &dyn SpatialKernel,
+        geom: &Geometry,
+        halo_m: f64,
+        strength: f64,
+    ) -> io::Result<()> {
+        match geom {
+            Geometry::Point { coordinates } => {
+                let [x, y, _] = coordinates.coordinates();
+                self.splat_disk([x, y], halo_m, strength);
+            }
+            Geometry::LineString { coordinates } => {
+                self.splat_polyline(coordinates, halo_m, strength);
+            }
+            Geometry::MultiLineString { coordinates } => {
+                for line in coordinates {
+                    self.splat_polyline(line, halo_m, strength);
+                }
+            }
+            Geometry::Polygon { .. } | Geometry::MultiPolygon { .. } => {
+                let gb = k.bounds(geom).map_err(io::Error::other)?;
+                let b = self.grid.bounds;
+                let w = (b.2 - b.0).max(1.);
+                let h = (b.3 - b.1).max(1.);
+                if gb.2 < b.0 || gb.0 > b.2 || gb.3 < b.1 || gb.1 > b.3 {
+                    return Ok(());
+                }
+                let prepared = k.prepare_area(geom).map_err(io::Error::other)?;
+                let c0 = (((gb.0 - b.0) / w) * f64::from(self.grid.width))
+                    .floor()
+                    .clamp(0., f64::from(self.grid.width - 1)) as usize;
+                let c1 = (((gb.2 - b.0) / w) * f64::from(self.grid.width))
+                    .ceil()
+                    .clamp(0., f64::from(self.grid.width - 1)) as usize;
+                let r0 = ((1. - (gb.3 - b.1) / h) * f64::from(self.grid.height))
+                    .floor()
+                    .clamp(0., f64::from(self.grid.height - 1)) as usize;
+                let r1 = ((1. - (gb.1 - b.1) / h) * f64::from(self.grid.height))
+                    .ceil()
+                    .clamp(0., f64::from(self.grid.height - 1)) as usize;
+                for r in r0..=r1 {
+                    let y = b.1 + (1. - (r as f64 + 0.5) / f64::from(self.grid.height)) * h;
+                    for c in c0..=c1 {
+                        let idx = r * self.grid.width as usize + c;
+                        if self.mask.is_some_and(|m| !m[idx]) || self.field[idx] >= strength {
+                            continue;
+                        }
+                        let x = b.0 + ((c as f64 + 0.5) / f64::from(self.grid.width)) * w;
+                        let pt = Geometry::Point {
+                            coordinates: Position::XY([x, y]),
+                        };
+                        if prepared.covers(&pt).map_err(io::Error::other)? {
+                            self.field[idx] = strength;
+                        }
+                    }
+                }
+            }
+            Geometry::MultiPoint { coordinates } => {
+                for pos in coordinates {
+                    let [x, y, _] = pos.coordinates();
+                    self.splat_disk([x, y], halo_m, strength);
+                }
+            }
+            Geometry::GeometryCollection { geometries } => {
+                for child in geometries {
+                    self.splat_geometry(k, child, halo_m, strength)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn splat_polyline(&mut self, line: &[Position], halo_m: f64, strength: f64) {
+        let step = (halo_m * 0.7).max(1.);
+        for pair in line.windows(2) {
+            let [x0, y0, _] = pair[0].coordinates();
+            let [x1, y1, _] = pair[1].coordinates();
+            let dist = (x1 - x0).hypot(y1 - y0);
+            let n = (dist / step).ceil().max(1.) as usize;
+            for i in 0..=n {
+                let t = i as f64 / n as f64;
+                self.splat_disk(
+                    [x0 + (x1 - x0) * t, y0 + (y1 - y0) * t],
+                    halo_m,
+                    strength,
+                );
+            }
+        }
+    }
+}
+
+/// Fast separable Gaussian smoothing (`[1, 4, 6, 4, 1] / 16`) so magic field overlays taper
+/// organically like climate and geology fields instead of showing hard pixel stair-steps.
+fn smooth_field(field: &mut [f64], grid: RasterGrid, mask: Option<&[bool]>) {
+    const K: [f64; 5] = [1. / 16., 4. / 16., 6. / 16., 4. / 16., 1. / 16.];
+    let w = grid.width as usize;
+    let h = grid.height as usize;
+    if w < 3 || h < 3 || !field.iter().any(|&v| v > 0.) {
+        return;
+    }
+    let mut tmp = vec![0.0f64; field.len()];
+    for r in 0..h {
+        for c in 0..w {
+            let idx = r * w + c;
+            if mask.is_some_and(|m| !m[idx]) {
+                continue;
+            }
+            let mut acc = 0.;
+            for (ki, &wt) in K.iter().enumerate() {
+                let cc = (c as isize + ki as isize - 2).clamp(0, w as isize - 1) as usize;
+                acc += field[r * w + cc] * wt;
+            }
+            tmp[idx] = acc;
+        }
+    }
+    for r in 0..h {
+        for c in 0..w {
+            let idx = r * w + c;
+            if mask.is_some_and(|m| !m[idx]) {
+                field[idx] = 0.;
+                continue;
+            }
+            let mut acc = 0.;
+            for (ki, &wt) in K.iter().enumerate() {
+                let rr = (r as isize + ki as isize - 2).clamp(0, h as isize - 1) as usize;
+                acc += tmp[rr * w + c] * wt;
+            }
+            field[idx] = acc;
+        }
+    }
 }
 
 #[cfg(test)]

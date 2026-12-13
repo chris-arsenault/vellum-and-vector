@@ -41,8 +41,9 @@ pub(super) fn realize(
     g: &Ground<'_>,
     up: &Upstream<'_>,
     c: &CraftControls,
+    parent: Option<&CraftProduct>,
 ) -> Result<CraftProduct, String> {
-    tear(
+    tear_with_parent(
         g,
         &Inputs {
             fire: up.optional::<FireCraft>()?.map(|x| &x.0),
@@ -52,6 +53,7 @@ pub(super) fn realize(
             greenwood: up.optional::<GreenwoodCraft>()?.map(|x| &x.0),
         },
         c,
+        parent,
     )
 }
 /// The crafts whose meetings can tear space.
@@ -74,10 +76,19 @@ struct Front {
     first: Id,
     second: Id,
 }
+#[cfg(test)]
 pub(super) fn tear(
     g: &Ground<'_>,
     i: &Inputs<'_>,
     c: &CraftControls,
+) -> Result<CraftProduct, String> {
+    tear_with_parent(g, i, c, None)
+}
+pub(super) fn tear_with_parent(
+    g: &Ground<'_>,
+    i: &Inputs<'_>,
+    c: &CraftControls,
+    parent: Option<&CraftProduct>,
 ) -> Result<CraftProduct, String> {
     use LandscapeKind::*;
     let k = g.k();
@@ -103,7 +114,7 @@ pub(super) fn tear(
     };
     let draw = Chance::for_seed(g.seed, "veil survey");
     let mut doors = vec![];
-    for (n, piece) in pieces(all).into_iter().enumerate() {
+    for piece in pieces(all) {
         let mut on = vec![];
         for f in &fronts {
             if k.relation(&f.ground, &piece, Predicate::Intersects)? {
@@ -127,21 +138,47 @@ pub(super) fn tear(
         let heart = crate::spatial::xy(heart);
         let stable = strain >= STABLE;
         let reach_m = if stable { DOOR_REACH_M } else { WILD_REACH_M };
-        // Fronts from one landscape can hold several pieces of strained ground: each tears.
-        let id = Id::v5(first.first, format!("tear {} {n}", first.second).as_bytes());
+        // Quantized-position + cause-stable ID prevents regional duplication and preserves
+        // cross-border parent Door identity even when piece ordering shifts.
+        let inherited_door = parent.and_then(|p| {
+            p.tears.iter().find(|t| {
+                t.partner.is_some()
+                    && (t.point[0] - heart[0]).hypot(t.point[1] - heart[1]) <= DOOR_REACH_M * 1.5
+            })
+        });
+        let id = inherited_door.map_or_else(
+            || {
+                Id::v5(
+                    first.first,
+                    format!(
+                        "tear {} {} {}",
+                        first.second,
+                        (heart[0] / 5_000.).round() as i64,
+                        (heart[1] / 5_000.).round() as i64
+                    )
+                    .as_bytes(),
+                )
+            },
+            |t| t.id,
+        );
         let Some(geometry) = torn(g, &piece, heart, reach_m, "veil tears")? else {
             continue;
         };
-        // Another survey finds the zone's reach shifted, and its ground with it.
+        let inherited_partner = inherited_door.and_then(|t| t.partner);
+        // Another survey finds a wild zone's reach shifted, and its ground with it.
         let shift = 1. - SHIFTING + 2. * SHIFTING * draw.about(&id.to_bytes()).unit([0., 0.]);
-        let alternate = torn(g, &piece, heart, reach_m * shift, "veil survey")?;
+        let alternate = if inherited_partner.is_some() {
+            None
+        } else {
+            torn(g, &piece, heart, reach_m * shift, "veil survey")?
+        };
         out.tears.push(Tear {
             id,
             point: heart,
-            partner: None,
+            partner: inherited_partner,
             alternate,
         });
-        if stable {
+        if stable && inherited_partner.is_none() {
             doors.push(out.tears.len() - 1);
         }
         out.bindings.push(Source {
@@ -160,7 +197,11 @@ pub(super) fn tear(
             id,
             source: Id::v5(id, b"veil opening"),
             carrier: id,
-            kind: LandscapeKind::WildZone,
+            kind: if inherited_partner.is_some() {
+                LandscapeKind::Door
+            } else {
+                LandscapeKind::WildZone
+            },
             geometry,
             strength: (strain / (2. * STABLE)).clamp(0.05, 1.),
             reach_m,

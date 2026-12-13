@@ -205,3 +205,27 @@ it("differentiates major, minor, and stream rivers, seasonal regimes, and lake t
   expect(majorLake.getFill()!.getColor()).not.toBe(pond.getFill()!.getColor());
   expect(saltLake.getStroke()!.getColor()).toBe("#d8d2b2");
 });
+
+it("renders terrain-carved local magic formations with craft colour and readable site title", () => {
+  const magic = { ...layer, layerId: "vector:magic", color: "#c199ee", labels: true };
+  const formation: RenderFeature = {
+    ...river([]),
+    name: "Ember springs 340",
+    kind: "ember-spring",
+    layerId: "magic",
+    geometry: rectangle(1000, 2000, 1400, 2300),
+    attributes: {
+      system: "fire",
+      rule: "spring",
+      title: "Ember spring",
+      scaleTier: "local",
+      nameStatus: "label",
+      reason: "Ember spring shaped by volcano, fault fracture",
+    },
+  };
+  const rendered = featureStyle(formation, magic, 50) as Style;
+  expect(rendered).toBeInstanceOf(Style);
+  expect(rendered.getStroke()?.getColor()).toBe(magicPlacePresentations.spring.color);
+  expect(rendered.getText()?.getText()).toBe("Ember spring");
+  expect(rendered.getZIndex()).toBeGreaterThan(30);
+});

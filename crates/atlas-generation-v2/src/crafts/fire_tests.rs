@@ -250,3 +250,41 @@ fn a_fallen_cores_debris_lies_downwind() {
         (centre - CRATER[0]) / 1e3
     );
 }
+
+/// Distance-based fracture forking keeps branch counts stable instead of exploding as
+/// regional mesh resolution sharpens by 5x.
+#[test]
+fn distance_based_forking_stays_bounded_at_finer_mesh() {
+    let k = NativeGeos::new(0.01).unwrap();
+    let run_mesh = |mesh_m: f64| -> usize {
+        let d = domain(&k);
+        let g = Ground::new(&d, 3, mesh_m).unwrap();
+        let src = source(
+            1,
+            VEIN,
+            15_000.,
+            SourceBody::FracturedRock {
+                warming_c: 5.0,
+                relict: false,
+            },
+        );
+        let wind = |_: Point| Some([5., 0.]);
+        let rock_fn = |_: Point| Ok(None);
+        let inputs = Inputs {
+            sources: std::slice::from_ref(&src),
+            water: &WaterNetwork::default(),
+            ice: &IceGeography::default(),
+            wind: &wind,
+            rock: &rock_fn,
+            faults: &[],
+        };
+        let rock = Rock::new(&g, &inputs).unwrap();
+        fractures(&g, &rock, &src, 5.0).unwrap().len()
+    };
+    let coarse = run_mesh(15_000.);
+    let fine = run_mesh(3_000.);
+    assert!(
+        coarse >= 2 && fine < MOST_FRACTURES,
+        "5x finer mesh ({fine} branches) must not saturate MOST_FRACTURES ({MOST_FRACTURES}) from coarse ({coarse})"
+    );
+}

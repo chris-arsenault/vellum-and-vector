@@ -307,13 +307,22 @@ fn coasts(
         return Ok(());
     };
     if let Some(open) = &sea.open {
-        for (n, landing) in landings(g, rays, open, CRUSH)?.into_iter().enumerate() {
+        for landing in landings(g, rays, open, CRUSH)? {
             let force = strongest(k, rays, &landing)?;
-            let worn_m = WORN_M_PER_FORCE * (force - CRUSH).max(0.) + g.mesh_m();
+            let worn_m = (WORN_M_PER_FORCE * (force - CRUSH).max(0.) + g.mesh_m()).max(1_200.);
             let Some(crushed) = reached(g, land, &landing, worn_m)? else {
                 continue;
             };
-            let id = Id::v5(source, format!("crush shore {n}").as_bytes());
+            let heart = crate::spatial::xy(k.interior_position(&landing)?);
+            let id = Id::v5(
+                source,
+                format!(
+                    "crush shore {} {}",
+                    (heart[0] / 5_000.).round() as i64,
+                    (heart[1] / 5_000.).round() as i64
+                )
+                .as_bytes(),
+            );
             out.changes.push(WorldChange::Coast {
                 cause: id,
                 geometry: crushed.clone(),
@@ -330,12 +339,21 @@ fn coasts(
         }
     }
     if let Some(shelf) = &sea.shelf {
-        for (n, landing) in landings(g, rays, shelf, UPWELLING)?.into_iter().enumerate() {
+        for landing in landings(g, rays, shelf, UPWELLING)? {
             let welling = strongest(k, rays, &landing)?;
             let Some(fogged) = fog(g, land, &landing, welling, wind)? else {
                 continue;
             };
-            let id = Id::v5(source, format!("fog coast {n}").as_bytes());
+            let heart = crate::spatial::xy(k.interior_position(&landing)?);
+            let id = Id::v5(
+                source,
+                format!(
+                    "fog coast {} {}",
+                    (heart[0] / 5_000.).round() as i64,
+                    (heart[1] / 5_000.).round() as i64
+                )
+                .as_bytes(),
+            );
             out.landscapes.push(Landscape {
                 id,
                 source,
@@ -420,10 +438,11 @@ fn fog(
     let k = g.k();
     let starts = g.rim(landing)?;
     let downwind = |p: Point| Ok(downwind(wind, p));
+    let reach_m = (OFFSHORE_M + FOG_FADE_M * (welling / FOG).ln()).min(FOG_REACH_M);
     let carry = Carry {
-        reach_m: (OFFSHORE_M + FOG_FADE_M * (welling / FOG).ln()).min(FOG_REACH_M),
+        reach_m,
         step_m: g.mesh_m() / 2.,
-        width_m: 2. * g.mesh_m(),
+        width_m: (2. * g.mesh_m()).max(reach_m * 0.16),
         spread: 0.3,
     };
     let Some(carried) = plume(k, &starts, &downwind, carry, &g.edge("fog"))? else {

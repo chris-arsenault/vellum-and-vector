@@ -768,11 +768,16 @@ fn draw_origins(
 ) -> Result<(), String> {
     for site in sites {
         // Deep-sea origins are founded only on worlds. Smaller inherited regions can reveal
-        // geological origins whose local feature evidence did not exist at the parent scale.
+        // geological, arid-basin, and high-altitude origins whose local feature evidence did
+        // not exist at the parent scale.
         if t.parent.is_some() && {
             !matches!(
                 site.kind,
-                SourceKind::FireVein | SourceKind::FallenCore | SourceKind::GreenwoodAquifer
+                SourceKind::FireVein
+                    | SourceKind::FallenCore
+                    | SourceKind::GreenwoodAquifer
+                    | SourceKind::SaltBasin
+                    | SourceKind::AuroraSupply
             ) || t.parent.as_ref().is_some_and(|p| {
                 p.structure.provinces.iter().any(|s| s.id == site.id)
                     || p.forms.forms.iter().any(|s| s.id == site.id)
@@ -801,14 +806,18 @@ fn refine(g: &Ground<'_>, s: &mut Source, t: &Terrain) -> Result<(), String> {
     if s.pinned {
         return Ok(());
     }
-    // Derive detail along an inherited support in its own coordinates. Neighbouring
-    // selections with different lineage seeds reveal the same crossing.
-    let draw = Chance::named(0, "smaller mineral conduits").about(&s.id.to_bytes());
+    // Derive detail continuously from the map's physical span relative to the source radius.
+    // Neighbouring selections at the same physical scale see identical conduits because the
+    // draw depends only on source identity and physical scale octave, not child lineage.
+    let frame_span = span(t.frame);
+    let scale_ratio = (frame_span / (s.radius_m * 4.).max(1.)).clamp(0.04, 1.0);
+    let scale_octave = (-scale_ratio.log2()).round().max(0.) as i32;
+    let draw = Chance::named(scale_octave, "smaller mineral conduits").about(&s.id.to_bytes());
     if let (SourceBody::ImpactDebris { .. }, Geometry::MultiPoint { coordinates }) =
         (&s.body, &mut s.geometry)
     {
-        let relative = if t.local { 0.09 } else { 0.35 };
-        // The root and parent fan retain their positions. Finer maps resolve nearby fragments.
+        let relative = (0.45 * scale_ratio.powf(0.65)).clamp(0.05, 0.42);
+        // The root and parent fan retain their positions. Finer maps resolve closer fragments.
         for i in 0..6 {
             let d = draw.nth(i);
             let fragment = offset(
@@ -825,17 +834,20 @@ fn refine(g: &Ground<'_>, s: &mut Source, t: &Terrain) -> Result<(), String> {
     if let (SourceBody::FracturedRock { .. }, Geometry::MultiLineString { coordinates }) =
         (&s.body, &mut s.geometry)
     {
-        let Some(axis) = coordinates.first() else {
+        let Some(axis) = coordinates.first().cloned() else {
             return Ok(());
         };
-        let Some(pair) = axis.windows(2).nth(axis.len() / 3) else {
+        if axis.len() < 2 {
             return Ok(());
-        };
-        let a = xy(pair[0]);
-        let b = xy(pair[1]);
+        }
+        let anchor_idx =
+            ((axis.len() - 1) * ((scale_octave as usize % 3) + 1) / 4).min(axis.len() - 2);
+        let a = xy(axis[anchor_idx]);
+        let b = xy(axis[anchor_idx + 1]);
         let anchor = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
-        let bearing = (b[1] - a[1]).atan2(b[0] - a[0]) + draw.between(anchor, [0.4, 1.1]);
-        let reach = (if t.local { 0.08 } else { 0.36 }) * s.radius_m;
+        let sign = if scale_octave % 2 == 0 { 1. } else { -1. };
+        let bearing = (b[1] - a[1]).atan2(b[0] - a[0]) + sign * draw.between(anchor, [0.4, 1.1]);
+        let reach = (0.42 * scale_ratio.powf(0.65)).clamp(0.05, 0.40) * s.radius_m;
         let tip = offset(anchor, bearing, reach);
         if g.land(tip)? && g.land(anchor)? {
             let path = vec![Position::XY(anchor), Position::XY(tip)];

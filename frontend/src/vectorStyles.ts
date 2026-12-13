@@ -1,15 +1,12 @@
 import { cityGroundStyle, outlinedCityRoad } from "./cityGroundStyle";
 import LineString from "ol/geom/LineString.js";
-import { Circle, Fill, RegularShape, Stroke, Style, Text } from "ol/style.js";
+import { Circle, Fill, Stroke, Style, Text } from "ol/style.js";
 import type { LayerStyle } from "./types";
 import type { RenderFeature } from "./renderFeature";
 import type { Style as SymbolStyle, Symbolizer, WellKnownName } from "geostyler-style";
-import {
-  magicPlacePresentation,
-  magicPlacePresentations,
-  type MagicPlaceSymbol,
-} from "./geographySurfaces";
+import { magicPlacePresentations, type MagicPlaceSymbol } from "./geographySurfaces";
 import { kindFamilies } from "./biomePresentation";
+import { magicPlaceStyle } from "./magicStyles";
 import { settlementStyle } from "./settlementStyles";
 import { waterStyle } from "./waterStyles";
 
@@ -116,51 +113,14 @@ export function featureStyle(
           })
         : undefined,
     });
-  if (style.layerId === "magic" && typeof feature.attributes.rule === "string")
-    return magicPlaceStyle(feature, style);
+  const family = layerStyle.layerId.replace(/^vector:/, "");
+  if (family === "magic" && typeof feature.attributes.rule === "string")
+    return magicPlaceStyle(feature, layerStyle);
   return (
     outlinedCityRoad(feature, resolution, style.color, style.labels) ??
     cityGroundStyle(feature, false, style.labels, realScale ? resolution : undefined) ??
     geographicStyle(feature, style, resolution)
   );
-}
-function magicMark(symbol: MagicPlaceSymbol, color: string) {
-  const base = {
-    radius: 6,
-    fill: new Fill({ color }),
-    stroke: new Stroke({ color: "#233638", width: 1.5 }),
-  };
-  switch (symbol) {
-    case "square":
-      return new RegularShape({ ...base, points: 4, angle: Math.PI / 4 });
-    case "diamond":
-      return new RegularShape({ ...base, points: 4, angle: 0 });
-    case "triangle":
-      return new RegularShape({ ...base, points: 3 });
-    case "star":
-      return new RegularShape({ ...base, radius: 7, radius2: 3, points: 5 });
-    case "cross":
-      return new RegularShape({ ...base, points: 4, radius2: 0, angle: 0 });
-    default:
-      return new Circle({ ...base, radius: 5 });
-  }
-}
-/** Generated magic places: colour and mark follow the classification rule, not the layer. */
-function magicPlaceStyle(feature: RenderFeature, style: LayerStyle) {
-  const { color, symbol } = magicPlacePresentation(String(feature.attributes.rule));
-  return new Style({
-    text: style.labels
-      ? new Text({
-          text: feature.name,
-          font: "12px system-ui",
-          fill: new Fill({ color }),
-          stroke: new Stroke({ color: "#203739", width: 3 }),
-        })
-      : undefined,
-    stroke: new Stroke({ color, width: 1.5 }),
-    fill: new Fill({ color: color + "66" }),
-    image: magicMark(symbol, color),
-  });
 }
 function geographicStyle(feature: RenderFeature, style: LayerStyle, resolution: number) {
   const water = waterStyle(feature, style, resolution);

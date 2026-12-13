@@ -43,6 +43,7 @@ pub(super) fn realize(
     g: &Ground<'_>,
     up: &Upstream<'_>,
     c: &CraftControls,
+    parent: Option<&CraftProduct>,
 ) -> Result<CraftProduct, String> {
     let k = g.k();
     let places = up.get::<RegionalPlaces>()?;
@@ -57,7 +58,7 @@ pub(super) fn realize(
     let earlier: Vec<&CraftProduct> = magic.crafts().map(|(_, c)| c).collect();
     let ways = up.get::<RegionalWays>()?;
     // Only the faithful of a vowed faith walk ground holy: their towns, and the bounds
-    // of a domain ruled from their temple.
+    // of a domain ruled from their temple — including when the temple capital lies off-map.
     let vowed = |s: &crate::civilization::Settlement| {
         s.community
             .faiths
@@ -71,17 +72,43 @@ pub(super) fn realize(
         .filter(|s| vowed(s))
         .cloned()
         .collect();
-    let borders: Vec<Geometry> = up
+    let in_frame_settlements: std::collections::BTreeSet<Id> =
+        settlements.centers.iter().map(|s| s.id).collect();
+    let parent_wards: Vec<&Landscape> = parent
+        .into_iter()
+        .flat_map(|p| p.landscapes.iter())
+        .filter(|l| l.kind == LandscapeKind::WardInterior)
+        .collect();
+    let borders: Vec<(Id, Geometry)> = up
         .get::<Realms>()?
         .polities
         .iter()
         .filter(|p| {
-            p.form == crate::civilization::Form::TempleDomain
-                && keepers.iter().any(|s| s.id == p.capital)
+            if p.form != crate::civilization::Form::TempleDomain {
+                return false;
+            }
+            if keepers
+                .iter()
+                .any(|s| s.id == p.capital || p.seats.contains(&s.id))
+            {
+                return true;
+            }
+            // If the temple capital sits off-map, retain its maintained border when a parent
+            // ward already held this polity's border or any vowed faith exists in the world.
+            !in_frame_settlements.contains(&p.capital)
+                && (parent_wards
+                    .iter()
+                    .any(|w| w.source == Id::v5(p.id, b"kept border") || w.carrier == p.id)
+                    || cultures.faiths.iter().any(|f| f.vow))
         })
-        .filter_map(|p| k.boundary(&p.territory).ok().flatten())
+        .filter_map(|p| {
+            k.boundary(&p.territory)
+                .ok()
+                .flatten()
+                .map(|b| (Id::v5(p.id, b"kept border"), b))
+        })
         .collect();
-    keep(
+    keep_with_parent(
         g,
         &Inputs {
             practices: &practices,
@@ -91,6 +118,7 @@ pub(super) fn realize(
             earlier: &earlier,
         },
         c,
+        parent,
     )
 }
 /// What Hallowed grows from: sanctuaries, settlements, the routes walked between them and
@@ -99,17 +127,50 @@ pub(super) struct Inputs<'a> {
     pub practices: &'a [Practice],
     pub settlements: &'a [crate::civilization::Settlement],
     pub ways: &'a [crate::civilization::Way],
-    pub borders: &'a [Geometry],
+    pub borders: &'a [(Id, Geometry)],
     pub earlier: &'a [&'a CraftProduct],
 }
+#[cfg(test)]
 pub(super) fn keep(
     g: &Ground<'_>,
     i: &Inputs<'_>,
     c: &CraftControls,
 ) -> Result<CraftProduct, String> {
+    keep_with_parent(g, i, c, None)
+}
+pub(super) fn keep_with_parent(
+    g: &Ground<'_>,
+    i: &Inputs<'_>,
+    c: &CraftControls,
+    parent: Option<&CraftProduct>,
+) -> Result<CraftProduct, String> {
     let mut out = CraftProduct::default();
-    let wards = wards(g, i, c, &mut out)?;
-    hold_back(g, i.earlier, &wards, &mut out)?;
+    let mut all_wards = wards(g, i, c, &mut out)?;
+    // Retain off-map vowed-city wards that cross into this region so they still weaken
+    // refined child crafts and seal regional Doors inside them.
+    if let Some(parent) = parent {
+        let own_ids: std::collections::BTreeSet<Id> = all_wards.iter().map(|w| w.id).collect();
+        for old in parent
+            .landscapes
+            .iter()
+            .filter(|l| l.kind == LandscapeKind::WardInterior && !own_ids.contains(&l.id))
+        {
+            if let Some(ground) = g.d.clip(&old.geometry)? {
+                let rim_id = Id::v5(old.id, b"rim");
+                let rim = parent
+                    .landscapes
+                    .iter()
+                    .find(|l| l.id == rim_id)
+                    .and_then(|l| g.d.clip(&l.geometry).ok().flatten());
+                all_wards.push(Ward {
+                    id: old.id,
+                    ground,
+                    rim,
+                });
+            }
+        }
+    }
+    hold_back(g, i.earlier, &all_wards, &mut out)?;
     for p in i.practices {
         out.bindings.push(crate::magic_foundations::Source {
             id: p.id,
@@ -237,13 +298,13 @@ fn borders(g: &Ground<'_>, i: &Inputs<'_>, c: &CraftControls) -> Result<Vec<Held
     if level < WARD {
         return Ok(vec![]);
     }
-    let width = holds(level, c.extent).max(g.mesh_m());
+    let width = holds(level, c.extent).max(g.mesh_m()).max(1_500.);
     let mut out = vec![];
-    for (n, b) in i.borders.iter().enumerate() {
+    for (cause, b) in i.borders {
         let kept = corridor(g.k(), b, &|_, _| width, &g.edge("hallowed ground"))?;
         if let Some(ground) = kept.map(|s| g.ashore(&s)).transpose()?.flatten() {
             out.push(Held {
-                cause: Id::v5(Id::NIL, format!("kept border {n}").as_bytes()),
+                cause: *cause,
                 level,
                 ground,
             });
@@ -268,7 +329,7 @@ fn wards(
         return Ok(vec![]);
     };
     let mut wards = vec![];
-    for (n, ward) in pieces(all).into_iter().enumerate() {
+    for ward in pieces(all) {
         let mut strongest: Option<(Id, f64)> = None;
         for h in &held {
             if k.relation(&h.ground, &ward, Predicate::Intersects)?
@@ -280,8 +341,16 @@ fn wards(
         let Some((cause, level)) = strongest else {
             continue;
         };
-        // One centre's ground can lie in pieces across water: each is a ward.
-        let id = Id::v5(cause, format!("ward {n}").as_bytes());
+        let heart = crate::spatial::xy(k.interior_position(&ward)?);
+        let id = Id::v5(
+            cause,
+            format!(
+                "ward {} {}",
+                (heart[0] / 5_000.).round() as i64,
+                (heart[1] / 5_000.).round() as i64
+            )
+            .as_bytes(),
+        );
         out.landscapes.push(Landscape {
             id,
             source: cause,

@@ -725,6 +725,18 @@ fn record_layer_feature(
                 .and_then(Value::as_str)
                 .unwrap_or(&feature.kind);
             format!("{status}:{order}")
+        } else if layer == "magic" {
+            let system = feature
+                .attributes
+                .get("system")
+                .and_then(Value::as_str)
+                .unwrap_or("magic");
+            let reach = feature
+                .attributes
+                .get("reachMetres")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.);
+            format!("{system}:{}:{reach:.0}", feature.kind)
         } else {
             feature.kind.clone()
         };
@@ -763,6 +775,13 @@ fn layer_pictures(
                     draw_hydrology_feature(&mut canvas, kind, geometry);
                 }
             }
+            let path = directory.join(format!("layer-{id}.png"));
+            canvas.save(&path)?;
+            written.push(path.display().to_string());
+            continue;
+        }
+        if id == "magic" {
+            draw_magic_layer(&mut canvas, features);
             let path = directory.join(format!("layer-{id}.png"));
             canvas.save(&path)?;
             written.push(path.display().to_string());
@@ -903,6 +922,47 @@ const LAYER_PICTURES: [&str; 11] = [
     "realms",
     "settlements",
 ];
+fn draw_magic_layer(canvas: &mut Canvas, features: &[(String, Geometry)]) {
+    for (kind, geometry) in features {
+        if matches!(
+            geometry,
+            Geometry::Polygon { .. } | Geometry::MultiPolygon { .. }
+        ) {
+            let (fill, stroke) = magic_colours(kind);
+            canvas.fill(geometry, fill, Some((stroke, 1.2)));
+        }
+    }
+    for (kind, geometry) in features {
+        if matches!(
+            geometry,
+            Geometry::LineString { .. } | Geometry::MultiLineString { .. }
+        ) {
+            let (_, stroke) = magic_colours(kind);
+            canvas.outline(geometry, 0., 2.8, stroke);
+        }
+    }
+    for (kind, geometry) in features {
+        if matches!(geometry, Geometry::Point { .. }) {
+            let (_, stroke) = magic_colours(kind);
+            canvas.mark(geometry, 10.0, stroke);
+        }
+    }
+}
+
+fn magic_colours(tag: &str) -> (&'static str, &'static str) {
+    let system = tag.split(':').next().unwrap_or("");
+    match system {
+        "fire" => ("#d96b2766", "#b8352a"),
+        "aurora" => ("#3fd9b555", "#1c8c78"),
+        "pressure" => ("#3c629c55", "#1d2f6b"),
+        "salt" => ("#e0d6b377", "#8f7e4f"),
+        "greenwood" => ("#3e8c4b66", "#1f5929"),
+        "veil" => ("#945bc466", "#5c278a"),
+        "hallowed" => ("#e8d08466", "#a88628"),
+        _ => ("#9b7cc266", "#5c3d82"),
+    }
+}
+
 fn settlement_mark(tag: &str) -> (f64, &'static str) {
     let (status, order) = tag.split_once(':').unwrap_or(("inhabited", tag));
     let hex = match status {

@@ -54,6 +54,7 @@ fn charged(k: &NativeGeos, with_fire: bool) -> CraftProduct {
         sources: &[],
         ice: &ice,
         fire: with_fire.then_some(&fire),
+        wind: None,
     };
     gather(&g, &inputs, &CraftControls::default()).unwrap()
 }
@@ -163,6 +164,7 @@ fn mixed_dimension_snapped_ice_and_protection_overlays_never_fail() {
         sources: &[],
         ice: &mixed_ice,
         fire: Some(&fire),
+        wind: None,
     };
     let mut out = gather(&g, &inputs, &controls).expect("mixed-dimension ice overlay succeeds");
     out.protect(&k, &controls)

@@ -278,9 +278,10 @@ fn basins(g: &Ground<'_>, water: &WaterNetwork, c: &CraftControls) -> Result<Vec
         .iter()
         .filter(|r| r.outlet.kind == OutletKind::ClosedBasin && !lakes.contains(&r.outlet.id))
     {
-        // A river that withers leaves its salt where its water last stood.
+        // A river that withers leaves a terminal salt flat scaled by physical discharge/width
+        // rather than collapsing with grid resolution.
         let end = r.outlet.position;
-        let reach = g.mesh_m();
+        let reach = (r.width_m * 35.).max(g.mesh_m() * 0.8).max(800.);
         if let Some(ground) = halo(k, end, &|_| reach, &g.edge("dry river ends"))? {
             out.push(Basin {
                 cause: r.id,
@@ -313,14 +314,15 @@ fn seep(
     if reach_m <= 0. {
         return Ok(None);
     }
+    let valley_scale = (reach_m * 0.08).min(8_000.).max(g.mesh_m());
     let carry = Carry {
         reach_m,
         step_m: g.mesh_m() / 2.,
-        width_m: 2. * g.mesh_m(),
+        width_m: (2. * g.mesh_m()).max(reach_m * 0.12),
         spread: 0.3,
     };
     let starts = g.rim(from)?;
-    let downhill = |p: Point| g.downhill(p);
+    let downhill = |p: Point| g.valley_downhill(p, valley_scale);
     let seeped = plume(g.k(), &starts, &downhill, carry, &g.edge("brine seep"))?;
     Ok(seeped.map(|s| g.ashore(&s)).transpose()?.flatten())
 }
@@ -335,10 +337,11 @@ fn dust(
     if lift <= DUST {
         return Ok(None);
     }
+    let dust_reach = (DUST_FADE_M * (lift / DUST).ln()).min(DUST_REACH_M);
     let carry = Carry {
-        reach_m: (DUST_FADE_M * (lift / DUST).ln()).min(DUST_REACH_M),
+        reach_m: dust_reach,
         step_m: g.mesh_m() / 2.,
-        width_m: 2. * g.mesh_m(),
+        width_m: (2. * g.mesh_m()).max(dust_reach * 0.14),
         spread: DUST_SPREAD,
     };
     let starts = g.rim(from)?;

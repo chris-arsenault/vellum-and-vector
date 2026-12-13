@@ -17,6 +17,7 @@ use atlas_generation_v2::{
         FORMS, LAND_USES,
     },
     climate::CLIMATE_BANDS,
+    crafts::{LocalMagicGround, LOCAL_MAGIC_SITES},
     ecology::{BESTIARY_SPECIES, CREATURES},
     languages::{VoiceGround, BASE_VOICES},
     processes::PROCESSES,
@@ -160,7 +161,7 @@ impl<I: CatalogueItem> Listed for Catalogue<I> {
 }
 
 /// Every catalogue with the group a reader finds it under.
-fn registry() -> [(CatalogueGroup, &'static dyn Listed); 47] {
+fn registry() -> [(CatalogueGroup, &'static dyn Listed); 48] {
     use CatalogueGroup::*;
     [
         (Ground, &ROCKS),
@@ -170,6 +171,7 @@ fn registry() -> [(CatalogueGroup, &'static dyn Listed); 47] {
         (Ground, &SETTINGS),
         (Ground, &COMMODITIES),
         (Ground, &CRAFTS),
+        (Ground, &LOCAL_MAGIC_SITES),
         (Generation, &PROCESSES),
         (Generation, &CLIMATE_BANDS),
         (Life, &CREATURES),
@@ -276,6 +278,7 @@ fn weighings() -> Vec<Box<dyn Weighing>> {
         weighed::<_, RiteGround>(&RITES),
         weighed::<_, WorkSite>(&GREAT_WORKS),
         weighed::<_, OpenCrafts>(&CRAFTS),
+        weighed::<_, LocalMagicGround>(&LOCAL_MAGIC_SITES),
         weighed::<_, CivicGround>(&CIVIC_ORDERS),
         weighed::<_, DistrictGround>(&ECONOMIC_ROLES),
         weighed::<_, DistrictGround>(&SOCIAL_CHARACTERS),
@@ -327,6 +330,16 @@ mod tests {
     fn every_catalogue_keeps_the_contract_once() {
         for (_, catalogue) in registry() {
             assert_eq!(catalogue.check(), Ok(()));
+        }
+        for site in LOCAL_MAGIC_SITES.items {
+            let id = site.id();
+            assert!(
+                FEATURE_KINDS
+                    .items
+                    .iter()
+                    .any(|f| atlas_catalogue::id_of(&f.key().0) == "magic" && f.key().1 == id),
+                "LOCAL_MAGIC_SITES item {id} must be registered in FEATURE_KINDS under magic"
+            );
         }
         let listings = catalogues();
         let ids: BTreeSet<_> = listings.iter().map(|c| c.id.as_str()).collect();
