@@ -5,7 +5,11 @@ set -euo pipefail
 # this artifact for typechecking and bundling, even with browser tests disabled.
 sudo apt-get update
 sudo apt-get install -y cmake ninja-build
-rustup toolchain install nightly-2026-11-14 --profile minimal --component rust-src
+# A fresh install changes rust-src mtimes and invalidates the restored build-std graph.
+nightly=nightly-2026-11-14
+if ! rustup component list --toolchain "$nightly" --installed 2>/dev/null | grep -qx 'rust-src'; then
+  rustup toolchain install "$nightly" --profile minimal --component rust-src
+fi
 cargo install wasm-bindgen-cli --version 0.2.130 --locked --root "$PWD/target/ci-tools"
 export PATH="$PWD/target/ci-tools/bin:$PATH"
 atlas_sdk_directory="${RUNNER_TEMP:?CI runner temporary directory}/emsdk-6.0.10"

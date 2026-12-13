@@ -17,3 +17,27 @@ rust_artifacts:
   binaries:
     - bin: atlas_server
       image: atlas
+
+# The engine builds its standard library from this pinned rust-src tree.
+rust_extra_toolchain: nightly-2026-11-14
+# Only exclude inputs that cannot affect the corresponding production binary.
+# Inline tests and shared sources stay in both keys.
+rust_result_excludes:
+  linux:
+    - Makefile
+    - scripts/ci-browser-engine.sh
+    - clippy.toml
+    - rustfmt.toml
+    - db
+    - crates/atlas-host/tests
+    - crates/atlas-host/src/bin/atlas_browser.rs
+    - crates/atlas-host/src/bin/local_atlas
+  extra:
+    - clippy.toml
+    - rustfmt.toml
+    - db
+    - crates/atlas-host/tests
+    - crates/atlas-host/src/bin/atlas_server.rs
+    - crates/atlas-host/src/bin/atlas_api.rs
+    - crates/atlas-host/src/bin/atlas_worker.rs
+    - crates/atlas-host/src/bin/local_atlas
