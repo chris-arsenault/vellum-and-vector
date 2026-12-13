@@ -57,7 +57,13 @@
         "type": "string"
       },
       "Status": {
-        "allowed": ["In development", "Ready to work", "Implemented", "Accepted", "Retired"],
+        "allowed": [
+          "In development",
+          "Ready to work",
+          "Implemented",
+          "Accepted",
+          "Retired"
+        ],
         "type": "string"
       },
       "Superseded by": {
@@ -67,9 +73,23 @@
       "V1 outcome provenance": {
         "description": "Legacy process IDs or groups retained for their outcomes, not code",
         "type": "string"
+      },
+      "Spatial roles": {
+        "type": "array",
+        "description": "Named spatial roles this process exposes to consumers, drawn from: Field, Region, Body, Course, Network, Locus, Site, Influence."
+      },
+      "Semantic relations": {
+        "type": "string",
+        "description": "Stored semantic relationships (RepresentationOf, PartOf, ManifestationOf) produced or consumed; incidental containment remains a spatial query."
+      },
+      "Commitments and freedom": {
+        "type": "string",
+        "description": "Established identities, constraints, and connections child refinement must preserve versus internal structure and discoveries that remain free."
       }
     },
-    "keys": ["Process ID"]
+    "keys": [
+      "Process ID"
+    ]
   },
   "items": [
     {
@@ -103,8 +123,19 @@
       "Stage": "Continental geology",
       "Status": "Implemented",
       "V1 outcome provenance": "atlas.crustal-support; crustal-relaxation; lithospheric-flexure; continental-margin-evolution; fracture-network; geothermal; continental-sutures; tectonic-margins; continental-domains; tectonic-uplift; tectonic-provinces; landscape-initialization; mantle-plume-roots; tectonic-epoch-activity; lithification; rock-metamorphism",
-      "Owned representation IDs": ["geological-provinces"],
-      "Input product IDs": ["landmass-topology"]
+      "Owned representation IDs": [
+        "geological-provinces"
+      ],
+      "Input product IDs": [
+        "landmass-topology"
+      ],
+      "Spatial roles": [
+        "Region",
+        "Network",
+        "Field"
+      ],
+      "Semantic relations": "PartOf (regional subprovinces within parent material provinces; branching fault splays and shear segments within a parent belt); ManifestationOf (structural grain and fracture conductivity governing downstream landform localization and geothermal conduits).",
+      "Commitments and freedom": "Commitments: parent province identities, cross-border belt/fault connections, coarse crust/lithology character, and authored tectonic belts. Freedom: subprovince partitions, finer branching fracture networks, fault intersections, and local rock/permeability contrast within inherited grain."
     },
     {
       "Algorithm direction": "Set coastal and offshore grades. Grade platform interiors and shoulders, combine overlapping crest flanks, apply excavations and basin fills, and honor authored heights. Sample the signed surface at the requested fidelity and measure summit height and prominence.",
@@ -120,8 +151,20 @@
       "Stage": "Continental geology",
       "Status": "Implemented",
       "V1 outcome provenance": "atlas.orogenic-construction; tectonic-uplift; crustal-relaxation; lithospheric-flexure; mass-wasting; marine-sedimentation; bathymetry; coastal-detail; volcanic-construction; impact-cratering; ancestral-fluvial-erosion",
-      "Owned representation IDs": ["elevation"],
-      "Input product IDs": ["landmass-topology", "geological-provinces", "landform-definitions"]
+      "Owned representation IDs": [
+        "elevation"
+      ],
+      "Input product IDs": [
+        "landmass-topology",
+        "geological-provinces",
+        "landform-definitions"
+      ],
+      "Spatial roles": [
+        "Field",
+        "Site"
+      ],
+      "Semantic relations": "RepresentationOf (measured summits derived from realized terrain linked to their owning landform); ManifestationOf (unified effective elevation combining baked parent handoff, child landform relief, and explicit downstream earthwork amendments).",
+      "Commitments and freedom": "Commitments: one unified signed elevation value by construction, seamless parent collar continuity without double-applying baked parent edifices (including off-map volcano aprons), established summit identity linked to its landform, and authored height anchors. Freedom: finer scale-native micro-relief, slope breaks, and newly resolved secondary peaks within inherited macro relief."
     },
     {
       "Algorithm direction": "Compose feature-specific shape models from structural grain and geological eligibility; grow branching ridges and mountain fronts, shape basin and plateau envelopes, locate volcanic/crater forms by suitable context, vary size, asymmetry and morphology; define overlap/transition constraints rather than scatter records on existing relief.",
@@ -155,13 +198,24 @@
       "Stage": "Magic foundations",
       "Status": "Implemented",
       "V1 outcome provenance": "atlas.magic-initialize; magic-history; mantle-plume-roots",
-      "Owned representation IDs": ["magic-source-records"],
+      "Owned representation IDs": [
+        "magic-source-records"
+      ],
       "Input product IDs": [
         "landmass-topology",
         "geological-provinces",
         "landform-definitions",
         "elevation"
-      ]
+      ],
+      "Spatial roles": [
+        "Locus",
+        "Course",
+        "Network",
+        "Region",
+        "Influence"
+      ],
+      "Semantic relations": "RepresentationOf (coarser source locus/ray and refined mineral conduit/debris field/ray corridor of the same magical origin); PartOf (branching fire vein tendrils, impact debris fan lobes, and secondary fracture seeps within a named source system); ManifestationOf (Fire veins localized along geological faults/volcanoes, Aurora charge conditioned on cold/ice, Pressure rays tracing deep ocean basins, Salt/Greenwood supports tied to hydrology).",
+      "Commitments and freedom": "Commitments: established major source identities, medium, active/relict state, off-map ray/vein paths entering the child frame, WholePopulation rarity accounting so parent giants are discounted before localizing minor sources, and authored source anchors. Freedom: branching fracture conduits, finer debris clusters, and minor localized sources discovered in unresolved regional geological/climatic remainder."
     },
     {
       "Algorithm direction": "Construct broad latitudinal thermal belts from axial/planetary warmth and seasonal contrast; warp belt boundaries coherently over continental scales. Derive maritime reach by distance through coastal lowland/valley openings rather than straight Euclidean distance alone, giving interiors stronger seasonal extremes. Apply elevation-conditioned lapse and cold pooling in enclosed basins, slope/exposure at meaningful local scales, and source-shaped Fire anomalies along fracture support; Aurora potential biases cold retention but actual ice-bound effects are later. Compose bands and anomaly envelopes with scale-separated variation and anchored transition gradients, avoiding a noise-only map. Use a calibrated climatic temperature query (degrees at requested scale) wherever thresholds such as freezing matter; do not mistake relative character for degrees.",
@@ -290,7 +344,9 @@
       "Stage": "Hydrology",
       "Status": "Implemented",
       "V1 outcome provenance": "atlas.groundwater; runoff; current-water; drainage-conditioning; lake-basins; drainage-guidance; flow-routing; river-network; river-channel-geometry; glacial-meltwater; ocean-connectivity; atlas.river-floodplains; river-delta-formation; sediment-transport; coastal-erosion-and-deposition; external-coastal-forcing; groundwater; real-scale.pools; landmark.emplace",
-      "Owned representation IDs": ["water-network"],
+      "Owned representation IDs": [
+        "water-network"
+      ],
       "Deformation contract": "Atomic typed local incision, valley/basin shaping, deposition and shore amendments to elevation, substrate and landmass topology; maintain water-surface stages and outlet/cross-edge connectivity against effective terrain, respect locks and retain causal feature identities.",
       "Input product IDs": [
         "world-past",
@@ -303,7 +359,18 @@
         "ice-geography",
         "ocean-current-pattern",
         "magic-source-records"
-      ]
+      ],
+      "Spatial roles": [
+        "Course",
+        "Network",
+        "Body",
+        "Region",
+        "Locus",
+        "Site",
+        "Influence"
+      ],
+      "Semantic relations": "RepresentationOf (world locus, regional interval/envelope, and metric channel/crest/pool extent of the same river or falls); PartOf (individual drops, split crest arms, and channel islands within a named cataract complex; distributaries within a delta); ManifestationOf (plunge pools, mist-exposure influence, floodplains, deltas, and incised gorges caused by reaches and profile breaks). Incidental valley containment remains a spatial query.",
+      "Commitments and freedom": "Commitments: established river/lake/cataract identities, trunk-and-outlet topology, boundary crossings and water levels, parent course interval correspondence across clipping/rerouting, and authored courses/dams. Freedom: new lower-order tributaries, finer valley meanders, bank and island articulation, newly resolved constituent drops within an unresolved cataract complex, local riffles/pools, and previously unresolvable falls revealed by finer elevation profiles."
     },
     {
       "Algorithm direction": "Analyze valley floors and channel morphology; build branching delta/distributary geometry within allowed mouth envelope, distinguish swept estuaries; find gradient breaks, spring corridors, pool/riffle sequences and protected coasts. Generate deltas, floodplains, coastal forms, waterfalls and reach detail with declared local elevation, landmass/coastline, substrate and water-network amendments where required. Preserve upstream graph identity unless explicit split/reconnect; commit consistent affected products together.",
@@ -375,7 +442,9 @@
       "Authoring controls": "Strength (zero leaves the craft out), extent, protected ground, landscape requests.",
       "Open design": "Fallen cores bind to the impact craters geology made; Fire makes no crater of its own.",
       "Deformation contract": "Melts ice (effective ice), warms reaches (effective water), bakes rock, warms the air ecology reads.",
-      "Owned representation IDs": ["fire-influence"],
+      "Owned representation IDs": [
+        "fire-influence"
+      ],
       "Input product IDs": [
         "magic-source-records",
         "geological-provinces",
@@ -386,7 +455,17 @@
         "water-network",
         "ice-geography"
       ],
-      "V1 outcome provenance": "atlas.magic-rocks; magic-classify"
+      "V1 outcome provenance": "atlas.magic-rocks; magic-classify",
+      "Spatial roles": [
+        "Field",
+        "Network",
+        "Course",
+        "Body",
+        "Region",
+        "Influence"
+      ],
+      "Semantic relations": "RepresentationOf (world Fire vein/warmth corridor and terrain-carved fracture/valley-seep extent of the same Fire system); PartOf (forked vein branches, ember pockets, and warm tributary reaches within a Fire landscape); ManifestationOf (vein corridors localized along volcanic/fault fractures, warm rivers/thaw belts caused by Fire sources meeting Hydrology and active Ice, and core gravel fans carried downstream).",
+      "Commitments and freedom": "Commitments: parent Fire source and named landscape identities, active/spent state, warmth field continuity across frame edges, and off-map volcanic/vein Influences entering the frame. Freedom: finer fault-following forks, terrain-carved corridor contours, local ember/vent pockets, and downstream river-warmth attenuation."
     },
     {
       "Process ID": "magic-aurora",
@@ -402,14 +481,25 @@
       "Authoring controls": "Strength, extent, protected ground, requests.",
       "Open design": "",
       "Deformation contract": "Preserves ice beyond its climate, cools the air, weakens rock; the cracked rim steam-fractures rock.",
-      "Owned representation IDs": ["aurora-influence"],
+      "Owned representation IDs": [
+        "aurora-influence"
+      ],
       "Input product IDs": [
         "magic-source-records",
         "thermal-character",
         "ice-geography",
         "fire-influence"
       ],
-      "V1 outcome provenance": "magic-post-glacial"
+      "V1 outcome provenance": "magic-post-glacial",
+      "Spatial roles": [
+        "Field",
+        "Region",
+        "Body",
+        "Course",
+        "Influence"
+      ],
+      "Semantic relations": "RepresentationOf (coarse Aurora cold-charge field/landscape and terrain-carved glacial/alpine snowfield extent of the same Aurora domain); PartOf (charged active ice zones, rime ground, relict cold valleys, and melt lines within an Aurora region); ManifestationOf (charge accumulation caused by high-latitude/alpine cold and active ice, excluding melted relict icefields; cracked-rim confluences where Aurora meets Fire).",
+      "Commitments and freedom": "Commitments: parent Aurora landscape identities, active-ice vs relict-cold distinction, cross-border sky-charge continuity, and established Fire-Aurora meeting records. Freedom: local elevation-carved rime contours, alpine snowfield charge boosts, valley cold-drainage plumes, and refined melt-line geometry."
     },
     {
       "Process ID": "magic-pressure",
@@ -425,7 +515,9 @@
       "Authoring controls": "Strength, extent, protected ground, requests.",
       "Open design": "",
       "Deformation contract": "Wears coast back (coast change applied in effective land for readers after Pressure), wets and cools the air under fog, steam-fractures rock.",
-      "Owned representation IDs": ["pressure-influence"],
+      "Owned representation IDs": [
+        "pressure-influence"
+      ],
       "Input product IDs": [
         "magic-source-records",
         "ocean-current-pattern",
@@ -434,7 +526,16 @@
         "fire-influence",
         "aurora-influence"
       ],
-      "V1 outcome provenance": "magic-coast"
+      "V1 outcome provenance": "magic-coast",
+      "Spatial roles": [
+        "Field",
+        "Course",
+        "Region",
+        "Body",
+        "Influence"
+      ],
+      "Semantic relations": "RepresentationOf (world deep-ocean Pressure ray/landing zone and refined coast-strip/fog-plume extent of the same Pressure system); PartOf (crushed shore strips, leeward sheltered wakes, and inland fog plumes belonging to a Pressure landing); ManifestationOf (coastal wear and fog plumes driven by off-map ocean rays and wind; steam-shore and breached-coast meetings against Fire and Aurora).",
+      "Commitments and freedom": "Commitments: parent deep-ocean ray identities, directional bearings across frame borders, sheltered/exposed coast distinctions, and established coastal meetings. Freedom: refined coastal headland shielding, inlet wave-focus strips, terrain-blocked inland fog plumes, and local storm-exposure contours."
     },
     {
       "Process ID": "magic-salt",
@@ -450,14 +551,25 @@
       "Authoring controls": "Strength, extent, protected ground, requests.",
       "Open design": "",
       "Deformation contract": "Crusts rock with brine; soils and cover read its ground.",
-      "Owned representation IDs": ["salt-influence"],
+      "Owned representation IDs": [
+        "salt-influence"
+      ],
       "Input product IDs": [
         "water-network",
         "wind-pattern",
         "fire-influence",
         "pressure-influence"
       ],
-      "V1 outcome provenance": "magic-classify"
+      "V1 outcome provenance": "magic-classify",
+      "Spatial roles": [
+        "Field",
+        "Region",
+        "Body",
+        "Course",
+        "Influence"
+      ],
+      "Semantic relations": "RepresentationOf (world endorheic salt basin and refined pan/glass-flat/brine-seep extent of the same Salt system); PartOf (salt pans, glass flats, sabkha margins, brine seep channels, and downwind dust plumes within a Salt basin); ManifestationOf (brine accumulation caused by dry closed basins and evaporative climate, downwind dust plumes driven by wind, and burnt-clean/fog-sabkha meetings with Fire and Pressure).",
+      "Commitments and freedom": "Commitments: parent Salt basin and landscape identities, brine drainage continuity across borders, and established Fire/Pressure confluences. Freedom: refined basin-floor pan contours, local downslope brine seep paths, sabkha fringes, and terrain-guided dust plumes."
     },
     {
       "Process ID": "magic-greenwood",
@@ -473,7 +585,9 @@
       "Authoring controls": "Strength, extent, protected ground, requests.",
       "Open design": "",
       "Deformation contract": "Root-binds river banks (effective water); steam-fractures rock at scalded springs; biomes and cover realize its ground.",
-      "Owned representation IDs": ["greenwood-influence"],
+      "Owned representation IDs": [
+        "greenwood-influence"
+      ],
       "Input product IDs": [
         "water-network",
         "ice-geography",
@@ -482,7 +596,16 @@
         "pressure-influence",
         "salt-influence"
       ],
-      "V1 outcome provenance": "magic-classify"
+      "V1 outcome provenance": "magic-classify",
+      "Spatial roles": [
+        "Field",
+        "Region",
+        "Body",
+        "Course",
+        "Influence"
+      ],
+      "Semantic relations": "RepresentationOf (coarse Greenwood vitality landscape and refined spring/valley/fen extent of the same Greenwood system); PartOf (deepwood cores, wending fens, well meadows, and oasis chains within a Greenwood landscape); ManifestationOf (vitality grounded in real springs, moist soils, and old-growth/wetland corridors; typed meetings with Fire, Aurora, Pressure, and Salt).",
+      "Commitments and freedom": "Commitments: parent Greenwood landscape identities, spring/corridor connectivity across borders, and established craft meetings. Freedom: terrain-conforming valley seep and fen contours, oasis-chain stepping stones, bank-binding fringes, and local meadow/deepwood zoning."
     },
     {
       "Process ID": "magic-veil",
@@ -498,7 +621,9 @@
       "Authoring controls": "Strength, extent, protected ground, requests.",
       "Open design": "Regional ways do not yet use door pairs as links.",
       "Deformation contract": "None beyond its landscapes.",
-      "Owned representation IDs": ["veil-influence"],
+      "Owned representation IDs": [
+        "veil-influence"
+      ],
       "Input product IDs": [
         "fire-influence",
         "aurora-influence",
@@ -506,7 +631,17 @@
         "salt-influence",
         "greenwood-influence"
       ],
-      "V1 outcome provenance": "magic-classify"
+      "V1 outcome provenance": "magic-classify",
+      "Spatial roles": [
+        "Field",
+        "Locus",
+        "Site",
+        "Body",
+        "Region",
+        "Influence"
+      ],
+      "Semantic relations": "RepresentationOf (parent tear locus/wild-zone envelope and refined door site/alternate-ground boundary of the same Veil breach); PartOf (primary tear, paired partner door, and surrounding wild-zone alternate ground within a Veil breach); ManifestationOf (strain peaks and tears caused strictly by sharp interference between two earlier crafts, relaxed by Greenwood and held by Salt—never unconditioned random portals).",
+      "Commitments and freedom": "Commitments: parent tear IDs, paired partner-door references (including off-map partners), and established wild-zone alternate-ground identities. Freedom: refined local strain-ridge localization within parent Locus uncertainty, terrain-hugging wild-zone boundaries, and minor secondary flicker sites discovered along refined craft contact gradients."
     },
     {
       "Process ID": "magic-barrows",
@@ -522,9 +657,23 @@
       "Authoring controls": "Strength, extent, protected ground, requests.",
       "Open design": "",
       "Deformation contract": "None beyond its landscapes.",
-      "Owned representation IDs": ["salt-influence"],
-      "Input product IDs": ["aurora-influence", "salt-influence"],
-      "V1 outcome provenance": "magic-history"
+      "Owned representation IDs": [
+        "salt-influence"
+      ],
+      "Input product IDs": [
+        "aurora-influence",
+        "salt-influence"
+      ],
+      "V1 outcome provenance": "magic-history",
+      "Spatial roles": [
+        "Field",
+        "Site",
+        "Body",
+        "Region",
+        "Influence"
+      ],
+      "Semantic relations": "RepresentationOf (parent barrow-heath extent and terrain-refined seepage plume of the same burial-salt ground); PartOf (burial source sites, downslope heath plumes, and preserved-dead pockets within a barrow complex); ManifestationOf (barrow brine seepage caused by historical mass-burial Sites and preserved-dead meetings where Aurora holds the heath).",
+      "Commitments and freedom": "Commitments: parent burial source and barrow-heath identities, cross-border seepage continuity, and Aurora meeting records. Freedom: local downslope seepage contours following refined micro-topography and individual mound/hollow variations."
     },
     {
       "Process ID": "magic-hallowed",
@@ -540,7 +689,10 @@
       "Authoring controls": "Strength, extent, protected ground, requests.",
       "Open design": "Street-scale shrines from local works do not yet make wards.",
       "Deformation contract": "None beyond its landscapes and meetings.",
-      "Owned representation IDs": ["hallowed-influence", "magic-confluences"],
+      "Owned representation IDs": [
+        "hallowed-influence",
+        "magic-confluences"
+      ],
       "Input product IDs": [
         "fire-influence",
         "aurora-influence",
@@ -549,7 +701,17 @@
         "greenwood-influence",
         "veil-influence"
       ],
-      "V1 outcome provenance": "magic-history; magic-project"
+      "V1 outcome provenance": "magic-history; magic-project",
+      "Spatial roles": [
+        "Field",
+        "Site",
+        "Course",
+        "Body",
+        "Region",
+        "Influence"
+      ],
+      "Semantic relations": "RepresentationOf (regional sanctity field/ward outline and local sanctuary/walked-way/ward-rim geometry of the same Hallowed practice); PartOf (sanctuary core, walked pilgrimage ways, ward interior, and ward rim within a maintained Hallowed complex); ManifestationOf (sanctity sustained strictly by maintained human sanctuaries, settlements, and walked ways; warded, ward-edge, and sealed-door meetings holding back earlier crafts or Veil tears).",
+      "Commitments and freedom": "Commitments: parent ward, sanctuary, and sealed-door identities, cross-border walked-way continuity, and authored wards. Freedom: refined ward-rim geometry following local terrain/roads/borders and finer shrine/way detail at local scale."
     },
     {
       "Process ID": "notables",
@@ -583,7 +745,9 @@
       "Stage": "Ecology",
       "Status": "Implemented",
       "V1 outcome provenance": "atlas.lithification; marine-sedimentation; ecology-burial; groundwater; real-scale.rock",
-      "Owned representation IDs": ["soil-material"],
+      "Owned representation IDs": [
+        "soil-material"
+      ],
       "Input product IDs": [
         "geological-provinces",
         "elevation",
@@ -596,7 +760,14 @@
         "pressure-influence",
         "salt-influence",
         "natural-regions"
-      ]
+      ],
+      "Spatial roles": [
+        "Field",
+        "Region",
+        "Body"
+      ],
+      "Semantic relations": "PartOf (catena zones, saturated peat hollows, alluvial bars, and exposed rock shelves within a parent soil province); ManifestationOf (waterlogged/peat substrates caused by hydrology wetness and low-permeability bedrock, and altered ground caused by volcanic ash or craft heat/brine).",
+      "Commitments and freedom": "Commitments: parent soil provenance/deposit identities, coarse permeability/drainage character, and authored protected soils. Freedom: ridge-to-valley catenas, local saturated hollows, sand bars, rock outcrops, and actual substrate contacts driven by refined terrain and water."
     },
     {
       "Algorithm direction": "Divide the land into the few large natural regions every later ecology process works on, by polygon overlay of geographic bodies rather than classification of samples. Cut each landmass where its crust changes; cut again by landform bodies (a range's body is the ground within its reach above its foot - the lower quarter of the surrounding lowland plus 300 m - edged by the terrain's contour at that height; a plateau's or basin's footprint), ice caps and great river plains; on a world cut the rest by smooth climate contours (treeline, coldest-month lines, dryness lines) traced on the climate, which stop at a range's foot except the treeline, which also cuts a range's summits. Join slivers below the map's least area or width to the neighbour across their weakest edge, climate before rock before landform. Measure each region and each body earlier processes placed (river plains, lakes, salt pans, old lake beds, volcanoes, craft landscapes, the sea over the shelf and beyond it) by integrating earlier products over its shape: span, slope, a five-level catena with its own air, rock, deposit, water, coast and crafts. Link regions that meet, with the lowest point of the shared edge. A refined map keeps its parent's regions and divides them only by lesser bodies.",
@@ -620,7 +791,12 @@
         "water-network",
         "thermal-character",
         "moisture-character"
-      ]
+      ],
+      "Spatial roles": [
+        "Region"
+      ],
+      "Semantic relations": "PartOf (regional physiographic subdivisions within parent natural regions); RepresentationOf (coarser world partition polygon and terrain-refined regional boundary of the same named natural region). Incidental feature containment inside a natural region remains a spatial query.",
+      "Commitments and freedom": "Commitments: parent natural region identities, named physiographic character, and cross-border edge continuity. Freedom: terrain-conforming boundary refinement and finer physiographic subregions within inherited regional character."
     },
     {
       "Algorithm direction": "Use functional ecology: derive growing-season warmth and cold limits from the existing thermal seasonal range; water limitation from climatic aridity, seasonal contrast, fog, soil retention/rooting and water access; flooding duration/energy proxy from relative height above channels, water stage and connected floodplain/depression; use actual exposure, salinity and substrate. Evaluate viable functional formations by separate tolerances (woody evergreen/deciduous/needleleaf, grass/forb, shrub/xeric, moss/lichen, emergent wetland forms) and structure ranges, not a single summed score. A limiting cold, salt, oxygen or rooting constraint cannot be compensated by arbitrary warmth bonus. In overlapping viable envelopes select regional ecological regimes using spatially coherent seeded choices and distinct growth/disturbance tradeoffs: forest closure favored where recruitment/establishment beats exposure/dry-season disturbance; open woodland, savanna and grass can persist under comparable annual rainfall where seasonal dry fuel, exposure or grazing potential suppress closure. No annual succession loop: estimate viable alternative structures, seed competing connected patches at physical characteristic reaches, propagate fronts through terrain/soil/climate-conditioned edge costs, permit islands/refugia and narrow ribbons; stop at ecological barriers rather than arbitrary Voronoi edges. Couple forest/open regimes within Biomes via bounded construction of region character and establishment/disturbance potential; Surface cover realizes scars/stands, not a second independent biome decision. Distinguish environmental gradient boundaries (gradual ecotone) from hard water/rock/ice/salt or persistent disturbance boundaries (abrupt or mixed mosaic); transition width depends on actual gradients/competition, independently of sample spacing. Follow river/floodplain, spring and shore geometry with zonation across water depth, relative height, saturation and salt/exposure: reed/marsh, fen/bog, riparian woods, saline fringe and sheltered warm coastal woodland only where supported, not every river buffer Marsh. Generate altitude belts following growing-season isotherms and treeline constraints rather than global elevation threshold. Use shared world-past climates to identify historically suitable refugia; retain connected sheltered remnants on surviving substrate, valley/aspect/groundwater or other persistence support; no random isolated refuge discs. Island/cross-barrier establishment uses connectivity and coherent regional seeds, without species simulation. Realize magical habitats as functional modifications of existing regimes on actual medium-specific supports: Fire heat/thaw versus rot or burned ground, Aurora persistent cold/slow growth, Pressure fog and exposed coast, Greenwood connected rooting/wetland or spring oasis, Salt pan/glass/desiccated heath; meeting fronts follow actual confluences. Veil is alternate geography, Hallowed is preservation, not independent biome. Keep constraints/preference and inherited identity through all realization.\n\nDo not equate viable closed canopy with trees: environmental regime also describes detrital/organic supply, symbiosis potential, fungal structural opportunity and substrate-supported growth. Generate real aquatic habitat zones from existing shore/shelf/lake/river depth, flow, seasonal thermal, substrate and light proxies (shallow vegetated/reed, open water, benthic, deep and productive shelf or upwelling), keeping actual land/water topology. These functional regimes enable plant, fungal, microbial and animal assembly; a distinctive fantasy biome can be fungal-dominant or mixed without a predefined Zangarmarsh-type class. Allow physical exaggeration and medium-supported fantasy structure, not a cap based on Earth taxa. No species identities or individual biology in Biomes.",
@@ -636,7 +812,9 @@
       "Stage": "Ecology",
       "Status": "Implemented",
       "V1 outcome provenance": "atlas.ecology-initialize; ecology-evolve; ecology-respond; ecology-present; magic-classify",
-      "Owned representation IDs": ["biome-regions"],
+      "Owned representation IDs": [
+        "biome-regions"
+      ],
       "Input product IDs": [
         "world-past",
         "thermal-character",
@@ -656,7 +834,15 @@
         "ocean-current-pattern",
         "geological-provinces",
         "natural-regions"
-      ]
+      ],
+      "Spatial roles": [
+        "Field",
+        "Region",
+        "Body",
+        "Influence"
+      ],
+      "Semantic relations": "RepresentationOf (coarser bioregion/wetland extent and hysteresis-refined multi-part habitat extent of the same named wetland or bioregion); PartOf (bog/peat beds, reed fringes, open pools, and habitat zones within a wetland or bioregion complex; never collapse an areal marsh to a Locus); ManifestationOf (habitat niches, mist-fed pockets, and magical refugia caused by waterfall/craft Influences, saturation fields, and substrate contacts).",
+      "Commitments and freedom": "Commitments: parent bioregion and named wetland identities, ecological regime/viable mixture, cross-border corridor continuity, and authored protected habitats. Freedom: hysteresis-delineated wetland boundaries preserving dry interior islands, internal PartOf mosaic decomposition (bog, reedbed, open pool, ridge/aspect niches), and localized refugia discovered where refined microclimate, soil, and Influence coincide."
     },
     {
       "Algorithm direction": "Separate stand composition from biome polygons. Allocate ecological potential for woody/grass/shrub/ground cover on real site support from habitat mixture, soil/rooting, exposure, water/flood and magical constraints. Grow nested stands using correlated establishment nuclei and anisotropic expansion along suitable slopes, moisture corridors and ecotones; variable characteristic stand scale and continuity depend on environment and author controls. Do not put one homogeneous stand per biome or add unrelated elliptical groves. Construct disturbance as geographically supported patches/events at bounded present-day history depth: propose a finite set of scar origins with extent/age from regime; grow each across eligible connected fuels or exposed ground with wind/slope/stream barriers (ordinary burn mosaic distinct from magical Fire), flood-channel/avulsion corridors, windthrow on exposed edges or wet/saline stress, and postglacial recovery where evidence exists. Allocate age/condition from the most relevant overlapping event and retained old stands; compose recovery curves for vegetation structure (open ground, grasses/shrubs, young stands, mature canopy) within habitat constraints. Do not simulate every year or force every disturbance type on a map. Disturbance propensity and regeneration character may maintain open woodland/grass mosaic within viable biome; avoid double-counting prior magic effects. Create natural gaps within mature canopy, sheltered older cores, riparian corridors following actual water and banks, treeline fingers and wetland belts. Separate amount of vegetated ground, woody canopy closure, stand reach, height/crown character, age and disturbance. At metric scale resolve true-size cover geometry and representative tree, mushroom, shrub or reed clusters using deterministic parent-conditioned clustered/variable-radius placement, growth-form-specific dimensions and canopy/understory conditions; these are geometric map features, not simulated biological individuals, species member IDs or a world inventory. Use spatial indexes and stable support halos. Keep actual river water excluded but preserve vegetated banks and islands; open paths/clearances only on actual exclusion footprint. Distinguish tree life forms and local shrub/reed/grass ground; show age/cohort size distributions and deadwood in suitable disturbed/mature stands. Protect pinned individual plants and existing effective cover amendments. Store descriptors/patches and local objects, derive visibility at requested fidelity; compute natural cover once and allow explicit later clearance/inundation/planting revisions.\n\nAssemble living communities from the regional pool, filtering by actual local tolerance and supply, dispersal and compatible host/substrate associations. Resolve dominant and subordinate species by connected weighted occupation/front growth, resource competition and facilitation within bounded construction; preserve mixtures and distinct functional roles, not simply attach species names to existing vegetation classes. Jointly realize flora and fungi: plant producers establish organic and host support, fungal saprotrophs grow along detrital/peat/wood/deposition corridors, mycorrhizal/symbiotic networks follow viable host/root habitat, parasitic species follow susceptible hosts, mat/crust species attach to rock or suitable wet/dry surfaces, and structural fungi compete for space/light and create distinctive dominant cover when nutrition and physical support permit. Choose multiple fungal forms and species with their own population extent, spread, moisture and reproductive/fruiting character. Construct connected fungal networks and patch-edge/fruiting geometry where appropriate; don't just place randomly enlarged mushrooms in forests. Giant fungal canopy, fungal wetland and mixed fungal/plant forest are possible distinct outcomes; coherent nutrition from organic inflow, host support or physically justified magical amplification is required, but do not enforce mundane Earth maximum size or Earth species. Trait-owned functional responses can affect structural density, decomposer/organic accumulation character and host coexistence; use bounded within-owner co-composition, no interprocess feedback into earlier soils/biomes. Microbial functions remain mostly aggregate substrate/water activity; realize exceptional visible mats, blooms, mineral coloration or luminous microbial communities from specific physical/magical support. Marine/freshwater stationary producers use actual light-depth/flow/substrate support, not dry land cover placement. Preserve meaningful ordinary landscapes and distinct regional ecological style. Trait names and species IDs never dispatch to a bespoke landscape algorithm.",
@@ -672,7 +858,9 @@
       "Stage": "Ecology",
       "Status": "Implemented",
       "V1 outcome provenance": "atlas.ecology-evolve; ecology-respond; ecology-present; real-scale.cover; real-scale.rock",
-      "Owned representation IDs": ["cover-geometry"],
+      "Owned representation IDs": [
+        "cover-geometry"
+      ],
       "Input product IDs": [
         "natural-regions",
         "biome-regions",
@@ -692,7 +880,16 @@
         "species-pool",
         "ocean-current-pattern",
         "landmass-topology"
-      ]
+      ],
+      "Spatial roles": [
+        "Field",
+        "Region",
+        "Body",
+        "Network",
+        "Site"
+      ],
+      "Semantic relations": "RepresentationOf (regional stand/cover patch and metric tree/shrub/reed/fungal cluster realization of the same community); PartOf (distinct tree/shrub/reed stands, fruiting edges, and clearings within a parent forest or wetland complex); ManifestationOf (localized fungal networks, moss/lichen mats, and distinctive stands emerging via ManifestationOf from wetland saturation, deadwood, host roots, or craft/waterfall mist Influence).",
+      "Commitments and freedom": "Commitments: parent species/community composition, established named stand/grove identities, disturbance/age character, water/clearing exclusions, and pinned individual plants. Freedom: variable-density stand clustering, canopy gaps, fungal mycelial networks and fruiting patches, and deterministic coordinate-anchored metric cover clusters from unresolved remainder density."
     },
     {
       "Algorithm direction": "For nonrenewable resources construct formation systems: identify eligible source material and energy/transport/trap evidence from geology and effective landforms; select sparse regional mineralized systems with correlated fertility and long-tailed site significance, then grow lenses/veins along actual faults, contacts, intrusions and favorable host rock. Differentiate useful commodity/material families (metal-bearing ore associations, building/quarry stone, clay/sand/gravel, evaporite/salt, organic fuel, geothermal and existing magical materials) according to formation support; don't label every fault a mine or force Earth's exact deposits on fantasy rock. Placer potential follows actual upstream source and drainage, settling in low-energy bends, bars and terraces; sedimentary resources follow deposit/stratum, not radial points. Separate system existence, deposit size/grade and later discoverable/exposed portion from physical access; preserve known system/deposit IDs across crops and reveal local outcrop/workable seam rather than reroll ore per hex. For renewable opportunities derive timber/wood quality and forage/game habitat from stand structure, patch edge/core, water access and connected habitat at meaningful movement scale. Distinguish forest timber, sparse woodland/forage and wetlands rather than multiply biomass by a universal resource score; no species populations. Freshwater fish grounds depend on connected reaches/lakes, permanence, refuge, confluence/floodplain connectivity and flow character. Marine fish opportunities depend on depth/shelf/estuary geometry, temperature, current/upwelling and actual Pressure effects; productive shelf and upwelling coast differ from stagnant or hazardous water, accessibility is independent of productivity. Use connected support/aggregation so a whole forest or reach doesn't emit one deposit per patch. Hazards: derive inundation from water/floodplain and relative stage; mass movement and avalanche from actual initiation slopes/material and downhill/runout corridors, volcanic/thermal from real active/relict formation evidence, storms/coastal crush from source-facing exposure, magic hazards from exact domain/confluence support. Distinguish persistent hazardous ground from episodic exposure and severity, permit safe passages/refuges. Keep hazard-specific exposure queries; an aggregate danger summary may be derived for a specific consumer, but never discard different mechanisms or double-count the same source. Avoid generic discs/buffers except physically justified support. Pin real opportunities and constraints; no mines or roads generated here.\n\nResolve biological resources and hazards from actual species populations, not a separate draw of game/fish/wood potential where Fauna or living cover already owns occurrence. Link timber, medicinal/toxic or structural fungal material, spores, forage, edible plants and wildlife/fish to compatible functional traits, actual abundance, seasonal range and natural exposure/access. Respect host associations and fungal network/fruiting support; biological hazard extent follows actual population or colony support and trait capability. Do not invent a mine, harvest or species in Resources; no civilization work.",
@@ -1201,19 +1398,36 @@
     {
       "Algorithm direction": "Allocate formation sites on accepted rock and structural traces. Build branching crests and saddles, connected plateau and basin interiors, one-sided scarps, vent clusters and impact bowls. Give marine ridges, trenches, transforms and rifts cross-sections along their structural axes.",
       "Authoring controls": "Distribution, prominence, width, branching, shape character and rarity. Keep or redraw a formation, keep its height independently, or request a range, plateau or valley using an anchor, area, rough course or relationship to other geography.",
-      "Input product IDs": ["landmass-topology", "geological-provinces"],
+      "Input product IDs": [
+        "landmass-topology",
+        "geological-provinces"
+      ],
       "Inputs": "Continental topology, geological provinces, structural skeletons, latent relief character, authored landform anchors",
       "Name": "Landforms",
       "Open design": "Define feature-specific shape and overlap rules. Geological structure provides setting; Landforms owns actual terrain-defining morphology, elevation derives measured geometry. No classification process or legacy runtime alias.",
       "Order": 30,
       "Outcome acceptance": "Distinct landform shapes and stable identities produce visibly coherent terrain when elevation realizes them. Reroll elevation without losing selected range, crater or plateau identity and authored geometry.",
       "Outputs": "Identified ranges, plateaus, valleys, basins, scarps, volcanic and impact forms, seamounts and seafloor relief profiles. Local maps retain overlapping parent forms and add outcrops and ledges.",
-      "Owned representation IDs": ["landform-definitions"],
+      "Owned representation IDs": [
+        "landform-definitions"
+      ],
       "Process ID": "landforms",
       "Responsibility": "Generate distinctive terrain-defining landform identities and shape definitions before elevation.",
       "Stage": "Continental geology",
       "Status": "Implemented",
-      "V1 outcome provenance": "atlas.landform-classification; volcanic-construction; impact-cratering; geothermal; landmark.emplace; landmark.maintain; real-scale.rock"
+      "V1 outcome provenance": "atlas.landform-classification; volcanic-construction; impact-cratering; geothermal; landmark.emplace; landmark.maintain; real-scale.rock",
+      "Spatial roles": [
+        "Locus",
+        "Body",
+        "Course",
+        "Network",
+        "Region",
+        "Site",
+        "Field",
+        "Influence"
+      ],
+      "Semantic relations": "RepresentationOf (point locus, asymmetric edifice body, and ridge/crest skeleton of the same mountain or volcano); PartOf (Range -> Massif -> Volcano -> Caldera / Craters & rims / Fissures / Flank vents -> Lava flows); ManifestationOf (secondary flank vents and lava flows localized along refined fissures; geothermal influence origins read by Hydrology and Magic). Radial drainage is NOT generated here—Hydrology routes it over the realized Elevation surface.",
+      "Commitments and freedom": "Commitments: established major landforms and giants (including off-map edifices whose aprons enter a child frame), parent skeleton/axis continuity, WholePopulation accounting so established giants are discounted before adding new centers, and authored pins/shapes. Freedom: finer crest branches, secondary massifs, flank vents, lava aprons, craters/rims, outcrops, ledges, and newly localized smaller centers in unresolved belt remainder."
     },
     {
       "Process ID": "world-past",

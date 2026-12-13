@@ -80,6 +80,18 @@
       "Units and admissible domain": {
         "description": "Proposed units, sign, range, anchors and no-data semantics; exact encoding may be unsettled",
         "type": "string"
+      },
+      "Commitment level": {
+        "type": "array",
+        "description": "What parent knowledge this owned product commits to when handed to a child map, drawn from: Potential, Distribution (Whole), Distribution (Remainder), Established, Resolved."
+      },
+      "Spatial roles": {
+        "type": "array",
+        "description": "Named spatial roles carried by this product, drawn from: Field, Region, Body, Course, Network, Locus, Site, Influence."
+      },
+      "Capture support": {
+        "type": "string",
+        "description": "External support outside a cropped child frame that must be captured (padded influence reach, off-map edifice aprons without relief doubling, upstream/downstream course context) and how identities/intervals remap."
       }
     },
     "keys": [
@@ -156,7 +168,16 @@
       "Units and admissible domain": "Metres relative to agreed vertical datum; finite signed values; zero is datum, not missing. Land/sea compatibility follows accepted coast and sea stand.",
       "Spatial access": "Owner-typed height query at world position and requested physical fidelity; bulk sampling into caller-selected working lattice. Return valid/absent/out-of-support explicitly; preserve Metres relative to agreed vertical datum; finite signed values; zero is datum, not missing. Land/sea compatibility follows accepted coast and sea stand.",
       "Storage approach": "Terrain retains continuous composition inputs, parent terrain where applicable, height anchors and regional grades with polygonal support, target height and feather distance. Surface materializes requested windows as adaptive tiles and shares unaffected tiles across revisions. GIS receives a signed raster.",
-      "Revision and deformation contract": "A height anchor revises elevation within its radius. A landform amendment commits revised landforms and dependent terrain together. Future ice, hydrology, magic and engineering producers need typed changes with physical support, edge behavior and protected constraints."
+      "Revision and deformation contract": "A height anchor revises elevation within its radius. A landform amendment commits revised landforms and dependent terrain together. Future ice, hydrology, magic and engineering producers need typed changes with physical support, edge behavior and protected constraints.",
+      "Commitment level": [
+        "Established",
+        "Resolved"
+      ],
+      "Spatial roles": [
+        "Field",
+        "Site"
+      ],
+      "Capture support": "Bake immediate-parent effective elevation + boundary collar into one unified child base surface; capture off-map relief gradients through the baked collar without re-evaluating parent edifices, and reconcile derived summit Sites to their owning landform ID."
     },
     {
       "Applicability and realization": "World/Region coarse thermal gradients; local strategies reveal elevation/exposure anomalies at useful scales.",
@@ -384,7 +405,18 @@
       "Status": "Implemented",
       "Storage approach": "Versioned province polygons and structural lines with typed attributes; interpolate or evaluate background character using owner functions. Materialize samples only if justified.",
       "Units and admissible domain": "Typed lithology, geometry and directional grain; relative baseline/amplitude with calibrated domain if needed; characteristic length in metres or explicitly defined encoding. No fixed universal latent formula or mandatory three channels.",
-      "Revision and deformation contract": "Permit declared localized lithology/structural amendments from glacial, fluvial, magical or human excavation/deposition where justified; no automatic tectonic recomposition."
+      "Revision and deformation contract": "Permit declared localized lithology/structural amendments from glacial, fluvial, magical or human excavation/deposition where justified; no automatic tectonic recomposition.",
+      "Commitment level": [
+        "Established",
+        "Distribution (Whole)",
+        "Resolved"
+      ],
+      "Spatial roles": [
+        "Region",
+        "Network",
+        "Field"
+      ],
+      "Capture support": "Capture intersecting parent provinces, fault/rift belt networks with cross-border edge continuity, and volcanic/tectonic activity Distribution character (marking Accounting::WholePopulation so child landforms discount already-established giants)."
     },
     {
       "Applicability and realization": "World/Region ready: compose landform intent at expressible scale; refine inherited skeletons and envelopes; local detail later. Elevation realizes the continuous surface and derives measured terrain properties.",
@@ -418,7 +450,22 @@
       "Spatial access": "Domain-specific source lookup, proximity or medium query; no generic cross-domain numeric equivalence",
       "Status": "Implemented",
       "Storage approach": "Versioned source records and geometry; source parameter types owned by domain",
-      "Units and admissible domain": "Per-domain typed attributes and physical extent; no mandatory shared intensity/range encoding"
+      "Units and admissible domain": "Per-domain typed attributes and physical extent; no mandatory shared intensity/range encoding",
+      "Commitment level": [
+        "Potential",
+        "Distribution (Whole)",
+        "Distribution (Remainder)",
+        "Established",
+        "Resolved"
+      ],
+      "Spatial roles": [
+        "Locus",
+        "Course",
+        "Network",
+        "Region",
+        "Influence"
+      ],
+      "Capture support": "Capture all parent sources whose geometry, conduit network, or padded Influence::capture_bounds intersects the child frame (including off-map Pressure rays, upstream Fire veins, and volcanic heat sources), carrying AccountedFootprint so child maps discount established giants."
     },
     {
       "Applicability and realization": "World/Region; preserve incoming/outgoing current paths across bounds",
@@ -484,7 +531,22 @@
       "Status": "Implemented",
       "Storage approach": "Versioned attributed river graph, lake and landform geometry, spatial index; optional local flood-exposure function; no compulsory global discharge grid.",
       "Units and admissible domain": "Typed directed graph and feature-specific geometries; coarse flow significance relative, metric widths/depths at appropriate scale, flood exposure and outlet conditions explicitly defined; no universal hydraulic stock.",
-      "Revision and deformation contract": "Hydrology can produce explicit incision/deposition, terrain and shoreline amendments atomically with water topology; later dams/diversions can revise connected reaches, lakes and flood exposure via typed operations. Validate outlets and affected crossings against effective terrain."
+      "Revision and deformation contract": "Hydrology can produce explicit incision/deposition, terrain and shoreline amendments atomically with water topology; later dams/diversions can revise connected reaches, lakes and flood exposure via typed operations. Validate outlets and affected crossings against effective terrain.",
+      "Commitment level": [
+        "Established",
+        "Resolved",
+        "Distribution (Remainder)"
+      ],
+      "Spatial roles": [
+        "Course",
+        "Network",
+        "Body",
+        "Region",
+        "Locus",
+        "Site",
+        "Influence"
+      ],
+      "Capture support": "Capture parent trunk reaches with upstream/downstream context past frame edges (for multi-scale longitudinal descent analysis and boundary continuity), established lake bodies, and cataract complexes with CourseInterval remapped onto refined child polylines via CourseProfile::remap_interval. Capture mist/floodplain/dam Influence by padded reach_m; preserve PartOf membership on partial crops."
     },
     {
       "Applicability and realization": "World/Region/local; preserve topology and parent IDs; no hidden terrain writes",
@@ -518,7 +580,18 @@
       "Spatial access": "Point/bulk soil-character query, patch membership and geomorphic/deposit support lookup at requested physical fidelity. Sample continuous attributes across actual gradients; discontinuous contacts retain side-specific material.",
       "Status": "Implemented",
       "Storage approach": "Reuse owner-local attributed geomorphic units, source/deposit references and continuous or locally sampled attributes; materialize diagnostic views only when useful. No separate global fertility, nutrient or soil-water stock lattice.",
-      "Units and admissible domain": "Typed material and origin; physical rootable depth in metres at meaningful fidelity; calibrated relative drainage, retention, salinity and productive-potential quantities, with explicitly distinct meanings and water/inapplicable separate from infertile ground. Unknown/mixed explicit; no categorical interpolation of IDs."
+      "Units and admissible domain": "Typed material and origin; physical rootable depth in metres at meaningful fidelity; calibrated relative drainage, retention, salinity and productive-potential quantities, with explicitly distinct meanings and water/inapplicable separate from infertile ground. Unknown/mixed explicit; no categorical interpolation of IDs.",
+      "Commitment level": [
+        "Potential",
+        "Established",
+        "Resolved"
+      ],
+      "Spatial roles": [
+        "Field",
+        "Region",
+        "Body"
+      ],
+      "Capture support": "Capture intersecting parent soil provinces, deposit provenance bodies, and upstream drainage/saturation context beyond the child frame so cross-border peat/alluvial contacts and wetness fronts stay continuous without seam drops."
     },
     {
       "Applicability and realization": "World/Region/local; preserve parent character, refine habitat mosaic and shared edges",
@@ -534,7 +607,20 @@
       "Spatial access": "Membership, functional habitat/mixture and transition queries; distinguish abrupt boundaries, overlapping mosaic and continuous gradient; source-linked refuge, corridor and magical medium support where present. Query functional aquatic/terrestrial and structural opportunities for candidate species and community assembly.",
       "Status": "Implemented",
       "Storage approach": "Retain region/support polygons or functions and their typed character; keep only meaningful persistent regime and refuge identity, use owner-local working partitions as needed and derive view geometry at physical fidelity.",
-      "Units and admissible domain": "Typed functional habitat/growth-form descriptors and named ecological identity; relative viability or mixture weights with defined meaning, physical transition/reach in metres, coherent region and source references. Mixture is not conserved exact ground cover."
+      "Units and admissible domain": "Typed functional habitat/growth-form descriptors and named ecological identity; relative viability or mixture weights with defined meaning, physical transition/reach in metres, coherent region and source references. Mixture is not conserved exact ground cover.",
+      "Commitment level": [
+        "Potential",
+        "Distribution (Whole)",
+        "Established",
+        "Resolved"
+      ],
+      "Spatial roles": [
+        "Field",
+        "Region",
+        "Body",
+        "Influence"
+      ],
+      "Capture support": "Capture intersecting parent bioregions and areal wetland complexes with external wetness/corridor collar plus any off-map waterfall mist or craft Influences whose padded reach_m enters the frame; preserve PartOf wetland membership across partial frame crops."
     },
     {
       "Applicability and realization": "World/Region/local; feature identities retained; local objects realized only at useful scale",
@@ -551,7 +637,21 @@
       "Status": "Implemented",
       "Storage approach": "Reuse current stand/support geometry and typed descriptors; add species-associated aggregate community and fungal network/fruiting references where needed. Local graphical cover geometry or clusters only at useful scale; no world inventory, per-organism records, or dense species grid required.",
       "Units and admissible domain": "Species/community/stand identity and typed growth forms, relative population and composition/abundance, distinct canopy/ground closure and characteristic stand length; physical geometry and representative cover object dimensions in metres; age/disturbance character with explicit units where used. No conserved exact species member counts, tree inventory or population agents.",
-      "Revision and deformation contract": "Permit explicit clearing, inundation and local cover replacement from later human or magical features; preserve natural-cover baseline and lineage."
+      "Revision and deformation contract": "Permit explicit clearing, inundation and local cover replacement from later human or magical features; preserve natural-cover baseline and lineage.",
+      "Commitment level": [
+        "Distribution (Whole)",
+        "Distribution (Remainder)",
+        "Established",
+        "Resolved"
+      ],
+      "Spatial roles": [
+        "Field",
+        "Region",
+        "Body",
+        "Network",
+        "Site"
+      ],
+      "Capture support": "Capture intersecting parent cover patches, named stands, cross-edge fungal/host connectivity halos, water/clearing exclusions, and off-map mist/craft Influences; never collapse areal cover to an unconditioned point inventory."
     },
     {
       "Applicability and realization": "World/Region/local; retain site IDs and relevant cross-boundary extents",
@@ -793,7 +893,21 @@
       "Spatial access": "Typed Fire query with position, medium and fidelity; return absent vs zero vs outside support; bulk sampling only where meaningful.",
       "Status": "Implemented",
       "Storage approach": "Source-linked geometry and domain-specific continuous/discontinuous functions or sparse sampled tiles as appropriate; no compulsory raster.",
-      "Units and admissible domain": "Domain-owned types, units, admissible values and support; not interchangeable with other domains. Lore review required."
+      "Units and admissible domain": "Domain-owned types, units, admissible values and support; not interchangeable with other domains. Lore review required.",
+      "Commitment level": [
+        "Potential",
+        "Established",
+        "Resolved"
+      ],
+      "Spatial roles": [
+        "Field",
+        "Network",
+        "Course",
+        "Body",
+        "Region",
+        "Influence"
+      ],
+      "Capture support": "Capture parent Fire warmth fields, fracture veins, and off-map volcanic/fallen-core Influences within padded thermal reach_m, plus upstream warm-river Courses entering the frame."
     },
     {
       "Applicability and realization": "World/Region/local per domain; preserve source identity, medium continuity and actual boundary behavior",
@@ -809,7 +923,20 @@
       "Spatial access": "Typed Aurora query with position, medium and fidelity; return absent vs zero vs outside support; bulk sampling only where meaningful.",
       "Status": "Implemented",
       "Storage approach": "Source-linked geometry and domain-specific continuous/discontinuous functions or sparse sampled tiles as appropriate; no compulsory raster.",
-      "Units and admissible domain": "Domain-owned types, units, admissible values and support; not interchangeable with other domains. Lore review required."
+      "Units and admissible domain": "Domain-owned types, units, admissible values and support; not interchangeable with other domains. Lore review required.",
+      "Commitment level": [
+        "Potential",
+        "Established",
+        "Resolved"
+      ],
+      "Spatial roles": [
+        "Field",
+        "Region",
+        "Body",
+        "Course",
+        "Influence"
+      ],
+      "Capture support": "Capture parent charge fields, active-ice and cold-valley extents, and off-map sky-charge/wind Influences within padded reach_m so cold drainage remains continuous across frame borders."
     },
     {
       "Applicability and realization": "World/Region/local per domain; preserve source identity, medium continuity and actual boundary behavior",
@@ -825,7 +952,20 @@
       "Spatial access": "Typed Pressure query with position, medium and fidelity; return absent vs zero vs outside support; bulk sampling only where meaningful.",
       "Status": "Implemented",
       "Storage approach": "Source-linked geometry and domain-specific continuous/discontinuous functions or sparse sampled tiles as appropriate; no compulsory raster.",
-      "Units and admissible domain": "Domain-owned types, units, admissible values and support; not interchangeable with other domains. Lore review required."
+      "Units and admissible domain": "Domain-owned types, units, admissible values and support; not interchangeable with other domains. Lore review required.",
+      "Commitment level": [
+        "Potential",
+        "Established",
+        "Resolved"
+      ],
+      "Spatial roles": [
+        "Field",
+        "Course",
+        "Region",
+        "Body",
+        "Influence"
+      ],
+      "Capture support": "Capture parent ray force fields and off-map deep-ocean Pressure rays whose directional Influence reach hits the child coast or inland fog corridor."
     },
     {
       "Applicability and realization": "World/Region/local per domain; preserve source identity, medium continuity and actual boundary behavior",
@@ -841,7 +981,20 @@
       "Spatial access": "Typed Greenwood query with position, medium and fidelity; return absent vs zero vs outside support; bulk sampling only where meaningful.",
       "Status": "Implemented",
       "Storage approach": "Source-linked geometry and domain-specific continuous/discontinuous functions or sparse sampled tiles as appropriate; no compulsory raster.",
-      "Units and admissible domain": "Domain-owned types, units, admissible values and support; not interchangeable with other domains. Lore review required."
+      "Units and admissible domain": "Domain-owned types, units, admissible values and support; not interchangeable with other domains. Lore review required.",
+      "Commitment level": [
+        "Potential",
+        "Established",
+        "Resolved"
+      ],
+      "Spatial roles": [
+        "Field",
+        "Region",
+        "Body",
+        "Course",
+        "Influence"
+      ],
+      "Capture support": "Capture parent vitality fields, upstream spring/river corridors, and off-map Greenwood source Influences within padded reach_m."
     },
     {
       "Applicability and realization": "World/Region/local per domain; preserve source identity, medium continuity and actual boundary behavior",
@@ -857,7 +1010,20 @@
       "Spatial access": "Typed Salt query with position, medium and fidelity; return absent vs zero vs outside support; bulk sampling only where meaningful.",
       "Status": "Implemented",
       "Storage approach": "Source-linked geometry and domain-specific continuous/discontinuous functions or sparse sampled tiles as appropriate; no compulsory raster.",
-      "Units and admissible domain": "Domain-owned types, units, admissible values and support; not interchangeable with other domains. Lore review required."
+      "Units and admissible domain": "Domain-owned types, units, admissible values and support; not interchangeable with other domains. Lore review required.",
+      "Commitment level": [
+        "Potential",
+        "Established",
+        "Resolved"
+      ],
+      "Spatial roles": [
+        "Field",
+        "Region",
+        "Body",
+        "Course",
+        "Influence"
+      ],
+      "Capture support": "Capture parent Salt and Barrow brine fields, closed-basin drainage extents, mass-burial seepage origins, and downwind dust Influences within padded reach_m."
     },
     {
       "Applicability and realization": "World/Region/local per domain; preserve source identity, medium continuity and actual boundary behavior",
@@ -873,7 +1039,21 @@
       "Spatial access": "Typed Veil query with position, medium and fidelity; return absent vs zero vs outside support; bulk sampling only where meaningful.",
       "Status": "Implemented",
       "Storage approach": "Source-linked geometry and domain-specific continuous/discontinuous functions or sparse sampled tiles as appropriate; no compulsory raster.",
-      "Units and admissible domain": "Domain-owned types, units, admissible values and support; not interchangeable with other domains. Lore review required."
+      "Units and admissible domain": "Domain-owned types, units, admissible values and support; not interchangeable with other domains. Lore review required.",
+      "Commitment level": [
+        "Potential",
+        "Established",
+        "Resolved"
+      ],
+      "Spatial roles": [
+        "Field",
+        "Locus",
+        "Site",
+        "Body",
+        "Region",
+        "Influence"
+      ],
+      "Capture support": "Capture parent tears, wild zones, and remote paired partner-door references plus surrounding earlier-craft strain fields within padded reach_m so doors never orphan their partners on crop."
     },
     {
       "Applicability and realization": "World/Region/local per domain; preserve source identity, medium continuity and actual boundary behavior",
@@ -889,7 +1069,21 @@
       "Spatial access": "Typed Hallowed query with position, medium and fidelity; return absent vs zero vs outside support; bulk sampling only where meaningful.",
       "Status": "Implemented",
       "Storage approach": "Source-linked geometry and domain-specific continuous/discontinuous functions or sparse sampled tiles as appropriate; no compulsory raster.",
-      "Units and admissible domain": "Domain-owned types, units, admissible values and support; not interchangeable with other domains. Lore review required."
+      "Units and admissible domain": "Domain-owned types, units, admissible values and support; not interchangeable with other domains. Lore review required.",
+      "Commitment level": [
+        "Potential",
+        "Established",
+        "Resolved"
+      ],
+      "Spatial roles": [
+        "Field",
+        "Site",
+        "Course",
+        "Body",
+        "Region",
+        "Influence"
+      ],
+      "Capture support": "Capture parent ward interiors/rims, cross-border walked ways, and off-map sanctuary Influences within padded reach_m so ward rims do not break at map edges."
     },
     {
       "Applicability and realization": "World/Region/local where supported; preserve source references and meeting identity",
@@ -905,7 +1099,18 @@
       "Spatial access": "Meeting geometry, identity and typed effect query",
       "Status": "Implemented",
       "Storage approach": "Versioned meeting features referencing domain product revisions",
-      "Units and admissible domain": "Domain-pair specific conditions and attributes; no universal summed influence"
+      "Units and admissible domain": "Domain-pair specific conditions and attributes; no universal summed influence",
+      "Commitment level": [
+        "Established",
+        "Resolved"
+      ],
+      "Spatial roles": [
+        "Body",
+        "Course",
+        "Site",
+        "Region"
+      ],
+      "Capture support": "Capture parent typed meeting records and the pair of owning craft fields/Influences within padded overlap collar so refined meeting fronts reconcile cleanly by parent meeting ID and owning craft pair without duplicating or dropping cross-edge meetings."
     },
     {
       "Applicability and realization": "World/Region latent; City/Street census and households realized by settlement/premises contracts at explicit scale.",
@@ -939,7 +1144,22 @@
       "Spatial access": "Landform lookup, geometry intersection, local shape contribution and point/bulk sampling at physical fidelity; typed shape and explicit support, overlap rules and boundaries.",
       "Status": "Implemented",
       "Storage approach": "Typed forms retain geometry, dimensions and shape parameters. Where applicable, profiles retain crest station heights, platform shoulders, tilt and fill, or impact and edifice parameters.",
-      "Units and admissible domain": "Feature-specific typed geometries, physical characteristic length/width/prominence and shape parameters; coarse values are intended character, not realized summit measurements; no universal shape schema."
+      "Units and admissible domain": "Feature-specific typed geometries, physical characteristic length/width/prominence and shape parameters; coarse values are intended character, not realized summit measurements; no universal shape schema.",
+      "Commitment level": [
+        "Established",
+        "Resolved",
+        "Distribution (Remainder)"
+      ],
+      "Spatial roles": [
+        "Locus",
+        "Body",
+        "Course",
+        "Network",
+        "Region",
+        "Site",
+        "Influence"
+      ],
+      "Capture support": "Capture all parent landforms whose full Body/apron or Influence bounds intersect the child frame (even when center Locus lies off-map). Tag inherited landforms as already baked into parent Elevation so child Elevation never doubles their relief, while keeping their structure, fissures, PartOf constituents, and AccountedFootprint visible to child Landforms, Hydrology, and Magic."
     },
     {
       "Field ID": "world-past",

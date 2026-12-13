@@ -21,6 +21,7 @@ pub mod notables;
 pub mod past;
 pub mod processes;
 pub mod prominence;
+pub mod resolution;
 pub mod scale;
 pub mod spatial;
 pub mod stage;
