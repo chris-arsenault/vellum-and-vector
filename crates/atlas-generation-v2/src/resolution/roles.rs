@@ -1,22 +1,16 @@
-//! Named spatial roles, reference-course stationing, and stored semantic relations.
+//! Named spatial roles, kernel-backed reference-course stationing, lineage identity, and stored
+//! semantic relations.
 //!
-//! Two visually identical polygons—or two identical `(point, distance)` pairs—can carry opposite
-//! refinement semantics ("the Radius Test"). These value types separate:
-//! - [`Locus`]: approximate or pinned organizing location with optional positional uncertainty
-//! - [`Body`]: occupied physical extent of a discrete thing (edifice, urban footprint, cataract)
-//! - [`Region`]: ground sharing a classification or character (province, wetland complex, belt)
-//! - [`Influence`]: downstream reach of effect (thermal warmth, spray, ward), padding capture bounds
-//! - [`Spacing`]: characteristic separation organizing neighboring occurrences
-//! - [`CourseProfile`] / [`CoursePos`] / [`CourseInterval`]: physical stationing along a directed
-//!   course with remapping onto clipped or refined child courses
-//! - [`Relation`]: explicit stored semantic relationships (`RepresentationOf`, `PartOf`,
-//!   `ManifestationOf`); incidental spatial containment (`LocatedWithin`) is answered by spatial
-//!   queries rather than stored ownership.
+//! All distance, containment, projection, and line-stationing queries delegate to the shared
+//! [`SpatialKernel`] in `atlas-map` (backed by GEOS and R-trees). New discovery identities derive
+//! from [`Lineage`] and semantic ownership—never from rounded coordinates or clipped-line station
+//! buckets.
 use crate::spatial::{xy, Point};
 use atlas_map::{
     spatial::SpatialKernel, Bounds, CourseReference, GeographicProfile, Geometry, Id, MapRelation,
     NamedRole, Position, SpatialRoleKind,
 };
+use atlas_publication::identity::Lineage;
 use serde::{Deserialize, Serialize};
 
 /// Location around which a geographic subject is organized, with optional positional uncertainty.
@@ -56,10 +50,21 @@ impl Locus {
         )
     }
 
-    /// Whether `candidate` lies within this locus's search domain (plus optional tolerance).
-    pub fn accepts(self, candidate: Point, fallback_m: f64) -> bool {
+    /// Whether `candidate` lies within this locus's search domain using the shared spatial kernel.
+    pub fn accepts(
+        self,
+        k: &dyn SpatialKernel,
+        candidate: Point,
+        fallback_m: f64,
+    ) -> Result<bool, String> {
         let limit = self.uncertainty_m.unwrap_or(fallback_m).max(0.);
-        (self.position[0] - candidate[0]).hypot(self.position[1] - candidate[1]) <= limit
+        let a = Geometry::Point {
+            coordinates: Position::XY(self.position),
+        };
+        let b = Geometry::Point {
+            coordinates: Position::XY(candidate),
+        };
+        Ok(k.distance(&a, &b)? <= limit)
     }
 
     /// Convert into a canonical GIS [`NamedRole`] (`SpatialRoleKind::Locus`).
@@ -167,11 +172,7 @@ impl Influence {
     }
 
     /// Distance from `p` to the influence's origin geometry, if within `reach_m`.
-    pub fn distance_within(
-        &self,
-        k: &dyn SpatialKernel,
-        p: Point,
-    ) -> Result<Option<f64>, String> {
+    pub fn distance_within(&self, k: &dyn SpatialKernel, p: Point) -> Result<Option<f64>, String> {
         let pt = Geometry::Point {
             coordinates: Position::XY(p),
         };
@@ -198,8 +199,8 @@ impl Influence {
 pub struct Spacing {
     /// Typical center-to-center distance in metres between peer occurrences.
     pub characteristic_m: f64,
-    /// `0.0` = regular spacing; higher values (e.g. `0.5..=0.85`) allow tighter clustering and
-    /// overlapping aprons where geology or ecology supports them.
+    /// `0.0` = regular spacing; higher values in `0..=1` allow tighter clustering and overlapping
+    /// aprons where geology or ecology supports them.
     pub clustering: f64,
 }
 
@@ -207,7 +208,7 @@ impl Spacing {
     pub fn new(characteristic_m: f64, clustering: f64) -> Self {
         Self {
             characteristic_m: characteristic_m.max(0.),
-            clustering: clustering.clamp(0., 0.95),
+            clustering: clustering.clamp(0., 1.),
         }
     }
 
@@ -217,6 +218,17 @@ impl Spacing {
             .characteristic_m
             .max(0.5 * (neighbor_size_m + candidate_size_m));
         base * (1. - self.clustering)
+    }
+
+    /// Convert into a canonical GIS [`NamedRole`] (`SpatialRoleKind::Spacing`).
+    pub fn to_named_role(self, name: impl Into<String>) -> NamedRole {
+        NamedRole::new(
+            name,
+            SpatialRoleKind::Spacing {
+                characteristic_m: self.characteristic_m,
+                clustering: self.clustering,
+            },
+        )
     }
 }
 
@@ -305,173 +317,167 @@ impl CourseInterval {
     }
 }
 
-/// Arc-length parameterized polyline for a directed reference course.
-///
-/// Supports physical station sampling, projection, slicing, and remapping intervals cleanly
-/// onto clipped or refined child courses without losing correspondence when vertices change.
+/// Directed reference course backed by [`Geometry::LineString`] and queried through the shared
+/// [`SpatialKernel`] (GEOS linear referencing) so stationing, projection, slicing, and interval
+/// remapping never duplicate polyline math.
 #[derive(Clone, Debug)]
 pub struct CourseProfile {
     pub course: Id,
-    points: Vec<Point>,
-    stations_m: Vec<f64>,
+    line: Geometry,
+    total_m: f64,
 }
 
 impl CourseProfile {
-    pub fn from_points(course: Id, points: Vec<Point>) -> Option<Self> {
+    pub fn from_points(
+        k: &dyn SpatialKernel,
+        course: Id,
+        points: Vec<Point>,
+    ) -> Result<Option<Self>, String> {
         if points.len() < 2 {
-            return None;
+            return Ok(None);
         }
-        let mut stations_m = Vec::with_capacity(points.len());
-        let mut acc = 0.;
-        stations_m.push(0.);
-        for pair in points.windows(2) {
-            acc += (pair[1][0] - pair[0][0]).hypot(pair[1][1] - pair[0][1]);
-            stations_m.push(acc);
+        let line = Geometry::LineString {
+            coordinates: points.into_iter().map(Position::XY).collect(),
+        };
+        let total_m = k.length(&line)?;
+        if !total_m.is_finite() || total_m <= 0. {
+            return Ok(None);
         }
-        if acc <= 1e-6 {
-            return None;
-        }
-        Some(Self {
+        Ok(Some(Self {
             course,
-            points,
-            stations_m,
-        })
+            line,
+            total_m,
+        }))
     }
 
-    pub fn from_positions(course: Id, path: &[Position]) -> Option<Self> {
-        Self::from_points(course, path.iter().copied().map(xy).collect())
+    pub fn from_positions(
+        k: &dyn SpatialKernel,
+        course: Id,
+        path: &[Position],
+    ) -> Result<Option<Self>, String> {
+        Self::from_points(k, course, path.iter().copied().map(xy).collect())
+    }
+
+    pub fn geometry(&self) -> &Geometry {
+        &self.line
     }
 
     pub fn total_m(&self) -> f64 {
-        *self.stations_m.last().unwrap_or(&0.)
+        self.total_m
     }
 
-    pub fn points(&self) -> &[Point] {
-        &self.points
+    /// Interpolated world position and unit downstream tangent at `station_m` via [`SpatialKernel::line_at`].
+    pub fn sample_at(
+        &self,
+        k: &dyn SpatialKernel,
+        station_m: f64,
+    ) -> Result<(Point, Point), String> {
+        let s = station_m.clamp(0., self.total_m);
+        let frac = (s / self.total_m).clamp(0., 1.);
+        let pos = xy(k.line_at(&self.line, frac)?);
+        let delta = (self.total_m * 1e-4).clamp(1e-3, 1.0);
+        let f0 = ((s - delta).max(0.) / self.total_m).clamp(0., 1.);
+        let f1 = ((s + delta).min(self.total_m) / self.total_m).clamp(0., 1.);
+        let p0 = xy(k.line_at(&self.line, f0)?);
+        let p1 = xy(k.line_at(&self.line, f1)?);
+        let dx = p1[0] - p0[0];
+        let dy = p1[1] - p0[1];
+        let len = dx.hypot(dy);
+        let tangent = if len > 0. {
+            [dx / len, dy / len]
+        } else {
+            [1., 0.]
+        };
+        Ok((pos, tangent))
     }
 
-    pub fn stations_m(&self) -> &[f64] {
-        &self.stations_m
-    }
-
-    /// Interpolated world position and unit tangent at physical distance `station_m`.
-    pub fn sample_at(&self, station_m: f64) -> (Point, Point) {
-        let total = self.total_m();
-        let s = station_m.clamp(0., total);
-        let idx = self
-            .stations_m
-            .partition_point(|&m| m < s)
-            .clamp(1, self.points.len() - 1);
-        let a = self.points[idx - 1];
-        let b = self.points[idx];
-        let sa = self.stations_m[idx - 1];
-        let sb = self.stations_m[idx];
-        let seg = (sb - sa).max(1e-9);
-        let t = ((s - sa) / seg).clamp(0., 1.);
-        let pos = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-        let len = (b[0] - a[0]).hypot(b[1] - a[1]).max(1e-9);
-        let tangent = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
-        (pos, tangent)
-    }
-
-    /// Project a world point onto the nearest point of this course, returning
-    /// `(CoursePos, lateral_distance_m)`.
-    pub fn project(&self, p: Point) -> (CoursePos, f64) {
-        let mut best_d2 = f64::INFINITY;
-        let mut best_station = 0.;
-        for i in 0..self.points.len() - 1 {
-            let a = self.points[i];
-            let b = self.points[i + 1];
-            let dx = b[0] - a[0];
-            let dy = b[1] - a[1];
-            let len2 = dx * dx + dy * dy;
-            let t = if len2 > 1e-12 {
-                (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2).clamp(0., 1.)
-            } else {
-                0.
-            };
-            let qx = a[0] + dx * t;
-            let qy = a[1] + dy * t;
-            let d2 = (p[0] - qx).powi(2) + (p[1] - qy).powi(2);
-            if d2 < best_d2 {
-                best_d2 = d2;
-                let sa = self.stations_m[i];
-                let sb = self.stations_m[i + 1];
-                best_station = sa + (sb - sa) * t;
-            }
-        }
-        (
+    /// Project a world point onto this course via [`SpatialKernel::line_fraction`] and
+    /// [`SpatialKernel::distance`], returning `(CoursePos, lateral_distance_m)`.
+    pub fn project(&self, k: &dyn SpatialKernel, p: Point) -> Result<(CoursePos, f64), String> {
+        let pt = Geometry::Point {
+            coordinates: Position::XY(p),
+        };
+        let lateral = k.distance(&self.line, &pt)?;
+        let frac = k.line_fraction(&self.line, Position::XY(p))?.clamp(0., 1.);
+        Ok((
             CoursePos {
                 course: self.course,
-                station_m: best_station,
-                total_m: self.total_m(),
+                station_m: frac * self.total_m,
+                total_m: self.total_m,
             },
-            best_d2.sqrt(),
-        )
+            lateral,
+        ))
     }
 
-    /// Extract the polyline covering `[start_m, end_m]` along this course.
-    pub fn slice(&self, start_m: f64, end_m: f64) -> Vec<Point> {
-        let total = self.total_m();
-        let a = start_m.clamp(0., total);
-        let b = end_m.clamp(a, total);
-        let mut out = vec![self.sample_at(a).0];
-        for (&s, &pt) in self.stations_m.iter().zip(&self.points) {
-            if s > a + 1e-6 && s < b - 1e-6 {
-                out.push(pt);
-            }
+    /// Extract a traced polyline covering `[start_m, end_m]` at physical resolution `step_m` via
+    /// [`SpatialKernel::line_at`].
+    pub fn slice(
+        &self,
+        k: &dyn SpatialKernel,
+        start_m: f64,
+        end_m: f64,
+        step_m: f64,
+    ) -> Result<Geometry, String> {
+        let a = start_m.clamp(0., self.total_m);
+        let b = end_m.clamp(a, self.total_m);
+        let span = b - a;
+        let steps = if step_m > 0. && span > 0. {
+            (span / step_m).ceil().max(1.) as usize
+        } else {
+            1
+        };
+        let mut coords = Vec::with_capacity(steps + 1);
+        for i in 0..=steps {
+            let s = a + span * (i as f64 / steps as f64);
+            coords.push(k.line_at(&self.line, (s / self.total_m).clamp(0., 1.))?);
         }
-        let end_pt = self.sample_at(b).0;
-        if out
-            .last()
-            .is_none_or(|&last| (last[0] - end_pt[0]).hypot(last[1] - end_pt[1]) > 1e-6)
-        {
-            out.push(end_pt);
-        }
-        out
+        Ok(Geometry::LineString {
+            coordinates: coords,
+        })
     }
 
     /// Remap a station from an ancestor course onto this clipped/refined child course using
-    /// spatial projection, returning `None` if the ancestor station lies outside `max_lateral_m`
-    /// of the child course (e.g. clipped outside the child frame).
+    /// kernel projection, returning `None` if it lies beyond `max_lateral_m`.
     pub fn remap_pos(
         &self,
+        k: &dyn SpatialKernel,
         parent: &CourseProfile,
         pos: CoursePos,
         max_lateral_m: f64,
-    ) -> Option<CoursePos> {
-        let (world_pt, _) = parent.sample_at(pos.station_m);
-        let (mapped, lateral) = self.project(world_pt);
-        (lateral <= max_lateral_m).then_some(mapped)
+    ) -> Result<Option<CoursePos>, String> {
+        let (world_pt, _) = parent.sample_at(k, pos.station_m)?;
+        let (mapped, lateral) = self.project(k, world_pt)?;
+        Ok((lateral <= max_lateral_m).then_some(mapped))
     }
 
-    /// Remap an interval from an ancestor course onto this clipped/refined child course.
-    ///
-    /// Samples points along the parent interval and projects those lying within `max_lateral_m`
-    /// onto this course, preserving partial coverage when a child frame clips part of the interval.
+    /// Remap an interval from an ancestor course onto this clipped/refined child course, stepping
+    /// continuously at physical `step_m` (no fixed step cap) and preserving partial coverage.
     pub fn remap_interval(
         &self,
+        k: &dyn SpatialKernel,
         parent: &CourseProfile,
         interval: CourseInterval,
+        step_m: f64,
         max_lateral_m: f64,
-    ) -> Option<CourseInterval> {
+    ) -> Result<Option<CourseInterval>, String> {
         let len = interval.length_m();
-        let steps = ((len / (max_lateral_m * 0.25).max(25.)).ceil() as usize).clamp(4, 64);
+        let step = step_m.max(1e-3);
+        let steps = ((len / step).ceil() as usize).max(2);
         let mut lo = f64::INFINITY;
         let mut hi = f64::NEG_INFINITY;
         for i in 0..=steps {
             let s = interval.start_m + len * (i as f64 / steps as f64);
-            let (world_pt, _) = parent.sample_at(s);
-            let (mapped, lateral) = self.project(world_pt);
+            let (world_pt, _) = parent.sample_at(k, s)?;
+            let (mapped, lateral) = self.project(k, world_pt)?;
             if lateral <= max_lateral_m {
                 lo = lo.min(mapped.station_m);
                 hi = hi.max(mapped.station_m);
             }
         }
         if lo.is_finite() && hi.is_finite() {
-            Some(CourseInterval::new(self.course, lo, hi, self.total_m()))
+            Ok(Some(CourseInterval::new(self.course, lo, hi, self.total_m)))
         } else {
-            None
+            Ok(None)
         }
     }
 }
@@ -523,37 +529,29 @@ impl Relation {
     }
 }
 
-/// Deterministic identity for a newly discovered occurrence along a course, keyed by
-/// `(course_id, tag, quantized_station_bucket)` rather than a single `(course_id, kind)` slot.
-pub fn deterministic_course_id(course_id: Id, tag: &str, station_m: f64, bucket_m: f64) -> Id {
-    let q = (station_m / bucket_m.max(1.)).round() as i64;
-    let mut bytes = tag.as_bytes().to_vec();
-    bytes.push(0);
-    bytes.extend_from_slice(&q.to_le_bytes());
-    Id::v5(course_id, &bytes)
+/// Mint a deterministic identity for a newly discovered subject strictly from the map's
+/// [`Lineage`], semantic parent scope, role tag, and discovery ordinal—never from rounded
+/// coordinates or clipped-line station offsets.
+///
+/// Later child maps preserve this identity through reconciliation rather than re-hashing where
+/// the subject landed.
+pub fn lineage_discovery_id(lineage: Lineage, parent_scope: Id, tag: &str, ordinal: usize) -> Id {
+    let mut name = Vec::with_capacity(16 + 8);
+    name.extend_from_slice(&parent_scope.to_bytes());
+    name.extend_from_slice(&(ordinal as u64).to_le_bytes());
+    lineage.made(tag.as_bytes(), &name)
 }
 
-/// Deterministic identity for a newly discovered 2D occurrence under a parent scope/lineage,
-/// keyed by `(scope_id, tag, quantized_xy_bucket)` rather than rank or iteration order.
-pub fn deterministic_site_id(scope_id: Id, tag: &str, position: Point, bucket_m: f64) -> Id {
-    let step = bucket_m.max(1.);
-    let qx = (position[0] / step).round() as i64;
-    let qy = (position[1] / step).round() as i64;
-    let mut bytes = tag.as_bytes().to_vec();
-    bytes.push(0);
-    bytes.extend_from_slice(&qx.to_le_bytes());
-    bytes.extend_from_slice(&qy.to_le_bytes());
-    Id::v5(scope_id, &bytes)
-}
-
-/// Cross-scale geographic representation metadata attached to a generation [`crate::stage::ProcessFeature`]
-/// and published directly into GIS [`atlas_map::MapFeature`] columns and tables (ADR 0029).
+/// Cross-scale geographic representation metadata attached to a generation
+/// [`crate::stage::ProcessFeature`] and published directly into GIS [`atlas_map::MapFeature`]
+/// columns and tables (ADR 0029).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SubjectMeta {
-    /// Durable cross-map geographic subject identity (published as `MapFeature.entity_id`).
+    /// Durable cross-map geographic identity (published as `MapFeature.place_id`, distinct from
+    /// `MapFeature.entity_id`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub subject_id: Option<Id>,
+    pub place_id: Option<Id>,
     /// Commitment, independent 6D resolution state, and authoring authority.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<GeographicProfile>,
@@ -566,8 +564,8 @@ pub struct SubjectMeta {
 }
 
 impl SubjectMeta {
-    pub fn with_subject_id(mut self, id: Id) -> Self {
-        self.subject_id = Some(id);
+    pub fn with_place_id(mut self, id: Id) -> Self {
+        self.place_id = Some(id);
         self
     }
 

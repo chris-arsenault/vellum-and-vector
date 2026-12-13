@@ -382,7 +382,7 @@ fn join(k: &dyn SpatialKernel, joining: Vec<(Class, Offer)>) -> Result<Vec<Offer
                 geometry,
                 owner: members[group[0]].owner.clone(),
                 attributes: json!({}),
-                subject: crate::resolution::SubjectMeta::default().with_subject_id(place_id),
+                subject: crate::resolution::SubjectMeta::default().with_place_id(place_id),
             };
             mark(&mut place, class, &ids);
             out.push(place);

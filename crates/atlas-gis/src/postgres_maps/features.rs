@@ -22,7 +22,7 @@ use std::{collections::BTreeMap, io};
 struct Catalog {
     values: BTreeMap<String, serde_json::Value>,
 }
-pub(super) const FEATURE_COLUMNS: &str = "f.map_id,f.revision,f.id,f.space_id,f.layer_id,f.type_id,f.kind,f.name,f.entity_id,f.origin,f.map_only,ST_AsBinary(f.geometry) AS geometry_wkb,ST_AsBinary(f.footprint) AS footprint_wkb,f.attributes,f.catalog,f.causes";
+pub(super) const FEATURE_COLUMNS: &str = "f.map_id,f.revision,f.id,f.space_id,f.layer_id,f.type_id,f.kind,f.name,f.entity_id,f.place_id,f.origin,f.map_only,ST_AsBinary(f.geometry) AS geometry_wkb,ST_AsBinary(f.footprint) AS footprint_wkb,f.attributes,f.catalog,f.causes";
 
 impl PostgresMaps {
     /// Writes features that belong to a published vector type in their layer's space.
@@ -34,7 +34,7 @@ impl PostgresMaps {
         let (map_id, revision) = (uuid(map.reference.map_id), uuid(map.reference.revision));
         let geometry = self.geometry_type()?;
         let mut db = self.db.borrow_mut();
-        let sink = db.copy_in("COPY map.features(map_id,revision,id,space_id,layer_id,type_id,kind,name,entity_id,origin,map_only,geometry,footprint,attributes,catalog,causes) FROM STDIN BINARY").map_err(super::database_error)?;
+        let sink = db.copy_in("COPY map.features(map_id,revision,id,space_id,layer_id,type_id,kind,name,entity_id,place_id,origin,map_only,geometry,footprint,attributes,catalog,causes) FROM STDIN BINARY").map_err(super::database_error)?;
         let types = [
             Type::UUID,
             Type::UUID,
@@ -44,6 +44,7 @@ impl PostgresMaps {
             Type::TEXT,
             Type::TEXT,
             Type::TEXT,
+            Type::UUID,
             Type::UUID,
             Type::TEXT,
             Type::BOOL,
@@ -74,6 +75,7 @@ impl PostgresMaps {
             })?;
             let (id, space_id) = (uuid(feature.id), uuid(feature.space_id));
             let entity = feature.entity_id.map(uuid);
+            let place = feature.place_id.map(uuid);
             let row: Vec<&(dyn ToSql + Sync)> = vec![
                 &map_id,
                 &revision,
@@ -84,6 +86,7 @@ impl PostgresMaps {
                 &feature.kind,
                 &feature.name,
                 &entity,
+                &place,
                 &feature.catalog.origin,
                 &feature.catalog.map_only,
                 &shape,
@@ -406,6 +409,7 @@ impl PostgresMaps {
             id: id(get(row, "id")?),
             space_id: id(get(row, "space_id")?),
             entity_id: get::<Option<uuid::Uuid>>(row, "entity_id")?.map(id),
+            place_id: get::<Option<uuid::Uuid>>(row, "place_id")?.map(id),
             layer_id: get(row, "layer_id")?,
             name: get(row, "name")?,
             kind: get(row, "kind")?,

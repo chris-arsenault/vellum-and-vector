@@ -214,7 +214,7 @@ impl MapStore {
     }
     /// Feature rows, their profiles, named roles, relations, and bounds.
     fn copy_features(&self, values: &[crate::sql::Value]) -> io::Result<()> {
-        self.db.execute("INSERT INTO map_features(map_id,revision,id,space_id,layer_id,type_id,kind,name,entity_id,origin,map_only,geometry,footprint,attributes,catalog,causes) SELECT map_id,revision,id,space_id,layer_id,type_id,kind,name,entity_id,origin,map_only,geometry,footprint,attributes,catalog,causes FROM imported.map_features WHERE map_id=? AND revision=?", values)?;
+        self.db.execute("INSERT INTO map_features(map_id,revision,id,space_id,layer_id,type_id,kind,name,entity_id,place_id,origin,map_only,geometry,footprint,attributes,catalog,causes) SELECT map_id,revision,id,space_id,layer_id,type_id,kind,name,entity_id,place_id,origin,map_only,geometry,footprint,attributes,catalog,causes FROM imported.map_features WHERE map_id=? AND revision=?", values)?;
         self.db.execute(
             "INSERT INTO map_relations SELECT * FROM imported.map_relations WHERE map_id=? AND revision=?",
             values,

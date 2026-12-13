@@ -172,6 +172,7 @@ CREATE TABLE IF NOT EXISTS map.features (
   kind text NOT NULL,
   name text,
   entity_id uuid,
+  place_id uuid,
   origin text NOT NULL,
   map_only boolean NOT NULL,
   geometry geometry NOT NULL CHECK (ST_IsValid(geometry) AND ST_SRID(geometry)=0),

@@ -80,13 +80,14 @@ CREATE TABLE IF NOT EXISTS map_registry_columns (
 CREATE TABLE IF NOT EXISTS map_features (
   row_id INTEGER PRIMARY KEY, map_id BLOB NOT NULL, revision BLOB NOT NULL, id BLOB NOT NULL,
   space_id BLOB NOT NULL, layer_id TEXT NOT NULL, type_id TEXT NOT NULL, kind TEXT NOT NULL,
-  name TEXT, entity_id BLOB, origin TEXT NOT NULL, map_only INTEGER NOT NULL,
+  name TEXT, entity_id BLOB, place_id BLOB, origin TEXT NOT NULL, map_only INTEGER NOT NULL,
   geometry BLOB NOT NULL, footprint BLOB, attributes TEXT NOT NULL, catalog TEXT NOT NULL,
   causes BLOB NOT NULL,
   UNIQUE(map_id,revision,id),
   FOREIGN KEY(map_id,revision) REFERENCES maps(map_id,revision) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS map_feature_scope ON map_features(map_id,revision,space_id,layer_id,id);
+CREATE INDEX IF NOT EXISTS map_feature_place ON map_features(map_id,revision,place_id);
 CREATE INDEX IF NOT EXISTS map_from_place ON map_features(map_id,revision,json_extract(attributes,'$.fromPlace'));
 CREATE INDEX IF NOT EXISTS map_to_place ON map_features(map_id,revision,json_extract(attributes,'$.toPlace'));
 CREATE INDEX IF NOT EXISTS map_at_place ON map_features(map_id,revision,json_extract(attributes,'$.atPlace'));

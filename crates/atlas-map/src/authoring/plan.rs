@@ -334,6 +334,7 @@ impl Planner<'_> {
             id,
             space_id: layer.space_id,
             entity_id: None,
+            place_id: None,
             layer_id: layer_id.into(),
             name: name.filter(|name| !name.trim().is_empty()),
             kind: kind.into(),
@@ -443,6 +444,7 @@ impl Planner<'_> {
             let mut copy = (*feature).clone();
             copy.id = new_id();
             copy.entity_id = None;
+            copy.place_id = None;
             copy.attributes.remove("placeId");
             copy.attributes.remove("locked");
             copy.catalog.origin = "Authored".into();

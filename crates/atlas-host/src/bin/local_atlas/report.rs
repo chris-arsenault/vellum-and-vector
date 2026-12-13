@@ -1271,6 +1271,7 @@ mod tests {
             kind: kind.into(),
             name: None,
             entity_id: None,
+            place_id: None,
             geometry: Geometry::Polygon {
                 coordinates: vec![vec![
                     Position::xy(10., 20.),

@@ -1,44 +1,34 @@
 //! Structural refinement operators: **Delineate**, **Articulate**, **Decompose**, **Manifest**,
-//! and **Generalize**.
-//!
-//! Generative **Localize** operations (turning unresolved swaths, distributions, and potentials
-//! into competing discrete outcomes with remainder accounting and ground shaping) live in
-//! [`super::realize`], while read-only terrain/course evidence measurements live in
-//! [`super::probe`].
+//! and **Generalize**—all routing containment, clipping, distance, and intersection through the
+//! shared [`SpatialKernel`] and minting new constituent identities strictly from [`Lineage`].
 use super::{
-    commitment::Potential,
-    roles::{Body, CourseProfile, Influence, Locus, Region, Relation},
+    commitment::{Established, Potential},
+    reconcile::{default_retain_score, locus_correspondence, reconcile},
+    roles::{lineage_discovery_id, Body, CourseProfile, Influence, Locus, Region, Relation},
 };
 use crate::{
     forming::{form, level, Contour, Edge, Extent, Ground as FormGround, Seed, Style, Swell},
-    spatial::{trace_paths, Point},
+    spatial::Point,
 };
 use atlas_map::{
     regions::{parts, polygon, rectangle},
-    spatial::{Overlay, Predicate, SpatialKernel},
+    spatial::{BoundsIndex, Overlay, Predicate, SpatialKernel},
     Bounds, Geometry, Id, Position,
 };
+use atlas_publication::identity::Lineage;
 
 // ---------------------------------------------------------------------------
 // 1. Delineate
 // ---------------------------------------------------------------------------
 
-/// Physical parameters for delineating coherent areas from a multi-evidence scalar field.
 #[derive(Clone, Copy, Debug)]
 pub struct DelineationSpec {
-    /// Core threshold above which ground clearly belongs to the phenomenon.
     pub threshold: f64,
-    /// Optional lower persistence threshold (`< threshold`). When set, connected regions above
-    /// `hysteresis_low` are retained only if they contain ground above `threshold`, rejecting
-    /// isolated sub-threshold puddles while keeping coherent margins and dry interior islands.
     pub hysteresis_low: Option<f64>,
-    /// Minimum physical area (`km²`) for a retained connected component.
     pub min_area_km2: f64,
-    /// Contour sampling mesh spacing in metres.
     pub mesh_m: f64,
 }
 
-/// Delineate coherent connected [`Region`]s from an evidence scalar field over `area`.
 pub fn delineate_field(
     k: &dyn SpatialKernel,
     area: &Geometry,
@@ -91,8 +81,6 @@ pub fn delineate_field(
     Ok(out)
 }
 
-/// Delineate coherent [`Region`]s directly from a [`Potential`] field with hysteresis persistence
-/// and dry-island preservation.
 pub fn delineate_potential<F>(
     k: &dyn SpatialKernel,
     area: &Geometry,
@@ -120,7 +108,7 @@ pub fn articulate_course_crest(
     station_m: f64,
     cut_half_width_m: f64,
 ) -> Result<Vec<Geometry>, String> {
-    let (center, tangent) = profile.sample_at(station_m);
+    let (center, tangent) = profile.sample_at(k, station_m)?;
     let normal = [-tangent[1], tangent[0]];
     let a = Position::XY([
         center[0] - normal[0] * cut_half_width_m,
@@ -136,14 +124,13 @@ pub fn articulate_course_crest(
     let Some(clipped) = k.overlay(&transect, channel_surface, Overlay::Intersection)? else {
         return Ok(vec![]);
     };
-    Ok(trace_paths(&clipped)
+    Ok(crate::spatial::trace_paths(&clipped)
         .into_iter()
         .filter(|path| path.len() >= 2)
         .map(|coordinates| Geometry::LineString { coordinates })
         .collect())
 }
 
-/// Parameters for articulating an asymmetric terrain-fitted [`Body`] from a coarse [`Locus`].
 #[derive(Clone, Copy, Debug)]
 pub struct BodyArticulationSpec<'a> {
     pub characteristic_m: f64,
@@ -153,8 +140,7 @@ pub struct BodyArticulationSpec<'a> {
     pub purpose: &'a str,
 }
 
-/// Articulate a coarse [`Locus`] into an asymmetric, elevation-guided [`Body`] via `forming::form`
-/// (never a compass circle).
+/// Articulate a coarse [`Locus`] into an asymmetric, elevation-guided [`Body`] via `forming::form`.
 pub fn articulate_body_contour(
     k: &dyn SpatialKernel,
     area: &Geometry,
@@ -224,7 +210,7 @@ pub fn articulate_body_contour(
 }
 
 // ---------------------------------------------------------------------------
-// 3. Decompose
+// 3. Decompose (kernel containment + distance, parent reconciliation + Lineage IDs)
 // ---------------------------------------------------------------------------
 
 /// A durable constituent belonging to a named parent complex via [`Relation::PartOf`].
@@ -237,53 +223,117 @@ pub struct Constituent<T> {
     pub data: T,
 }
 
-/// Resolve constituent candidates inside `frame` under an established parent complex `whole_id`.
-///
-/// Works identically when `frame` clips only a side arm of the parent complex: surviving members
-/// retain [`Relation::PartOf`] pointing to `whole_id` without inventing a duplicate parent complex,
-/// and IDs derive deterministically from `(whole_id, quantized_anchor)`.
+/// Parameters for [`decompose_complex`].
+#[derive(Clone, Copy, Debug)]
+pub struct DecomposeSpec<'a> {
+    pub lineage: Lineage,
+    pub whole_id: Id,
+    pub tag: &'a str,
+    pub frame: Bounds,
+    pub min_separation_m: f64,
+    pub snap_tolerance_m: f64,
+}
+
+/// Resolve constituent candidates inside `spec.frame` under an established parent complex
+/// `spec.whole_id`, using the shared [`SpatialKernel`] for frame coverage and separation:
+/// - Reconciles candidates against `existing` parent constituents first so known members keep
+///   their exact identities even when slightly shifted.
+/// - Mints identities for genuinely new members strictly from [`Lineage`] + `whole_id` + ordinal
+///   (never from rounded coordinates).
+/// - Preserves [`Relation::PartOf`] pointing to `whole_id` across partial frame crops.
 pub fn decompose_complex<T>(
-    whole_id: Id,
-    frame: Bounds,
+    k: &dyn SpatialKernel,
+    spec: DecomposeSpec<'_>,
+    existing: &[Established<Locus>],
     candidates: Vec<T>,
     anchor_of: impl Fn(&T) -> Point,
-    min_separation_m: f64,
-) -> Vec<Constituent<T>> {
-    let quant = (min_separation_m * 0.25).max(1.);
-    let mut kept: Vec<Constituent<T>> = Vec::new();
+) -> Result<Vec<Constituent<T>>, String> {
+    let frame_mask = k.prepare_area(&rectangle(spec.frame))?;
+    let mut filtered: Vec<(Point, T)> = Vec::new();
+    let mut kept_geoms: Vec<Geometry> = Vec::new();
+    let mut kept_index = BoundsIndex::default();
+
     for item in candidates {
         let p = anchor_of(&item);
-        if p[0] < frame.0 || p[0] > frame.2 || p[1] < frame.1 || p[1] > frame.3 {
+        let pt = Geometry::Point {
+            coordinates: Position::XY(p),
+        };
+        if !frame_mask.covers(&pt)? {
             continue;
         }
-        if kept
-            .iter()
-            .any(|k| (k.anchor[0] - p[0]).hypot(k.anchor[1] - p[1]) < min_separation_m)
-        {
+        let r = spec.min_separation_m;
+        let dup = kept_index
+            .query(Bounds(p[0] - r, p[1] - r, p[0] + r, p[1] + r))
+            .into_iter()
+            .any(|idx| k.distance(&kept_geoms[idx], &pt).is_ok_and(|d| d < r));
+        if dup {
             continue;
         }
-        let qx = (p[0] / quant).round() as i64;
-        let qy = (p[1] / quant).round() as i64;
-        let mut bytes = [0u8; 16];
-        bytes[..8].copy_from_slice(&qx.to_le_bytes());
-        bytes[8..].copy_from_slice(&qy.to_le_bytes());
-        let id = Id::v5(whole_id, &bytes);
-        kept.push(Constituent {
+        kept_index.push(k.bounds(&pt)?);
+        kept_geoms.push(pt);
+        filtered.push((p, item));
+    }
+
+    let mut scores: Vec<Vec<Option<f64>>> = Vec::with_capacity(existing.len());
+    for parent in existing {
+        let mut row = Vec::with_capacity(filtered.len());
+        for (pt, _) in &filtered {
+            row.push(locus_correspondence(
+                k,
+                &parent.subject,
+                parent.resolution,
+                parent
+                    .authority
+                    .is_locked(atlas_map::ResolutionDimension::Location),
+                *pt,
+                spec.snap_tolerance_m,
+            )?);
+        }
+        scores.push(row);
+    }
+    let indices: Vec<usize> = (0..filtered.len()).collect();
+    let rec = reconcile(existing, &indices, default_retain_score, |p, &ci| {
+        let pi = existing.iter().position(|e| e.id == p.id)?;
+        scores[pi][ci]
+    });
+
+    let mut id_for_cand: Vec<Option<Id>> = vec![None; filtered.len()];
+    let mut used_ids: Vec<Id> = existing.iter().map(|e| e.id).collect();
+    for m in &rec.matched {
+        id_for_cand[m.candidate_index] = Some(m.parent_id);
+    }
+    for (ordinal, &ci) in rec.discovered.iter().enumerate() {
+        let mut id = lineage_discovery_id(spec.lineage, spec.whole_id, spec.tag, ordinal);
+        let mut salt = 1u32;
+        while used_ids.contains(&id) {
+            id = Id::v5(id, &salt.to_le_bytes());
+            salt += 1;
+        }
+        used_ids.push(id);
+        id_for_cand[ci] = Some(id);
+    }
+
+    let mut out = Vec::with_capacity(filtered.len());
+    for (ci, (anchor, data)) in filtered.into_iter().enumerate() {
+        let id =
+            id_for_cand[ci].expect("every filtered candidate receives a matched or lineage ID");
+        out.push(Constituent {
             id,
-            whole_id,
-            anchor: p,
-            relation: Relation::PartOf { whole: whole_id },
-            data: item,
+            whole_id: spec.whole_id,
+            anchor,
+            relation: Relation::PartOf {
+                whole: spec.whole_id,
+            },
+            data,
         });
     }
-    kept
+    Ok(out)
 }
 
 // ---------------------------------------------------------------------------
 // 4. Manifest
 // ---------------------------------------------------------------------------
 
-/// A downstream feature produced from one or more upstream [`Influence`]s and local opportunity.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Manifested<O> {
     pub id: Id,
@@ -292,11 +342,6 @@ pub struct Manifested<O> {
     pub outcome: O,
 }
 
-/// Evaluate local downstream manifestations from upstream [`Influence`]s (including off-map
-/// causes whose capture bounds intersect the child frame).
-///
-/// For each candidate `(anchor_id, point)`, gathers all `influences` within reach and invokes
-/// `evaluate`, wrapping accepted outcomes with an explicit [`Relation::ManifestationOf`].
 pub fn manifest_from<O>(
     k: &dyn SpatialKernel,
     influences: &[Influence],
@@ -342,7 +387,6 @@ pub fn manifest_from<O>(
 // 5. Generalize
 // ---------------------------------------------------------------------------
 
-/// Summarize a collection of fine [`Body`] extents into a single coarse [`Region`] envelope.
 pub fn generalize_envelope(
     k: &dyn SpatialKernel,
     bodies: &[Body],
@@ -357,7 +401,6 @@ pub fn generalize_envelope(
     Ok(k.union_all(&polys)?.and_then(polygon).map(Region::new))
 }
 
-/// Summarize weighted fine occurrences into a coarse [`Locus`] with RMS spread as `uncertainty_m`.
 pub fn generalize_locus(weighted_points: &[(Point, f64)]) -> Option<Locus> {
     let mut sum_w = 0.0f64;
     let mut cx = 0.0f64;

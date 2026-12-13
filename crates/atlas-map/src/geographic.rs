@@ -110,7 +110,9 @@ impl Commitment {
 }
 
 /// Resolution level along one independent geographic dimension.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum DimensionResolution {
     #[default]
@@ -228,10 +230,25 @@ impl ResolutionState {
             relationships: DimensionResolution::Determined,
         }
     }
+
+    /// Monotonically combine a parent's resolution state with finer child evidence so matched
+    /// subjects advance newly resolved dimensions without losing what the parent already settled.
+    pub fn advance(self, finer: Self) -> Self {
+        Self {
+            existence: self.existence.max(finer.existence),
+            location: self.location.max(finer.location),
+            extent: self.extent.max(finer.extent),
+            structure: self.structure.max(finer.structure),
+            composition: self.composition.max(finer.composition),
+            relationships: self.relationships.max(finer.relationships),
+        }
+    }
 }
 
 /// Authoring authority, independent of geographic resolution.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum AuthoringLevel {
     /// Produced by generation and accepted; survives compatible refinement.
@@ -361,7 +378,11 @@ pub struct CourseReference {
 
 /// Spatial role payload distinguishing geographic meaning behind shared geometry primitives.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum SpatialRoleKind {
     /// Organizing location with optional positional uncertainty (search domain, never a physical circle).
     Locus {
@@ -524,9 +545,18 @@ mod tests {
         assert_eq!(res.location, DimensionResolution::Approximate);
         assert_eq!(res.structure, DimensionResolution::Open);
         assert_eq!(res.relationships, DimensionResolution::Determined);
-        res.set(ResolutionDimension::Location, DimensionResolution::Determined);
-        assert_eq!(res.get(ResolutionDimension::Location), DimensionResolution::Determined);
-        assert_eq!(res.get(ResolutionDimension::Structure), DimensionResolution::Open);
+        res.set(
+            ResolutionDimension::Location,
+            DimensionResolution::Determined,
+        );
+        assert_eq!(
+            res.get(ResolutionDimension::Location),
+            DimensionResolution::Determined
+        );
+        assert_eq!(
+            res.get(ResolutionDimension::Structure),
+            DimensionResolution::Open
+        );
 
         let auth = FeatureAuthority::generated()
             .with_dimension(ResolutionDimension::Existence, AuthoringLevel::Required)

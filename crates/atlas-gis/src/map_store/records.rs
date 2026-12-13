@@ -107,6 +107,7 @@ impl MapStore {
             feature.kind.clone().into(),
             feature.name.clone().into(),
             feature.entity_id.into(),
+            feature.place_id.into(),
             feature.catalog.origin.clone().into(),
             feature.catalog.map_only.into(),
             encoded.bytes.into(),
@@ -119,7 +120,7 @@ impl MapStore {
             pack(&feature.causes)?,
         ]);
         self.db.execute(
-            "INSERT INTO map_features(map_id,revision,id,space_id,layer_id,type_id,kind,name,entity_id,origin,map_only,geometry,footprint,attributes,catalog,causes) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO map_features(map_id,revision,id,space_id,layer_id,type_id,kind,name,entity_id,place_id,origin,map_only,geometry,footprint,attributes,catalog,causes) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             &values,
         )?;
         let row = self.last_row()?;

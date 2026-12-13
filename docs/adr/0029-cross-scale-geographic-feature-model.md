@@ -43,9 +43,13 @@ Introduce a first-class, strongly typed cross-scale geographic feature represent
 typed-column and WKB-geometry rules) and shared directly by `atlas-generation-v2` and
 `atlas-host`:
 
-1. **Cross-map subject identity:** Populate `MapFeature.entity_id` with the durable semantic
-   subject ID shared across scale representations of the same geographic place, alongside each
-   map's local `MapFeature.id`.
+1. **Cross-map geographic identity (`MapFeature.place_id` vs. `MapFeature.entity_id`):**
+   - Continue [ADR 0001](0001-spatial-authority.md)'s identity contract by promoting `place_id`
+     to a first-class typed column on `MapFeature`, `map_features` (SQLite), and `map.features`
+     (PostGIS). Map-local `id` identifies the record on one map; `place_id` links representations
+     of the same geographic place across scales (`World → Region → City → Ground`).
+   - Keep `entity_id` strictly for `MapEntity` references (`map.entities` — settlements,
+     polities, and peoples read by drawing/settlement views). The two columns never compete.
 2. **Named spatial roles (`MapFeature.roles: Vec<NamedRole>`):** Alongside primary presentation
    `geometry`, a feature may carry named spatial roles typed by geographic meaning:
    - `Locus` (position + optional positional search uncertainty),

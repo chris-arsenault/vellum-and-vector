@@ -152,6 +152,7 @@ impl MapStore {
             id: column(row, "id")?.id()?,
             space_id: column(row, "space_id")?.id()?,
             entity_id: column(row, "entity_id")?.optional_id()?,
+            place_id: column(row, "place_id")?.optional_id()?,
             layer_id: column(row, "layer_id")?.text()?.into(),
             name: column(row, "name")?.optional_text()?,
             kind: column(row, "kind")?.text()?.into(),

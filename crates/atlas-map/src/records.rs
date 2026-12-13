@@ -12,7 +12,13 @@ use ts_rs::TS;
 pub struct MapFeature {
     pub id: Id,
     pub space_id: Id,
+    /// Optional reference to a [`MapEntity`] record (settlements, polities, peoples).
     pub entity_id: Option<Id>,
+    /// Durable cross-map geographic identity shared across scale representations of the same
+    /// place (ADR 0001, ADR 0029). Distinct from `entity_id`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub place_id: Option<Id>,
     pub layer_id: String,
     pub name: Option<String>,
     pub kind: String,
@@ -36,9 +42,9 @@ pub struct MapFeature {
 }
 
 impl MapFeature {
-    /// Durable cross-map geographic subject identity, falling back to map-local `id` when unset.
-    pub fn subject_id(&self) -> Id {
-        self.entity_id.unwrap_or(self.id)
+    /// Durable cross-map geographic place identity, falling back to map-local `id` when unset.
+    pub fn geographic_id(&self) -> Id {
+        self.place_id.unwrap_or(self.id)
     }
 
     /// Look up a named spatial role on this feature by its role name (e.g. `"edifice"`, `"crest"`).

@@ -188,7 +188,8 @@ fn gis_round_trips_geographic_profile_named_roles_and_captures_off_map_influence
     let volcano = MapFeature {
         id: volcano_id,
         space_id: id("surface"),
-        entity_id: Some(subject_id),
+        entity_id: None,
+        place_id: Some(subject_id),
         layer_id: "vector:geology".into(),
         name: Some("Mount Caldera".into()),
         kind: "volcano".into(),
@@ -272,8 +273,12 @@ fn gis_round_trips_geographic_profile_named_roles_and_captures_off_map_influence
         "include_roles spatial query must capture off-map volcano whose Influence enters child frame"
     );
     let loaded = &with_roles.items[0];
-    assert_eq!(loaded.entity_id, Some(subject_id));
-    assert_eq!(loaded.subject_id(), subject_id);
+    assert_eq!(
+        loaded.entity_id, None,
+        "entity_id stays reserved for MapEntity references"
+    );
+    assert_eq!(loaded.place_id, Some(subject_id));
+    assert_eq!(loaded.geographic_id(), subject_id);
     assert_eq!(loaded.profile.as_ref(), Some(&profile));
     assert_eq!(loaded.roles, roles);
     assert!(loaded.role("geothermal").is_some());
@@ -281,10 +286,8 @@ fn gis_round_trips_geographic_profile_named_roles_and_captures_off_map_influence
     assert_eq!(loaded.relations[0].kind, "manifestationOf");
 
     // Verify map_store::copy_from preserves profiles, named roles, and role spatial index!
-    let src_path = std::env::temp_dir().join(format!(
-        "vellum-geo-src-{}.sqlite",
-        std::process::id()
-    ));
+    let src_path =
+        std::env::temp_dir().join(format!("vellum-geo-src-{}.sqlite", std::process::id()));
     let _ = std::fs::remove_file(&src_path);
     let mut disk_store =
         MapStore::open_database(Rc::new(Database::open(src_path.to_str().unwrap()).unwrap()))

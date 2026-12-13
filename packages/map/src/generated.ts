@@ -360,7 +360,15 @@ export type SurfaceAppearance = {
 export type MapFeature = {
   id: string;
   spaceId: string;
+  /**
+   * Optional reference to a [`MapEntity`] record (settlements, polities, peoples).
+   */
   entityId: string | null;
+  /**
+   * Durable cross-map geographic identity shared across scale representations of the same
+   * place (ADR 0001, ADR 0029). Distinct from `entity_id`.
+   */
+  placeId?: string;
   layerId: string;
   name: string | null;
   kind: string;

@@ -23,6 +23,10 @@ impl PostgresMaps {
                     version: 3,
                     apply: &|| self.batch(include_str!("migration/003_geographic_feature_model.sql")),
                 },
+                Migration {
+                    version: 4,
+                    apply: &|| self.batch(include_str!("migration/004_feature_place_id.sql")),
+                },
             ],
         )
     }

@@ -388,7 +388,8 @@ fn records(
         rows.push(MapFeature {
             id,
             space_id: map.primary_space_id,
-            entity_id: Some(subject.subject_id.unwrap_or(id)),
+            entity_id: None,
+            place_id: Some(subject.place_id.unwrap_or(id)),
             layer_id: format!("vector:{layer}"),
             name: Some(name),
             kind: kind.into(),
@@ -634,7 +635,7 @@ fn record_forms(
         let facts = form_facts(f, surface, fidelity)?;
         let geom = f.geometry();
         let mut subject = SubjectMeta::default()
-            .with_subject_id(f.id)
+            .with_place_id(f.id)
             .with_profile(GeographicProfile::new(
                 Commitment::Established,
                 ResolutionState::coarse_landmark(
@@ -682,7 +683,7 @@ fn record_forms(
             continue;
         };
         let summit_subject = SubjectMeta::default()
-            .with_subject_id(f.id)
+            .with_place_id(f.id)
             .with_profile(GeographicProfile::new(
                 Commitment::Established,
                 ResolutionState {
@@ -1059,9 +1060,10 @@ fn publish_magic(
         VeilCraft::get(g).into_iter().map(|c| &c.0).collect(),
         HallowedCraft::get(g).into_iter().map(|c| &c.0).collect(),
     ];
-    let has_magic = groups.iter().flatten().any(|p| {
-        !p.landscapes.is_empty() || !p.meetings.is_empty() || !p.local_sites.is_empty()
-    });
+    let has_magic = groups
+        .iter()
+        .flatten()
+        .any(|p| !p.landscapes.is_empty() || !p.meetings.is_empty() || !p.local_sites.is_empty());
     if !has_magic {
         return Ok(());
     }
@@ -1147,12 +1149,10 @@ fn publish_magic(
         categories,
         range: Some((1., 7.)),
     };
-    let dom_encoded = atlas_publication::heightmap::encode_field(
-        mgrid,
-        published_seam(map),
-        dom_def,
-        |i| (total[i] >= 0.04 && dominant[i] > 0).then(|| f64::from(dominant[i])),
-    )?;
+    let dom_encoded =
+        atlas_publication::heightmap::encode_field(mgrid, published_seam(map), dom_def, |i| {
+            (total[i] >= 0.04 && dominant[i] > 0).then(|| f64::from(dominant[i]))
+        })?;
     crate::authored_maps::publish_raster(
         store,
         files,
@@ -1176,12 +1176,10 @@ fn publish_magic(
         categories: vec![],
         range: Some((0., max_total.max(0.25))),
     };
-    let int_encoded = atlas_publication::heightmap::encode_field(
-        mgrid,
-        published_seam(map),
-        int_def,
-        |i| (total[i] >= 0.02).then_some(total[i]),
-    )?;
+    let int_encoded =
+        atlas_publication::heightmap::encode_field(mgrid, published_seam(map), int_def, |i| {
+            (total[i] >= 0.02).then_some(total[i])
+        })?;
     crate::authored_maps::publish_raster(
         store,
         files,
@@ -1211,12 +1209,10 @@ fn publish_magic(
             categories: vec![],
             range: Some((0., max_c.max(0.25))),
         };
-        let encoded = atlas_publication::heightmap::encode_field(
-            mgrid,
-            published_seam(map),
-            def,
-            |i| (field[i] >= 0.02).then_some(field[i]),
-        )?;
+        let encoded =
+            atlas_publication::heightmap::encode_field(mgrid, published_seam(map), def, |i| {
+                (field[i] >= 0.02).then_some(field[i])
+            })?;
         crate::authored_maps::publish_raster(
             store,
             files,
@@ -1242,8 +1238,7 @@ impl MagicCanvas<'_> {
         let w = (b.2 - b.0).max(1.);
         let h = (b.3 - b.1).max(1.);
         let cutoff = reach_m * 2.2;
-        let col0 =
-            (((center[0] - cutoff - b.0) / w) * f64::from(self.grid.width)).floor() as isize;
+        let col0 = (((center[0] - cutoff - b.0) / w) * f64::from(self.grid.width)).floor() as isize;
         let col1 = (((center[0] + cutoff - b.0) / w) * f64::from(self.grid.width)).ceil() as isize;
         let row0 =
             ((1. - (center[1] + cutoff - b.1) / h) * f64::from(self.grid.height)).floor() as isize;
@@ -1356,11 +1351,7 @@ impl MagicCanvas<'_> {
             let n = (dist / step).ceil().max(1.) as usize;
             for i in 0..=n {
                 let t = i as f64 / n as f64;
-                self.splat_disk(
-                    [x0 + (x1 - x0) * t, y0 + (y1 - y0) * t],
-                    halo_m,
-                    strength,
-                );
+                self.splat_disk([x0 + (x1 - x0) * t, y0 + (y1 - y0) * t], halo_m, strength);
             }
         }
     }
@@ -1431,6 +1422,7 @@ mod tests {
             id: Id::from_name(&format!("{layer} {kind} {n}")),
             space_id: Id::from_name("space"),
             entity_id: None,
+            place_id: None,
             layer_id: format!("vector:{layer}"),
             name: None,
             kind: kind.into(),

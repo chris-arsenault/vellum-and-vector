@@ -321,6 +321,7 @@ fn shell_feature(
         id,
         space_id: layer.space_id,
         entity_id: None,
+        place_id: None,
         layer_id: layer.id.clone(),
         name: Some(name.into()),
         kind: kind.into(),
