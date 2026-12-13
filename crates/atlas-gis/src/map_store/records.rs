@@ -181,9 +181,6 @@ impl MapStore {
                 r.strength.into(),
                 r.clustering.into(),
                 r.course_id.into(),
-                r.start_m.into(),
-                r.end_m.into(),
-                r.total_m.into(),
                 r.product.into(),
                 r.channel.into(),
                 bw.into(),
@@ -192,7 +189,7 @@ impl MapStore {
                 bn.into(),
             ]);
             self.db.execute(
-                "INSERT INTO map_feature_roles(map_id,revision,feature_id,ordinal,role_name,role_kind,geometry,uncertainty_m,characteristic_m,reach_m,strength,clustering,course_id,start_m,end_m,total_m,product,channel,bound_west,bound_south,bound_east,bound_north) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO map_feature_roles(map_id,revision,feature_id,ordinal,role_name,role_kind,geometry,uncertainty_m,characteristic_m,reach_m,strength,clustering,course_id,product,channel,bound_west,bound_south,bound_east,bound_north) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 &values,
             )?;
             if let Some(bounds) = r.capture_bounds {

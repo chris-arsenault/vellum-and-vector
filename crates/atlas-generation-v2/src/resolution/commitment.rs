@@ -1,6 +1,11 @@
-//! Semantic commitment types, kernel-backed footprint discounting, and the unified remainder
-//! contract shared across course, network, and region realizers.
-use super::roles::{CourseInterval, CourseProfile};
+//! Semantic commitment types and one unified 2D spatial exclusion contract ([`Remainder`])
+//! shared across courses, networks, and regions.
+//!
+//! Rather than tracking conservation-of-intensity integrals or Gaussian decay fields across
+//! scales, a [`Remainder`] simply records the real 2D geometries already claimed by parent
+//! landmarks and earlier passes so finer passes leave them undisturbed and realize peers in the
+//! remaining ground.
+use super::roles::CourseStretch;
 use crate::spatial::Point;
 use atlas_map::{
     spatial::{BoundsIndex, SpatialKernel},
@@ -10,10 +15,6 @@ use atlas_map::{
 use serde::{Deserialize, Serialize};
 
 /// Favorable conditions that support an occurrence without guaranteeing any count.
-///
-/// Zero, one, or several outcomes are all valid under refinement, subject to local evidence and
-/// chance. Consumed directly by [`super::operators::delineate_potential`] and
-/// [`super::realize::realize_potential_in_region`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Potential<F> {
@@ -26,322 +27,139 @@ impl<F> Potential<F> {
     }
 }
 
-/// A known subject's real asymmetric 2D footprint subtracted from a `WholePopulation` distribution,
-/// network swath, or cumulative [`SiteRemainder`].
-///
-/// Distance to `footprint` is evaluated through [`SpatialKernel::distance`] (zero anywhere inside
-/// a polygon footprint, decaying smoothly over `falloff_m` outside it)—never assuming every
-/// established feature is a circle.
+/// A real 2D geometry already claimed by an established landmark or previously realized peer
+/// (an asymmetric edifice polygon, a waterfall stretch polyline, or a site locus), plus the
+/// clearance around it within which finer passes should not stack another peer.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct AccountedFootprint {
-    /// Actual occupied geometry (`Polygon`, `MultiPolygon`, `LineString`, or `Point`).
+pub struct Occupied {
     pub footprint: Geometry,
-    /// Characteristic linear span (metres) used for peer separation alongside spacing rules.
-    pub characteristic_m: f64,
-    /// Smooth decay distance (metres) outside the footprint boundary.
-    pub falloff_m: f64,
-    /// Share of local intensity explained inside `footprint` (`0..=1`).
-    pub weight: f64,
+    pub clearance_m: f64,
 }
 
-impl AccountedFootprint {
-    pub fn new(footprint: Geometry, characteristic_m: f64, falloff_m: f64, weight: f64) -> Self {
+impl Occupied {
+    pub fn new(footprint: Geometry, clearance_m: f64) -> Self {
         Self {
             footprint,
-            characteristic_m: characteristic_m.max(0.),
-            falloff_m: falloff_m.max(0.),
-            weight: weight.clamp(0., 1.),
+            clearance_m: clearance_m.max(0.),
         }
     }
 
-    /// Capture bounds covering the footprint plus its discounting falloff halo.
     pub fn padded_bounds(&self, k: &dyn SpatialKernel) -> Result<Bounds, String> {
         let Bounds(w, s, e, n) = k.bounds(&self.footprint)?;
-        let halo = self.falloff_m * 3.;
-        Ok(Bounds(w - halo, s - halo, e + halo, n + halo))
-    }
-
-    /// Fraction (`0..=1`) of local intensity at `p` explained by this established footprint.
-    pub fn coverage_at(&self, k: &dyn SpatialKernel, p: Point) -> Result<f64, String> {
-        if self.weight <= 0. {
-            return Ok(0.);
-        }
-        let pt = Geometry::Point {
-            coordinates: Position::XY(p),
-        };
-        let d = k.distance(&self.footprint, &pt)?;
-        if d <= 0. {
-            return Ok(self.weight);
-        }
-        if self.falloff_m <= 0. {
-            return Ok(0.);
-        }
-        let u = d / self.falloff_m;
-        Ok(self.weight * (-0.5 * u * u).exp())
+        let pad = self.clearance_m;
+        Ok(Bounds(w - pad, s - pad, e + pad, n + pad))
     }
 }
 
-/// R-tree-indexed discounting helper over a slice of [`AccountedFootprint`]s.
-pub(crate) struct FootprintDiscountIndex<'a> {
-    accounted: &'a [AccountedFootprint],
-    index: BoundsIndex,
-}
-
-impl<'a> FootprintDiscountIndex<'a> {
-    pub(crate) fn build(
-        k: &dyn SpatialKernel,
-        accounted: &'a [AccountedFootprint],
-    ) -> Result<Self, String> {
-        let mut index = BoundsIndex::default();
-        for a in accounted {
-            index.push(a.padded_bounds(k)?);
-        }
-        Ok(Self { accounted, index })
-    }
-
-    pub(crate) fn discount(
-        &self,
-        k: &dyn SpatialKernel,
-        raw: f64,
-        p: Point,
-    ) -> Result<f64, String> {
-        if !raw.is_finite() || raw <= 0. {
-            return Ok(0.);
-        }
-        if self.accounted.is_empty() {
-            return Ok(raw);
-        }
-        let hits = self.index.query(Bounds(p[0], p[1], p[0], p[1]));
-        if hits.is_empty() {
-            return Ok(raw);
-        }
-        let mut explained = 0.0f64;
-        for idx in hits {
-            let cov = self.accounted[idx].coverage_at(k, p)?;
-            if cov > 0. {
-                explained = 1. - (1. - explained) * (1. - cov);
-            }
-        }
-        Ok((raw * (1. - explained)).max(0.))
-    }
-}
-
-/// Combine 2D [`AccountedFootprint`] discounts against `raw` intensity at `p` via the spatial kernel.
-pub fn discount_footprints(
-    k: &dyn SpatialKernel,
-    raw: f64,
-    p: Point,
-    accounted: &[AccountedFootprint],
-) -> Result<f64, String> {
-    if !raw.is_finite() || raw <= 0. {
-        return Ok(0.);
-    }
-    if accounted.is_empty() {
-        return Ok(raw);
-    }
-    let mut explained = 0.0f64;
-    for a in accounted {
-        let cov = a.coverage_at(k, p)?;
-        if cov > 0. {
-            explained = 1. - (1. - explained) * (1. - cov);
-        }
-    }
-    Ok((raw * (1. - explained)).max(0.))
-}
-
-/// A known subject's 1D stretch subtracted from a [`CourseSwath`] or [`CourseRemainder`].
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AccountedInterval {
-    pub interval: CourseInterval,
-    /// Smooth falloff distance (metres) outside `interval` endpoints.
-    pub margin_m: f64,
-    /// Share of local swath capacity explained inside `interval` (`0..=1`).
-    pub weight: f64,
-}
-
-impl AccountedInterval {
-    pub fn new(interval: CourseInterval, margin_m: f64, weight: f64) -> Self {
-        Self {
-            interval,
-            margin_m: margin_m.max(0.),
-            weight: weight.clamp(0., 1.),
-        }
-    }
-
-    /// Fraction of opportunity at `station_m` on `course` explained by this established stretch.
-    pub fn coverage_at(self, course: Id, station_m: f64) -> f64 {
-        if self.interval.course != course || self.weight <= 0. {
-            return 0.;
-        }
-        if station_m >= self.interval.start_m && station_m <= self.interval.end_m {
-            return self.weight;
-        }
-        if self.margin_m <= 0. {
-            return 0.;
-        }
-        let dist = if station_m < self.interval.start_m {
-            self.interval.start_m - station_m
-        } else {
-            station_m - self.interval.end_m
-        };
-        let u = dist / self.margin_m;
-        self.weight * (-0.5 * u * u).exp()
-    }
-}
-
-/// Unified 2D remainder contract returned by **every** 2D realizer (`realize_in_region`,
-/// `realize_potential_in_region`, and `realize_along_network`).
+/// Unified remainder passed into and returned by **every** realizer (`realize_along_course`,
+/// `realize_along_network`, `realize_in_region`, and `realize_potential_in_region`).
 ///
-/// Preserves the cumulative asymmetric [`AccountedFootprint`]s of both parent giants and newly
-/// realized peers so every finer child pass discounts them spatially—never flattening to an
-/// average and never skipping discounting.
+/// Accumulates [`Occupied`] footprints across passes so finer scales never double-count parent
+/// giants or siblings while freely realizing peers in unconsumed space.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct SiteRemainder {
-    pub accounted: Vec<AccountedFootprint>,
+pub struct Remainder {
+    pub occupied: Vec<Occupied>,
     #[serde(default)]
     pub accounting: PopulationAccounting,
 }
 
-impl SiteRemainder {
-    pub fn new(accounted: Vec<AccountedFootprint>) -> Self {
+impl Remainder {
+    pub fn new(occupied: Vec<Occupied>) -> Self {
         Self {
-            accounted,
+            occupied,
             accounting: PopulationAccounting::WholePopulation,
         }
     }
 
-    /// Evaluate spatially accurate residual intensity at `p` after discounting all cumulative
-    /// accounted footprints.
-    pub fn residual_at(&self, k: &dyn SpatialKernel, raw: f64, p: Point) -> Result<f64, String> {
-        discount_footprints(k, raw, p, &self.accounted)
+    /// Whether `point` is already claimed by any occupied footprint in this remainder.
+    pub fn claims_point(&self, k: &dyn SpatialKernel, point: Point) -> Result<bool, String> {
+        let pt = Geometry::Point {
+            coordinates: Position::XY(point),
+        };
+        for occ in &self.occupied {
+            if k.distance(&occ.footprint, &pt)? <= occ.clearance_m {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
-    /// Extend this remainder with additional newly realized footprints, marking the cumulative
-    /// remainder as [`PopulationAccounting::UnresolvedRemainder`] for finer child passes.
-    pub fn with_additional(mut self, extra: impl IntoIterator<Item = AccountedFootprint>) -> Self {
-        self.accounted.extend(extra);
+    /// Extend this remainder with newly realized footprints and mark it `UnresolvedRemainder`.
+    pub fn with_additional(mut self, extra: impl IntoIterator<Item = Occupied>) -> Self {
+        self.occupied.extend(extra);
         self.accounting = PopulationAccounting::UnresolvedRemainder;
         self
     }
 }
 
-/// Unified 1D remainder contract returned by `realize_along_course`.
-///
-/// Carries the underlying [`CourseSwath`]s together with the **cumulative** [`AccountedInterval`]s
-/// of both parent landmarks and newly realized peers, so finer maps evaluate exact spatially
-/// varying residual intensity at every station without flat averaging or skipped discounting.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CourseRemainder<C> {
-    pub swaths: Vec<CourseSwath<C>>,
-    pub accounted: Vec<AccountedInterval>,
+/// R-tree index over [`Occupied`] footprints for fast exclusion checks inside realizers.
+pub(crate) struct OccupiedIndex<'a> {
+    items: &'a [Occupied],
+    index: BoundsIndex,
 }
 
-impl<C> Default for CourseRemainder<C> {
-    fn default() -> Self {
-        Self {
-            swaths: Vec::new(),
-            accounted: Vec::new(),
+impl<'a> OccupiedIndex<'a> {
+    pub(crate) fn build(k: &dyn SpatialKernel, items: &'a [Occupied]) -> Result<Self, String> {
+        let mut index = BoundsIndex::default();
+        for occ in items {
+            index.push(occ.padded_bounds(k)?);
         }
-    }
-}
-
-impl<C> CourseRemainder<C> {
-    pub fn new(swaths: Vec<CourseSwath<C>>, accounted: Vec<AccountedInterval>) -> Self {
-        Self { swaths, accounted }
+        Ok(Self { items, index })
     }
 
-    /// Spatially accurate residual intensity at `station_m` on `course`, discounting all
-    /// cumulative accounted stretches (both parent landmarks and previously realized peers).
-    pub fn residual_at(&self, course: Id, station_m: f64) -> f64 {
-        let mut best = 0.0f64;
-        for swath in &self.swaths {
-            if swath.interval.course != course {
-                continue;
-            }
-            best = best.max(swath.residual_at(station_m, &self.accounted));
-        }
-        best
-    }
-
-    /// Remap both swaths and cumulative accounted stretches onto a clipped/refined child course.
-    pub fn remap(
+    pub(crate) fn claims_point(
         &self,
         k: &dyn SpatialKernel,
-        parent: &CourseProfile,
-        child: &CourseProfile,
-        step_m: f64,
-        max_lateral_m: f64,
-    ) -> Result<Self, String>
-    where
-        C: Clone,
-    {
-        let mut swaths = Vec::new();
-        for sw in &self.swaths {
-            if let Some(mapped) = sw.remap(k, parent, child, step_m, max_lateral_m)? {
-                swaths.push(mapped);
+        point: Point,
+        extra_clearance_m: f64,
+    ) -> Result<bool, String> {
+        if self.items.is_empty() {
+            return Ok(false);
+        }
+        let pad = extra_clearance_m.max(0.);
+        let hits = self.index.query(Bounds(
+            point[0] - pad,
+            point[1] - pad,
+            point[0] + pad,
+            point[1] + pad,
+        ));
+        if hits.is_empty() {
+            return Ok(false);
+        }
+        let pt = Geometry::Point {
+            coordinates: Position::XY(point),
+        };
+        for idx in hits {
+            let occ = &self.items[idx];
+            if k.distance(&occ.footprint, &pt)? <= occ.clearance_m + pad {
+                return Ok(true);
             }
         }
-        let mut accounted = Vec::new();
-        for acc in &self.accounted {
-            if let Some(interval) =
-                child.remap_interval(k, parent, acc.interval, step_m, max_lateral_m)?
-            {
-                accounted.push(AccountedInterval::new(interval, acc.margin_m, acc.weight));
-            }
-        }
-        Ok(Self { swaths, accounted })
+        Ok(false)
     }
 }
 
-/// Aggregate intensity and qualitative character of a phenomenon across 2D space.
+/// Aggregate strength and qualitative character of a phenomenon across 2D space.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Distribution<F, C> {
-    pub intensity: F,
+    pub strength: F,
     pub character: C,
     #[serde(default)]
     pub accounting: PopulationAccounting,
 }
 
 impl<F, C> Distribution<F, C> {
-    pub fn whole(intensity: F, character: C) -> Self {
+    pub fn whole(strength: F, character: C) -> Self {
         Self {
-            intensity,
+            strength,
             character,
             accounting: PopulationAccounting::WholePopulation,
         }
     }
 
-    pub fn remainder(intensity: F, character: C) -> Self {
-        Self {
-            intensity,
-            character,
-            accounting: PopulationAccounting::UnresolvedRemainder,
-        }
-    }
-
-    /// Evaluate the remaining intensity at `p` after discounting `accounted` footprints.
-    ///
-    /// Note: discounting is never skipped, even on `UnresolvedRemainder`, because `accounted`
-    /// accumulates realized siblings and parent landmarks across passes.
-    pub fn residual_at(
-        &self,
-        k: &dyn SpatialKernel,
-        raw: f64,
-        p: Point,
-        accounted: &[AccountedFootprint],
-    ) -> Result<f64, String> {
-        if !raw.is_finite() || raw <= 0. {
-            return Ok(0.);
-        }
-        discount_footprints(k, raw, p, accounted)
-    }
-
-    /// Canonical [`GeographicProfile`] for publishing this swath as a GIS feature.
     pub fn profile(&self, relationships: DimensionResolution) -> GeographicProfile {
         GeographicProfile::new(
             Commitment::Distribution {
@@ -353,84 +171,25 @@ impl<F, C> Distribution<F, C> {
     }
 }
 
-/// An unresolved linear swath along a directed reference course.
+/// An unresolved linear swath carried as a 2D stretch along a reference course.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CourseSwath<C> {
-    pub interval: CourseInterval,
-    pub intensity: f64,
+    pub stretch: CourseStretch,
+    pub strength: f64,
     pub character: C,
     #[serde(default)]
     pub accounting: PopulationAccounting,
 }
 
 impl<C> CourseSwath<C> {
-    pub fn whole(interval: CourseInterval, intensity: f64, character: C) -> Self {
+    pub fn whole(stretch: CourseStretch, strength: f64, character: C) -> Self {
         Self {
-            interval,
-            intensity: intensity.max(0.),
+            stretch,
+            strength: strength.max(0.),
             character,
             accounting: PopulationAccounting::WholePopulation,
         }
-    }
-
-    pub fn remainder(interval: CourseInterval, intensity: f64, character: C) -> Self {
-        Self {
-            interval,
-            intensity: intensity.max(0.),
-            character,
-            accounting: PopulationAccounting::UnresolvedRemainder,
-        }
-    }
-
-    /// Remaining swath intensity at `station_m` after discounting any established stretches.
-    ///
-    /// Note: even an `UnresolvedRemainder` swath still respects `accounted` stretches passed in
-    /// (such as siblings realized in the current pass), so discounting is never silently skipped.
-    pub fn residual_at(&self, station_m: f64, accounted: &[AccountedInterval]) -> f64 {
-        if !self.intensity.is_finite()
-            || self.intensity <= 0.
-            || station_m < self.interval.start_m
-            || station_m > self.interval.end_m
-        {
-            return 0.;
-        }
-        if accounted.is_empty() {
-            return self.intensity;
-        }
-        let mut explained = 0.0f64;
-        for a in accounted {
-            let cov = a.coverage_at(self.interval.course, station_m);
-            if cov > 0. {
-                explained = 1. - (1. - explained) * (1. - cov);
-            }
-        }
-        (self.intensity * (1. - explained)).max(0.)
-    }
-
-    /// Remap this swath from an ancestor `parent` course onto a clipped or refined `child` course.
-    pub fn remap(
-        &self,
-        k: &dyn SpatialKernel,
-        parent: &CourseProfile,
-        child: &CourseProfile,
-        step_m: f64,
-        max_lateral_m: f64,
-    ) -> Result<Option<Self>, String>
-    where
-        C: Clone,
-    {
-        let Some(interval) =
-            child.remap_interval(k, parent, self.interval, step_m, max_lateral_m)?
-        else {
-            return Ok(None);
-        };
-        Ok(Some(Self {
-            interval,
-            intensity: self.intensity,
-            character: self.character.clone(),
-            accounting: self.accounting,
-        }))
     }
 
     pub fn profile(&self) -> GeographicProfile {
@@ -448,45 +207,24 @@ impl<C> CourseSwath<C> {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NetworkSwath<F, C> {
-    pub intensity: F,
+    pub strength: F,
     pub character: C,
     #[serde(default)]
     pub accounting: PopulationAccounting,
 }
 
 impl<F, C> NetworkSwath<F, C> {
-    pub fn whole(intensity: F, character: C) -> Self {
+    pub fn whole(strength: F, character: C) -> Self {
         Self {
-            intensity,
+            strength,
             character,
             accounting: PopulationAccounting::WholePopulation,
         }
     }
-
-    pub fn remainder(intensity: F, character: C) -> Self {
-        Self {
-            intensity,
-            character,
-            accounting: PopulationAccounting::UnresolvedRemainder,
-        }
-    }
-
-    pub fn residual_at(
-        &self,
-        k: &dyn SpatialKernel,
-        raw: f64,
-        p: Point,
-        accounted: &[AccountedFootprint],
-    ) -> Result<f64, String> {
-        if !raw.is_finite() || raw <= 0. {
-            return Ok(0.);
-        }
-        discount_footprints(k, raw, p, accounted)
-    }
 }
 
-/// A particular occurrence with durable cross-map identity, independent 6D [`ResolutionState`],
-/// and independent [`FeatureAuthority`].
+/// A particular occurrence with durable cross-map identity (`place_id`), independent 6D
+/// [`ResolutionState`], and independent [`FeatureAuthority`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Established<T> {

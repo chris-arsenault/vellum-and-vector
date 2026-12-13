@@ -2,9 +2,9 @@
 //! shared by both SQLite (`map_store`) and PostGIS (`postgres_maps`).
 use crate::native_map_geometry::NativeMapGeometry;
 use atlas_map::{
-    regions::rectangle, AuthoringLevel, Bounds, Commitment, CourseReference, DimensionResolution,
-    FeatureAuthority, GeographicProfile, Geometry, Id, NamedRole, Position, ResolutionDimension,
-    ResolutionState, SpatialRoleKind,
+    regions::rectangle, AuthoringLevel, Bounds, Commitment, DimensionResolution, FeatureAuthority,
+    GeographicProfile, Geometry, Id, NamedRole, Position, ResolutionDimension, ResolutionState,
+    SpatialRoleKind,
 };
 use std::{collections::BTreeMap, io};
 
@@ -63,7 +63,8 @@ impl ProfileRow {
             relationships: DimensionResolution::from_code(self.res_relationships)
                 .map_err(io::Error::other)?,
         };
-        let default = AuthoringLevel::from_code(self.authority_default).map_err(io::Error::other)?;
+        let default =
+            AuthoringLevel::from_code(self.authority_default).map_err(io::Error::other)?;
         let dimensions: BTreeMap<ResolutionDimension, AuthoringLevel> =
             match self.authority_dimensions {
                 Some(v) => serde_json::from_value(v)?,
@@ -95,9 +96,6 @@ pub(crate) struct RoleRow {
     pub strength: Option<f64>,
     pub clustering: Option<f64>,
     pub course_id: Option<Id>,
-    pub start_m: Option<f64>,
-    pub end_m: Option<f64>,
-    pub total_m: Option<f64>,
     pub product: Option<String>,
     pub channel: Option<String>,
 }
@@ -135,9 +133,14 @@ impl RoleRow {
             | SpatialRoleKind::Network { .. } => encoded_geom.as_ref().map(|e| e.bounds),
             SpatialRoleKind::Influence { reach_m, .. } => {
                 let r = reach_m.max(0.);
-                encoded_geom
-                    .as_ref()
-                    .map(|e| Bounds(e.bounds.0 - r, e.bounds.1 - r, e.bounds.2 + r, e.bounds.3 + r))
+                encoded_geom.as_ref().map(|e| {
+                    Bounds(
+                        e.bounds.0 - r,
+                        e.bounds.1 - r,
+                        e.bounds.2 + r,
+                        e.bounds.3 + r,
+                    )
+                })
             }
             SpatialRoleKind::FieldRef { bounds, .. } => Some(*bounds),
             SpatialRoleKind::Spacing { .. } => None,
@@ -174,9 +177,6 @@ impl RoleRow {
             strength: None,
             clustering: None,
             course_id: None,
-            start_m: None,
-            end_m: None,
-            total_m: None,
             product: None,
             channel: None,
         };
@@ -192,13 +192,8 @@ impl RoleRow {
             } => {
                 row.characteristic_m = Some(*characteristic_m);
             }
-            SpatialRoleKind::Course { interval, .. } => {
-                if let Some(iv) = interval {
-                    row.course_id = Some(iv.course_id);
-                    row.start_m = Some(iv.start_m);
-                    row.end_m = Some(iv.end_m);
-                    row.total_m = Some(iv.total_m);
-                }
+            SpatialRoleKind::Course { course_id, .. } => {
+                row.course_id = *course_id;
             }
             SpatialRoleKind::Influence {
                 reach_m, strength, ..
@@ -253,12 +248,7 @@ impl RoleRow {
             },
             4 => SpatialRoleKind::Course {
                 geometry: decode_geom(self.geometry_wkb)?,
-                interval: self.course_id.map(|course_id| CourseReference {
-                    course_id,
-                    start_m: self.start_m.unwrap_or(0.),
-                    end_m: self.end_m.unwrap_or(0.),
-                    total_m: self.total_m.unwrap_or(0.),
-                }),
+                course_id: self.course_id,
             },
             5 => SpatialRoleKind::Network {
                 geometry: decode_geom(self.geometry_wkb)?,

@@ -1,19 +1,14 @@
 //! Generative swath-to-feature realization across courses, networks, and regions.
 //!
-//! All three realizers enforce:
-//! - **One unified remainder contract:** [`CourseRemainder`] for 1D courses and [`SiteRemainder`]
-//!   for 2D networks/regions—carrying exact cumulative accounted stretches/footprints rather than
-//!   flat averaged scalars or missing remainders.
-//! - **Shared spatial kernel:** junction detection, footprint discounting, area-derived sample
-//!   density, and peer spacing all go through [`SpatialKernel`] and [`BoundsIndex`].
-//! - **Zero fixed caps & zero coordinate-bucket IDs:** sampling density scales continuously from
-//!   physical area and spacing, and promoted/discovered IDs derive from [`Lineage`].
+//! Every realizer shares ONE unified [`Remainder`] contract of 2D [`Occupied`] footprints, routes
+//! spatial queries through [`SpatialKernel`], derives sample density continuously from physical
+//! extent/spacing, and derives new landmark identities strictly from [`Lineage`].
 use super::{
     commitment::{
-        AccountedFootprint, AccountedInterval, CourseRemainder, Distribution, Established,
-        FootprintDiscountIndex, NetworkSwath, Potential, SiteRemainder,
+        CourseSwath, Distribution, Established, NetworkSwath, Occupied, OccupiedIndex, Potential,
+        Remainder,
     },
-    roles::{lineage_discovery_id, CourseInterval, CourseProfile, Spacing},
+    roles::{lineage_discovery_id, sample_line_fraction, slice_line_fraction, Spacing},
     shaping::GroundShaping,
 };
 use crate::{
@@ -22,12 +17,12 @@ use crate::{
 };
 use atlas_map::{
     spatial::{BoundsIndex, Overlay, SpatialKernel},
-    Bounds, DimensionResolution, Geometry, Id, PopulationAccounting, Position, ResolutionState,
+    Bounds, DimensionResolution, Geometry, Id, Position, ResolutionState,
 };
 use atlas_publication::identity::Lineage;
 
 // ---------------------------------------------------------------------------
-// 1. Rare-tail landmark promotion (at coarse scales where ordinary peers stay deferred)
+// 1. Rare-tail coarse landmark promotion
 // ---------------------------------------------------------------------------
 
 /// Continuous prominence criteria for promoting only iconic extreme-tail landmarks at coarse
@@ -36,111 +31,35 @@ use atlas_publication::identity::Lineage;
 pub struct RarePromotionSpec {
     pub min_prominence: f64,
     pub min_separation_m: f64,
-    pub accounting_weight: f64,
-    pub accounted_half_span_m: f64,
-    pub accounted_margin_m: f64,
+    pub clearance_m: f64,
 }
 
 #[derive(Clone, Debug)]
-pub struct RareCoursePromotion<T> {
-    pub landmarks: Vec<Established<T>>,
-    pub accounted: Vec<AccountedInterval>,
-}
-
-#[derive(Clone, Debug)]
-pub struct RareSitePromotion<T> {
-    pub landmarks: Vec<Established<T>>,
-    pub accounted: Vec<AccountedFootprint>,
-}
-
-#[derive(Clone, Debug)]
-pub struct RareCourseCandidate<T> {
-    pub course: Id,
-    pub interval: CourseInterval,
-    pub prominence: f64,
-    pub subject: T,
-}
-
-/// Promote only extreme-tail coarse landmarks along a course, minting IDs strictly from
-/// [`Lineage`] (never rounded stations) and returning their [`AccountedInterval`]s.
-pub fn promote_rare_course_landmarks<T>(
-    lineage: Lineage,
-    tag: &str,
-    candidates: Vec<RareCourseCandidate<T>>,
-    spec: RarePromotionSpec,
-) -> RareCoursePromotion<T> {
-    let mut scored: Vec<RareCourseCandidate<T>> = candidates
-        .into_iter()
-        .filter(|c| c.prominence.is_finite() && c.prominence >= spec.min_prominence)
-        .collect();
-    // hpc-exempt: sparse coarse-scale extreme-tail candidate ranking.
-    scored.sort_by(|a, b| {
-        b.prominence
-            .total_cmp(&a.prominence)
-            .then_with(|| a.course.cmp(&b.course))
-            .then_with(|| a.interval.start_m.total_cmp(&b.interval.start_m))
-    });
-
-    let mut landmarks = Vec::new();
-    let mut accounted = Vec::new();
-    let mut chosen_mids: Vec<(Id, f64)> = Vec::new();
-    for cand in scored {
-        let mid = cand.interval.midpoint_m();
-        if chosen_mids
-            .iter()
-            .any(|&(cid, m)| cid == cand.course && (m - mid).abs() < spec.min_separation_m)
-        {
-            continue;
-        }
-        let ordinal = landmarks.len();
-        chosen_mids.push((cand.course, mid));
-        let id = lineage_discovery_id(lineage, cand.course, tag, ordinal);
-        let half = spec
-            .accounted_half_span_m
-            .max(cand.interval.length_m() * 0.5);
-        let acc_interval = CourseInterval::new(
-            cand.course,
-            (mid - half).max(0.),
-            (mid + half).min(cand.interval.total_m),
-            cand.interval.total_m,
-        );
-        accounted.push(AccountedInterval::new(
-            acc_interval,
-            spec.accounted_margin_m,
-            spec.accounting_weight,
-        ));
-        landmarks.push(Established::generated(id, cand.subject).with_resolution(
-            ResolutionState::coarse_landmark(
-                DimensionResolution::Open,
-                DimensionResolution::Determined,
-            ),
-        ));
-    }
-    RareCoursePromotion {
-        landmarks,
-        accounted,
-    }
-}
-
-#[derive(Clone, Debug)]
-pub struct RareSiteCandidate<T> {
+pub struct RareLandmarkCandidate<T> {
+    pub scope: Id,
     pub footprint: Geometry,
-    pub characteristic_m: f64,
     pub prominence: f64,
     pub subject: T,
 }
 
-/// Promote only extreme-tail 2D landmarks at coarse scale using [`SpatialKernel::distance`] for
-/// separation, [`Lineage`] for IDs, and real footprint geometries for [`AccountedFootprint`].
-pub fn promote_rare_site_landmarks<T>(
+#[derive(Clone, Debug)]
+pub struct RarePromotion<T> {
+    pub landmarks: Vec<Established<T>>,
+    pub occupied: Vec<Occupied>,
+}
+
+/// Promote only extreme-tail coarse landmarks (course or 2D site), enforcing spatial separation
+/// via [`SpatialKernel::distance`], minting IDs from [`Lineage`], and returning [`Occupied`]
+/// footprints so child maps never stack ordinary peers on top of them.
+pub fn promote_rare_landmarks<T>(
     k: &dyn SpatialKernel,
     lineage: Lineage,
-    scope_id: Id,
     tag: &str,
-    candidates: Vec<RareSiteCandidate<T>>,
+    candidates: Vec<RareLandmarkCandidate<T>>,
+    initial_resolution: ResolutionState,
     spec: RarePromotionSpec,
-) -> Result<RareSitePromotion<T>, String> {
-    let mut scored: Vec<(Point, RareSiteCandidate<T>)> = Vec::new();
+) -> Result<RarePromotion<T>, String> {
+    let mut scored: Vec<(Point, RareLandmarkCandidate<T>)> = Vec::new();
     for c in candidates {
         if c.prominence.is_finite() && c.prominence >= spec.min_prominence {
             let anchor = xy(k.interior_position(&c.footprint)?);
@@ -151,61 +70,76 @@ pub fn promote_rare_site_landmarks<T>(
     scored.sort_by(|a, b| {
         b.1.prominence
             .total_cmp(&a.1.prominence)
+            .then_with(|| a.1.scope.cmp(&b.1.scope))
             .then_with(|| a.0[0].total_cmp(&b.0[0]))
             .then_with(|| a.0[1].total_cmp(&b.0[1]))
     });
 
     let mut landmarks = Vec::new();
-    let mut accounted = Vec::new();
+    let mut occupied = Vec::new();
     let mut chosen_geoms: Vec<Geometry> = Vec::new();
     let mut chosen_index = BoundsIndex::default();
     for (_, cand) in scored {
         let cb = k.bounds(&cand.footprint)?;
         let pad = spec.min_separation_m;
-        let nearby = chosen_index.query(Bounds(cb.0 - pad, cb.1 - pad, cb.2 + pad, cb.3 + pad));
-        let mut too_close = false;
-        for idx in nearby {
-            if k.distance(&chosen_geoms[idx], &cand.footprint)? < spec.min_separation_m {
-                too_close = true;
-                break;
-            }
-        }
+        let too_close = chosen_index
+            .query(Bounds(cb.0 - pad, cb.1 - pad, cb.2 + pad, cb.3 + pad))
+            .into_iter()
+            .any(|idx| {
+                k.distance(&chosen_geoms[idx], &cand.footprint)
+                    .is_ok_and(|d| d < spec.min_separation_m)
+            });
         if too_close {
             continue;
         }
         let ordinal = landmarks.len();
-        let id = lineage_discovery_id(lineage, scope_id, tag, ordinal);
+        let id = lineage_discovery_id(lineage, cand.scope, tag, ordinal);
         chosen_index.push(cb);
         chosen_geoms.push(cand.footprint.clone());
-        accounted.push(AccountedFootprint::new(
-            cand.footprint,
-            cand.characteristic_m.max(spec.accounted_half_span_m * 2.),
-            spec.accounted_margin_m,
-            spec.accounting_weight,
-        ));
-        landmarks.push(Established::generated(id, cand.subject).with_resolution(
-            ResolutionState::coarse_landmark(
-                DimensionResolution::Approximate,
-                DimensionResolution::Open,
-            ),
-        ));
+        occupied.push(Occupied::new(cand.footprint, spec.clearance_m));
+        landmarks
+            .push(Established::generated(id, cand.subject).with_resolution(initial_resolution));
     }
-    Ok(RareSitePromotion {
+    Ok(RarePromotion {
         landmarks,
-        accounted,
+        occupied,
     })
 }
 
 // ---------------------------------------------------------------------------
-// 2. Generative Course Realization (unified CourseRemainder contract)
+// 2. Shared Realization Output (one contract for courses, networks, and regions)
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Realized<O> {
+    pub position: Point,
+    pub tangent: Option<Point>,
+    pub footprint: Geometry,
+    pub at_junction: bool,
+    pub strength: f64,
+    pub characteristic_size_m: f64,
+    pub outcome: O,
+    pub shaping: Vec<GroundShaping>,
+    pub occupied: Occupied,
+}
+
+/// Unified result returned by **every** realizer (`realize_along_course`,
+/// `realize_along_network`, `realize_in_region`, `realize_potential_in_region`).
+#[derive(Clone, Debug)]
+pub struct Realization<O> {
+    pub realized: Vec<Realized<O>>,
+    pub remainder: Remainder,
+}
+
+// ---------------------------------------------------------------------------
+// 3. Generative Course Realization (direct 2D stretch matching, zero 1D remapping)
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug)]
 pub struct CourseOpportunity<'a, C, E> {
-    pub station_m: f64,
     pub position: Point,
     pub tangent: Point,
-    pub residual_intensity: f64,
+    pub swath_strength: f64,
     pub swath_character: &'a C,
     pub local_evidence: &'a E,
 }
@@ -214,182 +148,154 @@ pub struct CourseOpportunity<'a, C, E> {
 pub struct CourseOutcome<O> {
     pub outcome: O,
     pub half_span_m: f64,
+    pub clearance_m: f64,
     pub priority: f64,
-    pub accounting_weight: f64,
-    pub accounting_margin_m: f64,
     pub shaping: Vec<GroundShaping>,
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct CourseRealizeSpec {
     pub sample_step_m: f64,
+    pub swath_corridor_m: f64,
     pub spacing: Spacing,
-    pub min_residual_intensity: f64,
+    pub min_swath_strength: f64,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct RealizedCourse<O> {
-    pub interval: CourseInterval,
-    pub peak_station_m: f64,
-    pub peak_point: Point,
-    pub tangent: Point,
-    pub residual_intensity: f64,
-    pub outcome: O,
-    pub shaping: Vec<GroundShaping>,
-    pub accounted: AccountedInterval,
-}
-
-/// Complete result of [`realize_along_course`]: realized peer occurrences plus the spatially exact
-/// cumulative [`CourseRemainder`] (never flattened to an average and never skipping discounting).
-#[derive(Clone, Debug)]
-pub struct CourseRealization<O, C> {
-    pub realized: Vec<RealizedCourse<O>>,
-    pub remainder: CourseRemainder<C>,
+#[derive(Clone, Copy)]
+pub struct CourseGround<'a> {
+    pub kernel: &'a dyn SpatialKernel,
+    pub course: Id,
+    pub line: &'a Geometry,
 }
 
 pub type CourseDecider<'a, C, E, O> =
     &'a dyn Fn(&CourseOpportunity<'_, C, E>, &Chance) -> Option<CourseOutcome<O>>;
 
 pub struct CourseRule<'a, C, E, O> {
-    pub probe: &'a dyn Fn(Point, f64) -> Result<E, String>,
+    pub probe: &'a dyn Fn(Point) -> Result<E, String>,
     pub decide: CourseDecider<'a, C, E, O>,
 }
 
-/// Generatively realize zero, one, or many competing outcomes along a [`CourseProfile`] from
-/// a [`CourseRemainder`] (swaths + cumulative accounted stretches), returning realized features
-/// and the updated spatially exact [`CourseRemainder`] for finer child maps.
+/// Generatively realize zero, one, or many competing outcomes along a 2D course polyline wherever
+/// it passes within `swath_corridor_m` of parent [`CourseSwath`] stretches and outside already
+/// [`Occupied`] footprints in `remainder`.
 pub fn realize_along_course<C, E, O>(
-    k: &dyn SpatialKernel,
-    profile: &CourseProfile,
-    input: &CourseRemainder<C>,
+    ground: CourseGround<'_>,
+    swaths: &[CourseSwath<C>],
+    remainder: &Remainder,
     rule: &CourseRule<'_, C, E, O>,
     spec: CourseRealizeSpec,
     chance: Chance,
-) -> Result<CourseRealization<O, C>, String>
-where
-    C: Clone,
-{
-    let step = spec.sample_step_m.max(1e-3);
-    let total = profile.total_m();
-    let mut candidates: Vec<(f64, RealizedCourse<O>)> = Vec::new();
-
-    for swath in &input.swaths {
-        if swath.interval.course != profile.course || swath.interval.length_m() <= 0. {
-            continue;
-        }
-        let len = swath.interval.length_m();
-        let steps = ((len / step).ceil() as usize).max(1);
-        for i in 0..=steps {
-            let station_m = (swath.interval.start_m + i as f64 * step).min(swath.interval.end_m);
-            let residual = swath.residual_at(station_m, &input.accounted);
-            if residual < spec.min_residual_intensity {
-                continue;
-            }
-            let (position, tangent) = profile.sample_at(k, station_m)?;
-            let local_evidence = (rule.probe)(position, station_m)?;
-            let opp = CourseOpportunity {
-                station_m,
-                position,
-                tangent,
-                residual_intensity: residual,
-                swath_character: &swath.character,
-                local_evidence: &local_evidence,
-            };
-            let Some(choice) = (rule.decide)(&opp, &chance) else {
-                continue;
-            };
-            let half = choice.half_span_m.max(step * 0.5);
-            let interval = CourseInterval::new(
-                profile.course,
-                (station_m - half).max(0.),
-                (station_m + half).min(total),
-                total,
-            );
-            let acc = AccountedInterval::new(
-                interval,
-                choice.accounting_margin_m.max(0.),
-                choice.accounting_weight,
-            );
-            let rank = choice.priority.max(1e-6) * (0.75 + 0.5 * chance.unit(position));
-            candidates.push((
-                rank,
-                RealizedCourse {
-                    interval,
-                    peak_station_m: station_m,
-                    peak_point: position,
-                    tangent,
-                    residual_intensity: residual,
-                    outcome: choice.outcome,
-                    shaping: choice.shaping,
-                    accounted: acc,
-                },
-            ));
-        }
+) -> Result<Realization<O>, String> {
+    let k = ground.kernel;
+    let total = k.length(ground.line)?;
+    if !total.is_finite() || total <= 0. {
+        return Ok(Realization {
+            realized: vec![],
+            remainder: remainder.clone(),
+        });
     }
 
-    // hpc-exempt: sparse candidate ranking along one course.
-    candidates.sort_by(|a, b| {
-        b.0.total_cmp(&a.0)
-            .then_with(|| a.1.peak_station_m.total_cmp(&b.1.peak_station_m))
-    });
-
-    let mut realized: Vec<RealizedCourse<O>> = Vec::new();
-    let mut cumulative_accounted: Vec<AccountedInterval> = input.accounted.clone();
-    for (_, cand) in candidates {
-        let cand_size = cand.interval.length_m();
-        let blocked_established = input.accounted.iter().any(|a| {
-            if a.interval.course != profile.course || a.weight <= 0.5 {
-                return false;
-            }
-            let min_d = spec
-                .spacing
-                .min_separation(a.interval.length_m(), cand_size);
-            (a.interval.midpoint_m() - cand.peak_station_m).abs() < min_d
-                || a.interval.overlap_m(cand.interval) > 0.
-        });
-        if blocked_established {
-            continue;
-        }
-        let blocked_peer = realized.iter().any(|r| {
-            let min_d = spec
-                .spacing
-                .min_separation(r.interval.length_m(), cand_size);
-            (r.peak_station_m - cand.peak_station_m).abs() < min_d
-                || r.interval.overlap_m(cand.interval) > 0.
-        });
-        if blocked_peer {
-            continue;
-        }
-        cumulative_accounted.push(cand.accounted);
-        realized.push(cand);
-    }
-
-    // hpc-exempt: sparse realized course features sorted upstream-to-downstream.
-    realized.sort_by(|a, b| a.peak_station_m.total_cmp(&b.peak_station_m));
-
-    let remainder_swaths = input
-        .swaths
+    let matching_swaths: Vec<&CourseSwath<C>> = swaths
         .iter()
-        .cloned()
-        .map(|mut sw| {
-            sw.accounting = PopulationAccounting::UnresolvedRemainder;
-            sw
-        })
+        .filter(|s| s.stretch.course == ground.course && s.strength >= spec.min_swath_strength)
         .collect();
-    Ok(CourseRealization {
+    if matching_swaths.is_empty() {
+        return Ok(Realization {
+            realized: vec![],
+            remainder: remainder.clone(),
+        });
+    }
+    let mut swath_index = BoundsIndex::default();
+    for sw in &matching_swaths {
+        let Bounds(w, s, e, n) = k.bounds(&sw.stretch.geometry)?;
+        let pad = spec.swath_corridor_m.max(0.);
+        swath_index.push(Bounds(w - pad, s - pad, e + pad, n + pad));
+    }
+
+    let occupied_index = OccupiedIndex::build(k, &remainder.occupied)?;
+    let step = spec.sample_step_m.max(1e-3);
+    let steps = ((total / step).ceil() as usize).max(1);
+    let mut scored: Vec<(f64, Realized<O>)> = Vec::new();
+
+    for i in 0..=steps {
+        let frac = (i as f64 / steps as f64).clamp(0., 1.);
+        let (pos, tangent) = sample_line_fraction(k, ground.line, frac)?;
+        if occupied_index.claims_point(k, pos, 0.)? {
+            continue;
+        }
+        let pt = Geometry::Point {
+            coordinates: Position::XY(pos),
+        };
+        let mut best_swath: Option<&CourseSwath<C>> = None;
+        for si in swath_index.query(Bounds(pos[0], pos[1], pos[0], pos[1])) {
+            let sw = matching_swaths[si];
+            if k.distance(&sw.stretch.geometry, &pt)? <= spec.swath_corridor_m
+                && best_swath.is_none_or(|b| sw.strength > b.strength)
+            {
+                best_swath = Some(sw);
+            }
+        }
+        let Some(sw) = best_swath else {
+            continue;
+        };
+
+        let local_evidence = (rule.probe)(pos)?;
+        let opp = CourseOpportunity {
+            position: pos,
+            tangent,
+            swath_strength: sw.strength,
+            swath_character: &sw.character,
+            local_evidence: &local_evidence,
+        };
+        let Some(choice) = (rule.decide)(&opp, &chance) else {
+            continue;
+        };
+        let half_frac = (choice.half_span_m.max(step * 0.5) / total).clamp(0., 0.5);
+        let stretch_geom = slice_line_fraction(
+            k,
+            ground.line,
+            (frac - half_frac).max(0.),
+            (frac + half_frac).min(1.),
+            step,
+        )?;
+        let size = (choice.half_span_m * 2.).max(step);
+        let occ = Occupied::new(stretch_geom.clone(), choice.clearance_m);
+        let rank = choice.priority.max(1e-6) * (0.75 + 0.5 * chance.unit(pos));
+        scored.push((
+            rank,
+            Realized {
+                position: pos,
+                tangent: Some(tangent),
+                footprint: stretch_geom,
+                at_junction: false,
+                strength: sw.strength,
+                characteristic_size_m: size,
+                outcome: choice.outcome,
+                shaping: choice.shaping,
+                occupied: occ,
+            },
+        ));
+    }
+
+    let realized = select_spaced(k, scored, &remainder.occupied, spec.spacing)?;
+    let next_remainder = remainder
+        .clone()
+        .with_additional(realized.iter().map(|r| r.occupied.clone()));
+    Ok(Realization {
         realized,
-        remainder: CourseRemainder::new(remainder_swaths, cumulative_accounted),
+        remainder: next_remainder,
     })
 }
 
 // ---------------------------------------------------------------------------
-// 3. Generative Network & Region Realization (unified SiteRemainder contract)
+// 4. Generative Network & Region Realization
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug)]
 pub struct SiteOpportunity<'a, C, E> {
     pub position: Point,
-    pub residual_intensity: f64,
+    pub strength: f64,
     pub at_junction: bool,
     pub character: &'a C,
     pub local_evidence: &'a E,
@@ -398,33 +304,11 @@ pub struct SiteOpportunity<'a, C, E> {
 #[derive(Clone, Debug)]
 pub struct SiteOutcome<O> {
     pub outcome: O,
-    /// Asymmetric physical footprint geometry (or point locus when extent is still open).
     pub footprint: Geometry,
     pub characteristic_size_m: f64,
+    pub clearance_m: f64,
     pub priority: f64,
-    pub accounting_weight: f64,
-    pub accounting_falloff_m: f64,
     pub shaping: Vec<GroundShaping>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct RealizedSite<O> {
-    pub position: Point,
-    pub residual_intensity: f64,
-    pub at_junction: bool,
-    pub characteristic_size_m: f64,
-    pub outcome: O,
-    pub shaping: Vec<GroundShaping>,
-    pub accounted: AccountedFootprint,
-}
-
-/// Unified result returned by **every** 2D realizer (`realize_along_network`,
-/// `realize_in_region`, `realize_potential_in_region`): realized occurrences plus the spatially
-/// exact cumulative [`SiteRemainder`] for finer child passes.
-#[derive(Clone, Debug)]
-pub struct SiteRealization<O> {
-    pub realized: Vec<RealizedSite<O>>,
-    pub remainder: SiteRemainder,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -433,7 +317,7 @@ pub struct NetworkRealizeSpec {
     pub spacing: Spacing,
     pub junction_radius_m: f64,
     pub junction_boost: f64,
-    pub min_residual_intensity: f64,
+    pub min_strength: f64,
 }
 
 pub type SiteDecider<'a, C, E, O> =
@@ -462,22 +346,20 @@ pub struct RegionRule<'a, C, E, O> {
 }
 
 /// Generatively realize uneven clusters along a polyline network using [`SpatialKernel`] for
-/// junction detection, asymmetric footprint discounting, and peer spacing, returning the unified
-/// [`SiteRealization`] with cumulative [`SiteRemainder`].
+/// junction detection, spatial exclusion against `remainder`, and peer spacing.
 pub fn realize_along_network<F, C, E, O>(
     ground: NetworkGround<'_>,
     swath: &NetworkSwath<F, C>,
-    remainder: &SiteRemainder,
+    remainder: &Remainder,
     rule: &NetworkRule<'_, C, E, O>,
     spec: NetworkRealizeSpec,
     chance: Chance,
-) -> Result<SiteRealization<O>, String>
+) -> Result<Realization<O>, String>
 where
     F: Fn(Point) -> Result<f64, String>,
 {
     let k = ground.kernel;
-    let lines = ground.lines;
-    let junctions = detect_junctions_kernel(k, lines, spec.junction_radius_m)?;
+    let junctions = detect_junctions_kernel(k, ground.lines, spec.junction_radius_m)?;
     let junction_geoms: Vec<Geometry> = junctions
         .iter()
         .map(|&p| Geometry::Point {
@@ -488,11 +370,11 @@ where
     for g in &junction_geoms {
         junction_index.push(k.bounds(g)?);
     }
-    let discount_index = FootprintDiscountIndex::build(k, &remainder.accounted)?;
+    let occupied_index = OccupiedIndex::build(k, &remainder.occupied)?;
 
     let step = spec.step_m.max(1e-3);
-    let mut scored: Vec<(f64, RealizedSite<O>)> = Vec::new();
-    for line in lines {
+    let mut scored: Vec<(f64, Realized<O>)> = Vec::new();
+    for line in ground.lines {
         let len = k.length(line)?;
         if !len.is_finite() || len <= 0. {
             continue;
@@ -502,32 +384,34 @@ where
             let frac = (i as f64 / n as f64).clamp(0., 1.);
             let pos = k.line_at(line, frac)?;
             let p = xy(pos);
-            let raw = (swath.intensity)(p)?;
-            let residual = discount_index.discount(k, raw, p)?;
-            if residual <= 0. {
+            if occupied_index.claims_point(k, p, 0.)? {
+                continue;
+            }
+            let raw = (swath.strength)(p)?;
+            if !raw.is_finite() || raw <= 0. {
                 continue;
             }
             let r = spec.junction_radius_m;
             let pt = Geometry::Point { coordinates: pos };
-            let mut at_junction = false;
-            for j_idx in junction_index.query(Bounds(p[0] - r, p[1] - r, p[0] + r, p[1] + r)) {
-                if k.distance(&junction_geoms[j_idx], &pt)? <= r {
-                    at_junction = true;
-                    break;
-                }
-            }
+            let at_junction = junction_index
+                .query(Bounds(p[0] - r, p[1] - r, p[0] + r, p[1] + r))
+                .into_iter()
+                .any(|j_idx| {
+                    k.distance(&junction_geoms[j_idx], &pt)
+                        .is_ok_and(|d| d <= r)
+                });
             let eff = if at_junction {
-                residual * spec.junction_boost.max(1.)
+                raw * spec.junction_boost.max(1.)
             } else {
-                residual
+                raw
             };
-            if eff < spec.min_residual_intensity {
+            if eff < spec.min_strength {
                 continue;
             }
             let local_evidence = (rule.probe)(p, at_junction)?;
             let opp = SiteOpportunity {
                 position: p,
-                residual_intensity: eff,
+                strength: eff,
                 at_junction,
                 character: &swath.character,
                 local_evidence: &local_evidence,
@@ -536,57 +420,53 @@ where
                 continue;
             };
             let size = choice.characteristic_size_m.max(1e-3);
-            let acc = AccountedFootprint::new(
-                choice.footprint,
-                size,
-                choice.accounting_falloff_m,
-                choice.accounting_weight,
-            );
+            let occ = Occupied::new(choice.footprint.clone(), choice.clearance_m);
             let rank = choice.priority.max(1e-6) * (0.75 + 0.5 * chance.unit(p));
             scored.push((
                 rank,
-                RealizedSite {
+                Realized {
                     position: p,
-                    residual_intensity: eff,
+                    tangent: None,
+                    footprint: choice.footprint,
                     at_junction,
+                    strength: eff,
                     characteristic_size_m: size,
                     outcome: choice.outcome,
                     shaping: choice.shaping,
-                    accounted: acc,
+                    occupied: occ,
                 },
             ));
         }
     }
-    let realized = select_spaced_sites(k, scored, &remainder.accounted, spec.spacing)?;
+    let realized = select_spaced(k, scored, &remainder.occupied, spec.spacing)?;
     let next_remainder = remainder
         .clone()
-        .with_additional(realized.iter().map(|r| r.accounted.clone()));
-    Ok(SiteRealization {
+        .with_additional(realized.iter().map(|r| r.occupied.clone()));
+    Ok(Realization {
         realized,
         remainder: next_remainder,
     })
 }
 
-/// Continuous parameters for generative realization across a 2D area—sample count derives
-/// continuously from `area / spacing.characteristic_m^2 * oversample_density` (no fixed cap).
+/// Continuous parameters for generative realization across a 2D area—sample count scales
+/// continuously from `area / spacing.characteristic_m^2 * oversample_density`.
 #[derive(Clone, Copy, Debug)]
 pub struct RegionRealizeSpec {
-    /// Expected number of probe candidates per `spacing.characteristic_m^2` cell (e.g. `4.0..=16.0`).
     pub oversample_density: f64,
     pub spacing: Spacing,
-    pub min_residual_intensity: f64,
+    pub min_strength: f64,
 }
 
-/// Generatively realize competing outcomes across `ground` from a [`Distribution`] and cumulative
-/// [`SiteRemainder`], returning both realized sites and the updated [`SiteRemainder`].
+/// Generatively realize competing outcomes across `ground` from a [`Distribution`] and
+/// [`Remainder`], skipping already-occupied ground and returning the updated [`Remainder`].
 pub fn realize_in_region<F, C, E, O>(
     ground: RegionGround<'_>,
     distribution: &Distribution<F, C>,
-    remainder: &SiteRemainder,
+    remainder: &Remainder,
     rule: &RegionRule<'_, C, E, O>,
     spec: RegionRealizeSpec,
     chance: Chance,
-) -> Result<SiteRealization<O>, String>
+) -> Result<Realization<O>, String>
 where
     F: Fn(Point) -> Result<f64, String>,
 {
@@ -595,15 +475,14 @@ where
     let mask = k.prepare_area(ground.area)?;
     let area_m2 = k.area(ground.area)?;
     let cell_m2 = spec.spacing.characteristic_m.max(1e-3).powi(2);
-    // Continuous candidate count derived from physical area and characteristic spacing.
     let bbox_m2 = ((bounds.2 - bounds.0) * (bounds.3 - bounds.1)).max(area_m2);
     let sample_count = ((bbox_m2 / cell_m2) * spec.oversample_density.max(1.))
         .ceil()
         .max(1.) as usize;
 
-    let discount_index = FootprintDiscountIndex::build(k, &remainder.accounted)?;
+    let occupied_index = OccupiedIndex::build(k, &remainder.occupied)?;
     let scatter = Scatter::new(chance.seed(), [1, 2, 3]);
-    let mut scored: Vec<(f64, RealizedSite<O>)> = Vec::new();
+    let mut scored: Vec<(f64, Realized<O>)> = Vec::new();
     for i in 0..sample_count {
         let p = scatter.position(i, bounds);
         if !mask.covers(&Geometry::Point {
@@ -611,15 +490,17 @@ where
         })? {
             continue;
         }
-        let raw = (distribution.intensity)(p)?;
-        let residual = discount_index.discount(k, raw, p)?;
-        if residual < spec.min_residual_intensity {
+        if occupied_index.claims_point(k, p, 0.)? {
+            continue;
+        }
+        let strength = (distribution.strength)(p)?;
+        if !strength.is_finite() || strength < spec.min_strength {
             continue;
         }
         let local_evidence = (rule.probe)(p)?;
         let opp = SiteOpportunity {
             position: p,
-            residual_intensity: residual,
+            strength,
             at_junction: false,
             character: &distribution.character,
             local_evidence: &local_evidence,
@@ -628,46 +509,43 @@ where
             continue;
         };
         let size = choice.characteristic_size_m.max(1e-3);
-        let acc = AccountedFootprint::new(
-            choice.footprint,
-            size,
-            choice.accounting_falloff_m,
-            choice.accounting_weight,
-        );
+        let occ = Occupied::new(choice.footprint.clone(), choice.clearance_m);
         let rank = choice.priority.max(1e-6) * (0.75 + 0.5 * chance.unit(p));
         scored.push((
             rank,
-            RealizedSite {
+            Realized {
                 position: p,
-                residual_intensity: residual,
+                tangent: None,
+                footprint: choice.footprint,
                 at_junction: false,
+                strength,
                 characteristic_size_m: size,
                 outcome: choice.outcome,
                 shaping: choice.shaping,
-                accounted: acc,
+                occupied: occ,
             },
         ));
     }
-    let realized = select_spaced_sites(k, scored, &remainder.accounted, spec.spacing)?;
+    let realized = select_spaced(k, scored, &remainder.occupied, spec.spacing)?;
     let next_remainder = remainder
         .clone()
-        .with_additional(realized.iter().map(|r| r.accounted.clone()));
-    Ok(SiteRealization {
+        .with_additional(realized.iter().map(|r| r.occupied.clone()));
+    Ok(Realization {
         realized,
         remainder: next_remainder,
     })
 }
 
 /// Generatively realize zero, one, or many competing occurrences from a [`Potential`] field over
-/// `ground`, returning the same unified [`SiteRealization`] + [`SiteRemainder`].
+/// `ground`, returning the same unified [`Realization`] + [`Remainder`].
 pub fn realize_potential_in_region<F, E, O>(
     ground: RegionGround<'_>,
     potential: &Potential<F>,
-    remainder: &SiteRemainder,
+    remainder: &Remainder,
     rule: &RegionRule<'_, (), E, O>,
     spec: RegionRealizeSpec,
     chance: Chance,
-) -> Result<SiteRealization<O>, String>
+) -> Result<Realization<O>, String>
 where
     F: Fn(Point) -> Result<f64, String>,
 {
@@ -675,72 +553,57 @@ where
     realize_in_region(ground, &dist, remainder, rule, spec, chance)
 }
 
-fn select_spaced_sites<O>(
+fn select_spaced<O>(
     k: &dyn SpatialKernel,
-    mut scored: Vec<(f64, RealizedSite<O>)>,
-    accounted: &[AccountedFootprint],
+    mut scored: Vec<(f64, Realized<O>)>,
+    occupied: &[Occupied],
     spacing: Spacing,
-) -> Result<Vec<RealizedSite<O>>, String> {
-    // hpc-exempt: sparse scatter/network candidate competition.
+) -> Result<Vec<Realized<O>>, String> {
+    // hpc-exempt: sparse candidate competition.
     scored.sort_by(|a, b| {
         b.0.total_cmp(&a.0)
             .then_with(|| a.1.position[0].total_cmp(&b.1.position[0]))
             .then_with(|| a.1.position[1].total_cmp(&b.1.position[1]))
     });
 
-    let mut acc_index = BoundsIndex::default();
-    let mut max_acc_char = 0.0f64;
-    for a in accounted {
-        acc_index.push(k.bounds(&a.footprint)?);
-        max_acc_char = max_acc_char.max(a.characteristic_m);
+    let mut occ_index = BoundsIndex::default();
+    let mut max_occ_clearance = 0.0f64;
+    for o in occupied {
+        occ_index.push(o.padded_bounds(k)?);
+        max_occ_clearance = max_occ_clearance.max(o.clearance_m);
     }
-    let mut kept: Vec<RealizedSite<O>> = Vec::new();
+    let mut kept: Vec<Realized<O>> = Vec::new();
     let mut kept_index = BoundsIndex::default();
 
     for (_, cand) in scored {
+        let cb = k.bounds(&cand.footprint)?;
+        let pad = spacing
+            .characteristic_m
+            .max(cand.characteristic_size_m)
+            .max(max_occ_clearance);
+        let search = Bounds(cb.0 - pad, cb.1 - pad, cb.2 + pad, cb.3 + pad);
+
+        let blocked_occ = occ_index.query(search).into_iter().any(|oi| {
+            let o = &occupied[oi];
+            k.distance(&o.footprint, &cand.footprint)
+                .is_ok_and(|d| d <= o.clearance_m)
+        });
+        if blocked_occ {
+            continue;
+        }
         let cand_pt = Geometry::Point {
             coordinates: Position::XY(cand.position),
         };
-        let cb = k.bounds(&cand.accounted.footprint)?;
-        let search_pad = spacing
-            .characteristic_m
-            .max(cand.characteristic_size_m)
-            .max(max_acc_char);
-        let search = Bounds(
-            cb.0 - search_pad,
-            cb.1 - search_pad,
-            cb.2 + search_pad,
-            cb.3 + search_pad,
-        );
-
-        let mut blocked = false;
-        for ai in acc_index.query(search) {
-            let a = &accounted[ai];
-            if a.weight <= 0.5 {
-                continue;
-            }
-            let min_d = spacing.min_separation(a.characteristic_m, cand.characteristic_size_m);
-            if k.distance(&a.footprint, &cand_pt)? < min_d * 0.5 {
-                blocked = true;
-                break;
-            }
-        }
-        if blocked {
-            continue;
-        }
-        for ki in kept_index.query(search) {
+        let blocked_peer = kept_index.query(search).into_iter().any(|ki| {
             let peer = &kept[ki];
             let peer_pt = Geometry::Point {
                 coordinates: Position::XY(peer.position),
             };
             let min_d =
                 spacing.min_separation(peer.characteristic_size_m, cand.characteristic_size_m);
-            if k.distance(&peer_pt, &cand_pt)? < min_d {
-                blocked = true;
-                break;
-            }
-        }
-        if blocked {
+            k.distance(&peer_pt, &cand_pt).is_ok_and(|d| d < min_d)
+        });
+        if blocked_peer {
             continue;
         }
         kept_index.push(cb);
@@ -749,8 +612,6 @@ fn select_spaced_sites<O>(
     Ok(kept)
 }
 
-/// Detect network intersections and near-contact junctions exclusively through [`SpatialKernel`]
-/// overlays, distances, and an R-tree envelope index.
 fn detect_junctions_kernel(
     k: &dyn SpatialKernel,
     lines: &[Geometry],
@@ -838,4 +699,16 @@ fn collect_points(geom: &Geometry, out: &mut Vec<Point>) {
         }
         _ => {}
     }
+}
+
+/// Default coarse resolution state for promoted iconic landmarks along a course (existence &
+/// course relationship determined; location approximate; extent/structure/composition open).
+pub fn coarse_course_landmark_state() -> ResolutionState {
+    ResolutionState::coarse_landmark(DimensionResolution::Open, DimensionResolution::Determined)
+}
+
+/// Default coarse resolution state for promoted iconic 2D landmarks (existence determined;
+/// location & extent approximate; structure & composition open).
+pub fn coarse_site_landmark_state() -> ResolutionState {
+    ResolutionState::coarse_landmark(DimensionResolution::Approximate, DimensionResolution::Open)
 }

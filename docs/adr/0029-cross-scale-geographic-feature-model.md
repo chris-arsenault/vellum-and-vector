@@ -56,7 +56,7 @@ typed-column and WKB-geometry rules) and shared directly by `atlas-generation-v2
    - `Site` (individually situated occurrence),
    - `Body` (occupied physical extent + characteristic linear size),
    - `Region` (character/classification area or swath),
-   - `Course` (path geometry + optional physical `CourseReference` interval on a reference course),
+   - `Course` (2D path or stretch geometry + optional `course_id` naming the parent course),
    - `Network` (connected courses and junctions),
    - `Influence` (origin geometry + reach distance + strength),
    - `Spacing` (characteristic separation + clustering factor),

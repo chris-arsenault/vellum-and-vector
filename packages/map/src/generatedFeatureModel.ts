@@ -43,14 +43,12 @@ export type GeographicProfile = {
   authority: FeatureAuthority;
 };
 
-export type CourseReference = { courseId: string; startM: number; endM: number; totalM: number };
-
 export type SpatialRoleKind =
   | { kind: "locus"; position: Position; uncertaintyM?: number }
   | { kind: "site"; position: Position }
   | { kind: "body"; geometry: Geometry; characteristicM: number }
   | { kind: "region"; geometry: Geometry }
-  | { kind: "course"; geometry: Geometry; interval?: CourseReference }
+  | { kind: "course"; geometry: Geometry; courseId?: string }
   | { kind: "network"; geometry: Geometry }
   | { kind: "influence"; origin: Geometry; reachM: number; strength: number }
   | { kind: "spacing"; characteristicM: number; clustering: number }

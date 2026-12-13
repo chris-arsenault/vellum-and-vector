@@ -366,16 +366,6 @@ impl GeographicProfile {
     }
 }
 
-/// Physical station interval anchored to a directed reference course (river reach, road, fault).
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct CourseReference {
-    pub course_id: Id,
-    pub start_m: f64,
-    pub end_m: f64,
-    pub total_m: f64,
-}
-
 /// Spatial role payload distinguishing geographic meaning behind shared geometry primitives.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(
@@ -400,12 +390,12 @@ pub enum SpatialRoleKind {
     },
     /// Ground sharing a character or classification (province, marsh complex, swath).
     Region { geometry: Geometry },
-    /// Directed path or reference-course stretch (river centerline, crest line, road).
+    /// Directed path or 2D stretch along a named reference course (river reach, crest line, road).
     Course {
         geometry: Geometry,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
-        interval: Option<CourseReference>,
+        course_id: Option<Id>,
     },
     /// Connected courses and junctions (fissure system, channel network, streets).
     Network { geometry: Geometry },
@@ -525,7 +515,6 @@ pub fn declarations(cfg: &ts_rs::Config) -> Vec<String> {
         AuthoringLevel::decl(cfg),
         FeatureAuthority::decl(cfg),
         GeographicProfile::decl(cfg),
-        CourseReference::decl(cfg),
         SpatialRoleKind::decl(cfg),
         NamedRole::decl(cfg),
     ]

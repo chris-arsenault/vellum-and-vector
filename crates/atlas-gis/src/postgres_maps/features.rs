@@ -173,7 +173,7 @@ impl PostgresMaps {
         let (map_id, revision) = (uuid(r.map_id), uuid(r.revision));
         let geometry = self.geometry_type()?;
         let mut db = self.db.borrow_mut();
-        let sink = db.copy_in("COPY map.feature_roles(map_id,revision,feature_id,ordinal,role_name,role_kind,geometry,capture_envelope,uncertainty_m,characteristic_m,reach_m,strength,clustering,course_id,start_m,end_m,total_m,product,channel,bound_west,bound_south,bound_east,bound_north) FROM STDIN BINARY").map_err(super::database_error)?;
+        let sink = db.copy_in("COPY map.feature_roles(map_id,revision,feature_id,ordinal,role_name,role_kind,geometry,capture_envelope,uncertainty_m,characteristic_m,reach_m,strength,clustering,course_id,product,channel,bound_west,bound_south,bound_east,bound_north) FROM STDIN BINARY").map_err(super::database_error)?;
         let types = [
             Type::UUID,
             Type::UUID,
@@ -189,9 +189,6 @@ impl PostgresMaps {
             Type::FLOAT8,
             Type::FLOAT8,
             Type::UUID,
-            Type::FLOAT8,
-            Type::FLOAT8,
-            Type::FLOAT8,
             Type::TEXT,
             Type::TEXT,
             Type::FLOAT8,
@@ -224,9 +221,6 @@ impl PostgresMaps {
                     &item.strength,
                     &item.clustering,
                     &course,
-                    &item.start_m,
-                    &item.end_m,
-                    &item.total_m,
                     &item.product,
                     &item.channel,
                     &bw,
@@ -357,7 +351,7 @@ impl PostgresMaps {
                 profiles.insert(fid, p);
             }
             for row in self.query(
-                "SELECT feature_id,ordinal,role_name,role_kind,ST_AsBinary(geometry) AS geometry_wkb,uncertainty_m,characteristic_m,reach_m,strength,clustering,course_id,start_m,end_m,total_m,product,channel,bound_west,bound_south,bound_east,bound_north FROM map.feature_roles
+                "SELECT feature_id,ordinal,role_name,role_kind,ST_AsBinary(geometry) AS geometry_wkb,uncertainty_m,characteristic_m,reach_m,strength,clustering,course_id,product,channel,bound_west,bound_south,bound_east,bound_north FROM map.feature_roles
                  WHERE map_id=$1 AND revision=$2 AND feature_id=ANY($3) ORDER BY feature_id,ordinal",
                 &[&map_id, &revision, &ids],
             )? {
@@ -384,9 +378,6 @@ impl PostgresMaps {
                     strength: get(&row, "strength")?,
                     clustering: get(&row, "clustering")?,
                     course_id: get::<Option<uuid::Uuid>>(&row, "course_id")?.map(id),
-                    start_m: get(&row, "start_m")?,
-                    end_m: get(&row, "end_m")?,
-                    total_m: get(&row, "total_m")?,
                     product: get(&row, "product")?,
                     channel: get(&row, "channel")?,
                 }

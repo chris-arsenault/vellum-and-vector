@@ -1,19 +1,16 @@
-//! Deterministic one-to-one reconciliation and canonical child-refinement cycles.
+//! Cartographic one-to-one reconciliation and child-refinement cycles.
 //!
-//! Three invariants enforced structurally:
-//! 1. **Keeping a parent beats moving its name to a neighbor:** [`reconcile`] compares every
-//!    candidate match score against an explicit stay-put `retain_score(parent)`. If a parent's
-//!    own evidence disappears and only a nearby neighbor remains, the parent stays retained in
-//!    place while the neighbor gets a fresh identity.
-//! 2. **Accurate 6-dimension resolution states:** matched parents advance their [`ResolutionState`]
-//!    monotonically via [`ResolutionState::advance`]; newly discovered peers record their actual
-//!    per-dimension state instead of falsely marking all six dimensions `Determined`.
-//! 3. **Lineage-derived discovery identities:** unmatched child discoveries mint IDs from
-//!    [`Lineage`] + semantic parent + discovery ordinal—never from rounded coordinates or clipped
-//!    course offsets.
+//! No weighted IoU or tuned magic retention constants—just one plain geometric rule:
+//! - If a parent's location is already `Determined` (or locked), only a candidate within
+//!   `snap_tolerance_m` of its site can match; anything further away leaves the parent put.
+//! - If a parent's location is `Approximate` (or `Open`), it may settle onto a genuine candidate
+//!   inside its own central core (inner half of its uncertainty radius or central core of its
+//!   stretch), never handing its name to an outer-rim or cross-gap neighbor.
+//! - Matched parents advance [`ResolutionState`] monotonically; newly discovered peers record
+//!   their truthful partial state and derive IDs strictly from [`Lineage`].
 use super::{
     commitment::Established,
-    roles::{lineage_discovery_id, CourseInterval, Locus},
+    roles::{lineage_discovery_id, slice_line_fraction, CourseStretch, Locus},
 };
 use crate::spatial::Point;
 use atlas_map::{
@@ -28,77 +25,45 @@ pub struct ReconcileMatch {
     pub parent_index: usize,
     pub candidate_index: usize,
     pub parent_id: Id,
-    pub score: f64,
+    pub distance_m: f64,
 }
 
 /// Complete outcome of reconciling parent [`Established`] subjects against child candidates.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Reconciliation {
-    /// Matched pairs that beat the parent's stay-put retention bar: child keeps `parent_id`.
     pub matched: Vec<ReconcileMatch>,
-    /// Indices into `established` retained in place because no candidate beat `retain_score`.
     pub unmatched_parents: Vec<usize>,
-    /// Indices into `candidates` representing genuinely new occurrences eligible for fresh IDs.
     pub discovered: Vec<usize>,
 }
 
-/// Default stay-put retention bar for an established parent.
-///
-/// Locked (`Required`/`Pinned`) or already-located (`location == Determined`) parents require
-/// substantially stronger physical corroboration before accepting a candidate match; a tangential
-/// neighbor cannot steal their name.
-pub fn default_retain_score<P>(parent: &Established<P>) -> f64 {
-    if parent.authority.is_locked(ResolutionDimension::Location)
-        || parent.resolution.location == DimensionResolution::Determined
-    {
-        0.70
-    } else if parent.authority.is_any_locked() {
-        0.60
-    } else {
-        0.50
-    }
-}
-
-struct ScoredPair {
+struct DistancePair {
     locked: bool,
-    margin: f64,
-    score: f64,
+    distance_m: f64,
     parent_id: Id,
     parent_index: usize,
     candidate_index: usize,
 }
 
-/// Callback transforming a matched `(parent, candidate)` pair into its refined child subject.
-pub type MatchHandler<'a, P, C, O> = &'a dyn Fn(&Established<P>, &C) -> RefinedSubject<O>;
-/// Callback retaining an unmatched parent in place (or returning `None` to drop).
-pub type RetainHandler<'a, P, O> = &'a dyn Fn(&Established<P>) -> Option<RefinedSubject<O>>;
-/// Callback constructing a newly discovered child subject from its lineage-derived `Id`.
-pub type DiscoverHandler<'a, C, O> = &'a dyn Fn(Id, &C) -> RefinedSubject<O>;
-
-/// Match established parent subjects against child candidates one-to-one while guaranteeing that
-/// **keeping a parent in place beats moving its name onto a weak neighbor**.
+/// One-to-one nearest-distance reconciliation over pre-filtered eligible pairs.
 ///
-/// A candidate is eligible to continue `parent` only when `match_score(parent, candidate)`
-/// returns `Some(s)` strictly greater than `retain_score(parent)`. Authored/pinned parents match
-/// ahead of generated parents; ties break deterministically by correspondence margin, parent `Id`,
-/// and candidate index.
+/// Only `(parent, candidate)` pairs where `eligible_distance(parent, candidate)` returns
+/// `Some(distance_m)` can match; every ineligible parent stays retained in place (`unmatched_parents`)
+/// rather than handing its identity to a nearby neighbor. Locked parents match ahead of generated
+/// parents, then shortest distance, then parent `Id`.
 pub fn reconcile<P, C>(
     established: &[Established<P>],
     candidates: &[C],
-    retain_score: impl Fn(&Established<P>) -> f64,
-    match_score: impl Fn(&Established<P>, &C) -> Option<f64>,
+    eligible_distance: impl Fn(&Established<P>, &C) -> Option<f64>,
 ) -> Reconciliation {
-    let mut pairs: Vec<ScoredPair> = Vec::new();
+    let mut pairs: Vec<DistancePair> = Vec::new();
     for (pi, parent) in established.iter().enumerate() {
-        let stay = retain_score(parent).max(0.);
         let locked = parent.authority.is_any_locked();
         for (ci, cand) in candidates.iter().enumerate() {
-            if let Some(s) = match_score(parent, cand) {
-                if s.is_finite() && s > stay {
-                    pairs.push(ScoredPair {
+            if let Some(d) = eligible_distance(parent, cand) {
+                if d.is_finite() && d >= 0. {
+                    pairs.push(DistancePair {
                         locked,
-                        margin: s - stay,
-                        score: s,
+                        distance_m: d,
                         parent_id: parent.id,
                         parent_index: pi,
                         candidate_index: ci,
@@ -111,8 +76,7 @@ pub fn reconcile<P, C>(
     pairs.sort_by(|a, b| {
         b.locked
             .cmp(&a.locked)
-            .then_with(|| b.margin.total_cmp(&a.margin))
-            .then_with(|| b.score.total_cmp(&a.score))
+            .then_with(|| a.distance_m.total_cmp(&b.distance_m))
             .then_with(|| a.parent_id.cmp(&b.parent_id))
             .then_with(|| a.candidate_index.cmp(&b.candidate_index))
     });
@@ -128,7 +92,7 @@ pub fn reconcile<P, C>(
                 parent_index: p.parent_index,
                 candidate_index: p.candidate_index,
                 parent_id: p.parent_id,
-                score: p.score,
+                distance_m: p.distance_m,
             });
         }
     }
@@ -149,7 +113,7 @@ pub fn reconcile<P, C>(
     }
 }
 
-/// How an output record in a child map came to exist during a refinement cycle.
+/// How a child map record came to exist during a refinement cycle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RefinementOrigin {
     MatchedParent,
@@ -181,9 +145,6 @@ pub struct RefinedCommitment<T> {
 }
 
 /// Deterministic identity scope for a child-refinement cycle.
-///
-/// New discoveries mint IDs from `(lineage, scope_id, tag, ordinal)`—never from coordinates or
-/// clipped-line station buckets.
 #[derive(Clone, Copy, Debug)]
 pub struct RefineScope<'a> {
     pub lineage: Lineage,
@@ -191,35 +152,142 @@ pub struct RefineScope<'a> {
     pub tag: &'a str,
 }
 
-/// Callbacks for [`refine_course_commitments`].
+pub type MatchHandler<'a, P, C, O> = &'a dyn Fn(&Established<P>, &C) -> RefinedSubject<O>;
+pub type RetainHandler<'a, P, O> = &'a dyn Fn(&Established<P>) -> Option<RefinedSubject<O>>;
+pub type DiscoverHandler<'a, C, O> = &'a dyn Fn(Id, &C) -> RefinedSubject<O>;
+
+/// Distance tolerances for matching child stretches onto parent course stretches.
+#[derive(Clone, Copy, Debug)]
+pub struct StretchTolerance {
+    /// Tight snap radius when the parent's location is already `Determined` or locked.
+    pub snap_m: f64,
+    /// Lateral corridor from the parent's central core when the parent's location is `Approximate`.
+    pub corridor_m: f64,
+}
+
 pub struct CourseRefineCallbacks<'a, P, C, O> {
-    pub parent_interval: &'a dyn Fn(&P) -> CourseInterval,
-    pub cand_interval: &'a dyn Fn(&C) -> CourseInterval,
+    pub parent_stretch: &'a dyn Fn(&P) -> CourseStretch,
+    pub cand_stretch: &'a dyn Fn(&C) -> CourseStretch,
     pub on_match: MatchHandler<'a, P, C, O>,
     pub on_retain: RetainHandler<'a, P, O>,
     pub on_discover: DiscoverHandler<'a, C, O>,
 }
 
-/// Canonical child-refinement cycle along a reference course:
-/// 1. Matches remapped parent commitments 1-to-1 via [`course_interval_correspondence`] against
-///    [`default_retain_score`], so keeping a parent beats moving its name to a neighbor.
-/// 2. Advances matched parent [`ResolutionState`] monotonically (`p.resolution.advance(...)`).
-/// 3. Retains unmatched parent commitments in place via `on_retain`.
-/// 4. Mints lineage-derived IDs (`lineage_discovery_id`) for genuinely new peers with their
-///    truthful per-dimension [`ResolutionState`].
+/// Reconcile parent 2D course stretches against child candidates along the same course.
+///
+/// - Determined/location-locked parents only match a candidate whose midpoint lies within
+///   `tolerance.snap_m`.
+/// - Approximate parents only settle onto a candidate within `tolerance.corridor_m` of their
+///   **central core** (`[0.25..0.75]` of the stretch), so outer-rim and cross-gap neighbors stay
+///   separate.
 pub fn refine_course_commitments<P, C, O>(
+    k: &dyn SpatialKernel,
     scope: RefineScope<'_>,
     established: &[Established<P>],
     candidates: &[C],
+    tolerance: StretchTolerance,
     callbacks: &CourseRefineCallbacks<'_, P, C, O>,
+) -> Result<Vec<RefinedCommitment<O>>, String> {
+    let mut dists: Vec<Vec<Option<f64>>> = Vec::with_capacity(established.len());
+    for p in established {
+        let ps = (callbacks.parent_stretch)(&p.subject);
+        let mut row = Vec::with_capacity(candidates.len());
+        for c in candidates {
+            let cs = (callbacks.cand_stretch)(c);
+            row.push(stretch_match_distance(
+                k,
+                &ps,
+                p.resolution,
+                p.authority.is_locked(ResolutionDimension::Location),
+                &cs,
+                tolerance,
+            )?);
+        }
+        dists.push(row);
+    }
+    Ok(apply_reconciliation(
+        scope,
+        established,
+        candidates,
+        &dists,
+        RefineHandlers {
+            on_match: callbacks.on_match,
+            on_retain: callbacks.on_retain,
+            on_discover: callbacks.on_discover,
+        },
+    ))
+}
+
+pub struct LocusRefineCallbacks<'a, P, C, O> {
+    pub parent_locus: &'a dyn Fn(&P) -> Locus,
+    pub cand_point: &'a dyn Fn(&C) -> Point,
+    pub on_match: MatchHandler<'a, P, C, O>,
+    pub on_retain: RetainHandler<'a, P, O>,
+    pub on_discover: DiscoverHandler<'a, C, O>,
+}
+
+/// Reconcile 2D parent loci (volcanoes, tears, wards, settlements) against child candidates.
+///
+/// - Determined/location-locked parents only match within `snap_tolerance_m`.
+/// - Approximate parents only settle inside the inner half of their `uncertainty_m`, so an
+///   outer-rim neighbor cannot steal the parent's name when the parent's own peak disappears.
+pub fn refine_locus_commitments<P, C, O>(
+    k: &dyn SpatialKernel,
+    scope: RefineScope<'_>,
+    established: &[Established<P>],
+    candidates: &[C],
+    snap_tolerance_m: f64,
+    callbacks: &LocusRefineCallbacks<'_, P, C, O>,
+) -> Result<Vec<RefinedCommitment<O>>, String> {
+    let mut dists: Vec<Vec<Option<f64>>> = Vec::with_capacity(established.len());
+    for p in established {
+        let locus = (callbacks.parent_locus)(&p.subject);
+        let mut row = Vec::with_capacity(candidates.len());
+        for c in candidates {
+            let pt = (callbacks.cand_point)(c);
+            row.push(locus_match_distance(
+                k,
+                &locus,
+                p.resolution,
+                p.authority.is_locked(ResolutionDimension::Location),
+                pt,
+                snap_tolerance_m,
+            )?);
+        }
+        dists.push(row);
+    }
+    Ok(apply_reconciliation(
+        scope,
+        established,
+        candidates,
+        &dists,
+        RefineHandlers {
+            on_match: callbacks.on_match,
+            on_retain: callbacks.on_retain,
+            on_discover: callbacks.on_discover,
+        },
+    ))
+}
+
+struct RefineHandlers<'a, P, C, O> {
+    on_match: MatchHandler<'a, P, C, O>,
+    on_retain: RetainHandler<'a, P, O>,
+    on_discover: DiscoverHandler<'a, C, O>,
+}
+
+fn apply_reconciliation<P, C, O>(
+    scope: RefineScope<'_>,
+    established: &[Established<P>],
+    candidates: &[C],
+    dists: &[Vec<Option<f64>>],
+    handlers: RefineHandlers<'_, P, C, O>,
 ) -> Vec<RefinedCommitment<O>> {
-    let rec = reconcile(established, candidates, default_retain_score, |p, c| {
-        course_interval_correspondence(
-            &(callbacks.parent_interval)(&p.subject),
-            p.resolution,
-            &(callbacks.cand_interval)(c),
-        )
+    let cand_indices: Vec<usize> = (0..candidates.len()).collect();
+    let rec = reconcile(established, &cand_indices, |p, &ci| {
+        let pi = established.iter().position(|e| e.id == p.id)?;
+        dists[pi][ci]
     });
+
     let mut used_ids: Vec<Id> = established.iter().map(|e| e.id).collect();
     let mut out =
         Vec::with_capacity(rec.matched.len() + rec.unmatched_parents.len() + rec.discovered.len());
@@ -227,7 +295,7 @@ pub fn refine_course_commitments<P, C, O>(
     for m in &rec.matched {
         let p = &established[m.parent_index];
         let c = &candidates[m.candidate_index];
-        let refined = (callbacks.on_match)(p, c);
+        let refined = (handlers.on_match)(p, c);
         out.push(RefinedCommitment {
             established: Established {
                 id: p.id,
@@ -240,7 +308,7 @@ pub fn refine_course_commitments<P, C, O>(
     }
     for &pi in &rec.unmatched_parents {
         let p = &established[pi];
-        if let Some(refined) = (callbacks.on_retain)(p) {
+        if let Some(refined) = (handlers.on_retain)(p) {
             out.push(RefinedCommitment {
                 established: Established {
                     id: p.id,
@@ -261,7 +329,7 @@ pub fn refine_course_commitments<P, C, O>(
             salt += 1;
         }
         used_ids.push(id);
-        let refined = (callbacks.on_discover)(id, c);
+        let refined = (handlers.on_discover)(id, c);
         out.push(RefinedCommitment {
             established: Established {
                 id,
@@ -275,157 +343,45 @@ pub fn refine_course_commitments<P, C, O>(
     out
 }
 
-/// Callbacks for [`refine_locus_commitments`].
-pub struct LocusRefineCallbacks<'a, P, C, O> {
-    pub parent_locus: &'a dyn Fn(&P) -> Locus,
-    pub cand_point: &'a dyn Fn(&C) -> Point,
-    pub on_match: MatchHandler<'a, P, C, O>,
-    pub on_retain: RetainHandler<'a, P, O>,
-    pub on_discover: DiscoverHandler<'a, C, O>,
-}
-
-/// Canonical child-refinement cycle for 2D loci (volcanoes, tears, wards, settlements) using
-/// [`SpatialKernel::distance`], stay-put retention preference, monotonic resolution advancement,
-/// and [`Lineage`]-derived discovery identities.
-pub fn refine_locus_commitments<P, C, O>(
+/// Physical match distance between a parent [`CourseStretch`] and a child candidate stretch on
+/// the same course, or `None` if keeping the parent in place beats moving it.
+pub fn stretch_match_distance(
     k: &dyn SpatialKernel,
-    scope: RefineScope<'_>,
-    established: &[Established<P>],
-    candidates: &[C],
-    snap_tolerance_m: f64,
-    callbacks: &LocusRefineCallbacks<'_, P, C, O>,
-) -> Result<Vec<RefinedCommitment<O>>, String> {
-    let mut scores: Vec<Vec<Option<f64>>> = Vec::with_capacity(established.len());
-    for p in established {
-        let locus = (callbacks.parent_locus)(&p.subject);
-        let mut row = Vec::with_capacity(candidates.len());
-        for c in candidates {
-            let pt = (callbacks.cand_point)(c);
-            row.push(locus_correspondence(
-                k,
-                &locus,
-                p.resolution,
-                p.authority.is_locked(ResolutionDimension::Location),
-                pt,
-                snap_tolerance_m,
-            )?);
-        }
-        scores.push(row);
-    }
-
-    let cand_indices: Vec<usize> = (0..candidates.len()).collect();
-    let rec = reconcile(
-        established,
-        &cand_indices,
-        default_retain_score,
-        |p, &ci| {
-            let pi = established.iter().position(|e| e.id == p.id)?;
-            scores[pi][ci]
-        },
-    );
-
-    let mut used_ids: Vec<Id> = established.iter().map(|e| e.id).collect();
-    let mut out =
-        Vec::with_capacity(rec.matched.len() + rec.unmatched_parents.len() + rec.discovered.len());
-
-    for m in &rec.matched {
-        let p = &established[m.parent_index];
-        let c = &candidates[m.candidate_index];
-        let refined = (callbacks.on_match)(p, c);
-        out.push(RefinedCommitment {
-            established: Established {
-                id: p.id,
-                authority: p.authority.clone(),
-                resolution: p.resolution.advance(refined.resolution),
-                subject: refined.subject,
-            },
-            origin: RefinementOrigin::MatchedParent,
-        });
-    }
-    for &pi in &rec.unmatched_parents {
-        let p = &established[pi];
-        if let Some(refined) = (callbacks.on_retain)(p) {
-            out.push(RefinedCommitment {
-                established: Established {
-                    id: p.id,
-                    authority: p.authority.clone(),
-                    resolution: p.resolution.advance(refined.resolution),
-                    subject: refined.subject,
-                },
-                origin: RefinementOrigin::RetainedParent,
-            });
-        }
-    }
-    for (ordinal, &ci) in rec.discovered.iter().enumerate() {
-        let c = &candidates[ci];
-        let mut id = lineage_discovery_id(scope.lineage, scope.scope_id, scope.tag, ordinal);
-        let mut salt = 1u32;
-        while used_ids.contains(&id) {
-            id = Id::v5(id, &salt.to_le_bytes());
-            salt += 1;
-        }
-        used_ids.push(id);
-        let refined = (callbacks.on_discover)(id, c);
-        out.push(RefinedCommitment {
-            established: Established {
-                id,
-                authority: FeatureAuthority::generated(),
-                resolution: refined.resolution,
-                subject: refined.subject,
-            },
-            origin: RefinementOrigin::Discovered,
-        });
-    }
-    Ok(out)
-}
-
-/// Correspondence score in `(0, 1]` between two intervals on the same reference course.
-///
-/// Requires genuine physical overlap—a non-overlapping neighbor across a quiet stretch returns
-/// `None` so it can never steal the parent's identity. Score combines intersection-over-union
-/// (or containment when refining a broader approximate stretch into a narrower lip) with center
-/// alignment, so an off-center rim neighbor falls below [`default_retain_score`].
-pub fn course_interval_correspondence(
-    parent: &CourseInterval,
+    parent: &CourseStretch,
     parent_resolution: ResolutionState,
-    candidate: &CourseInterval,
-) -> Option<f64> {
+    location_locked: bool,
+    candidate: &CourseStretch,
+    tolerance: StretchTolerance,
+) -> Result<Option<f64>, String> {
     if parent.course != candidate.course {
-        return None;
+        return Ok(None);
     }
-    let overlap = parent.overlap_m(*candidate);
-    if overlap <= 0. {
-        return None;
-    }
-    let parent_len = parent.length_m().max(1e-3);
-    let cand_len = candidate.length_m().max(1e-3);
-    let union_len =
-        (parent.end_m.max(candidate.end_m) - parent.start_m.min(candidate.start_m)).max(1e-3);
-    let mid_dist = (parent.midpoint_m() - candidate.midpoint_m()).abs();
-    let half_parent = (parent_len * 0.5).max(1e-3);
-    let center_align = 1. - (mid_dist / half_parent).min(1.);
+    let (p_mid, _) = parent.midpoint_and_tangent(k)?;
+    let (c_mid, _) = candidate.midpoint_and_tangent(k)?;
+    let p_pt = Geometry::Point {
+        coordinates: Position::XY(p_mid),
+    };
+    let c_pt = Geometry::Point {
+        coordinates: Position::XY(c_mid),
+    };
+    let mid_dist = k.distance(&p_pt, &c_pt)?;
 
-    if parent_resolution.location == DimensionResolution::Determined {
-        let iou = overlap / union_len;
-        Some(0.65 * iou + 0.35 * center_align)
-    } else {
-        // An approximate parent stretch may narrow onto a sharper inner lip; require the refined
-        // candidate to lie substantially inside the parent stretch AND near its center rather
-        // than on an outer rim where a distinct neighbor sits.
-        let containment = overlap / cand_len;
-        Some(0.35 * containment + 0.65 * center_align)
+    let tight = location_locked || parent_resolution.location == DimensionResolution::Determined;
+    if tight {
+        return Ok((mid_dist <= tolerance.snap_m.max(0.)).then_some(mid_dist));
     }
+
+    // Approximate parent stretch: candidate midpoint must sit near the parent's central core
+    // (`[0.25..0.75]` of the parent stretch), so outer-rim and cross-gap neighbors stay distinct.
+    let len = parent.length_m(k)?;
+    let core = slice_line_fraction(k, &parent.geometry, 0.25, 0.75, (len * 0.1).max(1.))?;
+    let dist_to_core = k.distance(&core, &c_pt)?;
+    Ok((dist_to_core <= tolerance.corridor_m.max(tolerance.snap_m).max(0.)).then_some(mid_dist))
 }
 
-/// Kernel-backed correspondence score in `(0, 1]` between an established [`Locus`] and a
-/// candidate position.
-///
-/// - When `location == Determined` or `location_locked == true`, only a candidate within tight
-///   `snap_tolerance_m` of the exact site can match; any neighbor outside returns `None`.
-/// - Scores smoothly as `1 - d / limit`, falling below [`default_retain_score`] on the outer half
-///   of the search domain so a rim neighbor cannot steal the parent's name when the parent's own
-///   evidence disappears.
-pub fn locus_correspondence(
+/// Physical match distance between a parent [`Locus`] and a candidate position, or `None` if
+/// keeping the parent in place beats moving its name to a neighbor.
+pub fn locus_match_distance(
     k: &dyn SpatialKernel,
     parent: &Locus,
     parent_resolution: ResolutionState,
@@ -442,13 +398,14 @@ pub fn locus_correspondence(
     let d = k.distance(&a, &b)?;
     let tight = location_locked || parent_resolution.location == DimensionResolution::Determined;
     let limit = if tight {
-        snap_tolerance_m.max(1e-3)
+        snap_tolerance_m.max(0.)
     } else {
-        parent.uncertainty_m.unwrap_or(snap_tolerance_m).max(1e-3)
+        // Inner half of the approximate uncertainty domain: genuine settling succeeds while an
+        // outer-rim neighbor leaves the parent retained in place.
+        parent
+            .uncertainty_m
+            .map_or(snap_tolerance_m, |u| u * 0.5)
+            .max(0.)
     };
-    if d > limit {
-        return Ok(None);
-    }
-    let ratio = (d / limit).clamp(0., 1.);
-    Ok(Some(1. - ratio))
+    Ok((d <= limit).then_some(d))
 }

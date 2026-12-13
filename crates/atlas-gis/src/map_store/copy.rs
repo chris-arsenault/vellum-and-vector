@@ -224,7 +224,7 @@ impl MapStore {
             values,
         )?;
         self.db.execute(
-            "INSERT INTO map_feature_roles(map_id,revision,feature_id,ordinal,role_name,role_kind,geometry,uncertainty_m,characteristic_m,reach_m,strength,clustering,course_id,start_m,end_m,total_m,product,channel,bound_west,bound_south,bound_east,bound_north) SELECT map_id,revision,feature_id,ordinal,role_name,role_kind,geometry,uncertainty_m,characteristic_m,reach_m,strength,clustering,course_id,start_m,end_m,total_m,product,channel,bound_west,bound_south,bound_east,bound_north FROM imported.map_feature_roles WHERE map_id=? AND revision=?",
+            "INSERT INTO map_feature_roles(map_id,revision,feature_id,ordinal,role_name,role_kind,geometry,uncertainty_m,characteristic_m,reach_m,strength,clustering,course_id,product,channel,bound_west,bound_south,bound_east,bound_north) SELECT map_id,revision,feature_id,ordinal,role_name,role_kind,geometry,uncertainty_m,characteristic_m,reach_m,strength,clustering,course_id,product,channel,bound_west,bound_south,bound_east,bound_north FROM imported.map_feature_roles WHERE map_id=? AND revision=?",
             values,
         )?;
         for bounds in ["map_feature_bounds", "map_footprint_bounds"] {

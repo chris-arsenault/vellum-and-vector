@@ -1,10 +1,10 @@
 //! Structural refinement operators: **Delineate**, **Articulate**, **Decompose**, **Manifest**,
-//! and **Generalize**—all routing containment, clipping, distance, and intersection through the
-//! shared [`SpatialKernel`] and minting new constituent identities strictly from [`Lineage`].
+//! and **Generalize**—all routing spatial operations through [`SpatialKernel`] and minting new
+//! constituent identities strictly from [`Lineage`].
 use super::{
     commitment::{Established, Potential},
-    reconcile::{default_retain_score, locus_correspondence, reconcile},
-    roles::{lineage_discovery_id, Body, CourseProfile, Influence, Locus, Region, Relation},
+    reconcile::{locus_match_distance, reconcile},
+    roles::{lineage_discovery_id, Body, Influence, Locus, Region, Relation},
 };
 use crate::{
     forming::{form, level, Contour, Edge, Extent, Ground as FormGround, Seed, Style, Swell},
@@ -13,7 +13,7 @@ use crate::{
 use atlas_map::{
     regions::{parts, polygon, rectangle},
     spatial::{BoundsIndex, Overlay, Predicate, SpatialKernel},
-    Bounds, Geometry, Id, Position,
+    Bounds, Geometry, Id, Position, ResolutionDimension,
 };
 use atlas_publication::identity::Lineage;
 
@@ -98,18 +98,22 @@ where
 // 2. Articulate
 // ---------------------------------------------------------------------------
 
-/// Intersect an active `channel_surface` polygon with a perpendicular transect at `station_m`
-/// along `profile`, returning one or more crest lines (automatically splitting into separate
-/// arms around islands).
+/// Intersect an active `channel_surface` polygon with a perpendicular transect at `(center, tangent)`,
+/// returning one or more crest lines (automatically splitting into separate arms around islands).
 pub fn articulate_course_crest(
     k: &dyn SpatialKernel,
     channel_surface: &Geometry,
-    profile: &CourseProfile,
-    station_m: f64,
+    center: Point,
+    tangent: Point,
     cut_half_width_m: f64,
 ) -> Result<Vec<Geometry>, String> {
-    let (center, tangent) = profile.sample_at(k, station_m)?;
-    let normal = [-tangent[1], tangent[0]];
+    let len = tangent[0].hypot(tangent[1]);
+    let t = if len > 0. {
+        [tangent[0] / len, tangent[1] / len]
+    } else {
+        [1., 0.]
+    };
+    let normal = [-t[1], t[0]];
     let a = Position::XY([
         center[0] - normal[0] * cut_half_width_m,
         center[1] - normal[1] * cut_half_width_m,
@@ -210,10 +214,9 @@ pub fn articulate_body_contour(
 }
 
 // ---------------------------------------------------------------------------
-// 3. Decompose (kernel containment + distance, parent reconciliation + Lineage IDs)
+// 3. Decompose
 // ---------------------------------------------------------------------------
 
-/// A durable constituent belonging to a named parent complex via [`Relation::PartOf`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct Constituent<T> {
     pub id: Id,
@@ -223,7 +226,6 @@ pub struct Constituent<T> {
     pub data: T,
 }
 
-/// Parameters for [`decompose_complex`].
 #[derive(Clone, Copy, Debug)]
 pub struct DecomposeSpec<'a> {
     pub lineage: Lineage,
@@ -234,13 +236,9 @@ pub struct DecomposeSpec<'a> {
     pub snap_tolerance_m: f64,
 }
 
-/// Resolve constituent candidates inside `spec.frame` under an established parent complex
-/// `spec.whole_id`, using the shared [`SpatialKernel`] for frame coverage and separation:
-/// - Reconciles candidates against `existing` parent constituents first so known members keep
-///   their exact identities even when slightly shifted.
-/// - Mints identities for genuinely new members strictly from [`Lineage`] + `whole_id` + ordinal
-///   (never from rounded coordinates).
-/// - Preserves [`Relation::PartOf`] pointing to `whole_id` across partial frame crops.
+/// Resolve constituent candidates inside `spec.frame` under an established parent complex:
+/// matches known `existing` constituents first, mints new IDs from [`Lineage`], and keeps
+/// [`Relation::PartOf`] intact across partial frame crops.
 pub fn decompose_complex<T>(
     k: &dyn SpatialKernel,
     spec: DecomposeSpec<'_>,
@@ -274,27 +272,25 @@ pub fn decompose_complex<T>(
         filtered.push((p, item));
     }
 
-    let mut scores: Vec<Vec<Option<f64>>> = Vec::with_capacity(existing.len());
+    let mut dists: Vec<Vec<Option<f64>>> = Vec::with_capacity(existing.len());
     for parent in existing {
         let mut row = Vec::with_capacity(filtered.len());
         for (pt, _) in &filtered {
-            row.push(locus_correspondence(
+            row.push(locus_match_distance(
                 k,
                 &parent.subject,
                 parent.resolution,
-                parent
-                    .authority
-                    .is_locked(atlas_map::ResolutionDimension::Location),
+                parent.authority.is_locked(ResolutionDimension::Location),
                 *pt,
                 spec.snap_tolerance_m,
             )?);
         }
-        scores.push(row);
+        dists.push(row);
     }
     let indices: Vec<usize> = (0..filtered.len()).collect();
-    let rec = reconcile(existing, &indices, default_retain_score, |p, &ci| {
+    let rec = reconcile(existing, &indices, |p, &ci| {
         let pi = existing.iter().position(|e| e.id == p.id)?;
-        scores[pi][ci]
+        dists[pi][ci]
     });
 
     let mut id_for_cand: Vec<Option<Id>> = vec![None; filtered.len()];

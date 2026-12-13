@@ -3,10 +3,10 @@ use atlas_gis::{
     sql::Database,
 };
 use atlas_map::{
-    AuthoringLevel, Bounds, Commitment, CourseReference, DimensionResolution, FeatureAuthority,
-    GeographicProfile, Geometry, Id, LayerCatalog, LayerSource, MapDescriptor, MapFeature,
-    MapFeatureCatalog, MapFeatureType, MapLayer, MapRelation, NamedRole, PopulationAccounting,
-    Position, PublicationBatch, PublishedAsset, Publisher, ResolutionDimension, ResolutionState,
+    AuthoringLevel, Bounds, Commitment, DimensionResolution, FeatureAuthority, GeographicProfile,
+    Geometry, Id, LayerCatalog, LayerSource, MapDescriptor, MapFeature, MapFeatureCatalog,
+    MapFeatureType, MapLayer, MapRelation, NamedRole, PopulationAccounting, Position,
+    PublicationBatch, PublishedAsset, Publisher, ResolutionDimension, ResolutionState,
     SpatialRoleKind, VectorSource,
 };
 use serde_json::json;
@@ -141,12 +141,7 @@ fn gis_round_trips_geographic_profile_named_roles_and_captures_off_map_influence
                 geometry: Geometry::LineString {
                     coordinates: vec![Position::xy(-11_000., 0.), Position::xy(-9_000., 0.)],
                 },
-                interval: Some(CourseReference {
-                    course_id: river_id,
-                    start_m: 1_200.,
-                    end_m: 3_400.,
-                    total_m: 50_000.,
-                }),
+                course_id: Some(river_id),
             },
         ),
         NamedRole::new(

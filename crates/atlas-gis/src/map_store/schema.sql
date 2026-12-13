@@ -111,7 +111,7 @@ CREATE TABLE IF NOT EXISTS map_feature_roles (
   row_id INTEGER PRIMARY KEY, map_id BLOB NOT NULL, revision BLOB NOT NULL, feature_id BLOB NOT NULL,
   ordinal INTEGER NOT NULL, role_name TEXT NOT NULL, role_kind INTEGER NOT NULL,
   geometry BLOB, uncertainty_m REAL, characteristic_m REAL, reach_m REAL, strength REAL,
-  clustering REAL, course_id BLOB, start_m REAL, end_m REAL, total_m REAL,
+  clustering REAL, course_id BLOB,
   product TEXT, channel TEXT,
   bound_west REAL, bound_south REAL, bound_east REAL, bound_north REAL,
   UNIQUE(map_id,revision,feature_id,ordinal),

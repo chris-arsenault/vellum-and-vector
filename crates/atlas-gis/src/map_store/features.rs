@@ -75,7 +75,7 @@ impl MapStore {
     fn roles(&self, map_id: Value, revision: Value, feature: Id) -> io::Result<Vec<NamedRole>> {
         self.db
             .query(
-                "SELECT ordinal,role_name,role_kind,geometry,uncertainty_m,characteristic_m,reach_m,strength,clustering,course_id,start_m,end_m,total_m,product,channel,bound_west,bound_south,bound_east,bound_north FROM map_feature_roles WHERE map_id=? AND revision=? AND feature_id=? ORDER BY ordinal",
+                "SELECT ordinal,role_name,role_kind,geometry,uncertainty_m,characteristic_m,reach_m,strength,clustering,course_id,product,channel,bound_west,bound_south,bound_east,bound_north FROM map_feature_roles WHERE map_id=? AND revision=? AND feature_id=? ORDER BY ordinal",
                 &[map_id, revision, feature.into()],
             )?
             .iter()
@@ -108,9 +108,6 @@ impl MapStore {
                     strength: column(row, "strength")?.optional_real()?,
                     clustering: column(row, "clustering")?.optional_real()?,
                     course_id: column(row, "course_id")?.optional_id()?,
-                    start_m: column(row, "start_m")?.optional_real()?,
-                    end_m: column(row, "end_m")?.optional_real()?,
-                    total_m: column(row, "total_m")?.optional_real()?,
                     product: column(row, "product")?.optional_text()?,
                     channel: column(row, "channel")?.optional_text()?,
                 }
