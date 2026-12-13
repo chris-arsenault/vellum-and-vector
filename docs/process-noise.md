@@ -111,6 +111,27 @@ Use an exemplar with comparable scale and units to the target. Supply a decreasi
 
 For a mean-reverting level, the previous deviation is multiplied by `exp(−dt/τ)`. The independent Gaussian innovation has deviation `σ √(1−exp(−2dt/τ))`. A Brownian bridge instead fixes both ends of a segment and draws conditional Gaussian midpoints. The variance at each subdivision halves. These are different contracts for time evolution and for a course constrained by two positions.
 
+## Profiles: shaping a line by its organisation across scales
+
+`atlas_chance::profile` shapes lines, such as coasts, by what they show at each physical length. It does not use one roughness setting for every length. A domain process owns the meaning of each profile. The module holds the generic mathematics.
+
+- **`ScaleCurve`.** A figure given at a few lengths in metres and read at any length, linear in log length and constant beyond its ends. Every scale-dependent figure in a character is one of these. A world reads the curve at its long lengths and a refined region at its short ones, so one profile shows each scale its own organisation.
+- **`Realization`.** One feature's own draw of its character. Each named trait is log-normal about one: `exp(spread · (√c·z₀ + √(1−c)·zₙ))`, with a shared factor z₀ and the trait's own draw zₙ. Two traits with couplings c₁ and c₂ correlate by √(c₁c₂). The traits scale roughness amplitude and the rates of inlets, capes and detached bodies.
+- **`Character`.** The figures for shaping a line, each read at the length it applies to:
+  - **Roughness**, per wavelength: swing amplitude as a share of wavelength, cusp sharpening, skew, patchiness and stretch along a grain bearing.
+  - **Inlets and capes**, per mouth width: the share of line opened by mouths of that octave, length over width with its log spread, taper, axis wander, lean away from the parent line, and pull toward the grain.
+  - **Detached bodies**, per body length: clusters per body length of line, members per cluster, offset and spread in body lengths, elongation, and alignment to the line or the grain.
+
+  `Character::mix` blends two characters figure by figure at every length.
+- **`shape`.** Shapes courses, open or closed, that keep land on their left, within one band `[finest, coarsest]`. Each octave, from the broadest:
+  1. It cuts inlets and capes of that width.
+  2. It sets bodies of that length apart on the right. Bodies come only from the given lines and gather by cluster, not by spawning one another.
+  3. It swings every line by one octave of a field shared across stretches.
+
+  Detail finer than an octave lands on the flanks and bodies an octave made, so inlets nest. Each proposal is tested where it is made. It must not cross a line, come closer than its own half-width to one, or swallow one. A swing that would cross is halved, then withheld, over a wavelength about the crossing. The ends of an open course stay fixed, and lengths above the band are untouched, so a refinement adds only finer detail. Stretches of one course take different characters and blend over a stated length. A stretch's draws are keyed by its feature, so changing one stretch's character leaves the rest of the line as it was.
+
+The descriptors in `profile::describe` measure real and shaped lines the same way, per ruler length. They give Richardson dimension, persistence, inlets and capes by mouth width with depth over mouth, nesting, alignment harmonics and detached-body statistics. `scripts/coast-teachers.py` prepares real teacher coastlines. The `coast_descriptors` and `profile_gallery` examples measure and shape them, and `scripts/coast-gallery.py` plots them into `.artifacts/coast-gallery/`.
+
 ## Run the comparisons
 
 The gallery includes a three-raster cubic Julia example. It removes each input in turn and measures which points change escape classification at the same iteration budget. A second sheet shows a classical Mandelbrot slice, an affine fern, a harmonic curve, measured spectra and the source-frame sequence reused by FreeNoise.

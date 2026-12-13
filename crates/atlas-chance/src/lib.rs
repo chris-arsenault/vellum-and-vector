@@ -15,3 +15,4 @@
 //! ```
 pub mod chance;
 pub mod noise;
+pub mod profile;

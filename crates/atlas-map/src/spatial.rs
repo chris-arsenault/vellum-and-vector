@@ -18,6 +18,23 @@ impl BoundsIndex {
     pub fn is_empty(&self) -> bool {
         self.tree.size() == 0
     }
+    /// An index of many envelopes at once, numbered in order; faster than pushing each.
+    pub fn bulk(envelopes: Vec<Bounds>) -> Self {
+        let items = envelopes
+            .iter()
+            .enumerate()
+            .map(|(id, &Bounds(w, s, e, n))| {
+                rstar::primitives::GeomWithData::new(
+                    rstar::primitives::Rectangle::from_corners([w, s], [e, n]),
+                    id,
+                )
+            })
+            .collect();
+        Self {
+            tree: rstar::RTree::bulk_load(items),
+            envelopes,
+        }
+    }
     pub fn push(&mut self, bounds: Bounds) {
         let Bounds(w, s, e, n) = bounds;
         self.tree.insert(rstar::primitives::GeomWithData::new(
