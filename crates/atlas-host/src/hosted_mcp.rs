@@ -182,6 +182,41 @@ fn claims_match_client(claims: &VerifiedClaims, allowed: &[String]) -> bool {
     }
 }
 
+/// Sends each token to the verifier for its issuer: the Ahara pool for signed-in users and
+/// chat agents, the `ahara-auth` key issuer for API keys. The chosen verifier checks the
+/// signature and the issuer itself.
+pub struct ByIssuer {
+    verifiers: Vec<(String, Arc<dyn JwtVerifier>)>,
+}
+
+impl ByIssuer {
+    pub fn new(verifiers: Vec<(String, Arc<dyn JwtVerifier>)>) -> Self {
+        Self { verifiers }
+    }
+}
+
+impl JwtVerifier for ByIssuer {
+    fn verify_subject(&self, token: &str) -> Result<String, String> {
+        let issuer = unverified_issuer(token).ok_or_else(|| "JWT missing issuer".to_owned())?;
+        let (_, verifier) = self
+            .verifiers
+            .iter()
+            .find(|(accepted, _)| *accepted == issuer)
+            .ok_or_else(|| "JWT issuer not accepted".to_owned())?;
+        verifier.verify_subject(token)
+    }
+}
+
+fn unverified_issuer(token: &str) -> Option<String> {
+    use base64::Engine;
+    let payload = token.split('.').nth(1)?;
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(payload)
+        .ok()?;
+    let claims: Value = serde_json::from_slice(&bytes).ok()?;
+    claims.get("iss")?.as_str().map(str::to_owned)
+}
+
 /// Static RSA PEM/DER key verifier for tests without network access.
 pub struct StaticVerifier {
     key: DecodingKey,
@@ -416,6 +451,51 @@ impl<B: Backend> Backend for RefBackend<'_, B> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct Named(&'static str);
+
+    impl JwtVerifier for Named {
+        fn verify_subject(&self, _token: &str) -> Result<String, String> {
+            Ok(self.0.to_owned())
+        }
+    }
+
+    fn token_from(issuer: &str) -> String {
+        use base64::Engine;
+        let encode =
+            |v: &Value| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(v.to_string());
+        format!(
+            "{}.{}.sig",
+            encode(&json!({"alg": "RS256"})),
+            encode(&json!({"iss": issuer, "sub": "s"}))
+        )
+    }
+
+    #[test]
+    fn by_issuer_sends_each_token_to_its_issuers_verifier() {
+        let verifiers = ByIssuer::new(vec![
+            (
+                "https://pool".into(),
+                Arc::new(Named("pool")) as Arc<dyn JwtVerifier>,
+            ),
+            (
+                "https://keys".into(),
+                Arc::new(Named("keys")) as Arc<dyn JwtVerifier>,
+            ),
+        ]);
+        assert_eq!(
+            verifiers.verify_subject(&token_from("https://pool")),
+            Ok("pool".into())
+        );
+        assert_eq!(
+            verifiers.verify_subject(&token_from("https://keys")),
+            Ok("keys".into())
+        );
+        assert!(verifiers
+            .verify_subject(&token_from("https://other"))
+            .is_err());
+        assert!(verifiers.verify_subject("not-a-jwt").is_err());
+    }
 
     #[test]
     fn oauth_discovery_metadata_formats_cognito_and_resource_urls() {

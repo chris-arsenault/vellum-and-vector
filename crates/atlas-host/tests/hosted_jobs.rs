@@ -150,6 +150,7 @@ async fn run_hosted_jobs_test(url: String) {
         site_origin: "https://maps.ahara.io".into(),
         jwt_issuer: Some("https://cognito-idp.us-east-1.amazonaws.com/us-east-1_test".into()),
         allowed_client_ids: vec!["vellum-app-client".into()],
+        key_auth: None,
     };
     let service = Arc::new(HostedService::with_orchestrator(
         config,

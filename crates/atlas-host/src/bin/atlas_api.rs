@@ -6,9 +6,9 @@
 
 use atlas_gis::map_files::MapFiles;
 use atlas_host::{
-    hosted_api::{DbConfig, HostedConfig, HostedService},
+    hosted_api::{DbConfig, HostedConfig, HostedService, KeyAuth},
     hosted_jobs::{JobOrchestrator, SfnOrchestrator},
-    hosted_mcp::{JwksVerifier, JwtVerifier, OAuthMetadataConfig},
+    hosted_mcp::{ByIssuer, JwksVerifier, JwtVerifier, OAuthMetadataConfig},
     store_s3::S3AssetStore,
 };
 use lambda_http::{run, service_fn, Body, Error, Request, Response};
@@ -65,8 +65,17 @@ async fn build_service() -> Result<HostedService, Error> {
         .map(str::to_owned)
         .collect();
     let jwt_issuer = env::var("JWT_ISSUER").ok().filter(|s| !s.is_empty());
+    let api_base_url = env::var("API_BASE_URL").ok().filter(|s| !s.is_empty());
+    // Ahara API keys reach the API as JWTs from this issuer, bound to the API base URL.
+    let key_auth = match (
+        env::var("KEY_ISSUER").ok().filter(|s| !s.is_empty()),
+        api_base_url.clone(),
+    ) {
+        (Some(issuer), Some(audience)) => Some(KeyAuth { issuer, audience }),
+        _ => None,
+    };
     let oauth_meta = match (
-        env::var("API_BASE_URL").ok().filter(|s| !s.is_empty()),
+        api_base_url,
         env::var("COGNITO_DOMAIN").ok().filter(|s| !s.is_empty()),
         jwt_issuer.clone(),
     ) {
@@ -80,15 +89,23 @@ async fn build_service() -> Result<HostedService, Error> {
     // Chat agents sign in by CIMD, so an MCP token's client_id is the agent's
     // metadata URL. The ALB requires aud = this API and the
     // vellum-and-vector app in ahara_apps; this only reads the subject.
-    let mcp_verifier: Option<Arc<dyn JwtVerifier>> = jwt_issuer
-        .clone()
-        .map(|iss| Arc::new(JwksVerifier::new(iss, Vec::new())) as Arc<dyn JwtVerifier>);
+    // API key tokens are checked against the key issuer's JWKS and must name this API.
+    let mcp_verifier: Option<Arc<dyn JwtVerifier>> = jwt_issuer.clone().map(|iss| {
+        let pool = Arc::new(JwksVerifier::new(iss.clone(), Vec::new())) as Arc<dyn JwtVerifier>;
+        let mut verifiers = vec![(iss, pool)];
+        if let Some(key) = &key_auth {
+            let keys = JwksVerifier::new(key.issuer.clone(), vec![key.audience.clone()]);
+            verifiers.push((key.issuer.clone(), Arc::new(keys) as Arc<dyn JwtVerifier>));
+        }
+        Arc::new(ByIssuer::new(verifiers)) as Arc<dyn JwtVerifier>
+    });
 
     let config = HostedConfig {
         db: DbConfig::RdsTls { url },
         site_origin: env::var("SITE_ORIGIN").unwrap_or_else(|_| "https://maps.ahara.io".into()),
         jwt_issuer,
         allowed_client_ids,
+        key_auth,
     };
     Ok(HostedService::with_components(
         config,

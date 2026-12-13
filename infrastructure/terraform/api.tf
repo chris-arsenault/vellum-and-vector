@@ -24,6 +24,16 @@ data "aws_ssm_parameter" "agent_issuer" {
   name = "/ahara-auth/agent-issuer"
 }
 
+# Ahara API keys: the edge swaps them for JWTs from this issuer, bound to the
+# API base URL registered in the ahara-auth app registry.
+data "aws_ssm_parameter" "key_issuer" {
+  name = "/ahara-auth/key-issuer"
+}
+
+data "aws_ssm_parameter" "key_jwks" {
+  name = "/ahara-auth/key-jwks"
+}
+
 data "aws_iam_policy_document" "api_assume" {
   statement {
     effect = "Allow"
@@ -95,6 +105,7 @@ module "api_lambda" {
     API_BASE_URL                 = "https://${local.api_hostname}"
     COGNITO_DOMAIN               = module.ctx.cognito.domain
     JWT_ISSUER                   = module.ctx.cognito.issuer
+    KEY_ISSUER                   = nonsensitive(data.aws_ssm_parameter.key_issuer.value)
     ALLOWED_CLIENT_IDS           = module.cognito_app.client_id
     GENERATION_STATE_MACHINE_ARN = aws_sfn_state_machine.generation.arn
     RUST_LOG                     = "info"
@@ -216,6 +227,64 @@ resource "aws_lb_listener_rule" "api_mcp" {
         name   = "ahara_apps"
         format = "string-array"
         values = ["vellum-and-vector"]
+      }
+      additional_claim {
+        name   = "token_use"
+        format = "single-string"
+        values = ["access"]
+      }
+    }
+  }
+
+  action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.api.arn
+  }
+}
+
+# API key rules. The edge swaps an Ahara API key for a key-issuer JWT and adds
+# X-Ahara-Auth: key (stripping any client-sent copy), which selects these rules
+# ahead of the Cognito ones for the same paths.
+locals {
+  api_key_rules = {
+    mcp = { priority = 426, paths = ["/mcp"] }
+    all = { priority = 427, paths = ["/*"] }
+  }
+}
+
+resource "aws_lb_listener_rule" "api_key" {
+  for_each     = local.api_key_rules
+  listener_arn = module.ctx.alb.listener_arn
+  priority     = each.value.priority
+
+  condition {
+    host_header {
+      values = [local.api_hostname]
+    }
+  }
+  condition {
+    path_pattern {
+      values = each.value.paths
+    }
+  }
+  condition {
+    http_header {
+      http_header_name = "X-Ahara-Auth"
+      values           = ["key"]
+    }
+  }
+
+  action {
+    type = "jwt-validation"
+
+    jwt_validation {
+      issuer        = nonsensitive(data.aws_ssm_parameter.key_issuer.value)
+      jwks_endpoint = nonsensitive(data.aws_ssm_parameter.key_jwks.value)
+
+      additional_claim {
+        name   = "aud"
+        format = "single-string"
+        values = ["https://${local.api_hostname}"]
       }
       additional_claim {
         name   = "token_use"

@@ -62,6 +62,16 @@ pub struct HostedConfig {
     pub site_origin: String,
     pub jwt_issuer: Option<String>,
     pub allowed_client_ids: Vec<String>,
+    /// Ahara API key tokens, which the edge swaps keys for and the ALB key rule checks.
+    pub key_auth: Option<KeyAuth>,
+}
+
+/// Issuer and audience of the JWTs `ahara-auth` exchanges Ahara API keys for.
+#[derive(Clone, Debug)]
+pub struct KeyAuth {
+    pub issuer: String,
+    /// This API's base URL, as registered in the `ahara-auth` app registry.
+    pub audience: String,
 }
 
 type WorkerJob = (
@@ -1025,23 +1035,43 @@ fn extract_subject(
     let claims: serde_json::Value = serde_json::from_slice(&payload_bytes)
         .map_err(|_| ApiError::unauthorized("Invalid JWT claims JSON"))?;
 
-    if let Some(expected_iss) = &config.jwt_issuer {
-        let actual_iss = claims.get("iss").and_then(serde_json::Value::as_str);
-        if actual_iss != Some(expected_iss.as_str()) {
-            return Err(ApiError::unauthorized("JWT issuer mismatch"));
-        }
-    }
-    if !config.allowed_client_ids.is_empty()
-        && !client_or_audience_matches(&claims, &config.allowed_client_ids)
-    {
-        return Err(ApiError::unauthorized("JWT client or audience mismatch"));
-    }
+    check_issuer_and_client(&claims, config)?;
     let sub = claims
         .get("sub")
         .and_then(serde_json::Value::as_str)
         .filter(|s| !s.trim().is_empty())
         .ok_or_else(|| ApiError::unauthorized("JWT missing subject claim"))?;
     Ok(sub.to_owned())
+}
+
+/// An API key token must come from the key issuer for this API; any other token from the
+/// pool for an allowed client.
+fn check_issuer_and_client(
+    claims: &serde_json::Value,
+    config: &HostedConfig,
+) -> Result<(), ApiError> {
+    let actual_iss = claims.get("iss").and_then(serde_json::Value::as_str);
+    if let Some(key) = config
+        .key_auth
+        .as_ref()
+        .filter(|key| actual_iss == Some(key.issuer.as_str()))
+    {
+        if !client_or_audience_matches(claims, std::slice::from_ref(&key.audience)) {
+            return Err(ApiError::unauthorized("API key token audience mismatch"));
+        }
+        return Ok(());
+    }
+    if let Some(expected_iss) = &config.jwt_issuer {
+        if actual_iss != Some(expected_iss.as_str()) {
+            return Err(ApiError::unauthorized("JWT issuer mismatch"));
+        }
+    }
+    if !config.allowed_client_ids.is_empty()
+        && !client_or_audience_matches(claims, &config.allowed_client_ids)
+    {
+        return Err(ApiError::unauthorized("JWT client or audience mismatch"));
+    }
+    Ok(())
 }
 
 fn client_or_audience_matches(claims: &serde_json::Value, allowed: &[String]) -> bool {
@@ -1079,6 +1109,10 @@ mod tests {
                 "https://cognito-idp.us-east-1.amazonaws.com/us-east-1_example".into(),
             ),
             allowed_client_ids: vec!["app-client-1".into(), "mcp-client-2".into()],
+            key_auth: Some(KeyAuth {
+                issuer: "https://api.account.ahara.io".into(),
+                audience: "https://api.maps.ahara.io".into(),
+            }),
         };
         let mut headers = lambda_http::http::HeaderMap::new();
         headers.insert(
@@ -1110,6 +1144,33 @@ mod tests {
         );
         assert_eq!(
             extract_subject(&wrong_client, &cfg).unwrap_err().status,
+            401
+        );
+
+        let key_token = |aud: &str| {
+            let mut headers = lambda_http::http::HeaderMap::new();
+            headers.insert(
+                "authorization",
+                fake_jwt(json!({
+                    "sub": "11111111-2222-3333-4444-555555555555",
+                    "iss": "https://api.account.ahara.io",
+                    "aud": aud,
+                    "key_id": "abcdefghijklmnop",
+                    "token_use": "access"
+                }))
+                .parse()
+                .unwrap(),
+            );
+            headers
+        };
+        assert_eq!(
+            extract_subject(&key_token("https://api.maps.ahara.io"), &cfg).unwrap(),
+            "11111111-2222-3333-4444-555555555555"
+        );
+        assert_eq!(
+            extract_subject(&key_token("https://api.pathiel.ahara.io"), &cfg)
+                .unwrap_err()
+                .status,
             401
         );
     }

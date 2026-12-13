@@ -4,6 +4,10 @@ All notable user-visible changes are recorded here.
 
 ## Unreleased
 
+- The hosted API and MCP server at `api.maps.ahara.io` accept an Ahara API key for
+  Vellum & Vector, created in the account app at `account.ahara.io`, so agents and scripts
+  can work with your maps without signing in.
+
 - **Catalogues** on the welcome screen and in the map header opens every catalogue the
   atlas draws from, grouped as ground, generation, life, peoples, cities, streets, towns
   and maps. Each item shows its facts with their meaning and unit, links to the items it
