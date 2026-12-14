@@ -515,15 +515,36 @@ fn reroll(path: &str, finest: f64, coarsest: f64) {
     else {
         return;
     };
+    // A reroll is local: only the lines that come within the coarsest length of the
+    // reach's bounds can be met by its shaping, so only they fence it.
+    let bounds = |c: &[[f64; 2]]| {
+        c.iter().fold(
+            [f64::MAX, f64::MAX, f64::MIN, f64::MIN],
+            |[a, b, x, y], p| [a.min(p[0]), b.min(p[1]), x.max(p[0]), y.max(p[1])],
+        )
+    };
+    let near = bounds(chosen);
     let fences: Vec<Fence> = reaches
         .iter()
         .enumerate()
-        .filter(|&(j, _)| j != i)
+        .filter(|&(j, (_, c))| {
+            let b = bounds(c);
+            j != i
+                && b[0] <= near[2] + coarsest
+                && b[2] >= near[0] - coarsest
+                && b[1] <= near[3] + coarsest
+                && b[3] >= near[1] - coarsest
+        })
         .map(|(_, (_, c))| Fence {
             points: c.clone(),
             closed: false,
         })
         .collect();
+    println!(
+        "fenced by {} of the {} other reaches near it",
+        fences.len(),
+        reaches.len() - 1
+    );
     let l = length(chosen);
     let other = CoastForm::ALL[(*form as usize + 1) % CoastForm::ALL.len()];
     let cases: [(String, Vec<Stretch>, i32); 3] = [

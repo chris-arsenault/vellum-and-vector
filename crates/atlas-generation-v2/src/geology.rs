@@ -276,26 +276,56 @@ fn craft_shores(
     parent: &Geology,
     world: crate::scale::WorldFrame,
 ) -> Result<Option<crate::continents::CraftShores>, String> {
-    use crate::continents::coast_form::Wonder;
-    use crate::crafts::{AuroraCraft, LandscapeKind, PressureCraft, Reaction};
+    use crate::crafts::{AuroraCraft, PressureCraft};
     use crate::geography::Owned;
-    let mut grounds = Vec::new();
-    for m in PressureCraft::get(parent).iter().flat_map(|c| &c.meetings) {
-        match m.reaction {
-            Reaction::SteamShore => grounds.push((Wonder::Steam, &m.geometry, m.strength)),
-            Reaction::BreachedCoast => grounds.push((Wonder::Breach, &m.geometry, m.strength)),
-            _ => {}
-        }
-    }
-    for l in AuroraCraft::get(parent).iter().flat_map(|c| &c.landscapes) {
-        if l.kind == LandscapeKind::ChargedIce {
-            grounds.push((Wonder::Crystal, &l.geometry, l.strength));
-        }
-    }
+    let pressure = PressureCraft::get(parent);
+    let aurora = AuroraCraft::get(parent);
+    let grounds = wonder_grounds(pressure.map(|c| &c.0), aurora.map(|c| &c.0));
     if grounds.is_empty() {
         return Ok(None);
     }
     crate::continents::CraftShores::new(k, &grounds, world).map(Some)
+}
+
+/// The ground each wonder works on a coast. Steam and a breach work where their meeting
+/// wore the coast back: the meeting lies on the worn shore, inland of the coast the
+/// continents drew, and the land it wore away reaches that coast. Crystal works wherever
+/// Aurora's charged ice lies.
+fn wonder_grounds<'a>(
+    pressure: Option<&'a crate::crafts::CraftProduct>,
+    aurora: Option<&'a crate::crafts::CraftProduct>,
+) -> Vec<(
+    crate::continents::coast_form::Wonder,
+    &'a atlas_map::Geometry,
+    f64,
+)> {
+    use crate::continents::coast_form::Wonder;
+    use crate::crafts::{LandscapeKind, Reaction, WorldChange};
+    let mut grounds = Vec::new();
+    if let Some(p) = pressure {
+        let meetings: std::collections::BTreeMap<Id, (Wonder, f64)> = p
+            .meetings
+            .iter()
+            .filter_map(|m| match m.reaction {
+                Reaction::SteamShore => Some((m.id, (Wonder::Steam, m.strength))),
+                Reaction::BreachedCoast => Some((m.id, (Wonder::Breach, m.strength))),
+                _ => None,
+            })
+            .collect();
+        for change in &p.changes {
+            if let WorldChange::Coast { cause, geometry } = change {
+                if let Some(&(wonder, strength)) = meetings.get(cause) {
+                    grounds.push((wonder, geometry, strength));
+                }
+            }
+        }
+    }
+    for l in aurora.iter().flat_map(|c| &c.landscapes) {
+        if l.kind == LandscapeKind::ChargedIce {
+            grounds.push((Wonder::Crystal, &l.geometry, l.strength));
+        }
+    }
+    grounds
 }
 
 pub struct Stage<'a> {
@@ -821,5 +851,65 @@ impl Stage<'_> {
                 }))
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod wonder_shores {
+    use super::*;
+    use crate::continents::coast_form::Wonder;
+    use crate::continents::CraftShores;
+    use crate::crafts::{CraftProduct, Meeting, Reaction, WorldChange};
+    use atlas_map::regions::rectangle;
+
+    /// Steam meets on the worn shore, inland of the coast the continents drew; the land
+    /// it wore away reaches that coast, so a point on the coast reads its steam.
+    #[test]
+    fn steam_works_on_the_coast_its_meeting_wore_back() {
+        let k = atlas_gis::geometry::NativeGeos::new(0.01).unwrap();
+        let km = 1_000.;
+        // Land west of x = 100 km; the meeting lies 20 km inland, the worn band runs
+        // from it out to the coast.
+        let meeting = Id::from_name("steam meeting");
+        let pressure = CraftProduct {
+            meetings: vec![Meeting {
+                id: meeting,
+                first: Id::from_name("vein"),
+                second: Id::from_name("crush"),
+                reaction: Reaction::SteamShore,
+                geometry: rectangle(Bounds(70. * km, 40. * km, 80. * km, 60. * km)),
+                strength: 0.6,
+            }],
+            changes: vec![
+                WorldChange::Coast {
+                    cause: meeting,
+                    geometry: rectangle(Bounds(70. * km, 40. * km, 100. * km, 60. * km)),
+                },
+                WorldChange::Coast {
+                    cause: Id::from_name("some other wear"),
+                    geometry: rectangle(Bounds(70. * km, 0., 100. * km, 20. * km)),
+                },
+            ],
+            ..CraftProduct::default()
+        };
+        let world = crate::scale::WorldFrame {
+            bounds: Bounds(0., 0., 200. * km, 100. * km),
+            geography: None,
+        };
+        let grounds = wonder_grounds(Some(&pressure), None);
+        assert_eq!(
+            grounds.len(),
+            1,
+            "only the steam meeting's wear is a wonder ground"
+        );
+        let shores = CraftShores::new(&k, &grounds, world).unwrap();
+        let on_coast = shores.at([100. * km, 50. * km]).unwrap();
+        assert!(
+            on_coast.steam > 0.5,
+            "the coast reads the steam: {on_coast:?}"
+        );
+        assert_eq!(on_coast.of(Wonder::Breach), 0.);
+        let elsewhere = shores.at([100. * km, 10. * km]).unwrap();
+        assert_eq!(elsewhere.steam, 0., "other wear is not steam");
     }
 }
