@@ -83,29 +83,37 @@ or run post-`resolve` ground-shaping loops.
      anisotropic `Effect` footprints (`Family::effect_footprint`) when `reach_m` resolves.
 4. **First-class `Ground`, built once.** `Family::articulate` returns typed `Self::Ground`
    (`Arc<Form>` for `Volcanics`, `CascadeGround` earthworks and gorges for `Cascades`)
-   collected in `Resolved.ground`. Once `subject.articulated` is set, child maps inherit
-   the baked relief and never re-emit or double-carve parent earthworks.
+   collected in `Resolved.ground`. An empty articulation leaves `subject.articulated`
+   unset so edge-clipped subjects build properly on child maps centered over them. Once
+   `subject.articulated` is set, child maps inherit the vector `Amendment`s or landform
+   relief without re-emitting or double-carving parent earthworks (and `Terrain::bake_for_child`
+   excludes vector `SurfaceChange::Displacement` cuts from local `128 × 128` raster bakes
+   so inherited gorges, troughs, and scarps stay sharp at metric resolution).
 5. **Catalogued families and cross-process media (`FAMILIES`, `MEDIA`, `Presences`).**
    Families register in `FAMILIES` for sidecar persistence beside their owning product.
    Downstream processes query occupied bodies and environmental media (`EffectMedium::Heat`,
    `EffectMedium::Spray`) solely through `Presences::bodies`, `Presences::strongest`, and
    `Presences::reaching`.
-6. **Permanent architectural enforcement.**
-   `packages/atlas-context/src/scaleResolution.architecture.ts` rejects sheet-renown
-   terms, fixed-metre magic clamps, domain scale checks or `.metric` gates inside `Family`
-   modules, uncalled `crate::resolution` exports, and unread `EffectMedium` variants.
+6. **Permanent crate-wide architectural enforcement.**
+   `packages/atlas-context/src/scaleResolution.architecture.ts` verifies every `FamilyKey`
+   maps to an `impl Family` module, rejects sheet-renown terms and fixed-metre clamps
+   crate-wide, forbids scale/`Detail`/`.metric` checks inside `Family` modules, forbids
+   non-`Family` sibling modules from constructing subjects or duplicating family locus
+   shapers, and requires every `crate::resolution` export and `EffectMedium` to have real
+   production callers.
 
 The two reference families and media readers:
 
 - **Cascades (`hydrology/waterfalls.rs`).** Super-grade perennial river intervals open
   steep-stretch `Distribution`s via `organize_along_course` over grade-compensated
-  `PrefixProfile`s. Occurrences localize by longitudinal knickzone perturbation into
-  `CASCADE_FORMS` (`Waterfall`, `Cataract`, `Rapids`), articulate orthogonal 4-axis
-  morphology (`BRINK_PLANFORMS × FLOW_SPLITS × INCISION_MODES × TOE_RESPONSES`) before
-  `reach_forms` so `channel-surface` modulations and scarp/gorge earthworks integrate in
-  one pass, decompose stepped cataracts into `PartOf` ledges and island-split brinks into
-  `PartOf` divided arms, and emit gorge-drifting `EffectMedium::Spray` read additively by
-  Ecology (`ecology/regions/conditions.rs`) to raise local mist drip and fog.
+  `PrefixProfile`s. Occurrences localize by their physical grade-recovery length
+  (`drop_m / graded_slope(runoff_m3_s)`) into `CASCADE_FORMS` (`Waterfall`, `Cataract`,
+  `Rapids`), articulate orthogonal 4-axis morphology (`BRINK_PLANFORMS × FLOW_SPLITS ×
+INCISION_MODES × TOE_RESPONSES`) through one shared `cascade_corridor_locus` before
+  `reach_forms` so `channel-surface` modulations and scarp/gorge earthworks agree by
+  construction, decompose stepped cataracts into `PartOf` ledges and island-split brinks
+  into `PartOf` divided arms, and emit gorge-drifting `EffectMedium::Spray` read
+  additively by Ecology (`ecology/regions/conditions.rs`) to raise local mist drip and fog.
 - **Volcanics (`landforms/volcanics.rs`).** Active volcanic and rifted provinces open
   edifice-area `Distribution`s; macro giants account for their footprint first, further
   centers localize along fracture networks (`organize_on_network`) into `EDIFICES`,
@@ -130,3 +138,20 @@ The two reference families and media readers:
 - ADR 0030's lean published GIS contract (`SubjectMeta`) and `SubjectSet<D>` persistence
   stand; its early `refine_subjects` reconciliation runner and `parent_baked` flag are
   superseded by `resolve` and `Subject.articulated`.
+
+## Limits
+
+- **1D courses, fracture networks, and point-body edifices only so far.** `Cascades` and
+  `Volcanics` exercise 1D course profiles, fracture networks, and central edifices. 2D
+  areal patch delineation (wetland complexes, forest stands) and multi-scale settlement /
+  crossing resolution remain to be migrated onto `Family`, and will add a 2D areal
+  organizer when their first real caller lands.
+- **Analytic corridor and scarp shaping awaits `atlas-chance` morphological profiles.**
+  Once the four cascade morphology catalogue axes are drawn, `resolution/compose.rs` and
+  `resolution/shaping.rs` realize brinks, plunge pools, islands, and scarp earthworks via
+  deterministic geometric formulas wrapped in `forming` fractal edges rather than
+  band-limited stochastic morphological profiles. This shaping seam is slated for
+  replacement once the `atlas-chance` profile framework lands.
+- **Top-down inheritance only (no child-to-parent writeback).** `Generalize` remains an
+  epistemic invariant: child maps discover new geography within unresolved `Distribution`
+  budgets and `Locus.uncertainty_m`, and never mutate already-published parent maps.

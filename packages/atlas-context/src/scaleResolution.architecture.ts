@@ -29,9 +29,18 @@ const bannedResolutionTerms =
   /\b(?:renown_m|standing_m|notes_renown|noted_m|NOTED_SHARE|gorge_drop_floor_m|min_width_m)\b|\.clamp\(\s*2\s*,\s*6\s*\)/g;
 
 const familyScaleBypasses =
-  /\b(?:resolves_extent|ScaleBand|is_world|is_regional|is_local)\b|\.\s*metric\b/g;
+  /\b(?:resolves_extent|resolves_localization|resolves_articulation|ScaleBand|is_world|is_regional|is_local)\b|\bDetail::(?:World|Region|Metric)\b|\.\s*metric\b/g;
 
 const familyBackdoorShaping = /\bshaping\.amendment\s*\(|"channel-surface"/g;
+
+const familyOwnedPrimitives =
+  /\b(?:DistributionSpec|Articulation|CorridorLocusSpec|corridor_locus_modulations|realize_corridor_locus|decompose_course_stretch|organize_along_course|organize_on_network|sculpt_edifice_form|sculpt_sub_edifice_form)\b|\bSubject::new\s*\(/g;
+
+export function enumVariants(enumName: string, rustText: string): string[] {
+  const clean = productionCode(rustText);
+  const body = new RegExp(`pub\\s+enum\\s+${enumName}\\s*\\{([^}]+)\\}`).exec(clean)?.[1] ?? "";
+  return [...body.matchAll(/\b([A-Z]\w*)\b/g)].map((m) => m[1]);
+}
 
 export function resolutionExports(modText: string): string[] {
   const clean = productionCode(modText);
@@ -53,15 +62,25 @@ export function resolutionExports(modText: string): string[] {
 }
 
 export function effectMediaVariants(containerText: string): string[] {
-  const clean = productionCode(containerText);
-  const body = /pub\s+enum\s+EffectMedium\s*\{([^}]+)\}/.exec(clean)?.[1] ?? "";
-  return [...body.matchAll(/\b([A-Z]\w*)\b/g)].map((m) => m[1]);
+  return enumVariants("EffectMedium", containerText);
+}
+
+function classifyCrateModules(): {
+  familyFiles: { file: string; code: string }[];
+  nonFamilyFiles: { file: string; code: string }[];
+} {
+  const candidates = rustFiles(v2Src)
+    .filter((file) => !file.startsWith(resolutionDir) && !file.endsWith("_tests.rs"))
+    .map((file) => ({ file, code: productionCode(readFileSync(file, "utf8")) }));
+  return {
+    familyFiles: candidates.filter(({ code }) => /\bimpl\b[^{]*\bFamily\s+for\b/.test(code)),
+    nonFamilyFiles: candidates.filter(({ code }) => !/\bimpl\b[^{]*\bFamily\s+for\b/.test(code)),
+  };
 }
 
 describe("Progressive geographic resolution architecture (Essay v2)", () => {
   it("keeps Essay vocabulary free of invented renown decluttering and fixed-metre floors", () => {
-    const files = rustFiles(v2Src);
-    const hits = files.flatMap((file) =>
+    const hits = rustFiles(v2Src).flatMap((file) =>
       lineHits(file, productionCode(readFileSync(file, "utf8")), bannedResolutionTerms)
     );
     expect(
@@ -71,24 +90,27 @@ describe("Progressive geographic resolution architecture (Essay v2)", () => {
     ).toEqual([]);
   });
 
-  it("forbids scale tests, metric flags, and back-door ground pipelines inside Family modules", () => {
-    const familyFiles = rustFiles(v2Src).filter(
-      (file) =>
-        !file.startsWith(resolutionDir) &&
-        !file.endsWith("_tests.rs") &&
-        /\bimpl\b[^{]*\bFamily\s+for\b/.test(productionCode(readFileSync(file, "utf8")))
+  it("maps every FamilyKey to an impl Family module and forbids scale or shaping bypasses", () => {
+    const keys = enumVariants("FamilyKey", readFileSync(join(resolutionDir, "family.rs"), "utf8"));
+    const { familyFiles, nonFamilyFiles } = classifyCrateModules();
+    const missingImpls = keys.filter(
+      (key) =>
+        !familyFiles.some(({ code }) =>
+          new RegExp(`const\\s+KEY\\s*:\\s*FamilyKey\\s*=\\s*FamilyKey::${key}\\b`).test(code)
+        )
     );
-    expect(familyFiles.length).toBeGreaterThanOrEqual(2);
-    const scaleHits = familyFiles.flatMap((file) =>
-      lineHits(file, productionCode(readFileSync(file, "utf8")), familyScaleBypasses)
-    );
-    const shapingHits = familyFiles.flatMap((file) =>
-      lineHits(file, productionCode(readFileSync(file, "utf8")), familyBackdoorShaping)
+    expect(missingImpls).toEqual([]);
+    const familyViolations = familyFiles.flatMap(({ file, code }) => [
+      ...lineHits(file, code, familyScaleBypasses),
+      ...lineHits(file, code, familyBackdoorShaping),
+    ]);
+    const siblingLeaks = nonFamilyFiles.flatMap(({ file, code }) =>
+      lineHits(file, code, familyOwnedPrimitives)
     );
     expect(
-      [...scaleHits, ...shapingHits],
-      "A Family module supplies how its kind localizes, articulates GroundWork, decomposes, " +
-        "and manifests; crate::resolution owns every scale check and process owners apply GroundWork."
+      [...familyViolations, ...siblingLeaks],
+      "Family modules own subject construction and articulation without scale/Detail/.metric " +
+        "gates; sibling modules never construct subjects or duplicate family locus shapers."
     ).toEqual([]);
   });
 });
@@ -131,13 +153,20 @@ describe("Progressive resolution library surface and Presences media", () => {
     ).toEqual([]);
   });
 
-  it("detects banned terms, family scale bypasses, exported symbols, and media variants", () => {
+  it("detects banned terms, family scale bypasses, sibling leaks, exports, and media", () => {
     expect(
       lineHits("x.rs", "let r = s.renown_m; let n = a.clamp(2, 6);", bannedResolutionTerms)
     ).toHaveLength(2);
     expect(
-      lineHits("w.rs", "if reach.metric && scale.resolves_extent(x) {}", familyScaleBypasses)
-    ).toHaveLength(2);
+      lineHits(
+        "w.rs",
+        "if reach.metric && d.detail == Detail::Metric && scale.resolves_extent(x) {}",
+        familyScaleBypasses
+      )
+    ).toHaveLength(3);
+    expect(
+      lineHits("water_forms.rs", "let s = CorridorLocusSpec { .. };", familyOwnedPrimitives)
+    ).toHaveLength(1);
     expect(resolutionExports("pub use a::{Foo, Bar as Baz};\npub use b::Qux;")).toEqual([
       "Baz",
       "Foo",

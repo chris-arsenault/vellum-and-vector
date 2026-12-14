@@ -309,14 +309,12 @@ impl IceGeography {
                 ice.aurora.push(a.clone());
             }
         }
-        if domain.detail != Detail::Metric {
-            for a in &p.amendments {
-                if let Some(support) = domain.clip(&a.support)? {
-                    ice.amendments.push(Amendment {
-                        support,
-                        ..a.clone()
-                    });
-                }
+        for a in &p.amendments {
+            if let Some(support) = domain.clip(&a.support)? {
+                ice.amendments.push(Amendment {
+                    support,
+                    ..a.clone()
+                });
             }
         }
         Ok(ice)

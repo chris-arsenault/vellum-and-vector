@@ -193,53 +193,9 @@ impl WaterNetwork {
     ) -> Result<Option<Geometry>, String> {
         let scale = d.scale_context();
         let reach_len_m = d.kernel.length(&r.geometry)?.max(1.);
-        let seed = u64::from_le_bytes(
-            d.lineage.own("channel surface", "0").to_bytes()[..8]
-                .try_into()
-                .unwrap_or([0; 8]),
-        );
-        let base_incision_m = metric_valley_profile(d, c, r)?.incision_depth_m;
-
-        let mut mods: Vec<crate::resolution::CorridorModulation> = Vec::new();
-        let mut excluded_along_m: Vec<f64> = Vec::new();
-        for subj in self
-            .cascades
-            .query(crate::store::geometry_bounds(&r.geometry))?
-        {
-            if subj.is_distribution() || !subj.articulated || subj.domain.divided_arm {
-                continue;
-            }
-            let crate::resolution::CarrierAnchor::OnCourse { course_id, .. } = subj.anchor else {
-                continue;
-            };
-            if course_id != r.id
-                || !super::waterfalls::form_of(&subj.kind).is_some_and(|form| form.plunges)
-            {
-                continue;
-            }
-            let Some(asm) = subj.domain.assembly else {
-                continue;
-            };
-            let frac = crate::resolution::project_onto_line(&r.geometry, subj.locus_point())
-                .map_or(0.5, |(_, f, _)| f);
-            excluded_along_m.push(frac * reach_len_m);
-            let spec = crate::resolution::CorridorLocusSpec {
-                seed,
-                place_id: subj.place_id,
-                course: &r.geometry,
-                course_len_m: reach_len_m,
-                frac,
-                locus_point: subj.locus_point(),
-                corridor_width_m: r.width_m,
-                relief_m: subj.domain.drop_m,
-                base_incision_m,
-                rim_competence: subj.domain.resistance,
-                finest_m: scale.finest_m,
-                shape_corridor: true,
-                assembly: asm.to_locus_assembly(),
-            };
-            mods.extend(crate::resolution::corridor_locus_modulations(&spec));
-        }
+        let seed = u64::from_le_bytes(d.lineage.world.to_bytes()[..8].try_into().unwrap_or([0; 8]));
+        let (mut mods, excluded_along_m) =
+            self.cascade_channel_modulations(d, c, r, reach_len_m)?;
 
         mods.extend(crate::resolution::scan_corridor_regimes(
             &crate::resolution::CorridorRegimeSpec {
@@ -279,17 +235,6 @@ impl WaterNetwork {
         d: &Domain<'_>,
         c: &WaterControls,
         index: usize,
-        dry_land: Option<&Geometry>,
-    ) -> Result<(), String> {
-        self.reach_forms_with_bed(d, c, index, true, dry_land)
-    }
-
-    pub(super) fn reach_forms_with_bed(
-        &mut self,
-        d: &Domain<'_>,
-        c: &WaterControls,
-        index: usize,
-        carve_bed: bool,
         dry_land: Option<&Geometry>,
     ) -> Result<(), String> {
         let r = &self.reaches[index];
@@ -348,9 +293,8 @@ impl WaterNetwork {
             feat
         });
         // On a metric map, carve a multi-width physical valley or bedrock gorge corridor along
-        // newly metric courses; inherited courses from an already-metric parent have their bed
-        // baked into `BakedParent` and must not be carved twice.
-        if r.metric && carve_bed {
+        // metric courses; line 399 replaces any inherited parent `(reach_id, ChannelBed)` works.
+        if r.metric {
             for piece in metric_valley_pieces(d, c, r)? {
                 if let Some(work) = c.shaping.amendment(
                     d,

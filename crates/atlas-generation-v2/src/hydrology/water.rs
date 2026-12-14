@@ -328,7 +328,6 @@ impl WaterNetwork {
                 water.past_shores(d, &net.m, past)?;
             }
         }
-        let parent_metric = parent.is_some_and(|p| p.reaches.iter().any(|r| r.metric));
         let dry_land = net.dry_land.take();
         water.pin_courses(d, c)?;
         water.realize_rivers(d, seed, declarations)?;
@@ -348,11 +347,7 @@ impl WaterNetwork {
         water.resolve_waterfalls_and_rapids(d, ice, c, seed)?;
         for i in 0..water.reaches.len() {
             if i >= inherited || d.detail == Detail::Metric {
-                if i < inherited && parent_metric {
-                    water.reach_forms_with_bed(d, c, i, false, dry_land.as_ref())?;
-                } else {
-                    water.reach_forms(d, c, i, dry_land.as_ref())?;
-                }
+                water.reach_forms(d, c, i, dry_land.as_ref())?;
             }
         }
         for requirement in &c.requirements {
@@ -441,14 +436,12 @@ impl WaterNetwork {
                 self.landforms.push(g);
             }
         }
-        if d.detail != Detail::Metric {
-            for a in &p.amendments {
-                if let Some(support) = d.clip(&a.support)? {
-                    self.amendments.push(Amendment {
-                        support,
-                        ..a.clone()
-                    });
-                }
+        for a in &p.amendments {
+            if let Some(support) = d.clip(&a.support)? {
+                self.amendments.push(Amendment {
+                    support,
+                    ..a.clone()
+                });
             }
         }
         Ok(())

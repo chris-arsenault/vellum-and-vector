@@ -167,6 +167,12 @@ pub struct Articulation<G> {
     pub ground: Vec<G>,
 }
 
+impl<G> Articulation<G> {
+    pub fn is_empty(&self) -> bool {
+        self.body.is_none() && self.ground.is_empty()
+    }
+}
+
 impl<G> Default for Articulation<G> {
     fn default() -> Self {
         Self {

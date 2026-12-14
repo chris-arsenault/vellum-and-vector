@@ -898,16 +898,28 @@ impl Terrain {
         child_forms: &Landforms,
         local_mode: bool,
     ) -> Result<BakedParent, String> {
-        // On local maps, bake the parent surface without sharp HeightAnchors and
-        // re-apply parent_anchors analytically in local_height so narrow anchors keep
-        // exact peak height without Catmull-Rom smoothing.
-        let unanchored;
-        let source = if local_mode && !self.anchors.is_empty() {
-            unanchored = Terrain {
+        // On local maps, bake the parent surface without sharp HeightAnchors or vector
+        // Displacement earthworks: anchors are re-applied analytically in local_height and
+        // vector Amendments are inherited directly by child hydrology, ice, magic, and
+        // civilization stages, keeping narrow peaks, gorges, troughs, and scarps sharp
+        // without 2x double-carving.
+        let stripped;
+        let has_displacements = self
+            .earthworks
+            .iter()
+            .any(|g| matches!(g, SurfaceChange::Displacement(_)));
+        let source = if local_mode && (!self.anchors.is_empty() || has_displacements) {
+            stripped = Terrain {
                 anchors: vec![],
+                earthworks: self
+                    .earthworks
+                    .iter()
+                    .filter(|g| !matches!(g, SurfaceChange::Displacement(_)))
+                    .cloned()
+                    .collect(),
                 ..self.clone()
             };
-            &unanchored
+            &stripped
         } else {
             self
         };

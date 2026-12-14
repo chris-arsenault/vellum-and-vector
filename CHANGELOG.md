@@ -4,17 +4,20 @@ All notable user-visible changes are recorded here.
 
 ## Unreleased
 
-- Waterfalls, cataracts and rapids are made where a river spends descent, instead of
-  being picked out of breaks in its bed. A steep stretch of a world river holds a budget
-  of descent; the world map names a fall only when it is great enough to be known at
-  that scale, and regional and local maps of the same river add further falls,
-  cataracts and rapids, several to a river, each the same fall on every map that shows
-  it. Rock and river decide the form: caprock over weak beds favours a single plunge,
-  bedded and jointed rock a stepped cataract, a weak bed a run of rapids. Volcanic
-  provinces place further centres along their fractures by the same rules, counting the
-  great volcanoes already standing, and a centre gains its summit crater and flank vents
-  on the first map it fills a good part of. A map marks only the falls and centres that
-  stand apart on it, so a flight of falls is one mark until a closer map parts them.
+- Waterfalls, cataracts and rapids are made where a river spends descent beyond grade,
+  instead of being picked out of breaks in its bed. A steep stretch of a coarse river
+  holds an aggregate budget of descent; a map localizes a fall, cataract or run of rapids
+  once its grade anomaly resolves at that map's sampling spacing, and finer maps of the
+  same river localize further cascades while keeping each established fall on its own
+  descent. Rock and channel emergence decide the form: caprock over weak beds favours a
+  single plunge, bedded and jointed rock a stepped cataract, and shallow or weak-bed drops
+  a run of rapids. On finer maps a cataract breaks into individual waterfall plunges
+  (`partOf`), an island-split brink breaks into divided channel arms, articulated brinks
+  carve escarpments, recession gorges and plunge pools into the terrain and river channel
+  once, and downstream mist spray feeds local fog and precipitation in ecology. Volcanic
+  provinces localize further centres along their fractures by the same multi-scale
+  contract, counting the great volcanoes already standing, decomposing summit craters and
+  flank vents as finer maps resolve them, and warming nearby springs and ground.
   Maps generated before this change are regenerated to pick it up.
   [Generation](docs/generation.md#features-across-map-scales)
 

@@ -677,12 +677,14 @@ impl<F: Family> Step<'_, F> {
             let mut decided = self.records[at].decided;
             if !subject.articulated && resolves_articulation(self.scale, subject.radii.extent_m) {
                 let art = self.family.articulate(&mut subject)?;
-                if let Some(body) = art.body {
-                    subject.roles.body = Some(body);
+                if !art.is_empty() {
+                    if let Some(body) = art.body {
+                        subject.roles.body = Some(body);
+                    }
+                    subject.articulated = true;
+                    decided.articulated = true;
+                    self.ground.extend(art.ground);
                 }
-                subject.articulated = true;
-                decided.articulated = true;
-                self.ground.extend(art.ground);
             }
             let mut parts = Vec::new();
             if !subject.decomposed

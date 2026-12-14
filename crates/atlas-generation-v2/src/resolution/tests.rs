@@ -863,3 +863,138 @@ fn compositional_locus_realizer_and_profile_stretch_decomposer_produce_non_unifo
             && steps.iter().any(|s| (s.point[0] - 580.).abs() <= 14.)
     );
 }
+
+#[test]
+fn empty_articulation_leaves_subject_unbuilt_so_child_map_articulates_it() {
+    struct DeferringFamily {
+        ready: bool,
+    }
+    impl Family for DeferringFamily {
+        type Domain = ToyDomain;
+        type Ground = ToyGround;
+        const KEY: FamilyKey = FamilyKey::Cascades;
+
+        fn distributions(
+            &self,
+            _scale: ScaleContext,
+        ) -> Result<Vec<DistributionSpec<ToyDomain>>, String> {
+            Ok(Vec::new())
+        }
+        fn radii(&self, _: &Subject<ToyDomain>, _: f64) -> Radii {
+            Radii::of_extent(400.)
+        }
+        fn sites(&self, search: &Search<'_, ToyDomain>) -> Result<Vec<Site>, String> {
+            Ok(vec![Site {
+                point: search.at,
+                anchor: CarrierAnchor::Free,
+                weight: 1.,
+                bearing_rad: 0.,
+            }])
+        }
+        fn localize(
+            &self,
+            _: Id,
+            _: &Subject<ToyDomain>,
+            magnitude: f64,
+            site: &Site,
+        ) -> Result<Occurrence<ToyDomain>, String> {
+            Ok(Occurrence {
+                kind: "toy".into(),
+                at: site.point,
+                geometry: Geometry::Point {
+                    coordinates: Position::XY(site.point),
+                },
+                anchor: site.anchor,
+                stretch: None,
+                radii: Radii::of_extent(400.),
+                salience: Salience::Landmark,
+                domain: ToyDomain {
+                    magnitude,
+                    tier: 1,
+                    shaped_at_m: None,
+                },
+            })
+        }
+        fn articulate(
+            &self,
+            subject: &mut Subject<ToyDomain>,
+        ) -> Result<Articulation<ToyGround>, String> {
+            if !self.ready {
+                return Ok(Articulation::default());
+            }
+            Ok(Articulation {
+                body: Some(Body::new(
+                    rectangle(Bounds(
+                        subject.locus_point()[0] - 80.,
+                        subject.locus_point()[1] - 80.,
+                        subject.locus_point()[0] + 80.,
+                        subject.locus_point()[1] + 80.,
+                    )),
+                    400.,
+                )),
+                ground: vec![ToyGround {
+                    id: subject.place_id,
+                    extent_m: 400.,
+                }],
+            })
+        }
+        fn settle(&self, _: &mut Subject<ToyDomain>, _: &Site) -> Result<(), String> {
+            Ok(())
+        }
+        fn decompose(&self, _: &Subject<ToyDomain>) -> Result<Vec<Occurrence<ToyDomain>>, String> {
+            Ok(Vec::new())
+        }
+        fn effects(&self, _: &Subject<ToyDomain>) -> Result<Vec<Effect>, String> {
+            Ok(Vec::new())
+        }
+        fn effect_footprint(
+            &self,
+            _: &Subject<ToyDomain>,
+            _: &Effect,
+        ) -> Result<Option<Geometry>, String> {
+            Ok(None)
+        }
+        fn accounted_budget(&self, _: &Subject<ToyDomain>) -> f64 {
+            0.
+        }
+    }
+
+    let k = NativeGeos::new(0.01).unwrap();
+    let frame = Bounds(0., 0., 4_000., 4_000.);
+    let id = Id::from_name("edge-clipped-subject");
+    let known = Subject::new(
+        id,
+        "toy",
+        Geometry::Point {
+            coordinates: Position::XY([2_000., 2_000.]),
+        },
+        ToyDomain::default(),
+    )
+    .with_radii(Radii::of_extent(400.));
+
+    let parent = resolve(
+        &DeferringFamily { ready: false },
+        &k,
+        scale_of(frame, 100., 1),
+        None,
+        vec![known],
+    )
+    .unwrap();
+    let held = parent.set.get(id).unwrap().unwrap();
+    assert!(
+        !held.articulated && parent.ground.is_empty(),
+        "empty articulation must not mark subject built"
+    );
+
+    let child = resolve(
+        &DeferringFamily { ready: true },
+        &k,
+        scale_of(frame, 25., 1),
+        Some(&parent.set),
+        Vec::new(),
+    )
+    .unwrap();
+    let built = child.set.get(id).unwrap().unwrap();
+    assert!(built.articulated && built.roles.body.is_some());
+    assert_eq!(child.ground.len(), 1);
+}
