@@ -186,3 +186,31 @@ All the teachers are synthetic. Their constructions follow these causes, and the
 were written after Niagara's Horseshoe Falls and Gorge, Victoria Falls and the Batoka Gorge,
 Iguazu, Shoshone Falls, the Nile cataracts, Khone Phapheng, the Lachine Rapids and the
 fall-line rapids of the Potomac. Ledge rapids' gorge figures are written, not fitted.
+
+## Edifice forms
+
+`landforms/edifice_form.rs` holds the footprints of volcanoes. Volcanics draws an
+edifice's footprint as an oval about its vent, or as the landform's own outline, round
+below its lesser radius. Each footprint draws an edifice form from what erupted there, how
+long the footprint is against its width, and how long ago the vent last erupted. The form
+shapes every length below the lesser radius, down to the map's finest. The outline keeps
+what stands on its left: the edifice, or for a summit crater or pit the ground around the
+hollow. A pit's slump blocks become holes in its footprint, and an edifice's outliers
+become parts of it. These footprints are the bodies volcanics records for its vents and
+edifices. An authored edifice keeps its outline.
+
+| Form | Cause | Look |
+| --- | --- | --- |
+| Lobate flow-fed shield | Fluid basalt flows spilling from a shield's rifts and summit | A fringe of long, wandering flow tongues lobed at their fronts, narrow re-entrants between |
+| Radially gullied cone | A steep cone of lava, ash and lahars, worn by time | Narrowing gullies, low lahar fans at their mouths, debris-avalanche hummocks beyond |
+| Collapse-scalloped rim | Ground collapsing into a caldera or pit, or an old flank sliding away | Arcuate scallops meeting at sharp spurs, slump blocks below the wall |
+| Fissure row | An edifice fed along a fissure | A long outline beaded by ramparts, short flows across it, en-echelon segments along its trend |
+| Breached scoria cone | A small cone of loose scoria at its angle of repose | A smooth round foot broken by a long lobed flow tongue |
+
+All five teachers are synthetic. Their figures were written after the flow fields of Mauna
+Loa, Kilauea and Piton de la Fournaise; Taranaki, Mayon, Fuji and Mount St Helens;
+Kilauea's caldera, Crater Lake, Aso and El Hierro's landslide embayments; Laki, Eldgjá and
+Krafla; and Parícutin, Sunset Crater and the Chaîne des Puys.
+
+A mountain range has no edge for a form to shape: its crests are a network grown by
+process, and its foot is graded from distance to those crests.

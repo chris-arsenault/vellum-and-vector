@@ -43,6 +43,9 @@
 //! - Cataract gorge: bays and spurs alike at every length, and islets standing in it.
 //! - Rapids brink, after the Lachine Rapids and the fall-line rapids of the Potomac: a
 //!   nearly straight ledge broken into ribs and chutes, more of them the shorter the length.
+//!
+//! Edifice footprints keep the edifice, or a collapse's standing wall, to the north:
+//! shield, gullied, collapse, fissure and scoria (see each builder).
 use atlas_chance::chance::Chance;
 use atlas_gis::geometry::NativeGeos;
 use atlas_map::spatial::{Overlay, SpatialKernel};
@@ -853,6 +856,169 @@ fn rapids_brink(b: &mut Builder, span: &Span) {
     keep_mainland(b, span);
 }
 
+/// A disc of radius `r` about `centre`.
+fn disc(centre: P, r: f64) -> Geometry {
+    ellipse(centre, 2. * r, 2. * r, 0.)
+}
+
+/// A lava flow from `from` heading along `theta`: a run of `steps` discs as wide as `w`
+/// that wanders as it goes, ending in `digits` lobes fanned about its tip.
+fn flow(
+    b: &mut Builder,
+    from: P,
+    theta: f64,
+    w: f64,
+    (steps, digits): (u32, u32),
+) -> Vec<Geometry> {
+    let (mut p, mut heading) = (from, theta);
+    let mut pieces = vec![disc(p, w / 2.)];
+    for _ in 1..steps {
+        p = at(p, along(heading), 0.6 * w);
+        heading += b.between(-0.35, 0.35);
+        pieces.push(disc(p, w / 2.));
+    }
+    for _ in 0..digits {
+        let fan = heading + b.between(-0.9, 0.9);
+        pieces.push(disc(at(p, along(fan), 0.5 * w), 0.35 * w));
+    }
+    pieces
+}
+
+// Edifice footprints start the same way, the edifice to the north and the plain to the
+// south; for a collapse, the standing wall to the north and the hollow to the south.
+
+/// Shield: flows spill from the margin and run out over the plain, wandering and fanning
+/// into lobes at their fronts, a fringe of them at every length.
+fn shield(b: &mut Builder, span: &Span) {
+    let mut l = span.broadest;
+    while l >= span.finest {
+        let mut flows = Vec::new();
+        for s in b.shore_points(b.count(2.5 * l)) {
+            let theta = s.sea[1].atan2(s.sea[0]) + b.between(-0.3, 0.3);
+            let w = 0.25 * l * b.between(0.7, 1.3);
+            let steps = 3 + (b.unit() * 5.) as u32;
+            let digits = 1 + (b.unit() * 3.) as u32;
+            flows.extend(flow(b, at(s.p, s.sea, -0.2 * w), theta, w, (steps, digits)));
+        }
+        b.overlay(flows, Overlay::Union);
+        l /= 2.;
+    }
+}
+
+/// Gullied: one sector collapse at the broadest length, its amphitheatre cut back into the
+/// cone and its hummocks strewn beyond; then at every length straight narrowing gullies
+/// cut back into the cone, lahar fans spread from the mouths of some.
+fn gullied(b: &mut Builder, span: &Span) {
+    let broad = span.broadest;
+    if let Some(s) = b.shore_points(1).pop() {
+        let r = 0.6 * broad;
+        let axis = s.sea[1].atan2(s.sea[0]);
+        b.overlay(
+            vec![ellipse(at(s.p, s.sea, -0.5 * r), 2. * r, 1.6 * r, axis)],
+            Overlay::Difference,
+        );
+        let mut hummocks = Vec::new();
+        for _ in 0..12 {
+            let theta = axis + b.between(-0.6, 0.6);
+            let p = at(s.p, along(theta), broad * b.between(0.4, 1.6));
+            let size = broad * b.between(0.03, 0.08);
+            hummocks.push(ellipse(p, 1.4 * size, size, b.between(0., PI)));
+        }
+        b.overlay(hummocks, Overlay::Union);
+    }
+    let mut l = broad;
+    while l >= span.finest {
+        let (mut cuts, mut fans) = (Vec::new(), Vec::new());
+        for s in b.shore_points(b.count(5. * l)) {
+            let axis = s.sea[1].atan2(s.sea[0]);
+            let run = Run {
+                steps: 2,
+                step: 0.45 * l * b.between(0.8, 1.2),
+                width: 0.2 * l,
+                taper: 0.25,
+                turn: 0.08,
+            };
+            cuts.extend(tapering_run(b, at(s.p, s.sea, 0.1 * l), axis + PI, run));
+            if b.unit() < 0.4 {
+                fans.push(ellipse(
+                    at(s.p, s.sea, 0.2 * l),
+                    0.6 * l,
+                    0.35 * l,
+                    axis + FRAC_PI_2,
+                ));
+            }
+        }
+        b.overlay(cuts, Overlay::Difference);
+        b.overlay(fans, Overlay::Union);
+        l /= 2.;
+    }
+}
+
+/// Collapse: arcs bitten from the wall, contiguous at the broadest lengths and fewer at
+/// the finest, each sometimes leaving a slump block standing in it, long along the wall.
+fn collapse(b: &mut Builder, span: &Span) {
+    let mut l = span.broadest;
+    while l >= span.finest {
+        let (mut bites, mut blocks) = (Vec::new(), Vec::new());
+        let scallops = b.count(l / (0.8 * (l / span.broadest).sqrt()));
+        for s in b.shore_points(scallops) {
+            let r = l / 2. * b.between(0.7, 1.3);
+            bites.push(disc(at(s.p, s.sea, 0.35 * r), r));
+            if b.unit() < 0.35 && r > 4. * span.finest {
+                let axis = s.sea[1].atan2(s.sea[0]);
+                blocks.push(ellipse(
+                    at(s.p, s.sea, -0.3 * r),
+                    0.6 * r,
+                    0.15 * r,
+                    axis + FRAC_PI_2,
+                ));
+            }
+        }
+        b.overlay(bites, Overlay::Difference);
+        b.overlay(blocks, Overlay::Union);
+        l /= 2.;
+    }
+}
+
+/// Fissure: the margin runs along the fissure. Overlapping rampart discs bead it, short
+/// flows spill across it, and en-echelon segments stand beside it along the trend.
+fn fissure(b: &mut Builder, span: &Span) {
+    let mut l = span.broadest;
+    while l >= span.finest {
+        let mut adds = Vec::new();
+        for s in b.shore_points(b.count(l)) {
+            adds.push(disc(at(s.p, s.sea, 0.1 * l), 0.3 * l * b.between(0.7, 1.3)));
+        }
+        for s in b.shore_points(b.count(4. * l)) {
+            let theta = s.sea[1].atan2(s.sea[0]) + b.between(-0.3, 0.3);
+            adds.extend(flow(b, s.p, theta, 0.3 * l, (2, 1)));
+        }
+        for s in b.shore_points(b.count(3. * l)) {
+            let p = at(s.p, s.sea, l * b.between(0.5, 1.));
+            let p = at(p, [1., 0.], l * b.between(-0.3, 0.3));
+            adds.push(ellipse(p, 1.2 * l, 0.2 * l, b.between(-0.1, 0.1)));
+        }
+        b.overlay(adds, Overlay::Union);
+        l /= 2.;
+    }
+}
+
+/// Scoria: a smooth foot broken here and there by a long flow tongue, lobed at its front.
+fn scoria(b: &mut Builder, span: &Span) {
+    let mut l = span.broadest;
+    while l >= span.finest {
+        let mut flows = Vec::new();
+        for s in b.shore_points(b.count(10. * l)) {
+            let theta = s.sea[1].atan2(s.sea[0]) + b.between(-0.3, 0.3);
+            let w = 0.25 * l * b.between(0.8, 1.2);
+            let steps = 6 + (b.unit() * 5.) as u32;
+            flows.extend(flow(b, at(s.p, s.sea, -0.2 * w), theta, w, (steps, 2)));
+        }
+        b.overlay(flows, Overlay::Union);
+        l /= 2.;
+    }
+}
+
 /// Write each synthetic teacher named in `only`, or every one, at both extents into
 /// `out`.
 pub fn teach(out: &str, only: &[&str]) {
@@ -874,7 +1040,7 @@ pub fn teach(out: &str, only: &[&str]) {
         }
         write(&k, out, name, build, &falls_span());
     }
-    let forms: [(&str, Build); 7] = [
+    let forms: [(&str, Build); 12] = [
         ("steam", steam),
         ("breach", breach),
         ("crystal", crystal),
@@ -882,6 +1048,11 @@ pub fn teach(out: &str, only: &[&str]) {
         ("mesa", mesa),
         ("lobate", lobate),
         ("sag", sag),
+        ("shield", shield),
+        ("gullied", gullied),
+        ("collapse", collapse),
+        ("fissure", fissure),
+        ("scoria", scoria),
     ];
     for (name, build) in forms {
         if !only.is_empty() && !only.contains(&name) {

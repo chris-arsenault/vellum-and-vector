@@ -47,6 +47,7 @@ use atlas_chance::profile::{
 use atlas_generation_v2::continents::coast_form::CoastForm;
 use atlas_generation_v2::figures::Figured;
 use atlas_generation_v2::hydrology::cascade_form::CascadeForm;
+use atlas_generation_v2::landforms::edifice_form::EdificeForm;
 use atlas_generation_v2::landforms::rim_form::RimForm;
 use serde_json::Value;
 use std::f64::consts::TAU;
@@ -75,6 +76,17 @@ fn rim_name(form: RimForm) -> &'static str {
         RimForm::MesaAndButte => "mesa",
         RimForm::LobateFlowFront => "lobate",
         RimForm::SagRim => "sag",
+    }
+}
+
+/// The name each edifice form's teacher was written under.
+fn edifice_name(form: EdificeForm) -> &'static str {
+    match form {
+        EdificeForm::LobateShield => "shield",
+        EdificeForm::GulliedCone => "gullied",
+        EdificeForm::CollapseScalloped => "collapse",
+        EdificeForm::FissureRow => "fissure",
+        EdificeForm::ScoriaCone => "scoria",
     }
 }
 
@@ -111,6 +123,15 @@ fn forms() -> Vec<Form> {
             key: format!("RimForm::{form:?}"),
             at: strengths(form.item()),
             neighbour: (rim_name(next), next.item().character(1.)),
+        });
+    }
+    for (i, form) in EdificeForm::ALL.into_iter().enumerate() {
+        let next = EdificeForm::ALL[(i + 1) % EdificeForm::ALL.len()];
+        out.push(Form {
+            name: edifice_name(form),
+            key: format!("EdificeForm::{form:?}"),
+            at: strengths(form.item()),
+            neighbour: (edifice_name(next), next.item().character(1.)),
         });
     }
     out

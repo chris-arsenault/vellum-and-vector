@@ -8,6 +8,7 @@ use atlas_map::{Bounds, Geometry, Id, Position};
 use serde::{Deserialize, Serialize};
 use std::{f64::consts::PI, sync::Arc};
 mod construction;
+pub mod edifice_form;
 #[cfg(test)]
 mod sections_test {
     use super::*;

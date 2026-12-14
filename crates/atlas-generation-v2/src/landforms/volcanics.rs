@@ -20,9 +20,11 @@
 //! 5. **Physical realization (`sculpt_edifice_form`, `sculpt_sub_edifice_form`):** Emits real
 //!    terrain-deforming [`Form`]s for newly discovered vents and constituents without duplicating
 //!    or mutating inherited parent edifices.
+use super::edifice_form::{footprint, oval, EdificeGround, Footing, Vent};
 use super::*;
 use crate::{
     chance::Chance,
+    continents::polygons,
     resolution::{
         organize_on_network, refine_subjects, sculpt_edifice_form, sculpt_sub_edifice_form,
         Authority, Body, BodyZone, Candidate, CarrierAnchor, CarrierLookup, DistributionRole,
@@ -40,7 +42,7 @@ use atlas_publication::identity::Lineage;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    f64::consts::{PI, TAU},
+    f64::consts::PI,
     sync::Arc,
 };
 
@@ -266,11 +268,13 @@ impl Landforms {
     /// at the current map's [`ScaleContext`].
     pub fn resolve_volcanics(&mut self, ctx: VolcanicContext<'_>) -> Result<(), String> {
         let params = VolcanicScaleParams::of(ctx.scale, ctx.controls);
+        let footprints = Footprints::of(&ctx);
 
         // Root pass (no parent volcanic SubjectSet): seed macro volcanic forms and volcanic
         // province/belt WholePopulation envelopes from the forms already constructed.
         let Some(parent_set) = ctx.parent else {
-            self.volcanics = seed_root_volcanics(ctx.kernel, &self.forms, ctx.structure, &params)?;
+            self.volcanics =
+                seed_root_volcanics(ctx.kernel, &self.forms, ctx.structure, &params, &footprints)?;
             return Ok(());
         };
 
@@ -279,7 +283,8 @@ impl Landforms {
         let mut incoming_parent = parent_set.query(ctx.scale.frame)?;
         if incoming_parent.is_empty() {
             // Legacy/parentless fallback: seed from inherited volcanic forms in `self.forms`.
-            let fallback = seed_root_volcanics(ctx.kernel, &self.forms, ctx.structure, &params)?;
+            let fallback =
+                seed_root_volcanics(ctx.kernel, &self.forms, ctx.structure, &params, &footprints)?;
             incoming_parent = fallback.query(ctx.scale.frame)?;
         }
 
@@ -331,7 +336,7 @@ impl Landforms {
             .forms
             .iter()
             .filter(|f| f.pinned && is_edifice_shape(f.kind))
-            .map(|f| form_to_subject(f, params.scale.spacing_m, false))
+            .map(|f| form_to_subject(f, params.scale.spacing_m, false, &footprints))
             .collect();
 
         // Stage 3: Independent regional fracture/fault discovery outside existing giant aprons,
@@ -483,12 +488,18 @@ fn thermal_reach_m(kind: Shape, radius_m: f64, last_eruption_years: f64) -> f64 
     (radius_m * mult).max(radius_m)
 }
 
-fn form_to_subject(f: &Form, spacing_m: f64, parent_baked: bool) -> Subject<VolcanicDomain> {
+fn form_to_subject(
+    f: &Form,
+    spacing_m: f64,
+    parent_baked: bool,
+    footprints: &Footprints,
+) -> Subject<VolcanicDomain> {
     let dom = VolcanicDomain::from_form(f);
     let reach = thermal_reach_m(f.kind, dom.radius_m, dom.last_eruption_years);
+    let body = footprints.of_form(f, dom.last_eruption_years);
     let roles = RoleSet::default()
         .with_locus(f.center, (0.5 * spacing_m).max(dom.radius_m * 0.12))
-        .with_body(Body::new(f.geometry(), dom.radius_m).with_parent_baked(parent_baked))
+        .with_body(Body::new(body, dom.radius_m).with_parent_baked(parent_baked))
         .with_influence(Influence::new(f.center, reach, dom.thermal_power));
     Subject::new(
         f.id,
@@ -520,11 +531,17 @@ fn seed_root_volcanics(
     forms: &[Arc<Form>],
     structure: &Structure,
     params: &VolcanicScaleParams,
+    footprints: &Footprints,
 ) -> Result<SubjectSet<VolcanicDomain>, String> {
     let mut subjects: Vec<Subject<VolcanicDomain>> = Vec::new();
     for f in forms {
         if is_edifice_shape(f.kind) {
-            subjects.push(form_to_subject(f, params.scale.spacing_m, false));
+            subjects.push(form_to_subject(
+                f,
+                params.scale.spacing_m,
+                false,
+                footprints,
+            ));
         }
     }
 
@@ -803,8 +820,12 @@ fn discover_belt_fracture_candidates(
             is_belt: false,
         };
         let reach = thermal_reach_m(shape, radius_m, age);
-        let footprint =
-            approx_oval_polygon(site.point, radius_m * dom.elongation, radius_m, bearing_rad);
+        let footprint = Footprints::of(ctx).draw(
+            Chance::for_seed(ctx.seed, "volcanic.footprint")
+                .about(&site.segment_id.to_bytes())
+                .nth(idx as i32),
+            &Outline::of(&dom, site.point),
+        );
         let roles = RoleSet::default()
             .with_locus(site.point, (0.4 * params.scale.spacing_m).max(20.))
             .with_body(Body::new(footprint, radius_m))
@@ -893,6 +914,7 @@ fn decompose_volcanic_complex(
             (interior_r, interior_h, polarity, flat_share, wall),
             bearing,
             scale.spacing_m,
+            &Footprints::of(ctx),
         ));
     }
 
@@ -1027,6 +1049,7 @@ fn decompose_volcanic_complex(
                     (vent_r, vent_h, 1.0, 0.20, 0.70),
                     strike_rad,
                     scale.spacing_m,
+                    &Footprints::of(ctx),
                 ));
             }
         }
@@ -1048,6 +1071,7 @@ fn build_part_candidate(
     (radius_m, height_m, polarity, flat_floor_share, wall_steepness): (f64, f64, f64, f64, f64),
     bearing_rad: f64,
     spacing_m: f64,
+    footprints: &Footprints,
 ) -> Candidate<VolcanicDomain> {
     let elongation = if shape == Shape::Crater { 1.08 } else { 1.32 };
     let age = (whole.domain.last_eruption_years * 0.6).max(50.);
@@ -1066,7 +1090,12 @@ fn build_part_candidate(
         thermal_power: thermal,
         is_belt: false,
     };
-    let footprint = approx_oval_polygon(pt, radius_m * elongation, radius_m, bearing_rad);
+    let footprint = footprints.draw(
+        Chance::for_seed(footprints.seed, "volcanic.footprint")
+            .about(&whole.place_id.to_bytes())
+            .about(&[pt[0].to_le_bytes(), pt[1].to_le_bytes()].concat()),
+        &Outline::of(&dom, pt),
+    );
     let reach = thermal_reach_m(shape, radius_m, age);
     let roles = RoleSet::default()
         .with_locus(pt, (0.35 * spacing_m).max(16.))
@@ -1122,22 +1151,143 @@ fn site_valid_in_frame(
     true
 }
 
-fn approx_oval_polygon(center: Point, rx: f64, ry: f64, bearing_rad: f64) -> Geometry {
-    const N: usize = 16;
-    let (s, c) = bearing_rad.sin_cos();
-    let mut ring = Vec::with_capacity(N + 1);
-    for i in 0..=N {
-        let a = (i % N) as f64 / N as f64 * TAU;
-        let lx = rx * a.cos();
-        let ly = ry * a.sin();
-        ring.push(Position::XY([
-            center[0] + c * lx - s * ly,
-            center[1] + s * lx + c * ly,
-        ]));
+/// How this map draws edifice footprints: the seed their draws come from and the finest
+/// length it shapes. A footprint is an oval about its vent, shaped below its lesser radius
+/// by the edifice form drawn for it (`edifice_form`).
+#[derive(Clone, Copy, Debug)]
+struct Footprints {
+    seed: u64,
+    finest_m: f64,
+}
+
+/// The oval an edifice stands on, and what erupted there and when.
+struct Outline {
+    shape: Shape,
+    last_eruption_years: f64,
+    center: Point,
+    /// Radii along and across `bearing`, in metres.
+    radii: [f64; 2],
+    bearing: f64,
+}
+
+impl Outline {
+    fn of(dom: &VolcanicDomain, center: Point) -> Self {
+        Self {
+            shape: dom.shape,
+            last_eruption_years: dom.last_eruption_years,
+            center,
+            radii: [dom.radius_m * dom.elongation, dom.radius_m],
+            bearing: dom.bearing_rad,
+        }
     }
-    Geometry::Polygon {
-        coordinates: vec![ring],
+}
+
+/// What a landform's shape erupted or collapsed as, where it is volcanic.
+fn vent(shape: Shape) -> Option<Vent> {
+    match shape {
+        Shape::ShieldVolcano => Some(Vent::Shield),
+        Shape::Volcano | Shape::Seamount => Some(Vent::Stratocone),
+        Shape::Caldera => Some(Vent::Caldera),
+        Shape::CinderCone => Some(Vent::ScoriaCone),
+        Shape::Crater => Some(Vent::Pit),
+        _ => None,
     }
+}
+
+impl Footprints {
+    fn of(ctx: &VolcanicContext<'_>) -> Self {
+        Self {
+            seed: ctx.seed,
+            finest_m: ctx.scale.finest_m,
+        }
+    }
+
+    /// The footprint of an edifice on `outline`, shaped by a form `draws` picks for it.
+    fn draw(&self, draws: Chance, outline: &Outline) -> Geometry {
+        let [rx, ry] = outline.radii;
+        let ring = oval(
+            outline.center,
+            (rx, ry),
+            outline.bearing,
+            self.finest_m / 2.,
+        );
+        self.shaped(ring, outline, draws)
+    }
+
+    /// A landform's own outline shaped as its footprint; an authored one stays as drawn.
+    fn of_form(&self, f: &Form, last_eruption_years: f64) -> Geometry {
+        let outline = f.geometry();
+        if f.pinned {
+            return outline;
+        }
+        let Some(ring) = polygons(&outline)
+            .ok()
+            .and_then(|p| p.first())
+            .and_then(|p| p.first())
+        else {
+            return outline;
+        };
+        let mut ring: Vec<Point> = ring.iter().map(|&p| xy(p)).collect();
+        if ring.len() > 1 && ring.first() == ring.last() {
+            ring.pop();
+        }
+        if signed_area(&ring) < 0. {
+            ring.reverse();
+        }
+        let outline = Outline {
+            shape: f.kind,
+            last_eruption_years,
+            center: f.center,
+            radii: [f.length, f.width],
+            bearing: f.bearing,
+        };
+        self.shaped(
+            ring,
+            &outline,
+            Chance::for_seed(self.seed, "volcanic.footprint").about(&f.id.to_bytes()),
+        )
+    }
+
+    /// `ring`, drawn about `outline`, shaped by the form `draws` picks for it.
+    fn shaped(&self, ring: Vec<Point>, outline: &Outline, draws: Chance) -> Geometry {
+        let [a, b] = outline.radii;
+        let Some(vent) = vent(outline.shape) else {
+            let mut closed: Vec<Position> = ring.into_iter().map(Position::XY).collect();
+            if let Some(&first) = closed.first() {
+                closed.push(first);
+            }
+            return Geometry::Polygon {
+                coordinates: vec![closed],
+            };
+        };
+        let ground = EdificeGround {
+            vent,
+            elongation: a.max(b) / a.min(b).max(f64::MIN_POSITIVE),
+            last_eruption_years: outline.last_eruption_years,
+        };
+        // The oval is the edifice's shape at its own size; its form shapes every length
+        // below its lesser radius.
+        footprint(
+            ring,
+            &Footing {
+                ground: &ground,
+                bearing: outline.bearing,
+                finest_m: self.finest_m,
+                coarsest_m: a.min(b),
+                draws,
+            },
+        )
+    }
+}
+
+fn signed_area(points: &[Point]) -> f64 {
+    let n = points.len();
+    (0..n)
+        .map(|i| {
+            let (a, b) = (points[i], points[(i + 1) % n]);
+            a[0] * b[1] - b[0] * a[1]
+        })
+        .sum()
 }
 
 #[cfg(test)]
@@ -1391,10 +1541,14 @@ mod tests {
             10_000.,
             1_600.,
         );
+        let footprints = Footprints {
+            seed: 1,
+            finest_m: 1_000.,
+        };
         let parent_full = SubjectSet::from_subjects(vec![
             belt_subj,
-            form_to_subject(&g1, 2_000., false),
-            form_to_subject(&g2, 2_000., false),
+            form_to_subject(&g1, 2_000., false, &footprints),
+            form_to_subject(&g2, 2_000., false, &footprints),
         ]);
         let mut full_forms = Landforms {
             forms: vec![g1, g2],
@@ -1739,5 +1893,89 @@ mod tests {
                 .contains(&SemanticRelation::ManifestationOf { cause: volcano_id }),
             "thermal spring must link back to off-map parent volcano via ManifestationOf"
         );
+    }
+
+    fn vent_domain(shape: Shape, radius_m: f64, elongation: f64) -> VolcanicDomain {
+        VolcanicDomain {
+            shape,
+            radius_m,
+            elongation,
+            height_m: 600.,
+            bearing_rad: 0.4,
+            asymmetry: 0.,
+            flat_floor_share: 0.2,
+            wall_steepness: 0.6,
+            polarity: 1.,
+            last_eruption_years: 3_000.,
+            thermal_power: 0.5,
+            is_belt: false,
+        }
+    }
+
+    /// Each point of `g`'s outer ring as a share of the oval's radius in its direction.
+    fn oval_shares(g: &Geometry, dom: &VolcanicDomain) -> Vec<f64> {
+        let (s, c) = dom.bearing_rad.sin_cos();
+        polygons(g).unwrap()[0][0]
+            .iter()
+            .map(|&p| {
+                let [x, y] = xy(p);
+                let (along, across) = (c * x + s * y, -s * x + c * y);
+                (along / (dom.radius_m * dom.elongation)).hypot(across / dom.radius_m)
+            })
+            .collect()
+    }
+
+    /// A vent's footprint is its oval shaped by the form drawn for it: it wanders from the
+    /// oval at lengths below the vent's radius, is drawn again the same for the same vent,
+    /// and stays an oval where the map's finest length leaves nothing to shape.
+    #[test]
+    fn vent_footprints_take_an_edifice_form_instead_of_an_oval() {
+        let fine = Footprints {
+            seed: 3,
+            finest_m: 40.,
+        };
+        let draws = || Chance::for_seed(3, "test vent").about(b"one");
+        for shape in [Shape::Volcano, Shape::CinderCone, Shape::Crater] {
+            let dom = vent_domain(shape, 2_500., 1.2);
+            let g = fine.draw(draws(), &Outline::of(&dom, [0., 0.]));
+            let shares = oval_shares(&g, &dom);
+            let mean = shares.iter().sum::<f64>() / shares.len() as f64;
+            let sd = (shares.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / shares.len() as f64)
+                .sqrt();
+            assert!(sd > 0.02, "{shape:?} footprint is still an oval: {sd:.3}");
+            assert!(
+                (0.7..1.3).contains(&mean),
+                "{shape:?} footprint left its oval: {mean:.2}"
+            );
+            assert_eq!(g, fine.draw(draws(), &Outline::of(&dom, [0., 0.])));
+        }
+        let coarse = Footprints {
+            seed: 3,
+            finest_m: 2_000.,
+        };
+        let dom = vent_domain(Shape::Volcano, 2_500., 1.2);
+        let g = coarse.draw(draws(), &Outline::of(&dom, [0., 0.]));
+        assert!(oval_shares(&g, &dom).iter().all(|s| (s - 1.).abs() < 1e-6));
+    }
+
+    /// A generated edifice's body is its outline shaped; an authored one keeps its outline.
+    #[test]
+    fn root_bodies_are_shaped_unless_authored() {
+        let footprints = Footprints {
+            seed: 5,
+            finest_m: 200.,
+        };
+        let form = make_caldera_form(Id::from_name("shaped-caldera"), [0., 0.], 12_000., 900.);
+        let body = |f: &Form| {
+            form_to_subject(f, 500., false, &footprints)
+                .roles
+                .body
+                .unwrap()
+                .geometry
+        };
+        assert_ne!(body(&form), form.geometry());
+        let mut pinned = (*form).clone();
+        pinned.pinned = true;
+        assert_eq!(body(&pinned), pinned.geometry());
     }
 }
