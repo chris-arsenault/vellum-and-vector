@@ -328,11 +328,6 @@ pub(super) fn islands(
     }
     let draw = Chance::for_seed(seed, "offshore island systems");
     let frame = coord.bounds;
-    let finest_m = if scale.adaptive_multiplier(None) > 1 {
-        scale.measures(frame, None).finest_spacing()
-    } else {
-        0.
-    };
     let coast = match coord.width() {
         Some(w) => world
             .in_chart(
@@ -353,7 +348,6 @@ pub(super) fn islands(
         c,
         coast: &coast,
         draw,
-        finest_m,
         shown_m: crate::scale::ScaleContext::of(frame, scale, None, false, None).finest_m,
         great_cold,
     };
@@ -443,7 +437,6 @@ struct Islands<'a> {
     c: &'a CoastControls,
     coast: &'a CoastIndex,
     draw: Chance,
-    finest_m: f64,
     /// The finest length the map shows: no island is laid finer.
     shown_m: f64,
     great_cold: &'a GreatCold,
@@ -472,11 +465,13 @@ impl Islands<'_> {
             .item(&CHAIN_FORMS, [0., 0.], &ground)
     }
     /// The islands of a raised chain that have room: in open water clear of every shore
-    /// by half their width, and inside the map. Each is a lobe whose coast the coast forms
-    /// shape later.
-    fn laid(&self, raised: &chain::Raised, key: u64) -> Result<Vec<Geometry>, String> {
+    /// by half their width, and inside the map. Each starts as a smooth ellipse whose
+    /// shoreline [`Continents::shape_coasts`] shapes immediately afterwards with
+    /// [`super::coast_form::COAST_FORMS`].
+    fn laid(&self, raised: &chain::Raised) -> Result<Vec<Geometry>, String> {
         let mut out = Vec::new();
-        for (i, island) in raised.islands.iter().enumerate() {
+        let step = (self.shown_m / 2.).max(50.);
+        for island in &raised.islands {
             if self.coord.margin(island.centre) <= island.long {
                 continue;
             }
@@ -490,14 +485,16 @@ impl Islands<'_> {
             if !room {
                 continue;
             }
-            out.push(lobe_at_scale(
-                island.centre,
-                [island.long / 2., island.wide / 2.],
-                island.bearing,
-                key.wrapping_add(i as u64),
-                self.c.roughness,
-                self.finest_m,
-            ));
+            let mut ring: Vec<Position> = atlas_chance::profile::outline(island, step)
+                .into_iter()
+                .map(Position::XY)
+                .collect();
+            if let Some(&first) = ring.first() {
+                ring.push(first);
+                out.push(Geometry::Polygon {
+                    coordinates: vec![ring],
+                });
+            }
         }
         Ok(out)
     }
@@ -571,7 +568,7 @@ impl Islands<'_> {
             ) else {
                 continue;
             };
-            let islands = self.laid(&raised, seed)?;
+            let islands = self.laid(&raised)?;
             if islands.len() >= 2 {
                 if let Some(geometry) = k.union_all(&islands)? {
                     groups.push(Landmass {
@@ -642,7 +639,7 @@ impl Islands<'_> {
                 Chance::for_seed(seed, "continents.chain").about(&id.to_bytes()),
             );
             let Some(raised) = raised else { continue };
-            let islands = self.laid(&raised, plume.seed() as u32 as u64)?;
+            let islands = self.laid(&raised)?;
             if islands.is_empty() {
                 continue;
             }

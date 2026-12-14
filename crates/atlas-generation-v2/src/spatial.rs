@@ -186,6 +186,7 @@ pub trait Sample {
 struct SegmentMeta {
     id: Id,
     stations: Option<[f64; 2]>,
+    width_share: f64,
     inv_len2: f64,
     inv_len: f64,
 }
@@ -194,20 +195,24 @@ type Segment = GeomWithData<Line<Point>, SegmentMeta>;
 pub struct LineIndex(RTree<Segment>);
 impl LineIndex {
     pub fn new(lines: impl IntoIterator<Item = (Id, Point, Point)>) -> Self {
-        Self::from_segments(lines.into_iter().map(|(id, a, b)| (id, a, b, None)))
+        Self::from_segments(lines.into_iter().map(|(id, a, b)| (id, a, b, None, 1.)))
     }
-    pub(crate) fn with_stations(
-        lines: impl IntoIterator<Item = (Id, Point, Point, [f64; 2])>,
+    pub(crate) fn with_stations_and_widths(
+        lines: impl IntoIterator<Item = (Id, Point, Point, [f64; 2], f64)>,
     ) -> Self {
-        Self::from_segments(lines.into_iter().map(|(id, a, b, st)| (id, a, b, Some(st))))
+        Self::from_segments(
+            lines
+                .into_iter()
+                .map(|(id, a, b, st, w)| (id, a, b, Some(st), w)),
+        )
     }
     fn from_segments(
-        lines: impl IntoIterator<Item = (Id, Point, Point, Option<[f64; 2]>)>,
+        lines: impl IntoIterator<Item = (Id, Point, Point, Option<[f64; 2]>, f64)>,
     ) -> Self {
         Self(RTree::bulk_load(
             lines
                 .into_iter()
-                .map(|(id, a, b, stations)| {
+                .map(|(id, a, b, stations, width_share)| {
                     let dx = b[0] - a[0];
                     let dy = b[1] - a[1];
                     let len2 = dx.mul_add(dx, dy * dy).max(f64::MIN_POSITIVE);
@@ -218,6 +223,7 @@ impl LineIndex {
                         SegmentMeta {
                             id,
                             stations,
+                            width_share,
                             inv_len2,
                             inv_len,
                         },
@@ -254,18 +260,6 @@ impl LineIndex {
                 (meta.id, d, t, normal)
             })
     }
-    pub(crate) fn sections_meta(
-        &self,
-        p: Point,
-        radius: f64,
-    ) -> impl Iterator<Item = (Id, Option<[f64; 2]>, f64, f64, f64)> + '_ {
-        self.0
-            .locate_within_distance(p, radius * radius)
-            .map(move |s| {
-                let (meta, d, t, normal, _) = Self::segment_section_full(s, p);
-                (meta.id, meta.stations, d, t, normal)
-            })
-    }
     /// Nearby segments together with pre-stored station weights and the closest point (`foot`).
     pub(crate) fn sections_with_foot_meta(
         &self,
@@ -277,6 +271,19 @@ impl LineIndex {
             .map(move |s| {
                 let (meta, d, t, normal, foot) = Self::segment_section_full(s, p);
                 (meta.id, meta.stations, d, t, normal, foot)
+            })
+    }
+    /// Nearby segments with pre-stored station weights, branch width share, and closest point.
+    pub(crate) fn sections_with_ridge_meta(
+        &self,
+        p: Point,
+        radius: f64,
+    ) -> impl Iterator<Item = (Id, Option<[f64; 2]>, f64, f64, f64, f64, Point)> + '_ {
+        self.0
+            .locate_within_distance(p, radius * radius)
+            .map(move |s| {
+                let (meta, d, t, normal, foot) = Self::segment_section_full(s, p);
+                (meta.id, meta.stations, meta.width_share, d, t, normal, foot)
             })
     }
     #[inline]

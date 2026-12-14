@@ -46,6 +46,7 @@ pub(super) struct Body {
     /// Regional variation of the body's edge in metres, read as a share of the local
     /// half-width.
     pub form: Noise,
+    pub form_amplitude: f64,
 }
 
 impl Body {
@@ -65,7 +66,7 @@ impl Body {
             .map(|l| l.reach(q).0)
             .fold(f64::INFINITY, f64::min);
         let form = world.sample(p, |x| self.form.signed(x));
-        -reach + 0.7 * form
+        -reach + self.form_amplitude * form
     }
     /// The skeleton's reach at a point, unbent and unroughened: under one inside the
     /// body's nominal outline. Other continents keep their plans out of it.
@@ -87,25 +88,27 @@ struct Block {
     arms: Vec<[f64; 3]>,
 }
 impl Block {
-    fn drawn(roll: Chance, i: usize) -> ([f64; 2], Vec<[f64; 3]>) {
+    fn drawn(
+        facts: &super::body_form::ContinentPlanFacts,
+        roll: Chance,
+        i: usize,
+    ) -> ([f64; 2], Vec<[f64; 3]>) {
         let key = i as f64;
-        let spine = roll.between([1., key], [0., 1.3]);
-        let count = roll
-            .weighted(
-                0..4usize,
-                |&n| [2., key + 10. * n as f64],
-                |&n| [2., 4., 3., 2.][n],
-            )
-            .unwrap_or(0);
+        let spine = facts.spine.at(roll.unit([1., key]));
+        let count = facts
+            .arms
+            .at(roll.unit([2., key]))
+            .round()
+            .max(0.) as usize;
         let arms = (0..count)
             .map(|a| {
                 let r = roll.nth(100 + 10 * i as i32 + a as i32);
-                let root = r.between([0., 0.], [0.18, 0.38]);
+                let root = facts.arm_root.at(r.unit([0., 0.]));
                 // Length, root and tip half-widths.
                 [
-                    r.between([1., 0.], [0.9, 2.8]),
+                    facts.arm_length.at(r.unit([1., 0.])),
                     root,
-                    root * r.between([2., 0.], [0.2, 0.6]),
+                    root * facts.arm_tip_share.at(r.unit([2., 0.])),
                 ]
             })
             .collect();
@@ -118,8 +121,10 @@ impl Block {
 }
 
 /// Draw the plan of a continent of `area` square metres whose primary block centres on
-/// `core`. `ground` gives the room to open water in metres where a point is free.
-pub(super) fn plan(
+/// `core`, following `facts`. `ground` gives the room to open water in metres where a
+/// point is free.
+pub(super) fn plan_for(
+    facts: &super::body_form::ContinentPlanFacts,
     core: Point,
     area: f64,
     roll: Chance,
@@ -127,15 +132,17 @@ pub(super) fn plan(
     ground: impl Fn(Point) -> Option<f64>,
 ) -> Body {
     let absolute = |q: Point| [core[0] + q[0], core[1] + q[1]];
-    let count = 1 + roll
-        .weighted(0..4usize, |&n| [60., n as f64], |&n| [2., 4., 3., 1.][n])
-        .unwrap_or(0);
+    let count = facts
+        .blocks
+        .at(roll.unit([60., 0.]))
+        .round()
+        .max(1.) as usize;
     let shares: Vec<f64> = (0..count)
         .map(|i| {
             if i == 0 {
                 1.
             } else {
-                roll.between([61., i as f64], [0.2, 0.9])
+                facts.secondary_share.at(roll.unit([61., i as f64]))
             }
         })
         .collect();
@@ -144,13 +151,13 @@ pub(super) fn plan(
     let mut limbs = vec![];
     let near = |q: Point| ground(absolute(q));
     for (i, share) in shares.iter().enumerate() {
-        let ([spine, heading], arms) = Block::drawn(roll, i);
+        let ([spine, heading], arms) = Block::drawn(facts, roll, i);
         let budget = area * share / total;
         let natural = (budget / Block::extent(spine, &arms)).sqrt();
         let center = if i == 0 {
             Some([0., 0.])
         } else {
-            place(roll, i, natural, &blocks, absolute, &ground)
+            place(facts.apart, roll, i, natural, &blocks, absolute, &ground)
         };
         let Some(center) = center else { continue };
         // A block is no broader than the open ground about it. The rest of its area
@@ -167,7 +174,14 @@ pub(super) fn plan(
             .iter()
             .min_by(|a, b| distance(a.center, center).total_cmp(&distance(b.center, center)))
         {
-            limbs.extend(bridge(roll.nth(63 + i as i32), parent, center, width, cell));
+            limbs.extend(bridge(
+                facts.neck_share,
+                roll.nth(63 + i as i32),
+                parent,
+                center,
+                width,
+                cell,
+            ));
         }
         blocks.push(Block {
             center,
@@ -219,22 +233,24 @@ pub(super) fn plan(
         courses.push(course);
     }
     // Ground lost to blocks with no room and to arms cut short by water or by other
-    // continents becomes further arms, so the plan still holds its share as limbs
-    // rather than the flood fattening what remains.
-    for extra in 0..8 {
-        if blocks.is_empty() || held(&limbs, cell, near) >= 0.9 * area {
+    // continents becomes further arms on peninsular plans, while compact cratons keep
+    // their cohesive shield outline rather than sprouting long compensation limbs.
+    let max_extra = (facts.arms.high.round() as i32 * 2).clamp(0, 8);
+    let target_held = if facts.apart.high < 1.0 { 0.68 } else { 0.88 };
+    for extra in 0..max_extra {
+        if blocks.is_empty() || held(&limbs, cell, near) >= target_held * area {
             break;
         }
         let r = roll.nth(400 + extra);
         let k = r.one_of([0., 0.], blocks.len());
-        let root = r.between([1., 0.], [0.18, 0.38]);
+        let root = facts.arm_root.at(r.unit([1., 0.]));
         let spur = Arm {
             start: courses[k][r.one_of([2., 0.], courses[k].len())],
             heading: r.angle([3., 0.]),
             width: blocks[k].width,
-            length: r.between([4., 0.], [0.9, 2.8]),
+            length: facts.arm_length.at(r.unit([4., 0.])),
             root,
-            tip: root * r.between([5., 0.], [0.2, 0.6]),
+            tip: root * facts.arm_tip_share.at(r.unit([5., 0.])),
         };
         limbs.extend(spur.walk(r, 20. + f64::from(extra), near));
     }
@@ -243,12 +259,13 @@ pub(super) fn plan(
     Body {
         limbs,
         warp: Warp::new([roll.nth(30), roll.nth(31)], extent * 0.9, 3),
-        bend: 0.3 * main,
+        bend: facts.bend_share * main,
         // Regional embayments and promontories keep their physical reach as the
         // continent's area and the number of growth sites change.
         form: roll
             .nth(40)
-            .noise(roll.between([5., 8.], [140_000., 320_000.]), 3),
+            .noise(facts.form_wavelength_m.at(roll.unit([5., 8.])), 3),
+        form_amplitude: facts.form_amplitude,
     }
 }
 
@@ -323,6 +340,7 @@ fn roomiest(heading: f64, center: Point, reach: f64, ground: impl Fn(Point) -> O
 /// The centre of a further block beside an earlier one: touching it, overlapping it in
 /// a broad suture, or apart from it across a gap that a bridge will span.
 fn place(
+    apart_span: atlas_catalogue::Span,
     roll: Chance,
     i: usize,
     width: f64,
@@ -332,7 +350,7 @@ fn place(
 ) -> Option<Point> {
     let r = roll.nth(62 + i as i32);
     let parent = &blocks[r.one_of([0., 0.], blocks.len())];
-    let apart = r.between([1., 0.], [0.6, 1.9]);
+    let apart = apart_span.at(r.unit([1., 0.]));
     let heading = r.angle([2., 0.]);
     (0..8).find_map(|attempt| {
         let turn = heading + attempt as f64 * 0.785 * if attempt % 2 == 0 { 1. } else { -1. };
@@ -344,18 +362,25 @@ fn place(
         let room = ground(absolute(c))?;
         let clear = blocks
             .iter()
-            .all(|b| distance(b.center, c) >= 0.6 * (b.width + width));
+            .all(|b| distance(b.center, c) >= 0.45 * (b.width + width));
         (room > 0.4 * width && clear).then_some(c)
     })
 }
 
 /// A narrow wandering land bridge between blocks that do not overlap.
-fn bridge(roll: Chance, parent: &Block, center: Point, width: f64, cell: f64) -> Vec<Limb> {
+fn bridge(
+    neck_share: atlas_catalogue::Span,
+    roll: Chance,
+    parent: &Block,
+    center: Point,
+    width: f64,
+    cell: f64,
+) -> Vec<Limb> {
     let gap = distance(parent.center, center);
     if gap <= 1.05 * (parent.width + width) {
         return vec![];
     }
-    let neck = (roll.between([0., 0.], [0.05, 0.16]) * width.min(parent.width)).max(1.6 * cell);
+    let neck = (neck_share.at(roll.unit([0., 0.])) * width.min(parent.width)).max(1.6 * cell);
     let course = roll
         .brownian_bridge(parent.center, center, 3, 0.12 * gap)
         .unwrap_or_else(|_| vec![parent.center, center]);
@@ -421,5 +446,68 @@ impl Arm {
                 }
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::body_form::ContinentPlan;
+    use super::*;
+    use atlas_catalogue::Closed;
+
+    fn radial_reach(plan: ContinentPlan) -> (f64, usize) {
+        let area = 1.2e12;
+        let cell = 25_000.;
+        let mut max_span = 0.;
+        let mut narrow_limbs = 0;
+        for seed in 1..=8 {
+            let body = plan_for(
+                plan.item(),
+                [0., 0.],
+                area,
+                Chance::for_seed(seed, "continent.plan.test"),
+                cell,
+                |_| Some(2_500_000.),
+            );
+            let span = body
+                .limbs
+                .iter()
+                .flat_map(|l| [l.a, l.b])
+                .map(|p| p[0].hypot(p[1]))
+                .fold(0., f64::max);
+            max_span += span;
+            let widest = body
+                .limbs
+                .iter()
+                .map(|l| l.wa.max(l.wb))
+                .fold(1., f64::max);
+            narrow_limbs += body
+                .limbs
+                .iter()
+                .filter(|l| (l.wa - l.wb).abs() < 1e-6 && l.wa < 0.24 * widest && l.a != l.b)
+                .count();
+        }
+        (max_span / 8., narrow_limbs)
+    }
+
+    #[test]
+    fn continent_plans_produce_distinct_reach_and_isthmus_bridges() {
+        let (craton_reach, craton_bridges) = radial_reach(ContinentPlan::CompactCraton);
+        let (ribbon_reach, _) = radial_reach(ContinentPlan::CordilleranRibbon);
+        let (peninsular_reach, _) = radial_reach(ContinentPlan::PeninsularSea);
+        let (isthmus_reach, isthmus_bridges) = radial_reach(ContinentPlan::IsthmusLinked);
+
+        assert!(
+            ribbon_reach > 1.35 * craton_reach,
+            "cordilleran reach {ribbon_reach:.0} vs craton {craton_reach:.0}"
+        );
+        assert!(
+            peninsular_reach > 1.35 * craton_reach,
+            "peninsular reach {peninsular_reach:.0} vs craton {craton_reach:.0}"
+        );
+        assert!(
+            isthmus_reach > 1.45 * craton_reach && isthmus_bridges > craton_bridges + 8,
+            "isthmus reach {isthmus_reach:.0} (bridges {isthmus_bridges}) vs craton {craton_reach:.0} ({craton_bridges})"
+        );
     }
 }

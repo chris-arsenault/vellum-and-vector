@@ -1,9 +1,13 @@
+use super::crater_form::{CraterForm, CraterGround, CRATER_FORMS};
+use super::edifice_form::{oval, EdificeForm};
+use super::mountain_form::{MountainBelt, MountainForm, MountainGround, MOUNTAIN_FORMS};
 use super::rim_form::{Platform as RimPlatform, RimForm, RimGround, RIM_FORMS};
+use super::rims::corridor_ring;
 use super::*;
 use crate::{
     continents::polygons,
-    spatial::{smooth, xy},
-    structure::{BeltKind, TectonicBelt},
+    spatial::{smooth, trace_paths, xy},
+    structure::{BeltKind, Corridor, TectonicBelt},
 };
 use atlas_map::{
     regions::polygon,
@@ -20,12 +24,8 @@ enum Setting {
     /// On a hot spot's track, this share of the way from its head.
     Track { along: f64 },
 }
-/// Orders of magnitude of years since a vent over a live setting last erupted: from
-/// decades to a million years, for even a live arc has cones gone quiet.
 const LIVE_ERUPTION_DECADES: [f64; 2] = [1., 6.];
-/// Orders of magnitude for a spent vent: from tens of thousands to tens of millions.
 const SPENT_ERUPTION_DECADES: [f64; 2] = [4.3, 7.3];
-/// Years a hot spot's track spans from its head to its far end.
 const TRACK_SPAN_YEARS: f64 = 3.0e7;
 impl Setting {
     fn last_eruption(&self, roll: Chance) -> f64 {
@@ -33,8 +33,6 @@ impl Setting {
         match *self {
             Self::Live => decades(LIVE_ERUPTION_DECADES),
             Self::Spent => decades(SPENT_ERUPTION_DECADES),
-            // The head is live; down the track the age grows with distance, a little
-            // ragged from vent to vent.
             Self::Track { along } => {
                 decades(LIVE_ERUPTION_DECADES)
                     + TRACK_SPAN_YEARS * along * roll.between([7., 2.], [0.8, 1.2])
@@ -53,14 +51,11 @@ pub fn volcanic_state(last_eruption_years: f64) -> &'static str {
         "extinct"
     }
 }
-/// Years of the present warm age, since the great cold ended.
 const POSTGLACIAL_YEARS: f64 = 11_700.;
-/// Years of one glacial cycle.
 const GLACIAL_CYCLE_YEARS: f64 = 100_000.;
-/// Orders of magnitude of years over which a quiet cone wears from fresh to stumps.
 const WEAR_DECADES: [f64; 2] = [4., 7.];
 /// How far a cone has worn since its last eruption, from nought (fresh) to one.
-fn wear(last_eruption_years: f64) -> f64 {
+pub(super) fn wear(last_eruption_years: f64) -> f64 {
     let [fresh, worn] = WEAR_DECADES;
     ((last_eruption_years.max(1.).log10() - fresh) / (worn - fresh)).clamp(0., 1.)
 }
@@ -68,6 +63,15 @@ fn wear(last_eruption_years: f64) -> f64 {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Framework {
     Crests {
+        stations: std::collections::BTreeMap<Id, [f64; 2]>,
+    },
+    Orogen {
+        outline: Geometry,
+        bounds: Bounds,
+        form: MountainForm,
+        coarsest_m: f64,
+        tilt: f64,
+        #[serde(default)]
         stations: std::collections::BTreeMap<Id, [f64; 2]>,
     },
     Platform {
@@ -83,11 +87,27 @@ pub enum Framework {
         rim: Option<Rim>,
     },
     Impact {
+        #[serde(default)]
+        outline: Option<Geometry>,
+        #[serde(default)]
+        bounds: Option<Bounds>,
+        #[serde(default)]
+        crater_form: Option<CraterForm>,
+        #[serde(default)]
+        coarsest_m: f64,
         fill: f64,
         complex: bool,
         preservation: f64,
     },
     Edifice {
+        #[serde(default)]
+        outline: Option<Geometry>,
+        #[serde(default)]
+        bounds: Option<Bounds>,
+        #[serde(default)]
+        form: Option<EdificeForm>,
+        #[serde(default)]
+        coarsest_m: f64,
         summit: f64,
         apron_bearing: f64,
         /// Years since the vent last erupted.
@@ -97,10 +117,6 @@ pub enum Framework {
         system: Id,
         polarity: f64,
     },
-    /// Composable parametric profile for scale-invariant geological formations:
-    /// polarity (+1 uplift/residual, -1 incision/collapse), wall steepness,
-    /// flat-top/flat-floor ratio, horizontal bedding steps, cross-slope tilt,
-    /// and optional per-edge station heights for linear skeletons.
     Sculpted {
         polarity: f64,
         wall: f64,
@@ -143,6 +159,16 @@ pub(super) fn companion_framework(
     framework_on(k, f, p, key, &own, length)
 }
 
+fn close_ring(points: Vec<Point>) -> Geometry {
+    let mut ring: Vec<Position> = points.into_iter().map(Position::XY).collect();
+    if let Some(&first) = ring.first() {
+        ring.push(first);
+    }
+    Geometry::Polygon {
+        coordinates: vec![ring],
+    }
+}
+
 /// The framework of a landform whose platform follows `block`, a footprint `length` long.
 fn framework_on(
     k: &dyn SpatialKernel,
@@ -154,16 +180,20 @@ fn framework_on(
 ) -> Result<(), String> {
     let roll = Chance::for_seed(key, "formation profile").about(&f.id.to_bytes());
     match f.kind {
-        kind if kind.crested() => {
-            let field = roll.noise(f.length * 0.43, 3);
+        Shape::Range
+        | Shape::Hill
+        | Shape::FoldBelt
+        | Shape::FaultBlocks
+        | Shape::StructuralDome => {
+            let field = roll.noise((f.length * 0.43).max(80.), 3);
             let value = |id: Id| {
-                let p = f.ridges.nodes[&id];
+                let pt = f.ridges.nodes[&id];
                 let saddle = if f.ridges.incident(id).count() > 2 {
-                    0.24
+                    0.22
                 } else {
                     0.
                 };
-                (0.94 + 0.48 * field.signed(p) - saddle).max(0.24)
+                (0.92 + 0.44 * field.signed(pt) - saddle).max(0.26)
             };
             let stations = f
                 .ridges
@@ -176,11 +206,121 @@ fn framework_on(
                     )
                 })
                 .collect();
-            f.framework = Some(Framework::Crests { stations });
+            let (comp, ext): (f64, f64) = match p.corridors.edges.first().map(|e| e.attribute) {
+                Some(Corridor::Margin) => (0.95, 0.05),
+                Some(Corridor::Suture) => (0.88, 0.08),
+                Some(Corridor::Fault) => (0.30, 0.78),
+                Some(Corridor::Rift) => (0.05, 0.92),
+                None => (0.35, 0.25),
+            };
+            let bedding: f64 = match p.crust {
+                Crust::Sedimentary => 0.82,
+                Crust::Metamorphic => 0.32,
+                _ => 0.18,
+            };
+            let ground = MountainGround {
+                belt: MountainBelt::TerrestrialRange,
+                relief_m: f.height,
+                compression: if f.kind == Shape::FoldBelt {
+                    comp.max(0.75)
+                } else {
+                    comp
+                },
+                extension: if f.kind == Shape::FaultBlocks {
+                    ext.max(0.82)
+                } else {
+                    ext
+                },
+                bedding: if f.kind == Shape::FoldBelt {
+                    bedding.max(0.75)
+                } else {
+                    bedding
+                },
+                cold_c: None,
+            };
+            let mf = Chance::for_seed(key, "landform.mountain.form")
+                .about(&f.id.to_bytes())
+                .item(&MOUNTAIN_FORMS, [0., 0.], &ground)
+                .map_or(
+                    match f.kind {
+                        Shape::FoldBelt => MountainForm::FoldThrustBelt,
+                        Shape::FaultBlocks => MountainForm::FaultBlockFront,
+                        Shape::StructuralDome => MountainForm::WornMassif,
+                        _ => MountainForm::CordilleranDissected,
+                    },
+                    |item| item.entry.key,
+                );
+            let step_m = (f.width * 0.08).max(200.);
+            let spine_pts: Vec<Point> = trace_paths(&f.ridges.geometry())
+                .into_iter()
+                .max_by_key(|path| path.len())
+                .map(|path| path.into_iter().map(xy).collect())
+                .unwrap_or_default();
+            let base_ring = if f.kind == Shape::StructuralDome || spine_pts.len() < 2 {
+                oval(f.center, (f.length, f.width), f.bearing, step_m)
+            } else {
+                corridor_ring(k, &spine_pts, f.width, step_m)?.unwrap_or_else(|| {
+                    oval(f.center, (f.length, f.width), f.bearing, step_m)
+                })
+            };
+            let outline = close_ring(base_ring);
+            let bounds = k.bounds(&outline)?;
+            let tilt = if f.kind == Shape::FaultBlocks {
+                roll.signed([3., 0.]).signum() * 0.68
+            } else {
+                0.
+            };
+            f.framework = Some(Framework::Orogen {
+                outline,
+                bounds,
+                form: mf,
+                coarsest_m: f.width * 0.85,
+                tilt,
+                stations,
+            });
+        }
+        Shape::Escarpment | Shape::Cuesta | Shape::Mesa | Shape::Inselberg | Shape::Outcrop => {
+            let step_m = (f.width * 0.08).max(50.);
+            let spine_pts: Vec<Point> = trace_paths(&f.ridges.geometry())
+                .into_iter()
+                .max_by_key(|path| path.len())
+                .map(|path| path.into_iter().map(xy).collect())
+                .unwrap_or_default();
+            let base_ring = if f.kind.linear() && spine_pts.len() >= 2 {
+                corridor_ring(k, &spine_pts, f.width, step_m)?
+                    .unwrap_or_else(|| oval(f.center, (f.length, f.width), f.bearing, step_m))
+            } else {
+                oval(f.center, (f.length, f.width), f.bearing, step_m)
+            };
+            let outline = close_ring(base_ring);
+            let bounds = k.bounds(&outline)?;
+            let ground = RimGround {
+                platform: if p.crust == Crust::Volcanic {
+                    RimPlatform::LavaPlateau
+                } else {
+                    RimPlatform::Plateau
+                },
+                relief_m: f.height,
+            };
+            let rim_form = Chance::for_seed(key, "landform.rim.form")
+                .about(&f.id.to_bytes())
+                .item(&RIM_FORMS, [0., 0.], &ground)
+                .map_or(RimForm::MesaAndButte, |item| item.entry.key);
+            let coarsest_m = f.width * 0.85;
+            f.framework = Some(Framework::Platform {
+                outline,
+                bounds,
+                shoulder: (f.width * 0.45).max(8.),
+                tilt: if f.kind.linear() { 0.72 } else { 0.06 },
+                steps: if p.crust == Crust::Sedimentary { 3. } else { 1. },
+                fill_metres: 0.,
+                rim: Some(Rim {
+                    form: rim_form,
+                    coarsest_m,
+                }),
+            });
         }
         Shape::Basin | Shape::Plateau | Shape::LavaPlateau => {
-            // Follow the available block. A connected interior surviving the inset
-            // supplies the nucleus, with slopes reaching into the surrounding platform.
             let inset = (length * 0.10).min(f.width * 0.45);
             let interior = k.buffer(block, -inset)?.and_then(polygon);
             let Some(interior) = interior else {
@@ -205,8 +345,6 @@ fn framework_on(
                     },
                     relief_m: f.height,
                 };
-                // Growing the core back rounds the outline at the growth's radius: the rim
-                // form shapes every length below it.
                 let rim = Chance::for_seed(key, "landform.rim.form")
                     .about(&f.id.to_bytes())
                     .item(&RIM_FORMS, [0., 0.], &ground)
@@ -231,7 +369,6 @@ fn framework_on(
                     shoulder: area.sqrt() * roll.between([0., 0.], [0.055, 0.14]),
                     tilt: roll.signed([1., 0.]) * 0.045,
                     fill_metres: roll.between([5., 1.], [42., 175.]),
-                    // Stacked flows of a lava plateau end in a stair of terraces.
                     steps: if f.kind == Shape::LavaPlateau {
                         4. + roll.one_of([6., 0.], 4) as f64
                     } else if p.crust == Crust::Volcanic {
@@ -244,25 +381,45 @@ fn framework_on(
             }
         }
         Shape::Crater => {
+            let complex = f.width > 4_500. && p.crust != Crust::ShelfSediment;
+            let preservation = roll.between([1., 0.], [0.45, 1.]);
+            let ground = CraterGround {
+                diameter_m: 2. * f.width,
+                preservation,
+                marine: p.crust.item().marine,
+            };
+            let cf = Chance::for_seed(key, "landform.crater.form")
+                .about(&f.id.to_bytes())
+                .item(&CRATER_FORMS, [0., 0.], &ground)
+                .map(|i| i.entry.key);
+            let ring = oval(f.center, (f.length, f.width), f.bearing, (f.width * 0.08).max(20.));
+            let outline = close_ring(ring);
+            let bounds = k.bounds(&outline)?;
             f.framework = Some(Framework::Impact {
+                outline: Some(outline),
+                bounds: Some(bounds),
+                crater_form: cf,
+                coarsest_m: f.width,
                 fill: roll.between([0., 0.], [0.06, 0.81]),
-                complex: f.width > 9_000. && p.crust != Crust::ShelfSediment,
-                preservation: roll.between([1., 0.], [0.45, 1.]),
-            })
+                complex,
+                preservation,
+            });
         }
-        Shape::Caldera | Shape::Volcano | Shape::Seamount => {
-            // A province whose structure still moves feeds its vents; elsewhere they are
-            // the relics of a setting that has passed.
+        Shape::Caldera | Shape::Volcano | Shape::ShieldVolcano | Shape::Seamount => {
             let setting = if p.corridors.edges.is_empty() {
                 Setting::Spent
             } else {
                 Setting::Live
             };
             f.framework = Some(Framework::Edifice {
+                outline: None,
+                bounds: None,
+                form: None,
+                coarsest_m: f.width.min(f.length),
                 summit: roll.between([0., 0.], [0.12, 0.33]),
                 apron_bearing: p.bearing + roll.signed([1., 0.]) * 0.65,
                 last_eruption_years: setting.last_eruption(roll),
-            })
+            });
         }
         _ => (),
     }
@@ -278,7 +435,8 @@ impl Form {
                 if volcanic_state(last_eruption_years) == "extinct"
         )
     }
-    pub(super) fn ocean_section(&self, p: Point, index: &LineIndex, grain: f64) -> f64 {
+
+    pub(super) fn ocean_section(&self, p: Point, index: &LineIndex, fidelity: f64) -> f64 {
         let Some((_, distance, t)) = index.section(p) else {
             return 0.;
         };
@@ -286,96 +444,30 @@ impl Form {
             Some(Framework::Axis { polarity, .. }) => polarity,
             _ => 1.,
         };
-        let x = distance * polarity / self.width;
+        let x = distance * polarity / self.width.max(1.);
+        if x.abs() >= 1. {
+            return 0.;
+        }
         let envelope = smooth(1. - x.abs());
+        let key = self.id.0 as u64;
+        let blocks = sampled_band(key ^ 0x51a7, p, (self.width * 0.22).max(20.), fidelity);
+        let fine = sampled_band(key ^ 0x9b31, p, (self.width * 0.08).max(10.), fidelity);
         match self.kind {
             Shape::SpreadingRidge => {
-                envelope
-                    * (0.96 + 0.09 * grain - 0.24 * (-(x / 0.09).powi(2)).exp()
-                        + 0.065 * (x * 28.).cos())
+                let rift = smooth((0.18 - x.abs()) / 0.18);
+                envelope * (0.82 + 0.22 * blocks + 0.10 * fine - 0.34 * rift)
             }
             Shape::Trench => {
-                envelope
-                    * (0.22 * (-((x - 0.57) / 0.16).powi(2)).exp()
-                        - (-((x + 0.14) / if x > -0.14 { 0.38 } else { 0.19 }).powi(2)).exp())
+                let rise = 0.20 * smooth(1. - ((x - 0.58) / 0.28).abs());
+                let foredeep = smooth(1. - ((x + 0.14) / 0.46).abs()) * (0.88 + 0.18 * blocks.abs());
+                envelope * (rise - foredeep)
             }
-            Shape::Transform => -envelope * (0.65 + 0.12 * t),
+            Shape::Transform => -envelope * (0.62 + 0.12 * t + 0.14 * blocks),
             Shape::RiftFloor => {
-                envelope * (-0.65 + 0.86 * (-((x.abs() - 0.66) / 0.21).powi(2)).exp())
+                let shoulders = smooth(1. - ((x.abs() - 0.66) / 0.26).abs());
+                envelope * (-0.62 + 0.82 * shoulders + 0.14 * blocks)
             }
             _ => 0.,
-        }
-    }
-    pub(super) fn radial_profile(
-        &self,
-        p: Point,
-        r: f64,
-        direction: f64,
-        fidelity: f64,
-    ) -> Option<f64> {
-        let roll = self.id.0 as u64;
-        match self.framework.as_ref()? {
-            Framework::Impact {
-                complex,
-                fill,
-                preservation,
-            } => {
-                let sector = sampled_band(roll, [direction.cos(), direction.sin()], 0.58, 0.025);
-                let rim = (-((r - 0.64) / 0.066).powi(2)).exp()
-                    * (preservation + 0.38 * sector).clamp(0., 1.);
-                let bowl = smooth((0.64 - r) / 0.24);
-                let terrace = if *complex {
-                    0.14 * smooth((0.53 - r) / 0.035) - 0.17 * smooth((0.43 - r) / 0.03)
-                        + 0.36 * (-(r / 0.12).powi(2)).exp()
-                } else {
-                    0.
-                };
-                Some(
-                    0.62 * rim - bowl * (1. - fill)
-                        + terrace
-                        + 0.12 * smooth((1. - r) / 0.27) * smooth((r - 0.66) / 0.08),
-                )
-            }
-            Framework::Edifice {
-                summit,
-                apron_bearing,
-                last_eruption_years,
-            } => {
-                // Time since the last eruption wears the cone: lower, rounder, cut by
-                // radial gullies (barrancos), its crater notched and partly filled.
-                let worn = wear(*last_eruption_years);
-                let dir_vec = [direction.cos(), direction.sin()];
-                let apron_align = (direction + self.bearing - apron_bearing).cos();
-                let apron = apron_align.max(0.).powi(3);
-                let flank = (1. - r).powf(1.8 - 0.7 * worn)
-                    + 0.17 * apron * smooth((1. - r) * 2.) * smooth(r * 4.);
-                // Multi-octave radial flank ribs and fine lava crags unlock progressively as
-                // fidelity tightens on Province/City/Ground zooms without distorting coarse views.
-                let radial_fid = (fidelity / self.width.max(1.)).min(1.);
-                let barranco = sampled_band(roll ^ 0x41c6, dir_vec, 0.28, radial_fid)
-                    + 0.48 * sampled_band(roll ^ 0x9e37, dir_vec, 0.11, radial_fid);
-                let grain = sampled_band(roll, p, self.width * 0.38, fidelity);
-                let mid_rib = sampled_band(roll ^ 0x51a7, p, self.width * 0.12, fidelity);
-                let crag = sampled_band(roll ^ 0x9b31, p, self.width * 0.038, fidelity);
-                let flank_mod = 1.
-                    + (0.14 + 0.28 * worn) * r * grain
-                    + (0.12 + 0.16 * worn) * smooth(r * 2.5) * (1. - r) * barranco
-                    + 0.10 * mid_rib
-                    + 0.045 * crag;
-                let hollow = if self.kind == Shape::Caldera {
-                    let rim_var = sampled_band(roll ^ 0x7f4a, dir_vec, 0.45, radial_fid);
-                    let summit_r = (summit * (1. + 0.16 * rim_var)).clamp(0.08, 0.72);
-                    let breach = 1. - 0.28 * apron;
-                    let rim_crest = (-((r - summit_r) / 0.065).powi(2)).exp()
-                        * (0.28 + 0.12 * rim_var)
-                        * breach;
-                    0.85 * (1. - 0.55 * worn) * smooth((summit_r - r) / 0.055) - rim_crest
-                } else {
-                    0.
-                };
-                Some((1. - 0.4 * worn) * flank * flank_mod - hollow)
-            }
-            _ => None,
         }
     }
 }
@@ -399,14 +491,19 @@ fn constituent(b: &TectonicBelt, i: usize, kind: Shape, p: Point, width: f64, he
         }),
     }
 }
+
 fn belt_forms(b: &TectonicBelt, seed: u64, c: FormControls) -> Result<Vec<Form>, String> {
     let width = b.width * (0.58 + c.width * 1.3);
     if matches!(b.kind, BeltKind::OceanicTrack | BeltKind::VolcanicArc) {
         return Ok(edifice_belt_forms(b, seed, c, width));
     }
+    // Submarine spreading ridges and subduction trenches are owned by `Orogens`
+    // (`FamilyKey::Orogens`), which clips them strictly to ocean water and shapes them
+    // across scales with `MOUNTAIN_FORMS`.
+    if matches!(b.kind, BeltKind::SpreadingRidge | BeltKind::Trench) {
+        return Ok(vec![]);
+    }
     let (kind, factor) = match b.kind {
-        BeltKind::SpreadingRidge => (Shape::SpreadingRidge, 1.1),
-        BeltKind::Trench => (Shape::Trench, 1.7),
         BeltKind::Transform => (Shape::Transform, 0.35),
         _ => (Shape::RiftFloor, 0.6),
     };
@@ -486,6 +583,10 @@ fn belt_edifice(
         Setting::Live
     };
     f.framework = Some(Framework::Edifice {
+        outline: None,
+        bounds: None,
+        form: None,
+        coarsest_m: radius,
         summit: 0.23,
         apron_bearing: heading + local.signed([4., 0.]),
         last_eruption_years: setting.last_eruption(local),
@@ -584,8 +685,6 @@ fn platforms(
 }
 
 pub(super) fn allocate(mut candidates: Vec<Form>, pins: &[Arc<Form>]) -> Vec<Arc<Form>> {
-    // Keep a pinned site, then give each independent major formation first claim
-    // on its own type of ground. Vents may share their host's apron.
     let mut out = pins.to_vec();
     candidates.sort_by(|a, b| b.width.total_cmp(&a.width).then_with(|| a.id.cmp(&b.id)));
     for f in candidates {
@@ -626,12 +725,16 @@ fn select_site(
     }
     Ok(None)
 }
+
 fn discrete_sites(
     k: &dyn SpatialKernel,
     p: &Province,
     seed: u64,
     c: FormControls,
 ) -> Result<Vec<Form>, String> {
+    if p.crust.item().marine {
+        return Ok(vec![]);
+    }
     let mut forms = vec![];
     let roll = Chance::for_seed(seed, "formation sites").about(&p.id.to_bytes());
     let area = k.area(&p.geometry)?;
@@ -639,9 +742,7 @@ fn discrete_sites(
         return Ok(vec![]);
     }
     let bounds = k.bounds(&p.geometry)?;
-    let rate = c.density * (0.33 + c.rarity) * (1. + area.sqrt() / 700_000.).ln_1p() / area;
-    // Very thin shelves have a large bounding box. Select from the province
-    // interior if sampled candidates all fall beyond that fragmented outline.
+    let rate = c.density * (0.28 + c.rarity) * (1. + area.sqrt() / 850_000.).ln_1p() / area;
     let count = roll
         .poisson_points(0, Bounds(0., 0., 1., 1.), rate * area, |_| rate * area)?
         .len();
@@ -660,6 +761,9 @@ fn discrete_sites(
                 .first()
                 .is_some_and(|e| e.attribute == Corridor::Rift)
                 && site.indexed(6) < 0.55;
+        if !volcanic {
+            continue;
+        }
         let group = Group {
             k,
             p,
@@ -670,23 +774,12 @@ fn discrete_sites(
                 &(i as u64).to_be_bytes(),
             ),
         };
-        if volcanic && site.indexed(7) < 0.45 {
-            group.field(&mut forms, center, radius, site, Shape::CinderCone)?;
-        } else if volcanic {
-            group.vents(&mut forms, center, radius, site)?;
-        } else if p.crust.item().marine || site.indexed(8) < c.rarity * 0.5 {
-            // An impact lands on any rock; elsewhere the rock decides what stands out.
-            group.field(&mut forms, center, radius, site, Shape::Crater)?;
-        } else if p.crust == Crust::Sedimentary {
-            group.field(&mut forms, center, radius, site, Shape::Mesa)?;
-        } else {
-            group.field(&mut forms, center, radius, site, Shape::Inselberg)?;
-        }
+        group.vents(&mut forms, center, radius, site)?;
     }
     Ok(forms)
 }
 
-/// The formations of one discrete site in a province.
+/// The formations of one discrete volcanic fissure site in a province.
 struct Group<'a> {
     k: &'a dyn SpatialKernel,
     p: &'a Province,
@@ -702,7 +795,7 @@ impl Group<'_> {
             kind,
             width: radius,
             length: radius,
-            asymmetry: self.c.asymmetry * if kind == Shape::Crater { 0.18 } else { 1. },
+            asymmetry: self.c.asymmetry,
             height,
             bearing: self.p.bearing,
             pinned: false,
@@ -710,7 +803,6 @@ impl Group<'_> {
             framework: None,
         }
     }
-    /// A chain of central vents along a fissure: stratovolcanoes, calderas and shields.
     fn vents(
         &self,
         forms: &mut Vec<Form>,
@@ -723,7 +815,7 @@ impl Group<'_> {
             point: center,
             heading: self.p.bearing + site.signed([3., 2.]) * 0.62,
         };
-        for j in 0..2 + site.one_of([5., 2.], 6) {
+        for j in 0..2 + site.one_of([5., 2.], 4) {
             let vent = site.nth(j as i32);
             let kind = match vent.indexed(3) {
                 v if v < c.rarity => Shape::Caldera,
@@ -754,58 +846,6 @@ impl Group<'_> {
         }
         Ok(())
     }
-    /// A scatter of one kind about a site: a swarm of cinder cones, a group of
-    /// inselbergs, a mesa with its buttes, or a single impact.
-    fn field(
-        &self,
-        forms: &mut Vec<Form>,
-        center: Point,
-        radius: f64,
-        site: Chance,
-        kind: Shape,
-    ) -> Result<(), String> {
-        let c = self.c;
-        let (count, sizes, heights, reach) = match kind {
-            Shape::CinderCone => (6 + site.one_of([9., 0.], 10), [0.08, 0.2], [0.03, 0.1], 1.8),
-            Shape::Inselberg => (
-                3 + site.one_of([9., 0.], 7),
-                [0.12, 0.35],
-                [0.07, 0.25],
-                1.6,
-            ),
-            Shape::Mesa => (3 + site.one_of([9., 0.], 6), [0.1, 0.25], [0.05, 0.16], 1.6),
-            _ => (1, [1., 1.], [0., 0.], 0.),
-        };
-        if kind == Shape::Crater {
-            let height = c.prominence * (radius / 25_000.).sqrt().clamp(0.12, 1.3);
-            let mut f = self.form(0, kind, center, radius, height);
-            framework(self.k, &mut f, self.p, site.seed() as u32 as u64)?;
-            forms.push(f);
-            return Ok(());
-        }
-        for j in 0..count {
-            let r = site.nth(100 + j as i32);
-            // The first mesa is the parent table; the rest are buttes left as it wasted.
-            let size = if kind == Shape::Mesa && j == 0 {
-                r.between([0., 0.], [0.4, 0.7])
-            } else {
-                r.between([0., 0.], sizes)
-            };
-            let (a, d) = (r.angle([1., 0.]), radius * reach * r.unit([2., 0.]).sqrt());
-            let at = [center[0] + d * a.cos(), center[1] + d * a.sin()];
-            if j > 0
-                && !self.mask.covers(&Geometry::Point {
-                    coordinates: Position::XY(at),
-                })?
-            {
-                continue;
-            }
-            let at = if j == 0 { center } else { at };
-            let height = c.prominence * r.between([3., 0.], heights);
-            forms.push(self.form(j, kind, at, radius * size, height));
-        }
-        Ok(())
-    }
 }
 
 #[cfg(test)]
@@ -825,6 +865,10 @@ mod tests {
             asymmetry: 0.,
             pinned: false,
             framework: Some(Framework::Edifice {
+                outline: None,
+                bounds: None,
+                form: None,
+                coarsest_m: 10_000.,
                 summit: 0.2,
                 apron_bearing: 0.,
                 last_eruption_years,
@@ -832,9 +876,6 @@ mod tests {
         }
     }
 
-    /// Live vents erupted lately and spent ones long ago; down a hot spot's track the vents
-    /// grow older; and time wears a cone: an old one stands lower on its upper flanks than
-    /// a fresh one.
     #[test]
     fn vents_age_with_their_setting_and_old_cones_wear_down() {
         let rolls = |n: i32| Chance::for_seed(5, "vents").nth(n);
@@ -861,12 +902,10 @@ mod tests {
         };
         assert!(along(0.9) > 3. * along(0.2) && along(0.2) > 100. * along(0.));
         let height = |years: f64| {
+            let f = cone(years);
+            let idx = f.ridges.index();
             (1..8)
-                .map(|i| {
-                    cone(years)
-                        .radial_profile([0., 0.], f64::from(i) * 0.1, 0., 1.)
-                        .unwrap()
-                })
+                .map(|i| f.sample_profile([f64::from(i) * 1_000., 0.], &idx, 50.))
                 .sum::<f64>()
         };
         assert!(
@@ -877,8 +916,6 @@ mod tests {
         );
     }
 
-    /// A rift's companion basin stands on its own footprint with a rim to shape, while the
-    /// province's primary platform follows the whole block.
     #[test]
     fn a_companion_basin_takes_its_own_footprint_as_its_platform() {
         let k = atlas_gis::geometry::NativeGeos::new(0.01).unwrap();

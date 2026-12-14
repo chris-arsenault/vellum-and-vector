@@ -261,11 +261,15 @@ impl Relief {
                 continue;
             }
             let sample = world.sample(p, |q| {
-                let c = cell.sample(q);
-                let norm = (c.nearest / spacing).clamp(0., 1.2);
-                (1. - (norm / 1.1).min(1.)).powi(2) - 0.32
+                let wx = self.fine_beds.sample(q, spacing * 0.45) / HILL_SPREAD;
+                let wy = self.hills.sample([q[0] + 7_300., q[1] - 4_900.], spacing * 0.45) / HILL_SPREAD;
+                let qw = [q[0] + 0.24 * spacing * wx, q[1] + 0.24 * spacing * wy];
+                let c = cell.sample(qw);
+                let inside = smooth(((c.second - c.nearest) / (0.36 * spacing)).clamp(0., 1.));
+                let dome = smooth((1. - c.nearest / (0.48 * spacing)).clamp(0., 1.));
+                inside * dome - 0.14
             });
-            total += weight * w_diff * sample * 2.2;
+            total += weight * w_diff * sample * 2.1;
         }
         total
     }

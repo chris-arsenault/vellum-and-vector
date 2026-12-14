@@ -227,5 +227,46 @@ Loa, Kilauea and Piton de la Fournaise; Taranaki, Mayon, Fuji and Mount St Helen
 Kilauea's caldera, Crater Lake, Aso and El Hierro's landslide embayments; Laki, Eldgjá and
 Krafla; and Parícutin, Sunset Crater and the Chaîne des Puys.
 
-A mountain range has no edge for a form to shape: its crests are a network grown by
-process, and its foot is graded from distance to those crests.
+## Continent plans
+
+Before a coast form touches a continental shore, a continental body (`CONTINENT_PLANS` in
+`crates/atlas-generation-v2/src/continents/body_form.rs`) chooses a macro body plan weighed
+on plate share, fragmentation, and rift activity: compact craton, peninsular sea,
+cordilleran ribbon, isthmus-linked blocks, or rifted archipelago. Both mainland coasts and
+articulated offshore islands (`Islands`) are then shaped by `COAST_FORMS` across scales,
+and satellite islets decompose by `CHAIN_FORMS`.
+
+## Mountain and belt forms
+
+An orogenic range, fold belt, fault-block range, upland dome, submarine spreading ridge, or
+subduction trench (`MOUNTAIN_FORMS` in
+`crates/atlas-generation-v2/src/landforms/mountain_form.rs`) is drawn from its structural
+axis corridor or dome oval and shaped at every length below its half-width by a mountain
+form weighed on belt kind, relief, compression, extension, bedding, and alpine cold. Its 3D
+relief is evaluated inside that shaped footprint from `atlas-chance` spatial fields
+(`Fractal`, `Gabor`, `Cellular`, and `Warp`).
+
+| Form | Cause | Look |
+| --- | --- | --- |
+| Glaciated alpine massif | High or cold collision massif carved by valley and cirque glaciers | Deep amphitheatre cirques and trough mouths between sharp cusped arête spurs, bastion knolls beyond |
+| Fluvially dissected cordillera | Temperate or humid collision spine cut by dendritic rivers | Deep branching V-valley re-entrants alternating with tapering lateral ridge spurs |
+| Fault-block range | Extensional normal-fault horst block | Straight faceted triangular spur fronts along strike broken by narrow steep canyon notches |
+| Fold-and-thrust belt | Compressional deformation of bedded sedimentary strata | Elongated strike-parallel plunging anticline noses, breached water gaps, and strike-aligned `Gabor` folds |
+| Worn massif | Ancient eroded shield or crystalline dome | Broad rounded swells, gentle valley embayments, and isolated residual tor or monadnock outliers |
+| Mid-ocean spreading ridge | Divergent submarine plate boundary | Segmented axial ridge flanks stepped by orthogonal transform-fault offsets |
+| Subduction trench | Convergent submarine slab foredeep | Long arcuate abyssal depression with scalloped inner accretionary-prism slump embayments |
+
+## Impact crater forms
+
+Bolide impact scars (`CRATER_FORMS` in
+`crates/atlas-generation-v2/src/landforms/crater_form.rs`, resolved by the `Impacts` family
+with ancient cratonic shield crust preserving far higher crater survival than resurfaced
+volcanic or active crust) shape their rim and ejecta or remnant-ring footprint below the
+crater radius and evaluate 3D bowl, slump-terrace, central-peak, and ejecta relief from
+`atlas-chance` spatial fields.
+
+| Form | Cause | Look |
+| --- | --- | --- |
+| Fresh ejecta-blanketed crater | Young bowl crater with intact raised rim and ejecta apron | Crisp polygonal-scalloped rim, radial hummocky ejecta lobes, and secondary-crater outlier rings |
+| Terraced complex crater | Large gravity-collapsed crater above the simple-to-complex threshold | Scalloped multi-arcuate slump-terrace walls around a flat melt floor and central rebound peak |
+| Eroded astrobleme | Ancient deeply weathered cratonic impact structure | Breached discontinuous ring segments cut by radial drainage gaps, leaving arcuate outlier hills |

@@ -15,7 +15,7 @@ use crate::elevation::Evaluator;
 use crate::figures::Figured;
 use crate::past::GreatCold;
 use crate::scale::{ScaleContext, WorldFrame};
-use crate::spatial::{edge_distance, xy, Boundary, Point};
+use crate::spatial::{edge_distance, smooth, xy, Boundary, LineIndex, Point};
 use crate::structure::{Province, ProvinceLocator};
 use atlas_catalogue::Closed;
 use atlas_chance::profile::{
@@ -165,26 +165,64 @@ pub struct CoastContext<'a> {
 
 /// The reaches of a set of landmasses, indexed to find the form a point's shore takes.
 pub struct ShoreForms {
-    index: Segments,
+    index: LineIndex,
     lowland: Vec<f64>,
 }
 impl ShoreForms {
     pub fn of(land: &Continents) -> Self {
         let reaches: Vec<&CoastReach> = land.land.iter().flat_map(|m| &m.reaches).collect();
+        let mut lines = Vec::new();
+        for (owner, r) in reaches.iter().enumerate() {
+            let tag = Id(owner as u128);
+            for w in r.course.windows(2) {
+                if (w[0][0] - w[1][0]).abs() + (w[0][1] - w[1][1]).abs() > 1e-6 {
+                    lines.push((tag, w[0], w[1]));
+                }
+            }
+        }
         Self {
-            index: Segments::of(reaches.iter().map(|r| (&r.course[..], false))),
+            index: LineIndex::new(lines),
             lowland: reaches.iter().map(|r| r.form.item().lowland).collect(),
         }
     }
-    /// How far the lowland ramp of the shore nearest `p` reaches, as a multiple of a
-    /// plain shore's; one where no reach lies within `reach`.
+    /// How far the lowland ramp of the shore near `p` reaches, smoothly blended across
+    /// neighbouring reaches so transitions between cliffed/fjord shores and coastal plains
+    /// never cast razor-sharp Voronoi bisector seams inland.
     pub fn lowland(&self, p: Point, start: f64, reach: f64) -> f64 {
         if self.lowland.is_empty() {
             return 1.;
         }
-        self.index
-            .nearest_widening(p, start, reach, |_| false)
-            .map_or(1., |(_, s)| self.lowland[s.owner])
+        let Some((nearest_id, d0)) = self.index.nearest(p) else {
+            return 1.;
+        };
+        if d0 > reach {
+            return 1.;
+        }
+        let blend_r = (d0 * 1.55 + 0.38 * start).min(reach).max(d0 + 1.);
+        let span_d = (blend_r - d0).max(1.);
+        let mut num = 0.0_f64;
+        let mut den = 0.0_f64;
+        for (id, d, _, _) in self.index.sections(p, blend_r) {
+            let idx = id.0 as usize;
+            if let Some(&val) = self.lowland.get(idx) {
+                let w = smooth(1. - ((d.abs() - d0).max(0.) / span_d).clamp(0., 1.));
+                if w > 0. {
+                    num += w * val;
+                    den += w;
+                }
+            }
+        }
+        let blended = if den > 1e-9 {
+            num / den
+        } else {
+            self.lowland.get(nearest_id.0 as usize).copied().unwrap_or(1.)
+        };
+        if d0 > 0.7 * reach {
+            let fade = smooth(((reach - d0) / (0.3 * reach).max(1.)).clamp(0., 1.));
+            1. + fade * (blended - 1.)
+        } else {
+            blended
+        }
     }
 }
 
@@ -506,6 +544,115 @@ impl Continents {
         };
         let shaped = shape(&courses, &fences, &setting);
         self.assemble(kernel, &lines, drawn, &owners, shaped)
+    }
+
+    /// Shape a newly articulated island oval by [`COAST_FORMS`] up to its own short-axis
+    /// radius (`cx.coarsest_m`), recording its [`CoastReach`]es so finer child maps refine
+    /// its shores continuously through [`Self::shape_coasts`].
+    pub(super) fn shape_island(
+        kernel: &dyn SpatialKernel,
+        mass: Arc<Landmass>,
+        frame: Bounds,
+        boundary: Option<&Boundary>,
+        seed: u64,
+        cx: &CoastContext<'_>,
+    ) -> Result<Arc<Landmass>, String> {
+        let finest = cx.scale.finest_m.max(cx.coarsest_m / 32.).max(8.);
+        let spacing = finest / 2.;
+        let coarsest = cx.coarsest_m.max(finest);
+        let inside = |p: Point| -> Result<bool, String> {
+            Ok(match boundary {
+                Some(b) => b.inside_distance(p)? > spacing,
+                None => edge_distance(frame, p) > spacing,
+            })
+        };
+        let near = Bounds(
+            frame.0 - coarsest,
+            frame.1 - coarsest,
+            frame.2 + coarsest,
+            frame.3 + coarsest,
+        );
+        let single = Self {
+            land: vec![mass.clone()],
+            islands: Default::default(),
+        };
+        let Some(first_ring) = polygons(&mass.geometry)?.first().and_then(|p| p.first()) else {
+            return Ok(mass);
+        };
+        let given = land_left(first_ring, true);
+        let island_line = line(
+            Place {
+                mass: 0,
+                part: 0,
+                ring: 0,
+            },
+            &given,
+            near,
+            spacing,
+            &inside,
+        )?;
+        let drawn = single.draw_reaches(&island_line, cx)?;
+        if cx.coarsest_m < 2. * finest || island_line.runs.is_empty() {
+            return Ok(Arc::new(Landmass {
+                reaches: drawn.into_iter().map(|d| d.reach).collect(),
+                ..(*mass).clone()
+            }));
+        }
+        let strength = cx.roughness / CoastControls::default().roughness;
+        let characters: Vec<Character> = CoastForm::ALL
+            .iter()
+            .map(|f| f.item().character(strength))
+            .collect();
+        let fences = fences(frame, boundary)?;
+        let lines = [island_line];
+        let mut courses = Vec::new();
+        let mut owners = Vec::new();
+        for (ri, &(first, count)) in lines[0].runs.iter().enumerate() {
+            let l = &lines[0];
+            let n = l.points.len();
+            let points: Vec<Point> = (0..count).map(|o| l.points[(first + o) % n]).collect();
+            let whole = l.closed_whole();
+            let start = l.arcs[first];
+            let length = if whole {
+                l.total
+            } else {
+                let end = l.arcs[(first + count - 1) % n];
+                (end - start).rem_euclid(l.total)
+            };
+            let mut stretches = Vec::new();
+            for d in &drawn {
+                for shift in [0., l.total, -l.total] {
+                    let (from, to) = (d.from + shift - start, d.to + shift - start);
+                    if to > 0. && from < length {
+                        stretches.push(Stretch {
+                            from,
+                            to,
+                            character: &characters[d.reach.form as usize],
+                            realization: Realization::new(
+                                Chance::for_seed(cx.world_seed, "coast.reach.character")
+                                    .about(&d.reach.id.to_bytes()),
+                            ),
+                            grain: d.grain,
+                        });
+                    }
+                }
+            }
+            courses.push(Course {
+                points,
+                closed: whole,
+                stretches,
+            });
+            owners.push((0, ri));
+        }
+        let setting = Setting {
+            finest,
+            coarsest: cx.coarsest_m,
+            blend: cx.coarsest_m,
+            field: Chance::for_seed(seed, "coast.regional.field"),
+        };
+        let shaped = shape(&courses, &fences, &setting);
+        let mut assembled = single.assemble(kernel, &lines, vec![drawn], &owners, shaped)?;
+        Ok(assembled.land.pop().unwrap_or(mass))
     }
 
     /// Cut a line into reaches and draw the form of each that reaches the region.

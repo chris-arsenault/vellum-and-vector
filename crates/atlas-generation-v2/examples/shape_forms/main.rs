@@ -47,7 +47,9 @@ use atlas_chance::profile::{
 use atlas_generation_v2::continents::coast_form::CoastForm;
 use atlas_generation_v2::figures::Figured;
 use atlas_generation_v2::hydrology::cascade_form::CascadeForm;
+use atlas_generation_v2::landforms::crater_form::CraterForm;
 use atlas_generation_v2::landforms::edifice_form::EdificeForm;
+use atlas_generation_v2::landforms::mountain_form::MountainForm;
 use atlas_generation_v2::landforms::rim_form::RimForm;
 use serde_json::Value;
 use std::f64::consts::TAU;
@@ -87,6 +89,28 @@ fn edifice_name(form: EdificeForm) -> &'static str {
         EdificeForm::CollapseScalloped => "collapse",
         EdificeForm::FissureRow => "fissure",
         EdificeForm::ScoriaCone => "scoria",
+    }
+}
+
+/// The name each mountain form's teacher was written under.
+fn mountain_name(form: MountainForm) -> &'static str {
+    match form {
+        MountainForm::AlpineGlaciated => "alpine",
+        MountainForm::CordilleranDissected => "cordillera",
+        MountainForm::FaultBlockFront => "fault-block",
+        MountainForm::FoldThrustBelt => "fold-belt",
+        MountainForm::WornMassif => "massif",
+        MountainForm::SpreadingRidge => "spreading-ridge",
+        MountainForm::SubductionTrench => "trench",
+    }
+}
+
+/// The name each crater form's teacher was written under.
+fn crater_name(form: CraterForm) -> &'static str {
+    match form {
+        CraterForm::FreshEjecta => "fresh-crater",
+        CraterForm::TerracedComplex => "complex-crater",
+        CraterForm::ErodedAstrobleme => "astrobleme",
     }
 }
 
@@ -132,6 +156,24 @@ fn forms() -> Vec<Form> {
             key: format!("EdificeForm::{form:?}"),
             at: strengths(form.item()),
             neighbour: (edifice_name(next), next.item().character(1.)),
+        });
+    }
+    for (i, form) in MountainForm::ALL.into_iter().enumerate() {
+        let next = MountainForm::ALL[(i + 1) % MountainForm::ALL.len()];
+        out.push(Form {
+            name: mountain_name(form),
+            key: format!("MountainForm::{form:?}"),
+            at: strengths(form.item()),
+            neighbour: (mountain_name(next), next.item().character(1.)),
+        });
+    }
+    for (i, form) in CraterForm::ALL.into_iter().enumerate() {
+        let next = CraterForm::ALL[(i + 1) % CraterForm::ALL.len()];
+        out.push(Form {
+            name: crater_name(form),
+            key: format!("CraterForm::{form:?}"),
+            at: strengths(form.item()),
+            neighbour: (crater_name(next), next.item().character(1.)),
         });
     }
     out

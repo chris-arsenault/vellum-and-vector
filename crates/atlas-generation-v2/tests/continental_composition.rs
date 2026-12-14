@@ -222,18 +222,28 @@ fn a_platform_and_an_impact_have_distinct_interior_sections() {
     let mut platform = None;
     let mut impact = None;
     for seed in 0..70 {
-        let forms = Landforms::world(
-            &k,
-            &rock,
-            seed,
-            FormControls {
-                rarity: 1.,
-                density: 1.,
-                ..Default::default()
-            },
-            &[],
-        )
-        .unwrap();
+        let controls = FormControls {
+            rarity: 1.,
+            density: 1.,
+            ..Default::default()
+        };
+        let mut forms = Landforms::world(&k, &rock, seed, controls, &[]).unwrap();
+        let scale = atlas_generation_v2::scale::ScaleContext::from_sampling(
+            frame, 2_000., 1, false, true,
+        );
+        forms
+            .resolve_impacts(atlas_generation_v2::landforms::ImpactContext {
+                kernel: &k,
+                structure: &rock,
+                coasts: None,
+                boundary: None,
+                parent: None,
+                scale,
+                seed,
+                controls,
+                has_parent: false,
+            })
+            .unwrap();
         for f in forms.forms {
             match (&f.framework, f.kind) {
                 (Some(Framework::Platform { .. }), Shape::Plateau) => platform = Some(f),

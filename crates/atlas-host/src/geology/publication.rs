@@ -188,28 +188,52 @@ fn form_facts(
     if let Some(profile) = &f.framework {
         facts["profile"] = match profile {
             Framework::Crests { stations } => json!({"crestSegments":stations.len()}),
+            Framework::Orogen {
+                form,
+                tilt,
+                stations,
+                ..
+            } => json!({"mountainForm":form,"tilt":tilt,"crestSegments":stations.len()}),
             Framework::Platform {
                 shoulder,
                 fill_metres,
+                rim,
                 ..
             } => {
-                json!({"shoulderMetres":shoulder,"floorFillMetres":if f.kind==Shape::Basin {Some(fill_metres)}else{None}})
+                json!({
+                    "shoulderMetres":shoulder,
+                    "rimForm":rim.map(|r| r.form),
+                    "floorFillMetres":if f.kind==Shape::Basin {Some(fill_metres)}else{None}
+                })
             }
             Framework::Impact {
+                crater_form,
                 complex,
                 fill,
                 preservation,
-            } => json!({"complex":complex,"fillFraction":fill,"rimPreservation":preservation}),
+                ..
+            } => json!({
+                "craterForm":crater_form,
+                "complex":complex,
+                "fillFraction":fill,
+                "rimPreservation":preservation
+            }),
             Framework::Edifice {
+                form,
                 summit,
                 apron_bearing,
                 last_eruption_years,
+                ..
             } => {
                 facts["lastEruptionYears"] = json!(last_eruption_years.round());
                 facts["volcanicState"] = json!(atlas_generation_v2::landforms::volcanic_state(
                     *last_eruption_years
                 ));
-                json!({"summitRadiusFraction":summit,"apronBearing":apron_bearing})
+                json!({
+                    "edificeForm":form,
+                    "summitRadiusFraction":summit,
+                    "apronBearing":apron_bearing
+                })
             }
             Framework::Axis { system, .. } => json!({"system":system}),
             Framework::Sculpted {

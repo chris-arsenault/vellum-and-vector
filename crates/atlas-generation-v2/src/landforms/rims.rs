@@ -1,32 +1,207 @@
-//! Plateau and basin outlines shaped by their rim forms (ADR 0032).
+//! Landform outlines shaped by their scale-profile catalogues (ADR 0032):
+//! - Platforms and escarpments by [`super::rim_form::RIM_FORMS`],
+//! - Mountain ranges, fold belts, fault blocks, domes, spreading ridges, and trenches by
+//!   [`super::mountain_form::MOUNTAIN_FORMS`],
+//! - Volcanic edifices and pits by [`super::edifice_form::EDIFICE_FORMS`],
+//! - Impact craters and astroblemes by [`super::crater_form::CRATER_FORMS`].
 //!
-//! A platform's outline is its ground grown back from a core, round below the growth's
-//! radius. The rim form shapes every length below that radius with the generic shaper,
-//! as a coast form shapes a coast: canyons cut back into the platform, lobes reach out
-//! from it, outliers stand apart beyond it. A world shapes its whole outlines down to its
-//! finest length. A refined region shapes, below the parent's finest length, only the
-//! parts of an outline near its frame; the rest stays as the parent drew it and fences
-//! the shaping.
-use super::{rim_form::RimForm, Form, Framework, Landforms};
+//! A world or first-articulated map shapes a whole outline down to its finest length. A
+//! refined child map shapes, below the parent's finest length, only the runs of an outline
+//! near its frame; the rest stays as the parent drew it and fences the shaping.
+use super::{
+    crater_form::CraterForm, edifice_form::EdificeForm, mountain_form::MountainForm,
+    rim_form::RimForm, Form, Framework, Landforms, Shape,
+};
 use crate::chance::Chance;
 use crate::continents::polygons;
 use crate::figures::Figured;
+use crate::resolution::{Body, SubjectSet};
 use crate::spatial::{xy, Point};
 use atlas_catalogue::Closed;
 use atlas_chance::profile::{shape, Character, Course, Fence, Realization, Setting, Stretch};
-use atlas_map::{spatial::SpatialKernel, Bounds, Geometry, Position};
+use atlas_map::{regions::polygon, spatial::SpatialKernel, Bounds, Geometry, Id, Position};
+use serde::{de::DeserializeOwned, Serialize};
 use std::sync::Arc;
 
-/// Where a refined map shapes rims: its frame, and the parent's finest length there.
+/// Where a refined map shapes landform outlines: its frame, and the parent's finest length there.
 #[derive(Clone, Copy, Debug)]
 pub struct Refinement {
     pub frame: Bounds,
     pub parent_finest_m: f64,
 }
 
+/// Shape an unclosed anticlockwise base `ring` in `[finest, coarsest]` using `character`.
+/// If `coarsest < 2. * finest`, returns the closed base ring unchanged.
+pub(super) fn shape_closed_ring(
+    ring: &[Point],
+    character: &Character,
+    world_seed: u64,
+    id: Id,
+    bearing: f64,
+    (finest, coarsest): (f64, f64),
+    domain_tag: &str,
+) -> Geometry {
+    shape_closed_ring_oriented(
+        ring,
+        character,
+        world_seed,
+        id,
+        bearing,
+        (finest, coarsest),
+        domain_tag,
+        false,
+    )
+}
+
+/// Shape an unclosed base `ring`, with `hollow = true` keeping surrounding ground on the left
+/// (clockwise ring before shaping, reversed back to anticlockwise exterior + clockwise interior
+/// holes afterward, as for a collapse pit).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Ring shaper takes base points, character, seed, feature identity, grain bearing, scale band, purpose tag, and hollow polarity"
+)]
+pub(super) fn shape_closed_ring_oriented(
+    ring: &[Point],
+    character: &Character,
+    world_seed: u64,
+    id: Id,
+    bearing: f64,
+    (finest, coarsest): (f64, f64),
+    domain_tag: &str,
+    hollow: bool,
+) -> Geometry {
+    let mut pts = ring.to_vec();
+    if pts.len() > 1 && pts.first() == pts.last() {
+        pts.pop();
+    }
+    if pts.len() < 3 {
+        return Geometry::Polygon {
+            coordinates: vec![close(pts)],
+        };
+    }
+    if (signed_area(&pts) < 0.) != hollow {
+        pts.reverse();
+    }
+    if coarsest < 2. * finest || finest <= 0. {
+        if hollow {
+            pts.reverse();
+        }
+        return Geometry::Polygon {
+            coordinates: vec![close(pts)],
+        };
+    }
+    let char_tag = format!("{domain_tag}.character");
+    let field_tag = format!("{domain_tag}.field");
+    let realization =
+        Realization::new(Chance::for_seed(world_seed, &char_tag).about(&id.to_bytes()));
+    let courses = [Course {
+        stretches: vec![Stretch {
+            from: 0.,
+            to: length(&pts, true),
+            character,
+            realization,
+            grain: Some(bearing),
+        }],
+        points: pts,
+        closed: true,
+    }];
+    let setting = Setting {
+        finest,
+        coarsest,
+        blend: coarsest,
+        field: Chance::for_seed(world_seed, &field_tag).about(&id.to_bytes()),
+    };
+    let shaped = shape(&courses, &[], &setting);
+    let mut main = shaped.courses.into_iter().next().unwrap_or_default();
+    if hollow {
+        main.reverse();
+        let mut rings = vec![close(main)];
+        for mut body in shaped.bodies {
+            body.ring.reverse();
+            rings.push(close(body.ring));
+        }
+        return Geometry::Polygon { coordinates: rings };
+    }
+    let mut polys = vec![vec![close(main)]];
+    for body in shaped.bodies {
+        polys.push(vec![close(body.ring)]);
+    }
+    if polys.len() == 1 {
+        Geometry::Polygon {
+            coordinates: polys.pop().unwrap_or_default(),
+        }
+    } else {
+        Geometry::MultiPolygon { coordinates: polys }
+    }
+}
+
+/// Smooth anticlockwise base ring buffered around a polyline `spine` by `half_width_m` and
+/// resampled to `step_m` so the profile shaper adds every detail below `half_width_m`.
+pub(super) fn corridor_ring(
+    k: &dyn SpatialKernel,
+    spine: &[Point],
+    half_width_m: f64,
+    step_m: f64,
+) -> Result<Option<Vec<Point>>, String> {
+    if spine.len() < 2 || half_width_m <= 0. {
+        return Ok(None);
+    }
+    let line = Geometry::LineString {
+        coordinates: spine.iter().copied().map(Position::XY).collect(),
+    };
+    let Some(buffered) = k.buffer(&line, half_width_m)?.and_then(polygon) else {
+        return Ok(None);
+    };
+    let parts = polygons(&buffered)?;
+    let Some(best_ring) = parts
+        .iter()
+        .filter_map(|p| p.first())
+        .max_by(|a, b| {
+            let pa: Vec<Point> = a.iter().map(|&q| xy(q)).collect();
+            let pb: Vec<Point> = b.iter().map(|&q| xy(q)).collect();
+            signed_area(&pa)
+                .abs()
+                .total_cmp(&signed_area(&pb).abs())
+        })
+    else {
+        return Ok(None);
+    };
+    let mut pts: Vec<Point> = best_ring.iter().map(|&q| xy(q)).collect();
+    if pts.len() > 1 && pts.first() == pts.last() {
+        pts.pop();
+    }
+    if pts.len() < 3 {
+        return Ok(None);
+    }
+    if signed_area(&pts) < 0. {
+        pts.reverse();
+    }
+    Ok(Some(resample_closed_ring(&pts, step_m.max(2.))))
+}
+
+fn resample_closed_ring(ring: &[Point], step_m: f64) -> Vec<Point> {
+    let n = ring.len();
+    if n < 3 {
+        return ring.to_vec();
+    }
+    let mut out = Vec::new();
+    for i in 0..n {
+        let a = ring[i];
+        let b = ring[(i + 1) % n];
+        let d = (b[0] - a[0]).hypot(b[1] - a[1]);
+        let segs = ((d / step_m).ceil() as usize).clamp(1, 256);
+        for s in 0..segs {
+            let t = s as f64 / segs as f64;
+            out.push([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])]);
+        }
+    }
+    out
+}
+
 impl Landforms {
-    /// Shape every platform's outline by its rim form, at lengths from `finest_m` up to
-    /// the rim's coarsest, or up to the parent's finest where `refinement` is given.
+    /// Shape every profile-backed landform outline (`RIM_FORMS`, `MOUNTAIN_FORMS`,
+    /// `EDIFICE_FORMS`, `CRATER_FORMS`) at lengths from `finest_m` up to its coarsest length,
+    /// or up to the parent's finest length where `refinement` is given.
     pub fn shape_rims(
         &mut self,
         k: &dyn SpatialKernel,
@@ -34,76 +209,240 @@ impl Landforms {
         finest_m: f64,
         refinement: Option<Refinement>,
     ) -> Result<(), String> {
-        let characters: Vec<Character> = RimForm::ALL
+        let rim_chars: Vec<Character> = RimForm::ALL
             .iter()
             .map(|f| f.item().character(1.))
             .collect();
+        let mountain_chars: Vec<Character> = MountainForm::ALL
+            .iter()
+            .map(|f| f.item().character(1.))
+            .collect();
+        let edifice_chars: Vec<Character> = EdificeForm::ALL
+            .iter()
+            .map(|f| f.item().character(1.))
+            .collect();
+        let crater_chars: Vec<Character> = CraterForm::ALL
+            .iter()
+            .map(|f| f.item().character(1.))
+            .collect();
+
+        let mut updated_bodies: Vec<(Id, Geometry, f64)> = Vec::new();
+
         for form in &mut self.forms {
-            let Some(Framework::Platform {
-                outline,
-                bounds,
-                rim: Some(rim),
-                ..
-            }) = &form.framework
-            else {
-                continue;
-            };
             if form.pinned {
                 continue;
             }
+            let spec: Option<(&Geometry, Bounds, f64, &Character, &'static str, bool)> =
+                match &form.framework {
+                    Some(Framework::Platform {
+                        outline,
+                        bounds,
+                        rim: Some(rim),
+                        ..
+                    }) => Some((
+                        outline,
+                        *bounds,
+                        rim.coarsest_m,
+                        &rim_chars[rim.form.ordinal()],
+                        "landform.rim",
+                        false,
+                    )),
+                    Some(Framework::Orogen {
+                        outline,
+                        bounds,
+                        form: mf,
+                        coarsest_m,
+                        ..
+                    }) => Some((
+                        outline,
+                        *bounds,
+                        *coarsest_m,
+                        &mountain_chars[mf.ordinal()],
+                        "orogen.mountain",
+                        false,
+                    )),
+                    Some(Framework::Edifice {
+                        outline: Some(outline),
+                        bounds: Some(bounds),
+                        form: Some(ef),
+                        coarsest_m,
+                        ..
+                    }) => Some((
+                        outline,
+                        *bounds,
+                        *coarsest_m,
+                        &edifice_chars[ef.ordinal()],
+                        "volcanic.edifice",
+                        form.kind == Shape::Crater,
+                    )),
+                    Some(Framework::Impact {
+                        outline: Some(outline),
+                        bounds: Some(bounds),
+                        crater_form: Some(cf),
+                        coarsest_m,
+                        ..
+                    }) => Some((
+                        outline,
+                        *bounds,
+                        *coarsest_m,
+                        &crater_chars[cf.ordinal()],
+                        "impact.crater",
+                        false,
+                    )),
+                    _ => None,
+                };
+            let Some((outline, bounds, raw_coarsest, character, tag, hollow)) = spec else {
+                continue;
+            };
             let coarsest =
-                refinement.map_or(rim.coarsest_m, |r| r.parent_finest_m.min(rim.coarsest_m));
-            // Shaping needs at least one octave between the finest length and the
-            // coarsest.
+                refinement.map_or(raw_coarsest, |r| r.parent_finest_m.min(raw_coarsest));
             if coarsest < 2. * finest_m {
                 continue;
             }
             let near = refinement.map(|r| grow(r.frame, coarsest));
-            if near.is_some_and(|n| !overlaps(n, *bounds)) {
+            if near.is_some_and(|n| !overlaps(n, bounds)) {
                 continue;
             }
             let shaped = shape_outline(
                 outline,
                 &Rimmed {
                     form,
-                    character: &characters[rim.form as usize],
+                    character,
                     world_seed,
+                    tag,
+                    hollow,
                 },
                 (finest_m, coarsest),
                 near,
             );
             let Some(shaped) = shaped else { continue };
             let shaped_bounds = k.bounds(&shaped)?;
-            let form = Arc::make_mut(form);
-            if let Some(Framework::Platform {
-                outline, bounds, ..
-            }) = &mut form.framework
-            {
-                *outline = shaped;
-                *bounds = shaped_bounds;
+            let id = form.id;
+            let width = form.width;
+            let linear = form.kind.linear();
+            let form_mut = Arc::make_mut(form);
+            match &mut form_mut.framework {
+                Some(Framework::Platform {
+                    outline, bounds, ..
+                })
+                | Some(Framework::Orogen {
+                    outline, bounds, ..
+                }) => {
+                    *outline = shaped.clone();
+                    *bounds = shaped_bounds;
+                }
+                Some(Framework::Edifice {
+                    outline, bounds, ..
+                })
+                | Some(Framework::Impact {
+                    outline, bounds, ..
+                }) => {
+                    *outline = Some(shaped.clone());
+                    *bounds = Some(shaped_bounds);
+                }
+                _ => {}
             }
+            updated_bodies.push((id, shaped, if linear { width } else { width * 0.5 }));
+        }
+
+        if !updated_bodies.is_empty() {
+            sync_subject_bodies(&mut self.orogens, &updated_bodies, true);
+            sync_subject_bodies(&mut self.escarpments, &updated_bodies, false);
+            sync_subject_bodies(&mut self.volcanics, &updated_bodies, false);
+            sync_subject_bodies(&mut self.impacts, &updated_bodies, false);
         }
         Ok(())
     }
+
+    /// Synchronize inherited subject `Body` footprints with any refined `Form` outlines in `self.forms`.
+    pub fn sync_subject_outlines(&mut self) {
+        let mut updates = Vec::new();
+        for f in &self.forms {
+            let outline = match &f.framework {
+                Some(Framework::Platform { outline, .. } | Framework::Orogen { outline, .. }) => {
+                    Some(outline.clone())
+                }
+                Some(
+                    Framework::Edifice {
+                        outline: Some(outline),
+                        ..
+                    }
+                    | Framework::Impact {
+                        outline: Some(outline),
+                        ..
+                    },
+                ) => Some(outline.clone()),
+                _ => None,
+            };
+            if let Some(g) = outline {
+                let r = if f.kind.linear() {
+                    f.width
+                } else {
+                    f.width * 0.5
+                };
+                updates.push((f.id, g, r));
+            }
+        }
+        if !updates.is_empty() {
+            sync_subject_bodies(&mut self.orogens, &updates, true);
+            sync_subject_bodies(&mut self.escarpments, &updates, false);
+            sync_subject_bodies(&mut self.volcanics, &updates, false);
+            sync_subject_bodies(&mut self.impacts, &updates, false);
+        }
+    }
 }
 
-/// A platform whose outline is shaped, and the draws it is shaped with.
+fn sync_subject_bodies<D>(
+    set: &mut SubjectSet<D>,
+    updates: &[(Id, Geometry, f64)],
+    keep_linear_geometry: bool,
+) where
+    D: Clone + Serialize + DeserializeOwned + Send + Sync + 'static,
+{
+    if set.is_empty() {
+        return;
+    }
+    let Ok(mut subjects) = set.all() else {
+        return;
+    };
+    let mut changed = false;
+    for s in &mut subjects {
+        if let Some((_, geom, r)) = updates.iter().find(|(id, _, _)| *id == s.place_id) {
+            let radius = s.roles.body.as_ref().map_or(*r, |b| b.characteristic_m);
+            s.roles.body = Some(Body::new(geom.clone(), radius));
+            if !keep_linear_geometry
+                || matches!(
+                    s.geometry,
+                    Geometry::Polygon { .. } | Geometry::MultiPolygon { .. }
+                )
+            {
+                s.geometry = geom.clone();
+            }
+            changed = true;
+        }
+    }
+    if changed {
+        *set = SubjectSet::from_subjects(subjects);
+    }
+}
+
+/// A landform whose outline is shaped, and the draws it is shaped with.
 struct Rimmed<'a> {
     form: &'a Form,
     character: &'a Character,
     world_seed: u64,
+    tag: &'static str,
+    hollow: bool,
 }
 
 /// One ring of the outline, its points without the closing repeat, kept with the
-/// platform on its left.
+/// standing ground on its left.
 struct Ring {
     points: Vec<Point>,
-    /// The runs of the ring shaped, as first index and count; one run of every point is
-    /// the whole ring.
     runs: Vec<(usize, usize)>,
 }
 
-/// The outline shaped by its rim, or `None` where nothing of it lies near the frame.
+/// The outline shaped by its character, or `None` where nothing of it lies near the frame.
 fn shape_outline(
     outline: &Geometry,
     rimmed: &Rimmed<'_>,
@@ -119,9 +458,8 @@ fn shape_outline(
             if points.len() > 1 && points.first() == points.last() {
                 points.pop();
             }
-            // The exterior runs anticlockwise and the holes clockwise, so the platform
-            // lies on the left of each.
-            if (signed_area(&points) > 0.) != (i == 0) {
+            let want_positive = if rimmed.hollow { i != 0 } else { i == 0 };
+            if (signed_area(&points) > 0.) != want_positive {
                 points.reverse();
             }
             let runs = runs_near(&points, near);
@@ -134,9 +472,10 @@ fn shape_outline(
     }
     let mut courses = Vec::new();
     let mut fences = Vec::new();
+    let char_tag = format!("{}.character", rimmed.tag);
+    let field_tag = format!("{}.field", rimmed.tag);
     let realization = Realization::new(
-        Chance::for_seed(rimmed.world_seed, "landform.rim.character")
-            .about(&rimmed.form.id.to_bytes()),
+        Chance::for_seed(rimmed.world_seed, &char_tag).about(&rimmed.form.id.to_bytes()),
     );
     for ring in rings.iter().flatten() {
         let n = ring.points.len();
@@ -166,11 +505,25 @@ fn shape_outline(
         finest,
         coarsest,
         blend: coarsest,
-        field: Chance::for_seed(rimmed.world_seed, "landform.rim.field")
-            .about(&rimmed.form.id.to_bytes()),
+        field: Chance::for_seed(rimmed.world_seed, &field_tag).about(&rimmed.form.id.to_bytes()),
     };
     let shaped = shape(&courses, &fences, &setting);
     let mut next = shaped.courses.into_iter();
+    if rimmed.hollow {
+        let mut out_rings: Vec<Vec<Position>> = Vec::new();
+        for ring in rings.iter().flatten() {
+            let mut pts = splice(ring, &mut next);
+            pts.reverse();
+            out_rings.push(close(pts));
+        }
+        for mut body in shaped.bodies {
+            body.ring.reverse();
+            out_rings.push(close(body.ring));
+        }
+        return Some(Geometry::Polygon {
+            coordinates: out_rings,
+        });
+    }
     let mut polygons: Vec<Vec<Vec<Position>>> = Vec::new();
     for part in &rings {
         let mut out = Vec::with_capacity(part.len());
@@ -193,9 +546,6 @@ fn shape_outline(
     })
 }
 
-/// The runs of a ring that lie within `near`, as first index and count, each reaching one
-/// point beyond on either side so its fixed ends lie outside. With no bound, or with every
-/// point within it, the whole ring is one run.
 fn runs_near(points: &[Point], near: Option<Bounds>) -> Vec<(usize, usize)> {
     let n = points.len();
     if n < 3 {
@@ -230,7 +580,6 @@ fn runs_near(points: &[Point], near: Option<Bounds>) -> Vec<(usize, usize)> {
     runs
 }
 
-/// The stretches of a ring between its runs, sharing their end points.
 fn between(n: usize, runs: &[(usize, usize)]) -> Vec<(usize, usize)> {
     if runs.is_empty() || runs[0].1 >= n {
         return vec![];
@@ -249,7 +598,6 @@ fn between(n: usize, runs: &[(usize, usize)]) -> Vec<(usize, usize)> {
     out
 }
 
-/// A ring with its runs replaced by their shaped courses, taken in order from `next`.
 fn splice(ring: &Ring, next: &mut impl Iterator<Item = Vec<Point>>) -> Vec<Point> {
     let n = ring.points.len();
     if ring.runs.is_empty() {
@@ -399,11 +747,8 @@ mod tests {
         let sag = shaped(RimForm::SagRim);
         let square = 4. * SIDE;
         let (c, s) = (perimeter(&canyon[0][0]), perimeter(&sag[0][0]));
-        // Canyons cut back into the plateau lengthen its rim far more than the gentle
-        // valleys of a sag rim do.
         assert!(s > square * 1.05, "a sag rim is shaped too: {s:.0} m");
         assert!(c > s * 1.3, "canyon rim {c:.0} m against sag rim {s:.0} m");
-        // A breakaway leaves outliers standing beyond the rim; a sag rim leaves none.
         assert!(mesa.len() > 3, "{} parts of the mesa rim", mesa.len());
         assert_eq!(sag.len(), 1);
     }
@@ -428,7 +773,6 @@ mod tests {
             )
             .unwrap();
         let after = outline(&region);
-        // Splicing may start the ring elsewhere, so compare the far points in order.
         let far = |rings: &Vec<Vec<Vec<Point>>>| -> Vec<Point> {
             let mut points: Vec<Point> = rings[0][0]
                 .iter()
@@ -450,11 +794,6 @@ mod tests {
                 .filter(|p| p[0] > frame.0 && p[0] < frame.2 && p[1] > frame.1 && p[1] < frame.3)
                 .count()
         };
-        assert!(
-            within(&after) > 4 * within(&before),
-            "{} points near the region before, {} after",
-            within(&before),
-            within(&after)
-        );
+        assert!(within(&after) > 4 * within(&before));
     }
 }

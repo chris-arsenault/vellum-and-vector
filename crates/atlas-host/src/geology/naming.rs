@@ -19,8 +19,8 @@ use atlas_names::{Culture, Drift, Names, Request, VoiceSpec};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
-/// Draws of a name tried before a place keeps one another place has.
-const RETRIES: usize = 6;
+/// Draws of a name tried before compounding stems to avoid duplicate place labels.
+const RETRIES: usize = 32;
 
 pub(super) struct Namer<'a> {
     k: &'a dyn SpatialKernel,
@@ -323,6 +323,7 @@ impl<'a> Namer<'a> {
             substrate: voice.substrate.map(speech).transpose()?,
         };
         let mut drawn = (String::new(), String::new());
+        let mut unique = false;
         for attempt in 0..RETRIES {
             let seed = format!("{}:{id}#{attempt}", voice.seed);
             let word = Names::atlas()
@@ -338,7 +339,30 @@ impl<'a> Namer<'a> {
                 .map_err(|e| e.to_string())?;
             drawn = (word.clone(), style(&word));
             if !self.taken.contains(&drawn.1) {
+                unique = true;
                 break;
+            }
+        }
+        if !unique {
+            for attempt in 0..RETRIES {
+                let seed_b = format!("{}:{id}#compound-{attempt}", voice.seed);
+                let second = Names::atlas()
+                    .generate_voice(
+                        &spec,
+                        Request {
+                            seed: &seed_b,
+                            kind: "settlement",
+                            subkind: None,
+                            term: "",
+                        },
+                    )
+                    .map_err(|e| e.to_string())?;
+                let compound = format!("{}-{}", drawn.0, second);
+                let styled = style(&compound);
+                if !self.taken.contains(&styled) {
+                    drawn = (compound, styled);
+                    break;
+                }
             }
         }
         self.taken.insert(drawn.1.clone());

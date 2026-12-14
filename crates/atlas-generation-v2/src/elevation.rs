@@ -567,13 +567,14 @@ pub struct Evaluator<'a> {
     envelopes: BoundsIndex,
     nearby: RefCell<Vec<usize>>,
     ridges: Vec<LineIndex>,
-    platforms: Vec<Option<Platform>>,
+    form_fields: crate::landforms::fields::LandformFields,
     grades: Vec<Platform>,
     relief: relief::Relief,
     seafloor: Option<Seafloor>,
     parent: Option<Box<Evaluator<'a>>>,
     replaced_envelopes: BoundsIndex,
     replaced_ridges: Vec<LineIndex>,
+    replaced_fields: Option<crate::landforms::fields::LandformFields>,
     changed_forms: Vec<bool>,
     replaced_forms: Vec<bool>,
 }
@@ -736,11 +737,6 @@ struct Platform {
     interior: std::rc::Rc<dyn atlas_map::spatial::AreaMask>,
     boundary: LineIndex,
 }
-struct PlatformGrade {
-    weight: f64,
-    level: f64,
-    fill: Option<f64>,
-}
 impl Platform {
     fn new(k: &dyn SpatialKernel, outline: &atlas_map::Geometry) -> Result<Self, String> {
         let mut lines = vec![];
@@ -754,52 +750,6 @@ impl Platform {
             interior: k.prepare_area(outline)?,
             boundary: LineIndex::new(lines),
         })
-    }
-    fn level(
-        &self,
-        f: &crate::landforms::Form,
-        p: Point,
-        base: f64,
-    ) -> Result<Option<PlatformGrade>, String> {
-        let Some(Framework::Platform {
-            shoulder,
-            tilt,
-            steps,
-            fill_metres,
-            ..
-        }) = &f.framework
-        else {
-            return Ok(None);
-        };
-        let inward = self.inward(p)?;
-        if inward <= 0. {
-            return Ok(None);
-        }
-        // The rim starts a little inside the outline, which the rim form has shaped.
-        let rim_offset = shoulder * 0.18;
-        let w = smooth((inward - rim_offset) / (shoulder * 0.64).max(1.));
-        if w == 0. {
-            return Ok(None);
-        }
-        let (s, c) = f.bearing.sin_cos();
-        let along = ((p[0] - f.center[0]) * c + (p[1] - f.center[1]) * s) / f.length;
-        let grade = tilt * along.clamp(-2., 2.) * f.height;
-        let floor = if matches!(f.kind, Shape::Plateau | Shape::LavaPlateau) {
-            220. + f.height + grade
-        } else {
-            36. + grade.abs() * 0.25
-        };
-        let w = if *steps > 1. {
-            (w * steps).floor() / steps * 0.25 + w * 0.75
-        } else {
-            w
-        };
-        let target = mix(base, floor, w);
-        Ok(Some(PlatformGrade {
-            weight: w,
-            level: target,
-            fill: (f.kind == Shape::Basin).then_some(*fill_metres),
-        }))
     }
     fn inward(&self, p: Point) -> Result<f64, String> {
         if !self.interior.covers(&atlas_map::Geometry::Point {
@@ -870,7 +820,7 @@ impl BeltRelief {
             let folds = terrain
                 .coordinates()
                 .sample(p, |q| self.folded_rock.sample(q, fidelity));
-            (collision + 0.55 * arc) * (360. + 780. * terrain.roughness * folds) + 370. * rift_flank
+            (collision + 0.45 * arc) * (145. + 265. * terrain.roughness * folds) + 240. * rift_flank
                 - 520. * rift_floor
         }
     }
@@ -1316,17 +1266,12 @@ impl Terrain {
                 f.ridge_index()
             })
             .collect();
-        let platforms = self
-            .forms
-            .forms
-            .iter()
-            .map(|f| match &f.framework {
-                Some(Framework::Platform { outline, .. }) => {
-                    Platform::new(kernel, outline).map(Some)
-                }
-                _ => Ok(None),
-            })
-            .collect::<Result<_, _>>()?;
+        let form_fields = crate::landforms::fields::LandformFields::new(
+            kernel,
+            self.seed,
+            self.frame,
+            &self.forms.forms,
+        )?;
         let parent_source = parent
             .as_ref()
             .map(|p| &p.source)
@@ -1362,11 +1307,20 @@ impl Terrain {
         };
         let mut replaced_envelopes = BoundsIndex::default();
         let mut replaced_ridges = Vec::new();
+        let mut replaced_fields = None;
         if self.local && parent.is_none() {
             if let Some(baked) = &self.baked_parent {
                 for f in &baked.replaced_forms {
                     replaced_envelopes.push(f.support());
                     replaced_ridges.push(f.ridge_index());
+                }
+                if !baked.replaced_forms.is_empty() {
+                    replaced_fields = Some(crate::landforms::fields::LandformFields::new(
+                        kernel,
+                        self.seed,
+                        self.frame,
+                        &baked.replaced_forms,
+                    )?);
                 }
             }
         }
@@ -1396,12 +1350,13 @@ impl Terrain {
             envelopes,
             nearby: RefCell::default(),
             ridges,
-            platforms,
+            form_fields,
             relief,
             seafloor,
             parent,
             replaced_envelopes,
             replaced_ridges,
+            replaced_fields,
             changed_forms,
             replaced_forms,
         })
@@ -1426,6 +1381,7 @@ impl Evaluator<'_> {
         let mut parasitic_crest: f64 = 0.;
         let mut excavation: f64 = 0.;
         let mut pin = None;
+        let world = self.source.coordinates();
         for &i in nearby.iter() {
             let f = &self.source.forms.forms[i];
             let ocean = matches!(
@@ -1439,12 +1395,14 @@ impl Evaluator<'_> {
             if marine != ocean && !matches!(f.kind, Shape::Seamount | Shape::Crater) {
                 continue;
             }
-            if let Some(zone) = &self.platforms[i] {
-                let Some(PlatformGrade {
+            if self.form_fields.has_platform(i, f) {
+                let Some(crate::landforms::fields::PlatformEval {
                     weight: w,
                     level: target,
                     fill,
-                }) = zone.level(f, p, base)?
+                }) = self
+                    .form_fields
+                    .evaluate_platform(i, f, world, p, base, fidelity)?
                 else {
                     continue;
                 };
@@ -1458,7 +1416,9 @@ impl Evaluator<'_> {
                 }
                 continue;
             }
-            let h = f.sample_profile(p, &self.ridges[i], fidelity);
+            let h = self
+                .form_fields
+                .evaluate_relief(i, f, &self.ridges[i], world, p, fidelity)?;
             if f.pinned && h != 0. {
                 pin = Some(base + h);
             }
@@ -1482,6 +1442,7 @@ impl Evaluator<'_> {
         let mut nearby = self.nearby.borrow_mut();
         self.envelopes
             .query_into(Bounds(p[0], p[1], p[0], p[1]), &mut nearby);
+        let world = self.source.coordinates();
         let mut crest: f64 = 0.;
         let mut parasitic_crest: f64 = 0.;
         let mut excavation: f64 = 0.;
@@ -1490,7 +1451,17 @@ impl Evaluator<'_> {
                 continue;
             }
             let f = &self.source.forms.forms[i];
-            let h = f.sample_profile(p, &self.ridges[i], fidelity);
+            let h = if self.form_fields.has_platform(i, f) {
+                self.form_fields
+                    .evaluate_platform(i, f, world, p, 0., fidelity)
+                    .ok()
+                    .flatten()
+                    .map_or(0., |pe| pe.level)
+            } else {
+                self.form_fields
+                    .evaluate_relief(i, f, &self.ridges[i], world, p, fidelity)
+                    .unwrap_or(0.)
+            };
             if matches!(f.kind, Shape::CinderCone | Shape::Crater | Shape::Outcrop) {
                 parasitic_crest = parasitic_crest.max(h);
             } else {
@@ -1510,10 +1481,22 @@ impl Evaluator<'_> {
         let mut nearby = self.nearby.borrow_mut();
         self.replaced_envelopes
             .query_into(Bounds(p[0], p[1], p[0], p[1]), &mut nearby);
+        let world = self.source.coordinates();
         let mut crest: f64 = 0.;
         let mut excavation: f64 = 0.;
         for &i in nearby.iter() {
-            let h = baked.replaced_forms[i].sample_profile(p, &self.replaced_ridges[i], fidelity);
+            let f = &baked.replaced_forms[i];
+            let h = match &self.replaced_fields {
+                Some(fields) if fields.has_platform(i, f) => fields
+                    .evaluate_platform(i, f, world, p, 0., fidelity)
+                    .ok()
+                    .flatten()
+                    .map_or(0., |pe| pe.level),
+                Some(fields) => fields
+                    .evaluate_relief(i, f, &self.replaced_ridges[i], world, p, fidelity)
+                    .unwrap_or(0.),
+                None => f.sample_profile(p, &self.replaced_ridges[i], fidelity),
+            };
             crest = crest.max(h);
             excavation = excavation.min(h);
         }

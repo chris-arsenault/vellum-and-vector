@@ -1019,6 +1019,391 @@ fn scoria(b: &mut Builder, span: &Span) {
     }
 }
 
+// Mountain-front and seafloor-belt teachers keep the standing range (or trench trough) to
+// the north and the foreland (or abyssal plain) to the south.
+
+/// Alpine: U-shaped glacial troughs at broader lengths, nested cirque amphitheatres biting
+/// into headwalls and arête spurs at finer lengths, and glaciated bastion knolls off trough
+/// mouths.
+fn alpine(b: &mut Builder, span: &Span) {
+    let mut l = span.broadest;
+    while l >= span.finest {
+        let (mut cuts, mut spurs, mut bastions) = (Vec::new(), Vec::new(), Vec::new());
+        if l >= 4. * span.finest {
+            for s in b.shore_points(b.count(2.8 * l)) {
+                let inland = seaward(&s) + PI + b.between(-0.22, 0.22);
+                let run = Run {
+                    steps: 3,
+                    step: 0.52 * l * b.between(0.85, 1.15),
+                    width: 0.36 * l,
+                    taper: 0.72,
+                    turn: 0.16,
+                };
+                cuts.extend(tapering_run(b, at(s.p, s.sea, 0.08 * l), inland, run));
+                if b.unit() < 0.35 {
+                    let out = at(s.p, s.sea, l * b.between(0.45, 0.95));
+                    bastions.push(ellipse(
+                        out,
+                        0.42 * l,
+                        0.26 * l,
+                        seaward(&s) + b.between(-0.3, 0.3),
+                    ));
+                }
+            }
+        }
+        for s in b.shore_points(b.count(1.6 * l)) {
+            let r = 0.38 * l * b.between(0.75, 1.25);
+            cuts.push(ellipse(
+                at(s.p, s.sea, -0.35 * r),
+                1.7 * r,
+                1.9 * r,
+                seaward(&s),
+            ));
+        }
+        for s in b.shore_points(b.count(3.4 * l)) {
+            let out = seaward(&s) + b.between(-0.25, 0.25);
+            let run = Run {
+                steps: 2,
+                step: 0.38 * l,
+                width: 0.28 * l,
+                taper: 0.28,
+                turn: 0.15,
+            };
+            spurs.extend(tapering_run(b, at(s.p, s.sea, -0.06 * l), out, run));
+        }
+        b.overlay(cuts, Overlay::Difference);
+        b.overlay(spurs, Overlay::Union);
+        b.drop_smaller(2.5 * l * l);
+        b.overlay(bastions, Overlay::Union);
+        l /= 2.;
+    }
+}
+
+/// Cordillera: headward branching fluvial V-canyons separating dendritic tapering ridge spurs,
+/// with occasional piedmont foothill ridges standing beyond the front.
+fn cordillera(b: &mut Builder, span: &Span) {
+    let mut l = span.broadest;
+    while l >= span.finest {
+        let (mut cuts, mut spurs, mut foothills) = (Vec::new(), Vec::new(), Vec::new());
+        for s in b.shore_points(b.count(2.6 * l)) {
+            let inland = seaward(&s) + PI + b.between(-0.35, 0.35);
+            let run = Run {
+                steps: 3,
+                step: 0.55 * l * b.between(0.8, 1.2),
+                width: 0.28 * l,
+                taper: 0.32,
+                turn: 0.32,
+            };
+            cuts.extend(tapering_run(b, at(s.p, s.sea, 0.08 * l), inland, run));
+        }
+        for s in b.shore_points(b.count(3.2 * l)) {
+            let out = seaward(&s) + b.between(-0.3, 0.3);
+            let run = Run {
+                steps: 2,
+                step: 0.42 * l * b.between(0.85, 1.15),
+                width: 0.32 * l,
+                taper: 0.38,
+                turn: 0.24,
+            };
+            spurs.extend(tapering_run(b, at(s.p, s.sea, -0.08 * l), out, run));
+            if b.unit() < 0.22 && l >= 4. * span.finest {
+                let p = at(s.p, s.sea, l * b.between(0.75, 1.35));
+                foothills.push(ellipse(p, 0.55 * l, 0.28 * l, out + b.between(-0.35, 0.35)));
+            }
+        }
+        b.overlay(cuts, Overlay::Difference);
+        b.overlay(spurs, Overlay::Union);
+        b.drop_smaller(3. * l * l);
+        b.overlay(foothills, Overlay::Union);
+        l /= 2.;
+    }
+}
+
+/// Fault-block: straight fault-faceted range-front blocks stepped en echelon along strike,
+/// notched by short steep wineglass canyons, with narrow fault-sliver blocks along the foot.
+fn fault_block(b: &mut Builder, span: &Span) {
+    let mut l = span.broadest;
+    while l >= span.finest {
+        let (mut steps, mut notches, mut slivers) = (Vec::new(), Vec::new(), Vec::new());
+        if l >= 4. * span.finest {
+            for s in b.shore_points(b.count(3.5 * l)) {
+                let strike = [-s.sea[1], s.sea[0]];
+                steps.push(parallelogram(
+                    at(s.p, s.sea, 0.14 * l),
+                    strike,
+                    1.25 * l * b.between(0.75, 1.25),
+                    s.sea,
+                    0.28 * l,
+                ));
+                if b.unit() < 0.28 {
+                    let strike_angle = strike[1].atan2(strike[0]);
+                    slivers.push(ellipse(
+                        at(s.p, s.sea, 0.65 * l),
+                        0.75 * l,
+                        0.24 * l,
+                        strike_angle + b.between(-0.12, 0.12),
+                    ));
+                }
+            }
+        }
+        for s in b.shore_points(b.count(2.2 * l)) {
+            let inland = seaward(&s) + PI + b.between(-0.12, 0.12);
+            let run = Run {
+                steps: 2,
+                step: 0.34 * l * b.between(0.8, 1.15),
+                width: 0.20 * l,
+                taper: 0.26,
+                turn: 0.08,
+            };
+            notches.extend(tapering_run(b, at(s.p, s.sea, 0.06 * l), inland, run));
+        }
+        b.overlay(steps, Overlay::Union);
+        b.overlay(notches, Overlay::Difference);
+        b.drop_smaller(2. * l * l);
+        b.overlay(slivers, Overlay::Union);
+        l /= 2.;
+    }
+}
+
+/// Fold-belt: plunging en-echelon anticlinal ridge noses and synclinal coves aligned tightly
+/// with the strike, occasional narrow cross-strike water gaps, and long parallel hogback
+/// outliers standing before the front.
+fn fold_belt(b: &mut Builder, span: &Span) {
+    let mut l = span.broadest;
+    while l >= span.finest {
+        let (mut noses, mut coves, mut hogbacks) = (Vec::new(), Vec::new(), Vec::new());
+        for s in b.shore_points(b.count(1.8 * l)) {
+            let strike = s.sea[0].atan2(-s.sea[1]);
+            let plunge = strike + b.between(-0.22, 0.22);
+            noses.push(ellipse(
+                at(s.p, s.sea, 0.16 * l),
+                1.55 * l * b.between(0.8, 1.25),
+                0.34 * l,
+                plunge,
+            ));
+            if b.unit() < 0.35 && l >= 2. * span.finest {
+                let off = at(s.p, s.sea, l * b.between(0.48, 0.95));
+                hogbacks.push(ellipse(
+                    off,
+                    1.15 * l * b.between(0.75, 1.2),
+                    0.24 * l,
+                    strike + b.between(-0.1, 0.1),
+                ));
+            }
+        }
+        for s in b.shore_points(b.count(2.4 * l)) {
+            let strike = s.sea[0].atan2(-s.sea[1]);
+            coves.push(ellipse(
+                at(s.p, s.sea, -0.14 * l),
+                1.35 * l * b.between(0.8, 1.2),
+                0.30 * l,
+                strike + b.between(-0.2, 0.2),
+            ));
+        }
+        b.overlay(noses, Overlay::Union);
+        b.overlay(coves, Overlay::Difference);
+        b.drop_smaller(1.5 * l * l);
+        b.overlay(hogbacks, Overlay::Union);
+        l /= 2.;
+    }
+}
+
+/// Massif: broad shallow drainage bights and gently rounded swells on a worn shield uplift,
+/// with scattered rounded monadnock tors off the piedmont.
+fn massif(b: &mut Builder, span: &Span) {
+    let mut l = span.broadest;
+    while l >= span.finest {
+        let (mut swells, mut bights, mut tors) = (Vec::new(), Vec::new(), Vec::new());
+        for s in b.shore_points(b.count(4.5 * l)) {
+            let r = 0.42 * l * b.between(0.8, 1.2);
+            swells.push(ellipse(at(s.p, s.sea, 0.22 * r), 2.1 * r, 1.5 * r, seaward(&s)));
+        }
+        for s in b.shore_points(b.count(4.5 * l)) {
+            let r = 0.38 * l * b.between(0.8, 1.2);
+            bights.push(ellipse(at(s.p, s.sea, -0.22 * r), 2.0 * r, 1.4 * r, seaward(&s)));
+            if b.unit() < 0.28 && l >= 2. * span.finest {
+                let p = at(s.p, s.sea, l * b.between(0.55, 1.25));
+                let sz = 0.22 * l * b.between(0.75, 1.25);
+                tors.push(ellipse(p, 1.35 * sz, sz, b.between(0., PI)));
+            }
+        }
+        b.overlay(swells, Overlay::Union);
+        b.overlay(bights, Overlay::Difference);
+        b.drop_smaller(2.5 * l * l);
+        b.overlay(tors, Overlay::Union);
+        l /= 2.;
+    }
+}
+
+/// Spreading ridge: ridge-parallel blocks offset at right angles across transform fracture
+/// notches, flanked by strike-parallel abyssal-hill slivers.
+fn spreading_ridge(b: &mut Builder, span: &Span) {
+    let mut l = span.broadest;
+    while l >= span.finest {
+        let (mut blocks, mut transforms, mut hills) = (Vec::new(), Vec::new(), Vec::new());
+        for s in b.shore_points(b.count(3.0 * l)) {
+            let strike = [-s.sea[1], s.sea[0]];
+            blocks.push(parallelogram(
+                at(s.p, s.sea, 0.16 * l),
+                strike,
+                1.2 * l * b.between(0.8, 1.25),
+                s.sea,
+                0.38 * l,
+            ));
+            if b.unit() < 0.32 && l >= 4. * span.finest {
+                let angle = strike[1].atan2(strike[0]);
+                hills.push(ellipse(
+                    at(s.p, s.sea, 0.72 * l),
+                    0.95 * l,
+                    0.24 * l,
+                    angle + b.between(-0.08, 0.08),
+                ));
+            }
+        }
+        for s in b.shore_points(b.count(3.4 * l)) {
+            let strike = [-s.sea[1], s.sea[0]];
+            transforms.push(parallelogram(
+                at(s.p, s.sea, -0.18 * l),
+                s.sea,
+                0.68 * l * b.between(0.8, 1.2),
+                strike,
+                0.34 * l,
+            ));
+        }
+        b.overlay(blocks, Overlay::Union);
+        b.overlay(transforms, Overlay::Difference);
+        b.drop_smaller(2. * l * l);
+        b.overlay(hills, Overlay::Union);
+        l /= 2.;
+    }
+}
+
+/// Subduction trench: smooth sweeping margin indented by occasional arcuate seamount-collision
+/// scars and flanked by rare thin outer-rise fault slivers.
+fn trench(b: &mut Builder, span: &Span) {
+    let mut l = span.broadest;
+    while l >= span.finest {
+        let (mut scars, mut bulges, mut slivers) = (Vec::new(), Vec::new(), Vec::new());
+        for s in b.shore_points(b.count(6.5 * l)) {
+            let r = 0.36 * l * b.between(0.8, 1.2);
+            scars.push(disc(at(s.p, s.sea, 0.25 * r), r));
+        }
+        for s in b.shore_points(b.count(8.0 * l)) {
+            let strike = s.sea[0].atan2(-s.sea[1]);
+            bulges.push(ellipse(at(s.p, s.sea, 0.08 * l), 1.4 * l, 0.24 * l, strike));
+            if b.unit() < 0.18 && l >= 4. * span.finest {
+                slivers.push(ellipse(
+                    at(s.p, s.sea, 0.52 * l),
+                    0.85 * l,
+                    0.20 * l,
+                    strike + b.between(-0.08, 0.08),
+                ));
+            }
+        }
+        b.overlay(bulges, Overlay::Union);
+        b.overlay(scars, Overlay::Difference);
+        b.drop_smaller(2. * l * l);
+        b.overlay(slivers, Overlay::Union);
+        l /= 2.;
+    }
+}
+
+// Impact crater footprint teachers keep the standing crater/ejecta structure to the north.
+
+/// Fresh crater: radial fluidized ejecta lobes fanning out over the plain and small secondary
+/// impact clusters scattered beyond the apron edge.
+fn fresh_crater(b: &mut Builder, span: &Span) {
+    let mut l = span.broadest;
+    while l >= span.finest {
+        let (mut lobes, mut secondaries) = (Vec::new(), Vec::new());
+        for s in b.shore_points(b.count(2.8 * l)) {
+            let theta = seaward(&s) + b.between(-0.25, 0.25);
+            let w = 0.24 * l * b.between(0.8, 1.2);
+            let steps = 2 + (b.unit() * 4.) as u32;
+            lobes.extend(flow(b, at(s.p, s.sea, -0.15 * w), theta, w, (steps, 2)));
+            if b.unit() < 0.28 && l <= span.broadest / 2. {
+                let p = at(s.p, along(theta), l * b.between(0.65, 1.45));
+                let r = 0.14 * l * b.between(0.7, 1.3);
+                secondaries.push(disc(p, r));
+            }
+        }
+        b.overlay(lobes, Overlay::Union);
+        b.overlay(secondaries, Overlay::Union);
+        l /= 2.;
+    }
+}
+
+/// Complex crater: arcuate listric slump scallops and short radial rim gullies biting into the
+/// crater margin, with concentric slump/terrace blocks standing near the foot.
+fn complex_crater(b: &mut Builder, span: &Span) {
+    let mut l = span.broadest;
+    while l >= span.finest {
+        let (mut scallops, mut blocks) = (Vec::new(), Vec::new());
+        for s in b.shore_points(b.count(2.2 * l)) {
+            let r = 0.42 * l * b.between(0.75, 1.25);
+            scallops.push(disc(at(s.p, s.sea, 0.30 * r), r));
+            if b.unit() < 0.32 && l >= 4. * span.finest {
+                let strike = s.sea[0].atan2(-s.sea[1]);
+                blocks.push(ellipse(
+                    at(s.p, s.sea, 0.48 * l),
+                    0.68 * l,
+                    0.24 * l,
+                    strike + b.between(-0.12, 0.12),
+                ));
+            }
+        }
+        for s in b.shore_points(b.count(4.5 * l)) {
+            let inland = seaward(&s) + PI + b.between(-0.15, 0.15);
+            let run = Run {
+                steps: 2,
+                step: 0.32 * l,
+                width: 0.18 * l,
+                taper: 0.35,
+                turn: 0.1,
+            };
+            scallops.extend(tapering_run(b, at(s.p, s.sea, 0.06 * l), inland, run));
+        }
+        b.overlay(scallops, Overlay::Difference);
+        b.drop_smaller(1.8 * l * l);
+        b.overlay(blocks, Overlay::Union);
+        l /= 2.;
+    }
+}
+
+/// Eroded astrobleme: deep drainage breaches cutting across the worn impact ring and leaving
+/// detached arcuate ring-remnant hills standing apart.
+fn astrobleme(b: &mut Builder, span: &Span) {
+    let mut l = span.broadest;
+    while l >= span.finest {
+        let (mut breaches, mut remnants) = (Vec::new(), Vec::new());
+        for s in b.shore_points(b.count(2.4 * l)) {
+            let inland = seaward(&s) + PI + b.between(-0.4, 0.4);
+            let run = Run {
+                steps: 3,
+                step: 0.52 * l * b.between(0.8, 1.25),
+                width: 0.36 * l,
+                taper: 0.62,
+                turn: 0.35,
+            };
+            breaches.extend(tapering_run(b, at(s.p, s.sea, 0.08 * l), inland, run));
+            if b.unit() < 0.42 && l >= 2. * span.finest {
+                let strike = s.sea[0].atan2(-s.sea[1]);
+                let p = at(s.p, s.sea, l * b.between(0.45, 1.15));
+                remnants.push(ellipse(
+                    p,
+                    0.78 * l * b.between(0.75, 1.25),
+                    0.30 * l,
+                    strike + b.between(-0.25, 0.25),
+                ));
+            }
+        }
+        b.overlay(breaches, Overlay::Difference);
+        b.drop_smaller(2. * l * l);
+        b.overlay(remnants, Overlay::Union);
+        l /= 2.;
+    }
+}
+
 /// Write each synthetic teacher named in `only`, or every one, at both extents into
 /// `out`.
 pub fn teach(out: &str, only: &[&str]) {
@@ -1040,7 +1425,7 @@ pub fn teach(out: &str, only: &[&str]) {
         }
         write(&k, out, name, build, &falls_span());
     }
-    let forms: [(&str, Build); 12] = [
+    let forms: [(&str, Build); 22] = [
         ("steam", steam),
         ("breach", breach),
         ("crystal", crystal),
@@ -1053,6 +1438,16 @@ pub fn teach(out: &str, only: &[&str]) {
         ("collapse", collapse),
         ("fissure", fissure),
         ("scoria", scoria),
+        ("alpine", alpine),
+        ("cordillera", cordillera),
+        ("fault-block", fault_block),
+        ("fold-belt", fold_belt),
+        ("massif", massif),
+        ("spreading-ridge", spreading_ridge),
+        ("trench", trench),
+        ("fresh-crater", fresh_crater),
+        ("complex-crater", complex_crater),
+        ("astrobleme", astrobleme),
     ];
     for (name, build) in forms {
         if !only.is_empty() && !only.contains(&name) {

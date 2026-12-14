@@ -8,7 +8,9 @@
 //! [`super::edifice_form::EDIFICE_FORMS`] profile) and [`Form`] relief **once**, decomposes
 //! resolved edifices into summit craters/resurgent cones and anisotropic flank fissure vents
 //! (`PartOf`), and manifests conductive `Heat` along fracture strike via [`Presences`].
-use super::edifice_form::{footprint, oval, EdificeGround, Footing, Vent};
+use super::edifice_form::{
+    footprint_with_form, oval, EdificeForm, EdificeGround, Footing, Vent,
+};
 use super::*;
 use crate::{
     chance::Chance,
@@ -994,11 +996,13 @@ impl Family for Volcanics<'_> {
         subject: &mut Subject<VolcanicDomain>,
     ) -> Result<Articulation<Arc<Form>>, String> {
         let domain = &subject.domain;
-        let footprint_geom = self.footprints().draw(
+        let (edifice_form, footprint_geom, coarsest_m) = self.footprints().draw_with_form(
             Chance::for_seed(self.seed, "volcanic.footprint").about(&subject.place_id.to_bytes()),
             &Outline::of(domain, subject.locus_point()),
         );
-        let body = Some(Body::new(footprint_geom, domain.radius_m));
+        let bounds = self.kernel.bounds(&footprint_geom)?;
+        subject.geometry = footprint_geom.clone();
+        let body = Some(Body::new(footprint_geom.clone(), domain.radius_m));
 
         let mut ground = Vec::new();
         if let Some(form) = edifice_of(domain.shape) {
@@ -1007,11 +1011,22 @@ impl Family for Volcanics<'_> {
                 subject.locus_point(),
                 subject.authority.locks_position(),
             );
-            let built = if form.central {
+            let mut built = if form.central {
                 sculpt_edifice_form(&profile)?
             } else {
                 sculpt_sub_edifice_form(&profile)?
             };
+            if let Some(f) = &mut built {
+                f.framework = Some(Framework::Edifice {
+                    outline: Some(footprint_geom),
+                    bounds: Some(bounds),
+                    form: edifice_form,
+                    coarsest_m,
+                    summit: (1. - domain.flat_floor_share.clamp(0., 0.85)).clamp(0.15, 1.),
+                    apron_bearing: domain.bearing_rad,
+                    last_eruption_years: domain.last_eruption_years.max(1.),
+                });
+            }
             ground.extend(built.map(Arc::new));
         }
 
@@ -1172,12 +1187,34 @@ impl Landforms {
     pub fn resolve_volcanics(&mut self, ctx: VolcanicContext<'_>) -> Result<(), String> {
         let family = Volcanics::new(&ctx);
         let mut known = Vec::new();
-        for f in &self.forms {
+        for f in &mut self.forms {
             let held = match ctx.parent {
                 Some(set) => set.get(f.id)?.is_some(),
                 None => false,
             };
             if !held {
+                if let Some(facts) = edifice_of(f.kind).filter(|ef| ef.stands_alone) {
+                    let dom = VolcanicDomain::from_form(f, facts);
+                    let needs_outline = matches!(
+                        &f.framework,
+                        None | Some(Framework::Edifice { outline: None, .. })
+                    );
+                    if needs_outline && !f.pinned {
+                        let (ef_form, geom, coarsest_m) =
+                            family.footprints().of_form_with_profile(f, dom.last_eruption_years);
+                        let bounds = ctx.kernel.bounds(&geom)?;
+                        let f_mut = Arc::make_mut(f);
+                        f_mut.framework = Some(Framework::Edifice {
+                            outline: Some(geom),
+                            bounds: Some(bounds),
+                            form: ef_form,
+                            coarsest_m,
+                            summit: (1. - dom.flat_floor_share.clamp(0., 0.85)).clamp(0.15, 1.),
+                            apron_bearing: dom.bearing_rad,
+                            last_eruption_years: dom.last_eruption_years.max(1.),
+                        });
+                    }
+                }
                 known.extend(family.known(f));
             }
         }
@@ -1232,30 +1269,55 @@ fn vent(shape: Shape) -> Option<Vent> {
 }
 
 impl Footprints {
-    /// The footprint of an edifice on `outline`, shaped by a form `draws` picks for it.
+    #[cfg(test)]
     fn draw(&self, draws: Chance, outline: &Outline) -> Geometry {
+        self.draw_with_form(draws, outline).1
+    }
+
+    /// The footprint of an edifice on `outline`, shaped by a form `draws` picks for it.
+    fn draw_with_form(
+        &self,
+        draws: Chance,
+        outline: &Outline,
+    ) -> (Option<EdificeForm>, Geometry, f64) {
         let [rx, ry] = outline.radii;
         let ring = oval(
             outline.center,
             (rx, ry),
             outline.bearing,
-            self.finest_m / 2.,
+            (self.finest_m / 2.).max(4.),
         );
         self.shaped(ring, outline, draws)
     }
 
     /// A landform's own outline shaped as its footprint; an authored one stays as drawn.
     fn of_form(&self, f: &Form, last_eruption_years: f64) -> Geometry {
+        if let Some(Framework::Edifice {
+            outline: Some(existing),
+            ..
+        }) = &f.framework
+        {
+            return existing.clone();
+        }
+        self.of_form_with_profile(f, last_eruption_years).1
+    }
+
+    fn of_form_with_profile(
+        &self,
+        f: &Form,
+        last_eruption_years: f64,
+    ) -> (Option<EdificeForm>, Geometry, f64) {
         let outline = f.geometry();
+        let coarsest_m = f.length.min(f.width);
         if f.pinned {
-            return outline;
+            return (None, outline, coarsest_m);
         }
         let Some(ring) = polygons(&outline)
             .ok()
             .and_then(|p| p.first())
             .and_then(|p| p.first())
         else {
-            return outline;
+            return (None, outline, coarsest_m);
         };
         let mut ring: Vec<Point> = ring.iter().map(|&p| xy(p)).collect();
         if ring.len() > 1 && ring.first() == ring.last() {
@@ -1279,34 +1341,43 @@ impl Footprints {
     }
 
     /// `ring`, drawn about `outline`, shaped by the form `draws` picks for it.
-    fn shaped(&self, ring: Vec<Point>, outline: &Outline, draws: Chance) -> Geometry {
+    fn shaped(
+        &self,
+        ring: Vec<Point>,
+        outline: &Outline,
+        draws: Chance,
+    ) -> (Option<EdificeForm>, Geometry, f64) {
         let [a, b] = outline.radii;
+        let coarsest_m = a.min(b);
         let Some(vent) = vent(outline.shape) else {
             let mut closed: Vec<Position> = ring.into_iter().map(Position::XY).collect();
             if let Some(&first) = closed.first() {
                 closed.push(first);
             }
-            return Geometry::Polygon {
-                coordinates: vec![closed],
-            };
+            return (
+                None,
+                Geometry::Polygon {
+                    coordinates: vec![closed],
+                },
+                coarsest_m,
+            );
         };
         let ground = EdificeGround {
             vent,
             elongation: a.max(b) / a.min(b).max(f64::MIN_POSITIVE),
             last_eruption_years: outline.last_eruption_years,
         };
-        // The oval is the edifice's shape at its own size; its form shapes every length
-        // below its lesser radius.
-        footprint(
+        let (ef, geom) = footprint_with_form(
             ring,
             &Footing {
                 ground: &ground,
                 bearing: outline.bearing,
-                finest_m: self.finest_m,
-                coarsest_m: a.min(b),
+                finest_m: self.finest_m.max(coarsest_m / 48.).max(4.),
+                coarsest_m,
                 draws,
             },
-        )
+        );
+        (ef, geom, coarsest_m)
     }
 }
 

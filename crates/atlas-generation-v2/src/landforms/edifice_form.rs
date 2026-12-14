@@ -530,14 +530,19 @@ pub struct Footing<'a> {
 /// for its ground. Where no form weighs anything, or the band holds no length to shape,
 /// the ring stands as given.
 pub fn footprint(ring: Vec<Point>, at: &Footing<'_>) -> Geometry {
+    footprint_with_form(ring, at).1
+}
+
+/// Like [`footprint`], also returning the drawn [`EdificeForm`].
+pub fn footprint_with_form(ring: Vec<Point>, at: &Footing<'_>) -> (Option<EdificeForm>, Geometry) {
     let form = at
         .draws
         .about(b"form")
         .item(&EDIFICE_FORMS, [0., 0.], at.ground)
         .map(|item| item.entry.key);
     match form {
-        Some(form) => shaped(ring, form, at),
-        None => polygon(vec![close(ring)]),
+        Some(f) => (Some(f), shaped(ring, f, at)),
+        None => (None, polygon(vec![close(ring)])),
     }
 }
 

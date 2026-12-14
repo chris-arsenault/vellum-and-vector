@@ -9,6 +9,7 @@ use atlas_map::{
 use serde::{Deserialize, Serialize};
 use std::{f64::consts::TAU, rc::Rc, sync::Arc};
 mod body;
+pub mod body_form;
 mod breakup;
 pub mod chain;
 pub mod chain_form;
@@ -94,29 +95,12 @@ pub fn polygons(shape: &Geometry) -> Result<&[Vec<Vec<Position>>], String> {
     }
 }
 pub(crate) fn lobe(center: Point, radii: Point, angle: f64, seed: u64, roughness: f64) -> Geometry {
-    lobe_at_scale(center, radii, angle, seed, roughness, 0.)
-}
-
-pub(crate) fn lobe_at_scale(
-    center: Point,
-    radii: Point,
-    angle: f64,
-    seed: u64,
-    roughness: f64,
-    finest_m: f64,
-) -> Geometry {
     let (s, c) = angle.sin_cos();
-    let max_r = radii[0].max(radii[1]);
-    let samples = if finest_m > 0. && max_r > 0. {
-        ((TAU * max_r / finest_m.max(50.)).ceil() as usize).clamp(192, 1536)
-    } else {
-        192
-    };
-    let octaves = if samples > 192 { 8 } else { 5 };
+    let samples = 192;
     let coast = Fractal::new(
         Chance::for_seed(seed, "coast.lobe"),
         1.,
-        octaves,
+        5,
         2.,
         0.75,
         FractalShape::Fbm,
@@ -264,6 +248,10 @@ impl Continents {
         }
         result.adopt_in(kernel, pins, world.width())?;
         let world_ctx = ScaleContext::of(chart.bounds, scale, None, false, None);
+        let chart_causes = WorldCauses {
+            world: chart,
+            great_cold,
+        };
         result.resolve_islands(IslandContext {
             kernel,
             world: chart,
@@ -271,9 +259,11 @@ impl Continents {
             parent: None,
             scale: world_ctx,
             seed,
+            world_seed: seed,
             roughness: controls.roughness,
             fragmentation: controls.fragmentation,
             has_parent: false,
+            causes: &chart_causes,
         })?;
         Ok(result)
     }
@@ -474,9 +464,11 @@ impl Continents {
             parent: Some(&self.islands),
             scale: context.scale,
             seed,
+            world_seed: context.world_seed,
             roughness: context.roughness,
             fragmentation: context.roughness,
             has_parent: true,
+            causes: context.causes,
         })?;
         Ok(refined)
     }

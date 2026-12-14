@@ -147,6 +147,8 @@ pub fn write_landforms(
         .write_beside(store, crate::resolution::FamilyKey::Orogens, key)?;
     l.escarpments
         .write_beside(store, crate::resolution::FamilyKey::Escarpments, key)?;
+    l.impacts
+        .write_beside(store, crate::resolution::FamilyKey::Impacts, key)?;
     Ok(ContainerKind::SpatialSet)
 }
 
@@ -174,6 +176,12 @@ pub fn load_landforms(
             &key,
             slice,
         )?;
+    let impacts = crate::resolution::SubjectSet::<crate::landforms::ImpactDomain>::load_beside(
+        store.clone(),
+        crate::resolution::FamilyKey::Impacts,
+        &key,
+        slice,
+    )?;
     let set = SpatialSet::<Form>::open(store, key)?;
     let items = match slice {
         Some(b) => set.query(b)?,
@@ -184,6 +192,7 @@ pub fn load_landforms(
         volcanics,
         orogens,
         escarpments,
+        impacts,
     })
 }
 

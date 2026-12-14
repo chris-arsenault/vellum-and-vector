@@ -582,7 +582,23 @@ fn grow(
             });
         let Some(core) = core else { break };
         assigned[groups[core]] += target;
-        let body = super::body::plan(
+        let poleward_share = mesh.world.geography.map_or(0.35, |g| {
+            (g.latitude(mesh.world.bounds, mesh.sites[core][1]).abs() / 90.).clamp(0., 1.)
+        });
+        let plan_ground = super::body_form::ContinentGround {
+            area_share: (weight / total.max(f64::MIN_POSITIVE)).clamp(0., 1.),
+            fragmentation: c.fragmentation,
+            poleward_share,
+        };
+        let plan_facts = roll
+            .about(b"continent.plan")
+            .item(&super::body_form::CONTINENT_PLANS, [0., 0.], &plan_ground)
+            .unwrap_or_else(|| {
+                use atlas_catalogue::Closed;
+                super::body_form::ContinentPlan::PeninsularSea.item()
+            });
+        let body = super::body::plan_for(
+            plan_facts,
             mesh.sites[core],
             target * mesh.cell_area,
             roll,

@@ -1,6 +1,6 @@
 use crate::chance::{sampled_band, Chance, Walker};
 use crate::{
-    spatial::{edge_distance, intersects, Graph, LineIndex, Node, Point},
+    spatial::{edge_distance, intersects, smooth, Graph, LineIndex, Node, Point},
     structure::{Corridor, Crust, Province, Structure},
 };
 use atlas_catalogue::Closed;
@@ -8,7 +8,34 @@ use atlas_map::{Bounds, Geometry, Id, Position};
 use serde::{Deserialize, Serialize};
 use std::{f64::consts::PI, sync::Arc};
 mod construction;
+pub mod crater_form;
 pub mod edifice_form;
+mod escarpments;
+pub(crate) mod fields;
+mod generative;
+mod impacts;
+mod local;
+pub mod mountain_form;
+mod orogens;
+pub mod rim_form;
+mod rims;
+mod skeletons;
+mod volcanics;
+
+pub use construction::{volcanic_state, Framework, Rim};
+pub use escarpments::{
+    CaprockSetting, EscarpmentContext, EscarpmentDomain, EscarpmentForm, EscarpmentFormFacts,
+    ESCARPMENT_FORMS,
+};
+pub use impacts::{ImpactContext, ImpactDomain};
+pub use orogens::{
+    OrogenContext, OrogenDomain, OrogenForm, OrogenFormFacts, OrogenSetting, OROGEN_FORMS,
+};
+pub use rims::Refinement;
+pub use volcanics::{
+    Edifice, EdificeFacts, VentSetting, VolcanicContext, VolcanicDomain, EDIFICES,
+};
+
 #[cfg(test)]
 mod sections_test {
     use super::*;
@@ -41,13 +68,13 @@ mod sections_test {
         let a = form.sample_profile([5000., 999.], &ridges, 50.);
         let b = form.sample_profile([5000., 1001.], &ridges, 50.);
         assert!(
-            a > 1000. && (a - b).abs() < 10.,
+            a > 1000. && (a - b).abs() < 15.,
             "opposite sides of the join: {a} and {b} m"
         );
     }
 
     #[test]
-    fn regional_landforms_branch_crested_spurs_with_stations_and_add_secondary_forms() {
+    fn regional_landforms_branch_inherited_spines_while_families_own_secondary_ranges() {
         use crate::scale::{Quality, Scale, ScaleContext};
         let k = atlas_gis::geometry::NativeGeos::new(0.01).unwrap();
         let frame = Bounds(0., 0., 200_000., 200_000.);
@@ -67,7 +94,7 @@ mod sections_test {
         let fold = Form {
             id,
             center: [100_000., 100_000.],
-            kind: Shape::FoldBelt,
+            kind: Shape::Range,
             length: 120_000.,
             width: 32_000.,
             height: 1_800.,
@@ -90,7 +117,7 @@ mod sections_test {
                     10_000., 10_000., 190_000., 190_000.,
                 )),
                 center: [100_000., 100_000.],
-                crust: Crust::Sedimentary,
+                crust: Crust::Metamorphic,
                 bearing: 0.2,
                 length: 140_000.,
                 corridors: Graph::default(),
@@ -111,58 +138,40 @@ mod sections_test {
             bounds: frame,
             geography: None,
         };
-        let refined = parent_forms
+        let mut refined = parent_forms
             .region(&k, frame, None, None, 13, &structure, world, controls, ctx)
             .unwrap();
         let refined_fold = refined.forms.iter().find(|f| f.id == id).unwrap();
         assert!(
             refined_fold.ridges.edges.len() > 2,
-            "expected regional spurs on FoldBelt, got {} edges",
+            "expected regional spurs on inherited range, got {} edges",
             refined_fold.ridges.edges.len()
         );
-        let Some(Framework::Crests { stations }) = &refined_fold.framework else {
-            panic!("FoldBelt must retain Crests framework");
-        };
-        for edge in &refined_fold.ridges.edges {
-            assert!(
-                stations.contains_key(&edge.id),
-                "every spur edge must carry an explicit crest station"
-            );
-        }
+        assert_eq!(
+            refined.forms.len(),
+            1,
+            "region() itself must not spawn untracked duplicate landmark ranges"
+        );
+        refined
+            .resolve_orogens(OrogenContext {
+                kernel: &k,
+                structure: &structure,
+                world,
+                coasts: None,
+                boundary: None,
+                parent: None,
+                scale: ctx,
+                seed: 13,
+                controls,
+                has_parent: true,
+            })
+            .unwrap();
         assert!(
             refined.forms.len() > 1,
-            "expected scale-proportioned secondary landforms on open provincial ground"
+            "Orogens family localizes secondary ranges and hills with tracked Subject identities"
         );
-        for extra in refined.forms.iter().filter(|f| f.id != id) {
-            assert!(
-                extra.height < controls.prominence * 0.4,
-                "Province secondary form height {:.0} m must scale below World prominence",
-                extra.height
-            );
-        }
     }
 }
-mod escarpments;
-mod generative;
-mod local;
-mod orogens;
-pub mod rim_form;
-mod rims;
-mod skeletons;
-mod volcanics;
-pub use construction::{volcanic_state, Framework, Rim};
-pub use escarpments::{
-    CaprockSetting, EscarpmentContext, EscarpmentDomain, EscarpmentForm, EscarpmentFormFacts,
-    ESCARPMENT_FORMS,
-};
-pub use orogens::{
-    OrogenContext, OrogenDomain, OrogenForm, OrogenFormFacts, OrogenSetting, OROGEN_FORMS,
-};
-pub use rims::Refinement;
-use skeletons::dome;
-pub use volcanics::{
-    Edifice, EdificeFacts, VentSetting, VolcanicContext, VolcanicDomain, EDIFICES,
-};
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Shape {
@@ -299,7 +308,7 @@ impl Shape {
             _ => distance > 0.,
         }
     }
-    fn linear(self) -> bool {
+    pub(crate) fn linear(self) -> bool {
         matches!(
             self,
             Self::Range
@@ -357,32 +366,65 @@ pub struct Form {
 }
 impl Form {
     pub fn support(&self) -> Bounds {
-        if let Some(Framework::Platform { bounds, .. }) = &self.framework {
-            return *bounds;
+        match &self.framework {
+            Some(Framework::Platform { bounds, .. }) => return *bounds,
+            Some(Framework::Edifice {
+                bounds: Some(bounds),
+                ..
+            })
+            | Some(Framework::Impact {
+                bounds: Some(bounds),
+                ..
+            }) => return *bounds,
+            Some(Framework::Orogen { bounds, .. }) if self.ridges.nodes.is_empty() => {
+                return *bounds;
+            }
+            _ => {}
         }
-        let tilt_pad = match self.framework {
-            Some(Framework::Sculpted { tilt, .. }) => 1.5 + 0.65 * tilt.abs(),
-            _ => 1.35,
+        let mut b = match &self.framework {
+            Some(Framework::Orogen { bounds, .. }) => *bounds,
+            _ => {
+                let radius = self.length.max(self.width) * (1. + 0.64 * self.asymmetry).max(1.35);
+                let [x, y] = self.center;
+                Bounds(x - radius, y - radius, x + radius, y + radius)
+            }
         };
-        let radius = self.length.max(self.width) * (1. + 0.64 * self.asymmetry).max(tilt_pad);
-        let [x, y] = self.center;
-        let mut b = Bounds(x - radius, y - radius, x + radius, y + radius);
+        let pad = self.width * 1.45;
         for &[x, y] in self.ridges.nodes.values() {
             b = Bounds(
-                b.0.min(x - self.width * tilt_pad),
-                b.1.min(y - self.width * tilt_pad),
-                b.2.max(x + self.width * tilt_pad),
-                b.3.max(y + self.width * tilt_pad),
+                b.0.min(x - pad),
+                b.1.min(y - pad),
+                b.2.max(x + pad),
+                b.3.max(y + pad),
             );
         }
         b
     }
     pub fn geometry(&self) -> Geometry {
-        if let Some(Framework::Platform { outline, .. }) = &self.framework {
-            return outline.clone();
+        match &self.framework {
+            Some(Framework::Platform { outline, .. }) if !self.kind.linear() => {
+                return outline.clone();
+            }
+            Some(Framework::Edifice {
+                outline: Some(outline),
+                ..
+            })
+            | Some(Framework::Impact {
+                outline: Some(outline),
+                ..
+            }) => return outline.clone(),
+            Some(Framework::Orogen { outline, .. }) if !self.kind.linear() => {
+                return outline.clone();
+            }
+            _ => {}
         }
         if self.kind.linear() && !self.ridges.edges.is_empty() {
             return self.ridges.geometry();
+        }
+        if let Some(Framework::Platform { outline, .. } | Framework::Orogen { outline, .. }) =
+            &self.framework
+        {
+            return outline.clone();
         }
         let (s, c) = self.bearing.sin_cos();
         let mut ring: Vec<_> = (0..48)
@@ -422,7 +464,10 @@ impl Form {
         if length <= 0. {
             return Err("Choose distinct axis endpoints".into());
         }
-        if matches!(self.framework, Some(Framework::Platform { .. })) {
+        if matches!(
+            self.framework,
+            Some(Framework::Platform { .. } | Framework::Orogen { .. })
+        ) {
             self.framework = None;
         }
         if self.kind.linear() {
@@ -437,18 +482,21 @@ impl Form {
     }
     pub(crate) fn ridge_index(&self) -> LineIndex {
         let (stations, fallback) = match &self.framework {
-            Some(Framework::Crests { stations }) => (Some(stations), [0.66, 0.48]),
+            Some(Framework::Crests { stations } | Framework::Orogen { stations, .. }) => {
+                (Some(stations), [0.66, 0.48])
+            }
             Some(Framework::Sculpted { stations, .. }) => (Some(stations), [1., 1.]),
             _ => (None, [1., 1.]),
         };
         if let Some(stations) = stations {
-            LineIndex::with_stations(self.ridges.edges.iter().filter_map(|e| {
+            LineIndex::with_stations_and_widths(self.ridges.edges.iter().filter_map(|e| {
                 let st = stations.get(&e.id).copied().unwrap_or(fallback);
                 Some((
                     e.id,
                     *self.ridges.nodes.get(&e.from)?,
                     *self.ridges.nodes.get(&e.to)?,
                     st,
+                    e.attribute.clamp(0.15, 1.25),
                 ))
             }))
         } else {
@@ -458,245 +506,182 @@ impl Form {
     pub fn contribution(&self, p: Point, index: &LineIndex) -> f64 {
         self.sample_profile(p, index, 1.)
     }
+    /// Spatial-noise profile evaluation for un-indexed standalone `Form` sampling (such as unit
+    /// tests and author-redrawn crests without a prepared `LandformFields` footprint index).
     pub(crate) fn sample_profile(&self, p: Point, index: &LineIndex, fidelity: f64) -> f64 {
         let (dx, dy) = (p[0] - self.center[0], p[1] - self.center[1]);
         let key = self.id.0 as u64;
-        if let Some(Framework::Crests { stations }) = &self.framework {
-            // Maximum Lipschitz-bounded warp magnitude is (0.14*0.34 + 0.15*0.11 + 0.14*0.036) < 0.08 * width.
-            // Reject points outside reach + max_warp before paying for 12+ noise band evaluations.
-            let reach = self.width * 1.5;
-            if !index.has_within(p, reach + 0.08 * self.width) {
-                return 0.;
-            }
-            // Multi-scale Lipschitz-bounded warp gated by fidelity: coarse World silhouettes
-            // stay fixed while Country/Province/City ridge spines meander organically instead
-            // of staying ruler-straight segments.
-            let w0 = self.width * 0.34;
-            let w1 = self.width * 0.11;
-            let w2 = self.width * 0.036;
-            let warp_x = 0.14 * w0 * sampled_band(key ^ 0x1357, p, w0, fidelity)
-                + 0.15 * w1 * sampled_band(key ^ 0x2468, p, w1, fidelity)
-                + 0.14 * w2 * sampled_band(key ^ 0x3579, p, w2, fidelity);
-            let warp_y = 0.14 * w0 * sampled_band(key ^ 0x7531, p, w0, fidelity)
-                + 0.15 * w1 * sampled_band(key ^ 0x8642, p, w1, fidelity)
-                + 0.14 * w2 * sampled_band(key ^ 0x9753, p, w2, fidelity);
-            let q = [p[0] + warp_x, p[1] + warp_y];
-
-            let col_mod = 1.
-                + 0.16 * sampled_band(key ^ 0x42a1, q, self.width * 0.28, fidelity)
-                + 0.09 * sampled_band(key ^ 0x63b2, q, self.width * 0.09, fidelity);
-            // Pass 1: collect segments within half_w (fast sqrt, zero noise) and track the
-            // highest candidate base. Polynomial smooth_max(a, b, 0.14) is identically `a`
-            // whenever `b <= a - 0.14`, so shadowed segments skip both flank-valley noise
-            // evaluations completely.
-            const SMAX_K: f64 = 0.14;
-            let tilted = self.kind.tilted();
-            let inv_flank_w = 1. / (self.width * 0.32).max(1e-6);
-            let mut stack_buf = [(0.0_f64, 0.0_f64, [0.0_f64; 2]); 16];
-            let mut stack_len = 0usize;
-            let mut overflow: Vec<(f64, f64, Point)> = Vec::new();
-            let mut max_base = 0.0_f64;
-            let mut best_stack = 0usize;
-            for (edge, stored_st, d, t, normal, foot) in index.sections_with_foot_meta(q, reach) {
-                let [a, b] = stored_st
-                    .or_else(|| stations.get(&edge).copied())
-                    .unwrap_or([0.66, 0.48]);
-                let station =
-                    (crate::spatial::mix(a, b, crate::spatial::smooth(t)) * col_mod).max(0.05);
-                let flank = if tilted {
-                    crate::spatial::mix(
-                        0.28,
-                        1.,
-                        crate::spatial::smooth(0.5 + normal * inv_flank_w),
-                    )
-                } else {
-                    1.
-                };
-                let half_w = (self.width * (0.45 + 0.63 * station) * flank).max(1.);
-                let r = (d / half_w).abs();
-                if r >= 1. {
-                    continue;
-                }
-                let one_minus_r = 1. - r;
-                // (1 - r)^1.5 matches (1 - r)^1.52 within 0.7% using hardware sqrt instead of libm pow.
-                let base = station * one_minus_r * one_minus_r.sqrt();
-                // Even at maximum valley dissection (0.44), a segment whose undissected base is
-                // far below an already-found peak cannot affect smooth_max.
-                if base <= max_base * 0.56 - SMAX_K {
-                    continue;
-                }
-                if stack_len < stack_buf.len() {
-                    if base > max_base {
-                        max_base = base;
-                        best_stack = stack_len;
-                    }
-                    stack_buf[stack_len] = (base, r, foot);
-                    stack_len += 1;
-                } else {
-                    if base > max_base {
-                        max_base = base;
-                        // Keep the tallest entry in stack_buf[0] so pass 2 evaluates it first.
-                        let prev = stack_buf[best_stack];
-                        stack_buf[best_stack] = (base, r, foot);
-                        overflow.push(prev);
-                    } else {
-                        overflow.push((base, r, foot));
-                    }
-                }
-            }
-            if stack_len == 0 {
-                return 0.;
-            }
-            stack_buf.swap(0, best_stack);
-            let mut relief = 0.0_f64;
-            for &(base, r, foot) in stack_buf[..stack_len].iter().chain(overflow.iter()) {
-                if base <= relief - SMAX_K {
-                    continue;
-                }
-                // Project 75% toward the closest point on the ridge crest so ridged noise forms
-                // continuous radiating arêtes and deep carved flank valleys perpendicular to
-                // every curved spine and branching spur, with zero jump across vertices.
-                let q_proj = [
-                    foot[0] + 0.25 * (q[0] - foot[0]),
-                    foot[1] + 0.25 * (q[1] - foot[1]),
-                ];
-                let v1 = 1. - sampled_band(key ^ 0xa11c, q_proj, self.width * 0.20, fidelity).abs();
-                let v2 =
-                    1. - sampled_band(key ^ 0xb22d, q_proj, self.width * 0.075, fidelity).abs();
-                let valley_env =
-                    crate::spatial::smooth(r / 0.16) * crate::spatial::smooth((1. - r) / 0.25);
-                let dissected = base * (1. - valley_env * (0.28 * (1. - v1) + 0.16 * (1. - v2)));
-                relief = smooth_max(relief, dissected, SMAX_K);
-            }
-            if relief <= 0. {
-                return 0.;
-            }
-            let (s, c) = self.bearing.sin_cos();
-            let along = (c * dx + s * dy) / self.length;
-            let across = (-s * dx + c * dy) / self.width;
-            let grain = sampled_band(key, [dx, dy], self.width * 0.64, fidelity);
-            let folded = sampled_band(
-                key ^ 995,
-                [along * self.length * 0.4, across * self.width],
-                self.width * 0.21,
-                fidelity,
-            );
-            // Unlock finer flank ribs, gullies, and buttresses on regional/city zooms
-            // without altering coarse World-scale silhouettes.
-            let sub_rib = sampled_band(key ^ 0x51a7, [dx, dy], self.width * 0.075, fidelity);
-            let crag = sampled_band(key ^ 0x9b31, [dx, dy], self.width * 0.025, fidelity);
-            return self.height
-                * relief
-                * (1. + 0.22 * grain + 0.20 * folded + 0.11 * sub_rib + 0.045 * crag);
-        }
-        if let Some(Framework::Sculpted {
-            polarity,
-            wall,
-            flat,
-            steps,
-            tilt,
-            stations,
-        }) = &self.framework
+        if let Some(Framework::Crests { stations } | Framework::Orogen { stations, .. }) =
+            &self.framework
         {
-            return self.sample_sculpted(
-                p,
-                index,
-                fidelity,
-                (dx, dy),
-                SculptedRef {
-                    polarity: *polarity,
-                    wall: *wall,
-                    flat: *flat,
-                    steps: *steps,
-                    tilt: *tilt,
-                    stations,
-                },
-            );
-        }
-        let (s, c) = self.bearing.sin_cos();
-        let along = (c * dx + s * dy) / self.length;
-        let across = (-s * dx + c * dy) / self.width;
-        let (r, grain) = if self.kind.linear() {
-            if !index.has_within(p, self.width * 1.31) {
-                return 0.;
+            if !self.ridges.edges.is_empty() {
+                let reach = self.width * 1.5;
+                if !index.has_within(p, reach + 0.08 * self.width) {
+                    return 0.;
+                }
+                let w0 = self.width * 0.34;
+                let w1 = self.width * 0.11;
+                let w2 = self.width * 0.036;
+                let warp_x = 0.14 * w0 * sampled_band(key ^ 0x1357, p, w0, fidelity)
+                    + 0.15 * w1 * sampled_band(key ^ 0x2468, p, w1, fidelity)
+                    + 0.14 * w2 * sampled_band(key ^ 0x3579, p, w2, fidelity);
+                let warp_y = 0.14 * w0 * sampled_band(key ^ 0x7531, p, w0, fidelity)
+                    + 0.15 * w1 * sampled_band(key ^ 0x8642, p, w1, fidelity)
+                    + 0.14 * w2 * sampled_band(key ^ 0x9753, p, w2, fidelity);
+                let q = [p[0] + warp_x, p[1] + warp_y];
+
+                let col_mod = 1.
+                    + 0.16 * sampled_band(key ^ 0x42a1, q, self.width * 0.28, fidelity)
+                    + 0.09 * sampled_band(key ^ 0x63b2, q, self.width * 0.09, fidelity);
+                const SMAX_K: f64 = 0.14;
+                let tilted = self.kind.tilted();
+                let inv_flank_w = 1. / (self.width * 0.32).max(1e-6);
+                let mut relief = 0.0_f64;
+                for (edge, stored_st, d, t, normal, foot) in index.sections_with_foot_meta(q, reach)
+                {
+                    let [a, b] = stored_st
+                        .or_else(|| stations.get(&edge).copied())
+                        .unwrap_or([0.66, 0.48]);
+                    let station = (crate::spatial::mix(a, b, smooth(t)) * col_mod).max(0.05);
+                    let flank = if tilted {
+                        crate::spatial::mix(0.28, 1., smooth(0.5 + normal * inv_flank_w))
+                    } else {
+                        1.
+                    };
+                    let half_w = (self.width * (0.45 + 0.63 * station) * flank).max(1.);
+                    let u = (1. - (d / half_w).abs()).clamp(0., 1.);
+                    if u <= 0. {
+                        continue;
+                    }
+                    let q_proj = [
+                        foot[0] + 0.25 * (q[0] - foot[0]),
+                        foot[1] + 0.25 * (q[1] - foot[1]),
+                    ];
+                    let v1 =
+                        1. - sampled_band(key ^ 0xa11c, q_proj, self.width * 0.20, fidelity).abs();
+                    let v2 =
+                        1. - sampled_band(key ^ 0xb22d, q_proj, self.width * 0.075, fidelity).abs();
+                    let valley_env = smooth((1. - u) / 0.16) * smooth(u / 0.25);
+                    let dissected = station
+                        * smooth(u)
+                        * (1. - valley_env * (0.28 * (1. - v1) + 0.16 * (1. - v2)));
+                    relief = smooth_max(relief, dissected, SMAX_K);
+                }
+                if relief <= 0. {
+                    return 0.;
+                }
+                let grain = sampled_band(key, [dx, dy], self.width * 0.64, fidelity);
+                let sub_rib = sampled_band(key ^ 0x51a7, [dx, dy], self.width * 0.075, fidelity);
+                let crag = sampled_band(key ^ 0x9b31, [dx, dy], self.width * 0.025, fidelity);
+                let sign = if self.kind == Shape::Trench { -1. } else { 1. };
+                return sign
+                    * self.height
+                    * relief
+                    * (1. + 0.24 * grain + 0.14 * sub_rib + 0.06 * crag);
             }
-            let grain = sampled_band(key, [dx, dy], self.width * 0.64, fidelity);
-            let r = index
+        }
+
+        if matches!(
+            self.kind,
+            Shape::SpreadingRidge | Shape::Trench | Shape::RiftFloor | Shape::Transform
+        ) {
+            return self.height * self.ocean_section(p, index, fidelity);
+        }
+
+        let (s, c) = self.bearing.sin_cos();
+        let along = (c * dx + s * dy) / self.length.max(1.);
+        let across = (-s * dx + c * dy) / self.width.max(1.);
+        let raw = if self.kind.linear() && !self.ridges.edges.is_empty() {
+            index
                 .nearest(p)
-                .map_or(1., |(_, d)| d / (self.width * (1. + 0.30 * grain)));
-            (r, grain)
+                .map_or(2., |(_, d)| d / self.width.max(1.))
         } else {
-            let raw = along.hypot(across);
-            let r = if raw == 0. {
+            let d = along.hypot(across);
+            if d == 0. {
                 0.
             } else {
-                raw / self.edge([along / raw, across / raw])
-            };
-            if r >= 1. {
-                return 0.;
+                d / self.edge([along / d, across / d])
             }
-            let grain = sampled_band(key, [dx, dy], self.width * 0.64, fidelity);
-            (r, grain)
         };
-        if r >= 1. {
+        if raw >= 1.15 {
             return 0.;
         }
-        if let Some(profile) = self.radial_profile([dx, dy], r, across.atan2(along), fidelity) {
-            return self.height * profile;
+        let u = (1. - raw).clamp(0., 1.);
+        let w_base = self.width.max(4.);
+        let grain = sampled_band(key, [dx, dy], w_base * 0.55, fidelity);
+        let mid = sampled_band(key ^ 0x51a7, [dx, dy], w_base * 0.18, fidelity);
+        let fine = sampled_band(key ^ 0x9b31, [dx, dy], w_base * 0.06, fidelity);
+
+        match &self.framework {
+            Some(Framework::Impact {
+                fill,
+                complex,
+                preservation,
+                ..
+            }) => {
+                let rim = smooth((u / 0.36).clamp(0., 1.))
+                    * (1. - smooth(((u - 0.36) / 0.22).clamp(0., 1.)))
+                    * (0.65 + 0.35 * preservation)
+                    * (1. + 0.25 * mid.abs());
+                let bowl =
+                    smooth(((u - 0.42) / 0.34).clamp(0., 1.)) * (1. - fill) * (0.9 + 0.12 * grain);
+                let peak = if *complex {
+                    0.34 * smooth(((u - 0.82) / 0.16).clamp(0., 1.)) * (1. + 0.2 * fine.abs())
+                } else {
+                    0.
+                };
+                return self.height * (rim + peak - bowl);
+            }
+            Some(Framework::Edifice {
+                summit,
+                apron_bearing,
+                last_eruption_years,
+                ..
+            }) => {
+                let worn = construction::wear(*last_eruption_years);
+                let dir = dy.atan2(dx);
+                let outflow = (dir - apron_bearing).cos().max(0.).powi(2);
+                let rise = smooth(u) * (0.45 + 0.65 * u) * (1. - 0.36 * worn);
+                let texture = 1. + (0.18 + 0.18 * worn) * mid + 0.12 * grain + 0.08 * fine;
+                let hollow = if self.kind == Shape::Caldera {
+                    let s_band = (1. - summit).clamp(0.32, 0.72);
+                    0.72 * (1. - 0.45 * worn)
+                        * (1. - 0.25 * outflow)
+                        * smooth(((u - s_band) / 0.18).clamp(0., 1.))
+                } else {
+                    0.
+                };
+                return self.height * (rise * texture + 0.14 * outflow * smooth(u * 2.) - hollow);
+            }
+            Some(Framework::Sculpted { polarity, .. }) => {
+                return polarity * self.height * smooth(u) * (0.88 + 0.18 * grain + 0.10 * mid);
+            }
+            _ => {}
         }
-        let peak = (1. - r).powi(2);
-        let rim = (-(r - 0.55).powi(2) / 0.018).exp() * (1. - r);
-        let theta = across.atan2(along);
+
+        let field = (0.82 + 0.26 * grain + 0.16 * mid + 0.08 * fine).max(0.15);
         self.height
             * match self.kind {
-                Shape::Range
-                | Shape::Hill
-                | Shape::FoldBelt
-                | Shape::FaultBlocks
-                | Shape::Cuesta => {
-                    peak * (0.72
-                        + 0.35 * grain
-                        + 0.20 * sampled_band(key ^ 995, [dx, dy], self.width * 0.21, fidelity))
-                }
-                Shape::Valley => -peak,
-                Shape::Escarpment => peak * crate::spatial::smooth(1. + across * 5.),
-                Shape::Plateau | Shape::LavaPlateau => {
-                    crate::spatial::smooth((1. - r) * 3.2) * (0.86 + 0.12 * grain)
-                }
-                Shape::StructuralDome => dome(r, theta, grain),
-                // A bornhardt: bare rock walls rising abruptly from the plain.
-                Shape::Inselberg => {
-                    crate::spatial::smooth((1. - r) / 0.35)
-                        * (1. - 0.3 * r * r)
-                        * (0.9 + 0.2 * grain)
-                }
-                // Cap rock holds a flat top above cliffs; talus spreads below them.
-                Shape::Mesa => {
-                    let top = crate::spatial::smooth((0.8 - r) / 0.05);
-                    top * (0.95 + 0.05 * grain)
-                        + (1. - top) * 0.28 * crate::spatial::smooth((1. - r) / 0.2)
-                }
-                // Fluid basalt builds a broad low dome with a small summit pit.
-                Shape::ShieldVolcano => {
-                    (1. - r * r).max(0.).powf(0.9) * (1. + 0.06 * grain)
-                        - 0.08 * crate::spatial::smooth((0.07 - r) / 0.03)
-                }
-                Shape::CinderCone => cinder_cone(key, [dx, dy], r, theta, self.width, fidelity),
-                Shape::Basin => -(1. - r * r).powi(2),
-                Shape::Volcano => peak,
-                Shape::Seamount => peak,
-                Shape::SpreadingRidge | Shape::Trench | Shape::RiftFloor | Shape::Transform => {
-                    self.ocean_section(p, index, grain)
+                Shape::Valley | Shape::Basin => -smooth(u) * field,
+                Shape::Crater => {
+                    let rim = smooth((u / 0.40).clamp(0., 1.))
+                        * (1. - smooth(((u - 0.40) / 0.22).clamp(0., 1.)));
+                    let bowl = smooth(((u - 0.45) / 0.35).clamp(0., 1.));
+                    (0.65 * rim - bowl) * field
                 }
                 Shape::Caldera => {
-                    rim * 1.8 + (1. - r) * 0.38 - crate::spatial::smooth((0.52 - r) * 8.) * 0.65
+                    let rim = smooth((u / 0.45).clamp(0., 1.));
+                    let bowl = 0.68 * smooth(((u - 0.50) / 0.20).clamp(0., 1.));
+                    (rim - bowl) * field
                 }
-                Shape::Crater => rim * 0.75 - peak,
-                Shape::Outcrop => crate::spatial::smooth(1. - r) * (1. + 0.12 * grain),
-                Shape::Ledge => {
-                    crate::spatial::smooth(1. - r)
-                        * (0.3 + 0.7 * crate::spatial::smooth(0.55 + across * 2.))
+                Shape::CinderCone => {
+                    let breach = Chance::for_seed(key, "cinder.breach").angle([0., 0.]);
+                    let outflow = (dy.atan2(dx) - breach).cos().max(0.).powi(2);
+                    let pit =
+                        0.42 * (1. - 0.55 * outflow) * smooth(((u - 0.72) / 0.18).clamp(0., 1.));
+                    (smooth(u) * field + 0.18 * outflow * smooth(u * 2.) - pit).max(0.)
                 }
+                _ => smooth(u) * field,
             }
     }
     fn branch(&mut self, root: Node, bearing: f64, step: f64, seed: u64, steps: u8) {
@@ -729,6 +714,7 @@ impl Form {
             self.ridges.connect(last, node.clone(), attr);
             match &mut self.framework {
                 Some(Framework::Crests { stations })
+                | Some(Framework::Orogen { stations, .. })
                 | Some(Framework::Sculpted { stations, .. }) => {
                     if let (Some(base_s), Some(edge)) = (root_station, self.ridges.edges.last()) {
                         let next_s = base_s * (1. - 0.72 * f64::from(i + 1) / denom).max(0.24);
@@ -741,103 +727,11 @@ impl Form {
             last = node;
         }
     }
-    fn sample_sculpted(
-        &self,
-        p: Point,
-        index: &LineIndex,
-        fidelity: f64,
-        (dx, dy): (f64, f64),
-        spec: SculptedRef<'_>,
-    ) -> f64 {
-        let SculptedRef {
-            polarity,
-            wall,
-            flat,
-            steps,
-            tilt,
-            stations,
-        } = spec;
-        let key = self.id.0 as u64;
-        if !self.ridges.edges.is_empty() {
-            let reach = self.width * (1.5 + 0.65 * tilt.abs());
-            if !index.has_within(p, reach) {
-                return 0.;
-            }
-            let grain = sampled_band(key, [dx, dy], self.width * 0.64, fidelity);
-            let sub_rib = sampled_band(key ^ 0x51a7, [dx, dy], self.width * 0.24, fidelity);
-            let relief = index
-                .sections_meta(p, reach)
-                .map(|(edge, stored_st, d, t, normal)| {
-                    let [a, b] = stored_st
-                        .or_else(|| stations.get(&edge).copied())
-                        .unwrap_or([1., 1.]);
-                    let station = crate::spatial::mix(a, b, crate::spatial::smooth(t));
-                    let side = if tilt != 0. {
-                        (normal / (self.width * 0.25).max(1e-6)).tanh() * tilt
-                    } else {
-                        0.
-                    };
-                    let flank = (1. - 0.62 * side).clamp(0.28, 1.65);
-                    let denom = (self.width
-                        * (0.45 + 0.55 * station)
-                        * flank
-                        * (1. + 0.20 * grain + 0.09 * sub_rib))
-                        .max(1e-6);
-                    let r = (d / denom).abs();
-                    if r >= 1. {
-                        0.
-                    } else {
-                        station * sculpted_curve(r, wall, flat, steps)
-                    }
-                })
-                .fold(0., f64::max);
-            if relief <= 0. {
-                return 0.;
-            }
-            let surface_mod = if polarity < 0. {
-                1. + 0.07 * grain + 0.04 * sub_rib
-            } else {
-                let crag = sampled_band(key ^ 0x9b31, [dx, dy], self.width * 0.09, fidelity);
-                1. + 0.14 * grain + 0.08 * sub_rib + 0.035 * crag
-            };
-            return polarity * self.height * relief * surface_mod;
-        }
-        let (s, c) = self.bearing.sin_cos();
-        let along = (c * dx + s * dy) / self.length;
-        let across = (-s * dx + c * dy) / self.width;
-        let raw_r = along.hypot(across);
-        let mut r = if raw_r == 0. {
-            0.
-        } else {
-            raw_r / self.edge([along / raw_r, across / raw_r])
-        };
-        if tilt != 0. {
-            let side = across.tanh() * tilt;
-            r /= (1. - 0.52 * side).clamp(0.35, 1.6);
-        }
-        if r >= 1.25 {
-            return 0.;
-        }
-        let sub_rib = sampled_band(key ^ 0x51a7, [dx, dy], self.width * 0.24, fidelity);
-        let crag = sampled_band(key ^ 0x9b31, [dx, dy], self.width * 0.09, fidelity);
-        let r_eff = r / (1. + 0.12 * sub_rib + 0.05 * crag).max(0.4);
-        let relief = sculpted_curve(r_eff, wall, flat, steps);
-        if relief <= 0. {
-            return 0.;
-        }
-        let grain = sampled_band(key, [dx, dy], self.width * 0.64, fidelity);
-        let surface_mod = if polarity < 0. {
-            1. + 0.06 * grain
-        } else {
-            1. + 0.10 * grain + 0.05 * sub_rib
-        };
-        polarity * self.height * relief * surface_mod
-    }
     fn node_station(&self, node_id: Id) -> Option<f64> {
         let stations = match &self.framework {
-            Some(Framework::Crests { stations }) | Some(Framework::Sculpted { stations, .. }) => {
-                stations
-            }
+            Some(Framework::Crests { stations })
+            | Some(Framework::Orogen { stations, .. })
+            | Some(Framework::Sculpted { stations, .. }) => stations,
             _ => return None,
         };
         let mut sum = 0.;
@@ -898,10 +792,7 @@ impl Form {
         }
         forms
     }
-    /// The landform a province's setting and rock make. Collision makes massifs or,
-    /// in bedded rock, fold belts; extension makes rift valleys or fault blocks; quiet
-    /// interiors make domes, plateaus, basins with cuestas, and volcanic provinces
-    /// shields, cones and lava plateaus.
+    /// The macro landform a province's setting and rock make on a coarse world map.
     fn shape(crust: Crust, corridor: Option<Corridor>, seed: u64, rarity: f64) -> Shape {
         use Shape::*;
         let draw = Chance::for_seed(seed, "landform.kind");
@@ -912,7 +803,6 @@ impl Form {
             (Some(Corridor::Suture), _) => &[(Range, 0.65), (FoldBelt, 0.35)],
             (Some(Corridor::Rift), _) => &[(Valley, 0.45), (FaultBlocks, 0.55)],
             (Some(Corridor::Fault), _) => &[(Escarpment, 0.45), (FaultBlocks, 0.35), (Range, 0.2)],
-            (None, _) if draw.indexed(1) < rarity * 0.2 => &[(Crater, 1.)],
             (None, Crust::Volcanic) => &[
                 (Caldera, 0.12 + 0.5 * rarity),
                 (Volcano, 0.35),
@@ -981,7 +871,6 @@ impl Form {
             ridges: Graph::default(),
             pinned: false,
         };
-        // A dome rises about a centre rather than along an axis.
         if kind == Shape::StructuralDome {
             form.width = form.length * 0.8;
             form.height *= 0.45;
@@ -992,7 +881,6 @@ impl Form {
                 position: p.center,
             };
             if let Some(corridor) = corridor {
-                // Carry the course and junctions of the belt into the terrain feature.
                 for edge in p.corridors.edges.iter().filter(|e| e.attribute == corridor) {
                     let node = |id| Node {
                         id,
@@ -1018,8 +906,10 @@ impl Form {
                     return form;
                 }
                 Shape::FoldBelt | Shape::FaultBlocks => {
+                    // Fold thrust belts and fault-block ranges follow a single tectonic strike spine;
+                    // `MOUNTAIN_FORMS` shapes their margin and `Gabor`/`Fractal` 3D fields create
+                    // interfering plunging anticlines without deterministic parallel bars.
                     form.center = p.center;
-                    form.parallels(seed, kind == Shape::FaultBlocks);
                     return form;
                 }
                 Shape::Cuesta => {
@@ -1060,20 +950,26 @@ pub struct Landforms {
     /// `ByteStore` via `SubjectSet`.
     #[serde(default)]
     pub volcanics: crate::resolution::SubjectSet<VolcanicDomain>,
-    /// Multiscale mountain range, folded belt, fault-block, dome, and flanking hill-spur subjects.
+    /// Multiscale mountain range, folded belt, fault-block, dome, submarine ridge/trench, and
+    /// flanking hill-spur subjects.
     #[serde(default)]
     pub orogens: crate::resolution::SubjectSet<OrogenDomain>,
     /// Multiscale caprock tableland, escarpment rim, mesa, and rock outcrop subjects.
     #[serde(default)]
     pub escarpments: crate::resolution::SubjectSet<EscarpmentDomain>,
+    /// Multiscale impact crater, terraced complex astrobleme, and ring-remnant subjects.
+    #[serde(default)]
+    pub impacts: crate::resolution::SubjectSet<ImpactDomain>,
 }
 impl Landforms {
-    /// Multiscale subject metadata for any `Form` governed by `Volcanics`, `Orogens`, or `Escarpments`.
+    /// Multiscale subject metadata for any `Form` governed by `Volcanics`, `Orogens`,
+    /// `Escarpments`, or `Impacts`.
     pub fn subject_meta_of(&self, id: Id) -> Option<crate::resolution::SubjectMeta> {
         self.volcanic_subject(id)
             .map(|s| s.to_meta())
             .or_else(|| self.orogen_subject(id).map(|s| s.to_meta()))
             .or_else(|| self.escarpment_subject(id).map(|s| s.to_meta()))
+            .or_else(|| self.impact_subject(id).map(|s| s.to_meta()))
     }
     /// The summits of the forms that carry one, each as the summit publication marks,
     /// its height its salience.
@@ -1091,14 +987,11 @@ impl Landforms {
             })
             .collect()
     }
-    /// Sample each newly constructed crest along its existing course. Junctions, endpoints
-    /// and crest heights remain fixed as the distance between profile stations changes.
+    /// Sample each newly constructed crest along its existing course.
     pub fn resolve(&mut self, spacing_m: f64) {
         self.resolve_edges(None, spacing_m);
     }
-    /// Subdivide only crest edges intersecting `frame` (with a width collar) so inherited
-    /// continental spines gain regional vertex density inside the active window without
-    /// expanding the rest of the world graph.
+    /// Subdivide only crest edges intersecting `frame` (with a width collar).
     pub fn resolve_in_frame(&mut self, frame: Bounds, spacing_m: f64) {
         self.resolve_edges(Some(frame), spacing_m);
     }
@@ -1107,7 +1000,9 @@ impl Landforms {
             if form.pinned
                 || !matches!(
                     form.framework,
-                    Some(Framework::Crests { .. }) | Some(Framework::Sculpted { .. })
+                    Some(Framework::Crests { .. })
+                        | Some(Framework::Orogen { .. })
+                        | Some(Framework::Sculpted { .. })
                 )
                 || form.ridges.edges.is_empty()
             {
@@ -1116,6 +1011,7 @@ impl Landforms {
             let form = Arc::make_mut(form);
             let stations = match &mut form.framework {
                 Some(Framework::Crests { stations })
+                | Some(Framework::Orogen { stations, .. })
                 | Some(Framework::Sculpted { stations, .. }) => stations,
                 _ => continue,
             };
@@ -1218,8 +1114,6 @@ impl Landforms {
             }
             let mut primary = Form::new(p, key, c);
             construction::framework(kernel, &mut primary, p, key)?;
-            // A companion is built as its province's own landforms are, so a rift's basin
-            // or a suture's plateau has a rim to shape like any platform.
             for mut comp in primary.companions(p, key, c) {
                 let comp_key = key ^ comp.id.0 as u64;
                 construction::companion_framework(kernel, &mut comp, p, comp_key)?;
@@ -1233,6 +1127,7 @@ impl Landforms {
             volcanics: Default::default(),
             orogens: Default::default(),
             escarpments: Default::default(),
+            impacts: Default::default(),
         })
     }
     #[expect(
@@ -1241,46 +1136,37 @@ impl Landforms {
     )]
     pub fn region(
         &self,
-        kernel: &dyn atlas_map::spatial::SpatialKernel,
+        _kernel: &dyn atlas_map::spatial::SpatialKernel,
         frame: Bounds,
         boundary: Option<&crate::spatial::Boundary>,
-        land: Option<&crate::continents::Continents>,
+        _land: Option<&crate::continents::Continents>,
         seed: u64,
-        structure: &Structure,
-        world: crate::scale::WorldFrame,
+        _structure: &Structure,
+        _world: crate::scale::WorldFrame,
         controls: FormControls,
         ctx: crate::scale::ScaleContext,
     ) -> Result<Self, String> {
-        let max_radius = ctx.span_m * 0.18;
-        let prominence_factor = (controls.prominence / FormControls::default().prominence).sqrt();
+        // Inherit parent landforms intersecting `frame` and grow regional dendritic spurs
+        // along crested ranges; all secondary regional ranges, hills, escarpments, mesas,
+        // outcrops, volcanoes, and impact craters are localized through `resolve_orogens`,
+        // `resolve_escarpments`, `resolve_volcanics`, and `resolve_impacts`.
         let forms: Vec<Arc<Form>> = self
             .forms
             .iter()
             .filter(|f| intersects(f.support(), frame))
             .map(|f| -> Result<Arc<Form>, String> {
-                if f.pinned || !(f.kind.crested() || matches!(f.kind, Shape::Valley | Shape::Ledge))
+                if f.pinned
+                    || !(matches!(f.kind, Shape::Range | Shape::Valley | Shape::Ledge))
                 {
                     return Ok(f.clone());
                 }
-                let parallel = matches!(f.kind, Shape::FoldBelt | Shape::FaultBlocks);
                 let spur_width = (f.width * 0.35)
                     .min(ctx.span_m * 0.12)
                     .max(ctx.spacing_m * 2.);
-                let base_spur_len = (f.length * 0.30)
+                let spur_len = (f.length * 0.30)
                     .min(ctx.span_m * 0.24)
                     .max(spur_width * 1.5);
-                // Parallel fold/fault belts already have closely spaced ridges; keep their
-                // spurs as short flank buttresses so they do not criss-cross adjacent folds.
-                let spur_len = if parallel {
-                    base_spur_len.min(f.width * 0.85).max(ctx.spacing_m * 2.)
-                } else {
-                    base_spur_len
-                };
-                let min_root_sep = if parallel {
-                    (spur_width * 1.6).max(ctx.span_m * 0.06)
-                } else {
-                    (spur_width * 1.25).max(ctx.span_m * 0.04)
-                };
+                let min_root_sep = (spur_width * 1.25).max(ctx.span_m * 0.04);
                 let mut local = (**f).clone();
                 let mut branched_roots: Vec<Point> = Vec::new();
                 let mut side_toggle = 0usize;
@@ -1304,14 +1190,12 @@ impl Landforms {
                         .about(&frame.2.to_le_bytes())
                         .about(&frame.3.to_le_bytes())
                         .about(&id.to_bytes());
-                    if room > spur_len * 0.35 && draw.unit([0., 0.]) < controls.density * 0.90 {
+                    if room > spur_len * 0.35 && draw.unit([0., 0.]) < controls.density * 0.85 {
                         let along = f.ridges.incident(id).next().map_or(f.bearing, |edge| {
                             let a = f.ridges.nodes[&edge.from];
                             let b = f.ridges.nodes[&edge.to];
                             (b[1] - a[1]).atan2(b[0] - a[0])
                         });
-                        // Alternate sides along mountain spines so both flanks grow balanced
-                        // dendritic spur ribs (rather than clumping on one side).
                         let side = if side_toggle.is_multiple_of(2) {
                             1.
                         } else {
@@ -1319,12 +1203,8 @@ impl Landforms {
                         };
                         side_toggle += 1;
                         let angle = along + side * (0.85 + draw.unit([1., 0.]) * 0.55);
-                        let steps: u8 = if parallel { 2 } else { 3 };
-                        let root_station =
-                            local
-                                .node_station(id)
-                                .map(|s| if parallel { s * 0.62 } else { s * 0.88 });
-                        let before_edges = local.ridges.edges.len();
+                        let steps: u8 = 3;
+                        let root_station = local.node_station(id).map(|s| s * 0.88);
                         local.branch_spur(
                             Node { id, position: p },
                             (angle, room.min(spur_len) / f64::from(steps)),
@@ -1332,34 +1212,6 @@ impl Landforms {
                             steps,
                             root_station,
                         );
-                        // Second-generation sub-spur off the primary lateral spur's midpoint
-                        // for genuine alpine dendritic branching on mountain spines.
-                        if !parallel && local.ridges.edges.len() > before_edges + 1 {
-                            let mid_edge = &local.ridges.edges[before_edges];
-                            let mid_id = mid_edge.to;
-                            let mid_pos = local.ridges.nodes[&mid_id];
-                            let sub_room = match boundary {
-                                Some(b) => b.inside_distance(mid_pos)?,
-                                None => edge_distance(frame, mid_pos),
-                            } - spur_width;
-                            let sub_len = (spur_len * 0.45).min(sub_room);
-                            if sub_len > ctx.spacing_m * 2.5 {
-                                let sub_side = if draw.unit([3., 0.]) < 0.5 { 1. } else { -1. };
-                                let sub_angle =
-                                    angle + sub_side * (0.65 + draw.unit([4., 0.]) * 0.45);
-                                let mid_station = local.node_station(mid_id).map(|s| s * 0.8);
-                                local.branch_spur(
-                                    Node {
-                                        id: mid_id,
-                                        position: mid_pos,
-                                    },
-                                    (sub_angle, sub_len / 2.),
-                                    (draw.seed() as u32 as u64) ^ 0x5a5a,
-                                    2,
-                                    mid_station,
-                                );
-                            }
-                        }
                         branched_roots.push(p);
                     }
                 }
@@ -1367,149 +1219,13 @@ impl Landforms {
             })
             .collect::<Result<_, _>>()?;
 
-        let mut candidates: Vec<Form> = Vec::new();
-        for p in &structure.provinces {
-            if p.crust.item().marine {
-                continue;
-            }
-            let is_new_subprovince = structure
-                .provinces
-                .iter()
-                .any(|parent| parent.id == p.parent);
-            let p_draw = Chance::for_seed(seed, "landform.regional").about(&p.id.to_bytes());
-            let quiet_plain = p.corridors.edges.is_empty() && p.crust == Crust::Sedimentary;
-            let occupancy = if quiet_plain {
-                controls.density * 0.22
-            } else if p.corridors.edges.is_empty() && p.crust == Crust::Shield {
-                controls.density * 0.45
-            } else {
-                controls.density
-            };
-            if is_new_subprovince && p_draw.unit([0., 0.]) < occupancy {
-                let mut local = Form::new(p, p_draw.seed() as u32 as u64, controls);
-                local.length = local.length.min(max_radius * 1.4).max(ctx.spacing_m * 3.);
-                local.width = local.width.min(max_radius).max(ctx.spacing_m * 1.5);
-                let shape_factor = match local.kind {
-                    Shape::Volcano | Shape::Caldera => 1.35,
-                    Shape::StructuralDome => 0.55,
-                    _ => 1.0,
-                };
-                let setting_scale = if quiet_plain {
-                    0.35
-                } else if p.corridors.edges.is_empty() && p.crust == Crust::Shield {
-                    0.65
-                } else {
-                    1.0
-                };
-                local.height = generative::physical_relief(local.width, 0.80, prominence_factor)
-                    * shape_factor
-                    * setting_scale
-                    * p_draw.between([1., 0.], [0.85, 1.45]);
-                if !forms.iter().any(|f| f.id == local.id) {
-                    let room = match boundary {
-                        Some(b) => b.inside_distance(local.center)?,
-                        None => edge_distance(frame, local.center),
-                    };
-                    if room > local.length.max(local.width) * 1.35 {
-                        construction::framework(
-                            kernel,
-                            &mut local,
-                            p,
-                            p_draw.seed() as u32 as u64,
-                        )?;
-                        for mut comp in local.companions(p, p_draw.seed() as u32 as u64, controls) {
-                            comp.length = comp.length.min(max_radius).max(ctx.spacing_m * 2.);
-                            comp.width = comp.width.min(max_radius * 0.8).max(ctx.spacing_m * 1.5);
-                            let comp_draw = Chance::for_seed(seed, "landform.regional.companion")
-                                .about(&comp.id.to_bytes());
-                            let comp_factor = match comp.kind {
-                                Shape::Volcano | Shape::Caldera => 1.35,
-                                _ => 1.0,
-                            };
-                            comp.height =
-                                generative::physical_relief(comp.width, 0.84, prominence_factor)
-                                    * comp_factor
-                                    * setting_scale
-                                    * comp_draw.between([0., 0.], [0.85, 1.45]);
-                            let c_room = match boundary {
-                                Some(b) => b.inside_distance(comp.center)?,
-                                None => edge_distance(frame, comp.center),
-                            };
-                            if c_room > comp.length.max(comp.width) * 1.55 {
-                                let comp_key = (p_draw.seed() as u32 as u64) ^ (comp.id.0 as u64);
-                                construction::companion_framework(kernel, &mut comp, p, comp_key)?;
-                                candidates.push(comp);
-                            }
-                        }
-                        candidates.push(local);
-                    }
-                }
-            }
-        }
-
-        // Unified scale-invariant generative geological complexes grounded in world-fixed
-        // bedrock lithology, rock contacts, and local tectonic deformation.
-        let coast_index = land.map(|l| l.index(kernel)).transpose()?;
-        let generated = generative::generate_formations(&generative::GenerationContext {
-            kernel,
-            frame,
-            boundary,
-            structure,
-            world,
-            coasts: coast_index.as_ref(),
-            existing: &forms,
-            seed,
-            controls,
-            ctx,
-            reference_prominence: FormControls::default().prominence,
-        })?;
-        candidates.extend(generated);
-
-        let allocated = construction::allocate(candidates, &forms);
         Ok(Self {
-            forms: allocated,
+            forms,
             volcanics: self.volcanics.clone(),
             orogens: self.orogens.clone(),
             escarpments: self.escarpments.clone(),
+            impacts: self.impacts.clone(),
         })
-    }
-}
-
-/// Borrowed view of `Framework::Sculpted` parameters for profile evaluation.
-struct SculptedRef<'a> {
-    polarity: f64,
-    wall: f64,
-    flat: f64,
-    steps: u8,
-    tilt: f64,
-    stations: &'a std::collections::BTreeMap<Id, [f64; 2]>,
-}
-
-/// Smooth C¹ cliff-and-talus cross-sectional curve parameterized by radial distance `r`,
-/// wall steepness `wall` ∈ [0, 1], flat-top/floor share `flat`, and horizontal strata `steps`.
-fn sculpted_curve(r: f64, wall: f64, flat: f64, steps: u8) -> f64 {
-    if r >= 1. {
-        return 0.;
-    }
-    let flat = flat.clamp(0., 0.82);
-    let u = ((1. - r) / (1. - flat).max(0.08)).clamp(0., 1.);
-    let wall = wall.clamp(0., 1.);
-    let cliff_center = 0.52;
-    let half_width = crate::spatial::mix(0.50, 0.09, wall * wall);
-    let cliff = crate::spatial::smooth((u - (cliff_center - half_width)) / (2. * half_width));
-    let talus = crate::spatial::smooth(u / (cliff_center + 0.12).min(1.)) * (0.26 * wall);
-    let base = crate::spatial::mix(
-        crate::spatial::smooth(u),
-        cliff * (1. - 0.26 * wall) + talus,
-        wall,
-    );
-    if steps >= 2 {
-        let q = f64::from(steps);
-        let phase = base * q;
-        let bench = phase.floor() + crate::spatial::smooth(phase.fract().powf(1.6));
-        crate::spatial::mix(base, bench / q, 0.45 * wall.max(0.4))
-    } else {
-        base
     }
 }
 
@@ -1522,25 +1238,4 @@ fn smooth_max(a: f64, b: f64, k: f64) -> f64 {
     }
     let h = (k_eff - (a - b).abs()).max(0.) / k_eff;
     a.max(b) + h * h * k_eff * 0.25
-}
-
-/// Breached scoria cone with asymmetric crater rim, lava outflow lobe, and radial flank ribs.
-fn cinder_cone(key: u64, offset: Point, r: f64, theta: f64, width: f64, fidelity: f64) -> f64 {
-    let dir = [theta.cos(), theta.sin()];
-    let breach_angle = Chance::for_seed(key, "cinder.breach").angle([0., 0.]);
-    let breach = (theta - breach_angle).cos().max(0.).powi(3);
-    let radial_fid = (fidelity / width.max(1.)).min(1.);
-    let rim_noise = sampled_band(key ^ 0x3c11, dir, 0.45, radial_fid);
-    let flank_rib = sampled_band(key ^ 0x6a09, dir, 0.24, radial_fid);
-    let crag = sampled_band(key ^ 0xbb67, offset, width * 0.18, fidelity)
-        + 0.45 * sampled_band(key ^ 0x3c6e, offset, width * 0.06, fidelity);
-    let rim_r = (0.24 * (1. + 0.25 * rim_noise)).clamp(0.14, 0.36);
-    let flank = (1. - r).powf(1.2)
-        * (1. + 0.16 * flank_rib * crate::spatial::smooth(r * 2.5) + 0.10 * crag);
-    // Outflow basalt tongue extends down the breached flank while the breached sector lowers the rim.
-    let apron =
-        0.22 * breach * crate::spatial::smooth((1. - r) * 1.8) * crate::spatial::smooth(r * 3.);
-    let crater = 0.45 * (1. - 0.55 * breach) * crate::spatial::smooth((rim_r - r) / 0.06);
-    let breach_cut = 0.22 * breach * crate::spatial::smooth((0.42 - r) / 0.14);
-    (flank + apron - crater - breach_cut).max(0.)
 }

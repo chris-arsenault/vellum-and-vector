@@ -531,6 +531,10 @@ pub fn sculpt_edifice_form(profile: &EdificeProfile) -> Result<Option<Form>, Str
         pinned: profile.pinned,
         ridges,
         framework: Some(Framework::Edifice {
+            outline: None,
+            bounds: None,
+            form: None,
+            coarsest_m: profile.radius_m,
             summit: (1. - profile.flat_floor_share.clamp(0., 0.85)).clamp(0.15, 1.),
             apron_bearing: profile.bearing_rad,
             last_eruption_years: profile.last_eruption_years.max(1.),

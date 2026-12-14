@@ -30,6 +30,8 @@ pub enum FamilyKey {
     Orogens,
     /// Caprock tablelands, retreating escarpment rims, detached mesas, and exposed bedrock outcrops.
     Escarpments,
+    /// Impact craters, terraced complex astroblemes, central peak uplifts, and eroded ring remnants.
+    Impacts,
     /// Coastal shelf islands, barrier islands, oceanic chain islets, and offshore skerries.
     Islands,
     /// Basin lakes, cirque tarns, kettle ponds, oxbow pools, salt pans, and springs.
@@ -69,11 +71,12 @@ pub struct FamilyFacts {
 }
 
 impl FamilyKey {
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::Cascades,
         Self::Volcanics,
         Self::Orogens,
         Self::Escarpments,
+        Self::Impacts,
         Self::Islands,
         Self::Lakes,
         Self::RiverMouths,
@@ -173,6 +176,12 @@ pub static FAMILIES: Catalogue<FamilyFacts> = Catalogue {
                 "Caprock tablelands, retreating escarpment rims, detached mesas, and exposed bedrock outcrops.",
             ),
             measure: "square kilometres of caprock, scarp, and outcrop ground",
+        },
+        FamilyFacts {
+            entry: Entry::new(FamilyKey::Impacts, "Impacts").about(
+                "Impact craters, terraced complex astroblemes, central peak uplifts, and eroded ring remnants.",
+            ),
+            measure: "square kilometres of preserved impact-crater ground",
         },
         FamilyFacts {
             entry: Entry::new(FamilyKey::Islands, "Islands").about(

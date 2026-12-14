@@ -6,11 +6,14 @@
 //! their footprint first; [`resolve`] localizes escarpment rims, mesas, and walking-scale rock
 //! outcrops continuously across scales, articulates asymmetric cliff-and-talus [`Form`] relief
 //! **once**, and decomposes tableland and mesa rims into `PartOf` outlier buttes and outcrops.
+use super::edifice_form::oval;
+use super::rim_form::{Platform as RimPlatform, RimForm, RimGround, RIM_FORMS};
+use super::rims::{corridor_ring, shape_closed_ring};
 use super::*;
 use crate::{
     chance::Chance,
     continents::CoastIndex,
-    forming::{corridor, halo, Edge},
+    figures::Figured,
     resolution::{
         draw_weighed, organize_on_network, project_onto_line, resolve, sample_line_fraction,
         Articulation, Authority, Body, BodyZone, CarrierAnchor, Distribution, DistributionSpec,
@@ -26,7 +29,7 @@ use atlas_catalogue::{Catalogue, CatalogueItem, CatalogueKey, Closed, Entry, Inp
 use atlas_map::{spatial::SpatialKernel, Bounds, Geometry, Id, Position};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, f64::consts::PI, sync::Arc};
+use std::{f64::consts::PI, sync::Arc};
 
 // ---------------------------------------------------------------------------
 // 1. Catalogue of Escarpment & Caprock Forms (`ESCARPMENT_FORMS`)
@@ -222,6 +225,7 @@ fn escarpment_of_shape(shape: Shape) -> Option<&'static EscarpmentFormFacts> {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EscarpmentDomain {
     pub form: EscarpmentForm,
+    pub rim_form: RimForm,
     pub shape: Shape,
     pub half_length_m: f64,
     pub half_width_m: f64,
@@ -239,6 +243,7 @@ impl EscarpmentDomain {
     fn tract(bearing_rad: f64) -> Self {
         Self {
             form: EscarpmentForm::RockOutcrop,
+            rim_form: RimForm::MesaAndButte,
             shape: Shape::Outcrop,
             half_length_m: 0.,
             half_width_m: 0.,
@@ -255,8 +260,17 @@ impl EscarpmentDomain {
 
     fn from_form(f: &Form, facts: &EscarpmentFormFacts) -> Self {
         let rim_points: Vec<Point> = f.ridges.nodes.values().copied().collect();
+        let rim_form = match &f.framework {
+            Some(Framework::Platform { rim: Some(r), .. }) => r.form,
+            _ => match f.kind {
+                Shape::LavaPlateau => RimForm::LobateFlowFront,
+                Shape::Plateau => RimForm::CanyonCut,
+                _ => RimForm::MesaAndButte,
+            },
+        };
         Self {
             form: facts.entry.key,
+            rim_form,
             shape: f.kind,
             half_length_m: f.length.max(2.),
             half_width_m: f.width.max(2.),
@@ -269,10 +283,6 @@ impl EscarpmentDomain {
             steps: 2,
             rim_points,
         }
-    }
-
-    fn ground_km2(&self) -> f64 {
-        PI * self.half_length_m * self.half_width_m / 1e6
     }
 
     fn published_kind(&self) -> &'static str {
@@ -551,8 +561,19 @@ impl<'a> Escarpments<'a> {
                 coordinates: Position::XY(at),
             }
         };
+        let platform = match self.lithology.at(at).ok().flatten() {
+            Some((crate::structure::Crust::Volcanic, _)) => RimPlatform::LavaPlateau,
+            _ => RimPlatform::Plateau,
+        };
+        let rim_ground = RimGround {
+            platform,
+            relief_m: height_m,
+        };
+        let rim_form = draw_weighed(&RIM_FORMS, self.seed, "escarpment.rim.form", id, &rim_ground)
+            .map_or(RimForm::MesaAndButte, |item| item.entry.key);
         let domain = EscarpmentDomain {
             form: facts.entry.key,
+            rim_form,
             shape: facts.shape,
             half_length_m: half_len_m,
             half_width_m: half_wid_m,
@@ -792,66 +813,55 @@ impl Family for Escarpments<'_> {
         let d = &subject.domain;
         let facts = d.form.item();
         let center = subject.locus_point();
-        let support_r = d.half_length_m.max(d.half_width_m) * (1.55 + 0.65 * d.tilt.abs());
-        if !self.open_ground(center, support_r)? {
+        let support_r = d.half_length_m.max(d.half_width_m) * (1.35 + 0.45 * d.tilt.abs());
+        if !self.open_ground(center, support_r.min(self.scale.span_m * 0.14))? {
             return Ok(Articulation::default());
         }
-        let edge = Edge::of_map(
-            self.seed ^ 0xca97_0c41,
-            "escarpment ground",
-            self.scale.finest_m.min(0.25 * d.half_width_m).max(0.5),
-        );
-        let body = if facts.linear_rim && d.rim_points.len() >= 2 {
-            let line = Geometry::LineString {
-                coordinates: d.rim_points.iter().copied().map(Position::XY).collect(),
-            };
-            corridor(self.kernel, &line, &|_, _| d.half_width_m, &edge)?
-                .map(|poly| Body::new(poly, d.half_width_m))
+        let finest_m = self.scale.finest_m.max(d.half_width_m / 48.).max(2.);
+        let step_m = (finest_m * 0.5).max(2.);
+        let base_ring = if facts.linear_rim && d.rim_points.len() >= 2 {
+            corridor_ring(self.kernel, &d.rim_points, d.half_width_m, step_m)?.unwrap_or_else(
+                || oval(center, (d.half_length_m, d.half_width_m), d.bearing_rad, step_m),
+            )
         } else {
-            let reach =
-                |dir: Point| oval_reach(dir, d.bearing_rad, d.half_length_m, d.half_width_m);
-            halo(self.kernel, center, &reach, &edge)?.map(|poly| Body::new(poly, d.half_width_m))
+            oval(
+                center,
+                (d.half_length_m, d.half_width_m),
+                d.bearing_rad,
+                step_m,
+            )
         };
-
+        let coarsest_m = d.half_width_m * 0.85;
+        let character = d.rim_form.item().character(1.);
+        let outline = shape_closed_ring(
+            &base_ring,
+            &character,
+            self.seed,
+            subject.place_id,
+            d.bearing_rad,
+            (finest_m, coarsest_m),
+            "landform.rim",
+        );
+        let bounds = self.kernel.bounds(&outline)?;
+        let body = Some(Body::new(outline.clone(), d.half_width_m));
         let ridges = if facts.linear_rim && d.rim_points.len() >= 2 {
             Graph::drawn(subject.place_id, &d.rim_points, 1.)?
-        } else if d.half_length_m > d.half_width_m * 1.15 {
-            let roll =
-                Chance::for_seed(self.seed, "caprock.spine").about(&subject.place_id.to_bytes());
-            let spine_half = (d.half_length_m - 0.55 * d.half_width_m).max(0.25 * d.half_width_m);
-            let (s, c) = d.bearing_rad.sin_cos();
-            let bend = 0.22 * d.half_width_m * roll.signed([0., 0.]);
-            let pts = [
-                [center[0] - spine_half * c, center[1] - spine_half * s],
-                [center[0] - bend * s, center[1] + bend * c],
-                [center[0] + spine_half * c, center[1] + spine_half * s],
-            ];
-            Graph::drawn(subject.place_id, &pts, 1.)?
         } else {
             Graph::default()
         };
-        let stations: BTreeMap<Id, [f64; 2]> = ridges
-            .edges
-            .iter()
-            .enumerate()
-            .map(|(i, e)| {
-                let h0 = if i == 0 { 0.88 } else { 0.98 };
-                let h1 = if i + 1 == ridges.edges.len() {
-                    0.84
-                } else {
-                    0.98
-                };
-                (e.id, [h0, h1])
-            })
-            .collect();
+        let shoulder = (d.half_width_m * (1. - d.flat_share.clamp(0.15, 0.78))).max(4.);
         let form = Form {
-            framework: Some(Framework::Sculpted {
-                polarity: 1.,
-                wall: d.wall_steepness,
-                flat: d.flat_share,
-                steps: d.steps,
+            framework: Some(Framework::Platform {
+                outline: outline.clone(),
+                bounds,
+                shoulder,
                 tilt: d.tilt,
-                stations,
+                steps: f64::from(d.steps.max(1)),
+                fill_metres: 0.,
+                rim: Some(Rim {
+                    form: d.rim_form,
+                    coarsest_m,
+                }),
             }),
             id: subject.place_id,
             kind: d.shape,
@@ -864,10 +874,8 @@ impl Family for Escarpments<'_> {
             ridges,
             pinned: subject.authority.locks_position(),
         };
-        if let Some(ref b) = body {
-            if !facts.linear_rim {
-                subject.geometry = b.geometry.clone();
-            }
+        if !facts.linear_rim {
+            subject.geometry = outline;
         }
         Ok(Articulation {
             body,
@@ -1009,15 +1017,15 @@ impl Family for Escarpments<'_> {
     }
 
     fn accounted_budget(&self, subject: &Subject<EscarpmentDomain>) -> f64 {
-        let part = subject
+        if subject
             .relations
             .iter()
-            .any(|rel| matches!(rel, SemanticRelation::PartOf { .. }));
-        if part {
-            0.
-        } else {
-            subject.domain.ground_km2()
+            .any(|r| matches!(r, SemanticRelation::PartOf { .. }))
+        {
+            return 0.;
         }
+        let d = &subject.domain;
+        PI * d.half_length_m * d.half_width_m / 1e6
     }
 }
 

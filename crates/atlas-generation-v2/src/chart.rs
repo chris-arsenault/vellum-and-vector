@@ -140,12 +140,34 @@ fn province_shift(p: &mut Province, x: f64) {
 fn form_shift(f: &mut Form, x: f64) {
     f.center[0] += x;
     f.ridges.nodes.values_mut().for_each(|v| v[0] += x);
-    if let Some(Framework::Platform {
-        outline, bounds, ..
-    }) = &mut f.framework
-    {
-        *outline = translate(outline, x);
-        *bounds = bounds_shift(*bounds, x);
+    match &mut f.framework {
+        Some(
+            Framework::Platform {
+                outline, bounds, ..
+            }
+            | Framework::Orogen {
+                outline, bounds, ..
+            },
+        ) => {
+            *outline = translate(outline, x);
+            *bounds = bounds_shift(*bounds, x);
+        }
+        Some(
+            Framework::Edifice {
+                outline, bounds, ..
+            }
+            | Framework::Impact {
+                outline, bounds, ..
+            },
+        ) => {
+            if let Some(o) = outline {
+                *o = translate(o, x);
+            }
+            if let Some(b) = bounds {
+                *b = bounds_shift(*b, x);
+            }
+        }
+        _ => {}
     }
 }
 impl Structure {
@@ -204,6 +226,7 @@ impl Landforms {
                     pt[0] += dx;
                 }
             }),
+            impacts: shift_set(&self.impacts, target, width, surrounding, |_, _| {}),
         }
     }
 }

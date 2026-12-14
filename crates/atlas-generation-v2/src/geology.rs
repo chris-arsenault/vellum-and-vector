@@ -874,6 +874,18 @@ impl Stage<'_> {
                     seed,
                     controls: s.landforms,
                 })?;
+                forms.resolve_impacts(crate::landforms::ImpactContext {
+                    kernel: k,
+                    structure: effective_rock,
+                    coasts: Some(&coasts),
+                    boundary: boundary.as_ref(),
+                    parent: parent_forms_shifted.as_ref().map(|pf| &pf.impacts),
+                    scale: ctx,
+                    seed,
+                    controls: s.landforms,
+                    has_parent: self.parent.is_some(),
+                })?;
+                forms.sync_subject_outlines();
                 Product::Forms(Arc::new(forms))
             }
             _ => {

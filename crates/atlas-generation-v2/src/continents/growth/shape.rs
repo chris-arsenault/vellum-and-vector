@@ -22,6 +22,7 @@ fn body(limbs: Vec<Limb>) -> Body {
         warp: Warp::new([roll.nth(1), roll.nth(2)], 900. * KM, 2),
         bend: 0.,
         form: roll.nth(3).noise(140. * KM, 3),
+        form_amplitude: 0.7,
     }
 }
 

@@ -19,6 +19,7 @@ use atlas_generation_v2::{
     },
     climate::CLIMATE_BANDS,
     continents::{
+        body_form::{ContinentGround, CONTINENT_PLANS},
         chain_form::{ChainGround, CHAIN_FORMS},
         coast_form::{CoastGround, COAST_FORMS},
         IslandSetting, ISLAND_FORMS,
@@ -35,7 +36,9 @@ use atlas_generation_v2::{
         TOE_RESPONSES,
     },
     landforms::{
+        crater_form::{CraterGround, CRATER_FORMS},
         edifice_form::{EdificeGround, EDIFICE_FORMS},
+        mountain_form::{MountainGround, MOUNTAIN_FORMS},
         rim_form::{RimGround, RIM_FORMS},
         CaprockSetting, OrogenSetting, VentSetting, EDIFICES, ESCARPMENT_FORMS, OROGEN_FORMS,
     },
@@ -182,7 +185,7 @@ impl<I: CatalogueItem> Listed for Catalogue<I> {
 }
 
 /// Every catalogue with the group a reader finds it under.
-fn registry() -> [(CatalogueGroup, &'static dyn Listed); 75] {
+fn registry() -> [(CatalogueGroup, &'static dyn Listed); 78] {
     use CatalogueGroup::*;
     [
         (Ground, &ROCKS),
@@ -212,11 +215,14 @@ fn registry() -> [(CatalogueGroup, &'static dyn Listed); 75] {
         (Generation, &MEDIA),
         (Generation, &PROCESSES),
         (Generation, &CLIMATE_BANDS),
+        (Generation, &CONTINENT_PLANS),
         (Generation, &COAST_FORMS),
         (Generation, &RIM_FORMS),
         (Generation, &CHAIN_FORMS),
         (Generation, &CASCADE_FORMS),
         (Generation, &EDIFICE_FORMS),
+        (Generation, &MOUNTAIN_FORMS),
+        (Generation, &CRATER_FORMS),
         (Life, &CREATURES),
         (Life, &BESTIARY_SPECIES),
         (Life, &STAND_FORMS),
@@ -320,11 +326,14 @@ fn weighed<I: Weighed<In>, In: Inputs + 'static>(
 fn weighings() -> Vec<Box<dyn Weighing>> {
     vec![
         weighed::<_, VoiceGround>(&BASE_VOICES),
+        weighed::<_, ContinentGround>(&CONTINENT_PLANS),
         weighed::<_, CoastGround>(&COAST_FORMS),
         weighed::<_, RimGround>(&RIM_FORMS),
         weighed::<_, ChainGround>(&CHAIN_FORMS),
         weighed::<_, CascadeGround>(&CASCADE_FORMS),
         weighed::<_, EdificeGround>(&EDIFICE_FORMS),
+        weighed::<_, MountainGround>(&MOUNTAIN_FORMS),
+        weighed::<_, CraterGround>(&CRATER_FORMS),
         weighed::<_, DevotionGround>(&DEVOTIONS),
         weighed::<_, GovernanceGround>(&GOVERNANCES),
         weighed::<_, BuildingGround>(&BUILDINGS),
