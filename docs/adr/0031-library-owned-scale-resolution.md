@@ -68,8 +68,10 @@ how its kind behaves.
    its size and its drawn position from the population's own identity, never from the
    map. Any map that notes a member finds the same member, of the same size, near the
    same place. A member is known no further than it stands out among its own: the tenth
-   greatest of a river's falls is the greatest over about a tenth of the river. A sheet
-   therefore marks only the members that stand apart on it, however large each is. A
+   greatest of a river's falls is the greatest over about a tenth of the river, and one
+   beside a greater one of its own is not marked. A sheet therefore marks only the
+   members that stand apart on it, however large each is, and a flight of falls is one
+   mark until a map can part them. A
    coarse map establishes the great members and stops at the first it does not note;
    neighbouring maps agree; the budget is spent once.
 4. **A family is a contract** (`Family`): the populations a map has evidence for, the

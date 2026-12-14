@@ -2,6 +2,7 @@ use super::*;
 use crate::{
     forming::Edge,
     scale::{Quality, Scale, ScaleContext},
+    spatial::Point,
     store::MemoryStore,
 };
 use atlas_gis::geometry::NativeGeos;
@@ -459,11 +460,11 @@ fn a_sheet_marks_only_the_members_that_stand_apart_on_it() {
             .count();
         (all.len(), in_town)
     };
-    // The country sheet is a hundred kilometres across, so a spring must stand alone over two
-    // kilometres of the road to be marked on it, and about half of them do.
+    // The country sheet is a hundred kilometres across, so a spring must stand two kilometres
+    // from any greater one to be marked on it: about a quarter of them do.
     let (on_country, of_them_in_town) = marked(COUNTRY);
     assert!(
-        (25..=75).contains(&on_country),
+        (12..=40).contains(&on_country),
         "{on_country} of a hundred springs on the sheet of the country"
     );
     // On the sheet of a town a quarter as broad, each spring stands apart.
@@ -471,6 +472,68 @@ fn a_sheet_marks_only_the_members_that_stand_apart_on_it() {
     assert!(
         2 * on_town > 3 * of_them_in_town,
         "{on_town} on the sheet of the town against {of_them_in_town} there on the country's"
+    );
+}
+
+/// Springs that bunch are one mark on a sheet too broad to part them, and a sheet of the bunch
+/// itself marks them each.
+#[test]
+fn bunched_members_are_one_mark_until_a_sheet_can_part_them() {
+    let k = NativeGeos::new(0.01).unwrap();
+    // Four hundred springs, every one in a bunch a kilometre or two long.
+    let family = Springs {
+        road: road(),
+        evidence: vec![Opening {
+            id: Id::from_name("bunched-road"),
+            kind: "spring-line".into(),
+            population: Population::new(road(), 400. * WELL_KNOWN_FLOW, SPRING_STATION_M)
+                .with_character(0.05, 1.),
+            anchor: CarrierAnchor::Free,
+            domain: TestDomain {
+                power: 400. * WELL_KNOWN_FLOW,
+            },
+        }],
+    };
+    let marks_on = |frame: Bounds| {
+        let scale = map_of(frame, 100.);
+        let map = resolve(&family, &k, scale, None, Vec::new()).unwrap();
+        let at: Vec<Point> = springs(&map.records)
+            .iter()
+            .map(|r| r.subject.locus_point())
+            .collect();
+        (at, scale.noted_m())
+    };
+    let nearest_pair = |at: &[Point]| {
+        let mut least = f64::INFINITY;
+        for (n, a) in at.iter().enumerate() {
+            for b in &at[n + 1..] {
+                least = least.min((a[0] - b[0]).hypot(a[1] - b[1]));
+            }
+        }
+        least
+    };
+    // Each mark settles within one station of where the sequence put it.
+    let (on_country, apart_m) = marks_on(COUNTRY);
+    assert!(on_country.len() >= 5, "{} marks", on_country.len());
+    assert!(
+        nearest_pair(&on_country) >= apart_m - 2. * SPRING_STATION_M,
+        "two marks {:.0} m apart on a sheet that tells apart {apart_m:.0} m",
+        nearest_pair(&on_country)
+    );
+    // A sheet of the ground about one mark parts the bunch it stood for.
+    let [x, y] = on_country[0];
+    let about = Bounds(x - 5_000., y - 5_000., x + 5_000., y + 5_000.);
+    let (on_town, _) = marks_on(about);
+    let there = |at: &[Point]| {
+        at.iter()
+            .filter(|&&p| crate::spatial::contains(about, p))
+            .count()
+    };
+    assert!(
+        there(&on_town) > there(&on_country),
+        "{} marks on the sheet of the bunch against {} there on the country's",
+        there(&on_town),
+        there(&on_country)
     );
 }
 

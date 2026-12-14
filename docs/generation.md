@@ -903,7 +903,7 @@ guide to adding a family.
   population's identity. Every map that notes a member finds the same member, of the
   same size, near the same place, and a budget is spent once. A member is known no
   further than it stands out among its own, so a sheet marks only the members that stand
-  apart on it.
+  apart on it, and a bunch of them is one mark until a map can part them.
 - **Families.** A family tells the library where its kind occurs, where a member can
   sit, what a member is, what ground it covers, what parts it has and what it does to
   the ground around it. The families are the `FAMILIES` catalogue.

@@ -199,7 +199,13 @@ impl ScaleContext {
     /// individual. Renown is how far a feature is known, so it is measured against how much
     /// country the map covers, never against the mesh.
     pub fn notes_renown(self, renown_m: f64) -> bool {
-        renown_m >= NOTED_SHARE * self.span_m
+        renown_m >= self.noted_m()
+    }
+
+    /// How far a feature must be known for this map to note it, which is also how far apart two
+    /// features of one kind must stand for the map to tell them apart.
+    pub fn noted_m(self) -> f64 {
+        NOTED_SHARE * self.span_m
     }
 
     /// Characteristic linear length `sqrt(frame_area)` in metres.

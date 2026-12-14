@@ -498,6 +498,9 @@ impl<F: Family> Step<'_, F> {
                 continue;
             };
             let mut sequence = Sequence::of(self.kernel, whole.place_id, population)?;
+            // Where the members a map of this breadth marks are, on the map or beyond it, so
+            // maps of neighbouring ground mark the same ones.
+            let mut marked: Vec<Point> = Vec::new();
             while let Some(drawn) = sequence.next_member()? {
                 // A member is known no further than it stands out among its own. Members come
                 // largest first, a larger member is known further and stands out further, so
@@ -506,14 +509,23 @@ impl<F: Family> Step<'_, F> {
                 if !notes(self.scale, sizes.renown_m.min(drawn.standing_m)) {
                     break;
                 }
-                if self.by_id.contains_key(&drawn.id) || !contains(frame, drawn.nominal) {
-                    continue;
+                // A coarser map may have established this member, on this map or just off it.
+                let inherited = self.by_id.contains_key(&drawn.id)
+                    || match self.parent {
+                        Some(set) => set.get(drawn.id)?.is_some(),
+                        None => false,
+                    };
+                // Beside a greater one of its own a member does not stand apart on this map:
+                // a flight of falls is one mark until a map can part them.
+                let apart = marked.iter().all(|&greater| {
+                    (greater[0] - drawn.nominal[0]).hypot(greater[1] - drawn.nominal[1])
+                        >= self.scale.noted_m()
+                });
+                if inherited || apart {
+                    marked.push(drawn.nominal);
                 }
-                // A coarser map may have settled this member just outside this map.
-                if let Some(set) = self.parent {
-                    if set.get(drawn.id)?.is_some() {
-                        continue;
-                    }
+                if inherited || !apart || !contains(frame, drawn.nominal) {
+                    continue;
                 }
                 let search = Search {
                     at: drawn.nominal,
