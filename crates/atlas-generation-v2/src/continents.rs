@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 use std::{f64::consts::TAU, rc::Rc, sync::Arc};
 mod body;
 mod breakup;
+pub mod chain;
+pub mod chain_form;
 mod coast;
 pub mod coast_form;
 mod growth;
@@ -229,7 +231,7 @@ impl Continents {
                 seed,
                 controls,
                 &mut result,
-                ocean.as_ref(),
+                (ocean.as_ref(), great_cold),
             )?;
         }
         growth::finish(
@@ -737,7 +739,9 @@ mod chart_band {
                     cut += 1;
                     let shore = mass.coastline(&k, world).unwrap().unwrap();
                     let outline = k.boundary(g).unwrap().unwrap();
-                    assert!(k.length(&shore).unwrap() < k.length(&outline).unwrap() - 1e4);
+                    // The cut is no shore: an island grazing the limit loses a short one.
+                    let outline = k.length(&outline).unwrap();
+                    assert!(k.length(&shore).unwrap() < outline * 0.999);
                 }
             }
         }

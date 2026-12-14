@@ -775,8 +775,12 @@ Draft, Standard and Fine set base physical sampling distance and default dyadic 
    them drift: the block turns about one end of the break and moves off, opening an
    ocean wider at one end between conjugate shores, where the map and other land
    leave room. Interior cuts can enclose a sea or open into a bay.
-   Shelf islands follow a particular mainland reach. Independent
-   oceanic tracks have emergent heads and submerged continuations. A shared
+   Island chains rise off a mainland's shelf or over a plume in open water. Each
+   draws a chain form (`continents/chain_form.rs`) for its setting, the cold of its
+   latitude and its size: a volcanic arc, a barrier chain or a drowned-coast
+   archipelago off a shelf, a hotspot track or, in a warm sea, an atoll ring over a
+   plume. The form runs the chain's course, shapes its wander and lays its islands
+   along it ([shape profiles](shape-profiles.md#chain-forms)). A shared
    broad meander bends the whole coast, then the polygon components, holes and
    neighbours are checked.
 

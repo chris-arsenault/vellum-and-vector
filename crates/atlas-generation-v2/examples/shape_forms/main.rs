@@ -25,8 +25,12 @@
 //! `teach OUT_DIR [form ...]` writes the synthetic teachers of the forms no earthly line
 //! was read for, for `coast_descriptors` to measure (see `teach.rs`).
 //!
+//! `chains fit TEACHER_DIR [form ...]` and `chains gallery OUT_DIR TEACHER_DIR [form ...]`
+//! fit and draw the island chain forms of `continents/chain_form.rs` (see `chain.rs`).
+//!
 //! cargo run --release -p atlas-generation-v2 --example shape_forms -- \
 //!     fit .artifacts/coast-teachers [form ...]
+mod chain;
 mod teach;
 
 use atlas_catalogue::Closed;
@@ -593,6 +597,7 @@ fn main() {
         "fit" => fit(&args[2], &only),
         "gallery" => gallery(&args[2], &only),
         "teach" => teach::teach(&args[2], &only),
+        "chains" => chain::run(&args[2..]),
         "reroll" => reroll(
             &args[2],
             args[3].parse().expect("the finest length"),

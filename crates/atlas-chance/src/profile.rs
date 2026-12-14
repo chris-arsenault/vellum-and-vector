@@ -17,7 +17,10 @@
 //!   [`Character::mix`].
 //! - [`shape`] shapes lines by characters within one band of lengths, stretch by stretch,
 //!   and keeps every line it makes from crossing another.
+//! - [`lay`] sets bodies along a course by a [`Chain`]'s figures, and [`describe_chain`]
+//!   measures how a set of bodies is arranged.
 
+mod chain;
 mod character;
 pub mod describe;
 mod geometry;
@@ -25,6 +28,7 @@ mod realization;
 mod scale;
 mod shape;
 
+pub use chain::{describe_chain, lay, outline, Chain, ChainDescription, Laid};
 pub use character::{Character, Detached, Motif, Roughness, Variation};
 pub use describe::{describe, dyadic_rulers, Band, Bodies, Description, Runs, Shore};
 pub use geometry::{inside, Point, Segment, Segments};

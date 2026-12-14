@@ -58,10 +58,13 @@ The tools are examples, run with `cargo run --release`:
 | `-p atlas-generation-v2 --example shape_forms -- fit DIR [form…]` | Fits each form that has a teacher in `DIR` and prints the fitted knots |
 | `-p atlas-generation-v2 --example shape_forms -- gallery DIR [form…]` | Writes gallery panels |
 | `-p atlas-generation-v2 --example shape_forms -- reroll REACHES.json FINEST COARSEST` | Times shaping every published coast reach against re-shaping one |
+| `-p atlas-generation-v2 --example shape_forms -- chains fit DIR [form…]` | Fits each chain form to its teachers in `DIR` and prints the fitted figures |
+| `-p atlas-generation-v2 --example shape_forms -- chains gallery OUT DIR [form…]` | Writes chain gallery panels beside their teachers |
 
 `scripts/coast-teachers.py` cuts real teachers from Natural Earth and OpenStreetMap
 coastlines. Teachers and descriptors are kept in `.artifacts/coast-teachers/` and
-`.artifacts/rim-teachers/`.
+`.artifacts/rim-teachers/`. `scripts/chain-teachers.py` cuts whole island chains into
+`.artifacts/chain-teachers/`.
 
 ## Coast forms
 
@@ -117,3 +120,39 @@ lobes appear in the terrain too.
 All four teachers are synthetic. Their constructions follow these causes, and their
 figures were written after the Colorado Plateau, Monument Valley, the Columbia River
 basalts and the Paris basin.
+
+## Chain forms
+
+`continents/chain_form.rs` holds the arrangements of island chains. A chain is a course
+with islands laid along it, not an edge, so it uses two generic parts beside the shaper:
+`atlas_chance::profile::lay` sets bodies along a course by a `Chain` (the form's island
+figures, how evenly they are spaced, how their sizes spread and how they shrink along
+the course), and `describe_chain` measures a set of bodies without its course: count,
+spacing and its evenness in body lengths, bow, width, ring-ness, taper, size spread,
+elongation and how far bodies lie along their neighbours.
+
+Continents raises chains where islands rise (`continents/breakup.rs`): off a mainland's
+shelf, and over plumes in open water. Each chain draws its form for its setting, the
+cold of its latitude and its size. The form runs the course: off a shelf it follows the
+shore or bows out to sea between its ends at a standoff; over a plume it runs off down
+the plate's track or rings the plume. The shaper gives the course its wander below its
+own length, the islands are laid along it, and each island's coast is then shaped by
+the coast forms like any coast.
+
+| Form | Cause | Arrangement |
+| --- | --- | --- |
+| Volcanic arc | Volcanoes behind a trench, off a margin that never rifted | A long line of islands bowed out to sea, standing off the mainland, with satellite islets |
+| Hotspot track | A plume under a moving plate | A nearly straight line, the largest island at its head and each behind it smaller |
+| Barrier chain | Sand heaped off a low shelf free of ice | Long thin islands end to end along the shore with narrow gaps |
+| Atoll ring | A reef on a sunk volcano in a warm sea | A ring of small islets elongated along the reef, with passes |
+| Drowned-coast archipelago | A hilly or ice-scoured coast drowned | A dense crowd of islands of every size hugging the shore |
+
+Teachers are real: the Lesser Antilles and the Kuril Islands, the Hawaiian chain to Kure
+and the Society Islands, the Frisian Islands and the Outer Banks, the Archipelago Sea and
+the Mergui Archipelago from Natural Earth 10 m land, and Huvadhu and North Malé atolls
+from OpenStreetMap. The fit holds a figure the teachers cannot speak to as written: the
+taper of a form whose cause does not age its islands, and the bow and wander of a course
+that follows its mainland's shore. Barrier islands keep their fitted lie along the shore
+where later sweeps traded it for count.
+
+No craft meeting makes a chain: the world's chains are raised before its crafts exist.
