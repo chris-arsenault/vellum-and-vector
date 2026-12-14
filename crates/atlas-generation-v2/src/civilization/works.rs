@@ -83,6 +83,7 @@ impl RegionalPlaces {
         if c.works.permit_excavation {
             built.excavate(d, &reservations, &c.works)?;
         }
+        let prev_sites = self.sites.len();
         if c.works.permit_dams {
             let mut planner = DamPlanner {
                 d,
@@ -93,6 +94,24 @@ impl RegionalPlaces {
                 built: &mut built,
             };
             planner.construct()?;
+        }
+        if built.sites.len() > prev_sites {
+            let (cw_set, cw_ground) = super::crossings_works::resolve_crossings_and_works(
+                d,
+                d.scale(),
+                water,
+                towns,
+                ways,
+                &built.sites,
+                0xDA11_5EED,
+                Some(&built.crossings_works).filter(|s| !s.is_empty()),
+            )?;
+            built.crossings_works = cw_set;
+            for op in cw_ground {
+                if !built.earthworks.iter().any(|e| e.cause == op.cause) {
+                    built.earthworks.push(op);
+                }
+            }
         }
         *self = built;
         Ok(())

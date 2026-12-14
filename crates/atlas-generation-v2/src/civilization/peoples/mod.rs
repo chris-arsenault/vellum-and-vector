@@ -637,67 +637,9 @@ impl Cultures {
         match e.kind {
             Affiliation::Culture => {
                 let f = self.get_folk(e.id)?;
-                let kind = if f.rank == FolkRank::Tradition && f.blended_from.is_empty() {
-                    "regional-tradition"
-                } else {
-                    "cultural-region"
-                };
-                Some((kind, self.folk_facts(f)))
-            }
-            Affiliation::Heartland => {
-                let h = self
-                    .heartlands
-                    .iter()
-                    .find(|h| child(h.culture, "heartland") == e.id)?;
-                let f = self.get_folk(h.culture)?;
-                Some((
-                    "cultural-heartland",
-                    json!({
-                        "culture": h.culture,
-                        "ancestry": f.ancestry,
-                        "openness": (h.openness * 100.).round() / 100.,
-                        "cause": f.cause,
-                    }),
-                ))
-            }
-            Affiliation::Range => {
-                let r = self.ranges.iter().find(|r| r.id == e.id)?;
-                Some((
-                    "cultural-range",
-                    json!({
-                        "culture": r.culture,
-                        "rangeKind": r.kind,
-                        "strength": (r.strength * 100.).round() / 100.,
-                        "cause": r.cause,
-                        "causeId": r.cause_id,
-                    }),
-                ))
+                Some(("cultural-region", self.folk_facts(f)))
             }
             Affiliation::Language => Some(("language-region", self.language_facts(e.id))),
-            Affiliation::Dialect => {
-                let d = self.dialects.iter().find(|d| d.branch.id == e.id)?;
-                Some((
-                    "language-branch",
-                    json!({
-                        "family": d.family,
-                        "cause": d.branch.cause,
-                        "voice": d.branch.voice.culture,
-                        "drift": d.branch.voice.drift,
-                    }),
-                ))
-            }
-            Affiliation::CommonTongue => {
-                let ct = self.common_tongues.iter().find(|c| c.id == e.id)?;
-                Some((
-                    "common-tongue",
-                    json!({
-                        "hub": ct.hub,
-                        "voice": ct.voice.culture,
-                        "blend": ct.voice.blend,
-                        "cause": ct.cause,
-                    }),
-                ))
-            }
             Affiliation::Faith => {
                 let f = self.get_faith(e.id)?;
                 Some((
@@ -714,10 +656,40 @@ impl Cultures {
                     }),
                 ))
             }
+            Affiliation::Heartland
+            | Affiliation::Range
+            | Affiliation::Dialect
+            | Affiliation::CommonTongue => None,
         }
     }
 
     fn language_facts(&self, id: Id) -> Value {
+        let dialects: Vec<_> = self
+            .dialects
+            .iter()
+            .filter(|d| d.family == id)
+            .map(|d| {
+                json!({
+                    "id": d.branch.id,
+                    "cause": d.branch.cause,
+                    "voice": d.branch.voice.culture,
+                    "drift": d.branch.voice.drift,
+                })
+            })
+            .collect();
+        let common_tongues: Vec<_> = self
+            .common_tongues
+            .iter()
+            .map(|ct| {
+                json!({
+                    "id": ct.id,
+                    "hub": ct.hub,
+                    "voice": ct.voice.culture,
+                    "blend": ct.voice.blend,
+                    "cause": ct.cause,
+                })
+            })
+            .collect();
         match self.languages.iter().find(|f| f.id == id) {
             Some(f) => json!({
                 "family": id,
@@ -725,8 +697,10 @@ impl Cultures {
                 "homeground": f.homeground,
                 "expansion": f.expansion,
                 "kept": (f.kept * 100.).round() / 100.,
+                "dialects": dialects,
+                "commonTongues": common_tongues,
             }),
-            None => json!({ "family": id }),
+            None => json!({ "family": id, "dialects": dialects }),
         }
     }
 
@@ -741,8 +715,24 @@ impl Cultures {
                 )
             })
             .collect();
+        let has_heartland = self.heartlands.iter().any(|h| h.culture == f.id);
+        let ranges: Vec<_> = self
+            .ranges
+            .iter()
+            .filter(|r| r.culture == f.id)
+            .map(|r| {
+                json!({
+                    "id": r.id,
+                    "kind": r.kind,
+                    "strength": (r.strength * 100.).round() / 100.,
+                    "cause": r.cause,
+                })
+            })
+            .collect();
         json!({
             "rank": f.rank,
+            "hasHeartland": has_heartland,
+            "ranges": ranges,
             "parent": f.parent,
             "family": f.family,
             "branch": f.branch,

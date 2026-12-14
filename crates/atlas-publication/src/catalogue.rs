@@ -400,12 +400,40 @@ mod tests {
             ("resources", "clay"),
             ("resources", "gravel"),
             ("resources", "geothermal"),
+            ("roads", "footpath"),
+            ("roads", "track"),
+            ("roads", "door-passage"),
+            ("roads", "ferry-crossing"),
+            ("landmarks", "ferry-landing"),
+            ("landmarks", "market-hall"),
+            ("landmarks", "forge-hall"),
+            ("landmarks", "ice-archive"),
+            ("landmarks", "sounding-station"),
+            ("landmarks", "oath-court"),
+            ("landmarks", "healing-spring"),
+            ("landmarks", "door-house"),
+            ("landmarks", "palace"),
+            ("landmarks", "observatory"),
+            ("landmarks", "sanctuary"),
+            ("landmarks", "burial-ground"),
+            ("plots", "fields"),
+            ("plots", "irrigated-fields"),
+            ("plots", "terraced-fields"),
+            ("plots", "orchards"),
+            ("plots", "grazing"),
+            ("plots", "foraging-grounds"),
+            ("cultures", "cultural-heartland"),
+            ("cultures", "cultural-range"),
+            ("cultures", "regional-tradition"),
+            ("cultures", "language-branch"),
+            ("cultures", "common-tongue"),
         ] {
             assert!(
                 FeatureKindFacts::of(layer, retired).is_none(),
                 "{layer}/{retired} must not be in active vocabulary"
             );
         }
+        assert!(FeatureKindFacts::of("roads", "causeway").is_some_and(|k| !k.historical));
         assert!(FeatureKindFacts::of("rivers", "steep-reach").is_none());
         assert!(FeatureKindFacts::of("rivers", "cataract-step").is_none());
         for retired in [

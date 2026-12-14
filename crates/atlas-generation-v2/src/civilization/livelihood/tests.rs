@@ -463,6 +463,7 @@ impl EconomyFixture {
             ],
             frame: Some(frame),
             wrap: None,
+            ..Default::default()
         };
 
         let grain_b = Bounds(800_000., 250_000., 1_050_000., 550_000.);

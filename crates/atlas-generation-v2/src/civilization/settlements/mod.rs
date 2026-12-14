@@ -24,7 +24,7 @@ use crate::{
     languages::LanguageFamilies,
 };
 
-mod living;
+pub(crate) mod living;
 pub(crate) mod occupation;
 mod regional;
 #[cfg(test)]
@@ -339,6 +339,8 @@ pub struct Settlements {
     #[serde(default)]
     pub zones: Vec<RuralZone>,
     #[serde(default)]
+    pub subjects: crate::resolution::SubjectSet<super::settlements_family::SettlementDomain>,
+    #[serde(default)]
     pub frame: Option<Bounds>,
     #[serde(default)]
     pub wrap: Option<f64>,
@@ -406,6 +408,14 @@ impl Settlements {
     }
 
     pub fn features(&self) -> Vec<ProcessFeature> {
+        let meta_by_id: BTreeMap<Id, crate::resolution::SubjectMeta> = self
+            .subjects
+            .all()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|s| !s.is_distribution() && !s.domain.is_tract)
+            .map(|s| (s.place_id, s.to_meta()))
+            .collect();
         self.centers
             .iter()
             .flat_map(|s| {
@@ -449,6 +459,7 @@ impl Settlements {
                         "tongue": shares(&s.community.tongues),
                     },
                 });
+                let subj = meta_by_id.get(&s.id).cloned().unwrap_or_default();
                 [
                     feature(
                         s.id,
@@ -456,14 +467,16 @@ impl Settlements {
                         "settlement",
                         point(s.center),
                         facts.clone(),
-                    ),
+                    )
+                    .with_subject(subj.clone()),
                     feature(
                         child(s.id, "occupied envelope"),
                         "settlements",
                         "settlement-footprint",
                         s.envelope.clone(),
                         facts,
-                    ),
+                    )
+                    .with_subject(subj),
                 ]
             })
             .collect()
@@ -573,6 +586,29 @@ impl Settlements {
             }
         }
 
+        let area_m2 = ((inputs.frame.2 - inputs.frame.0).abs()
+            * (inputs.frame.3 - inputs.frame.1).abs())
+        .max(1.);
+        let spacing_m = (area_m2 / 75_000.).sqrt().max(1.0);
+        let scale = crate::scale::ScaleContext::from_sampling(
+            inputs.frame,
+            spacing_m,
+            8,
+            matches!(inputs.detail, Detail::City | Detail::Street),
+            inputs.detail != Detail::World,
+        );
+        let raw_subjects = super::settlements_family::resolve_settlement_subjects(
+            inputs,
+            scale,
+            &cultures_ix,
+            &zones,
+            seed,
+            controls,
+            parent.map(|p| &p.subjects).filter(|s| !s.is_empty()),
+            &mut centers,
+            &mut metas,
+        )?;
+
         living::size_and_assign_parents(
             inputs,
             &cultures_ix,
@@ -595,10 +631,13 @@ impl Settlements {
             &mut centers,
             &metas,
         )?;
+        let subjects =
+            super::settlements_family::sync_settlement_subjects(inputs.kernel, raw_subjects, &centers)?;
 
         Ok(Self {
             centers,
             zones,
+            subjects,
             frame: Some(inputs.frame),
             wrap: inputs.wrap,
         })

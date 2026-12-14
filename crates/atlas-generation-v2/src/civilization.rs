@@ -22,22 +22,35 @@ mod affiliation;
 pub mod ancestries;
 pub mod catalogues;
 pub mod chronicle;
+mod crossings_works;
+mod landmarks_family;
 mod livelihood;
 mod peoples;
 mod places;
 mod provisioning;
 mod settlements;
+mod settlements_family;
 mod ways;
 mod works;
 pub use affiliation::*;
 pub use catalogues::Living;
 pub use chronicle::{ChronicleControls, WorldChronicle};
+pub use crossings_works::{
+    CrossingWorkDomain, CrossingWorkForm, CrossingWorkFormFacts, CrossingWorkSetting,
+    CROSSING_WORK_FORMS,
+};
+pub use landmarks_family::{
+    LandmarkDomain, LandmarkForm, LandmarkFormFacts, LandmarkSetting, LANDMARK_FORMS,
+};
 pub use livelihood::*;
 pub use peoples::*;
 pub use places::*;
 pub(crate) use provisioning::TractMeta;
 pub use provisioning::*;
 pub use settlements::*;
+pub use settlements_family::{
+    SettlementDomain, SettlementForm, SettlementFormFacts, SettlementSetting, SETTLEMENT_FORMS,
+};
 pub use ways::*;
 pub use works::*;
 
@@ -240,6 +253,18 @@ impl<'a> Domain<'a> {
     }
     fn reach(&self) -> f64 {
         span(self.frame)
+    }
+    pub fn scale(&self) -> crate::scale::ScaleContext {
+        let area_m2 =
+            ((self.frame.2 - self.frame.0).abs() * (self.frame.3 - self.frame.1).abs()).max(1.);
+        let spacing_m = (area_m2 / 75_000.).sqrt().max(1.0);
+        crate::scale::ScaleContext::from_sampling(
+            self.frame,
+            spacing_m,
+            8,
+            matches!(self.detail, Detail::City | Detail::Street),
+            self.detail != Detail::World,
+        )
     }
 }
 fn point(p: Point) -> Geometry {

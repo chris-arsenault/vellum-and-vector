@@ -156,8 +156,6 @@ pub static PROMINENCE: Catalogue<ProminenceFacts> = Catalogue {
             [1_200_000., 1.25],
         ),
         rare(("landmarks", "dam"), "Dam"),
-        rare(("landmarks", "door-house"), "Door house"),
-        rare(("landmarks", "forge-hall"), "Forge hall"),
         seat_standing(
             ("landmarks", "fortress"),
             "Fortress",
@@ -170,17 +168,6 @@ pub static PROMINENCE: Catalogue<ProminenceFacts> = Catalogue {
             Tier::Rare,
             [900_000., 1.3],
         ),
-        rare(("landmarks", "healing-spring"), "Healing spring"),
-        rare(("landmarks", "ice-archive"), "Ice archive"),
-        rare(("landmarks", "oath-court"), "Oath court"),
-        seat_standing(
-            ("landmarks", "palace"),
-            "Palace",
-            Tier::Rare,
-            [1_200_000., 1.5],
-        ),
-        rare(("landmarks", "sanctuary"), "Sanctuary"),
-        rare(("landmarks", "sounding-station"), "Sounding station"),
         seat_standing(
             ("landmarks", "temple"),
             "Temple",

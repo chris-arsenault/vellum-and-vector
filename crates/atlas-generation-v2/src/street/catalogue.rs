@@ -138,7 +138,7 @@ pub static STREET_TIERS: Catalogue<StreetTierFacts> = Catalogue {
         },
         StreetTierFacts {
             entry: Entry::new(StreetKind::Track, "Track"),
-            feature_kind: "track",
+            feature_kind: "trail",
             width_share: 0.52,
             max_grade: 0.22,
             curve_share: 0.20,

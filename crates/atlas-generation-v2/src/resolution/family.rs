@@ -50,6 +50,12 @@ pub enum FamilyKey {
     Fauna,
     /// Mineralized ore veins, alluvial placer bars, closed-basin salt fields, peat bogs, and fishing banks.
     Deposits,
+    /// Metropolises, cities, market towns, villages, hamlets, and seasonal camps with settled footprints.
+    Settlements,
+    /// River and marsh crossings, mountain passes, harbors, raised wetland causeways, and reservoir dams.
+    CrossingsAndWorks,
+    /// Regional fortresses, temples, academies, mines, quarries, waystations, mills, battlefields, great works, and ruins.
+    Landmarks,
 }
 
 /// Catalogue facts for one [`FamilyKey`] in [`FAMILIES`].
@@ -63,7 +69,7 @@ pub struct FamilyFacts {
 }
 
 impl FamilyKey {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 17] = [
         Self::Cascades,
         Self::Volcanics,
         Self::Orogens,
@@ -78,6 +84,9 @@ impl FamilyKey {
         Self::Stands,
         Self::Fauna,
         Self::Deposits,
+        Self::Settlements,
+        Self::CrossingsAndWorks,
+        Self::Landmarks,
     ];
 
     pub fn side_key(self, product_key: &str) -> String {
@@ -224,6 +233,24 @@ pub static FAMILIES: Catalogue<FamilyFacts> = Catalogue {
                 "Mineralized ore veins, alluvial placer gravels, closed-basin salt fields, peat bogs, and continental-shelf fishing banks.",
             ),
             measure: "square kilometres of prospectable mineral, organic, and marine resource ground",
+        },
+        FamilyFacts {
+            entry: Entry::new(FamilyKey::Settlements, "Settlements").about(
+                "Metropolises, cities, towns, villages, hamlets, and seasonal camps localized from rural occupation with settled footprints.",
+            ),
+            measure: "rural and town inhabitants supported by inhabited country",
+        },
+        FamilyFacts {
+            entry: Entry::new(FamilyKey::CrossingsAndWorks, "Crossings and works").about(
+                "Bridges, fords, ferries, mountain passes, harbors, raised wetland causeways, and valley-impounding reservoir dams.",
+            ),
+            measure: "kilometres of river, marsh, coast, and col crossing frontage",
+        },
+        FamilyFacts {
+            entry: Entry::new(FamilyKey::Landmarks, "Landmarks").about(
+                "Fortresses, temples, academies, mines, quarries, waystations, mills, battlefields, great works, and ruins.",
+            ),
+            measure: "regional civic, extractive, sacred, and defensive site capacity",
         },
     ],
 };

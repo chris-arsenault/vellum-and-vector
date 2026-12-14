@@ -266,7 +266,7 @@ pub static PLACE_KINDS: Catalogue<PlaceKindFacts> = Catalogue {
         civic(
             outskirt(
                 Entry::new(PlaceKind::Sanctuary, "Sanctuary"),
-                "sanctuary",
+                "temple",
                 TownScaled(6.0),
                 WorldScope::Always,
             ),
@@ -298,7 +298,7 @@ pub static PLACE_KINDS: Catalogue<PlaceKindFacts> = Catalogue {
         civic(
             outskirt(
                 Entry::new(PlaceKind::MarketHall, "Market hall"),
-                "market-hall",
+                "great-work",
                 TownScaled(4.0),
                 WorldScope::MajorSeat,
             ),
@@ -311,7 +311,7 @@ pub static PLACE_KINDS: Catalogue<PlaceKindFacts> = Catalogue {
         civic(
             outskirt(
                 Entry::new(PlaceKind::FerryLanding, "Ferry landing"),
-                "ferry-landing",
+                "harbor",
                 TownScaled(2.0),
                 WorldScope::RegionOnly,
             ),
@@ -325,7 +325,7 @@ pub static PLACE_KINDS: Catalogue<PlaceKindFacts> = Catalogue {
             death_brine: Some(BURIAL_SALT_RITE_BRINE),
             ..outskirt(
                 Entry::new(PlaceKind::BurialGround, "Burial ground"),
-                "burial-ground",
+                "temple",
                 TownScaled(2.0),
                 WorldScope::MajorSeat,
             )
@@ -346,7 +346,7 @@ pub static PLACE_KINDS: Catalogue<PlaceKindFacts> = Catalogue {
         civic(
             hall(
                 Entry::new(PlaceKind::ForgeHall, "Forge hall"),
-                "forge-hall",
+                "great-work",
                 CraftHall {
                     role: SettlementRole::Forge,
                     craft: Craft::Fire,
@@ -363,7 +363,7 @@ pub static PLACE_KINDS: Catalogue<PlaceKindFacts> = Catalogue {
         civic(
             hall(
                 Entry::new(PlaceKind::IceArchive, "Ice archive"),
-                "ice-archive",
+                "academy",
                 CraftHall {
                     role: SettlementRole::Archive,
                     craft: Craft::Aurora,
@@ -380,7 +380,7 @@ pub static PLACE_KINDS: Catalogue<PlaceKindFacts> = Catalogue {
         civic(
             hall(
                 Entry::new(PlaceKind::SoundingStation, "Sounding station"),
-                "sounding-station",
+                "academy",
                 CraftHall {
                     role: SettlementRole::Sounding,
                     craft: Craft::Pressure,
@@ -397,7 +397,7 @@ pub static PLACE_KINDS: Catalogue<PlaceKindFacts> = Catalogue {
         civic(
             hall(
                 Entry::new(PlaceKind::OathCourt, "Oath court"),
-                "oath-court",
+                "great-work",
                 CraftHall {
                     role: SettlementRole::OathCourt,
                     craft: Craft::Salt,
@@ -414,7 +414,7 @@ pub static PLACE_KINDS: Catalogue<PlaceKindFacts> = Catalogue {
         civic(
             hall(
                 Entry::new(PlaceKind::HealingSpring, "Healing spring"),
-                "healing-spring",
+                "temple",
                 CraftHall {
                     role: SettlementRole::Grove,
                     craft: Craft::Greenwood,
@@ -434,7 +434,7 @@ pub static PLACE_KINDS: Catalogue<PlaceKindFacts> = Catalogue {
             ..civic(
                 hall(
                     Entry::new(PlaceKind::DoorHouse, "Door house"),
-                    "door-house",
+                    "waystation",
                     CraftHall {
                         role: SettlementRole::DoorPort,
                         craft: Craft::Veil,
@@ -453,7 +453,7 @@ pub static PLACE_KINDS: Catalogue<PlaceKindFacts> = Catalogue {
         civic(
             outskirt(
                 Entry::new(PlaceKind::Palace, "Palace"),
-                "palace",
+                "great-work",
                 TownScaled(3.0),
                 WorldScope::Always,
             ),

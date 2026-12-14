@@ -14,7 +14,8 @@ use atlas_generation_v2::{
                 RITES,
             },
         },
-        FORMS, LAND_USES,
+        FORMS, LAND_USES, CROSSING_WORK_FORMS, CrossingWorkSetting, LANDMARK_FORMS,
+        LandmarkSetting, SETTLEMENT_FORMS, SettlementSetting,
     },
     climate::CLIMATE_BANDS,
     continents::{IslandSetting, ISLAND_FORMS},
@@ -174,7 +175,7 @@ impl<I: CatalogueItem> Listed for Catalogue<I> {
 }
 
 /// Every catalogue with the group a reader finds it under.
-fn registry() -> [(CatalogueGroup, &'static dyn Listed); 67] {
+fn registry() -> [(CatalogueGroup, &'static dyn Listed); 70] {
     use CatalogueGroup::*;
     [
         (Ground, &ROCKS),
@@ -220,6 +221,9 @@ fn registry() -> [(CatalogueGroup, &'static dyn Listed); 67] {
         (Peoples, &LAND_USES),
         (Peoples, &PLACE_KINDS),
         (Peoples, &GREAT_WORKS),
+        (Peoples, &SETTLEMENT_FORMS),
+        (Peoples, &CROSSING_WORK_FORMS),
+        (Peoples, &LANDMARK_FORMS),
         (Cities, &CIVIC_ORDERS),
         (Cities, &ECONOMIC_ROLES),
         (Cities, &SOCIAL_CHARACTERS),
@@ -328,6 +332,9 @@ fn weighings() -> Vec<Box<dyn Weighing>> {
         weighed::<_, DepositSetting>(&DEPOSIT_FORMS),
         weighed::<_, StandSetting>(&STAND_FORMS),
         weighed::<_, FaunaSetting>(&FAUNA_FORMS),
+        weighed::<_, SettlementSetting>(&SETTLEMENT_FORMS),
+        weighed::<_, CrossingWorkSetting>(&CROSSING_WORK_FORMS),
+        weighed::<_, LandmarkSetting>(&LANDMARK_FORMS),
         weighed::<_, CivicGround>(&CIVIC_ORDERS),
         weighed::<_, DistrictGround>(&ECONOMIC_ROLES),
         weighed::<_, DistrictGround>(&SOCIAL_CHARACTERS),

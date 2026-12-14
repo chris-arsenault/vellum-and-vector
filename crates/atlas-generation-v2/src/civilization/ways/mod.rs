@@ -82,13 +82,11 @@ impl Passage {
     pub(crate) fn kind(self) -> &'static str {
         match self {
             Self::Highway => "highway",
-            Self::Road => "road",
-            Self::Track => "track",
-            Self::Trail => "trail",
+            Self::Road | Self::DoorPassage => "road",
+            Self::Track | Self::Trail => "trail",
             Self::SeaLane => "sea-lane",
             Self::RiverRoute => "river-route",
             Self::Ferry => "ferry",
-            Self::DoorPassage => "door-passage",
         }
     }
 
@@ -347,31 +345,6 @@ impl RegionalWays {
                 w.mode.kind(),
                 w.geometry.clone(),
                 attrs,
-            ));
-            for (i, crossing) in w.crossings.iter().enumerate() {
-                let kind = if crossing.bridge {
-                    "bridge"
-                } else if crossing.ferry {
-                    "ferry-crossing"
-                } else {
-                    "ford"
-                };
-                out.push(feature(
-                    child(w.id, &format!("crossing {i}")),
-                    "roads",
-                    kind,
-                    point(crossing.point),
-                    json!({"water": crossing.water, "segment": w.id}),
-                ));
-            }
-        }
-        for p in &self.passes {
-            out.push(feature(
-                p.id,
-                "roads",
-                "pass",
-                point(p.point),
-                json!({"heightM": p.height_m.round(), "segment": p.way}),
             ));
         }
         out

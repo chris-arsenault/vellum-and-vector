@@ -1156,7 +1156,7 @@ pub static PROCESSES: Catalogue<ProcessFacts> = Catalogue {
                 district_street: None,
                 ground: None,
             },
-            earthworks: false,
+            earthworks: true,
             on_worked_ground: false,
         },
         ProcessFacts {

@@ -97,6 +97,10 @@ pub struct Place {
 pub struct RegionalPlaces {
     pub sites: Vec<Place>,
     #[serde(default)]
+    pub crossings_works: crate::resolution::SubjectSet<super::crossings_works::CrossingWorkDomain>,
+    #[serde(default)]
+    pub landmarks: crate::resolution::SubjectSet<super::landmarks_family::LandmarkDomain>,
+    #[serde(default)]
     pub dams: Vec<DamWork>,
     #[serde(default)]
     pub earthworks: Vec<crate::hydrology::Amendment>,
@@ -174,6 +178,11 @@ const REGION_DEPOSIT_THRESHOLD: f64 = 0.15;
 
 impl RegionalPlaces {
     pub fn features(&self) -> Vec<ProcessFeature> {
+        if !self.crossings_works.is_empty() || !self.landmarks.is_empty() {
+            let mut out = super::crossings_works::crossing_work_features(&self.crossings_works);
+            out.extend(super::landmarks_family::landmark_features(&self.landmarks));
+            return out;
+        }
         self.sites
             .iter()
             .map(|p| {
@@ -183,6 +192,7 @@ impl RegionalPlaces {
                     p.kind.item().feature_kind,
                     p.geometry.clone(),
                     json!({
+                        "placeKind": p.kind,
                         "settlement": p.settlement,
                         "sponsor": p.sponsor,
                         "purpose": p.purpose,
@@ -366,6 +376,38 @@ impl RegionalPlaces {
         }
         result.mass_burials.extend(burials);
         result.bind_burials(d, inputs.settlements, &controls.mass_burials)?;
+        let scale = d.scale();
+        let (cw_set, cw_ground) = super::crossings_works::resolve_crossings_and_works(
+            d,
+            scale,
+            inputs.water,
+            inputs.settlements,
+            inputs.ways,
+            &result.sites,
+            seed,
+            parent
+                .map(|p| &p.crossings_works)
+                .filter(|s| !s.is_empty()),
+        )?;
+        let (lm_set, lm_ground) = super::landmarks_family::resolve_landmarks(
+            d,
+            scale,
+            inputs.water,
+            inputs.resources,
+            inputs.settlements,
+            inputs.ways,
+            &result.sites,
+            controls,
+            seed,
+            parent.map(|p| &p.landmarks).filter(|s| !s.is_empty()),
+        )?;
+        result.crossings_works = cw_set;
+        result.landmarks = lm_set;
+        for op in cw_ground.into_iter().chain(lm_ground) {
+            if !result.earthworks.iter().any(|e| e.cause == op.cause) {
+                result.earthworks.push(op);
+            }
+        }
         Ok(result)
     }
 }

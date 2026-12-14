@@ -265,6 +265,7 @@ impl ProvisionFixture {
             ],
             frame: Some(frame),
             wrap: None,
+            ..Default::default()
         };
 
         Self {

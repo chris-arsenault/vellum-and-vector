@@ -220,12 +220,7 @@ pub fn treatment(layer: &str, kind: &str) -> Treatment {
         ("oceans", "deep-current" | "pressure-current") | ("climate", _) => Reference,
         ("settlements", "settlement") => Named(Settlement),
         ("realms", "realm") => Named(Realm),
-        (
-            "cultures",
-            "cultural-region" | "regional-tradition" | "language-region" | "language-branch"
-            | "faith-region",
-        ) => Named(People),
-        ("cultures", "cultural-heartland" | "cultural-range" | "common-tongue") => Mapped,
+        ("cultures", "cultural-region" | "language-region" | "faith-region") => Named(People),
         ("landmarks", _) | ("settlements", "ruin") => Named(Landmark),
         ("magic", "door") => Named(Door),
         ("magic", "wild-zone") => Named(WildZone),

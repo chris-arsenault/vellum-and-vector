@@ -382,6 +382,8 @@ pub fn write_settlements(
         wrap: s.wrap,
     };
     SpatialSet::from_items_with_meta(items, &meta)?.write_to(store, key)?;
+    s.subjects
+        .write_beside(store, crate::resolution::FamilyKey::Settlements, key)?;
     Ok(ContainerKind::SpatialSet)
 }
 
@@ -390,6 +392,12 @@ pub fn load_settlements(
     key: String,
     slice: Option<Bounds>,
 ) -> Result<Settlements, String> {
+    let subjects = crate::resolution::SubjectSet::load_beside(
+        store.clone(),
+        crate::resolution::FamilyKey::Settlements,
+        &key,
+        slice,
+    )?;
     let set = SpatialSet::<SettlementEntry>::open(store, key)?;
     let meta: FrameMeta = set.meta()?;
     let items = match slice {
@@ -406,6 +414,7 @@ pub fn load_settlements(
     Ok(Settlements {
         centers: sort_unpack(centers),
         zones: sort_unpack(zones),
+        subjects,
         frame: meta.frame,
         wrap: meta.wrap,
     })
@@ -644,6 +653,13 @@ pub fn write_places(
         mass_burials: p.mass_burials.clone(),
     };
     SpatialSet::from_items_with_meta(p.sites.clone(), &meta)?.write_to(store, key)?;
+    p.crossings_works.write_beside(
+        store,
+        crate::resolution::FamilyKey::CrossingsAndWorks,
+        key,
+    )?;
+    p.landmarks
+        .write_beside(store, crate::resolution::FamilyKey::Landmarks, key)?;
     Ok(ContainerKind::SpatialSet)
 }
 
@@ -652,6 +668,18 @@ pub fn load_places(
     key: String,
     slice: Option<Bounds>,
 ) -> Result<RegionalPlaces, String> {
+    let crossings_works = crate::resolution::SubjectSet::load_beside(
+        store.clone(),
+        crate::resolution::FamilyKey::CrossingsAndWorks,
+        &key,
+        slice,
+    )?;
+    let landmarks = crate::resolution::SubjectSet::load_beside(
+        store.clone(),
+        crate::resolution::FamilyKey::Landmarks,
+        &key,
+        slice,
+    )?;
     let set = SpatialSet::<Place>::open(store, key)?;
     let meta: PlacesMeta = set.meta()?;
     let sites = match slice {
@@ -660,6 +688,8 @@ pub fn load_places(
     };
     Ok(RegionalPlaces {
         sites,
+        crossings_works,
+        landmarks,
         dams: meta.dams,
         earthworks: meta.earthworks,
         clearings: meta.clearings,
