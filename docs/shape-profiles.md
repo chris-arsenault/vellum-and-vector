@@ -75,9 +75,24 @@ river's width, so `shape_forms` measures them on one line of 4 km at rulers from
 
 `continents/coast_form.rs` holds the coast forms. Continents shapes every coast by them:
 a world from its finest length up to two growth cells, and a refined region below its
-parent's finest length. A region's reaches take the forms their parent reach names as
-children. The rock's grain, the relief behind the shore and the parent's magic weigh those
-children.
+parent's finest length. Continents runs before structure, relief, ice and the crafts, so a
+world's reaches are weighed only from what it holds: the air of the last great cold at the
+reach's latitude, the same cold ice reads for its relict troughs, and the margin the land
+rose on (continental, rifted, shelf chain or oceanic island). A region's reaches take the
+forms their parent reach names as children, weighed again by what the parent map holds:
+how far its rock's grain runs along the shore, the relief behind the shore, and the
+wonders its crafts work there. Each reach records the causes that weighed it, and is
+published as a `coast-reach` line with its form, cause and parent reach.
+
+Coast forms shape continents' land, the base outline. Ice drowns its troughs and pressed
+ground on that outline, and crafts wear their coast changes into it, so a fjord reach's
+incisions and ice's troughs share the cold that made both. River mouths stay with
+hydrology.
+
+Reference reaches for the Earth forms: Sognefjord, Hardangerfjord and Milford Sound;
+Bohuslän, the Stockholm archipelago and Lofoten; the Rías Baixas, Bantry Bay and the
+Marlborough Sounds; Dalmatia; Cornwall and Brittany; Big Sur; Padre Island, the Outer Banks
+and the Wadden Islands; Ningaloo and the Maldives atolls.
 
 Earth forms. Sources opened 2026-12-13: Wikipedia's Fjord, Ria, Concordant coastline,
 Submergent and Emergent coastline, Barrier island, Strandflat, Skerry, Atoll, Fringing reef,
