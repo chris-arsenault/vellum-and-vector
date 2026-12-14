@@ -19,6 +19,7 @@
 | [Design directions](design/generation-v2/directions.md)                          | How ecology and civilization processes are built: outcomes, chance, catalogues    |
 | [City and street directions](design/generation-v2/city-and-street-directions.md) | Outcome-oriented urban and street composition design and process guidance         |
 | [Process sampling guide](process-noise.md)                                       | Chance, noise, conditioned fields, fractals and path algorithms                   |
+| [Shape profiles](shape-profiles.md)                                              | Coast and rim forms: the profile workflow, tools and catalogues                   |
 | [Numerical collections](../crates/atlas-hpc/src/lib.rs)                          | Packed work buffers, queues, membership, grouping, ordering and benchmarks        |
 | [Maps, authoring and platform](design/maps-authoring-and-platform.md)            | Design notes on map kinds, authoring tools, the agent surface, viewer and storage |
 | [Catalogue census](design/catalogue-census.md)                                   | Role, readers, dead facts and overlaps of every catalogue; deferred restructuring |

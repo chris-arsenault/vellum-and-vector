@@ -69,6 +69,7 @@ fn landmass(name: &str, b: Bounds) -> Arc<Landmass> {
         origin: LandOrigin::default(),
         geometry: rectangle(b),
         pinned: false,
+        reaches: Vec::new(),
     })
 }
 

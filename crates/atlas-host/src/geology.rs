@@ -1609,6 +1609,7 @@ fn adopt_coasts(d: &mut Draft, store: &dyn MapAccess, source: MapRef) -> io::Res
                     id: f.id,
                     geometry: f.geometry,
                     pinned: true,
+                    reaches: Vec::new(),
                 },
             ));
         }

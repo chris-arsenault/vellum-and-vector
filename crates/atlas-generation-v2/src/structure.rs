@@ -716,12 +716,14 @@ mod regional_tests {
                     origin: LandOrigin::default(),
                     geometry: refined_main,
                     pinned: false,
+                    reaches: Vec::new(),
                 }),
                 Arc::new(Landmass {
                     id: Id::from_name("skerry"),
                     origin: LandOrigin::default(),
                     geometry: island,
                     pinned: false,
+                    reaches: Vec::new(),
                 }),
             ],
             ..Default::default()

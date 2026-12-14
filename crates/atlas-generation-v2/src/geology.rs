@@ -269,6 +269,65 @@ impl Geology {
         Ok(())
     }
 }
+/// Where a parent's crafts remake its shores: steam where Fire meets Pressure on a
+/// coast, a breach where Aurora meets it, crystal where Aurora's charged ice lies.
+fn craft_shores(
+    k: &dyn SpatialKernel,
+    parent: &Geology,
+    world: crate::scale::WorldFrame,
+) -> Result<Option<crate::continents::CraftShores>, String> {
+    use crate::crafts::{AuroraCraft, PressureCraft};
+    use crate::geography::Owned;
+    let pressure = PressureCraft::get(parent);
+    let aurora = AuroraCraft::get(parent);
+    let grounds = wonder_grounds(pressure.map(|c| &c.0), aurora.map(|c| &c.0));
+    if grounds.is_empty() {
+        return Ok(None);
+    }
+    crate::continents::CraftShores::new(k, &grounds, world).map(Some)
+}
+
+/// The ground each wonder works on a coast. Steam and a breach work where their meeting
+/// wore the coast back: the meeting lies on the worn shore, inland of the coast the
+/// continents drew, and the land it wore away reaches that coast. Crystal works wherever
+/// Aurora's charged ice lies.
+fn wonder_grounds<'a>(
+    pressure: Option<&'a crate::crafts::CraftProduct>,
+    aurora: Option<&'a crate::crafts::CraftProduct>,
+) -> Vec<(
+    crate::continents::coast_form::Wonder,
+    &'a atlas_map::Geometry,
+    f64,
+)> {
+    use crate::continents::coast_form::Wonder;
+    use crate::crafts::{LandscapeKind, Reaction, WorldChange};
+    let mut grounds = Vec::new();
+    if let Some(p) = pressure {
+        let meetings: std::collections::BTreeMap<Id, (Wonder, f64)> = p
+            .meetings
+            .iter()
+            .filter_map(|m| match m.reaction {
+                Reaction::SteamShore => Some((m.id, (Wonder::Steam, m.strength))),
+                Reaction::BreachedCoast => Some((m.id, (Wonder::Breach, m.strength))),
+                _ => None,
+            })
+            .collect();
+        for change in &p.changes {
+            if let WorldChange::Coast { cause, geometry } = change {
+                if let Some(&(wonder, strength)) = meetings.get(cause) {
+                    grounds.push((wonder, geometry, strength));
+                }
+            }
+        }
+    }
+    for l in aurora.iter().flat_map(|c| &c.landscapes) {
+        if l.kind == LandscapeKind::ChargedIce {
+            grounds.push((Wonder::Crystal, &l.geometry, l.strength));
+        }
+    }
+    grounds
+}
+
 pub struct Stage<'a> {
     pub frame: Bounds,
     pub footprint: Option<&'a atlas_map::RegionGeometry>,
@@ -281,7 +340,12 @@ impl Stage<'_> {
         let s = self.settings;
         let pins = &s.instructions;
         let bytes = match process {
-            LandmassTopology => serde_json::to_vec(&(&s.coasts, &pins.land, &pins.adopted_coasts)),
+            LandmassTopology => serde_json::to_vec(&(
+                &s.coasts,
+                &pins.land,
+                &pins.adopted_coasts,
+                &self.great_cold()?,
+            )),
             GeologicalProvinces => serde_json::to_vec(&(&s.structure, &pins.provinces)),
             LandformDefinitions => serde_json::to_vec(&(&s.landforms, &pins.forms)),
             _ => serde_json::to_vec(&(s.roughness, &pins.heights)),
@@ -389,11 +453,18 @@ impl Stage<'_> {
                 strategy: strategy.into(),
                 seed,
                 instructions: self.instruction(process)?,
-                inputs: self
-                    .parent
-                    .and_then(|parent| parent.revision_id(process))
-                    .map(|id| vec![id])
-                    .unwrap_or_default(),
+                inputs: self.parent.map_or_else(Vec::new, |parent| {
+                    // A region's coasts also read where the parent's crafts remake them.
+                    let crafts: &[ProcessId] = if process == LandmassTopology {
+                        &[ProcessId::MagicPressure, ProcessId::MagicAurora]
+                    } else {
+                        &[]
+                    };
+                    std::iter::once(process)
+                        .chain(crafts.iter().copied())
+                        .filter_map(|p| parent.revision_id(p))
+                        .collect()
+                }),
                 base: None,
                 cause: if process == LandmassTopology {
                     s.instructions.adopted_coasts.as_ref().map(|m| m.revision)
@@ -494,17 +565,54 @@ impl Stage<'_> {
             parent_least,
         ))
     }
+    /// The great cold the world's shores knew, from the authored past and climate,
+    /// which run after geology and read the same controls.
+    fn great_cold(&self) -> Result<crate::past::GreatCold, String> {
+        fn read<T: serde::de::DeserializeOwned + Default>(
+            s: &Settings,
+            id: ProcessId,
+        ) -> Result<T, String> {
+            s.processes
+                .get(&id)
+                .and_then(|p| p.controls.clone())
+                .map_or(Ok(T::default()), |v| {
+                    serde_json::from_value(v).map_err(|e| format!("{} controls: {e}", id.owner()))
+                })
+        }
+        Ok(crate::past::GreatCold {
+            past: read(self.settings, ProcessId::WorldPast)?,
+            thermal: read(self.settings, ProcessId::Temperature)?,
+        })
+    }
     fn continents(&self, k: &dyn SpatialKernel, seed: u64) -> Result<Product, String> {
         let s = self.settings;
         let pins = &s.instructions;
+        let great_cold = self.great_cold()?;
         let mut continents = if pins.adopted_coasts.is_some() {
             Continents::default()
         } else if let Some(p) = self.parent {
             let parent = p.land()?;
-            let ctx = self.scale_context()?;
-            let parent_finest_m = p.terrain()?.detail().finest_in(self.frame);
-            let images = self
-                .coordinates()?
+            let world = self.coordinates()?;
+            let terrain = p.terrain()?;
+            let parent_finest_m = terrain.detail().finest_in(self.frame);
+            let provinces = &p.rock()?.provinces;
+            let causes = crate::continents::ParentCauses {
+                world,
+                great_cold: &great_cold,
+                terrain: terrain.evaluator(k)?,
+                provinces,
+                locator: crate::structure::ProvinceLocator::new(k, provinces)?.wrapping(world),
+                fidelity: parent_finest_m,
+                crafts: craft_shores(k, p, world)?,
+            };
+            let context = crate::continents::CoastContext {
+                world_seed: s.seed as u64,
+                roughness: s.coasts.roughness,
+                scale: self.scale_context()?,
+                coarsest_m: parent_finest_m,
+                causes: &causes,
+            };
+            let images = world
                 .width()
                 .map(|w| parent.in_chart(k, self.frame, w, false))
                 .transpose()?;
@@ -513,12 +621,18 @@ impl Stage<'_> {
                 self.frame,
                 self.footprint,
                 seed,
-                s.coasts.roughness,
-                ctx,
-                parent_finest_m,
+                &context,
             )?
         } else {
-            Continents::at_scale(k, self.coordinates()?, seed, &s.coasts, &pins.land, s.scale)?
+            Continents::at_scale(
+                k,
+                self.coordinates()?,
+                seed,
+                &s.coasts,
+                &pins.land,
+                s.scale,
+                &great_cold,
+            )?
         };
         if self.parent.is_some() || pins.adopted_coasts.is_some() {
             continents.adopt_in(k, &pins.land, self.coordinates()?.width())?;
@@ -621,6 +735,14 @@ impl Stage<'_> {
                         forms.resolve(ctx.spacing_m);
                     }
                 }
+                let refinement = match self.parent {
+                    Some(p) => Some(crate::landforms::Refinement {
+                        frame: self.frame,
+                        parent_finest_m: p.terrain()?.detail().finest_in(self.frame),
+                    }),
+                    None => None,
+                };
+                forms.shape_rims(k, s.seed as u64, ctx.finest_m, refinement)?;
                 for pin in &pins.forms {
                     forms.forms.retain(|f| f.id != pin.id);
                     forms.forms.push(pin.clone());
@@ -808,5 +930,65 @@ impl Stage<'_> {
                 }))
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod wonder_shores {
+    use super::*;
+    use crate::continents::coast_form::Wonder;
+    use crate::continents::CraftShores;
+    use crate::crafts::{CraftProduct, Meeting, Reaction, WorldChange};
+    use atlas_map::regions::rectangle;
+
+    /// Steam meets on the worn shore, inland of the coast the continents drew; the land
+    /// it wore away reaches that coast, so a point on the coast reads its steam.
+    #[test]
+    fn steam_works_on_the_coast_its_meeting_wore_back() {
+        let k = atlas_gis::geometry::NativeGeos::new(0.01).unwrap();
+        let km = 1_000.;
+        // Land west of x = 100 km; the meeting lies 20 km inland, the worn band runs
+        // from it out to the coast.
+        let meeting = Id::from_name("steam meeting");
+        let pressure = CraftProduct {
+            meetings: vec![Meeting {
+                id: meeting,
+                first: Id::from_name("vein"),
+                second: Id::from_name("crush"),
+                reaction: Reaction::SteamShore,
+                geometry: rectangle(Bounds(70. * km, 40. * km, 80. * km, 60. * km)),
+                strength: 0.6,
+            }],
+            changes: vec![
+                WorldChange::Coast {
+                    cause: meeting,
+                    geometry: rectangle(Bounds(70. * km, 40. * km, 100. * km, 60. * km)),
+                },
+                WorldChange::Coast {
+                    cause: Id::from_name("some other wear"),
+                    geometry: rectangle(Bounds(70. * km, 0., 100. * km, 20. * km)),
+                },
+            ],
+            ..CraftProduct::default()
+        };
+        let world = crate::scale::WorldFrame {
+            bounds: Bounds(0., 0., 200. * km, 100. * km),
+            geography: None,
+        };
+        let grounds = wonder_grounds(Some(&pressure), None);
+        assert_eq!(
+            grounds.len(),
+            1,
+            "only the steam meeting's wear is a wonder ground"
+        );
+        let shores = CraftShores::new(&k, &grounds, world).unwrap();
+        let on_coast = shores.at([100. * km, 50. * km]).unwrap();
+        assert!(
+            on_coast.steam > 0.5,
+            "the coast reads the steam: {on_coast:?}"
+        );
+        assert_eq!(on_coast.of(Wonder::Breach), 0.);
+        let elsewhere = shores.at([100. * km, 10. * km]).unwrap();
+        assert_eq!(elsewhere.steam, 0., "other wear is not steam");
     }
 }

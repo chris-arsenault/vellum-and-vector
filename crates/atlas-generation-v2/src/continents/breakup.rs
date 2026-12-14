@@ -1,3 +1,4 @@
+use super::chain_form::{ChainFormFacts, ChainGround, ChainSetting, CHAIN_FORMS};
 use super::*;
 use atlas_map::regions::polygon;
 
@@ -311,13 +312,16 @@ pub(super) fn embayment(
         .unwrap_or_else(|| shape.clone()))
 }
 
+/// The island chains a world raises: off its mainlands where ribbons of their crust stand
+/// on the shelf, and in open water over plumes. Each takes the form of chain its ground
+/// favours (`chain_form.rs`), and its islands are laid along its course by that form.
 pub(super) fn islands(
     k: &dyn SpatialKernel,
     (coord, scale): (WorldFrame, Scale),
     seed: u64,
     c: &CoastControls,
     world: &mut Continents,
-    channel: Option<&Geometry>,
+    (channel, great_cold): (Option<&Geometry>, &GreatCold),
 ) -> Result<(), String> {
     if world.land.is_empty() {
         return Ok(());
@@ -350,6 +354,8 @@ pub(super) fn islands(
         coast: &coast,
         draw,
         finest_m,
+        shown_m: crate::scale::ScaleContext::of(frame, scale, None, false, None).finest_m,
+        great_cold,
     };
     sites.shelf_chains(world, &mut groups)?;
     sites.ocean_tracks(&mut groups)?;
@@ -384,24 +390,50 @@ pub(super) fn islands(
     }
     Ok(())
 }
-fn longest_shore(
-    k: &dyn SpatialKernel,
-    mass: &Landmass,
-) -> Result<Option<(f64, Geometry)>, String> {
-    let mut longest = (0., None);
+/// The outer ring of the landmass's polygon with the longest shore, as points.
+fn longest_shore(mass: &Landmass) -> Result<Option<Vec<Point>>, String> {
+    let mut longest: (f64, Option<Vec<Point>>) = (0., None);
     for p in polygons(&mass.geometry)? {
-        let line = Geometry::LineString {
-            coordinates: p[0].clone(),
-        };
-        let len = k.length(&line)?;
+        let ring: Vec<Point> = p[0].iter().map(|q| xy(*q)).collect();
+        let len = perimeter(&ring);
         if len > longest.0 {
-            longest = (len, Some(line));
+            longest = (len, Some(ring));
         }
     }
-    let Some(line) = longest.1 else {
-        return Ok(None);
-    };
-    Ok(Some((longest.0, line)))
+    Ok(longest.1)
+}
+fn perimeter(ring: &[Point]) -> f64 {
+    ring.windows(2)
+        .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+        .sum()
+}
+/// Points every `step` metres along a closed `ring` for `length` metres from the share
+/// `start` of the way round it, each with the unit direction to its left.
+fn walk_shore(ring: &[Point], start: f64, length: f64, step: f64) -> Vec<(Point, Point)> {
+    let n = ring.len();
+    let mut arcs = Vec::with_capacity(n);
+    let mut total = 0.;
+    for i in 0..n {
+        arcs.push(total);
+        let (a, b) = (ring[i], ring[(i + 1) % n]);
+        total += (b[0] - a[0]).hypot(b[1] - a[1]);
+    }
+    if total <= 0. || step <= 0. {
+        return Vec::new();
+    }
+    let count = (length.min(total) / step).ceil() as usize;
+    (0..=count)
+        .map(|j| {
+            let s = (start * total + j as f64 * length.min(total) / count.max(1) as f64)
+                .rem_euclid(total);
+            let i = arcs.partition_point(|&a| a <= s).max(1) - 1;
+            let (a, b) = (ring[i], ring[(i + 1) % n]);
+            let d = [b[0] - a[0], b[1] - a[1]];
+            let l = d[0].hypot(d[1]).max(1e-12);
+            let t = ((s - arcs[i]) / l).clamp(0., 1.);
+            ([a[0] + d[0] * t, a[1] + d[1] * t], [-d[1] / l, d[0] / l])
+        })
+        .collect()
 }
 struct Islands<'a> {
     coord: WorldFrame,
@@ -412,11 +444,65 @@ struct Islands<'a> {
     coast: &'a CoastIndex,
     draw: Chance,
     finest_m: f64,
+    /// The finest length the map shows: no island is laid finer.
+    shown_m: f64,
+    great_cold: &'a GreatCold,
 }
 impl Islands<'_> {
+    fn cold(&self, p: Point) -> Option<f64> {
+        let g = self.coord.geography?;
+        Some(self.great_cold.air_c(g.latitude(self.coord.bounds, p[1])))
+    }
+    /// The form drawn for a chain raised on `setting` at `p`, `size` metres across.
+    fn form(
+        &self,
+        id: Id,
+        setting: ChainSetting,
+        p: Point,
+        size: f64,
+    ) -> Option<&'static ChainFormFacts> {
+        let ground = ChainGround {
+            setting,
+            cold_c: self.cold(p),
+            size_m: size,
+            finest_m: self.shown_m,
+        };
+        Chance::for_seed(self.seed, "continents.chain.form")
+            .about(&id.to_bytes())
+            .item(&CHAIN_FORMS, [0., 0.], &ground)
+    }
+    /// The islands of a raised chain that have room: in open water clear of every shore
+    /// by half their width, and inside the map. Each is a lobe whose coast the coast forms
+    /// shape later.
+    fn laid(&self, raised: &chain::Raised, key: u64) -> Result<Vec<Geometry>, String> {
+        let mut out = Vec::new();
+        for (i, island) in raised.islands.iter().enumerate() {
+            if self.coord.margin(island.centre) <= island.long {
+                continue;
+            }
+            let mut room = true;
+            for p in chain::rim(island) {
+                if self.coast.distance(p)? > -island.wide / 2. {
+                    room = false;
+                    break;
+                }
+            }
+            if !room {
+                continue;
+            }
+            out.push(lobe_at_scale(
+                island.centre,
+                [island.long / 2., island.wide / 2.],
+                island.bearing,
+                key.wrapping_add(i as u64),
+                self.c.roughness,
+                self.finest_m,
+            ));
+        }
+        Ok(out)
+    }
     fn shelf_chains(&self, world: &Continents, groups: &mut Vec<Landmass>) -> Result<(), String> {
         let Islands {
-            coord,
             k,
             frame,
             seed,
@@ -425,56 +511,75 @@ impl Islands<'_> {
             draw,
             ..
         } = *self;
-        // Ribbons of continental crust parallel the shelf edge. Their islands share
-        // the mainland shelf group even when individual shoals do not emerge.
+        // Chains stand on the shelf off a mainland: ribbons of its crust, sand heaped
+        // along it, its drowned hills, or the volcanoes of an arc behind a trench.
         for mass in &world.land {
             let site = draw.about(&mass.id.to_bytes());
             if site.indexed(0) >= c.fragmentation * 1.65 {
                 continue;
             }
-            let Some((perimeter, line)) = longest_shore(k, mass)? else {
+            let Some(ring) = longest_shore(mass)? else {
                 continue;
             };
+            let perimeter = perimeter(&ring);
             let spacing = (k.area(&mass.geometry)?.sqrt() * 0.053).min(span(frame) * 0.033);
-            let crest = site.noise(spacing * 5., 3);
-            let mut islands = vec![];
+            let size = 2. * spacing;
+            let length = (5 + site.one_of([2., 0.], 9)) as f64 * spacing * 1.8;
             let start = site.indexed(1);
-            for i in 0..(5 + site.one_of([2., 0.], 9)) {
-                let f = (start + i as f64 * spacing * 1.8 / perimeter).fract();
-                let p = xy(k.line_at(&line, f)?);
-                let q = xy(k.line_at(&line, (f + 0.002).fract())?);
-                let angle = (q[1] - p[1]).atan2(q[0] - p[0]);
-                let (s, cos) = angle.sin_cos();
-                let elevation =
-                    0.47 + 0.68 * crest.signed(p) + 0.15 * site.nth(i as i32).signed([4., 0.]);
-                if elevation <= 0.12 {
-                    continue;
-                }
-                let size = spacing * elevation.sqrt() * 0.78;
-                for sign in [-1., 1.] {
-                    let d = sign * spacing * 1.8;
-                    let at = [p[0] - s * d, p[1] + cos * d];
-                    if coast.distance(at)? < -size * 1.8 && coord.margin(at) > size * 1.8 {
-                        islands.push(lobe_at_scale(
-                            at,
-                            [size * 1.55, size * 0.65],
-                            angle,
-                            seed.wrapping_add(i as u64),
-                            c.roughness,
-                            self.finest_m,
-                        ));
-                        break;
-                    }
-                }
+            let id = Id::v5(mass.id, b"shelf fragments");
+            let setting = match mass.origin {
+                LandOrigin::Rifted { .. } => ChainSetting::RiftedShelf,
+                _ => ChainSetting::ContinentalShelf,
+            };
+            let middle = walk_shore(&ring, start + length / 2. / perimeter, 0., 1.);
+            let Some(&(mid, _)) = middle.first() else {
+                continue;
+            };
+            let Some(form) = self.form(id, setting, mid, size) else {
+                continue;
+            };
+            let reach = length * form.course.reach;
+            let mut shore = walk_shore(&ring, start, reach, (size / 4.).min(reach / 32.));
+            // The sea lies on one side of the whole ring; turn the normals toward it.
+            let probe = |(p, d): (Point, Point), sign: f64| {
+                coast.distance([p[0] + sign * d[0] * spacing, p[1] + sign * d[1] * spacing])
+            };
+            let Some(&mid) = shore.get(shore.len() / 2) else {
+                continue;
+            };
+            let sign = if probe(mid, 1.)? < 0. {
+                1.
+            } else if probe(mid, -1.)? < 0. {
+                -1.
+            } else {
+                continue;
+            };
+            for (_, d) in &mut shore {
+                *d = [d[0] * sign, d[1] * sign];
             }
-            if islands.len() >= 3 {
-                let id = Id::v5(mass.id, b"shelf fragments");
+            let measure = chain::Measure {
+                size,
+                length: reach,
+                finest: self.shown_m,
+            };
+            let chance = Chance::for_seed(seed, "continents.chain").about(&id.to_bytes());
+            let Some(raised) = chain::raise(
+                &chain::Site::Offshore(shore),
+                &form.plan(c.roughness / CoastControls::default().roughness),
+                measure,
+                chance,
+            ) else {
+                continue;
+            };
+            let islands = self.laid(&raised, seed)?;
+            if islands.len() >= 2 {
                 if let Some(geometry) = k.union_all(&islands)? {
                     groups.push(Landmass {
                         id,
                         origin: LandOrigin::ShelfChain { mainland: mass.id },
                         geometry,
                         pinned: false,
+                        reaches: Vec::new(),
                     });
                 }
             }
@@ -492,8 +597,8 @@ impl Islands<'_> {
             draw,
             ..
         } = *self;
-        // The youngest volcano emerges at the head of a plate-motion track.
-        // The submerged older edifices remain available to geological structure.
+        // A plume raises a chain in open water: a track of volcanoes the plate carried
+        // off it, the youngest at its head, or in a warm sea an atoll on the one it sank.
         let mut heads: Vec<Point> = vec![];
         for i in 0..(1 + draw.one_of([3., 1.], 4)) {
             let plume = draw.nth(i as i32);
@@ -518,46 +623,47 @@ impl Islands<'_> {
             }
             let Some((_, head)) = best else { continue };
             heads.push(head);
-            let mut walker = crate::chance::Walker {
-                point: head,
-                heading: plume.angle([5., 0.]),
+            let id = Id::v5(Id::from_name("oceanic plume"), &plume.seed().to_be_bytes());
+            let size = 2. * radius;
+            let Some(form) = self.form(id, ChainSetting::OpenOcean, head, size) else {
+                continue;
             };
-            let mut track = vec![head];
-            let mut islands = vec![lobe_at_scale(
-                head,
-                [radius, radius * 0.85],
-                walker.heading,
-                seed.wrapping_add(i as u64),
-                c.roughness,
-                self.finest_m,
-            )];
-            let emerged = 1 + plume.one_of([6., 0.], 3);
-            for j in 1..(emerged + 5) {
-                walker.advance(0.19 * plume.signed([j as f64, 3.]), radius * 2.8);
-                if coord.margin(walker.point) < radius
-                    || coast.distance(walker.point)? > -radius * 2.
-                {
-                    break;
-                }
-                track.push(walker.point);
-                if j < emerged {
-                    let size = radius * 0.69_f64.powi(j as i32);
-                    islands.push(lobe_at_scale(
-                        walker.point,
-                        [size, size * 0.78],
-                        walker.heading,
-                        plume.nth(j as i32).seed() as u32 as u64,
-                        c.roughness,
-                        self.finest_m,
-                    ));
-                }
+            let heading = plume.angle([5., 0.]);
+            let raised = chain::raise(
+                &chain::Site::Plume { head, heading },
+                &form.plan(c.roughness / CoastControls::default().roughness),
+                chain::Measure {
+                    size,
+                    // The track the plate carried off the plume: eight volcanoes spaced
+                    // as they rise.
+                    length: 8. * 2.8 * radius,
+                    finest: self.shown_m,
+                },
+                Chance::for_seed(seed, "continents.chain").about(&id.to_bytes()),
+            );
+            let Some(raised) = raised else { continue };
+            let islands = self.laid(&raised, plume.seed() as u32 as u64)?;
+            if islands.is_empty() {
+                continue;
             }
+            let track = if raised.closed {
+                vec![
+                    head,
+                    [
+                        head[0] + heading.cos() * size,
+                        head[1] + heading.sin() * size,
+                    ],
+                ]
+            } else {
+                raised.course.clone()
+            };
             if let Some(geometry) = k.union_all(&islands)? {
                 groups.push(Landmass {
-                    id: Id::v5(Id::from_name("oceanic plume"), &plume.seed().to_be_bytes()),
+                    id,
                     origin: LandOrigin::OceanicIsland { track, radius },
                     geometry,
                     pinned: false,
+                    reaches: Vec::new(),
                 });
             }
         }

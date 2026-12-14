@@ -2,6 +2,7 @@
   "features": [
     {"key": ["landmasses", "landmass"], "name": "Landmasses", "group": "Land"},
     {"key": ["landmasses", "coastline"], "name": "Coastlines", "group": "Coasts"},
+    {"key": ["landmasses", "coast-reach"], "name": "Coast reaches", "group": "Coasts"},
     {"key": ["landmasses", "cliff"], "name": "Sea cliffs", "group": "Coasts"},
     {"key": ["landmasses", "headland"], "name": "Headlands", "group": "Coasts"},
     {"key": ["landmasses", "bay"], "name": "Bays", "group": "Coasts"},

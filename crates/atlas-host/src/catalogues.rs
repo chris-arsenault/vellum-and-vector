@@ -18,18 +18,25 @@ use atlas_generation_v2::{
         LandmarkSetting, SETTLEMENT_FORMS, SettlementSetting,
     },
     climate::CLIMATE_BANDS,
-    continents::{IslandSetting, ISLAND_FORMS},
+    continents::{
+        chain_form::{ChainGround, CHAIN_FORMS},
+        coast_form::{CoastGround, COAST_FORMS},
+        IslandSetting, ISLAND_FORMS,
+    },
     crafts::{ConfluenceSetting, LocalMagicGround, CRAFT_MEETING_FORMS, LOCAL_MAGIC_SITES},
     ecology::{
         DepositSetting, FaunaSetting, StandSetting, BESTIARY_SPECIES, CREATURES, DEPOSIT_FORMS,
         FAUNA_FORMS, STAND_FORMS,
     },
     hydrology::{
-        GlacierSetting, KarstSetting, LakeSetting, MouthSetting, BRINK_PLANFORMS, CASCADE_FORMS,
+        cascade_form::{CascadeGround, CASCADE_FORMS},
+        GlacierSetting, KarstSetting, LakeSetting, MouthSetting, BRINK_PLANFORMS, CASCADE_TIERS,
         FLOW_SPLITS, GLACIER_FORMS, INCISION_MODES, KARST_FORMS, LAKE_FORMS, RIVER_MOUTH_FORMS,
         TOE_RESPONSES,
     },
     landforms::{
+        edifice_form::{EdificeGround, EDIFICE_FORMS},
+        rim_form::{RimGround, RIM_FORMS},
         CaprockSetting, OrogenSetting, VentSetting, EDIFICES, ESCARPMENT_FORMS, OROGEN_FORMS,
     },
     languages::{VoiceGround, BASE_VOICES},
@@ -175,7 +182,7 @@ impl<I: CatalogueItem> Listed for Catalogue<I> {
 }
 
 /// Every catalogue with the group a reader finds it under.
-fn registry() -> [(CatalogueGroup, &'static dyn Listed); 70] {
+fn registry() -> [(CatalogueGroup, &'static dyn Listed); 75] {
     use CatalogueGroup::*;
     [
         (Ground, &ROCKS),
@@ -191,7 +198,7 @@ fn registry() -> [(CatalogueGroup, &'static dyn Listed); 70] {
         (Ground, &FLOW_SPLITS),
         (Ground, &INCISION_MODES),
         (Ground, &TOE_RESPONSES),
-        (Ground, &CASCADE_FORMS),
+        (Ground, &CASCADE_TIERS),
         (Ground, &GLACIER_FORMS),
         (Ground, &LAKE_FORMS),
         (Ground, &RIVER_MOUTH_FORMS),
@@ -205,6 +212,11 @@ fn registry() -> [(CatalogueGroup, &'static dyn Listed); 70] {
         (Generation, &MEDIA),
         (Generation, &PROCESSES),
         (Generation, &CLIMATE_BANDS),
+        (Generation, &COAST_FORMS),
+        (Generation, &RIM_FORMS),
+        (Generation, &CHAIN_FORMS),
+        (Generation, &CASCADE_FORMS),
+        (Generation, &EDIFICE_FORMS),
         (Life, &CREATURES),
         (Life, &BESTIARY_SPECIES),
         (Life, &STAND_FORMS),
@@ -308,6 +320,11 @@ fn weighed<I: Weighed<In>, In: Inputs + 'static>(
 fn weighings() -> Vec<Box<dyn Weighing>> {
     vec![
         weighed::<_, VoiceGround>(&BASE_VOICES),
+        weighed::<_, CoastGround>(&COAST_FORMS),
+        weighed::<_, RimGround>(&RIM_FORMS),
+        weighed::<_, ChainGround>(&CHAIN_FORMS),
+        weighed::<_, CascadeGround>(&CASCADE_FORMS),
+        weighed::<_, EdificeGround>(&EDIFICE_FORMS),
         weighed::<_, DevotionGround>(&DEVOTIONS),
         weighed::<_, GovernanceGround>(&GOVERNANCES),
         weighed::<_, BuildingGround>(&BUILDINGS),
@@ -320,7 +337,7 @@ fn weighings() -> Vec<Box<dyn Weighing>> {
         weighed::<_, SiteContext>(&FLOW_SPLITS),
         weighed::<_, SiteContext>(&INCISION_MODES),
         weighed::<_, SiteContext>(&TOE_RESPONSES),
-        weighed::<_, SiteContext>(&CASCADE_FORMS),
+        weighed::<_, SiteContext>(&CASCADE_TIERS),
         weighed::<_, GlacierSetting>(&GLACIER_FORMS),
         weighed::<_, LakeSetting>(&LAKE_FORMS),
         weighed::<_, MouthSetting>(&RIVER_MOUTH_FORMS),

@@ -117,6 +117,7 @@ impl ProvisionFixture {
                 origin: LandOrigin::default(),
                 geometry: rectangle(land_b),
                 pinned: false,
+                reaches: Vec::new(),
             })],
             ..Default::default()
         };

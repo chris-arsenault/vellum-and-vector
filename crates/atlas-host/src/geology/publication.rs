@@ -485,6 +485,21 @@ fn records(
                 json!({}),
             )?;
         }
+        for reach in &m.reaches {
+            let course = Geometry::LineString {
+                coordinates: reach.course.iter().map(|p| Position::XY(*p)).collect(),
+            };
+            // Publishing wraps the course across a chart's seam and clips it to the
+            // footprint, as it does the landmass.
+            add!(
+                reach.id,
+                "landmasses",
+                "coast-reach",
+                &course,
+                land_owner,
+                json!({"form":reach.form,"cause":reach.cause,"parentReach":reach.parent,"landmass":m.id}),
+            )?;
+        }
     }
     let images = coords
         .width()

@@ -1447,6 +1447,7 @@ fn ridge_terrain(frame: Bounds, mountain_box: Bounds) -> crate::elevation::Terra
                 origin: LandOrigin::default(),
                 geometry: rectangle(pad),
                 pinned: false,
+                reaches: Vec::new(),
             })],
             ..Default::default()
         }),

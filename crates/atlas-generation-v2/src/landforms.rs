@@ -8,6 +8,7 @@ use atlas_map::{Bounds, Geometry, Id, Position};
 use serde::{Deserialize, Serialize};
 use std::{f64::consts::PI, sync::Arc};
 mod construction;
+pub mod edifice_form;
 #[cfg(test)]
 mod sections_test {
     use super::*;
@@ -145,9 +146,11 @@ mod escarpments;
 mod generative;
 mod local;
 mod orogens;
+pub mod rim_form;
+mod rims;
 mod skeletons;
 mod volcanics;
-pub use construction::{volcanic_state, Framework};
+pub use construction::{volcanic_state, Framework, Rim};
 pub use escarpments::{
     CaprockSetting, EscarpmentContext, EscarpmentDomain, EscarpmentForm, EscarpmentFormFacts,
     ESCARPMENT_FORMS,
@@ -155,6 +158,7 @@ pub use escarpments::{
 pub use orogens::{
     OrogenContext, OrogenDomain, OrogenForm, OrogenFormFacts, OrogenSetting, OROGEN_FORMS,
 };
+pub use rims::Refinement;
 use skeletons::dome;
 pub use volcanics::{
     Edifice, EdificeFacts, VentSetting, VolcanicContext, VolcanicDomain, EDIFICES,
@@ -1214,7 +1218,13 @@ impl Landforms {
             }
             let mut primary = Form::new(p, key, c);
             construction::framework(kernel, &mut primary, p, key)?;
-            candidates.extend(primary.companions(p, key, c));
+            // A companion is built as its province's own landforms are, so a rift's basin
+            // or a suture's plateau has a rim to shape like any platform.
+            for mut comp in primary.companions(p, key, c) {
+                let comp_key = key ^ comp.id.0 as u64;
+                construction::companion_framework(kernel, &mut comp, p, comp_key)?;
+                candidates.push(comp);
+            }
             candidates.push(primary);
         }
         let forms = construction::allocate(candidates, pins);
@@ -1427,7 +1437,7 @@ impl Landforms {
                             };
                             if c_room > comp.length.max(comp.width) * 1.55 {
                                 let comp_key = (p_draw.seed() as u32 as u64) ^ (comp.id.0 as u64);
-                                construction::framework(kernel, &mut comp, p, comp_key)?;
+                                construction::companion_framework(kernel, &mut comp, p, comp_key)?;
                                 candidates.push(comp);
                             }
                         }

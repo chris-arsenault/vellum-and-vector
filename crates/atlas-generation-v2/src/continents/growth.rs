@@ -352,7 +352,8 @@ impl Front {
 pub(super) struct Assembled {
     pub continents: Continents,
     pub ocean: Option<Geometry>,
-    pub triggers: Vec<crate::detail::DetailTrigger>,
+    /// The side of a growth cell: the flood organises the outline only above about two.
+    pub cell_m: f64,
 }
 
 pub(super) fn assemble(
@@ -394,7 +395,6 @@ pub(super) fn assemble(
     }
     let cell_m = mesh.cell_area.sqrt();
     let ocean = straits(k, world, &courses, cell_m)?;
-    let mut triggers = strait_triggers(frame, &courses);
     let mut land = pins.to_vec();
     let mut occupied = if pins.is_empty() {
         None
@@ -414,7 +414,7 @@ pub(super) fn assemble(
     }
     let mut outlines = fronts
         .iter()
-        .map(|f| outline(k, &mesh, world, scale, c.roughness, f))
+        .map(|f| outline(k, &mesh, world, f))
         .collect::<Result<Vec<_>, _>>()?;
     let gap = 2. * cell_m;
     for (i, f) in fronts.iter().enumerate() {
@@ -462,9 +462,6 @@ pub(super) fn assemble(
             };
             shape = g;
         }
-        if scale.adaptive_multiplier(None) > 1 && c.roughness > 0.05 {
-            triggers.extend(jagged_triggers_of(&shape, world, &f.body, cell_m)?);
-        }
         let mut obstacles = world.copies(&shape);
         obstacles.extend(occupied.take());
         occupied = k.union_all(&obstacles)?;
@@ -473,6 +470,7 @@ pub(super) fn assemble(
             origin,
             geometry: shape,
             pinned: false,
+            reaches: Vec::new(),
         }));
     }
     Ok(Assembled {
@@ -481,63 +479,15 @@ pub(super) fn assemble(
             ..Default::default()
         },
         ocean,
-        triggers,
+        cell_m,
     })
 }
 
-fn strait_triggers(frame: Bounds, courses: &[Vec<Point>]) -> Vec<crate::detail::DetailTrigger> {
-    let half_w = (span(frame) * 0.008).clamp(15_000., 55_000.);
-    courses
-        .iter()
-        .filter(|c| c.len() >= 2)
-        .map(|c| crate::detail::DetailTrigger::path(c.clone(), half_w))
-        .collect()
-}
-
-fn jagged_triggers_of(
-    shape: &Geometry,
-    world: WorldFrame,
-    body: &super::body::Body,
-    cell_m: f64,
-) -> Result<Vec<crate::detail::DetailTrigger>, String> {
-    let mut out = Vec::new();
-    let half_w = 1.25 * cell_m;
-    for poly in polygons(shape)? {
-        for ring in poly {
-            let mut run: Vec<Point> = Vec::new();
-            for w in ring.windows(2) {
-                let (a, b) = (xy(w[0]), xy(w[1]));
-                let mid = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
-                if body.jaggedness(world, mid) > 0.30 {
-                    if run.is_empty() {
-                        run.push(a);
-                    }
-                    run.push(b);
-                } else if run.len() >= 2 {
-                    out.push(crate::detail::DetailTrigger::path(
-                        std::mem::take(&mut run),
-                        half_w,
-                    ));
-                } else {
-                    run.clear();
-                }
-            }
-            if run.len() >= 2 {
-                out.push(crate::detail::DetailTrigger::path(run, half_w));
-            }
-        }
-    }
-    Ok(out)
-}
-
-/// A front's cells joined into one shore, rounded at the cell corners, and carved with
-/// dyadic fjords and skerries along jagged reaches when adaptive detail is active.
+/// A front's cells joined into one shore, rounded at the cell corners.
 fn outline(
     k: &dyn SpatialKernel,
     mesh: &Mesh,
     world: WorldFrame,
-    scale: Scale,
-    roughness: f64,
     f: &Front,
 ) -> Result<Option<Geometry>, String> {
     let cells: Vec<_> = f
@@ -560,130 +510,7 @@ fn outline(
     let Some(inner) = k.buffer(&outline, -2. * inset)?.and_then(polygon) else {
         return Ok(None);
     };
-    let Some(base) = k.buffer(&inner, 1.65 * inset)?.and_then(polygon) else {
-        return Ok(None);
-    };
-    if scale.adaptive_multiplier(None) <= 1 || roughness <= 0.05 {
-        return Ok(Some(base));
-    }
-    refine_jagged_outline(k, world, scale, f, base, cell_m).map(Some)
-}
-
-struct FastRing {
-    bounds: Bounds,
-    pts: Vec<Point>,
-}
-
-struct FastCoast {
-    rings: Vec<FastRing>,
-    edges: crate::spatial::LineIndex,
-}
-
-impl FastCoast {
-    fn of(shape: &Geometry) -> Result<Self, String> {
-        let mut rings = Vec::new();
-        let mut segs = Vec::new();
-        for poly in polygons(shape)? {
-            for ring in poly {
-                if ring.len() < 4 {
-                    continue;
-                }
-                let pts: Vec<Point> = ring.iter().copied().map(xy).collect();
-                let mut b = Bounds(pts[0][0], pts[0][1], pts[0][0], pts[0][1]);
-                for p in &pts[1..] {
-                    b.0 = b.0.min(p[0]);
-                    b.1 = b.1.min(p[1]);
-                    b.2 = b.2.max(p[0]);
-                    b.3 = b.3.max(p[1]);
-                }
-                segs.extend(pts.windows(2).map(|w| (Id::NIL, w[0], w[1])));
-                rings.push(FastRing { bounds: b, pts });
-            }
-        }
-        Ok(Self {
-            rings,
-            edges: crate::spatial::LineIndex::new(segs),
-        })
-    }
-
-    fn signed_distance(&self, p: Point) -> f64 {
-        let Some((_, d)) = self.edges.nearest(p) else {
-            return f64::NEG_INFINITY;
-        };
-        if self.contains(p) {
-            d
-        } else {
-            -d
-        }
-    }
-
-    fn contains(&self, p: Point) -> bool {
-        let mut inside = false;
-        for r in &self.rings {
-            if p[0] < r.bounds.0 || p[0] > r.bounds.2 || p[1] < r.bounds.1 || p[1] > r.bounds.3 {
-                continue;
-            }
-            for w in r.pts.windows(2) {
-                let ([x0, y0], [x1, y1]) = (w[0], w[1]);
-                if (y0 > p[1]) != (y1 > p[1]) && p[0] < x0 + (p[1] - y0) / (y1 - y0) * (x1 - x0) {
-                    inside = !inside;
-                }
-            }
-        }
-        inside
-    }
-}
-
-fn refine_jagged_outline(
-    k: &dyn SpatialKernel,
-    world: WorldFrame,
-    scale: Scale,
-    f: &Front,
-    base: Geometry,
-    cell_m: f64,
-) -> Result<Geometry, String> {
-    let triggers = jagged_triggers_of(&base, world, &f.body, cell_m)?;
-    if triggers.is_empty() {
-        return Ok(base);
-    }
-    let m = scale.adaptive_multiplier(None).min(8);
-    let h_fine = (cell_m / f64::from(m)).max(1_200.);
-    let tracer_base = cell_m.max(12_000.);
-    let tracer_mult = ((2. * tracer_base / h_fine).round() as u8)
-        .next_power_of_two()
-        .clamp(2, 8);
-    let b = k.bounds(&base)?;
-    let pad = 1.6 * cell_m;
-    let frame = world.bounds;
-    let trace_b = Bounds(
-        b.0 - pad,
-        (b.1 - pad).max(frame.1),
-        b.2 + pad,
-        (b.3 + pad).min(frame.3),
-    );
-    let detail =
-        crate::detail::DetailMap::build(world, trace_b, tracer_base, tracer_mult, triggers);
-    let coast = FastCoast::of(&base)?;
-    let trace_rect = atlas_map::regions::rectangle(trace_b);
-    let tracer = crate::forming::FieldTracer::over(k, trace_b, &trace_rect, None, &detail, f.key)?;
-    let field = |p: Point| -> Result<f64, String> {
-        let d = coast.signed_distance(p);
-        let local_h = detail.at(p);
-        if local_h >= tracer_base * 0.98 || d.abs() > 1.8 * cell_m {
-            return Ok(d);
-        }
-        let gate = crate::spatial::smooth((world.margin(p) / (1.5 * cell_m)).clamp(0., 1.));
-        Ok(d + 0.55 * gate * f.body.fine_shore_shift(world, p, cell_m, local_h))
-    };
-    let Some(traced) = tracer.above(trace_b, &field, 0.)? else {
-        return Ok(base);
-    };
-    let base_area = k.area(&base)?;
-    let traced_area = k.area(&traced)?;
-    if (traced_area - base_area).abs() > 0.22 * base_area {
-        return Ok(base);
-    }
-    Ok(k.canonical(&traced).unwrap_or(base))
+    Ok(k.buffer(&inner, 1.65 * inset)?.and_then(polygon))
 }
 
 fn grow(
@@ -760,7 +587,6 @@ fn grow(
             target * mesh.cell_area,
             roll,
             mesh.cell_area.sqrt(),
-            c.roughness,
             |p| {
                 mesh.ground(p).filter(|_| {
                     fronts
@@ -870,9 +696,11 @@ fn pass_on(fronts: &mut [Front], floor: &mut f64) -> bool {
     true
 }
 
+/// Bend every shore by the world's broad meanders, which all reaches share, including
+/// both sides of an opening. Finer organisation is the coast forms' (`shape_coasts`).
 #[expect(
     clippy::too_many_arguments,
-    reason = "Shore finishing needs the world frame and sampling scale, the continents, seed, roughness, straits and adaptive coastal triggers"
+    reason = "Shore finishing needs the world frame and sampling scale, the continents, seed, roughness and straits"
 )]
 pub(super) fn finish(
     k: &dyn SpatialKernel,
@@ -882,21 +710,17 @@ pub(super) fn finish(
     seed: u64,
     roughness: f64,
     passages: Option<&Geometry>,
-    extra_triggers: &[crate::detail::DetailTrigger],
 ) -> Result<(), String> {
     let frame = coord.bounds;
     let wavelength = (span(frame) * 0.07).min(215_000.);
     let base_step = scale.trace_step(wavelength, 20.);
-    let adaptive = scale.adaptive_multiplier(None) > 1;
-    let detail = coast_detail_map(coord, scale, world, passages, extra_triggers);
     for i in 0..world.land.len() {
         let m = &world.land[i];
         if m.pinned {
             continue;
         }
-        let base_rings = polygons(&m.geometry)?.to_vec();
-        let mut resampled_rings = Vec::with_capacity(base_rings.len());
-        for poly in &base_rings {
+        let mut rings = Vec::new();
+        for poly in polygons(&m.geometry)? {
             let mut out_poly = Vec::with_capacity(poly.len());
             for ring in poly {
                 let line = Geometry::LineString {
@@ -907,165 +731,60 @@ pub(super) fn finish(
                 else {
                     return Err("Resampling a shore requires a line".into());
                 };
-                let pts = if adaptive {
-                    adaptive_resample_ring(&coordinates, base_step, &detail)
-                } else {
-                    coordinates.into_iter().map(xy).collect()
-                };
-                out_poly.push(pts);
+                out_poly.push(coordinates.into_iter().map(xy).collect::<Vec<Point>>());
             }
-            resampled_rings.push(out_poly);
+            rings.push(out_poly);
         }
-        let scales: &[f64] = if adaptive { &[1.0, 0.5, 0.0] } else { &[0.0] };
-        for &fine_scale in scales {
-            let warp = |p: Point| {
-                // All reaches share this smooth displacement, including both sides
-                // of an opening. Fine dyadic octaves roll in smoothly inside DetailMap bands.
-                let cap = coord.margin(p).clamp(0., wavelength * 0.16) * roughness;
-                let local_fidelity = detail.at(p);
-                let bend = |key| shore_bend(key, coord, p, wavelength, local_fidelity, fine_scale);
-                let x = p[0] + cap * bend(seed ^ 177);
-                [
-                    if coord.width().is_some() {
-                        x
-                    } else {
-                        x.clamp(frame.0, frame.2)
-                    },
-                    (p[1] + cap * bend(seed ^ 973)).clamp(frame.1, frame.3),
-                ]
-            };
-            let rings: Vec<Vec<Vec<Position>>> = resampled_rings
-                .iter()
-                .map(|poly| {
-                    poly.iter()
-                        .map(|pts| pts.iter().map(|&p| Position::XY(warp(p))).collect())
-                        .collect()
-                })
-                .collect();
-            let Ok(candidate) = k.canonical(&Geometry::MultiPolygon { coordinates: rings }) else {
-                continue;
-            };
-            if !polygons(&candidate)?
-                .iter()
-                .map(Vec::len)
-                .eq(polygons(&m.geometry)?.iter().map(Vec::len))
-            {
-                continue;
-            }
-            let clear = has_clearance(k, m.id, &candidate, world, passages, coord)?;
-            if clear {
-                world.land[i] = Arc::new(Landmass {
-                    origin: warped_origin(&m.origin, warp),
-                    geometry: candidate,
-                    ..(**m).clone()
-                });
-                break;
-            }
+        let warp = |p: Point| {
+            let cap = coord.margin(p).clamp(0., wavelength * 0.16) * roughness;
+            let bend = |key| shore_bend(key, coord, p, wavelength);
+            let x = p[0] + cap * bend(seed ^ 177);
+            [
+                if coord.width().is_some() {
+                    x
+                } else {
+                    x.clamp(frame.0, frame.2)
+                },
+                (p[1] + cap * bend(seed ^ 973)).clamp(frame.1, frame.3),
+            ]
+        };
+        let warped: Vec<Vec<Vec<Position>>> = rings
+            .iter()
+            .map(|poly| {
+                poly.iter()
+                    .map(|pts| pts.iter().map(|&p| Position::XY(warp(p))).collect())
+                    .collect()
+            })
+            .collect();
+        let Ok(candidate) = k.canonical(&Geometry::MultiPolygon {
+            coordinates: warped,
+        }) else {
+            continue;
+        };
+        if !polygons(&candidate)?
+            .iter()
+            .map(Vec::len)
+            .eq(polygons(&m.geometry)?.iter().map(Vec::len))
+        {
+            continue;
+        }
+        if has_clearance(k, m.id, &candidate, world, passages, coord)? {
+            world.land[i] = Arc::new(Landmass {
+                origin: warped_origin(&m.origin, warp),
+                geometry: candidate,
+                ..(**m).clone()
+            });
         }
     }
     Ok(())
 }
 
-fn shore_bend(
-    key: u64,
-    coord: WorldFrame,
-    p: Point,
-    wavelength: f64,
-    local_fidelity: f64,
-    fine_scale: f64,
-) -> f64 {
+fn shore_bend(key: u64, coord: WorldFrame, p: Point, wavelength: f64) -> f64 {
     coord.sample(p, |q| {
-        let coarse = sampled_band(key, q, wavelength, 1.)
+        sampled_band(key, q, wavelength, 1.)
             + 0.28 * sampled_band(key ^ 39, q, wavelength * 0.31, 1.)
-            + 0.07 * sampled_band(key ^ 71, q, wavelength * 0.10, 1.);
-        if fine_scale <= 0. {
-            return coarse;
-        }
-        let fine = 0.036 * sampled_band(key ^ 0x13b, q, wavelength * 0.045, local_fidelity)
-            + 0.018 * sampled_band(key ^ 0x29d, q, wavelength * 0.020, local_fidelity)
-            + 0.009 * sampled_band(key ^ 0x47f, q, wavelength * 0.009, local_fidelity)
-            + 0.0045 * sampled_band(key ^ 0x6c1, q, wavelength * 0.004, local_fidelity)
-            + 0.0022 * sampled_band(key ^ 0x8e3, q, wavelength * 0.0018, local_fidelity);
-        coarse + fine_scale * fine
+            + 0.07 * sampled_band(key ^ 71, q, wavelength * 0.10, 1.)
     })
-}
-
-fn coast_detail_map(
-    coord: WorldFrame,
-    scale: Scale,
-    world: &Continents,
-    passages: Option<&Geometry>,
-    extra: &[crate::detail::DetailTrigger],
-) -> crate::detail::DetailMap {
-    use crate::detail::{DetailMap, DetailTrigger, MAX_ADAPTIVE_OCTAVES};
-    let frame = coord.bounds;
-    let measures = scale.measures(frame, None);
-    let base_m = measures.spacing;
-    let mult = measures.adaptive;
-    if mult <= 1 {
-        return DetailMap::uniform(frame, base_m);
-    }
-    let mut triggers = extra.to_vec();
-    if let Some(channel) = passages {
-        triggers.extend(DetailTrigger::from_geometry(
-            channel,
-            1.5 * base_m,
-            MAX_ADAPTIVE_OCTAVES,
-        ));
-    }
-    for m in &world.land {
-        if m.pinned {
-            continue;
-        }
-        match &m.origin {
-            LandOrigin::Rifted { axis, half_opening } => {
-                triggers.extend(DetailTrigger::from_geometry(
-                    axis,
-                    (*half_opening * 1.35).max(1.5 * base_m),
-                    MAX_ADAPTIVE_OCTAVES,
-                ));
-            }
-            LandOrigin::ShelfChain { .. } | LandOrigin::OceanicIsland { .. } => {
-                triggers.extend(DetailTrigger::from_geometry(
-                    &m.geometry,
-                    base_m,
-                    MAX_ADAPTIVE_OCTAVES,
-                ));
-            }
-            LandOrigin::Continental => {
-                triggers.extend(DetailTrigger::from_geometry(
-                    &m.geometry,
-                    0.5 * base_m,
-                    MAX_ADAPTIVE_OCTAVES,
-                ));
-            }
-        }
-    }
-    DetailMap::build(coord, frame, base_m, mult, triggers)
-}
-
-fn adaptive_resample_ring(
-    ring: &[Position],
-    base_step: f64,
-    detail: &crate::detail::DetailMap,
-) -> Vec<Point> {
-    if ring.is_empty() {
-        return Vec::new();
-    }
-    let mut out = Vec::with_capacity(ring.len());
-    for w in ring.windows(2) {
-        let (a, b) = (xy(w[0]), xy(w[1]));
-        let seg_len = (b[0] - a[0]).hypot(b[1] - a[1]);
-        let mid = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
-        let local_step = base_step.min((detail.at(mid) * 0.75).max(180.));
-        let n = (seg_len / local_step).ceil().max(1.) as usize;
-        for s in 0..n {
-            let t = s as f64 / n as f64;
-            out.push([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])]);
-        }
-    }
-    out.push(xy(*ring.last().expect("non-empty ring")));
-    out
 }
 
 /// The cut straits as water that later shore displacement and land must leave open.
@@ -1256,6 +975,7 @@ mod resolution {
                 },
                 pinned: false,
                 origin: LandOrigin::Continental,
+                reaches: Vec::new(),
             };
             let mut world = Continents {
                 land: vec![Arc::new(mass)],
@@ -1272,7 +992,6 @@ mod resolution {
                 713,
                 0.8,
                 None,
-                &[],
             )
             .unwrap();
             world.land[0].geometry.clone()
@@ -1315,6 +1034,7 @@ mod resolution {
                     level: 0,
                     adaptive: Some(adaptive),
                 },
+                &GreatCold::default(),
             )
             .unwrap();
             c.land
@@ -1343,6 +1063,7 @@ mod resolution {
                     level: 0,
                     adaptive: Some(4),
                 },
+                &GreatCold::default(),
             )
             .unwrap();
             let area: f64 = c.land.iter().map(|m| k.area(&m.geometry).unwrap()).sum();

@@ -16,6 +16,7 @@ fn mainland(bounds: Bounds) -> Continents {
             id: Id::from_name("mainland"),
             geometry: rectangle(bounds),
             pinned: true,
+            reaches: Vec::new(),
         })],
         ..Default::default()
     }
@@ -431,6 +432,7 @@ fn shelf_fragments_share_shallow_ground_while_an_oceanic_track_crosses_deep_wate
             origin,
             geometry: rectangle(b),
             pinned: false,
+            reaches: Vec::new(),
         })
     };
     land.land.push(island(

@@ -560,6 +560,7 @@ pub struct Evaluator<'a> {
     boundary: Option<crate::spatial::Boundary>,
     source: Terrain,
     coasts: CoastIndex,
+    shore_forms: crate::continents::ShoreForms,
     small_islands: Vec<(Bounds, std::rc::Rc<dyn atlas_map::spatial::AreaMask>, f64)>,
     belts: Option<BeltRelief>,
     province_field: ProvinceField,
@@ -759,7 +760,6 @@ impl Platform {
         f: &crate::landforms::Form,
         p: Point,
         base: f64,
-        fidelity: f64,
     ) -> Result<Option<PlatformGrade>, String> {
         let Some(Framework::Platform {
             shoulder,
@@ -775,12 +775,8 @@ impl Platform {
         if inward <= 0. {
             return Ok(None);
         }
-        // Scallop the rim start inside the polygon so coarse world-scale basin and
-        // plateau outlines do not draw ruler-straight contour edges when zoomed in.
-        let key = f.id.0 as u64;
-        let rim_wave = 0.65 * sampled_band(key ^ 0x3b71, p, (shoulder * 0.85).max(1.), fidelity)
-            + 0.35 * sampled_band(key ^ 0x9c43, p, (shoulder * 0.28).max(1.), fidelity);
-        let rim_offset = shoulder * 0.36 * (0.5 + 0.5 * rim_wave).clamp(0., 1.);
+        // The rim starts a little inside the outline, which the rim form has shaped.
+        let rim_offset = shoulder * 0.18;
         let w = smooth((inward - rim_offset) / (shoulder * 0.64).max(1.));
         if w == 0. {
             return Ok(None);
@@ -1278,6 +1274,7 @@ impl Terrain {
         detail: crate::detail::DetailMap,
     ) -> Result<Evaluator<'a>, String> {
         let coasts = self.continents.index_in(kernel, Some(self.coordinates()))?;
+        let shore_forms = crate::continents::ShoreForms::of(&self.continents);
         let small_limit = self.wavelength * 0.08;
         let mut small_islands = Vec::new();
         for mass in &self.continents.land {
@@ -1393,6 +1390,7 @@ impl Terrain {
                 .transpose()?,
             source: self,
             coasts,
+            shore_forms,
             small_islands,
             province_field,
             envelopes,
@@ -1446,7 +1444,7 @@ impl Evaluator<'_> {
                     weight: w,
                     level: target,
                     fill,
-                }) = zone.level(f, p, base, fidelity)?
+                }) = zone.level(f, p, base)?
                 else {
                     continue;
                 };
@@ -1641,10 +1639,12 @@ impl Evaluator<'_> {
             },
         ))
     }
-    /// How far the shore's lowland ramp reaches inland: a cliffed coast rises within a
-    /// few kilometres, a coastal plain spreads tens of kilometres, and small coastal
-    /// islands cap their ramp to their own width (strictly inside their exact polygon
-    /// mask so no rectangular bounding-box seam appears).
+    /// How far the shore's lowland ramp reaches inland: the form of the nearest coast
+    /// reach sets it, so a fjord or cliffed coast rises within a few kilometres and a
+    /// barrier coast lies before a plain tens of kilometres wide; it wanders about that
+    /// along the shore. Small coastal islands cap their ramp to their own width
+    /// (strictly inside their exact polygon mask so no rectangular bounding-box seam
+    /// appears).
     fn shore_reach(&self, p: Point, distance: f64, fidelity: f64) -> Result<f64, String> {
         let terrain = &self.source;
         let wander = terrain.band(
@@ -1653,7 +1653,11 @@ impl Evaluator<'_> {
             terrain.wavelength * 0.12,
             fidelity,
         );
-        let mut reach = terrain.wavelength * 0.02 * (1.6 * wander).exp();
+        let plain = terrain.wavelength * 0.02;
+        let lowland =
+            self.shore_forms
+                .lowland(p, distance.abs().max(plain), distance.abs() + 4. * plain);
+        let mut reach = plain * lowland * (0.8 * wander).exp();
         if distance > 0. && !self.small_islands.is_empty() {
             let mut pt_geom = None;
             for (b, mask, width) in &self.small_islands {
@@ -1917,6 +1921,7 @@ mod tests {
                     origin: Default::default(),
                     geometry: land_poly.clone(),
                     pinned: false,
+                    reaches: Vec::new(),
                 })],
                 ..Default::default()
             }),
@@ -1974,6 +1979,98 @@ mod tests {
     }
 
     #[test]
+    fn a_fjord_shore_rises_close_behind_the_water_and_a_barrier_shore_lies_before_a_plain() {
+        use crate::continents::coast_form::{CoastForm, CoastGround, Margin, Wonders};
+        let k = NativeGeos::new(0.01).unwrap();
+        let frame = Bounds(0., 0., 400_000., 400_000.);
+        let land_poly = rectangle(Bounds(40_000., 40_000., 360_000., 360_000.));
+        let reach = |name: &str, form, x: f64| crate::continents::CoastReach {
+            id: Id::from_name(name),
+            form,
+            parent: None,
+            cause: CoastGround {
+                cold_c: None,
+                relief_m: None,
+                concordance: None,
+                margin: Margin::Continental,
+                parent: None,
+                wonders: Wonders::default(),
+            },
+            course: vec![[x, 40_000.], [x, 360_000.]],
+        };
+        let terrain = |west, east| Terrain {
+            earthworks: vec![],
+            geography: None,
+            sampling_metres: Some(4_000.),
+            adaptive_multiplier: Some(1),
+            constructed: true,
+            local: false,
+            frame,
+            footprint: None,
+            wavelength: 200_000.,
+            belt_width: None,
+            seed: 33,
+            roughness: 0.75,
+            continents: Arc::new(Continents {
+                land: vec![Arc::new(Landmass {
+                    id: Id::from_name("land"),
+                    origin: Default::default(),
+                    geometry: land_poly.clone(),
+                    pinned: false,
+                    reaches: vec![reach("west", west, 40_000.), reach("east", east, 360_000.)],
+                })],
+                ..Default::default()
+            }),
+            structure: Arc::new(Structure {
+                provinces: vec![Arc::new(Province {
+                    id: Id::from_name("prov"),
+                    parent: Id::from_name("land"),
+                    pinned: false,
+                    geometry: land_poly.clone(),
+                    center: [200_000., 200_000.],
+                    crust: Crust::Metamorphic,
+                    bearing: 0.2,
+                    length: 150_000.,
+                    corridors: Default::default(),
+                })],
+                belts: vec![],
+            }),
+            forms: Arc::new(Landforms::default()),
+            anchors: vec![],
+            grades: vec![],
+            parent: None,
+            baked_parent: None,
+        };
+        // The share of the inland ground reached 3 km behind each shore, over its length.
+        let risen = |ev: &Evaluator<'_>, x: f64, inland: f64| {
+            (0..30)
+                .map(|i| {
+                    let y = 60_000. + f64::from(i) * 9_000.;
+                    let near = ev.height([x, y], 1_000.).unwrap();
+                    let far = ev.height([inland, y], 1_000.).unwrap();
+                    (near / far.max(1.)).clamp(0., 2.)
+                })
+                .sum::<f64>()
+                / 30.
+        };
+        let shores = |west, east| {
+            let t = terrain(west, east);
+            let ev = t.evaluator(&k).unwrap();
+            (risen(&ev, 43_000., 70_000.), risen(&ev, 357_000., 330_000.))
+        };
+        let (fjord, barrier) = shores(CoastForm::Fjord, CoastForm::BarrierAndLagoon);
+        assert!(
+            fjord > barrier + 0.25,
+            "fjord {fjord:.2} barrier {barrier:.2}"
+        );
+        let (barrier, fjord) = shores(CoastForm::BarrierAndLagoon, CoastForm::Fjord);
+        assert!(
+            fjord > barrier + 0.25,
+            "swapped: fjord {fjord:.2} barrier {barrier:.2}"
+        );
+    }
+
+    #[test]
     fn inland_reshaping_stays_above_sea_level_while_drowned_fjord_drops_below() {
         let k = NativeGeos::new(0.01).unwrap();
         let frame = Bounds(0., 0., 200_000., 200_000.);
@@ -2001,6 +2098,7 @@ mod tests {
                         origin: Default::default(),
                         geometry: original_land.clone(),
                         pinned: false,
+                        reaches: Vec::new(),
                     })],
                     ..Default::default()
                 })),
@@ -2023,6 +2121,7 @@ mod tests {
                     origin: Default::default(),
                     geometry: effective_poly,
                     pinned: false,
+                    reaches: Vec::new(),
                 })],
                 ..Default::default()
             }),
@@ -2074,12 +2173,14 @@ mod tests {
                     origin: Default::default(),
                     geometry: mainland.clone(),
                     pinned: false,
+                    reaches: Vec::new(),
                 }),
                 Arc::new(Landmass {
                     id: Id::from_name("island"),
                     origin: Default::default(),
                     geometry: small_island.clone(),
                     pinned: false,
+                    reaches: Vec::new(),
                 }),
             ],
             ..Default::default()
@@ -2190,58 +2291,6 @@ mod tests {
         assert!(
             std > 1.5,
             "direct World->City baked handoff must bridge spectral gap with mid-scale relief, got std={std:.2} m"
-        );
-    }
-
-    #[test]
-    fn platform_rim_scallops_straight_polygon_edges_at_regional_fidelity() {
-        let k = atlas_gis::geometry::NativeGeos::new(0.01).unwrap();
-        let bounds = Bounds(0., 0., 100_000., 100_000.);
-        let outline = atlas_map::regions::rectangle(bounds);
-        let province = crate::structure::Province {
-            pinned: false,
-            id: Id::from_name("flat-basin-prov"),
-            parent: Id::NIL,
-            geometry: outline.clone(),
-            center: [50_000., 50_000.],
-            crust: Crust::Sedimentary,
-            bearing: 0.,
-            length: 100_000.,
-            corridors: crate::spatial::Graph::default(),
-        };
-        let mut form = crate::landforms::Form::declared(
-            &k,
-            &province,
-            7,
-            crate::landforms::FormControls::default(),
-            Shape::Basin,
-            Id::from_name("flat-basin"),
-        )
-        .unwrap();
-        form.framework = Some(Framework::Platform {
-            outline: outline.clone(),
-            bounds,
-            shoulder: 10_000.,
-            tilt: 0.,
-            steps: 0.,
-            fill_metres: 0.,
-        });
-        let platform = Platform::new(&k, &outline).unwrap();
-        // Sample parallel to the straight south boundary (y = 3_500 m inside a 10 km shoulder):
-        // scalloped rim weights must vary organically rather than stay constant along a line.
-        let weights: Vec<f64> = (1..20)
-            .map(|i| {
-                platform
-                    .level(&form, [f64::from(i) * 4_500., 3_500.], 240., 80.)
-                    .unwrap()
-                    .map_or(0., |g| g.weight)
-            })
-            .collect();
-        let spread = weights.iter().copied().fold(f64::NEG_INFINITY, f64::max)
-            - weights.iter().copied().fold(f64::INFINITY, f64::min);
-        assert!(
-            spread > 0.15,
-            "platform rim must scallop straight edges instead of drawing a flat straight line, got weight spread {spread:.3}"
         );
     }
 }

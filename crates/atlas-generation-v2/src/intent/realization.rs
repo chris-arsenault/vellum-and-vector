@@ -444,6 +444,7 @@ impl Realization<'_, '_> {
             },
             geometry: patch,
             pinned: false,
+            reaches: Vec::new(),
         }));
         Ok(())
     }

@@ -699,6 +699,7 @@ mod tests {
                     origin: LandOrigin::Continental,
                     geometry: cover.clone(),
                     pinned: false,
+                    reaches: Vec::new(),
                 })],
                 ..Default::default()
             }),

@@ -1,17 +1,24 @@
 use crate::chance::{sampled_band, Chance, Fractal, FractalShape};
+use crate::past::GreatCold;
 use crate::scale::{Scale, ScaleContext, WorldFrame};
-use crate::spatial::{at, edge_distance, span, xy, LineIndex, Point};
+use crate::spatial::{at, span, xy, LineIndex, Point};
 use atlas_map::{
-    spatial::{AreaMask, Overlay, Predicate, SpatialKernel},
+    spatial::{AreaMask, Overlay, SpatialKernel},
     Bounds, Geometry, Id, Position,
 };
 use serde::{Deserialize, Serialize};
 use std::{f64::consts::TAU, rc::Rc, sync::Arc};
 mod body;
 mod breakup;
-mod coast_profile;
+pub mod chain;
+pub mod chain_form;
+mod coast;
+pub mod coast_form;
 mod growth;
 mod islands;
+pub use coast::{
+    CoastCauses, CoastContext, CoastReach, CraftShores, ParentCauses, ShoreForms, WorldCauses,
+};
 pub use islands::{
     IslandContext, IslandDomain, IslandForm, IslandFormFacts, IslandSetting, ISLAND_FORMS,
 };
@@ -62,6 +69,10 @@ pub struct Landmass {
     #[serde(with = "crate::store::compact_geometry")]
     pub geometry: Geometry,
     pub pinned: bool,
+    /// The reaches its coast is cut into where a region refined it, each with its form
+    /// and the causes it was drawn for.
+    #[serde(default)]
+    pub reaches: Vec<CoastReach>,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Continents {
@@ -171,8 +182,15 @@ impl Continents {
             controls,
             pins,
             Scale::default(),
+            &GreatCold::default(),
         )
     }
+    /// The land of a world grown at `scale`, its coasts shaped by the forms their
+    /// causes favour, among them `great_cold`.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "A world reads its frame, seed, authored coasts and pins, scale and the great cold its shores knew; none derives from another"
+    )]
     pub fn at_scale(
         kernel: &dyn SpatialKernel,
         world: WorldFrame,
@@ -180,6 +198,7 @@ impl Continents {
         controls: &CoastControls,
         pins: &[Arc<Landmass>],
         scale: Scale,
+        great_cold: &GreatCold,
     ) -> Result<Self, String> {
         if controls.count == 0
             || ![
@@ -209,7 +228,7 @@ impl Continents {
         let growth::Assembled {
             continents: mut result,
             ocean,
-            triggers,
+            cell_m,
         } = growth::assemble(kernel, world, scale, seed, controls, pins)?;
         if result.land.iter().any(|p| !p.pinned) {
             breakup::islands(
@@ -218,7 +237,7 @@ impl Continents {
                 seed,
                 controls,
                 &mut result,
-                ocean.as_ref(),
+                (ocean.as_ref(), great_cold),
             )?;
         }
         growth::finish(
@@ -229,7 +248,16 @@ impl Continents {
             seed,
             controls.roughness,
             ocean.as_ref(),
-            &triggers,
+        )?;
+        let causes = WorldCauses { world, great_cold };
+        result = result.shaped_world(
+            kernel,
+            &causes,
+            scale,
+            seed,
+            controls,
+            ocean.as_ref(),
+            cell_m,
         )?;
         if world.bounds != chart.bounds {
             result.chop(kernel, chart)?;
@@ -248,6 +276,45 @@ impl Continents {
             has_parent: false,
         })?;
         Ok(result)
+    }
+    /// The grown coasts shaped by the forms of their reaches, from the world's finest
+    /// length up to two growth cells, below which the flood does not organise them.
+    /// Straits stay open.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "World shaping reads the grown land, its causes and scale, the seed, the authored roughness, the straits and the growth cell; none derives from another"
+    )]
+    fn shaped_world(
+        &self,
+        kernel: &dyn SpatialKernel,
+        causes: &WorldCauses<'_>,
+        scale: Scale,
+        seed: u64,
+        controls: &CoastControls,
+        straits: Option<&Geometry>,
+        cell_m: f64,
+    ) -> Result<Self, String> {
+        let world = causes.world;
+        let b = world.bounds;
+        let frame = world
+            .width()
+            .map_or(b, |w| Bounds(b.0 - w, b.1, b.2 + w, b.3));
+        let mut water = Vec::new();
+        if let Some(straits) = straits {
+            for poly in polygons(straits)? {
+                for (i, ring) in poly.iter().enumerate() {
+                    water.push(coast::sea_left(ring, i == 0));
+                }
+            }
+        }
+        let context = CoastContext {
+            world_seed: seed,
+            roughness: controls.roughness,
+            scale: crate::scale::ScaleContext::of(b, scale, None, false, None),
+            coarsest_m: 2. * cell_m,
+            causes,
+        };
+        self.shape_coasts(kernel, frame, None, water, seed, &context)
     }
     /// Cut grown land to the chart's latitude band; what lies beyond it is dropped.
     fn chop(&mut self, k: &dyn SpatialKernel, chart: WorldFrame) -> Result<(), String> {
@@ -382,122 +449,21 @@ impl Continents {
         }
         Ok(bodies)
     }
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "Refinement needs the child's frame, outline, seed, roughness, ScaleContext and parent finest spacing; none derives from another"
-    )]
+    /// The coasts of a region inside `frame` and, if given, its `footprint`, refined
+    /// from these: each reach shaped by its form in the band the parent could not show.
     pub fn region(
         &self,
         kernel: &dyn SpatialKernel,
         frame: Bounds,
         footprint: Option<&atlas_map::RegionGeometry>,
         seed: u64,
-        roughness: f64,
-        ctx: ScaleContext,
-        parent_finest_m: f64,
+        context: &CoastContext<'_>,
     ) -> Result<Self, String> {
-        let mut land: Vec<Arc<Landmass>> = vec![];
         let boundary = footprint
             .map(|b| crate::spatial::Boundary::new(kernel, b))
             .transpose()?;
-        let profile = coast_profile::CoastProfile::new(seed)?;
-        let other_bounds: Vec<Bounds> = self
-            .land
-            .iter()
-            .map(|m| kernel.bounds(&m.geometry))
-            .collect::<Result<_, _>>()?;
-
-        for (idx, mass) in self.land.iter().enumerate() {
-            if mass.pinned || !crate::spatial::intersects(other_bounds[idx], frame) {
-                land.push(mass.clone());
-                continue;
-            }
-            let base_parts = polygons(&mass.geometry)?.to_vec();
-            let mut refined_parts = Vec::with_capacity(base_parts.len() + 4);
-            for poly in &base_parts {
-                let mut refined_poly = Vec::with_capacity(poly.len());
-                for ring in poly {
-                    let next_ring = refine_ring_safe(
-                        kernel,
-                        ring,
-                        frame,
-                        boundary.as_ref(),
-                        &profile,
-                        roughness,
-                        ctx,
-                        parent_finest_m,
-                    )?;
-                    refined_poly.push(next_ring);
-                }
-                let candidate = Geometry::Polygon {
-                    coordinates: refined_poly.clone(),
-                };
-                if kernel.canonical(&candidate).is_ok() {
-                    refined_parts.push(refined_poly);
-                } else {
-                    refined_parts.push(poly.clone());
-                }
-            }
-
-            // Ensure refined continent does not encroach across a narrow strait onto a neighbour.
-            let mut candidate_shape = Geometry::MultiPolygon {
-                coordinates: refined_parts.clone(),
-            };
-            let mut accepted = kernel.canonical(&candidate_shape).ok().filter(|geom| {
-                !encroaches_neighbor(kernel, geom, idx, &self.land, &land, &other_bounds)
-            });
-            if accepted.is_none() {
-                // Fall back to halved global amplitude across rings before giving up on this mass.
-                for &scale_amp in &[0.5, 0.25] {
-                    let mut fallback_parts = Vec::with_capacity(base_parts.len());
-                    for poly in &base_parts {
-                        let mut fallback_poly = Vec::with_capacity(poly.len());
-                        for ring in poly {
-                            fallback_poly.push(refine_ring(
-                                ring,
-                                frame,
-                                boundary.as_ref(),
-                                &profile,
-                                roughness * scale_amp,
-                                ctx,
-                                parent_finest_m,
-                            )?);
-                        }
-                        fallback_parts.push(fallback_poly);
-                    }
-                    candidate_shape = Geometry::MultiPolygon {
-                        coordinates: fallback_parts.clone(),
-                    };
-                    if let Some(geom) = kernel.canonical(&candidate_shape).ok().filter(|geom| {
-                        !encroaches_neighbor(kernel, geom, idx, &self.land, &land, &other_bounds)
-                    }) {
-                        refined_parts = fallback_parts;
-                        accepted = Some(geom);
-                        break;
-                    }
-                }
-            }
-
-            let final_parts = match accepted {
-                Some(ref g) => polygons(g)?.to_vec(),
-                None => base_parts,
-            };
-
-            let shape = Geometry::MultiPolygon {
-                coordinates: final_parts,
-            };
-            match kernel.canonical(&shape) {
-                Ok(geometry) => land.push(Arc::new(Landmass {
-                    geometry,
-                    ..(**mass).clone()
-                })),
-                Err(_) => land.push(mass.clone()),
-            }
-        }
-        let mut refined = Self {
-            land,
-            islands: self.islands.clone(),
-        };
+        let mut refined =
+            self.shape_coasts(kernel, frame, boundary.as_ref(), Vec::new(), seed, context)?;
         refined.resolve_islands(IslandContext {
             kernel,
             world: WorldFrame {
@@ -506,10 +472,10 @@ impl Continents {
             },
             boundary: boundary.as_ref(),
             parent: Some(&self.islands),
-            scale: ctx,
+            scale: context.scale,
             seed,
-            roughness,
-            fragmentation: roughness,
+            roughness: context.roughness,
+            fragmentation: context.roughness,
             has_parent: true,
         })?;
         Ok(refined)
@@ -625,140 +591,6 @@ fn join_marine_components(
     }
     Ok(())
 }
-fn encroaches_neighbor(
-    kernel: &dyn SpatialKernel,
-    candidate: &Geometry,
-    self_idx: usize,
-    all: &[Arc<Landmass>],
-    already_refined: &[Arc<Landmass>],
-    all_bounds: &[Bounds],
-) -> bool {
-    let Ok(cb) = kernel.bounds(candidate) else {
-        return true;
-    };
-    for (j, b) in all_bounds.iter().enumerate() {
-        if j == self_idx || !crate::spatial::intersects(cb, *b) {
-            continue;
-        }
-        let other = if j < already_refined.len() {
-            &already_refined[j].geometry
-        } else {
-            &all[j].geometry
-        };
-        if kernel
-            .relation(candidate, other, Predicate::Intersects)
-            .unwrap_or(true)
-        {
-            return true;
-        }
-    }
-    false
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Ring refinement requires spatial kernel, frame, boundary, coast profile, roughness, scale context and parent spacing"
-)]
-fn refine_ring_safe(
-    kernel: &dyn SpatialKernel,
-    ring: &[Position],
-    frame: Bounds,
-    boundary: Option<&crate::spatial::Boundary>,
-    profile: &coast_profile::CoastProfile,
-    roughness: f64,
-    ctx: ScaleContext,
-    parent_finest_m: f64,
-) -> Result<Vec<Position>, String> {
-    for &factor in &[1.0, 0.5, 0.25, 0.0] {
-        let refined = refine_ring(
-            ring,
-            frame,
-            boundary,
-            profile,
-            roughness * factor,
-            ctx,
-            parent_finest_m,
-        )?;
-        let poly = Geometry::Polygon {
-            coordinates: vec![refined.clone()],
-        };
-        if factor == 0.0 || kernel.canonical(&poly).is_ok() {
-            return Ok(refined);
-        }
-    }
-    Ok(ring.to_vec())
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Ring subdivision reads ring, frame, boundary, coast profile, roughness, scale context and parent spacing"
-)]
-fn refine_ring(
-    ring: &[Position],
-    frame: Bounds,
-    boundary: Option<&crate::spatial::Boundary>,
-    profile: &coast_profile::CoastProfile,
-    roughness: f64,
-    ctx: ScaleContext,
-    parent_finest_m: f64,
-) -> Result<Vec<Position>, String> {
-    let finest_m = ctx.finest_m.max(8.);
-    let target_step = (finest_m * 0.9).max(10.);
-    let mut result = vec![];
-    for pair in ring.windows(2) {
-        let (a, b) = (xy(pair[0]), xy(pair[1]));
-        let d = [b[0] - a[0], b[1] - a[1]];
-        let len = d[0].hypot(d[1]);
-        let mut cuts = [0.; 6];
-        cuts[1] = 1.;
-        let mut count = 2;
-        for (axis, edge) in [(0, frame.0), (0, frame.2), (1, frame.1), (1, frame.3)] {
-            let t = (edge - a[axis]) / d[axis];
-            if t > 0. && t < 1. {
-                cuts[count] = t;
-                count += 1;
-            }
-        }
-        let cuts = &mut cuts[..count];
-        cuts.sort_unstable_by(f64::total_cmp);
-        for cut in cuts.windows(2) {
-            let pos = |t: f64| [a[0] + d[0] * t, a[1] + d[1] * t];
-            let inside = edge_distance(frame, pos((cut[0] + cut[1]) / 2.)) > 0.;
-            let steps = if inside {
-                ((cut[1] - cut[0]) * len / target_step).ceil().max(1.) as usize
-            } else {
-                1
-            };
-            let seg_step = (cut[1] - cut[0]) * len / steps as f64;
-            for i in 0..steps {
-                let t = i as f64 / steps as f64;
-                let mut p = pos(cut[0] + (cut[1] - cut[0]) * t);
-                // Leave both endpoints of a segment crossing an irregular regional border on
-                // the parent course. Adjacent independently refined regions share that crossing.
-                let room = match boundary {
-                    Some(b) => b.inside_distance(p)? - seg_step,
-                    None => edge_distance(frame, p),
-                };
-                if inside && room > 0. && roughness > 0. {
-                    let [dx, dy] = profile.displacement(p, parent_finest_m, finest_m, roughness);
-                    let mag = dx.hypot(dy);
-                    let limit = room * 0.35;
-                    let scale = if mag > limit && mag > 0. {
-                        limit / mag
-                    } else {
-                        1.
-                    };
-                    p = [p[0] + dx * scale, p[1] + dy * scale];
-                }
-                result.push(Position::XY(p));
-            }
-        }
-    }
-    if let Some(first) = result.first().copied() {
-        result.push(first);
-    }
-    Ok(result)
-}
 pub struct CoastIndex {
     mask: Option<Rc<dyn AreaMask>>,
     edges: LineIndex,
@@ -784,102 +616,77 @@ mod coast_roughness {
     use super::*;
 
     #[test]
-    fn inherited_shore_bends_even_when_every_parent_segment_is_shorter_than_a_cell() {
-        let frame = Bounds(0., 0., 100_000., 80_000.);
-        let shore: Vec<_> = (0..=800)
-            .map(|i| Position::xy(10_000. + 100. * f64::from(i), 40_000.))
-            .collect();
-        for quality in [
-            crate::scale::Quality::Draft,
-            crate::scale::Quality::Standard,
-            crate::scale::Quality::Fine,
-        ] {
-            let scale = Scale {
-                quality,
-                level: 1,
-                adaptive: None,
-            };
-            let ctx = ScaleContext::of(frame, scale, None, true, Some(20_000.));
-            let profile = coast_profile::CoastProfile::new(42).unwrap();
-            let refined = refine_ring(&shore, frame, None, &profile, 0.8, ctx, 2_000.).unwrap();
-            let bends = refined
-                .iter()
-                .filter(|p| (xy(**p)[1] - 40_000.).abs() > 20.)
-                .count();
-            assert!(
-                bends > shore.len() / 4,
-                "{quality:?}: {bends} displaced vertices"
-            );
-        }
-    }
-
-    #[test]
-    fn regional_coast_refines_narrow_bay_without_rollback_and_emits_coastal_islands() {
+    fn world_coasts_take_their_forms_by_latitude_and_leave_straits_open() {
         let k = atlas_gis::geometry::NativeGeos::new(0.01).unwrap();
-        let frame = Bounds(0., 0., 900_000., 900_000.);
-        // Mainland with a narrow 25 km fjord-like bay along its eastern shore.
-        let ring = vec![
-            Position::xy(50_000., 100_000.),
-            Position::xy(420_000., 100_000.),
-            Position::xy(420_000., 430_000.),
-            Position::xy(260_000., 440_000.),
-            Position::xy(420_000., 465_000.),
-            Position::xy(420_000., 800_000.),
-            Position::xy(50_000., 800_000.),
-            Position::xy(50_000., 100_000.),
-        ];
-        let parent = Continents {
-            land: vec![Arc::new(Landmass {
-                id: Id::from_name("mainland"),
-                origin: LandOrigin::default(),
-                geometry: Geometry::Polygon {
-                    coordinates: vec![ring],
-                },
+        let km = 1_000.;
+        // A chart from the equator to 80 degrees north: a cold mass in the north, a
+        // warm one in the south, and a strait between two blocks of the cold one.
+        let world = WorldFrame {
+            bounds: Bounds(0., 0., 600. * km, 600. * km),
+            geography: Some(crate::scale::Geography {
+                cylindrical: false,
+                south: 0.,
+                north: 80.,
+                projection: crate::scale::Projection::EvenDegrees,
+            }),
+        };
+        let block = |name: &str, x0: f64, y0: f64, x1: f64, y1: f64| {
+            Arc::new(Landmass {
+                id: Id::from_name(name),
+                origin: LandOrigin::Continental,
+                geometry: atlas_map::regions::rectangle(Bounds(x0 * km, y0 * km, x1 * km, y1 * km)),
                 pinned: false,
-            })],
+                reaches: Vec::new(),
+            })
+        };
+        let grown = Continents {
+            land: vec![
+                block("north-west", 100., 420., 290., 560.),
+                block("north-east", 310., 420., 500., 560.),
+                block("south", 100., 40., 500., 180.),
+            ],
             ..Default::default()
         };
-        let scale = Scale {
-            quality: crate::scale::Quality::Standard,
-            level: 1,
-            adaptive: None,
+        let strait =
+            atlas_map::regions::rectangle(Bounds(293. * km, 400. * km, 307. * km, 580. * km));
+        let shaped = grown
+            .shaped_world(
+                &k,
+                &WorldCauses {
+                    world,
+                    great_cold: &GreatCold::default(),
+                },
+                Scale::default(),
+                4,
+                &CoastControls::default(),
+                Some(&strait),
+                20. * km,
+            )
+            .unwrap();
+        let forms = |i: usize| {
+            shaped.land[i]
+                .reaches
+                .iter()
+                .map(|r| r.form)
+                .collect::<Vec<_>>()
         };
-        let ctx = ScaleContext::of(frame, scale, None, true, Some(20_000.));
-        let refined = parent
-            .region(&k, frame, None, 77, 0.85, ctx, 2_000.)
-            .unwrap();
-        let main_len = k
-            .length(&k.boundary(&refined.land[0].geometry).unwrap().unwrap())
-            .unwrap();
-        let total_coast_len: f64 = refined
-            .land
-            .iter()
-            .map(|m| {
-                k.length(&k.boundary(&m.geometry).unwrap().unwrap())
-                    .unwrap()
-            })
-            .sum();
-        let orig_len = k
-            .length(&k.boundary(&parent.land[0].geometry).unwrap().unwrap())
-            .unwrap();
-        assert!(
-            main_len > orig_len && total_coast_len > orig_len * 1.03,
-            "refined mainland ({main_len:.0} m) and archipelago total ({total_coast_len:.0} m) should gain detail over parent ({orig_len:.0} m) without rolling back"
-        );
-        let total_parts: usize = refined
-            .land
-            .iter()
-            .map(|m| polygons(&m.geometry).unwrap().len())
-            .sum();
-        assert!(
-            total_parts >= 2,
-            "expected coastal islands along 700 km regional coast, got {total_parts} polygon parts"
-        );
-        for m in &refined.land {
-            assert!(
-                k.area(&m.geometry).unwrap() > 0.,
-                "refined landmass must have positive valid area"
-            );
+        let (north, south) = ([forms(0), forms(1)].concat(), forms(2));
+        assert!(!north.is_empty() && !south.is_empty());
+        let fjords = |f: &[coast_form::CoastForm]| {
+            f.iter()
+                .filter(|&&x| x == coast_form::CoastForm::Fjord)
+                .count() as f64
+                / f.len() as f64
+        };
+        assert!(fjords(&north) > 0.5, "{north:?}");
+        assert_eq!(fjords(&south), 0., "{south:?}");
+        for (before, after) in grown.land.iter().zip(&shaped.land) {
+            let length = |g: &Geometry| k.length(&k.boundary(g).unwrap().unwrap()).unwrap();
+            assert!(length(&after.geometry) > 1.2 * length(&before.geometry));
+            let wet = k
+                .intersection_areas(&strait, std::slice::from_ref(&after.geometry))
+                .unwrap();
+            assert!(wet[0] < 1., "{} m2 of land in the strait", wet[0]);
         }
     }
 
@@ -954,6 +761,7 @@ mod chart_band {
                     level: 0,
                     adaptive: None,
                 },
+                &GreatCold::default(),
             )
             .unwrap();
             for mass in &land.land {
@@ -966,7 +774,9 @@ mod chart_band {
                     cut += 1;
                     let shore = mass.coastline(&k, world).unwrap().unwrap();
                     let outline = k.boundary(g).unwrap().unwrap();
-                    assert!(k.length(&shore).unwrap() < k.length(&outline).unwrap() - 1e4);
+                    // The cut is no shore: an island grazing the limit loses a short one.
+                    let outline = k.length(&outline).unwrap();
+                    assert!(k.length(&shore).unwrap() < outline * 0.999);
                 }
             }
         }

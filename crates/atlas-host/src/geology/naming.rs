@@ -897,12 +897,7 @@ mod tests {
             .map(|n| Fixed {
                 id: Id::v5(Id::NIL, &n.to_be_bytes()),
                 at: [f64::from(n % 11) * 1e4 + 5e3, 5e3],
-                kind: match n % 5 {
-                    _ if n < 2 => "herd-range",
-                    0 => "grove",
-                    _ => "lair",
-                }
-                .into(),
+                kind: if n < 2 { "herd-range" } else { "lair" }.into(),
                 species: herd,
             })
             .collect();
@@ -950,7 +945,7 @@ mod tests {
         assert_eq!(names[1], None);
         let homes: Vec<&String> = names[2..].iter().map(|n| n.as_ref().unwrap()).collect();
         assert_eq!(homes.iter().collect::<BTreeSet<_>>().len(), homes.len());
-        assert!(homes.iter().any(|n| n.ends_with("'s Grove")));
+        assert!(homes.iter().all(|n| n.ends_with("'s Lair")));
         // Some holders met another's first draw, and were named again.
         let redrawn = fixed[2..]
             .iter()
@@ -958,10 +953,9 @@ mod tests {
             .filter(|(f, named)| {
                 let mut alone = namer();
                 alone.taken.clear();
-                let home = if f.kind == "lair" { "Lair" } else { "Grove" };
                 let first = alone
                     .draw_name(f.id, Position::XY(f.at), &f.kind, &|w| {
-                        format!("{w}'s {home}")
+                        format!("{w}'s Lair")
                     })
                     .unwrap();
                 first.map(|(_, place)| place).as_ref() != Some(**named)

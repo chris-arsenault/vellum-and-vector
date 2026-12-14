@@ -91,7 +91,7 @@ impl CatalogueItem for IslandFormFacts {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct IslandSetting {
-    /// Local coastal ruggedness in `[0, 1]` from `CoastProfile`.
+    /// Local coastal ruggedness in `[0, 1]` from shore forms and coastal noise.
     pub ruggedness: f64,
     /// Normalized offshore distance relative to shelf width in `[0, 1]`.
     pub offshore_share: f64,
@@ -258,7 +258,9 @@ fn island_radii(area_km2: f64, elongation: f64) -> (f64, f64) {
 struct Islands<'a> {
     kernel: &'a dyn SpatialKernel,
     coast: CoastIndex,
-    profile: coast_profile::CoastProfile,
+    shore_forms: ShoreForms,
+    has_reaches: bool,
+    rugged_noise: crate::chance::Noise,
     existing_land: Vec<(Id, Bounds, Geometry)>,
     boundary: Option<&'a Boundary>,
     scale: ScaleContext,
@@ -272,7 +274,10 @@ struct Islands<'a> {
 impl<'a> Islands<'a> {
     fn new(continents: &Continents, ctx: &IslandContext<'a>) -> Result<Self, String> {
         let coast = continents.index_in(ctx.kernel, Some(ctx.world))?;
-        let profile = coast_profile::CoastProfile::new(ctx.seed)?;
+        let shore_forms = ShoreForms::of(continents);
+        let has_reaches = continents.land.iter().any(|m| !m.reaches.is_empty());
+        let rugged_noise =
+            Chance::for_seed(ctx.seed, "island.coast.character").noise(140_000., 3);
         let mut existing_land = Vec::with_capacity(continents.land.len());
         let mut shores = Vec::new();
         let pad = ctx.scale.span_m * 0.15;
@@ -324,7 +329,9 @@ impl<'a> Islands<'a> {
         Ok(Self {
             kernel: ctx.kernel,
             coast,
-            profile,
+            shore_forms,
+            has_reaches,
+            rugged_noise,
             existing_land,
             boundary: ctx.boundary,
             scale: ctx.scale,
@@ -334,6 +341,17 @@ impl<'a> Islands<'a> {
             has_parent: ctx.has_parent,
             shores,
         })
+    }
+
+    fn coastal_ruggedness(&self, p: Point) -> f64 {
+        let noise = (0.5 + 0.5 * self.rugged_noise.signed(p)).clamp(0., 1.);
+        if self.has_reaches {
+            let lowland = self.shore_forms.lowland(p, 2_000., 80_000.);
+            let form_rugged = (1. - (lowland - 0.1) / 2.2).clamp(0., 1.);
+            0.65 * form_rugged + 0.35 * noise
+        } else {
+            noise
+        }
     }
 
     fn clear_water(&self, p: Point, clear_m: f64) -> Result<bool, String> {
@@ -521,7 +539,7 @@ impl Family for Islands<'_> {
                 };
                 let bearing = tangent[1].atan2(tangent[0]);
                 let normal = [-tangent[1], tangent[0]];
-                let rugged = self.profile.character_at(shore_pt).clamp(0., 1.);
+                let rugged = self.coastal_ruggedness(shore_pt);
                 for side in [-1.0_f64, 1.0_f64] {
                     for mult in [0.35, 0.65, 0.95] {
                         let offset = shore.shelf_width_m * mult;
@@ -566,7 +584,7 @@ impl Family for Islands<'_> {
         magnitude: f64,
         site: &Site,
     ) -> Result<Occurrence<IslandDomain>, String> {
-        let ruggedness = self.profile.character_at(site.point).clamp(0., 1.);
+        let ruggedness = self.coastal_ruggedness(site.point);
         let water_dist = (-self.coast.distance(site.point)?).max(0.);
         let shelf_ref = distribution
             .roles
@@ -632,6 +650,7 @@ impl Family for Islands<'_> {
             },
             geometry: canonical.clone(),
             pinned: subject.authority.locks_position(),
+            reaches: Vec::new(),
         });
         Ok(Articulation {
             body: Some(Body::new(canonical, d.ry_m)),
@@ -827,6 +846,7 @@ mod tests {
             origin: LandOrigin::Continental,
             geometry: rectangle(Bounds(10_000., 20_000., 110_000., 220_000.)),
             pinned: false,
+            reaches: Vec::new(),
         });
         let world_frame = WorldFrame {
             bounds: frame,

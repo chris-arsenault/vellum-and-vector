@@ -45,6 +45,9 @@ fn images<T: Clone>(
 }
 fn land_shift(m: &mut Landmass, x: f64) {
     m.geometry = translate(&m.geometry, x);
+    for r in &mut m.reaches {
+        r.course.iter_mut().for_each(|p| p[0] += x);
+    }
     match &mut m.origin {
         LandOrigin::Rifted { axis, .. } => *axis = translate(axis, x),
         LandOrigin::OceanicIsland { track, .. } => track.iter_mut().for_each(|p| p[0] += x),

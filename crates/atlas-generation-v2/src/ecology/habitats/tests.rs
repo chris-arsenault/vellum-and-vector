@@ -300,6 +300,7 @@ fn child_map_biomes_adapt_when_refined_terrain_rises_above_treeline() {
                 origin: LandOrigin::Continental,
                 geometry: cover.clone(),
                 pinned: false,
+                reaches: Vec::new(),
             })],
             ..Default::default()
         }),

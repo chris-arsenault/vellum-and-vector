@@ -7,8 +7,14 @@
 //! articulates the local rock-and-flow landform ([`Cascades::articulate`]) **once** when a map's
 //! fine mesh resolves [`Radii::extent_m`], decomposes stepped cataracts and island-split brinks
 //! into `PartOf` constituents ([`Cascades::decompose`]), and manifests drifting [`EffectMedium::Spray`]
-//! plumes read downstream through [`crate::resolution::Presences`].
+//! plumes read downstream through [`crate::resolution::Presences`]. The brink and gorge walls are
+//! shaped below the river's width by the form each cascade draws from
+//! [`super::cascade_form::CASCADE_FORMS`].
 use super::{
+    cascade_form::{
+        CascadeFormFacts as CascadeLineForm, CascadeGround as CascadeLineGround, CascadeKind,
+    },
+    cascade_lines::{cascade_form, shape_brink, shape_gorge, Shaping as LineShaping},
     water_forms::{metric_valley_profile, sample_course_station},
     *,
 };
@@ -26,7 +32,7 @@ use crate::{
         Subject, SubjectMeta, ToeOp,
     },
     scale::ScaleContext,
-    spatial::intersects,
+    spatial::{intersects, trace_paths},
     store::geometry_bounds,
 };
 use atlas_catalogue::{
@@ -581,26 +587,26 @@ pub static TOE_RESPONSES: Catalogue<ToeResponseFacts> = Catalogue {
 };
 
 // ---------------------------------------------------------------------------
-// 2. Cascade Forms (`CASCADE_FORMS`) and Domain Payloads
+// 2. Cascade Tiers (`CASCADE_TIERS`) and Domain Payloads
 // ---------------------------------------------------------------------------
 
-/// The form in which a river spends a localized share of a steep stretch's descent.
+/// The tier in which a river spends a localized share of a steep stretch's descent.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
 )]
 #[serde(rename_all = "camelCase")]
-pub enum CascadeForm {
+pub enum CascadeTier {
     Waterfall,
     Cataract,
     Rapids,
 }
 
-/// Physical and publication properties of one [`CascadeForm`] in [`CASCADE_FORMS`].
+/// Physical and publication properties of one [`CascadeTier`] in [`CASCADE_TIERS`].
 #[derive(Clone, Copy, Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct CascadeFormFacts {
+pub struct CascadeTierFacts {
     #[serde(flatten)]
-    pub entry: Entry<CascadeForm>,
+    pub entry: Entry<CascadeTier>,
     /// Published GIS feature kind.
     pub kind: &'static str,
     /// Whether an occurrence stands as a named landmark rather than subordinate river texture.
@@ -619,35 +625,35 @@ pub struct CascadeFormFacts {
     pub spray_share: f64,
 }
 
-impl CascadeForm {
+impl CascadeTier {
     pub const ALL: [Self; 3] = [Self::Waterfall, Self::Cataract, Self::Rapids];
 }
-impl CatalogueKey for CascadeForm {
-    type Item = CascadeFormFacts;
-    fn catalogue() -> &'static Catalogue<CascadeFormFacts> {
-        &CASCADE_FORMS
+impl CatalogueKey for CascadeTier {
+    type Item = CascadeTierFacts;
+    fn catalogue() -> &'static Catalogue<CascadeTierFacts> {
+        &CASCADE_TIERS
     }
 }
-impl Closed for CascadeForm {
+impl Closed for CascadeTier {
     const KEYS: &'static [Self] = &Self::ALL;
     fn ordinal(self) -> usize {
         self as usize
     }
 }
-impl CatalogueItem for CascadeFormFacts {
-    type Key = CascadeForm;
-    fn entry(&self) -> &Entry<CascadeForm> {
+impl CatalogueItem for CascadeTierFacts {
+    type Key = CascadeTier;
+    fn entry(&self) -> &Entry<CascadeTier> {
         &self.entry
     }
 }
-impl Weighed<SiteContext> for CascadeFormFacts {
+impl Weighed<SiteContext> for CascadeTierFacts {
     fn weight(&self, ctx: &SiteContext) -> f64 {
         let tall = ctx.aspect_relief_over_width / (1. + ctx.aspect_relief_over_width);
         let emergence = ctx.aspect_relief_over_width
             / (SUBMERGENCE_ASPECT_PIVOT + ctx.aspect_relief_over_width);
         let ground_down = ctx.flux_power * tall;
         match self.entry.key {
-            CascadeForm::Waterfall => {
+            CascadeTier::Waterfall => {
                 ctx.hardness
                     * (0.35
                         + 1.40 * ctx.undercutting
@@ -657,26 +663,26 @@ impl Weighed<SiteContext> for CascadeFormFacts {
                     * (0.40 + tall)
                     * (1. - 0.8 * ground_down)
             }
-            CascadeForm::Cataract => {
+            CascadeTier::Cataract => {
                 (0.25 + ctx.hardness)
                     * (0.30 + 1.20 * ctx.bedding + 0.90 * ctx.jointing)
                     * emergence.powi(2)
                     * (1.10 - 0.60 * tall + 1.5 * ground_down)
             }
-            CascadeForm::Rapids => {
+            CascadeTier::Rapids => {
                 (1.15 - 0.85 * ctx.hardness) * (0.60 + 0.80 * ctx.flux_power) * (1.20 - tall)
             }
         }
     }
 }
 
-pub static CASCADE_FORMS: Catalogue<CascadeFormFacts> = Catalogue {
-    id: "cascadeForms",
-    name: "Cascade forms",
-    about: "The forms in which a river spends descent beyond grade, weighed on the rock and the river at the site.",
+pub static CASCADE_TIERS: Catalogue<CascadeTierFacts> = Catalogue {
+    id: "cascadeTiers",
+    name: "Cascade tiers",
+    about: "The tiers in which a river spends descent beyond grade, weighed on the rock and the river at the site.",
     items: &[
-        CascadeFormFacts {
-            entry: Entry::new(CascadeForm::Waterfall, "Waterfall").about(
+        CascadeTierFacts {
+            entry: Entry::new(CascadeTier::Waterfall, "Waterfall").about(
                 "One plunge over a lip of resistant rock: caprock undercut from below, a massive cliff, or the mouth of a hanging valley.",
             ),
             kind: "waterfall",
@@ -688,8 +694,8 @@ pub static CASCADE_FORMS: Catalogue<CascadeFormFacts> = Catalogue {
             stepped: false,
             spray_share: 1.,
         },
-        CascadeFormFacts {
-            entry: Entry::new(CascadeForm::Cataract, "Cataract").about(
+        CascadeTierFacts {
+            entry: Entry::new(CascadeTier::Cataract, "Cataract").about(
                 "A broken descent over ledges of bedded or jointed rock, each ledge a fall of its own once a map can resolve its spacing.",
             ),
             kind: "cataract",
@@ -701,8 +707,8 @@ pub static CASCADE_FORMS: Catalogue<CascadeFormFacts> = Catalogue {
             stepped: true,
             spray_share: 0.6,
         },
-        CascadeFormFacts {
-            entry: Entry::new(CascadeForm::Rapids, "Rapids").about(
+        CascadeTierFacts {
+            entry: Entry::new(CascadeTier::Rapids, "Rapids").about(
                 "A long steep run of broken water over weak or loose bed, with no single lip.",
             ),
             kind: "rapids",
@@ -717,8 +723,8 @@ pub static CASCADE_FORMS: Catalogue<CascadeFormFacts> = Catalogue {
     ],
 };
 
-pub(super) fn form_of(kind: &str) -> Option<&'static CascadeFormFacts> {
-    CASCADE_FORMS.iter().find(|form| form.kind == kind)
+pub(super) fn form_of(kind: &str) -> Option<&'static CascadeTierFacts> {
+    CASCADE_TIERS.iter().find(|form| form.kind == kind)
 }
 
 /// Composed 4-axis waterfall morphology persisted across refinement scales once articulated.
@@ -1083,7 +1089,7 @@ impl<'a, 'd> Cascades<'a, 'd> {
 
     fn run_of(
         &self,
-        form: &CascadeFormFacts,
+        form: &CascadeTierFacts,
         carrier: &Carrier<'_>,
         frac: f64,
         drop_m: f64,
@@ -1101,7 +1107,7 @@ impl<'a, 'd> Cascades<'a, 'd> {
 
     fn formed(
         &self,
-        form: &CascadeFormFacts,
+        form: &CascadeTierFacts,
         (carrier, frac, at): (&Carrier<'_>, f64, Point),
         drop_m: f64,
         resistance: f64,
@@ -1190,7 +1196,7 @@ impl<'a, 'd> Cascades<'a, 'd> {
             name[8..].copy_from_slice(&near[1].to_le_bytes());
             let id = Id::v5(Id::from_name("authored waterfall"), &name);
             let occ = self.formed(
-                CascadeForm::Waterfall.item(),
+                CascadeTier::Waterfall.item(),
                 (carrier, frac, at),
                 AUTHORED_DROP_M,
                 AUTHORED_RESISTANCE,
@@ -1308,7 +1314,42 @@ impl<'a, 'd> Cascades<'a, 'd> {
             &edge,
         )?;
         let realized = realize_corridor_locus(self.d.kernel, &spec, local_corridor.as_ref())?;
-        subject.geometry = realized.crest_geometry;
+        let is_part = subject
+            .relations
+            .iter()
+            .any(|r| matches!(r, SemanticRelation::PartOf { .. }));
+        let line_form = cascade_form(
+            self.seed,
+            subject.place_id,
+            &CascadeLineGround {
+                kind: if is_part {
+                    CascadeKind::Step
+                } else {
+                    CascadeKind::Fall
+                },
+                drop_m,
+                width_m: reach.width_m,
+                resistance: subject.domain.resistance,
+            },
+        );
+        let mut crest = realized.crest_geometry;
+        if let Some(form) = line_form {
+            let flow_dir =
+                sample_line_fraction(&reach.geometry, spec.frac).map_or([1., 0.], |(_, tan)| tan);
+            crest = shape_brink(
+                self.d.kernel,
+                &crest,
+                flow_dir,
+                local_corridor.as_ref(),
+                LineShaping {
+                    form,
+                    place_id: subject.place_id,
+                    seed: self.seed,
+                    finest_m: self.scale.finest_m,
+                },
+            )?;
+        }
+        subject.geometry = crest;
         if !realized.islands.is_empty() {
             let arm_width_m = reach.width_m / (realized.islands.len() as f64 + 1.0);
             subject.radii = subject.radii.with_constituents(arm_width_m);
@@ -1322,7 +1363,7 @@ impl<'a, 'd> Cascades<'a, 'd> {
                 self.d,
                 self.seed,
                 self.scale,
-                subject.place_id,
+                (subject.place_id, line_form),
                 axis,
                 (reach.width_m, drop_m),
             )?,
@@ -1369,11 +1410,21 @@ impl<'a, 'd> Cascades<'a, 'd> {
             if subject.domain.resistance >= GORGE_HOLDING_RESISTANCE
                 && drop_m >= MIN_GORGE_DROP_OVER_WIDTH * reach.width_m
             {
+                let line_form = cascade_form(
+                    self.seed,
+                    subject.place_id,
+                    &CascadeLineGround {
+                        kind: CascadeKind::Cataract,
+                        drop_m,
+                        width_m: reach.width_m,
+                        resistance: subject.domain.resistance,
+                    },
+                );
                 gorge = build_gorge_feature(
                     self.d,
                     self.seed,
                     self.scale,
-                    subject.place_id,
+                    (subject.place_id, line_form),
                     &axis,
                     (reach.width_m, drop_m),
                 )?;
@@ -1412,7 +1463,7 @@ impl<'a, 'd> Cascades<'a, 'd> {
         let mut ledges = Vec::with_capacity(steps.len());
         for step in steps {
             let mut ledge = self.formed(
-                CascadeForm::Waterfall.item(),
+                CascadeTier::Waterfall.item(),
                 (carrier, step.frac, step.point),
                 step.drop_m,
                 step.modifier,
@@ -1476,7 +1527,7 @@ impl<'a, 'd> Cascades<'a, 'd> {
             };
             let extent_m = arm_w + EXTENT_PER_DROP * whole.domain.drop_m;
             arms.push(Occurrence {
-                kind: CascadeForm::Waterfall.item().kind.into(),
+                kind: CascadeTier::Waterfall.item().kind.into(),
                 at: arm_pt,
                 geometry: arm_geom,
                 anchor: CarrierAnchor::course_point(carrier.reach.id, from),
@@ -1702,8 +1753,8 @@ impl Family for Cascades<'_, '_> {
             .carrier_by_anchor(site.anchor)
             .ok_or("A cascade's site is on no reach of this map")?;
         let ctx = self.context(carrier, frac, magnitude)?;
-        let form = draw_weighed(&CASCADE_FORMS, self.seed, "cascade.form", id, &ctx)
-            .unwrap_or(CascadeForm::Rapids.item());
+        let form = draw_weighed(&CASCADE_TIERS, self.seed, "cascade.form", id, &ctx)
+            .unwrap_or(CascadeTier::Rapids.item());
         let resistance = self.reading(carrier, site.point)?.modifier;
         Ok(self.formed(form, (carrier, frac, site.point), magnitude, resistance))
     }
@@ -1925,7 +1976,7 @@ fn build_gorge_feature(
     d: &Domain<'_>,
     seed: u64,
     scale: ScaleContext,
-    cascade_place_id: Id,
+    (cascade_place_id, form): (Id, Option<&CascadeLineForm>),
     gorge_axis: &Geometry,
     (width_m, drop_m): (f64, f64),
 ) -> Result<Option<HydroFeature>, String> {
@@ -1942,9 +1993,28 @@ fn build_gorge_feature(
         "waterfall gorge",
         mesh_m.min(gorge_half_w),
     );
-    let Some(raw) = corridor(d.kernel, gorge_axis, &|_, _| gorge_half_w, &edge)? else {
+    let Some(mut raw) = corridor(d.kernel, gorge_axis, &|_, _| gorge_half_w, &edge)? else {
         return Ok(None);
     };
+    if let Some(form) = form {
+        let path: Vec<Point> = trace_paths(gorge_axis)
+            .into_iter()
+            .flatten()
+            .map(xy)
+            .collect();
+        if let (Some(a), Some(b)) = (path.first(), path.last()) {
+            let shaping = LineShaping {
+                form,
+                place_id: cascade_place_id,
+                seed,
+                finest_m: mesh_m,
+            };
+            let along = [b[0] - a[0], b[1] - a[1]];
+            if let Some(shaped) = shape_gorge(&raw, along, 2. * gorge_half_w, shaping) {
+                raw = shaped;
+            }
+        }
+    }
     let Some(clipped) = d.clip(&raw)?.and_then(atlas_map::regions::polygon) else {
         return Ok(None);
     };
@@ -2209,7 +2279,7 @@ mod tests {
         assert_eq!(atlas_catalogue::check_closed::<FlowSplit>(), Ok(()));
         assert_eq!(atlas_catalogue::check_closed::<IncisionMode>(), Ok(()));
         assert_eq!(atlas_catalogue::check_closed::<ToeResponse>(), Ok(()));
-        assert_eq!(atlas_catalogue::check_closed::<CascadeForm>(), Ok(()));
+        assert_eq!(atlas_catalogue::check_closed::<CascadeTier>(), Ok(()));
 
         // 1. Bedded sandstone caprock over soft shale on a broad powerful river.
         let caprock = SiteContext::from_rocks(Rock::Sandstone, Rock::Shale)
@@ -2630,8 +2700,8 @@ mod tests {
 
     #[test]
     fn the_rock_at_a_site_decides_whether_descent_is_spent_in_a_plunge_or_a_run() {
-        let share = |ctx: &SiteContext, form: CascadeForm| {
-            CASCADE_FORMS
+        let share = |ctx: &SiteContext, form: CascadeTier| {
+            CASCADE_TIERS
                 .odds(ctx)
                 .into_iter()
                 .find(|(facts, _)| facts.key() == form)
@@ -2644,20 +2714,20 @@ mod tests {
             .with_geometry(30., 40., 0.5)
             .with_forcing(0.6, 0.0, 0.6);
         assert!(
-            share(&caprock, CascadeForm::Waterfall) > 2. * share(&weak, CascadeForm::Waterfall)
+            share(&caprock, CascadeTier::Waterfall) > 2. * share(&weak, CascadeTier::Waterfall)
         );
-        assert!(share(&weak, CascadeForm::Rapids) > share(&caprock, CascadeForm::Rapids));
-        assert!(share(&weak, CascadeForm::Rapids) > share(&weak, CascadeForm::Waterfall));
+        assert!(share(&weak, CascadeTier::Rapids) > share(&caprock, CascadeTier::Rapids));
+        assert!(share(&weak, CascadeTier::Rapids) > share(&weak, CascadeTier::Waterfall));
 
         // Hydraulic submergence: a 2 m drop across a 64 m trunk river stays rapids even on hard rock.
         let drowned_hard = SiteContext::from_rocks(Rock::Sandstone, Rock::Sandstone)
             .with_geometry(2.2, 64., 0.5)
             .with_forcing(0.7, 0.0, 0.6);
         assert!(
-            share(&drowned_hard, CascadeForm::Rapids)
-                > 4. * share(&drowned_hard, CascadeForm::Waterfall)
-                && share(&drowned_hard, CascadeForm::Rapids)
-                    > 4. * share(&drowned_hard, CascadeForm::Cataract),
+            share(&drowned_hard, CascadeTier::Rapids)
+                > 4. * share(&drowned_hard, CascadeTier::Waterfall)
+                && share(&drowned_hard, CascadeTier::Rapids)
+                    > 4. * share(&drowned_hard, CascadeTier::Cataract),
             "sub-depth step on a broad river must favour rapids over waterfall or cataract"
         );
     }
@@ -2717,6 +2787,7 @@ mod tests {
                     origin: crate::continents::LandOrigin::Continental,
                     geometry: cover.clone(),
                     pinned: false,
+                    reaches: Vec::new(),
                 })],
                 ..Default::default()
             });

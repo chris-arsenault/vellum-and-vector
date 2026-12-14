@@ -16,6 +16,8 @@ use atlas_publication::identity::Lineage;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+pub mod cascade_form;
+mod cascade_lines;
 mod contours;
 mod glaciers;
 mod ice;
@@ -41,9 +43,9 @@ pub use network::*;
 pub use reshaping::*;
 pub use water::WaterControls;
 pub use waterfalls::{
-    BrinkPlanform, BrinkPlanformFacts, CascadeAssembly, CascadeDomain, CascadeForm,
-    CascadeFormFacts, FlowSplit, FlowSplitFacts, IncisionMode, IncisionModeFacts, ToeResponse,
-    ToeResponseFacts, BRINK_PLANFORMS, CASCADE_FORMS, FLOW_SPLITS, INCISION_MODES, TOE_RESPONSES,
+    BrinkPlanform, BrinkPlanformFacts, CascadeAssembly, CascadeDomain, CascadeTier,
+    CascadeTierFacts, FlowSplit, FlowSplitFacts, IncisionMode, IncisionModeFacts, ToeResponse,
+    ToeResponseFacts, BRINK_PLANFORMS, CASCADE_TIERS, FLOW_SPLITS, INCISION_MODES, TOE_RESPONSES,
 };
 
 #[derive(Clone, Copy, Debug, Default)]

@@ -476,6 +476,7 @@ fn geology_and_climate_products_round_trip_and_slice_by_bounds() {
             origin: LandOrigin::Continental,
             geometry: square(x, y, 500.0),
             pinned: false,
+            reaches: Vec::new(),
         }));
     }
     let continents = Continents {

@@ -1109,6 +1109,7 @@ mod tests {
                 origin: LandOrigin::default(),
                 geometry: rectangle(frame),
                 pinned: false,
+                reaches: Vec::new(),
             })],
             ..Default::default()
         };
