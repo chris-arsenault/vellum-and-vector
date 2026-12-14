@@ -18,7 +18,7 @@ use atlas_generation_v2::{
     },
     climate::CLIMATE_BANDS,
     continents::{IslandSetting, ISLAND_FORMS},
-    crafts::{LocalMagicGround, LOCAL_MAGIC_SITES},
+    crafts::{ConfluenceSetting, LocalMagicGround, CRAFT_MEETING_FORMS, LOCAL_MAGIC_SITES},
     ecology::{BESTIARY_SPECIES, CREATURES},
     hydrology::{
         GlacierSetting, KarstSetting, LakeSetting, MouthSetting, BRINK_PLANFORMS, CASCADE_FORMS,
@@ -171,7 +171,7 @@ impl<I: CatalogueItem> Listed for Catalogue<I> {
 }
 
 /// Every catalogue with the group a reader finds it under.
-fn registry() -> [(CatalogueGroup, &'static dyn Listed); 63] {
+fn registry() -> [(CatalogueGroup, &'static dyn Listed); 64] {
     use CatalogueGroup::*;
     [
         (Ground, &ROCKS),
@@ -182,6 +182,7 @@ fn registry() -> [(CatalogueGroup, &'static dyn Listed); 63] {
         (Ground, &COMMODITIES),
         (Ground, &CRAFTS),
         (Ground, &LOCAL_MAGIC_SITES),
+        (Ground, &CRAFT_MEETING_FORMS),
         (Ground, &BRINK_PLANFORMS),
         (Ground, &FLOW_SPLITS),
         (Ground, &INCISION_MODES),
@@ -304,6 +305,7 @@ fn weighings() -> Vec<Box<dyn Weighing>> {
         weighed::<_, WorkSite>(&GREAT_WORKS),
         weighed::<_, OpenCrafts>(&CRAFTS),
         weighed::<_, LocalMagicGround>(&LOCAL_MAGIC_SITES),
+        weighed::<_, ConfluenceSetting>(&CRAFT_MEETING_FORMS),
         weighed::<_, SiteContext>(&BRINK_PLANFORMS),
         weighed::<_, SiteContext>(&FLOW_SPLITS),
         weighed::<_, SiteContext>(&INCISION_MODES),

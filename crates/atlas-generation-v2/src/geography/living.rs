@@ -205,6 +205,16 @@ pub(super) fn ecology(
                     .cascades
                     .presences(crate::resolution::FamilyKey::Cascades)?,
             );
+            for (_, prod) in magic.crafts() {
+                presence_sets.push(
+                    prod.loci
+                        .presences(crate::resolution::FamilyKey::MagicLoci)?,
+                );
+                presence_sets.push(
+                    prod.meeting_subjects
+                        .presences(crate::resolution::FamilyKey::CraftMeetings)?,
+                );
+            }
         }
         let presences = std::rc::Rc::new(crate::resolution::Presences::gather(presence_sets));
         run.ecology = Some(EcologyCache {

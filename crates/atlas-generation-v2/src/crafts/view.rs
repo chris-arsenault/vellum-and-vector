@@ -205,6 +205,26 @@ impl<'a> Magic<'a> {
                 subject: Default::default(),
             });
         }
+        // Springs rising inside craft landscapes or confluences stay ordinary `spring` features
+        // carrying a `ManifestationOf` link and craft attribute rather than separate clone kinds.
+        let craft_zones: Vec<(Id, Craft, &Geometry)> = self
+            .landscapes()
+            .map(|l| (l.id, l.craft(), &l.geometry))
+            .collect();
+        for f in &mut water.landforms {
+            if f.kind != "spring" {
+                continue;
+            }
+            for &(zone_id, craft, geom) in &craft_zones {
+                if k.relation(geom, &f.geometry, Predicate::Covers)? {
+                    f.attributes.insert("craft".into(), json!(craft));
+                    f.subject = f.subject.clone().with_place_id(f.id).with_relation(
+                        crate::resolution::SemanticRelation::ManifestationOf { cause: zone_id },
+                    );
+                    break;
+                }
+            }
+        }
         Ok(water)
     }
     /// The ice with what the crafts preserved of it beyond its climate.

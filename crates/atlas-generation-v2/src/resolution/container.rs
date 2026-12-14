@@ -237,6 +237,8 @@ pub enum EffectMedium {
     Heat,
     /// Mist and wind-borne spray plumes below plunging waterfalls and cataracts.
     Spray,
+    /// Resonant magical field radiated across map borders by craft loci and confluences.
+    CraftAura,
 }
 
 /// Catalogue facts for one [`EffectMedium`] in [`MEDIA`].
@@ -250,7 +252,7 @@ pub struct EffectMediumFacts {
 }
 
 impl EffectMedium {
-    pub const ALL: [Self; 2] = [Self::Heat, Self::Spray];
+    pub const ALL: [Self; 3] = [Self::Heat, Self::Spray, Self::CraftAura];
 }
 impl CatalogueKey for EffectMedium {
     type Item = EffectMediumFacts;
@@ -286,6 +288,12 @@ pub static MEDIA: Catalogue<EffectMediumFacts> = Catalogue {
             entry: Entry::new(EffectMedium::Spray, "Spray")
                 .about("Air and valley walls kept mist-soaked below plunging falls and cataracts."),
             thinning: 3.0,
+        },
+        EffectMediumFacts {
+            entry: Entry::new(EffectMedium::CraftAura, "Craft aura").about(
+                "Ambient craft resonance radiated across map boundaries by magical loci and confluences.",
+            ),
+            thinning: 2.2,
         },
     ],
 };

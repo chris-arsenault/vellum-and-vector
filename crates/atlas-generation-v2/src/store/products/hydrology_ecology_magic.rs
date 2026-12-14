@@ -2,7 +2,9 @@
 //! (`NaturalRegions`, `Soils`, `Biomes`, `Biota`, `Cover`, `Wildlife`, `Resources`), and
 //! Magic (`MagicSources` and all 8 craft products).
 use crate::{
-    crafts::{CraftProduct, Landscape, Meeting, Tear, WorldChange},
+    crafts::{
+        CraftMeetingDomain, CraftProduct, Landscape, MagicLocusDomain, Meeting, Tear, WorldChange,
+    },
     detail::DetailTrigger,
     ecology::{
         Arena, Biomes, Biota, Body, Catena, Community, Cover, CoverObject, Danger, Dangerous,
@@ -355,6 +357,10 @@ pub fn write_craft(
         notices: c.notices.clone(),
     };
     SpatialSet::from_items_with_meta(c.landscapes.clone(), &meta)?.write_to(store, key)?;
+    c.loci
+        .write_beside(store, crate::resolution::FamilyKey::MagicLoci, key)?;
+    c.meeting_subjects
+        .write_beside(store, crate::resolution::FamilyKey::CraftMeetings, key)?;
     Ok(ContainerKind::SpatialSet)
 }
 
@@ -363,6 +369,18 @@ pub fn load_craft(
     key: String,
     slice: Option<Bounds>,
 ) -> Result<CraftProduct, String> {
+    let loci = crate::resolution::SubjectSet::<MagicLocusDomain>::load_beside(
+        store.clone(),
+        crate::resolution::FamilyKey::MagicLoci,
+        &key,
+        slice,
+    )?;
+    let meeting_subjects = crate::resolution::SubjectSet::<CraftMeetingDomain>::load_beside(
+        store.clone(),
+        crate::resolution::FamilyKey::CraftMeetings,
+        &key,
+        slice,
+    )?;
     let set = SpatialSet::<Landscape>::open(store, key)?;
     let meta: CraftMeta = set.meta()?;
     let landscapes = match slice {
@@ -378,6 +396,8 @@ pub fn load_craft(
         tears: meta.tears,
         local_sites: meta.local_sites,
         notices: meta.notices,
+        loci: Box::new(loci),
+        meeting_subjects: Box::new(meeting_subjects),
     })
 }
 

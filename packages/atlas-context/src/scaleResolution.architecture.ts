@@ -133,7 +133,7 @@ describe("Progressive resolution library surface and Presences media", () => {
 
   it("wires every EffectMedium in MEDIA to at least one downstream Presences reader", () => {
     const variants = effectMediaVariants(readFileSync(join(resolutionDir, "container.rs"), "utf8"));
-    expect(variants).toEqual(["Heat", "Spray"]);
+    expect(variants).toEqual(["Heat", "Spray", "CraftAura"]);
     const nonFamilyReaders = rustFiles(v2Src)
       .filter((file) => !file.startsWith(resolutionDir) && !file.endsWith("_tests.rs"))
       .map((file) => productionCode(readFileSync(file, "utf8")))

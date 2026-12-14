@@ -268,13 +268,28 @@ impl WaterNetwork {
                 attributes["instructionId"] = serde_json::json!(id);
                 attributes["name"] = serde_json::json!(binding.name);
             }
+            let mut subject = crate::resolution::SubjectMeta::default();
+            for lf in &self.landforms {
+                if matches!(lf.kind.as_str(), "warm-water" | "root-bound-banks")
+                    && lf.attributes.get("carrier").and_then(|v| v.as_str())
+                        == serde_json::json!(r.id).as_str()
+                {
+                    attributes["craftManifestation"] = serde_json::json!(lf.kind);
+                    if let Some(w) = lf.attributes.get("warmingC") {
+                        attributes["warmingC"] = w.clone();
+                    }
+                    subject = subject.with_place_id(r.id).with_relation(
+                        crate::resolution::SemanticRelation::ManifestationOf { cause: lf.cause },
+                    );
+                }
+            }
             out.push(crate::stage::ProcessFeature {
                 id: r.id,
                 layer: "rivers",
                 kind: "river".into(),
                 geometry: r.geometry.clone(),
                 attributes,
-                subject: Default::default(),
+                subject,
             });
         }
         let lake_areas: Vec<f64> = self

@@ -474,7 +474,7 @@ impl Shaping {
         clippy::too_many_arguments,
         reason = "An earthwork is its cause, kind, axis, radius and displacement; shaping adds the permitted support on the domain"
     )]
-    fn amendment(
+    pub(crate) fn amendment(
         &self,
         domain: &Domain<'_>,
         cause: Id,

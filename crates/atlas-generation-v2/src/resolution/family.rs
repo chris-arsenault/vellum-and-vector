@@ -40,6 +40,10 @@ pub enum FamilyKey {
     Glaciers,
     /// Soluble-rock subterranean karst drainage, collapse sinkholes, and resurgence cave mouths.
     Karst,
+    /// Magical craft anchors, corridors, fissures, barrow mounds, doors, and shrines.
+    MagicLoci,
+    /// Volatile inter-craft fronts, wild zones, steam fractures, rot halos, and sealed doors.
+    CraftMeetings,
 }
 
 /// Catalogue facts for one [`FamilyKey`] in [`FAMILIES`].
@@ -53,7 +57,7 @@ pub struct FamilyFacts {
 }
 
 impl FamilyKey {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 11] = [
         Self::Cascades,
         Self::Volcanics,
         Self::Orogens,
@@ -63,6 +67,8 @@ impl FamilyKey {
         Self::RiverMouths,
         Self::Glaciers,
         Self::Karst,
+        Self::MagicLoci,
+        Self::CraftMeetings,
     ];
 
     pub fn side_key(self, product_key: &str) -> String {
@@ -179,6 +185,18 @@ pub static FAMILIES: Catalogue<FamilyFacts> = Catalogue {
                 "Soluble-rock subterranean karst drainage, collapse sinkholes, and resurgence cave mouths.",
             ),
             measure: "square kilometres of subterranean karst drainage",
+        },
+        FamilyFacts {
+            entry: Entry::new(FamilyKey::MagicLoci, "Magic loci").about(
+                "Magical craft anchors, corridors, thermal fissures, rime spires, tide wells, glass veins, barrows, doors, and shrines.",
+            ),
+            measure: "square kilometres of craft-resonant ground",
+        },
+        FamilyFacts {
+            entry: Entry::new(FamilyKey::CraftMeetings, "Craft meetings").about(
+                "Volatile inter-craft confluences, wild zones, steam fractures, rot halos, and sealed doors.",
+            ),
+            measure: "square kilometres of inter-craft strain front",
         },
     ],
 };

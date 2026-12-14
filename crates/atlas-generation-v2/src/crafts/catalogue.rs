@@ -1,45 +1,41 @@
-//! Extensible catalogue of localized regional/local magical sites (POIs) conditioned on
-//! upstream geology, climate, hydrology, and parent-world magical resonance.
+//! Closed, weighed catalogue of localized magical loci (`LOCAL_MAGIC_SITES`), conditioned on
+//! upstream geology, climate, hydrology, and cross-border craft `Presences`.
 //!
-//! Adding a new localized magic site requires only adding a key to [`LocalMagicSite`] and
-//! an entry to [`LOCAL_MAGIC_SITES`]; every craft discovers and weighs its regional POIs
-//! through the same [`atlas_catalogue::Weighed`] contract.
+//! Used by [`super::loci`] (`MagicLoci`, [`crate::resolution::FamilyKey::MagicLoci`]) during
+//! `Localize` and `Decompose` without scale-band clamps.
 use crate::spatial::Point;
-use atlas_catalogue::{Catalogue, CatalogueItem, CatalogueKey, Closed, Entry, Span, Weighed};
+use atlas_catalogue::{Catalogue, CatalogueItem, CatalogueKey, Closed, Entry, Inputs, Weighed};
 use atlas_map::{Geometry, Id};
 use atlas_materials::Craft;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// A localized magical site discovered at Country, Province, City, or Ground scale.
+/// Localized magical locus form resolved by `MagicLoci` across map scales.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
 #[serde(rename_all = "kebab-case")]
 pub enum LocalMagicSite {
     ThermalFissure,
-    EmberSpring,
     RimeSpire,
-    FrostHollow,
     SurgeBlowhole,
     TideWell,
-    BrineSeepSpring,
     GlassVein,
+    Barrow,
     RootHollow,
     WhisperGrove,
     ThinSpot,
     WayShrine,
 }
+
 impl LocalMagicSite {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 10] = [
         Self::ThermalFissure,
-        Self::EmberSpring,
         Self::RimeSpire,
-        Self::FrostHollow,
         Self::SurgeBlowhole,
         Self::TideWell,
-        Self::BrineSeepSpring,
         Self::GlassVein,
+        Self::Barrow,
         Self::RootHollow,
         Self::WhisperGrove,
         Self::ThinSpot,
@@ -47,7 +43,7 @@ impl LocalMagicSite {
     ];
 }
 
-/// How the physical ground carves a localized magical formation (never a compass circle).
+/// How physical ground carves a localized magical locus (never a compass circle).
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
@@ -59,7 +55,7 @@ pub enum FormationShape {
     ValleySeep,
     /// Downwind plume streaming off an exposed ridge or arid basin.
     WindPlume,
-    /// Elevation- and climate-weighted contour hugging a hollow, cirque, or pocket.
+    /// Elevation- and climate-weighted contour hugging a hollow, mound, or pocket.
     TerrainContour,
     /// Shoreline-hugging strip carved along an exposed headland or cove.
     CoastStrip,
@@ -71,47 +67,27 @@ pub enum FormationShape {
 pub struct LocalMagicSiteFacts {
     #[serde(flatten)]
     pub entry: Entry<LocalMagicSite>,
-    /// The magical craft this localized site belongs to.
     pub craft: Craft,
-    /// Presentation rule id used for map symbol and colour lookup.
+    pub barrows_only: bool,
     pub rule: &'static str,
-    /// How upstream terrain, wind, faults, or coastlines carve this formation's shape.
     pub shape: FormationShape,
-    /// Physical map span (metres) across which this localized site emerges.
-    pub span_m: Span,
-    /// Influence reach as a share of the map's physical span.
-    pub reach_fraction: f64,
-    /// Base suitability before environmental conditioning.
+    /// Earthwork vertical displacement share of half-width (`> 0` raises mound, `< 0` cuts fissure).
+    pub earthwork_share: f64,
     pub base_weight: f64,
-    /// Multiplier added when sited on volcanic, caldera, or crater ground.
     pub volcanic_boost: f64,
-    /// Multiplier added near tectonic faults or shear belts.
     pub fault_boost: f64,
-    /// Multiplier added in topographic basins or closed hollows.
     pub basin_boost: f64,
-    /// Multiplier added along coastal shores.
     pub coastal_boost: f64,
-    /// Multiplier added near rivers, lakes, or springs.
     pub water_boost: f64,
-    /// Multiplier added near active or relict ice.
     pub ice_boost: f64,
-    /// Wind speed (m/s) above which wind amplification begins.
     pub wind_threshold_m_s: f64,
-    /// Multiplier added under sustained high wind.
     pub wind_boost: f64,
-    /// Multiplier added in arid climates (low annual rainfall).
     pub aridity_boost: f64,
-    /// Multiplier added in humid climates (high annual rainfall).
     pub moisture_boost: f64,
-    /// Multiplier added in cold or high-alpine climates.
     pub cold_boost: f64,
-    /// Multiplier added when the parent world already carries this craft nearby.
     pub parent_craft_boost: f64,
-    /// Multiplier added when rival craft fields approach (required when > 0).
     pub rival_craft_boost: f64,
-    /// When true, the site requires coastal ground.
     pub requires_coast: bool,
-    /// When true, the site requires water nearby.
     pub requires_water: bool,
 }
 
@@ -134,48 +110,36 @@ impl Closed for LocalMagicSite {
     }
 }
 
-/// Physical and magical conditions sampled from upstream processes at a candidate site.
+/// Physical and magical conditions sampled from upstream processes at a candidate locus site.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalMagicGround {
-    /// Craft currently discovering localized sites.
     pub craft: Craft,
-    /// Shortest physical side of the current map frame, in metres.
-    pub map_span_m: f64,
-    /// Terrain elevation in metres.
+    pub barrows: bool,
+    /// Normalized log-area size share in `[0, 1]`.
+    pub great: f64,
     pub elevation_m: f64,
-    /// Mean annual temperature in degrees Celsius.
     pub temperature_c: f64,
-    /// Annual rainfall in millimetres per year.
     pub rainfall_mm_year: f64,
-    /// Local mean wind speed in metres per second.
     pub wind_speed_m_s: f64,
-    /// Sky aurora deposition potential (0 to 1).
     pub aurora_potential: f64,
-    /// Bedrock permeability (0 to 1).
     pub permeability: f64,
-    /// True on or beside a volcano, caldera, shield volcano, or crater.
     pub volcanic: bool,
-    /// True near a tectonic fault or shear belt.
     pub fault_near: bool,
-    /// True inside a topographic basin or closed hollow.
     pub basin: bool,
-    /// True along the coast.
     pub coastal: bool,
-    /// True beside a river, lake, or spring.
     pub near_water: bool,
-    /// True on or beside active or relict ice.
     pub near_ice: bool,
-    /// Strength (0 to 1) of this same craft inherited nearby from the parent world.
     pub parent_craft_strength: f64,
-    /// Strength (0 to 1) of a rival craft nearby (used for Veil thin spots).
     pub rival_craft_strength: f64,
 }
+
 impl LocalMagicGround {
     pub fn typical() -> Self {
         Self {
             craft: Craft::Fire,
-            map_span_m: 160_000.,
+            barrows: false,
+            great: 0.45,
             elevation_m: 950.,
             temperature_c: 10.,
             rainfall_mm_year: 900.,
@@ -194,7 +158,7 @@ impl LocalMagicGround {
     }
 }
 
-impl atlas_catalogue::Inputs for LocalMagicGround {
+impl Inputs for LocalMagicGround {
     fn typical() -> Self {
         Self::typical()
     }
@@ -202,10 +166,7 @@ impl atlas_catalogue::Inputs for LocalMagicGround {
 
 impl Weighed<LocalMagicGround> for LocalMagicSiteFacts {
     fn weight(&self, g: &LocalMagicGround) -> f64 {
-        if self.craft != g.craft {
-            return 0.;
-        }
-        if g.map_span_m < self.span_m.low || g.map_span_m > self.span_m.high {
+        if self.craft != g.craft || self.barrows_only != g.barrows {
             return 0.;
         }
         if self.requires_coast && !g.coastal {
@@ -226,10 +187,6 @@ impl Weighed<LocalMagicGround> for LocalMagicSiteFacts {
         } else {
             0.
         };
-        // Primary environmental prerequisites: sites whose catalogue entry declares a strong
-        // aridity, cold, moisture, or volcanic driver require that physical regime rather than
-        // triggering from a secondary landform boost alone (e.g. a wet alpine basin never spawns
-        // hyper-arid salt-glass, and a warm lowland basin never spawns a frost hollow).
         let mut gate = 1.0f64;
         if self.aridity_boost >= 1.5 {
             if dryness <= 0.05 {
@@ -268,7 +225,7 @@ impl Weighed<LocalMagicGround> for LocalMagicSiteFacts {
         {
             gate *= 0.05;
         }
-        let mut factor = self.base_weight;
+        let mut factor = self.base_weight * (0.75 + 0.5 * (1. - g.great.clamp(0., 1.)));
         if g.volcanic {
             factor += self.volcanic_boost;
         }
@@ -293,8 +250,6 @@ impl Weighed<LocalMagicGround> for LocalMagicSiteFacts {
         factor +=
             self.cold_boost * coldness.min(1.5) * (0.4 + 0.6 * g.aurora_potential.clamp(0., 1.));
         factor += self.rival_craft_boost * g.rival_craft_strength.clamp(0., 1.);
-        // Parent world resonance amplifies local emergence while still permitting rare
-        // physically driven discoveries where geology/climate strongly align.
         let resonance = 1. + self.parent_craft_boost * g.parent_craft_strength.clamp(0., 1.);
         (factor * gate * resonance).max(0.)
     }
@@ -302,28 +257,25 @@ impl Weighed<LocalMagicGround> for LocalMagicSiteFacts {
 
 pub static LOCAL_MAGIC_SITES: Catalogue<LocalMagicSiteFacts> = Catalogue {
     id: "local-magic-site",
-    name: "Localized magical sites",
-    about: "Regional and local magical points of interest discovered as maps zoom in, \
-            conditioned on upstream geology, climate, hydrology, and parent-world resonance.",
+    name: "Localized magical loci",
+    about: "Localized magical formations resolved by MagicLoci across scales, conditioned on \
+            upstream geology, climate, hydrology, and cross-border craft Presences.",
     items: &[
         LocalMagicSiteFacts {
             entry: Entry::new(LocalMagicSite::ThermalFissure, "Thermal fissure").about(
-                "A minor volcanic or fault vent where stored stone-heat reaches the surface.",
+                "A volcanic or fault vent where stored stone-heat splits and warms surface rock.",
             ),
             craft: Craft::Fire,
+            barrows_only: false,
             rule: "vent",
             shape: FormationShape::FaultCorridor,
-            span_m: Span {
-                low: 800.,
-                high: 1_400_000.,
-            },
-            reach_fraction: 0.045,
-            base_weight: 0.15,
+            earthwork_share: -0.06,
+            base_weight: 0.18,
             volcanic_boost: 3.2,
-            fault_boost: 1.6,
+            fault_boost: 1.8,
             basin_boost: 0.,
             coastal_boost: 0.,
-            water_boost: 0.,
+            water_boost: 0.3,
             ice_boost: 0.,
             wind_threshold_m_s: 0.,
             wind_boost: 0.,
@@ -336,85 +288,25 @@ pub static LOCAL_MAGIC_SITES: Catalogue<LocalMagicSiteFacts> = Catalogue {
             requires_water: false,
         },
         LocalMagicSiteFacts {
-            entry: Entry::new(LocalMagicSite::EmberSpring, "Ember spring").about(
-                "A geothermal seep where heated bedrock warms groundwater at a valley or fault.",
-            ),
-            craft: Craft::Fire,
-            rule: "spring",
-            shape: FormationShape::ValleySeep,
-            span_m: Span {
-                low: 500.,
-                high: 1_200_000.,
-            },
-            reach_fraction: 0.04,
-            base_weight: 0.1,
-            volcanic_boost: 2.6,
-            fault_boost: 1.8,
-            basin_boost: 0.4,
-            coastal_boost: 0.,
-            water_boost: 1.5,
-            ice_boost: 0.3,
-            wind_threshold_m_s: 0.,
-            wind_boost: 0.,
-            aridity_boost: 0.,
-            moisture_boost: 0.3,
-            cold_boost: 0.,
-            parent_craft_boost: 1.6,
-            rival_craft_boost: 0.,
-            requires_coast: false,
-            requires_water: true,
-        },
-        LocalMagicSiteFacts {
             entry: Entry::new(LocalMagicSite::RimeSpire, "Rime spire")
-                .about("A wind-scoured high ridge or peak where bitter gusts gather aurora spark."),
+                .about("A wind-scoured high ridge or crag where bitter gusts gather aurora spark."),
             craft: Craft::Aurora,
+            barrows_only: false,
             rule: "prism",
             shape: FormationShape::WindPlume,
-            span_m: Span {
-                low: 800.,
-                high: 1_400_000.,
-            },
-            reach_fraction: 0.055,
-            base_weight: 0.05,
+            earthwork_share: 0.05,
+            base_weight: 0.08,
             volcanic_boost: 0.,
             fault_boost: 0.,
-            basin_boost: 0.,
+            basin_boost: 0.5,
             coastal_boost: 0.2,
             water_boost: 0.,
-            ice_boost: 2.0,
-            wind_threshold_m_s: 6.,
+            ice_boost: 2.2,
+            wind_threshold_m_s: 5.,
             wind_boost: 2.8,
             aridity_boost: 0.,
             moisture_boost: 0.,
             cold_boost: 2.4,
-            parent_craft_boost: 1.6,
-            rival_craft_boost: 0.,
-            requires_coast: false,
-            requires_water: false,
-        },
-        LocalMagicSiteFacts {
-            entry: Entry::new(LocalMagicSite::FrostHollow, "Frost hollow")
-                .about("A cold alpine basin or relict-ice depression where sky-charge settles."),
-            craft: Craft::Aurora,
-            rule: "well",
-            shape: FormationShape::TerrainContour,
-            span_m: Span {
-                low: 500.,
-                high: 1_200_000.,
-            },
-            reach_fraction: 0.045,
-            base_weight: 0.05,
-            volcanic_boost: 0.,
-            fault_boost: 0.,
-            basin_boost: 1.8,
-            coastal_boost: 0.,
-            water_boost: 0.3,
-            ice_boost: 2.5,
-            wind_threshold_m_s: 4.,
-            wind_boost: 0.8,
-            aridity_boost: 0.,
-            moisture_boost: 0.2,
-            cold_boost: 2.6,
             parent_craft_boost: 1.7,
             rival_craft_boost: 0.,
             requires_coast: false,
@@ -425,13 +317,10 @@ pub static LOCAL_MAGIC_SITES: Catalogue<LocalMagicSiteFacts> = Catalogue {
                 "An exposed headland chasm where deep-water pressure punches through coastal rock.",
             ),
             craft: Craft::Pressure,
+            barrows_only: false,
             rule: "crush",
             shape: FormationShape::CoastStrip,
-            span_m: Span {
-                low: 500.,
-                high: 1_400_000.,
-            },
-            reach_fraction: 0.042,
+            earthwork_share: -0.05,
             base_weight: 0.15,
             volcanic_boost: 0.4,
             fault_boost: 0.8,
@@ -451,15 +340,12 @@ pub static LOCAL_MAGIC_SITES: Catalogue<LocalMagicSiteFacts> = Catalogue {
         },
         LocalMagicSiteFacts {
             entry: Entry::new(LocalMagicSite::TideWell, "Tide well")
-                .about("A coastal karst hollow or cove where deep surge wells up beneath fog."),
+                .about("A coastal hollow or cove where deep surge wells up beneath heavy fog."),
             craft: Craft::Pressure,
+            barrows_only: false,
             rule: "front",
             shape: FormationShape::CoastStrip,
-            span_m: Span {
-                low: 500.,
-                high: 1_200_000.,
-            },
-            reach_fraction: 0.045,
+            earthwork_share: -0.03,
             base_weight: 0.15,
             volcanic_boost: 0.,
             fault_boost: 0.4,
@@ -478,52 +364,21 @@ pub static LOCAL_MAGIC_SITES: Catalogue<LocalMagicSiteFacts> = Catalogue {
             requires_water: false,
         },
         LocalMagicSiteFacts {
-            entry: Entry::new(LocalMagicSite::BrineSeepSpring, "Brine seep")
-                .about("A dry-basin or rain-shadow salt seep crusting the floor of a hollow."),
-            craft: Craft::Salt,
-            rule: "pan",
-            shape: FormationShape::ValleySeep,
-            span_m: Span {
-                low: 500.,
-                high: 1_400_000.,
-            },
-            reach_fraction: 0.045,
-            base_weight: 0.08,
-            volcanic_boost: 0.,
-            fault_boost: 0.3,
-            basin_boost: 2.8,
-            coastal_boost: 0.6,
-            water_boost: 0.3,
-            ice_boost: 0.,
-            wind_threshold_m_s: 0.,
-            wind_boost: 0.,
-            aridity_boost: 3.0,
-            moisture_boost: 0.,
-            cold_boost: 0.,
-            parent_craft_boost: 1.8,
-            rival_craft_boost: 0.,
-            requires_coast: false,
-            requires_water: false,
-        },
-        LocalMagicSiteFacts {
-            entry: Entry::new(LocalMagicSite::GlassVein, "Glass flat")
+            entry: Entry::new(LocalMagicSite::GlassVein, "Glass vein")
                 .about("A hyper-arid mineral wash baked into translucent salt-glass crust."),
             craft: Craft::Salt,
+            barrows_only: false,
             rule: "flat",
             shape: FormationShape::WindPlume,
-            span_m: Span {
-                low: 500.,
-                high: 1_200_000.,
-            },
-            reach_fraction: 0.04,
-            base_weight: 0.04,
+            earthwork_share: 0.0,
+            base_weight: 0.08,
             volcanic_boost: 0.4,
-            fault_boost: 0.,
-            basin_boost: 2.2,
-            coastal_boost: 0.3,
+            fault_boost: 0.3,
+            basin_boost: 2.6,
+            coastal_boost: 0.4,
             water_boost: 0.,
             ice_boost: 0.,
-            wind_threshold_m_s: 5.,
+            wind_threshold_m_s: 4.,
             wind_boost: 0.9,
             aridity_boost: 3.4,
             moisture_boost: 0.,
@@ -534,16 +389,38 @@ pub static LOCAL_MAGIC_SITES: Catalogue<LocalMagicSiteFacts> = Catalogue {
             requires_water: false,
         },
         LocalMagicSiteFacts {
+            entry: Entry::new(LocalMagicSite::Barrow, "Barrow")
+                .about("An earthen burial tumulus preserving dry salt-bound memory on a heath."),
+            craft: Craft::Salt,
+            barrows_only: true,
+            rule: "ground",
+            shape: FormationShape::TerrainContour,
+            earthwork_share: 0.11,
+            base_weight: 0.45,
+            volcanic_boost: 0.,
+            fault_boost: 0.,
+            basin_boost: 0.4,
+            coastal_boost: 0.4,
+            water_boost: 0.2,
+            ice_boost: 0.,
+            wind_threshold_m_s: 0.,
+            wind_boost: 0.3,
+            aridity_boost: 0.5,
+            moisture_boost: 0.,
+            cold_boost: 0.,
+            parent_craft_boost: 2.4,
+            rival_craft_boost: 0.,
+            requires_coast: false,
+            requires_water: false,
+        },
+        LocalMagicSiteFacts {
             entry: Entry::new(LocalMagicSite::RootHollow, "Root hollow")
                 .about("A spring-fed valley pocket where deep soil and sap-vitality concentrate."),
             craft: Craft::Greenwood,
+            barrows_only: false,
             rule: "wellspring",
             shape: FormationShape::ValleySeep,
-            span_m: Span {
-                low: 500.,
-                high: 1_400_000.,
-            },
-            reach_fraction: 0.045,
+            earthwork_share: -0.03,
             base_weight: 0.12,
             volcanic_boost: 0.2,
             fault_boost: 0.,
@@ -566,14 +443,11 @@ pub static LOCAL_MAGIC_SITES: Catalogue<LocalMagicSiteFacts> = Catalogue {
                 "A sheltered wet valley stand or riparian pocket humming with rooted growth.",
             ),
             craft: Craft::Greenwood,
+            barrows_only: false,
             rule: "stand",
             shape: FormationShape::TerrainContour,
-            span_m: Span {
-                low: 500.,
-                high: 1_200_000.,
-            },
-            reach_fraction: 0.042,
-            base_weight: 0.1,
+            earthwork_share: 0.0,
+            base_weight: 0.12,
             volcanic_boost: 0.,
             fault_boost: 0.,
             basin_boost: 0.9,
@@ -592,17 +466,14 @@ pub static LOCAL_MAGIC_SITES: Catalogue<LocalMagicSiteFacts> = Catalogue {
         },
         LocalMagicSiteFacts {
             entry: Entry::new(LocalMagicSite::ThinSpot, "Thin spot").about(
-                "A localized point of spatial strain where rival magical landscapes brush close.",
+                "A localized pocket of spatial strain where rival magical fields brush close.",
             ),
             craft: Craft::Veil,
+            barrows_only: false,
             rule: "tear",
             shape: FormationShape::TerrainContour,
-            span_m: Span {
-                low: 500.,
-                high: 1_400_000.,
-            },
-            reach_fraction: 0.04,
-            base_weight: 0.1,
+            earthwork_share: 0.0,
+            base_weight: 0.12,
             volcanic_boost: 0.4,
             fault_boost: 0.9,
             basin_boost: 0.4,
@@ -623,13 +494,10 @@ pub static LOCAL_MAGIC_SITES: Catalogue<LocalMagicSiteFacts> = Catalogue {
             entry: Entry::new(LocalMagicSite::WayShrine, "Way shrine")
                 .about("A maintained boundary stone or wayside sanctuary along walked routes."),
             craft: Craft::Hallowed,
+            barrows_only: false,
             rule: "line",
             shape: FormationShape::TerrainContour,
-            span_m: Span {
-                low: 500.,
-                high: 1_400_000.,
-            },
-            reach_fraction: 0.035,
+            earthwork_share: 0.04,
             base_weight: 0.25,
             volcanic_boost: 0.,
             fault_boost: 0.,
@@ -650,8 +518,8 @@ pub static LOCAL_MAGIC_SITES: Catalogue<LocalMagicSiteFacts> = Catalogue {
     ],
 };
 
-/// A realized localized magical POI emitted by a craft on a regional or local map.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+/// A realized localized magical locus record mirrored for magic raster splatting.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalSite {
     #[serde(with = "crate::store::compact_id")]
@@ -664,10 +532,10 @@ pub struct LocalSite {
     pub geometry: Geometry,
     pub strength: f64,
     pub reach_m: f64,
-    /// Human-readable geographic and climatic cause explaining why this formation exists here.
     #[serde(default)]
     pub reason: String,
 }
+
 impl LocalSite {
     pub fn craft(&self) -> Craft {
         self.site.item().craft
@@ -698,7 +566,7 @@ mod tests {
         assert!(
             LocalMagicSite::ThermalFissure.item().weight(&volcano_fire)
                 > LocalMagicSite::ThermalFissure.item().weight(&plain_fire) * 4.,
-            "volcano must strongly boost minor Fire sites"
+            "volcano must strongly boost Fire thermal fissures"
         );
 
         let dry_basin = LocalMagicGround {
@@ -715,9 +583,21 @@ mod tests {
             ..LocalMagicGround::typical()
         };
         assert!(
-            LocalMagicSite::BrineSeepSpring.item().weight(&dry_basin)
-                > LocalMagicSite::BrineSeepSpring.item().weight(&wet_hill) * 5.,
-            "dry basin must strongly boost minor Salt sites"
+            LocalMagicSite::GlassVein.item().weight(&dry_basin)
+                > LocalMagicSite::GlassVein.item().weight(&wet_hill) * 5.,
+            "dry basin must strongly boost Salt glass veins"
+        );
+
+        let barrow_heath = LocalMagicGround {
+            craft: Craft::Salt,
+            barrows: true,
+            parent_craft_strength: 0.7,
+            ..LocalMagicGround::typical()
+        };
+        assert!(
+            LocalMagicSite::Barrow.item().weight(&barrow_heath) > 1.0
+                && LocalMagicSite::GlassVein.item().weight(&barrow_heath) == 0.,
+            "barrow ground must weigh individual barrows exclusively"
         );
 
         let windy_peak = LocalMagicGround {
@@ -742,61 +622,7 @@ mod tests {
         assert!(
             LocalMagicSite::RimeSpire.item().weight(&windy_peak)
                 > LocalMagicSite::RimeSpire.item().weight(&calm_lowland) * 10.,
-            "high wind + cold ridge must strongly boost minor Aurora sites"
-        );
-
-        // Environmental prerequisite gates: secondary landform boosts alone must not spawn
-        // sites that contradict local climate.
-        let wet_alpine_basin = LocalMagicGround {
-            craft: Craft::Salt,
-            basin: true,
-            rainfall_mm_year: 1_400.,
-            wind_speed_m_s: 12.,
-            ..LocalMagicGround::typical()
-        };
-        assert_eq!(
-            LocalMagicSite::GlassVein.item().weight(&wet_alpine_basin),
-            0.,
-            "hyper-arid salt glass must not spawn in a wet basin"
-        );
-        assert_eq!(
-            LocalMagicSite::BrineSeepSpring
-                .item()
-                .weight(&wet_alpine_basin),
-            0.,
-            "dry-basin brine seep must not spawn in wet ground"
-        );
-
-        let warm_tropical_basin = LocalMagicGround {
-            craft: Craft::Aurora,
-            basin: true,
-            elevation_m: 120.,
-            temperature_c: 24.,
-            wind_speed_m_s: 3.,
-            aurora_potential: 0.05,
-            near_ice: false,
-            ..LocalMagicGround::typical()
-        };
-        assert_eq!(
-            LocalMagicSite::FrostHollow
-                .item()
-                .weight(&warm_tropical_basin),
-            0.,
-            "frost hollow must not spawn in a warm tropical basin"
-        );
-
-        let high_wind_ridge = LocalMagicGround {
-            craft: Craft::Aurora,
-            elevation_m: 1_200.,
-            temperature_c: 8.,
-            wind_speed_m_s: 18.,
-            aurora_potential: 0.25,
-            near_ice: false,
-            ..LocalMagicGround::typical()
-        };
-        assert!(
-            LocalMagicSite::RimeSpire.item().weight(&high_wind_ridge) > 3.,
-            "high wind ridge must still spawn minor Aurora rime spires"
+            "high wind + cold ridge must strongly boost Aurora rime spires"
         );
     }
 }

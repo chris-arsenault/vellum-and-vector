@@ -210,23 +210,23 @@ it("renders terrain-carved local magic formations with craft colour and readable
   const magic = { ...layer, layerId: "vector:magic", color: "#c199ee", labels: true };
   const formation: RenderFeature = {
     ...river([]),
-    name: "Ember springs 340",
-    kind: "ember-spring",
+    name: "Thermal fissures 340",
+    kind: "thermal-fissure",
     layerId: "magic",
     geometry: rectangle(1000, 2000, 1400, 2300),
     attributes: {
       system: "fire",
-      rule: "spring",
-      title: "Ember spring",
+      rule: "vent",
+      title: "Thermal fissure",
       scaleTier: "local",
       nameStatus: "label",
-      reason: "Ember spring shaped by volcano, fault fracture",
+      reason: "Thermal fissure shaped by volcano, fault fracture",
     },
   };
   const rendered = featureStyle(formation, magic, 50) as Style;
   expect(rendered).toBeInstanceOf(Style);
-  expect(rendered.getStroke()?.getColor()).toBe(magicPlacePresentations.spring.color);
-  expect(rendered.getText()?.getText()).toBe("Ember spring");
+  expect(rendered.getStroke()?.getColor()).toBe(magicPlacePresentations.vent.color);
+  expect(rendered.getText()?.getText()).toBe("Thermal fissure");
   expect(rendered.getZIndex()).toBeGreaterThan(30);
 });
 

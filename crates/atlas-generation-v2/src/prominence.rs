@@ -135,7 +135,6 @@ pub static PROMINENCE: Catalogue<ProminenceFacts> = Catalogue {
         rare(("geology", "crater"), "Crater"),
         rare(("geology", "gorge"), "Gorge"),
         rare(("geology", "shield-volcano"), "Shield volcano"),
-        rare(("geology", "steam-fractures"), "Steam fractures"),
         // The great mountain of its country stands a ninth above every summit near it.
         standing(
             ("geology", "summit"),
@@ -144,7 +143,6 @@ pub static PROMINENCE: Catalogue<ProminenceFacts> = Catalogue {
             [400_000., 1.1],
         ),
         rare(("geology", "volcano"), "Volcano"),
-        rare(("ice", "relict-icefield"), "Relict icefield"),
         seat_standing(
             ("landmarks", "academy"),
             "Academy",
@@ -190,7 +188,8 @@ pub static PROMINENCE: Catalogue<ProminenceFacts> = Catalogue {
             [1_200_000., 1.5],
         ),
         rare(("magic", "door"), "Door"),
-        rare(("magic", "ward-interior"), "Ward interior"),
+        rare(("magic", "steam-fractures"), "Steam fractures"),
+        rare(("magic", "warded"), "Warded ground"),
         rare(("magic", "wild-zone"), "Wild zone"),
         rare(("rivers", "cataract"), "Cataract"),
         rare(("rivers", "waterfall"), "Waterfall"),

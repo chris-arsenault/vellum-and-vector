@@ -370,6 +370,19 @@ mod tests {
             ("ice", "preserved-ice"),
             ("ice", "thawed-ground"),
             ("ice", "sea-ice"),
+            ("geology", "baked-rock"),
+            ("geology", "weakened-rock"),
+            ("geology", "root-binding"),
+            ("geology", "brine-crust"),
+            ("magic", "warm-river"),
+            ("magic", "ember-spring"),
+            ("magic", "frost-hollow"),
+            ("magic", "brine-seep-spring"),
+            ("magic", "ward-interior"),
+            ("magic", "ward-rim"),
+            ("magic", "ward-edge"),
+            ("magic", "cracked-rim"),
+            ("magic", "steam-shore"),
         ] {
             assert!(
                 FeatureKindFacts::of(layer, retired).is_none(),
@@ -431,7 +444,7 @@ mod tests {
         let rank = |layer, kind| FeatureKindFacts::of(layer, kind).map(|k| k.rank);
         assert_eq!(rank("landmasses", "landmass"), Some(0));
         assert_eq!(rank("landmasses", "coastline"), Some(1));
-        assert!(rank("geology", "peak") > rank("geology", "brine-crust"));
+        assert!(rank("geology", "peak") > rank("geology", "seamount"));
         assert!(FeatureKindFacts::of("objects", "tree").is_some_and(|k| k.size.is_some()));
         assert_eq!(
             FEATURE_KINDS.iter().filter(|k| k.size.is_some()).count(),

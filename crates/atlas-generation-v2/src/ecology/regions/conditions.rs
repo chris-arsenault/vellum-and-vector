@@ -303,6 +303,13 @@ impl<'a> Measure<'a> {
                         air.annual_mm += SPRAY_DRIP_MM * spray;
                         air.fog = (air.fog + SPRAY_FOG_BOOST * spray).clamp(0., 1.);
                     }
+                    if let Some((_, aura)) = self.d.presences.strongest(
+                        self.d.k,
+                        crate::resolution::EffectMedium::CraftAura,
+                        r.at,
+                    )? {
+                        air.fog = (air.fog + 0.06 * aura).clamp(0., 1.);
+                    }
                     Ok(air)
                 })
                 .collect::<Result<Vec<_>, String>>()?;

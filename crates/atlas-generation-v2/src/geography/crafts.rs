@@ -69,7 +69,22 @@ pub(super) fn craft(
     let id = up.owner();
     let terrain = g.terrain_before(k, Some(id))?;
     let climate = physical::station_climate(up)?;
-    let d = Domain::new(k, &terrain, stage.settings, lineage, &climate)?;
+    let mut presence_sets = vec![terrain
+        .forms
+        .volcanics
+        .presences(crate::resolution::FamilyKey::Volcanics)?];
+    for (_, prod) in crate::crafts::Magic::read(up)?.crafts() {
+        presence_sets.push(
+            prod.loci
+                .presences(crate::resolution::FamilyKey::MagicLoci)?,
+        );
+        presence_sets.push(
+            prod.meeting_subjects
+                .presences(crate::resolution::FamilyKey::CraftMeetings)?,
+        );
+    }
+    let mut d = Domain::new(k, &terrain, stage.settings, lineage, &climate)?;
+    d.presences = std::rc::Rc::new(crate::resolution::Presences::gather(presence_sets));
     let ground = Ground::of_terrain(&d, &terrain, seed)?;
     macro_rules! run {
         ($variant:ident, $ty:ty) => {{

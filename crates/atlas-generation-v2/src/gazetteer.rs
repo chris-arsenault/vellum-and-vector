@@ -239,7 +239,7 @@ pub fn treatment(layer: &str, kind: &str) -> Treatment {
         ("landmarks", _) | ("settlements", "ruin") => Named(Landmark),
         ("magic", "door") => Named(Door),
         ("magic", "wild-zone") => Named(WildZone),
-        ("magic", "ward-interior") => Named(Ward),
+        ("magic", "warded") => Named(Ward),
         ("magic", "barrow-heath") => Named(BarrowHeath),
         // Records later processes read and the map does not draw: the small streams of the
         // drainage, the substrate and cover ecology and settlement weigh, the tectonic
