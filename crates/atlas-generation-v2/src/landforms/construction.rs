@@ -1,3 +1,4 @@
+use super::rim_form::{Platform as RimPlatform, RimForm, RimGround, RIM_FORMS};
 use super::*;
 use crate::{
     continents::polygons,
@@ -77,6 +78,9 @@ pub enum Framework {
         steps: f64,
         #[serde(default)]
         fill_metres: f64,
+        /// The form the outline's edge is shaped by, where it has one.
+        #[serde(default)]
+        rim: Option<Rim>,
     },
     Impact {
         fill: f64,
@@ -106,6 +110,14 @@ pub enum Framework {
         #[serde(default)]
         stations: std::collections::BTreeMap<Id, [f64; 2]>,
     },
+}
+
+/// A platform's rim: its form, and the longest length its outline is shaped at. Above
+/// that length the outline is the platform's ground; below it, the rim form's.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Rim {
+    pub form: RimForm,
+    pub coarsest_m: f64,
 }
 
 pub(super) fn framework(
@@ -159,6 +171,23 @@ pub(super) fn framework(
                 }
             }
             if let Some((area, core)) = largest {
+                let ground = RimGround {
+                    platform: match f.kind {
+                        Shape::Basin => RimPlatform::Basin,
+                        Shape::LavaPlateau => RimPlatform::LavaPlateau,
+                        _ => RimPlatform::Plateau,
+                    },
+                    relief_m: f.height,
+                };
+                // Growing the core back rounds the outline at the growth's radius: the rim
+                // form shapes every length below it.
+                let rim = Chance::for_seed(key, "landform.rim.form")
+                    .about(&f.id.to_bytes())
+                    .item(&RIM_FORMS, [0., 0.], &ground)
+                    .map(|item| Rim {
+                        form: item.entry.key,
+                        coarsest_m: inset * 0.8,
+                    });
                 let Some(expanded) = k.buffer(&core, inset * 0.8)? else {
                     return Ok(());
                 };
@@ -184,6 +213,7 @@ pub(super) fn framework(
                     } else {
                         1.
                     },
+                    rim,
                 });
             }
         }

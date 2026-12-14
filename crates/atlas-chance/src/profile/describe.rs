@@ -98,7 +98,11 @@ pub struct Description {
 pub fn describe(shore: &Shore, rulers: &[f64]) -> Description {
     let mut lines: Vec<Vec<Point>> = shore.courses.clone();
     lines.extend(shore.rings.iter().map(|r| land_left(r)));
-    let bands = rulers.iter().map(|&r| band(&lines, r)).collect();
+    let rings_from = shore.courses.len();
+    let bands = rulers
+        .iter()
+        .map(|&r| band(&lines, rings_from, r))
+        .collect();
     let open: f64 = shore.courses.iter().map(|c| length(c)).sum();
     let all: f64 = lines.iter().map(|c| length(c)).sum();
     Description {
@@ -189,14 +193,18 @@ fn land_left(r: &[Point]) -> Vec<Point> {
     ring
 }
 
-fn band(lines: &[Vec<Point>], ruler: f64) -> Band {
-    let length_at = |r: f64| -> f64 {
-        lines
-            .iter()
-            .filter(|c| length(c) >= 2. * r)
-            .map(|c| walk_length(c, r))
-            .sum()
-    };
+/// Lines from `rings_from` on are closed rings.
+fn band(lines: &[Vec<Point>], rings_from: usize, ruler: f64) -> Band {
+    // Both rulers walk the same lines: open courses long enough for the coarser ruler,
+    // and rings long enough that sixteen of its steps follow their outline rather than
+    // cut across their curve.
+    let walked: Vec<&Vec<Point>> = lines
+        .iter()
+        .enumerate()
+        .filter(|&(i, c)| length(c) >= if i < rings_from { 4. } else { 32. } * ruler)
+        .map(|(_, c)| c)
+        .collect();
+    let length_at = |r: f64| -> f64 { walked.iter().map(|c| walk_length(c, r)).sum() };
     let (fine, coarse) = (length_at(ruler), length_at(2. * ruler));
     let dimension = if fine > 0. && coarse > 0. {
         1. + (fine / coarse).log2()
@@ -663,6 +671,24 @@ mod tests {
             assert!(b.persistence > 0.999);
             assert_eq!(b.inlets.per_km, 0.);
             assert!(b.alignment[0] > 0.999);
+        }
+    }
+
+    #[test]
+    fn smooth_islets_of_every_size_leave_a_straight_shore_smooth() {
+        // Smooth rings whose perimeters fall between the two rulers are not roughness.
+        let rings = (0..40)
+            .map(|i| {
+                let a = 150. + 30. * f64::from(i);
+                ellipse([f64::from(i) * 2_500., -3_000.], a, a / 2., 0.)
+            })
+            .collect();
+        let shore = Shore {
+            courses: vec![straight(100_000., 50.)],
+            rings,
+        };
+        for b in describe(&shore, &[250., 500., 1_000.]).bands {
+            assert!((b.dimension - 1.).abs() < 0.03, "{b:?}");
         }
     }
 

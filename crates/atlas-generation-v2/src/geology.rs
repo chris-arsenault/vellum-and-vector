@@ -269,6 +269,35 @@ impl Geology {
         Ok(())
     }
 }
+/// Where a parent's crafts remake its shores: steam where Fire meets Pressure on a
+/// coast, a breach where Aurora meets it, crystal where Aurora's charged ice lies.
+fn craft_shores(
+    k: &dyn SpatialKernel,
+    parent: &Geology,
+    world: crate::scale::WorldFrame,
+) -> Result<Option<crate::continents::CraftShores>, String> {
+    use crate::continents::coast_form::Wonder;
+    use crate::crafts::{AuroraCraft, LandscapeKind, PressureCraft, Reaction};
+    use crate::geography::Owned;
+    let mut grounds = Vec::new();
+    for m in PressureCraft::get(parent).iter().flat_map(|c| &c.meetings) {
+        match m.reaction {
+            Reaction::SteamShore => grounds.push((Wonder::Steam, &m.geometry, m.strength)),
+            Reaction::BreachedCoast => grounds.push((Wonder::Breach, &m.geometry, m.strength)),
+            _ => {}
+        }
+    }
+    for l in AuroraCraft::get(parent).iter().flat_map(|c| &c.landscapes) {
+        if l.kind == LandscapeKind::ChargedIce {
+            grounds.push((Wonder::Crystal, &l.geometry, l.strength));
+        }
+    }
+    if grounds.is_empty() {
+        return Ok(None);
+    }
+    crate::continents::CraftShores::new(k, &grounds, world).map(Some)
+}
+
 pub struct Stage<'a> {
     pub frame: Bounds,
     pub footprint: Option<&'a atlas_map::RegionGeometry>,
@@ -394,11 +423,18 @@ impl Stage<'_> {
                 strategy: strategy.into(),
                 seed,
                 instructions: self.instruction(process)?,
-                inputs: self
-                    .parent
-                    .and_then(|parent| parent.revision_id(process))
-                    .map(|id| vec![id])
-                    .unwrap_or_default(),
+                inputs: self.parent.map_or_else(Vec::new, |parent| {
+                    // A region's coasts also read where the parent's crafts remake them.
+                    let crafts: &[ProcessId] = if process == LandmassTopology {
+                        &[ProcessId::MagicPressure, ProcessId::MagicAurora]
+                    } else {
+                        &[]
+                    };
+                    std::iter::once(process)
+                        .chain(crafts.iter().copied())
+                        .filter_map(|p| parent.revision_id(p))
+                        .collect()
+                }),
                 base: None,
                 cause: if process == LandmassTopology {
                     s.instructions.adopted_coasts.as_ref().map(|m| m.revision)
@@ -537,6 +573,7 @@ impl Stage<'_> {
                 provinces,
                 locator: crate::structure::ProvinceLocator::new(k, provinces)?.wrapping(world),
                 fidelity: parent_finest_m,
+                crafts: craft_shores(k, p, world)?,
             };
             let context = crate::continents::CoastContext {
                 world_seed: s.seed as u64,
@@ -668,6 +705,14 @@ impl Stage<'_> {
                         forms.resolve(ctx.spacing_m);
                     }
                 }
+                let refinement = match self.parent {
+                    Some(p) => Some(crate::landforms::Refinement {
+                        frame: self.frame,
+                        parent_finest_m: p.terrain()?.detail().finest_in(self.frame),
+                    }),
+                    None => None,
+                };
+                forms.shape_rims(k, s.seed as u64, ctx.finest_m, refinement)?;
                 for pin in &pins.forms {
                     forms.forms.retain(|f| f.id != pin.id);
                     forms.forms.push(pin.clone());

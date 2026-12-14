@@ -143,9 +143,12 @@ mod sections_test {
 }
 mod generative;
 mod local;
+pub mod rim_form;
+mod rims;
 mod skeletons;
 mod volcanics;
-pub use construction::{volcanic_state, Framework};
+pub use construction::{volcanic_state, Framework, Rim};
+pub use rims::Refinement;
 use skeletons::dome;
 pub use volcanics::{VolcanicContext, VolcanicDomain};
 

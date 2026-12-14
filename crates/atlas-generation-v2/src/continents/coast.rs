@@ -8,10 +8,11 @@
 //! coastline inside the region is then shaped by its reaches' forms in the band of
 //! lengths the parent could not show, inside a fence along the region's edge, so the
 //! coast leaves the region where the parent's did and nothing crosses into a neighbour.
-use super::coast_form::{CoastForm, CoastGround, Margin, COAST_FORMS};
+use super::coast_form::{CoastForm, CoastGround, Margin, Wonder, Wonders, COAST_FORMS};
 use super::{polygons, CoastControls, Continents, LandOrigin, Landmass};
 use crate::chance::Chance;
 use crate::elevation::Evaluator;
+use crate::figures::Figured;
 use crate::past::GreatCold;
 use crate::scale::{ScaleContext, WorldFrame};
 use crate::spatial::{edge_distance, xy, Boundary, Point};
@@ -38,6 +39,65 @@ pub trait CoastCauses {
     fn height(&self, p: Point) -> Result<Option<f64>, String>;
     /// The bearing the parent's rock grain runs along at `p`, if it has one.
     fn grain(&self, p: Point) -> Result<Option<f64>, String>;
+    /// The wonders the parent's crafts work at `p`; none where its crafts are not known.
+    fn wonders(&self, _p: Point) -> Result<Wonders, String> {
+        Ok(Wonders::default())
+    }
+}
+
+/// Where a parent's crafts remake its shores: the ground of each wonder and how strongly
+/// it works there.
+pub struct CraftShores {
+    envelopes: atlas_map::spatial::BoundsIndex,
+    areas: Vec<std::rc::Rc<dyn atlas_map::spatial::AreaMask>>,
+    grounds: Vec<(Wonder, f64)>,
+    /// A wrapping world's west edge and width: points beyond it are brought round into it.
+    wrap: Option<(f64, f64)>,
+}
+impl CraftShores {
+    pub fn new(
+        k: &dyn SpatialKernel,
+        grounds: &[(Wonder, &Geometry, f64)],
+        world: WorldFrame,
+    ) -> Result<Self, String> {
+        let mut envelopes = atlas_map::spatial::BoundsIndex::default();
+        let mut areas = Vec::with_capacity(grounds.len());
+        for (_, geometry, _) in grounds {
+            envelopes.push(k.bounds(geometry)?);
+            areas.push(k.prepare_area(geometry)?);
+        }
+        Ok(Self {
+            envelopes,
+            areas,
+            grounds: grounds
+                .iter()
+                .map(|&(w, _, s)| (w, s.clamp(0., 1.)))
+                .collect(),
+            wrap: world.width().map(|w| (world.bounds.0, w)),
+        })
+    }
+    /// The strongest of each wonder whose ground holds `p`.
+    pub fn at(&self, mut p: Point) -> Result<Wonders, String> {
+        if let Some((west, width)) = self.wrap {
+            p[0] = west + (p[0] - west).rem_euclid(width);
+        }
+        let here = Geometry::Point {
+            coordinates: Position::XY(p),
+        };
+        let mut out = Wonders::default();
+        for i in self.envelopes.query(Bounds(p[0], p[1], p[0], p[1])) {
+            if self.areas[i].covers(&here)? {
+                let (wonder, strength) = self.grounds[i];
+                let slot = match wonder {
+                    Wonder::Steam => &mut out.steam,
+                    Wonder::Breach => &mut out.breach,
+                    Wonder::Crystal => &mut out.crystal,
+                };
+                *slot = slot.max(strength);
+            }
+        }
+        Ok(out)
+    }
 }
 
 /// The causes a region reads from its parent's ground and rock, and the world's frame.
@@ -49,6 +109,8 @@ pub struct ParentCauses<'a> {
     pub locator: ProvinceLocator<'a>,
     /// The length the parent's heights are read at.
     pub fidelity: f64,
+    /// Where the parent's crafts remake its shores, if the parent has its crafts.
+    pub crafts: Option<CraftShores>,
 }
 impl CoastCauses for ParentCauses<'_> {
     fn cold(&self, p: Point) -> Option<f64> {
@@ -60,6 +122,11 @@ impl CoastCauses for ParentCauses<'_> {
     }
     fn grain(&self, p: Point) -> Result<Option<f64>, String> {
         Ok(self.locator.at(p)?.map(|i| self.provinces[i].bearing))
+    }
+    fn wonders(&self, p: Point) -> Result<Wonders, String> {
+        self.crafts
+            .as_ref()
+            .map_or(Ok(Wonders::default()), |c| c.at(p))
     }
 }
 
@@ -478,11 +545,26 @@ impl Continents {
                 }
             }
             let parent = parents.nearest(mid, cx.coarsest_m);
+            let grain = cx.causes.grain(behind(cx.coarsest_m))?;
+            // The shore runs across its inland direction; grain along it is concordant.
+            let along = inland[1].atan2(inland[0]) + std::f64::consts::FRAC_PI_2;
+            // A wonder working anywhere along the reach remakes it.
+            let mut wonders = Wonders::default();
+            for p in [l.at(from).0, mid, l.at(to).0] {
+                let w = cx.causes.wonders(p)?;
+                wonders = Wonders {
+                    steam: wonders.steam.max(w.steam),
+                    breach: wonders.breach.max(w.breach),
+                    crystal: wonders.crystal.max(w.crystal),
+                };
+            }
             let cause = CoastGround {
                 cold_c: cx.causes.cold(mid),
                 relief_m: relief,
+                concordance: grain.map(|g| (g - along).cos().powi(2)),
                 margin: margin(&mass.origin),
                 parent: parent.map(|r| r.form),
+                wonders,
             };
             let key = [i as f64, 0.];
             let Some(item) = chance.item(&COAST_FORMS, key, &cause) else {
@@ -499,7 +581,7 @@ impl Continents {
             out.push(Drawn {
                 from,
                 to,
-                grain: cx.causes.grain(behind(cx.coarsest_m))?,
+                grain,
                 reach: CoastReach {
                     id,
                     form: item.entry.key,
@@ -720,7 +802,12 @@ mod tests {
         })
     }
 
-    fn refine(parent: &Continents, frame: Bounds, causes: &Plain, seed: u64) -> Continents {
+    fn refine(
+        parent: &Continents,
+        frame: Bounds,
+        causes: &dyn CoastCauses,
+        seed: u64,
+    ) -> Continents {
         let scale = Scale {
             quality: Quality::Standard,
             level: 1,
@@ -924,9 +1011,9 @@ mod tests {
         let region = refine(&world, FRAME, &causes, 7);
         assert!(forms(&region)
             .iter()
-            .all(|&f| f == CoastForm::BarrierAndLagoon || f == CoastForm::HeadlandAndBay));
-        // Under cold high ground a nested region still follows the barrier reaches above it:
-        // no fjord is among a barrier's children.
+            .all(|&f| f != CoastForm::Fjord && f != CoastForm::SkerryStrandflat));
+        // Under cold high ground a nested region still follows the warm reaches above it:
+        // no fjord is among their children.
         let inner = Bounds(10_000., 10_000., 30_000., 30_000.);
         let nested = refine(
             &region,
@@ -951,6 +1038,59 @@ mod tests {
                 above.form
             );
         }
+    }
+
+    /// Plain causes, with steam working on every shore north of `north_of`.
+    struct Steaming {
+        plain: Plain,
+        north_of: f64,
+    }
+    impl CoastCauses for Steaming {
+        fn cold(&self, p: Point) -> Option<f64> {
+            self.plain.cold(p)
+        }
+        fn height(&self, p: Point) -> Result<Option<f64>, String> {
+            self.plain.height(p)
+        }
+        fn grain(&self, p: Point) -> Result<Option<f64>, String> {
+            self.plain.grain(p)
+        }
+        fn wonders(&self, p: Point) -> Result<Wonders, String> {
+            Ok(Wonders {
+                steam: if p[1] > self.north_of { 1. } else { 0. },
+                ..Wonders::default()
+            })
+        }
+    }
+
+    #[test]
+    fn where_the_parent_crafts_make_steam_the_coast_is_steam_fractured_whatever_it_was() {
+        // Fjord country, with steam working on its northern half.
+        let causes = Steaming {
+            plain: Plain {
+                latitude: 64.,
+                relief: 1_200.,
+            },
+            north_of: 20_000.,
+        };
+        // Long enough to hold several reaches on either side.
+        let frame = Bounds(0., -40_000., 40_000., 40_000.);
+        let region = refine(&mainland(), frame, &causes, 7);
+        let reaches = &region.land[0].reaches;
+        let (mut north, mut south) = (0, 0);
+        for r in reaches {
+            // A reach is drawn for what works anywhere along it.
+            let ys = r.course.iter().map(|p| p[1]);
+            let (low, high) = ys.fold((f64::MAX, f64::MIN), |(a, b), y| (a.min(y), b.max(y)));
+            if r.course[r.course.len() / 2][1] > 20_000. {
+                north += 1;
+                assert_eq!(r.form, CoastForm::SteamFractured, "{:?}", r.cause);
+            } else if high < 20_000. {
+                south += 1;
+                assert_ne!(r.form, CoastForm::SteamFractured, "{low} {:?}", r.cause);
+            }
+        }
+        assert!(north > 0 && south > 0, "{north} {south}");
     }
 
     #[test]

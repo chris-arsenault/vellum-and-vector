@@ -1,4 +1,4 @@
-"""Plot coast descriptors and shores. See docs/COAST-PROFILES-PLAN.md.
+"""Plot coast descriptors and shores. See docs/shape-profiles.md.
 
 python scripts/coast-gallery.py descriptors .artifacts/coast-teachers/region-descriptors.jsonl region
 python scripts/coast-gallery.py shores region .artifacts/coast-teachers/*-region.json

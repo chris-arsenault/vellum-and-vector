@@ -760,7 +760,6 @@ impl Platform {
         f: &crate::landforms::Form,
         p: Point,
         base: f64,
-        fidelity: f64,
     ) -> Result<Option<PlatformGrade>, String> {
         let Some(Framework::Platform {
             shoulder,
@@ -776,12 +775,8 @@ impl Platform {
         if inward <= 0. {
             return Ok(None);
         }
-        // Scallop the rim start inside the polygon so coarse world-scale basin and
-        // plateau outlines do not draw ruler-straight contour edges when zoomed in.
-        let key = f.id.0 as u64;
-        let rim_wave = 0.65 * sampled_band(key ^ 0x3b71, p, (shoulder * 0.85).max(1.), fidelity)
-            + 0.35 * sampled_band(key ^ 0x9c43, p, (shoulder * 0.28).max(1.), fidelity);
-        let rim_offset = shoulder * 0.36 * (0.5 + 0.5 * rim_wave).clamp(0., 1.);
+        // The rim starts a little inside the outline, which the rim form has shaped.
+        let rim_offset = shoulder * 0.18;
         let w = smooth((inward - rim_offset) / (shoulder * 0.64).max(1.));
         if w == 0. {
             return Ok(None);
@@ -1435,7 +1430,7 @@ impl Evaluator<'_> {
                     weight: w,
                     level: target,
                     fill,
-                }) = zone.level(f, p, base, fidelity)?
+                }) = zone.level(f, p, base)?
                 else {
                     continue;
                 };
@@ -1960,7 +1955,7 @@ mod tests {
 
     #[test]
     fn a_fjord_shore_rises_close_behind_the_water_and_a_barrier_shore_lies_before_a_plain() {
-        use crate::continents::coast_form::{CoastForm, CoastGround, Margin};
+        use crate::continents::coast_form::{CoastForm, CoastGround, Margin, Wonders};
         let k = NativeGeos::new(0.01).unwrap();
         let frame = Bounds(0., 0., 400_000., 400_000.);
         let land_poly = rectangle(Bounds(40_000., 40_000., 360_000., 360_000.));
@@ -1971,8 +1966,10 @@ mod tests {
             cause: CoastGround {
                 cold_c: None,
                 relief_m: None,
+                concordance: None,
                 margin: Margin::Continental,
                 parent: None,
+                wonders: Wonders::default(),
             },
             course: vec![[x, 40_000.], [x, 360_000.]],
         };
@@ -2265,58 +2262,6 @@ mod tests {
         assert!(
             std > 1.5,
             "direct World->City baked handoff must bridge spectral gap with mid-scale relief, got std={std:.2} m"
-        );
-    }
-
-    #[test]
-    fn platform_rim_scallops_straight_polygon_edges_at_regional_fidelity() {
-        let k = atlas_gis::geometry::NativeGeos::new(0.01).unwrap();
-        let bounds = Bounds(0., 0., 100_000., 100_000.);
-        let outline = atlas_map::regions::rectangle(bounds);
-        let province = crate::structure::Province {
-            pinned: false,
-            id: Id::from_name("flat-basin-prov"),
-            parent: Id::NIL,
-            geometry: outline.clone(),
-            center: [50_000., 50_000.],
-            crust: Crust::Sedimentary,
-            bearing: 0.,
-            length: 100_000.,
-            corridors: crate::spatial::Graph::default(),
-        };
-        let mut form = crate::landforms::Form::declared(
-            &k,
-            &province,
-            7,
-            crate::landforms::FormControls::default(),
-            Shape::Basin,
-            Id::from_name("flat-basin"),
-        )
-        .unwrap();
-        form.framework = Some(Framework::Platform {
-            outline: outline.clone(),
-            bounds,
-            shoulder: 10_000.,
-            tilt: 0.,
-            steps: 0.,
-            fill_metres: 0.,
-        });
-        let platform = Platform::new(&k, &outline).unwrap();
-        // Sample parallel to the straight south boundary (y = 3_500 m inside a 10 km shoulder):
-        // scalloped rim weights must vary organically rather than stay constant along a line.
-        let weights: Vec<f64> = (1..20)
-            .map(|i| {
-                platform
-                    .level(&form, [f64::from(i) * 4_500., 3_500.], 240., 80.)
-                    .unwrap()
-                    .map_or(0., |g| g.weight)
-            })
-            .collect();
-        let spread = weights.iter().copied().fold(f64::NEG_INFINITY, f64::max)
-            - weights.iter().copied().fold(f64::INFINITY, f64::min);
-        assert!(
-            spread > 0.15,
-            "platform rim must scallop straight edges instead of drawing a flat straight line, got weight spread {spread:.3}"
         );
     }
 }

@@ -5,7 +5,7 @@ outer rings run clockwise, so reversed they keep the land on the left. Regional
 stretches of about 50 km come from OpenStreetMap `natural=coastline` (and `natural=reef`
 for reef coasts) through the Overpass API (ODbL). Both are analysed offline only and are
 never committed: everything lands in `.artifacts/coast-teachers/`. See
-docs/COAST-PROFILES-PLAN.md.
+docs/shape-profiles.md.
 
 Each output file holds open courses (mainland shore clipped by the window) and closed
 rings (islands, reef rims) in metres from the window centre, on a local equirectangular

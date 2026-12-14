@@ -13,7 +13,9 @@ mod breakup;
 mod coast;
 pub mod coast_form;
 mod growth;
-pub use coast::{CoastCauses, CoastContext, CoastReach, ParentCauses, ShoreForms, WorldCauses};
+pub use coast::{
+    CoastCauses, CoastContext, CoastReach, CraftShores, ParentCauses, ShoreForms, WorldCauses,
+};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub enum LandOrigin {

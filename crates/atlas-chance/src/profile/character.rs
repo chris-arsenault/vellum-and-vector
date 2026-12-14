@@ -22,6 +22,13 @@ pub struct Roughness {
     /// How much longer the swells run along the grain than across it; one where there
     /// is no grain to follow.
     pub grain: ScaleCurve,
+    /// From nought to one: how far each octave's runs of line are drawn along
+    /// [`Roughness::facets`], so the line keeps a few directions at every length, as
+    /// rock splitting on joints or cleavage does.
+    pub facet: ScaleCurve,
+    /// Bearings in radians from the grain, or from east where there is no grain, that
+    /// facets run along, either way. None, no facets.
+    pub facets: Vec<f64>,
 }
 
 /// Cuts into the line's left (inlets) or tongues out from it (capes).
@@ -152,6 +159,8 @@ impl Roughness {
             skew: zero(),
             patchiness: zero(),
             grain: ScaleCurve::flat(1.),
+            facet: zero(),
+            facets: Vec::new(),
         }
     }
     pub fn mix(&self, o: &Self, t: f64) -> Self {
@@ -161,6 +170,13 @@ impl Roughness {
             skew: self.skew.mix(&o.skew, t),
             patchiness: self.patchiness.mix(&o.patchiness, t),
             grain: self.grain.mix(&o.grain, t),
+            facet: self.facet.mix(&o.facet, t),
+            // Bearings do not blend: a line runs along one set of joints or another.
+            facets: if t < 0.5 {
+                self.facets.clone()
+            } else {
+                o.facets.clone()
+            },
         }
     }
 }

@@ -1,0 +1,119 @@
+# Shape profiles
+
+A shape profile gives an edge, such as a coast or a plateau rim, the organisation its kind
+shows at every length: a fjord coast's long branching troughs, a canyon-cut scarp's
+narrowing canyons, a lava plateau's rounded lobes. [ADR 0032](adr/0032-shape-profiles-generic-shaper-and-feature-catalogues.md)
+records the decision. This document describes the workflow, the tools, and the two
+catalogues built so far.
+
+## The parts
+
+- **The shaper and the descriptors** (`atlas_chance::profile`) are generic. A `Character`
+  holds roughness, inlets, capes, detached bodies and variation. Each figure is a
+  `ScaleCurve` over physical length. `shape` shapes lines inside a band of lengths, and
+  `describe` measures lines per ruler length. [The process sampling guide](process-noise.md#profiles-shaping-a-line-by-its-organisation-across-scales)
+  describes each part.
+- **Figures** (`atlas-generation-v2/src/figures.rs`) are the named curves a catalogue item
+  writes its character in. An item implements `Figured`, which turns its figures into a
+  `Character` at a given strength.
+- **A form catalogue** belongs to the process that owns the edge (ADR 0027). Each item holds
+  its figures, the causes that favour it, and its teachers. The process draws a form per
+  stretch of edge from those causes and passes the forms' characters to `shape`.
+
+## Workflow for a new feature
+
+1. **Taxonomy.** List the kinds of edge the feature has on Earth, and the kinds its causes
+   could make that Earth does not show. For each, write its cause, its look over the whole
+   feature and over one region, and the finer forms it holds.
+2. **Teachers.** For an earthly kind, take a real line at regional extent (about 50 km)
+   and at whole-feature extent. For any other kind, build a synthetic teacher from the
+   process its cause describes, with the spatial kernel and not the shaper.
+   `shape_forms teach` holds the synthetic constructions.
+3. **Descriptors.** Measure every teacher with `coast_descriptors` at the rulers of each
+   extent.
+4. **Figures.** Write each form's curves by hand from the taxonomy. Then fit the sizes and
+   tilts of its inlet, cape, roughness and body curves to its teachers with
+   `shape_forms fit`. Keep a fit only when it lowers the misfit and leaves curves a form of
+   that kind could have.
+5. **Catalogue.** Add the forms as an ADR 0027 catalogue in the owning process, each
+   implementing `Figured` and `Weighed` on the ground its causes are read from, and
+   register it in `atlas-host/src/catalogues.rs`.
+6. **Integration.** Where the process makes the edge, draw a form for each stretch with
+   `Chance::item` and shape the edge with `shape`, between the map's finest length and the
+   longest length the process leaves unorganised. A refined map shapes the band below its
+   parent's finest length, and only near its frame.
+7. **Look.** `shape_forms gallery` draws each form across seeds, at half and one and a half
+   strength, with its grain turned, and blended into a neighbour, at both extents.
+   `scripts/coast-gallery.py shores` plots the panels into `.artifacts/coast-gallery/`.
+   Then generate a world and a region on the local atlas and judge the result there.
+
+## Tools
+
+The tools are examples, run with `cargo run --release`:
+
+| Command | Does |
+| --- | --- |
+| `-p atlas-chance --example coast_descriptors -- FINEST COARSEST SHORE.json…` | Measures shores, one JSON line per shore |
+| `-p atlas-generation-v2 --example shape_forms -- teach DIR [form…]` | Writes the synthetic teachers |
+| `-p atlas-generation-v2 --example shape_forms -- fit DIR [form…]` | Fits each form that has a teacher in `DIR` and prints the fitted knots |
+| `-p atlas-generation-v2 --example shape_forms -- gallery DIR [form…]` | Writes gallery panels |
+| `-p atlas-generation-v2 --example shape_forms -- reroll REACHES.json FINEST COARSEST` | Times shaping every published coast reach against re-shaping one |
+
+`scripts/coast-teachers.py` cuts real teachers from Natural Earth and OpenStreetMap
+coastlines. Teachers and descriptors are kept in `.artifacts/coast-teachers/` and
+`.artifacts/rim-teachers/`.
+
+## Coast forms
+
+`continents/coast_form.rs` holds the coast forms. Continents shapes every coast by them:
+a world from its finest length up to two growth cells, and a refined region below its
+parent's finest length. A region's reaches take the forms their parent reach names as
+children. The rock's grain, the relief behind the shore and the parent's magic weigh those
+children.
+
+Earth forms. Sources opened 2026-12-13: Wikipedia's Fjord, Ria, Concordant coastline,
+Submergent and Emergent coastline, Barrier island, Strandflat, Skerry, Atoll, Fringing reef,
+Coast and Coastal geography.
+
+| Form | Cause | Whole coast | One region |
+| --- | --- | --- | --- |
+| Fjord | Glacial troughs drowned; high latitude, hard rock | Extremely indented, with broad sounds, big islands and an outer skerry belt | Long narrow troughs at a high angle to the coast, branching, with a sill at the mouth |
+| Skerry-strandflat | A low platform scoured by ice and risen | A low margin fringed by an archipelago belt 1–50 km wide | Thousands of rocky islets cut by crossing channels |
+| Ria | Unglaciated river valleys drowned | Parallel funnel inlets between ridges | Dendritic inlets inherited from drainage; drowned hilltops as islands |
+| Dalmatian | Folded ridges along the coast, submerged | A long straight coast shadowed by a parallel island belt | Long narrow islands and sounds parallel to the coast |
+| Headland-and-bay | Hard and soft rock across the coast, eroded by waves | Crenulate coast with bays at a spacing | Curved bays between resistant headlands; stacks |
+| Cliffed | An emergent or uplifting high-energy margin | Long, smooth, nearly straight | A cliff line with small pocket coves |
+| Barrier-lagoon | Sand on a low shelf under small tides | Smooth, gently curving, with island chains for hundreds of km | Barrier islands with tidal inlets and lagoons behind |
+| Reef-fringed | Tropical volcanic islands, reef against subsidence | Islands ringed by reef; atolls along hotspot tracks | A reef rim offshore with islets, a lagoon behind, passes through it |
+
+Wonder forms, made by the parent map's crafts (`docs/lore/magic.md`, "How the seven touch").
+They appear only in refined regions, because a world's coasts are drawn before its crafts:
+
+| Form | Cause | Whole coast | One region |
+| --- | --- | --- | --- |
+| Steam-fractured | Fire meets Pressure on a coast | A coast shattered along two or three fracture families | Fracture-bounded blocks, straight channels, blast pits |
+| Breached | Aurora meets Pressure | Drowned bowls punched through the margin | Chains of round basins linked by narrow throats, rims of islets |
+| Crystalline | Aurora's charged ice on the shore | A faceted coast repeating two cleavage angles at every length | Prismatic headlands, stepped bays, needle islets |
+
+Deltas are not a coast form. Hydrology marks a river mouth as a delta or an estuary on any
+reach.
+
+## Rim forms
+
+`landforms/rim_form.rs` holds the edges of plateaus and basins. Landforms grows a platform's
+outline back from a core, which leaves it round below the growth's radius. Each platform
+draws a rim form from its kind and relief, and the rim form shapes every length below that
+radius. A refined region shapes the rim near its frame below its parent's finest length.
+Elevation grades the platform by inward distance from the shaped outline, so canyons and
+lobes appear in the terrain too.
+
+| Form | Cause | Look |
+| --- | --- | --- |
+| Canyon-cut escarpment | Streams cutting headward into a high plateau | Long narrowing branching canyons, sharp spurs, a few buttes |
+| Mesa-and-butte breakaway | A cap-rock scarp retreating unevenly | Broad amphitheatres and blunt promontories, mesas standing apart |
+| Lobate flow front | A lava plateau ending where its last flows stopped | Rounded lobes swollen at the tip, narrow re-entrants |
+| Sag-basin rim | A basin sunk under its own load | A gently curving rim crossed by inflowing valleys |
+
+All four teachers are synthetic. Their constructions follow these causes, and their
+figures were written after the Colorado Plateau, Monument Valley, the Columbia River
+basalts and the Paris basin.

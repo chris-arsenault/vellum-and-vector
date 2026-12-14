@@ -797,9 +797,22 @@ Draft, Standard and Fine set base physical sampling distance and default dyadic 
 
    A refined region cuts its parent's coastlines into reaches the same way, draws
    each among the finer forms of the parent reach it lies on, weighed also by the
-   relief behind the shore, and shapes it inside a fence along the region's edge
-   between its own finest length and the parent's. The coast leaves the region where
-   the parent's did, and neighbouring landmasses never meet.
+   relief behind the shore and by how far the parent's rock grain runs along it
+   (ridges along the shore drown into a Dalmatian coast, across it into rias), and
+   shapes it inside a fence along the region's edge between its own finest length
+   and the parent's. The coast leaves the region where the parent's did, and
+   neighbouring landmasses never meet. Where the parent's crafts remake a shore the
+   region's reach takes that wonder's form whatever the parent reach was: steam
+   where Fire meets Pressure on the coast makes a steam-fractured coast, Aurora
+   meeting Pressure a breached coast, Aurora's charged ice on the shore a
+   crystalline coast; the earth's forms give way as the wonder strengthens. A world's
+   coasts are drawn before its crafts, so these forms appear only in regions.
+
+   The catalogue holds eight Earth forms (fjord, skerry, ria, Dalmatian,
+   headland-and-bay, cliffed, barrier-and-lagoon, reef-fringed), each fitted to a real
+   coastline at regional and whole-coast extent, and three wonder forms fitted to
+   synthetic teachers built from their causes. Steam-fractured and crystalline coasts
+   are drawn along fixed facet bearings from the rock grain at every length.
 4. **Divide and route the crust.** Geological structure partitions the margins
    and interiors, reserves inactive rock and cuts bands along the local strike.
    Activity selects which traces carry deformation. Offshore it partitions
@@ -810,7 +823,9 @@ Draft, Standard and Fine set base physical sampling distance and default dyadic 
    displaced ends.
 5. **Build formations.** Landforms allocates major supports around pins and
    resolves competing sites. Ranges carry linked crest heights and saddles.
-   Plateaus and basins have a connected interior, edge grade and tilt.
+   Plateaus and basins have a connected interior, edge grade and tilt, and an
+   outline shaped by a rim form ([shape profiles](shape-profiles.md)): canyon-cut,
+   mesa-and-butte, lobate flow front or sag-basin rim.
    Fissures carry clustered vents, oceanic tracks carry tapering edifices and
    impact structures have excavation, rim preservation, ejecta and floor fill.
 6. **Realize the surface.** Elevation sets the shore datum and the broad grade.

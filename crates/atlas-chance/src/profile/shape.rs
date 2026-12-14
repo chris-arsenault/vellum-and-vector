@@ -1,7 +1,9 @@
 //! Shaping lines by characters, octave by octave inside one band of lengths.
 //!
 //! Lines keep one thing on their left throughout: land, for a coast. Each octave, from
-//! the broadest down, adds three things in turn. Inlets and capes as wide as the octave
+//! the broadest down, first draws the line's runs as long as the octave along its
+//! facet bearings, where its character has facets, then adds three things in turn.
+//! Inlets and capes as wide as the octave
 //! are cut into or out from the line. Bodies as long as the octave are set apart on the
 //! line's right; they are shaped as lines of their own from then on, though they set no
 //! bodies apart themselves. Then every line, with its new flanks and bodies, swings by
@@ -146,6 +148,7 @@ pub fn shape(courses: &[Course<'_>], fences: &[Fence], setting: &Setting) -> Sha
         if lambda < 2. * setting.finest || k > 30 {
             break;
         }
+        context.facet(&mut rings, k, lambda);
         context.motifs(&mut rings, k, lambda);
         context.detach(&mut rings, k, lambda);
         context.roughen(&mut rings, k, lambda);
@@ -280,6 +283,52 @@ fn follow(theta: f64, grain: Option<f64>, g: f64) -> f64 {
         d -= PI;
     }
     theta + g.clamp(0., 1.) * d
+}
+
+/// The corner of a two-leg path from `a` to `b` whose legs run along the two of
+/// `facets`, bearings from `grain`, nearest the chord's direction on either side; the
+/// corner on the chord's left for a positive `side`. None where the facets cannot
+/// bracket the chord.
+fn facet_corner(a: Point, b: Point, grain: f64, facets: &[f64], side: f64) -> Option<Point> {
+    let d = [b[0] - a[0], b[1] - a[1]];
+    let heading = d[1].atan2(d[0]);
+    // Each bearing runs both ways; the nearest direction turning left of the chord and
+    // the nearest turning right.
+    let (mut left, mut right) = (None::<f64>, None::<f64>);
+    for &f in facets {
+        for dir in [grain + f, grain + f + PI] {
+            let turn = (dir - heading + PI).rem_euclid(2. * PI) - PI;
+            if turn > 1e-9 && left.is_none_or(|l| turn < l) {
+                left = Some(turn);
+            } else if turn < -1e-9 && right.is_none_or(|r| turn > r) {
+                right = Some(turn);
+            }
+            if turn.abs() <= 1e-9 {
+                return None;
+            }
+        }
+    }
+    let (l, r) = (left?, right?);
+    if l >= FRAC_PI_2 || -r >= FRAC_PI_2 {
+        return None;
+    }
+    // d = x·u + y·v along the left-turned direction u and the right-turned direction
+    // v; leaving along u first puts the corner on the chord's left.
+    let (u, v) = (
+        [(heading + l).cos(), (heading + l).sin()],
+        [(heading + r).cos(), (heading + r).sin()],
+    );
+    let det = u[0] * v[1] - u[1] * v[0];
+    if det.abs() < 1e-12 {
+        return None;
+    }
+    let x = (d[0] * v[1] - d[1] * v[0]) / det;
+    let y = (u[0] * d[1] - u[1] * d[0]) / det;
+    Some(if side > 0. {
+        [a[0] + u[0] * x, a[1] + u[1] * x]
+    } else {
+        [a[0] + v[0] * y, a[1] + v[1] * y]
+    })
 }
 
 fn mix(mut x: u64) -> u64 {
@@ -714,6 +763,130 @@ impl Context<'_, '_> {
                     .collect(),
             );
         }
+        self.apply(rings, &moves, (lambda / self.spacing).ceil() as isize);
+    }
+
+    /// Draw each run of line as long as the octave along the two facet bearings that
+    /// bracket the run's own direction, its corner on the side the run already bends
+    /// to, so facets drawn at broader octaves stand and each octave splits them again.
+    /// A run that doubles back on itself, round the head of an inlet or a cape, is left
+    /// as it is.
+    fn facet(&self, rings: &mut [Ring], k: u32, lambda: f64) {
+        let mut weights = Vec::new();
+        let moves: Vec<Vec<Point>> = rings
+            .iter()
+            .map(|ring| {
+                let course = &self.courses[ring.course];
+                let n = ring.points.len();
+                let mut moves = vec![[0., 0.]; n];
+                let strength: Vec<f64> = course
+                    .stretches
+                    .iter()
+                    .map(|st| {
+                        let r = &st.character.roughness;
+                        if r.facets.is_empty() {
+                            0.
+                        } else {
+                            r.facet.at(lambda).clamp(0., 1.)
+                        }
+                    })
+                    .collect();
+                if strength.iter().all(|&s| s == 0.) || n < 3 {
+                    return moves;
+                }
+                let measure = Measure::of(ring);
+                if measure.total < 2. * lambda {
+                    return moves;
+                }
+                let runs = (measure.total / lambda).round().max(1.) as usize;
+                let step = measure.total / runs as f64;
+                // Each ring and octave starts its runs at its own place along the line,
+                // so the runs of one octave do not end where the last octave's did.
+                let start = if ring.closed {
+                    step * (mix(ring.key ^ (u64::from(k) << 40)) as f64 / u64::MAX as f64)
+                } else {
+                    0.
+                };
+                for run in 0..runs {
+                    let (sa, sb) = (start + run as f64 * step, start + (run + 1) as f64 * step);
+                    let (a, _, home) = measure.at(ring, sa);
+                    let (b, _, _) = measure.at(ring, sb);
+                    let chord = distance(a, b);
+                    if chord < 1e-9 || step > 1.5 * chord {
+                        continue;
+                    }
+                    self.weights(ring.course, home, &mut weights);
+                    let s: f64 = weights.iter().zip(&strength).map(|(w, s)| w * s).sum();
+                    // Where stretches meet the run takes the bearings of the one that
+                    // weighs most there: a line runs along one set of joints or another.
+                    let strongest = weights
+                        .iter()
+                        .enumerate()
+                        .max_by(|x, y| x.1.total_cmp(y.1))
+                        .map(|(i, _)| i);
+                    let (Some(i), true) = (strongest, s > 0.) else {
+                        continue;
+                    };
+                    let st = &course.stretches[i];
+                    let bearing = st.grain.unwrap_or(0.);
+                    let inside = measure.between(sa, sb);
+                    if inside.is_empty() {
+                        continue;
+                    }
+                    // Which side of the chord the run bends to now.
+                    let across = left_of(a, b);
+                    let bend: f64 = inside
+                        .iter()
+                        .map(|&i| {
+                            let p = ring.points[i];
+                            (p[0] - a[0]) * across[0] + (p[1] - a[1]) * across[1]
+                        })
+                        .sum();
+                    let side = if bend.abs() > 1e-9 * chord {
+                        bend.signum()
+                    } else if mix(ring.key ^ (u64::from(k) << 40) ^ (run as u64) << 8) & 1 == 0 {
+                        1.
+                    } else {
+                        -1.
+                    };
+                    let Some(corner) =
+                        facet_corner(a, b, bearing, &st.character.roughness.facets, side)
+                    else {
+                        continue;
+                    };
+                    let (first, second) = (distance(a, corner), distance(corner, b));
+                    let path = first + second;
+                    let ends = |s: f64| {
+                        if ring.closed {
+                            1.
+                        } else {
+                            smooth(s.min(measure.total - s) / lambda)
+                        }
+                    };
+                    for &i in &inside {
+                        let mut at = measure.arcs[i] - sa;
+                        if ring.closed {
+                            at = at.rem_euclid(measure.total);
+                        }
+                        let u = (at / step).clamp(0., 1.) * path;
+                        let target = if u <= first {
+                            let t = u / first.max(1e-12);
+                            [a[0] + (corner[0] - a[0]) * t, a[1] + (corner[1] - a[1]) * t]
+                        } else {
+                            let t = (u - first) / second.max(1e-12);
+                            [
+                                corner[0] + (b[0] - corner[0]) * t,
+                                corner[1] + (b[1] - corner[1]) * t,
+                            ]
+                        };
+                        let p = ring.points[i];
+                        let w = s * ends(measure.arcs[i]);
+                        moves[i] = [(target[0] - p[0]) * w, (target[1] - p[1]) * w];
+                    }
+                }
+                moves
+            })
+            .collect();
         self.apply(rings, &moves, (lambda / self.spacing).ceil() as isize);
     }
 
@@ -1230,6 +1403,71 @@ mod tests {
             .fold(0., f64::max);
         assert!(farthest > 100., "the band adds detail: {farthest}");
         assert!(farthest < 2_000., "parent shape kept: {farthest}");
+    }
+
+    #[test]
+    fn a_faceted_line_runs_along_its_facet_bearings_at_every_length() {
+        // A line slanting 20° from east, between facet bearings of 0°, 60° and 120°.
+        let slant = 20_f64.to_radians();
+        let slanted: Vec<Point> = (0..=30)
+            .map(|i| {
+                let s = f64::from(i) * 1_000.;
+                [s * slant.cos(), s * slant.sin()]
+            })
+            .collect();
+        let faceted = Character {
+            roughness: Roughness {
+                facet: flat(1.),
+                facets: vec![0., PI / 3., 2. * PI / 3.],
+                ..Roughness::none()
+            },
+            ..Character::plain()
+        };
+        // The share of the line's length running within 5° of a facet bearing.
+        let on_facets = |line: &[Point]| {
+            let (mut on, mut all) = (0., 0.);
+            for w in line.windows(2) {
+                let l = distance(w[0], w[1]);
+                let heading = (w[1][1] - w[0][1]).atan2(w[1][0] - w[0][0]);
+                let off = [0., PI / 3., 2. * PI / 3.]
+                    .iter()
+                    .map(|f| {
+                        let d = (heading - f).rem_euclid(PI);
+                        d.min(PI - d)
+                    })
+                    .fold(f64::INFINITY, f64::min);
+                if off < 5_f64.to_radians() {
+                    on += l;
+                }
+                all += l;
+            }
+            (on / all, all)
+        };
+        let (plain, _) =
+            on_facets(&run_on(slanted.clone(), false, &Character::plain(), 1).courses[0]);
+        assert!(plain < 0.05, "{plain}");
+        for seed in 1..=3 {
+            let shaped = run_on(slanted.clone(), false, &faceted, seed);
+            let (share, length) = on_facets(&shaped.courses[0]);
+            assert!(share > 0.7, "seed {seed}: {share}");
+            assert!(length > 32_000., "{length}");
+        }
+        // A line that also swings is drawn back onto the facets at each finer octave, so
+        // its swings of every length run along them.
+        let swinging = |facet: f64| Character {
+            roughness: Roughness {
+                amplitude: flat(0.12),
+                facet: flat(facet),
+                ..faceted.roughness.clone()
+            },
+            ..Character::plain()
+        };
+        for seed in 1..=3 {
+            let line =
+                |f: f64| run_on(slanted.clone(), false, &swinging(f), seed).courses[0].clone();
+            let ((rough, _), (cut, _)) = (on_facets(&line(0.)), on_facets(&line(1.)));
+            assert!(cut > rough + 0.25, "seed {seed}: {cut} against {rough}");
+        }
     }
 
     #[test]

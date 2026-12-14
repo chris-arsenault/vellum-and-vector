@@ -8,6 +8,7 @@ pub mod crafts;
 pub mod detail;
 pub mod ecology;
 pub mod elevation;
+pub mod figures;
 pub mod forming;
 pub mod gazetteer;
 pub mod geography;
