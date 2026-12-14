@@ -46,6 +46,7 @@ pub enum Edifice {
     Caldera,
     CinderCone,
     SummitPit,
+    Seamount,
 }
 
 /// One form of [`EDIFICES`]: what the family and the library need to know of it, so no code asks
@@ -89,12 +90,13 @@ pub struct EdificeFacts {
 }
 
 impl Edifice {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Stratovolcano,
         Self::Shield,
         Self::Caldera,
         Self::CinderCone,
         Self::SummitPit,
+        Self::Seamount,
     ];
 }
 impl CatalogueKey for Edifice {
@@ -126,6 +128,9 @@ pub struct VentSetting {
     pub arc: f64,
     /// From nought for the least vent toward one for a great centre.
     pub great: f64,
+    /// One on a submerged seafloor track, nought on dry land.
+    #[serde(default)]
+    pub submarine: f64,
 }
 
 impl Inputs for VentSetting {
@@ -134,18 +139,21 @@ impl Inputs for VentSetting {
             junction: 0.,
             arc: 0.,
             great: 0.5,
+            submarine: 0.,
         }
     }
 }
 
 impl Weighed<VentSetting> for EdificeFacts {
     fn weight(&self, at: &VentSetting) -> f64 {
+        let dry = (1. - at.submarine).max(0.);
         match self.entry.key {
-            Edifice::Stratovolcano => at.great * (0.4 + 1.2 * at.junction + 0.8 * at.arc),
-            Edifice::Shield => at.great * (0.9 - 0.6 * at.arc) * (1. - 0.5 * at.junction),
-            Edifice::Caldera => at.great * at.great * (0.15 + 0.5 * at.junction),
-            Edifice::CinderCone => (1. - at.great) * (1.3 - 0.7 * at.junction),
+            Edifice::Stratovolcano => dry * at.great * (0.4 + 1.2 * at.junction + 0.8 * at.arc),
+            Edifice::Shield => dry * at.great * (0.9 - 0.6 * at.arc) * (1. - 0.5 * at.junction),
+            Edifice::Caldera => dry * at.great * at.great * (0.15 + 0.5 * at.junction),
+            Edifice::CinderCone => dry * (1. - at.great) * (1.3 - 0.7 * at.junction),
             Edifice::SummitPit => 0.,
+            Edifice::Seamount => at.submarine.max(0.) * (0.35 + 1.15 * at.great),
         }
     }
 }
@@ -255,6 +263,27 @@ pub static EDIFICES: Catalogue<EdificeFacts> = Catalogue {
             ages: Span::new(0., 0.),
             heat: 0.35,
             heat_reach: 1.8,
+            interior: None,
+            interior_offset: 0.,
+            flank: Span::new(0., 0.),
+            rim: 0.,
+        },
+        EdificeFacts {
+            entry: Entry::new(Edifice::Seamount, "Seamount").about(
+                "A submerged volcanic cone built over an oceanic hot spot track or seafloor fracture.",
+            ),
+            shape: Shape::Seamount,
+            stands_alone: true,
+            central: true,
+            landmark: true,
+            relief: 0.95,
+            elongation: 1.15,
+            flat_floor_share: 0.16,
+            wall_steepness: 0.58,
+            polarity: 1.,
+            ages: Span::new(800., 50_000.),
+            heat: 0.45,
+            heat_reach: 1.6,
             interior: None,
             interior_offset: 0.,
             flank: Span::new(0., 0.),
@@ -550,19 +579,28 @@ impl<'a> Volcanics<'a> {
         }
     }
 
-    /// Whether a vent can open at `p`: on land, clear of the shore and of the map's edge.
-    fn open_ground(&self, p: Point, clear_m: f64) -> Result<bool, String> {
+    /// Whether a vent can open at `p`: clear of the map's edge and on the right side of the shore.
+    fn open_ground_for(&self, p: Point, clear_m: f64, submarine: bool) -> Result<bool, String> {
         if let Some(edge) = self.boundary {
             if edge.inside_distance(p)? <= clear_m {
                 return Ok(false);
             }
         }
         if let Some(coasts) = self.coasts {
-            if coasts.distance(p)? <= clear_m {
+            let d = coasts.distance(p)?;
+            if submarine {
+                if d >= -clear_m {
+                    return Ok(false);
+                }
+            } else if d <= clear_m {
                 return Ok(false);
             }
         }
         Ok(true)
+    }
+
+    fn open_ground(&self, p: Point, clear_m: f64) -> Result<bool, String> {
+        self.open_ground_for(p, clear_m, false)
     }
 
     /// The ends of fractures in a window, each with the fracture it ends.
@@ -595,7 +633,7 @@ impl<'a> Volcanics<'a> {
     }
 
     /// Where a member of this much ground breaks ground at `p`.
-    fn setting_at(&self, p: Point, ground_km2: f64) -> VentSetting {
+    fn setting_at(&self, p: Point, ground_km2: f64, submarine: bool) -> VentSetting {
         let near_m = self.scale.finest_m;
         let window = Bounds(p[0] - near_m, p[1] - near_m, p[0] + near_m, p[1] + near_m);
         let on_arc = self.fractures.iter().any(|fracture| {
@@ -607,6 +645,7 @@ impl<'a> Volcanics<'a> {
             junction: self.junction(&self.ends_in(window), p),
             arc: f64::from(u8::from(on_arc)),
             great: ground_km2 / (ground_km2 + GREAT_GROUND_KM2),
+            submarine: if submarine { 1. } else { 0. },
         }
     }
 
@@ -806,6 +845,32 @@ impl Family for Volcanics<'_> {
                 domain: VolcanicDomain::belt(p.bearing),
             });
         }
+        for belt in &self.structure.belts {
+            if belt.kind != BeltKind::OceanicTrack || !intersects(belt.support(), scale.frame) {
+                continue;
+            }
+            let geom = belt.geometry();
+            let len_m = self.kernel.length(&geom)?;
+            if len_m <= 0. {
+                continue;
+            }
+            let corridor_area_km2 = len_m * belt.width.max(12_000.) / 1e6;
+            let mut domain = VolcanicDomain::belt(0.);
+            domain.shape = Shape::Seamount;
+            found.push(DistributionSpec {
+                id: Id::v5(belt.id, b"seamount-track"),
+                kind: VOLCANIC_BELT.into(),
+                distribution: Distribution::new(
+                    geom,
+                    EDIFICE_GROUND_SHARE * 2.4 * self.density * corridor_area_km2,
+                    CENTRE_SPACING_M * 1.5,
+                )
+                .with_uncertainty(belt.width.max(18_000.))
+                .with_character(VOLCANIC_CONCENTRATION, BELT_CLUSTERING),
+                anchor: CarrierAnchor::Free,
+                domain,
+            });
+        }
         Ok(found)
     }
 
@@ -825,6 +890,10 @@ impl Family for Volcanics<'_> {
         let step_m = clear_m.max(within_m / SEARCH_READINGS);
         let ends = self.ends_in(window);
         let mut sites = Vec::new();
+        let submarine = search
+            .established
+            .or(search.distribution)
+            .is_some_and(|s| s.domain.shape == Shape::Seamount);
         for fracture in &self.fractures {
             if !intersects(fracture.bounds, window) {
                 continue;
@@ -850,7 +919,7 @@ impl Family for Volcanics<'_> {
                     continue;
                 };
                 if (pt[0] - at[0]).hypot(pt[1] - at[1]) > within_m
-                    || !self.open_ground(pt, clear_m)?
+                    || !self.open_ground_for(pt, clear_m, submarine)?
                 {
                     continue;
                 }
@@ -862,7 +931,7 @@ impl Family for Volcanics<'_> {
                 });
             }
         }
-        if self.open_ground(at, clear_m)? {
+        if self.open_ground_for(at, clear_m, submarine)? {
             let strike = search
                 .established
                 .or(search.distribution)
@@ -880,11 +949,12 @@ impl Family for Volcanics<'_> {
     fn localize(
         &self,
         id: Id,
-        _: &Subject<VolcanicDomain>,
+        distribution: &Subject<VolcanicDomain>,
         magnitude: f64,
         site: &Site,
     ) -> Result<Occurrence<VolcanicDomain>, String> {
-        let setting = self.setting_at(site.point, magnitude);
+        let submarine = distribution.domain.shape == Shape::Seamount;
+        let setting = self.setting_at(site.point, magnitude, submarine);
         let form = draw_weighed(&EDIFICES, self.seed, "volcanic.form", id, &setting)
             .unwrap_or(Edifice::CinderCone.item());
         let radius_m = radius_of(magnitude, form.elongation);
@@ -1700,6 +1770,7 @@ mod tests {
                 )),
                 pinned: false,
             })],
+            ..Default::default()
         });
         let structure = Arc::new(Structure {
             provinces: vec![Arc::new(Province {

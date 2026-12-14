@@ -350,6 +350,27 @@ mod tests {
         }
         assert!(FeatureKindFacts::of("rivers", "steep-reach").is_none());
         assert!(FeatureKindFacts::of("rivers", "cataract-step").is_none());
+        for retired in [
+            "fault-block-range",
+            "fold-belt",
+            "ridge",
+            "inselberg",
+            "ledge",
+            "cuesta",
+            "cliff",
+            "structural-dome",
+            "basin",
+            "valley",
+            "lava-plateau",
+            "dome",
+            "transform",
+            "rift-floor",
+        ] {
+            assert!(
+                FeatureKindFacts::of("geology", retired).is_none(),
+                "geology/{retired} must not be in active vocabulary"
+            );
+        }
         let falls = FeatureKindFacts::of("rivers", "waterfall").unwrap();
         assert_eq!(falls.publication, Some(PublicationMode::Named));
         assert_eq!(falls.place_class, "waterfall");

@@ -17,10 +17,13 @@ use atlas_generation_v2::{
         FORMS, LAND_USES,
     },
     climate::CLIMATE_BANDS,
+    continents::{IslandSetting, ISLAND_FORMS},
     crafts::{LocalMagicGround, LOCAL_MAGIC_SITES},
     ecology::{BESTIARY_SPECIES, CREATURES},
     hydrology::{BRINK_PLANFORMS, CASCADE_FORMS, FLOW_SPLITS, INCISION_MODES, TOE_RESPONSES},
-    landforms::{VentSetting, EDIFICES},
+    landforms::{
+        CaprockSetting, OrogenSetting, VentSetting, EDIFICES, ESCARPMENT_FORMS, OROGEN_FORMS,
+    },
     languages::{VoiceGround, BASE_VOICES},
     processes::PROCESSES,
     prominence::PROMINENCE,
@@ -164,7 +167,7 @@ impl<I: CatalogueItem> Listed for Catalogue<I> {
 }
 
 /// Every catalogue with the group a reader finds it under.
-fn registry() -> [(CatalogueGroup, &'static dyn Listed); 56] {
+fn registry() -> [(CatalogueGroup, &'static dyn Listed); 59] {
     use CatalogueGroup::*;
     [
         (Ground, &ROCKS),
@@ -181,6 +184,9 @@ fn registry() -> [(CatalogueGroup, &'static dyn Listed); 56] {
         (Ground, &TOE_RESPONSES),
         (Ground, &CASCADE_FORMS),
         (Ground, &EDIFICES),
+        (Ground, &OROGEN_FORMS),
+        (Ground, &ESCARPMENT_FORMS),
+        (Ground, &ISLAND_FORMS),
         (Generation, &FAMILIES),
         (Generation, &MEDIA),
         (Generation, &PROCESSES),
@@ -296,6 +302,9 @@ fn weighings() -> Vec<Box<dyn Weighing>> {
         weighed::<_, SiteContext>(&TOE_RESPONSES),
         weighed::<_, SiteContext>(&CASCADE_FORMS),
         weighed::<_, VentSetting>(&EDIFICES),
+        weighed::<_, OrogenSetting>(&OROGEN_FORMS),
+        weighed::<_, CaprockSetting>(&ESCARPMENT_FORMS),
+        weighed::<_, IslandSetting>(&ISLAND_FORMS),
         weighed::<_, CivicGround>(&CIVIC_ORDERS),
         weighed::<_, DistrictGround>(&ECONOMIC_ROLES),
         weighed::<_, DistrictGround>(&SOCIAL_CHARACTERS),

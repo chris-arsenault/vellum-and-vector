@@ -372,6 +372,7 @@ pub(super) fn assemble(
         .map(|w| {
             Continents {
                 land: pins.to_vec(),
+                ..Default::default()
             }
             .in_chart(k, frame, w, true)
         })
@@ -475,7 +476,10 @@ pub(super) fn assemble(
         }));
     }
     Ok(Assembled {
-        continents: Continents { land },
+        continents: Continents {
+            land,
+            ..Default::default()
+        },
         ocean,
         triggers,
     })
@@ -1255,6 +1259,7 @@ mod resolution {
             };
             let mut world = Continents {
                 land: vec![Arc::new(mass)],
+                ..Default::default()
             };
             finish(
                 &k,

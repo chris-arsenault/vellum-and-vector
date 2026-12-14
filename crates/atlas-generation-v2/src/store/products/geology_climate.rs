@@ -70,6 +70,8 @@ pub fn write_continents(
 ) -> Result<ContainerKind, String> {
     let items: Vec<Landmass> = c.land.iter().map(|m| (**m).clone()).collect();
     SpatialSet::from_items(items).write_to(store, key)?;
+    c.islands
+        .write_beside(store, crate::resolution::FamilyKey::Islands, key)?;
     Ok(ContainerKind::SpatialSet)
 }
 
@@ -78,6 +80,12 @@ pub fn load_continents(
     key: String,
     slice: Option<Bounds>,
 ) -> Result<Continents, String> {
+    let islands = crate::resolution::SubjectSet::<crate::continents::IslandDomain>::load_beside(
+        store.clone(),
+        crate::resolution::FamilyKey::Islands,
+        &key,
+        slice,
+    )?;
     let set = SpatialSet::<Landmass>::open(store, key)?;
     let items = match slice {
         Some(b) => set.query(b)?,
@@ -85,6 +93,7 @@ pub fn load_continents(
     };
     Ok(Continents {
         land: items.into_iter().map(Arc::new).collect(),
+        islands,
     })
 }
 
@@ -134,6 +143,10 @@ pub fn write_landforms(
     SpatialSet::from_items(items).write_to(store, key)?;
     l.volcanics
         .write_beside(store, crate::resolution::FamilyKey::Volcanics, key)?;
+    l.orogens
+        .write_beside(store, crate::resolution::FamilyKey::Orogens, key)?;
+    l.escarpments
+        .write_beside(store, crate::resolution::FamilyKey::Escarpments, key)?;
     Ok(ContainerKind::SpatialSet)
 }
 
@@ -148,6 +161,19 @@ pub fn load_landforms(
         &key,
         slice,
     )?;
+    let orogens = crate::resolution::SubjectSet::<crate::landforms::OrogenDomain>::load_beside(
+        store.clone(),
+        crate::resolution::FamilyKey::Orogens,
+        &key,
+        slice,
+    )?;
+    let escarpments =
+        crate::resolution::SubjectSet::<crate::landforms::EscarpmentDomain>::load_beside(
+            store.clone(),
+            crate::resolution::FamilyKey::Escarpments,
+            &key,
+            slice,
+        )?;
     let set = SpatialSet::<Form>::open(store, key)?;
     let items = match slice {
         Some(b) => set.query(b)?,
@@ -156,6 +182,8 @@ pub fn load_landforms(
     Ok(Landforms {
         forms: items.into_iter().map(Arc::new).collect(),
         volcanics,
+        orogens,
+        escarpments,
     })
 }
 
@@ -165,7 +193,7 @@ pub fn write_terrain(
     terrain: &Terrain,
 ) -> Result<ContainerKind, String> {
     let stripped = Terrain {
-        continents: Arc::new(Continents { land: vec![] }),
+        continents: Arc::new(Continents::default()),
         structure: Arc::new(Structure {
             provinces: vec![],
             belts: vec![],

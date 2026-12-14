@@ -3,9 +3,11 @@
 use crate::{
     continents::{Continents, LandOrigin, Landmass},
     landforms::{Form, Framework, Landforms},
+    resolution::{Subject, SubjectSet},
     structure::{Province, Structure, TectonicBelt},
 };
 use atlas_map::{regions::translate, spatial::SpatialKernel, Bounds};
+use serde::{de::DeserializeOwned, Serialize};
 use std::sync::Arc;
 
 fn shift(bounds: Bounds, target: Bounds, width: f64) -> f64 {
@@ -49,6 +51,59 @@ fn land_shift(m: &mut Landmass, x: f64) {
         _ => {}
     }
 }
+
+fn subject_shift<D>(subj: &mut Subject<D>, dx: f64, mut shift_domain: impl FnMut(&mut D, f64)) {
+    if dx == 0. {
+        return;
+    }
+    subj.geometry = translate(&subj.geometry, dx);
+    if let Some(locus) = &mut subj.roles.locus {
+        locus.point[0] += dx;
+    }
+    if let Some(body) = &mut subj.roles.body {
+        body.geometry = translate(&body.geometry, dx);
+    }
+    if let Some(stretch) = &mut subj.roles.stretch {
+        stretch.geometry = translate(&stretch.geometry, dx);
+    }
+    for effect in &mut subj.roles.effects {
+        effect.origin[0] += dx;
+        if let Some(outline) = &mut effect.footprint {
+            *outline = translate(outline, dx);
+        }
+    }
+    if let Some(distribution) = &mut subj.roles.distribution {
+        distribution.support = translate(&distribution.support, dx);
+    }
+    shift_domain(&mut subj.domain, dx);
+}
+
+fn shift_set<D>(
+    set: &SubjectSet<D>,
+    target: Bounds,
+    width: f64,
+    surrounding: bool,
+    shift_domain: impl Fn(&mut D, f64) + Copy,
+) -> SubjectSet<D>
+where
+    D: Clone + Serialize + DeserializeOwned + Send + Sync + 'static,
+{
+    let shifted: Vec<_> = set
+        .all()
+        .unwrap_or_default()
+        .into_iter()
+        .flat_map(|s| {
+            let b = crate::store::SpatialItem::item_bounds(&s);
+            images(&Arc::new(s), b, target, width, surrounding, |subj, dx| {
+                subject_shift(subj, dx, shift_domain);
+            })
+            .into_iter()
+            .map(Arc::unwrap_or_clone)
+        })
+        .collect();
+    SubjectSet::from_subjects(shifted)
+}
+
 impl Continents {
     pub fn in_chart(
         &self,
@@ -68,7 +123,10 @@ impl Continents {
                 land_shift,
             ));
         }
-        Ok(Self { land })
+        Ok(Self {
+            land,
+            islands: shift_set(&self.islands, target, width, surrounding, |_, _| {}),
+        })
     }
 }
 fn province_shift(p: &mut Province, x: f64) {
@@ -123,55 +181,26 @@ impl Structure {
         Ok(Self { provinces, belts })
     }
 }
-fn volcanic_shift(
-    subj: &mut crate::resolution::Subject<crate::landforms::VolcanicDomain>,
-    dx: f64,
-) {
-    if dx == 0. {
-        return;
-    }
-    subj.geometry = atlas_map::regions::translate(&subj.geometry, dx);
-    if let Some(locus) = &mut subj.roles.locus {
-        locus.point[0] += dx;
-    }
-    if let Some(body) = &mut subj.roles.body {
-        body.geometry = atlas_map::regions::translate(&body.geometry, dx);
-    }
-    if let Some(stretch) = &mut subj.roles.stretch {
-        stretch.geometry = atlas_map::regions::translate(&stretch.geometry, dx);
-    }
-    for effect in &mut subj.roles.effects {
-        effect.origin[0] += dx;
-        if let Some(outline) = &mut effect.footprint {
-            *outline = atlas_map::regions::translate(outline, dx);
-        }
-    }
-    if let Some(distribution) = &mut subj.roles.distribution {
-        distribution.support = atlas_map::regions::translate(&distribution.support, dx);
-    }
-}
 
 impl Landforms {
     pub fn in_chart(&self, target: Bounds, width: f64, surrounding: bool) -> Self {
-        let shifted_volcanics: Vec<_> = self
-            .volcanics
-            .all()
-            .unwrap_or_default()
-            .into_iter()
-            .flat_map(|s| {
-                let b = crate::store::SpatialItem::item_bounds(&s);
-                images(&Arc::new(s), b, target, width, surrounding, volcanic_shift)
-                    .into_iter()
-                    .map(Arc::unwrap_or_clone)
-            })
-            .collect();
         Self {
             forms: self
                 .forms
                 .iter()
                 .flat_map(|f| images(f, f.support(), target, width, surrounding, form_shift))
                 .collect(),
-            volcanics: crate::resolution::SubjectSet::from_subjects(shifted_volcanics),
+            volcanics: shift_set(&self.volcanics, target, width, surrounding, |_, _| {}),
+            orogens: shift_set(&self.orogens, target, width, surrounding, |d, dx| {
+                for pt in &mut d.spine {
+                    pt[0] += dx;
+                }
+            }),
+            escarpments: shift_set(&self.escarpments, target, width, surrounding, |d, dx| {
+                for pt in &mut d.rim_points {
+                    pt[0] += dx;
+                }
+            }),
         }
     }
 }

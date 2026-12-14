@@ -229,6 +229,9 @@ fn form_facts(
             }),
         };
     }
+    if let Some(style) = f.kind.structural_style() {
+        facts["structuralStyle"] = json!(style);
+    }
     if matches!(f.kind, Shape::Outcrop | Shape::Ledge) {
         if let Some(height) = surface.sample(f.center, fidelity)? {
             facts["surfaceHeightMetres"] = json!(height);
@@ -454,17 +457,23 @@ fn records(
         };
     }
     let land_owner = ProcessId::LandmassTopology.owner();
-    let rock_owner = ProcessId::GeologicalProvinces.owner();
     let land = g.effective_land(k)?;
     for m in &land.land {
         let affinity = land_facts(m);
-        add!(
+        let subject = land
+            .island_subject(m.id)
+            .map(|s| s.to_meta())
+            .unwrap_or_else(|| {
+                atlas_generation_v2::resolution::SubjectMeta::default().with_place_id(m.id)
+            });
+        add_subject(
             m.id,
             "landmasses",
             "landmass",
             &m.geometry,
             land_owner,
             affinity,
+            subject,
         )?;
         if let Some(coast) = m.coastline(k, coords)? {
             add!(
@@ -489,42 +498,6 @@ fn records(
             &water.geometry,
             land_owner,
             json!({"openOcean":water.open,"setting":if water.open {"open-ocean"}else{"inland-sea"}}),
-        )?;
-    }
-    for p in &g.rock()?.provinces {
-        add!(
-            p.id,
-            "geology",
-            "province",
-            &p.geometry,
-            rock_owner,
-            json!({"crust":p.crust,"bearing":p.bearing}),
-        )?;
-        for e in &p.corridors.edges {
-            let line = Geometry::LineString {
-                coordinates: vec![
-                    Position::XY(p.corridors.nodes[&e.from]),
-                    Position::XY(p.corridors.nodes[&e.to]),
-                ],
-            };
-            add!(
-                e.id,
-                "faults",
-                &format!("{:?}", e.attribute).to_lowercase(),
-                &line,
-                rock_owner,
-                json!({"province":p.id}),
-            )?;
-        }
-    }
-    for belt in &g.rock()?.belts {
-        add!(
-            belt.id,
-            "faults",
-            belt.kind.name(),
-            &belt.geometry(),
-            rock_owner,
-            json!({"system":belt.system,"widthMetres":belt.width}),
         )?;
     }
     record_forms(g, summits, surface, fidelity, &mut add_subject)?;
@@ -633,11 +606,13 @@ fn record_forms(
     use atlas_generation_v2::resolution::{SemanticRelation, SubjectMeta};
     let landforms = g.forms()?;
     for f in &landforms.forms {
+        let Some(published_kind) = f.kind.published_kind() else {
+            continue;
+        };
         let facts = form_facts(f, surface, fidelity)?;
         let geom = f.geometry();
         let mut subject = landforms
-            .volcanic_subject(f.id)
-            .map(|s| s.to_meta())
+            .subject_meta_of(f.id)
             .unwrap_or_else(|| SubjectMeta::default().with_place_id(f.id));
         if subject.footprint.is_none()
             && matches!(
@@ -650,7 +625,7 @@ fn record_forms(
         add(
             f.id,
             "geology",
-            f.kind.name(),
+            published_kind,
             &geom,
             ProcessId::LandformDefinitions.owner(),
             facts,

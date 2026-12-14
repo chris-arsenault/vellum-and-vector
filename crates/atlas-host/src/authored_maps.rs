@@ -155,12 +155,10 @@ fn suggested(layer: &str, kind: &str) -> Vec<GeometryType> {
         None => {}
     }
     match (layer, kind) {
-        (
-            "geology",
-            "range" | "ridge" | "valley" | "gorge" | "escarpment" | "cliff" | "strait" | "fjord"
-            | "pass",
-        ) => vec![GeometryType::LineString],
-        ("geology", "plateau" | "hill" | "bay" | "moraine" | "caldera" | "crater" | "dome") => {
+        ("geology", "range" | "gorge" | "escarpment" | "strait" | "fjord" | "pass") => {
+            vec![GeometryType::LineString]
+        }
+        ("geology", "plateau" | "hill" | "mesa" | "bay" | "moraine" | "caldera" | "crater") => {
             vec![GeometryType::Polygon]
         }
         _ => vec![GeometryType::Point],

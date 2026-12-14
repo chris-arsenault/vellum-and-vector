@@ -724,6 +724,7 @@ mod regional_tests {
                     pinned: false,
                 }),
             ],
+            ..Default::default()
         };
         let parent_structure = Structure {
             provinces: vec![

@@ -141,11 +141,20 @@ mod sections_test {
         }
     }
 }
+mod escarpments;
 mod generative;
 mod local;
+mod orogens;
 mod skeletons;
 mod volcanics;
 pub use construction::{volcanic_state, Framework};
+pub use escarpments::{
+    CaprockSetting, EscarpmentContext, EscarpmentDomain, EscarpmentForm, EscarpmentFormFacts,
+    ESCARPMENT_FORMS,
+};
+pub use orogens::{
+    OrogenContext, OrogenDomain, OrogenForm, OrogenFormFacts, OrogenSetting, OROGEN_FORMS,
+};
 use skeletons::dome;
 pub use volcanics::{
     Edifice, EdificeFacts, VentSetting, VolcanicContext, VolcanicDomain, EDIFICES,
@@ -154,6 +163,7 @@ pub use volcanics::{
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Shape {
     Range,
+    Hill,
     Plateau,
     Basin,
     Valley,
@@ -183,14 +193,19 @@ impl Shape {
     pub fn summited(self) -> bool {
         matches!(
             self,
-            Self::Range | Self::Volcano | Self::Outcrop | Self::Ledge
+            Self::Range | Self::FoldBelt | Self::FaultBlocks | Self::Volcano | Self::Outcrop
         )
     }
     /// Relief carried on a network of crests whose heights vary from station to station.
     pub fn crested(self) -> bool {
         matches!(
             self,
-            Self::Range | Self::Escarpment | Self::FoldBelt | Self::FaultBlocks | Self::Cuesta
+            Self::Range
+                | Self::Hill
+                | Self::Escarpment
+                | Self::FoldBelt
+                | Self::FaultBlocks
+                | Self::Cuesta
         )
     }
     /// Crests with a steep face on one side and a long gentle back slope.
@@ -211,6 +226,7 @@ impl Shape {
     pub fn name(self) -> &'static str {
         match self {
             Self::Range => "range",
+            Self::Hill => "hill",
             Self::Plateau => "plateau",
             Self::Basin => "basin",
             Self::Valley => "valley",
@@ -236,6 +252,40 @@ impl Shape {
             Self::LavaPlateau => "lava-plateau",
         }
     }
+    /// Bounded GIS feature kind published to finished maps (`None` for internal-only negative
+    /// depression deformations such as `Basin`, `Valley`, `Transform`, and `RiftFloor`).
+    pub fn published_kind(self) -> Option<&'static str> {
+        match self {
+            Self::Range | Self::FoldBelt | Self::FaultBlocks => Some("range"),
+            Self::Hill | Self::StructuralDome => Some("hill"),
+            Self::Plateau | Self::LavaPlateau => Some("plateau"),
+            Self::Escarpment | Self::Cuesta => Some("escarpment"),
+            Self::Mesa | Self::Inselberg => Some("mesa"),
+            Self::Outcrop | Self::Ledge => Some("outcrop"),
+            Self::Volcano => Some("volcano"),
+            Self::ShieldVolcano => Some("shield-volcano"),
+            Self::Caldera => Some("caldera"),
+            Self::CinderCone => Some("cinder-cone"),
+            Self::Crater => Some("crater"),
+            Self::Seamount => Some("seamount"),
+            Self::Trench => Some("trench"),
+            Self::SpreadingRidge => Some("spreading-ridge"),
+            Self::Basin | Self::Valley | Self::Transform | Self::RiftFloor => None,
+        }
+    }
+    /// Underlying structural habit recorded as an attribute when collapsed into a bounded kind.
+    pub fn structural_style(self) -> Option<&'static str> {
+        match self {
+            Self::FoldBelt => Some("fold-belt"),
+            Self::FaultBlocks => Some("fault-block"),
+            Self::StructuralDome => Some("structural-dome"),
+            Self::Cuesta => Some("cuesta"),
+            Self::LavaPlateau => Some("lava-plateau"),
+            Self::Inselberg => Some("inselberg"),
+            Self::Ledge => Some("ledge"),
+            _ => None,
+        }
+    }
     pub fn supports_shore_distance(self, distance: f64) -> bool {
         match self {
             Self::Seamount | Self::Crater => true,
@@ -249,6 +299,7 @@ impl Shape {
         matches!(
             self,
             Self::Range
+                | Self::Hill
                 | Self::Valley
                 | Self::Escarpment
                 | Self::Ledge
@@ -326,7 +377,7 @@ impl Form {
         if let Some(Framework::Platform { outline, .. }) = &self.framework {
             return outline.clone();
         }
-        if self.kind.linear() {
+        if self.kind.linear() && !self.ridges.edges.is_empty() {
             return self.ridges.geometry();
         }
         let (s, c) = self.bearing.sin_cos();
@@ -594,7 +645,11 @@ impl Form {
         let theta = across.atan2(along);
         self.height
             * match self.kind {
-                Shape::Range | Shape::FoldBelt | Shape::FaultBlocks | Shape::Cuesta => {
+                Shape::Range
+                | Shape::Hill
+                | Shape::FoldBelt
+                | Shape::FaultBlocks
+                | Shape::Cuesta => {
                     peak * (0.72
                         + 0.35 * grain
                         + 0.20 * sampled_band(key ^ 995, [dx, dy], self.width * 0.21, fidelity))
@@ -997,12 +1052,25 @@ impl Form {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Landforms {
     pub forms: Vec<Arc<Form>>,
-    /// Multiscale volcanic edifice, caldera, belt, and flank-vent subjects persisted in
-    /// `ByteStore` via ADR 0030 `SubjectSet` (sliced by apron + geothermal `Influence` bounds).
+    /// Multiscale volcanic edifice, caldera, seamount, belt, and flank-vent subjects persisted in
+    /// `ByteStore` via `SubjectSet`.
     #[serde(default)]
     pub volcanics: crate::resolution::SubjectSet<VolcanicDomain>,
+    /// Multiscale mountain range, folded belt, fault-block, dome, and flanking hill-spur subjects.
+    #[serde(default)]
+    pub orogens: crate::resolution::SubjectSet<OrogenDomain>,
+    /// Multiscale caprock tableland, escarpment rim, mesa, and rock outcrop subjects.
+    #[serde(default)]
+    pub escarpments: crate::resolution::SubjectSet<EscarpmentDomain>,
 }
 impl Landforms {
+    /// Multiscale subject metadata for any `Form` governed by `Volcanics`, `Orogens`, or `Escarpments`.
+    pub fn subject_meta_of(&self, id: Id) -> Option<crate::resolution::SubjectMeta> {
+        self.volcanic_subject(id)
+            .map(|s| s.to_meta())
+            .or_else(|| self.orogen_subject(id).map(|s| s.to_meta()))
+            .or_else(|| self.escarpment_subject(id).map(|s| s.to_meta()))
+    }
     /// The summits of the forms that carry one, each as the summit publication marks,
     /// its height its salience.
     pub fn summits(&self) -> Vec<crate::prominence::Instance> {
@@ -1153,6 +1221,8 @@ impl Landforms {
         Ok(Self {
             forms,
             volcanics: Default::default(),
+            orogens: Default::default(),
+            escarpments: Default::default(),
         })
     }
     #[expect(
@@ -1389,6 +1459,8 @@ impl Landforms {
         Ok(Self {
             forms: allocated,
             volcanics: self.volcanics.clone(),
+            orogens: self.orogens.clone(),
+            escarpments: self.escarpments.clone(),
         })
     }
 }

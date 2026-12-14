@@ -693,6 +693,7 @@ mod tests {
                     geometry: cover.clone(),
                     pinned: false,
                 })],
+                ..Default::default()
             }),
             structure: Arc::new(Structure {
                 provinces: vec![Arc::new(Province {

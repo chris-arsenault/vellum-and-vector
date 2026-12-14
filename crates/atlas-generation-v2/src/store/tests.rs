@@ -349,7 +349,10 @@ fn ledger_reuses_unchanged_packs_and_loads_only_declared_reads() {
         cause: None,
         change: Change::Whole,
     };
-    let land = std::sync::Arc::new(crate::continents::Continents { land: vec![] });
+    let land = std::sync::Arc::new(crate::continents::Continents {
+        land: vec![],
+        ..Default::default()
+    });
     let rock = std::sync::Arc::new(crate::structure::Structure {
         provinces: vec![],
         belts: vec![],
@@ -475,7 +478,10 @@ fn geology_and_climate_products_round_trip_and_slice_by_bounds() {
             pinned: false,
         }));
     }
-    let continents = Continents { land: masses };
+    let continents = Continents {
+        land: masses,
+        ..Default::default()
+    };
     let land_key = "m/products/land/r1.avpk";
     geology_climate::write_continents(store.as_ref(), land_key, &continents).unwrap();
     let full = geology_climate::load_continents(store.clone(), land_key.into(), None).unwrap();

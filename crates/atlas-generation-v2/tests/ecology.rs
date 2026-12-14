@@ -64,6 +64,7 @@ fn islands() -> Terrain {
                     })
                 })
                 .to_vec(),
+            ..Default::default()
         }),
         structure: Arc::new(Structure {
             provinces: vec![
@@ -539,6 +540,7 @@ fn cold_continent() -> Terrain {
             origin: Default::default(),
             pinned: false,
         })],
+        ..Default::default()
     });
     t.structure = Arc::new(Structure {
         provinces: vec![Arc::new(Province {
@@ -1050,7 +1052,10 @@ fn distinctive_landscapes_hold_signature_species_of_their_own() {
         origin: Default::default(),
         pinned: false,
     }));
-    t.continents = Arc::new(Continents { land });
+    t.continents = Arc::new(Continents {
+        land,
+        ..Default::default()
+    });
     let mut provinces = t.structure.provinces.clone();
     provinces.push(Arc::new(Province {
         id: Id::from_name("far rock"),
@@ -1284,6 +1289,7 @@ fn walkers_cross_only_where_the_low_sea_or_a_rift_joined_the_land() {
                 })
             })
             .collect(),
+        ..Default::default()
     });
     let d = Domain::new(&k, &rifted, Detail::World, Lineage::of_world(9), &[], &air).unwrap();
     assert_eq!(walkers_on_both(&biota_under(&d, None)), (true, true));
@@ -1606,7 +1612,10 @@ fn a_refined_region_finds_signatures_too_small_for_the_world() {
 fn an_open_sea_frame_holds_no_land_ecology() {
     let k = NativeGeos::new(0.02).unwrap();
     let mut t = islands();
-    t.continents = Arc::new(Continents { land: vec![] });
+    t.continents = Arc::new(Continents {
+        land: vec![],
+        ..Default::default()
+    });
     t.structure = Arc::new(Structure {
         provinces: vec![],
         belts: vec![],
@@ -1980,6 +1989,7 @@ fn sea_serpents_find_marine_prey_while_unicorns_never_emit_monster_lairs() {
             origin: Default::default(),
             pinned: false,
         })],
+        ..Default::default()
     });
     t.structure = Arc::new(Structure {
         provinces: vec![Arc::new(Province {

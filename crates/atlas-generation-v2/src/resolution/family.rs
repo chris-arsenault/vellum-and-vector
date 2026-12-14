@@ -24,8 +24,14 @@ use std::sync::Arc;
 pub enum FamilyKey {
     /// Cataract systems, waterfalls, divided arms, and rapids localized from river descent.
     Cascades,
-    /// Volcanic edifices, calderas, summit craters, and fissure vents localized from active belts.
+    /// Volcanic edifices, calderas, summit craters,seamounts, and fissure vents localized from active belts.
     Volcanics,
+    /// Mountain ranges, structural ridge belts, flanking spurs, and hills localized from deformed provinces.
+    Orogens,
+    /// Caprock tablelands, retreating escarpment rims, detached mesas, and exposed bedrock outcrops.
+    Escarpments,
+    /// Coastal shelf islands, barrier islands, oceanic chain islets, and offshore skerries.
+    Islands,
 }
 
 /// Catalogue facts for one [`FamilyKey`] in [`FAMILIES`].
@@ -39,7 +45,13 @@ pub struct FamilyFacts {
 }
 
 impl FamilyKey {
-    pub const ALL: [Self; 2] = [Self::Cascades, Self::Volcanics];
+    pub const ALL: [Self; 5] = [
+        Self::Cascades,
+        Self::Volcanics,
+        Self::Orogens,
+        Self::Escarpments,
+        Self::Islands,
+    ];
 
     pub fn side_key(self, product_key: &str) -> String {
         format!("{product_key}.{}", self.item().id())
@@ -110,9 +122,27 @@ pub static FAMILIES: Catalogue<FamilyFacts> = Catalogue {
         },
         FamilyFacts {
             entry: Entry::new(FamilyKey::Volcanics, "Volcanics").about(
-                "Volcanic edifices, calderas, summit craters, and flank fissure vents localized across active provinces.",
+                "Volcanic edifices, calderas, summit craters, seamounts, and flank fissure vents localized across active provinces.",
             ),
             measure: "square kilometres of ground under edifices",
+        },
+        FamilyFacts {
+            entry: Entry::new(FamilyKey::Orogens, "Orogens").about(
+                "Mountain ranges, folded and fault-block ridge belts, flanking spurs, and hills localized from deformed provinces.",
+            ),
+            measure: "square kilometres of ground under ranges and hills",
+        },
+        FamilyFacts {
+            entry: Entry::new(FamilyKey::Escarpments, "Escarpments").about(
+                "Caprock tablelands, retreating escarpment rims, detached mesas, and exposed bedrock outcrops.",
+            ),
+            measure: "square kilometres of caprock, scarp, and outcrop ground",
+        },
+        FamilyFacts {
+            entry: Entry::new(FamilyKey::Islands, "Islands").about(
+                "Coastal shelf islands, barrier islands, oceanic chain islets, and offshore skerries.",
+            ),
+            measure: "square kilometres of offshore island and skerry ground",
         },
     ],
 };

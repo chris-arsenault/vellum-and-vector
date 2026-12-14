@@ -164,7 +164,10 @@ fn run_realms(
     parent: Option<&Realms>,
 ) -> Realms {
     let outline = rectangle(frame);
-    let continents = Continents { land: vec![] };
+    let continents = Continents {
+        land: vec![],
+        ..Default::default()
+    };
     let water = WaterNetwork::default();
     let magic = empty_magic(veil);
     let inputs = RealmsInputs {
@@ -1445,6 +1448,7 @@ fn ridge_terrain(frame: Bounds, mountain_box: Bounds) -> crate::elevation::Terra
                 geometry: rectangle(pad),
                 pinned: false,
             })],
+            ..Default::default()
         }),
         structure: Arc::new(Structure {
             provinces: vec![],

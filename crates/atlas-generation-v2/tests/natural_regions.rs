@@ -61,6 +61,7 @@ fn continent(range: bool) -> Terrain {
                 origin: Default::default(),
                 pinned: false,
             })],
+            ..Default::default()
         }),
         structure: Arc::new(Structure {
             provinces: vec![Arc::new(Province {

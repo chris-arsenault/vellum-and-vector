@@ -109,7 +109,7 @@ function StructureTool({ model, feature }: ShapeProps) {
     </div>
   );
 }
-const lines = new Set(["range", "valley", "escarpment", "ledge"]);
+const lines = new Set(["range", "valley", "escarpment"]);
 /** Whole numbers for large sizes, one decimal for the small ones of a local map. */
 const tidy = (value: number) => (value >= 100 ? Math.round(value) : Math.round(value * 10) / 10);
 function LandformTool({ model, feature }: ShapeProps) {

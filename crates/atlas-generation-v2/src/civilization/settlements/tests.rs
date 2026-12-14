@@ -167,6 +167,7 @@ impl SettlementFixture {
                     pinned: false,
                 }),
             ],
+            ..Default::default()
         };
 
         let r0_b = Bounds(0., 200_000., 400_000., 800_000.);

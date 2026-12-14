@@ -33,6 +33,7 @@ fn flat_terrain(frame: Bounds, continents: Continents, anchors: Vec<HeightAnchor
                 geometry: rectangle(frame),
                 pinned: false,
             })],
+            ..Default::default()
         }
     } else {
         continents
@@ -145,7 +146,10 @@ fn overland_road_detours_around_dragon_lair_and_protected_zone() {
     let k = NativeGeos::new(0.001).unwrap();
     let frame = Bounds(0., 0., 600_000., 400_000.);
     let outline = rectangle(frame);
-    let continents = Continents { land: vec![] };
+    let continents = Continents {
+        land: vec![],
+        ..Default::default()
+    };
     let terrain = flat_terrain(frame, continents.clone(), vec![]);
     let natural = NaturalRegions {
         regions: vec![plain_region("plain", frame, 0.)],
@@ -284,7 +288,10 @@ fn surveyed_causeway_runs_straighter_than_winding_herd_track() {
     let k = NativeGeos::new(0.001).unwrap();
     let frame = Bounds(0., 0., 600_000., 400_000.);
     let outline = rectangle(frame);
-    let continents = Continents { land: vec![] };
+    let continents = Continents {
+        land: vec![],
+        ..Default::default()
+    };
     let terrain = flat_terrain(frame, continents.clone(), vec![]);
     let natural = NaturalRegions {
         regions: vec![plain_region("steppe", frame, 0.)],
@@ -422,7 +429,10 @@ fn river_route_follows_meander_and_overland_road_places_bridge_and_pass() {
         radius: 60_000.,
         height: 1_250.,
     };
-    let continents = Continents { land: vec![] };
+    let continents = Continents {
+        land: vec![],
+        ..Default::default()
+    };
     let terrain = flat_terrain(frame, continents.clone(), vec![ridge_anchor]);
     let natural = NaturalRegions {
         regions: vec![plain_region("valley", frame, 0.)],
@@ -602,6 +612,7 @@ fn sea_lane_rounds_headland_and_short_strait_is_ferry() {
             make_lm("east", east_shore),
             make_lm("isle", island),
         ],
+        ..Default::default()
     };
     let terrain = flat_terrain(frame, continents.clone(), vec![]);
     let natural = NaturalRegions {
@@ -720,7 +731,10 @@ fn controls_move_classes_monotonically_and_region_inheritance_deduplicates() {
     let k = NativeGeos::new(0.001).unwrap();
     let frame = Bounds(0., 0., 600_000., 400_000.);
     let outline = rectangle(frame);
-    let continents = Continents { land: vec![] };
+    let continents = Continents {
+        land: vec![],
+        ..Default::default()
+    };
     let terrain = flat_terrain(frame, continents.clone(), vec![]);
     let natural = NaturalRegions {
         regions: vec![plain_region("plain", frame, 0.)],
@@ -872,7 +886,10 @@ fn seam_split_multilinestring_river_and_unpublished_creek_spawn_zero_phantom_bri
     let k = NativeGeos::new(0.001).unwrap();
     let frame = Bounds(0., 0., 600_000., 400_000.);
     let outline = rectangle(frame);
-    let continents = Continents { land: vec![] };
+    let continents = Continents {
+        land: vec![],
+        ..Default::default()
+    };
     let terrain = flat_terrain(frame, continents.clone(), vec![]);
     let natural = NaturalRegions {
         regions: vec![plain_region("midland", frame, 0.)],

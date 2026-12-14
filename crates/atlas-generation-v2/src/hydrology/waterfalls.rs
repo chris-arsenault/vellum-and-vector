@@ -2718,6 +2718,7 @@ mod tests {
                     geometry: cover.clone(),
                     pinned: false,
                 })],
+                ..Default::default()
             });
             let structure = std::sync::Arc::new(crate::structure::Structure {
                 provinces: vec![std::sync::Arc::new(crate::structure::Province {

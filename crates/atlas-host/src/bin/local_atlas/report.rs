@@ -541,7 +541,7 @@ pub fn report(server: &Server, reference: &MapRef, directory: &Path) -> io::Resu
                 has_refined_approach = true;
             }
             things.extend(drawn(&feature, real_scale));
-            if matches!(feature.kind.as_str(), "outcrop" | "ledge") {
+            if feature.kind == "outcrop" {
                 exposures.push((feature.kind, feature.geometry));
             }
         })?;

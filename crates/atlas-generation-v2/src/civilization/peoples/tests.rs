@@ -131,6 +131,7 @@ fn unpeopled_ground_stays_empty_and_lands_do_not_overlap() {
     let frame = Bounds(0., 0., 4_000_000., 1_200_000.);
     let continents = Continents {
         land: vec![landmass("cont", Bounds(0., 0., 4_000_000., 1_200_000.))],
+        ..Default::default()
     };
     let natural = NaturalRegions {
         regions: vec![
@@ -244,6 +245,7 @@ fn isolationist_heartland_stays_pure_and_open_frontier_reaches_further() {
     let frame = Bounds(0., 0., 1_100_000., 800_000.);
     let continents = Continents {
         land: vec![landmass("cont", frame)],
+        ..Default::default()
     };
     let natural = NaturalRegions {
         regions: vec![
@@ -360,6 +362,7 @@ fn familiar_zero_synthesizes_emergent_folks_and_diversity_scales_rural_homelands
     let frame = Bounds(0., 0., 2_000_000., 1_000_000.);
     let continents = Continents {
         land: vec![landmass("cont", frame)],
+        ..Default::default()
     };
     let mut regions = vec![];
     for gx in 0..4 {
@@ -456,6 +459,7 @@ fn three_culture_sea_port_crystallizes_blend_and_common_tongue() {
     let frame = Bounds(0., 0., 1_800_000., 1_200_000.);
     let continents = Continents {
         land: vec![landmass("cont", frame)],
+        ..Default::default()
     };
     let natural = NaturalRegions {
         regions: vec![
@@ -573,6 +577,7 @@ fn spreading_faith_crosses_borders_syncretizes_and_schisms_causally() {
     let frame = Bounds(0., 0., 1_400_000., 900_000.);
     let continents = Continents {
         land: vec![landmass("cont", frame)],
+        ..Default::default()
     };
     let natural = NaturalRegions {
         regions: vec![
@@ -698,6 +703,7 @@ fn spreading_faith_crosses_borders_syncretizes_and_schisms_causally() {
     let sub_frame = Bounds(0., 0., 1_100_000., 1_000_000.);
     let sub_cont = Continents {
         land: vec![landmass("sub", sub_frame)],
+        ..Default::default()
     };
     let sub_inputs = CultureInputs {
         frame: sub_frame,
@@ -738,6 +744,7 @@ fn ridge_terrain(frame: Bounds, mountain_box: Bounds) -> crate::elevation::Terra
         roughness: 0.,
         continents: Arc::new(Continents {
             land: vec![landmass("inland", pad)],
+            ..Default::default()
         }),
         structure: Arc::new(Structure {
             provinces: vec![],

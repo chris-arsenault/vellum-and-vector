@@ -118,6 +118,7 @@ impl ProvisionFixture {
                 geometry: rectangle(land_b),
                 pinned: false,
             })],
+            ..Default::default()
         };
         let natural = NaturalRegions {
             regions: vec![

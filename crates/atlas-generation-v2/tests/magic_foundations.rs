@@ -70,7 +70,10 @@ fn terrain() -> Terrain {
         belt_width: None,
         seed: 372,
         roughness: 0.25,
-        continents: Arc::new(Continents { land: vec![land] }),
+        continents: Arc::new(Continents {
+            land: vec![land],
+            ..Default::default()
+        }),
         structure: Arc::new(Structure {
             provinces,
             belts: vec![],

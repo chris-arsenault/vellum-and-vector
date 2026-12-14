@@ -1167,6 +1167,7 @@ impl Terrain {
                     ));
                 }
                 Shape::Range
+                | Shape::Hill
                 | Shape::FoldBelt
                 | Shape::Valley
                 | Shape::RiftFloor
@@ -1463,7 +1464,7 @@ impl Evaluator<'_> {
             if f.pinned && h != 0. {
                 pin = Some(base + h);
             }
-            if matches!(f.kind, Shape::CinderCone | Shape::Crater) {
+            if matches!(f.kind, Shape::CinderCone | Shape::Crater | Shape::Outcrop) {
                 parasitic_crest = parasitic_crest.max(h);
             } else {
                 crest = crest.max(h);
@@ -1492,7 +1493,7 @@ impl Evaluator<'_> {
             }
             let f = &self.source.forms.forms[i];
             let h = f.sample_profile(p, &self.ridges[i], fidelity);
-            if matches!(f.kind, Shape::CinderCone | Shape::Crater) {
+            if matches!(f.kind, Shape::CinderCone | Shape::Crater | Shape::Outcrop) {
                 parasitic_crest = parasitic_crest.max(h);
             } else {
                 crest = crest.max(h);
@@ -1917,6 +1918,7 @@ mod tests {
                     geometry: land_poly.clone(),
                     pinned: false,
                 })],
+                ..Default::default()
             }),
             structure: Arc::new(Structure {
                 provinces: vec![Arc::new(Province {
@@ -2000,6 +2002,7 @@ mod tests {
                         geometry: original_land.clone(),
                         pinned: false,
                     })],
+                    ..Default::default()
                 })),
                 SurfaceChange::Reshaping(Arc::new(reshaping)),
             ],
@@ -2021,6 +2024,7 @@ mod tests {
                     geometry: effective_poly,
                     pinned: false,
                 })],
+                ..Default::default()
             }),
             structure: Arc::new(Structure {
                 provinces: vec![Arc::new(Province {
@@ -2078,6 +2082,7 @@ mod tests {
                     pinned: false,
                 }),
             ],
+            ..Default::default()
         });
         let structure = Arc::new(Structure {
             provinces: vec![

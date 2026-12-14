@@ -498,7 +498,7 @@ impl Stage<'_> {
         let s = self.settings;
         let pins = &s.instructions;
         let mut continents = if pins.adopted_coasts.is_some() {
-            Continents { land: vec![] }
+            Continents::default()
         } else if let Some(p) = self.parent {
             let parent = p.land()?;
             let ctx = self.scale_context()?;
@@ -644,21 +644,110 @@ impl Stage<'_> {
                     .map(|w| rock_src.in_chart(k, self.frame, w, false))
                     .transpose()?;
                 let active_rock = rock_shifted.as_ref().unwrap_or(rock_src);
-                let parent_volcanics = if let Some(p) = self.parent {
+                let local_clipped_rock = if s.local.is_some() {
+                    let tile_m = 16_000.0_f64;
+                    let tx0 = (self.frame.0 / tile_m).floor() * tile_m;
+                    let ty0 = (self.frame.1 / tile_m).floor() * tile_m;
+                    let tx1 = ((self.frame.2 / tile_m).ceil() * tile_m).max(tx0 + tile_m);
+                    let ty1 = ((self.frame.3 / tile_m).ceil() * tile_m).max(ty0 + tile_m);
+                    let clip_box = Bounds(tx0, ty0, tx1, ty1);
+                    let mut clipped_provs = Vec::new();
+                    for p in &active_rock.provinces {
+                        if p.crust.item().marine {
+                            clipped_provs.push(p.clone());
+                            continue;
+                        }
+                        if let Some(geom) = k
+                            .clip_by_rect(&p.geometry, clip_box)?
+                            .and_then(atlas_map::regions::polygon)
+                        {
+                            let area = k.area(&geom)?;
+                            if area > 0. {
+                                let tile_tag = [
+                                    (tx0 as i64).to_le_bytes().as_slice(),
+                                    (ty0 as i64).to_le_bytes().as_slice(),
+                                ]
+                                .concat();
+                                let mut sub = (**p).clone();
+                                if geom != p.geometry {
+                                    sub.id = Id::v5(p.id, &tile_tag);
+                                    sub.center = crate::spatial::xy(k.interior_position(&geom)?);
+                                    sub.length = area.sqrt();
+                                    sub.geometry = geom;
+                                }
+                                clipped_provs.push(Arc::new(sub));
+                            }
+                        }
+                    }
+                    Some(Structure {
+                        provinces: clipped_provs,
+                        belts: active_rock.belts.clone(),
+                    })
+                } else {
+                    None
+                };
+                let effective_rock = local_clipped_rock.as_ref().unwrap_or(active_rock);
+                let parent_forms_shifted = if let Some(p) = self.parent {
                     let pf = p.forms()?;
                     let shifted = world_coords
                         .width()
                         .map(|w| pf.in_chart(self.frame, w, false));
-                    Some(shifted.as_ref().unwrap_or(pf).volcanics.clone())
+                    Some(shifted.unwrap_or_else(|| (**pf).clone()))
                 } else {
                     None
                 };
-                forms.resolve_volcanics(crate::landforms::VolcanicContext {
+                let protected: Vec<([f64; 2], f64)> = self
+                    .parent
+                    .map(|p| {
+                        p.terrain().map(|t| {
+                            t.anchors
+                                .iter()
+                                .map(|a| (a.point, a.radius))
+                                .collect::<Vec<_>>()
+                        })
+                    })
+                    .transpose()?
+                    .unwrap_or_default()
+                    .into_iter()
+                    .chain(pins.heights.iter().map(|a| (a.point, a.radius)))
+                    .collect();
+                let ref_prom = if s.local.is_some() {
+                    4.0
+                } else {
+                    FormControls::default().prominence
+                };
+                forms.resolve_orogens(crate::landforms::OrogenContext {
                     kernel: k,
-                    structure: active_rock,
+                    structure: effective_rock,
+                    world: world_coords,
                     coasts: Some(&coasts),
                     boundary: boundary.as_ref(),
-                    parent: parent_volcanics.as_ref(),
+                    parent: parent_forms_shifted.as_ref().map(|pf| &pf.orogens),
+                    scale: ctx,
+                    seed,
+                    controls: s.landforms,
+                    has_parent: self.parent.is_some(),
+                })?;
+                forms.resolve_escarpments(crate::landforms::EscarpmentContext {
+                    kernel: k,
+                    structure: effective_rock,
+                    world: world_coords,
+                    coasts: Some(&coasts),
+                    boundary: boundary.as_ref(),
+                    parent: parent_forms_shifted.as_ref().map(|pf| &pf.escarpments),
+                    scale: ctx,
+                    seed,
+                    controls: s.landforms,
+                    reference_prominence: ref_prom,
+                    protected_points: &protected,
+                    has_parent: self.parent.is_some(),
+                })?;
+                forms.resolve_volcanics(crate::landforms::VolcanicContext {
+                    kernel: k,
+                    structure: effective_rock,
+                    coasts: Some(&coasts),
+                    boundary: boundary.as_ref(),
+                    parent: parent_forms_shifted.as_ref().map(|pf| &pf.volcanics),
                     scale: ctx,
                     seed,
                     controls: s.landforms,

@@ -98,6 +98,7 @@ impl TestWorld {
                 landmass("island-m", island_m.clone()),
                 landmass("cont-b", cont_b),
             ],
+            ..Default::default()
         };
 
         let r0 = rect_region(

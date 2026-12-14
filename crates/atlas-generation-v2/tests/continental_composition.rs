@@ -17,6 +17,7 @@ fn mainland(bounds: Bounds) -> Continents {
             geometry: rectangle(bounds),
             pinned: true,
         })],
+        ..Default::default()
     }
 }
 
@@ -128,7 +129,10 @@ fn deep_water_has_offset_crests_transform_cuts_and_quiet_floor() {
     use atlas_generation_v2::structure::BeltKind;
     let k = NativeGeos::new(0.01).unwrap();
     let frame = Bounds(0., 0., 2_000_000., 1_000_000.);
-    let land = Arc::new(Continents { land: vec![] });
+    let land = Arc::new(Continents {
+        land: vec![],
+        ..Default::default()
+    });
     let rock = Arc::new(
         Structure::world(
             &k,
