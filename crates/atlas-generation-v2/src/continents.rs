@@ -12,7 +12,7 @@ mod breakup;
 mod coast;
 pub mod coast_form;
 mod growth;
-pub use coast::{CoastCauses, CoastContext, CoastReach, ParentCauses};
+pub use coast::{CoastCauses, CoastContext, CoastReach, ParentCauses, ShoreForms, WorldCauses};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub enum LandOrigin {
@@ -209,7 +209,7 @@ impl Continents {
         let growth::Assembled {
             continents: mut result,
             ocean,
-            triggers,
+            cell_m,
         } = growth::assemble(kernel, world, scale, seed, controls, pins)?;
         if result.land.iter().any(|p| !p.pinned) {
             breakup::islands(
@@ -229,13 +229,53 @@ impl Continents {
             seed,
             controls.roughness,
             ocean.as_ref(),
-            &triggers,
         )?;
+        result =
+            result.shaped_world(kernel, world, scale, seed, controls, ocean.as_ref(), cell_m)?;
         if world.bounds != chart.bounds {
             result.chop(kernel, chart)?;
         }
         result.adopt_in(kernel, pins, world.width())?;
         Ok(result)
+    }
+    /// The grown coasts shaped by the forms of their reaches, from the world's finest
+    /// length up to two growth cells, below which the flood does not organise them.
+    /// Straits stay open.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "World shaping reads the grown land, its frame and scale, the seed, the authored roughness, the straits and the growth cell; none derives from another"
+    )]
+    fn shaped_world(
+        &self,
+        kernel: &dyn SpatialKernel,
+        world: WorldFrame,
+        scale: Scale,
+        seed: u64,
+        controls: &CoastControls,
+        straits: Option<&Geometry>,
+        cell_m: f64,
+    ) -> Result<Self, String> {
+        let b = world.bounds;
+        let frame = world
+            .width()
+            .map_or(b, |w| Bounds(b.0 - w, b.1, b.2 + w, b.3));
+        let mut water = Vec::new();
+        if let Some(straits) = straits {
+            for poly in polygons(straits)? {
+                for (i, ring) in poly.iter().enumerate() {
+                    water.push(coast::sea_left(ring, i == 0));
+                }
+            }
+        }
+        let causes = WorldCauses { world };
+        let context = CoastContext {
+            world_seed: seed,
+            roughness: controls.roughness,
+            scale: crate::scale::ScaleContext::of(b, scale, None, false, None),
+            coarsest_m: 2. * cell_m,
+            causes: &causes,
+        };
+        self.shape_coasts(kernel, frame, None, water, seed, &context)
     }
     /// Cut grown land to the chart's latitude band; what lies beyond it is dropped.
     fn chop(&mut self, k: &dyn SpatialKernel, chart: WorldFrame) -> Result<(), String> {
@@ -383,7 +423,7 @@ impl Continents {
         let boundary = footprint
             .map(|b| crate::spatial::Boundary::new(kernel, b))
             .transpose()?;
-        self.refine_coasts(kernel, frame, boundary.as_ref(), seed, context)
+        self.shape_coasts(kernel, frame, boundary.as_ref(), Vec::new(), seed, context)
     }
     pub fn index(&self, kernel: &dyn SpatialKernel) -> Result<CoastIndex, String> {
         self.index_in(kernel, None)
@@ -519,6 +559,77 @@ impl CoastIndex {
 #[cfg(test)]
 mod coast_roughness {
     use super::*;
+
+    #[test]
+    fn world_coasts_take_their_forms_by_latitude_and_leave_straits_open() {
+        let k = atlas_gis::geometry::NativeGeos::new(0.01).unwrap();
+        let km = 1_000.;
+        // A chart from the equator to 80 degrees north: a cold mass in the north, a
+        // warm one in the south, and a strait between two blocks of the cold one.
+        let world = WorldFrame {
+            bounds: Bounds(0., 0., 600. * km, 600. * km),
+            geography: Some(crate::scale::Geography {
+                cylindrical: false,
+                south: 0.,
+                north: 80.,
+                projection: crate::scale::Projection::EvenDegrees,
+            }),
+        };
+        let block = |name: &str, x0: f64, y0: f64, x1: f64, y1: f64| {
+            Arc::new(Landmass {
+                id: Id::from_name(name),
+                origin: LandOrigin::Continental,
+                geometry: atlas_map::regions::rectangle(Bounds(x0 * km, y0 * km, x1 * km, y1 * km)),
+                pinned: false,
+                reaches: Vec::new(),
+            })
+        };
+        let grown = Continents {
+            land: vec![
+                block("north-west", 100., 420., 290., 560.),
+                block("north-east", 310., 420., 500., 560.),
+                block("south", 100., 40., 500., 180.),
+            ],
+        };
+        let strait =
+            atlas_map::regions::rectangle(Bounds(293. * km, 400. * km, 307. * km, 580. * km));
+        let shaped = grown
+            .shaped_world(
+                &k,
+                world,
+                Scale::default(),
+                4,
+                &CoastControls::default(),
+                Some(&strait),
+                20. * km,
+            )
+            .unwrap();
+        let forms = |i: usize| {
+            shaped.land[i]
+                .reaches
+                .iter()
+                .map(|r| r.form)
+                .collect::<Vec<_>>()
+        };
+        let (north, south) = ([forms(0), forms(1)].concat(), forms(2));
+        assert!(!north.is_empty() && !south.is_empty());
+        let fjords = |f: &[coast_form::CoastForm]| {
+            f.iter()
+                .filter(|&&x| x == coast_form::CoastForm::Fjord)
+                .count() as f64
+                / f.len() as f64
+        };
+        assert!(fjords(&north) > 0.5, "{north:?}");
+        assert_eq!(fjords(&south), 0., "{south:?}");
+        for (before, after) in grown.land.iter().zip(&shaped.land) {
+            let length = |g: &Geometry| k.length(&k.boundary(g).unwrap().unwrap()).unwrap();
+            assert!(length(&after.geometry) > 1.2 * length(&before.geometry));
+            let wet = k
+                .intersection_areas(&strait, std::slice::from_ref(&after.geometry))
+                .unwrap();
+            assert!(wet[0] < 1., "{} m2 of land in the strait", wet[0]);
+        }
+    }
 
     #[test]
     fn lobe_roughness_changes_the_silhouette_across_rolls() {

@@ -32,8 +32,8 @@ const REACH_SPREAD: f64 = 0.4;
 pub trait CoastCauses {
     /// Degrees from the equator at `p`, where the map lies on a globe.
     fn latitude(&self, p: Point) -> Option<f64>;
-    /// The parent's ground height at `p`, in metres.
-    fn height(&self, p: Point) -> Result<f64, String>;
+    /// The ground height at `p` in metres, where it is known.
+    fn height(&self, p: Point) -> Result<Option<f64>, String>;
     /// The bearing the parent's rock grain runs along at `p`, if it has one.
     fn grain(&self, p: Point) -> Result<Option<f64>, String>;
 }
@@ -52,26 +52,69 @@ impl CoastCauses for ParentCauses<'_> {
         let g = self.world.geography?;
         Some(g.latitude(self.world.bounds, p[1]).abs())
     }
-    fn height(&self, p: Point) -> Result<f64, String> {
-        self.terrain.height(p, self.fidelity)
+    fn height(&self, p: Point) -> Result<Option<f64>, String> {
+        self.terrain.height(p, self.fidelity).map(Some)
     }
     fn grain(&self, p: Point) -> Result<Option<f64>, String> {
         Ok(self.locator.at(p)?.map(|i| self.provinces[i].bearing))
     }
 }
 
-/// What a region's coasts are refined with.
+/// The causes a world's coasts are drawn for, before its rock and relief exist.
+pub struct WorldCauses {
+    pub world: WorldFrame,
+}
+impl CoastCauses for WorldCauses {
+    fn latitude(&self, p: Point) -> Option<f64> {
+        let g = self.world.geography?;
+        Some(g.latitude(self.world.bounds, p[1]).abs())
+    }
+    fn height(&self, _: Point) -> Result<Option<f64>, String> {
+        Ok(None)
+    }
+    fn grain(&self, _: Point) -> Result<Option<f64>, String> {
+        Ok(None)
+    }
+}
+
+/// What coasts are shaped with.
 pub struct CoastContext<'a> {
-    /// The world's seed: reaches are drawn from it and the identity of their landmass,
-    /// so every region refined from one world cuts and draws its coasts alike.
-    pub world_seed: i32,
+    /// The seed reaches are drawn from, with the identity of their landmass, so every
+    /// region refined with one seed cuts and draws a coast alike.
+    pub world_seed: u64,
     /// The authored coast roughness: how strongly forms show; the default shows them as
     /// written.
     pub roughness: f64,
     pub scale: ScaleContext,
-    /// The finest length the parent shows here: the region adds only what is finer.
-    pub parent_finest_m: f64,
+    /// The longest length coasts are shaped at. What is longer is kept as given: for a
+    /// region, the finest length its parent shows; for a world, what its growth made.
+    pub coarsest_m: f64,
     pub causes: &'a dyn CoastCauses,
+}
+
+/// The reaches of a set of landmasses, indexed to find the form a point's shore takes.
+pub struct ShoreForms {
+    index: Segments,
+    lowland: Vec<f64>,
+}
+impl ShoreForms {
+    pub fn of(land: &Continents) -> Self {
+        let reaches: Vec<&CoastReach> = land.land.iter().flat_map(|m| &m.reaches).collect();
+        Self {
+            index: Segments::of(reaches.iter().map(|r| (&r.course[..], false))),
+            lowland: reaches.iter().map(|r| r.form.item().lowland).collect(),
+        }
+    }
+    /// How far the lowland ramp of the shore nearest `p` reaches, as a multiple of a
+    /// plain shore's; one where no reach lies within `reach`.
+    pub fn lowland(&self, p: Point, start: f64, reach: f64) -> f64 {
+        if self.lowland.is_empty() {
+            return 1.;
+        }
+        self.index
+            .nearest_widening(p, start, reach, |_| false)
+            .map_or(1., |(_, s)| self.lowland[s.owner])
+    }
 }
 
 /// A stretch of one landmass's coast with one form, and the causes it was drawn for.
@@ -176,6 +219,14 @@ fn land_left(ring: &[Position], outer: bool) -> Vec<Point> {
     points
 }
 
+/// A water ring as a fence: land stays outside an outer ring and inside a hole.
+pub(super) fn sea_left(ring: &[Position], outer: bool) -> Fence {
+    Fence {
+        points: land_left(ring, !outer),
+        closed: true,
+    }
+}
+
 fn closed(points: &[Point]) -> Vec<Position> {
     let mut ring: Vec<Position> = points.iter().map(|p| Position::XY(*p)).collect();
     if let Some(&first) = ring.first() {
@@ -265,19 +316,25 @@ struct Drawn {
 }
 
 impl Continents {
-    /// The parent's coastlines refined for a region inside `frame` and, if given, its
-    /// irregular `boundary`.
-    pub(super) fn refine_coasts(
+    /// These coastlines shaped inside `frame` and, if given, its irregular `boundary`,
+    /// each reach by its form, between the scale's finest length and `coarsest_m`.
+    /// Nothing crosses `fixed`: water and land that must stay as they are.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Shaping reads the frame, its footprint, the fixed water and land, the map's own field seed and the reaches' context; none derives from another"
+    )]
+    pub(super) fn shape_coasts(
         &self,
         kernel: &dyn SpatialKernel,
         frame: Bounds,
         boundary: Option<&Boundary>,
+        fixed: Vec<Fence>,
         seed: u64,
         cx: &CoastContext<'_>,
     ) -> Result<Self, String> {
         let finest = cx.scale.finest_m.max(8.);
         let spacing = finest / 2.;
-        let coarsest = cx.parent_finest_m.max(4. * finest);
+        let coarsest = cx.coarsest_m.max(4. * finest);
         let inside = |p: Point| -> Result<bool, String> {
             Ok(match boundary {
                 Some(b) => b.inside_distance(p)? > spacing,
@@ -291,6 +348,7 @@ impl Continents {
             frame.3 + coarsest,
         );
         let mut fences = fences(frame, boundary)?;
+        fences.extend(fixed);
         let mut lines: Vec<Line> = Vec::new();
         for (m, mass) in self.land.iter().enumerate() {
             if !crate::spatial::intersects(kernel.bounds(&mass.geometry)?, frame) {
@@ -353,7 +411,7 @@ impl Continents {
                                 to,
                                 character: &characters[d.reach.form as usize],
                                 realization: Realization::new(
-                                    Chance::named(cx.world_seed, "coast.reach.character")
+                                    Chance::for_seed(cx.world_seed, "coast.reach.character")
                                         .about(&d.reach.id.to_bytes()),
                                 ),
                                 grain: d.grain,
@@ -383,7 +441,7 @@ impl Continents {
     fn draw_reaches(&self, l: &Line, cx: &CoastContext<'_>) -> Result<Vec<Drawn>, String> {
         let mass = &self.land[l.place.mass];
         let parents = ParentReaches::of(mass);
-        let chance = Chance::named(cx.world_seed, "coast.reach")
+        let chance = Chance::for_seed(cx.world_seed, "coast.reach")
             .about(&mass.id.to_bytes())
             .nth(l.place.part as i32)
             .about(&(l.place.ring as u32).to_le_bytes());
@@ -402,18 +460,20 @@ impl Continents {
                     .any(|shift| to + shift > a && from + shift < b)
             })
         };
-        let cuts = reaches_along(l.total, REACH_SPAN * cx.parent_finest_m, chance);
+        let cuts = reaches_along(l.total, REACH_SPAN * cx.coarsest_m, chance);
         for (i, &(from, to)) in cuts.iter().enumerate() {
             if !in_region(from, to) {
                 continue;
             }
             let (mid, inland) = l.at((from + to) / 2.);
             let behind = |d: f64| [mid[0] + inland[0] * d, mid[1] + inland[1] * d];
-            let mut relief: f64 = 0.;
+            let mut relief: Option<f64> = None;
             for d in [1., 2., 4.] {
-                relief = relief.max(cx.causes.height(behind(d * cx.parent_finest_m))?);
+                if let Some(h) = cx.causes.height(behind(d * cx.coarsest_m))? {
+                    relief = Some(relief.map_or(h, |r: f64| r.max(h)));
+                }
             }
-            let parent = parents.nearest(mid, cx.parent_finest_m);
+            let parent = parents.nearest(mid, cx.coarsest_m);
             let cause = CoastGround {
                 latitude: cx.causes.latitude(mid),
                 relief_m: relief,
@@ -435,7 +495,7 @@ impl Continents {
             out.push(Drawn {
                 from,
                 to,
-                grain: cx.causes.grain(behind(cx.parent_finest_m))?,
+                grain: cx.causes.grain(behind(cx.coarsest_m))?,
                 reach: CoastReach {
                     id,
                     form: item.entry.key,
@@ -629,8 +689,8 @@ mod tests {
         fn latitude(&self, _: Point) -> Option<f64> {
             Some(self.latitude)
         }
-        fn height(&self, _: Point) -> Result<f64, String> {
-            Ok(self.relief)
+        fn height(&self, _: Point) -> Result<Option<f64>, String> {
+            Ok(Some(self.relief))
         }
         fn grain(&self, _: Point) -> Result<Option<f64>, String> {
             Ok(Some(0.3))
@@ -666,7 +726,7 @@ mod tests {
             world_seed: 11,
             roughness: CoastControls::default().roughness,
             scale: ScaleContext::of(frame, scale, None, true, Some(2_000.)),
-            parent_finest_m: 2_000.,
+            coarsest_m: 2_000.,
             causes,
         };
         let k = NativeGeos::new(0.01).unwrap();
@@ -713,13 +773,13 @@ mod tests {
     }
 
     /// The forms drawn for every reach of the mainland's whole coast.
-    fn drawn_forms(causes: &Plain, world_seed: i32) -> Vec<CoastForm> {
+    fn drawn_forms(causes: &Plain, world_seed: u64) -> Vec<CoastForm> {
         let parent = mainland();
         let context = CoastContext {
             world_seed,
             roughness: CoastControls::default().roughness,
             scale: ScaleContext::of(FRAME, Scale::default(), None, true, Some(2_000.)),
-            parent_finest_m: 2_000.,
+            coarsest_m: 2_000.,
             causes,
         };
         let ring = land_left(&polygons(&parent.land[0].geometry).unwrap()[0][0], true);

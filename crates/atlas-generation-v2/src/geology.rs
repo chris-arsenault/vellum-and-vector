@@ -513,10 +513,10 @@ impl Stage<'_> {
                 fidelity: parent_finest_m,
             };
             let context = crate::continents::CoastContext {
-                world_seed: s.seed,
+                world_seed: s.seed as u64,
                 roughness: s.coasts.roughness,
                 scale: self.scale_context()?,
-                parent_finest_m,
+                coarsest_m: parent_finest_m,
                 causes: &causes,
             };
             let images = world

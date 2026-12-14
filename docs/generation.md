@@ -729,7 +729,7 @@ Draft, Standard and Fine set base physical sampling distance and default dyadic 
 
 `Terrain::detail` builds a `2:1`-balanced quadtree `DetailMap` over the frame (`depth 0..=log₂ M ≤ 5`) whose octave trigger bands narrow proportionally to `base_m / 2^k`, keeping feature refinement `O(M)` along 1D coasts, straits, terrane sutures, fault traces, scarps, crater rims, glacier margins and river channels:
 
-- **Continents and structure** separate straits in physical metres and refine jagged shores, fjords, island rims and `2:1`-graded terrane contacts across `1..=log₂ M` dyadic passes while locking macro block ownership so continent and province layout remain coherent across quality tiers.
+- **Continents and structure** separate straits in physical metres and refine island rims and `2:1`-graded terrane contacts across `1..=log₂ M` dyadic passes while locking macro block ownership so continent and province layout remain coherent across quality tiers.
 - **Elevation and surface tiles** unlock fine `Evaluator` octaves down to `detail.at(p)` inside trigger bands (covering coastlines, terrane contacts, tectonic belts, all topographic landforms, glaciers and rivers) while keeping quiet interiors textured down to `base_m / min(M, 4)` so background hills stay natural on upscaled rasters. Published uniform World and Region GeoTIFF rasters upscale by `M×` up to a `≤ 3,400 px` long-side cap while vector features, `Surface` queries, hydrology, `forming` and regional captures retain full `M×` precision.
 - **Place forming** (`forming::Edge::of_detail`, `FieldTracer`, `level`/`band`, and `form`/`form_by_seed`) subdivides crossed contour and tolled interface squares dyadically inside `DetailMap` trigger bands with canonical shared-edge profiles, so language families, magical crafts, ecology and civilization processes pass `&Terrain` / `&DetailMap` and manage zero resolution scalars.
 
@@ -751,10 +751,8 @@ Draft, Standard and Fine set base physical sampling distance and default dyadic 
    panhandles. A block is no broader than the open water about it allows; the rest
    of its area runs along a longer spine. Area lost to blocks or arms with no room
    becomes further arms. A warp bends the plan so arms hook and blocks lean.
-   Regional variation in metres adds embayments and promontories. A regional
-   character field divides the coast into smooth and jagged reaches; Roughness sets
-   the jagged share. Jagged reaches carry a rough displacement in metres down to the
-   growth cell.
+   Regional variation in metres adds embayments and promontories. The coast's
+   finer character comes from its reaches' forms (step 3).
 
    The front takes the most favourable free cell until it has its share. It stops
    once its best remaining ground lies well outside its plan, and the share it could
@@ -778,9 +776,27 @@ Draft, Standard and Fine set base physical sampling distance and default dyadic 
    ocean wider at one end between conjugate shores, where the map and other land
    leave room. Interior cuts can enclose a sea or open into a bay.
    Shelf islands follow a particular mainland reach. Independent
-   oceanic tracks have emergent heads and submerged continuations. Shore
-   refinement samples a shared displacement field along the whole coast in
-   metres, then checks the resulting polygon components, holes and neighbours.
+   oceanic tracks have emergent heads and submerged continuations. A shared
+   broad meander bends the whole coast, then the polygon components, holes and
+   neighbours are checked.
+
+   Each coastline is then cut into reaches from its first point, and each reach
+   draws a form from the coast-form catalogue (`continents/coast_form.rs`) for its
+   latitude and its margin's origin: fjord coasts at high latitudes, barrier coasts
+   on low ones, headland-and-bay coasts between. The reach is shaped by its form's
+   organisation from the world's finest length up to two growth cells, below which
+   the flood does not organise the shore: inlets, capes and detached islands, each by
+   physical size ([process noise](process-noise.md)). Straits and pinned land stay as
+   they are. Reaches are recorded on their landmass and published as coast-reach
+   features with their form and cause. Elevation reads the nearest reach's form for
+   how far the shore's lowland reaches inland, so a fjord coast rises close behind
+   the water and a barrier coast lies before a plain.
+
+   A refined region cuts its parent's coastlines into reaches the same way, draws
+   each among the finer forms of the parent reach it lies on, weighed also by the
+   relief behind the shore, and shapes it inside a fence along the region's edge
+   between its own finest length and the parent's. The coast leaves the region where
+   the parent's did, and neighbouring landmasses never meet.
 4. **Divide and route the crust.** Geological structure partitions the margins
    and interiors, reserves inactive rock and cuts bands along the local strike.
    Activity selects which traces carry deformation. Offshore it partitions

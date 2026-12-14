@@ -560,6 +560,7 @@ pub struct Evaluator<'a> {
     boundary: Option<crate::spatial::Boundary>,
     source: Terrain,
     coasts: CoastIndex,
+    shore_forms: crate::continents::ShoreForms,
     small_islands: Vec<(Bounds, std::rc::Rc<dyn atlas_map::spatial::AreaMask>, f64)>,
     belts: Option<BeltRelief>,
     province_field: ProvinceField,
@@ -1265,6 +1266,7 @@ impl Terrain {
         detail: crate::detail::DetailMap,
     ) -> Result<Evaluator<'a>, String> {
         let coasts = self.continents.index_in(kernel, Some(self.coordinates()))?;
+        let shore_forms = crate::continents::ShoreForms::of(&self.continents);
         let small_limit = self.wavelength * 0.08;
         let mut small_islands = Vec::new();
         for mass in &self.continents.land {
@@ -1380,6 +1382,7 @@ impl Terrain {
                 .transpose()?,
             source: self,
             coasts,
+            shore_forms,
             small_islands,
             province_field,
             envelopes,
@@ -1617,10 +1620,12 @@ impl Evaluator<'_> {
             },
         ))
     }
-    /// How far the shore's lowland ramp reaches inland: a cliffed coast rises within a
-    /// few kilometres, a coastal plain spreads tens of kilometres, and small coastal
-    /// islands cap their ramp to their own width (strictly inside their exact polygon
-    /// mask so no rectangular bounding-box seam appears).
+    /// How far the shore's lowland ramp reaches inland: the form of the nearest coast
+    /// reach sets it, so a fjord or cliffed coast rises within a few kilometres and a
+    /// barrier coast lies before a plain tens of kilometres wide; it wanders about that
+    /// along the shore. Small coastal islands cap their ramp to their own width
+    /// (strictly inside their exact polygon mask so no rectangular bounding-box seam
+    /// appears).
     fn shore_reach(&self, p: Point, distance: f64, fidelity: f64) -> Result<f64, String> {
         let terrain = &self.source;
         let wander = terrain.band(
@@ -1629,7 +1634,11 @@ impl Evaluator<'_> {
             terrain.wavelength * 0.12,
             fidelity,
         );
-        let mut reach = terrain.wavelength * 0.02 * (1.6 * wander).exp();
+        let plain = terrain.wavelength * 0.02;
+        let lowland =
+            self.shore_forms
+                .lowland(p, distance.abs().max(plain), distance.abs() + 4. * plain);
+        let mut reach = plain * lowland * (0.8 * wander).exp();
         if distance > 0. && !self.small_islands.is_empty() {
             let mut pt_geom = None;
             for (b, mask, width) in &self.small_islands {
@@ -1946,6 +1955,95 @@ mod tests {
         assert!(
             quiet_16x > inside_1x * 1.05,
             "16x quiet interior ({quiet_16x:.2}) should retain intermediate hill texture over 1x ({inside_1x:.2})"
+        );
+    }
+
+    #[test]
+    fn a_fjord_shore_rises_close_behind_the_water_and_a_barrier_shore_lies_before_a_plain() {
+        use crate::continents::coast_form::{CoastForm, CoastGround, Margin};
+        let k = NativeGeos::new(0.01).unwrap();
+        let frame = Bounds(0., 0., 400_000., 400_000.);
+        let land_poly = rectangle(Bounds(40_000., 40_000., 360_000., 360_000.));
+        let reach = |name: &str, form, x: f64| crate::continents::CoastReach {
+            id: Id::from_name(name),
+            form,
+            parent: None,
+            cause: CoastGround {
+                latitude: None,
+                relief_m: None,
+                margin: Margin::Continental,
+                parent: None,
+            },
+            course: vec![[x, 40_000.], [x, 360_000.]],
+        };
+        let terrain = |west, east| Terrain {
+            earthworks: vec![],
+            geography: None,
+            sampling_metres: Some(4_000.),
+            adaptive_multiplier: Some(1),
+            constructed: true,
+            local: false,
+            frame,
+            footprint: None,
+            wavelength: 200_000.,
+            belt_width: None,
+            seed: 33,
+            roughness: 0.75,
+            continents: Arc::new(Continents {
+                land: vec![Arc::new(Landmass {
+                    id: Id::from_name("land"),
+                    origin: Default::default(),
+                    geometry: land_poly.clone(),
+                    pinned: false,
+                    reaches: vec![reach("west", west, 40_000.), reach("east", east, 360_000.)],
+                })],
+            }),
+            structure: Arc::new(Structure {
+                provinces: vec![Arc::new(Province {
+                    id: Id::from_name("prov"),
+                    parent: Id::from_name("land"),
+                    pinned: false,
+                    geometry: land_poly.clone(),
+                    center: [200_000., 200_000.],
+                    crust: Crust::Metamorphic,
+                    bearing: 0.2,
+                    length: 150_000.,
+                    corridors: Default::default(),
+                })],
+                belts: vec![],
+            }),
+            forms: Arc::new(Landforms::default()),
+            anchors: vec![],
+            grades: vec![],
+            parent: None,
+            baked_parent: None,
+        };
+        // The share of the inland ground reached 3 km behind each shore, over its length.
+        let risen = |ev: &Evaluator<'_>, x: f64, inland: f64| {
+            (0..30)
+                .map(|i| {
+                    let y = 60_000. + f64::from(i) * 9_000.;
+                    let near = ev.height([x, y], 1_000.).unwrap();
+                    let far = ev.height([inland, y], 1_000.).unwrap();
+                    (near / far.max(1.)).clamp(0., 2.)
+                })
+                .sum::<f64>()
+                / 30.
+        };
+        let shores = |west, east| {
+            let t = terrain(west, east);
+            let ev = t.evaluator(&k).unwrap();
+            (risen(&ev, 43_000., 70_000.), risen(&ev, 357_000., 330_000.))
+        };
+        let (fjord, barrier) = shores(CoastForm::Fjord, CoastForm::BarrierAndLagoon);
+        assert!(
+            fjord > barrier + 0.25,
+            "fjord {fjord:.2} barrier {barrier:.2}"
+        );
+        let (barrier, fjord) = shores(CoastForm::BarrierAndLagoon, CoastForm::Fjord);
+        assert!(
+            fjord > barrier + 0.25,
+            "swapped: fjord {fjord:.2} barrier {barrier:.2}"
         );
     }
 

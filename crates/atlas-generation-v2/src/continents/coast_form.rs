@@ -112,6 +112,10 @@ pub struct CoastFormFacts {
     pub spread: f64,
     /// From nought to one: how far a reach's traits rise and fall together.
     pub coupling: f64,
+    /// How far the shore's lowland ramp reaches inland, as a multiple of a plain
+    /// shore's: steep-walled coasts rise close behind the water, barrier coasts lie
+    /// before a broad coastal plain.
+    pub lowland: f64,
     /// The forms a finer sub-reach of this form takes.
     pub children: &'static [Share],
     pub favour: Favour,
@@ -154,8 +158,9 @@ pub enum Margin {
 pub struct CoastGround {
     /// Degrees from the equator, where the map lies on a globe.
     pub latitude: Option<f64>,
-    /// The height the ground reaches close behind the shore, in metres.
-    pub relief_m: f64,
+    /// The height the ground reaches close behind the shore, in metres, where the
+    /// ground is known: a world's coasts are drawn before its relief.
+    pub relief_m: Option<f64>,
     pub margin: Margin,
     /// The form of the coarser reach this one refines, if there is one.
     pub parent: Option<CoastForm>,
@@ -164,7 +169,7 @@ impl Inputs for CoastGround {
     fn typical() -> Self {
         Self {
             latitude: Some(50.),
-            relief_m: 300.,
+            relief_m: Some(300.),
             margin: Margin::Continental,
             parent: None,
         }
@@ -259,7 +264,8 @@ impl Weighed<CoastGround> for CoastFormFacts {
         let parent = g
             .parent
             .map_or(1., |p| p.item().child_weight(self.entry.key));
-        latitude * ramp(f.relief, g.relief_m.max(0.)) * margin * parent
+        let relief = g.relief_m.map_or(1., |r| ramp(f.relief, r.max(0.)));
+        latitude * relief * margin * parent
     }
 }
 
@@ -318,6 +324,7 @@ pub static COAST_FORMS: Catalogue<CoastFormFacts> = Catalogue {
             },
             spread: 0.3,
             coupling: 0.6,
+            lowland: 0.25,
             children: &[
                 Share {
                     form: CoastForm::Fjord,
@@ -382,6 +389,7 @@ pub static COAST_FORMS: Catalogue<CoastFormFacts> = Catalogue {
             },
             spread: 0.3,
             coupling: 0.6,
+            lowland: 0.5,
             children: &[
                 Share {
                     form: CoastForm::HeadlandAndBay,
@@ -446,6 +454,7 @@ pub static COAST_FORMS: Catalogue<CoastFormFacts> = Catalogue {
             },
             spread: 0.3,
             coupling: 0.6,
+            lowland: 3.,
             children: &[
                 Share {
                     form: CoastForm::HeadlandAndBay,
@@ -492,7 +501,7 @@ mod tests {
         let odds = |latitude: f64, relief_m: f64| {
             let ground = CoastGround {
                 latitude: Some(latitude),
-                relief_m,
+                relief_m: Some(relief_m),
                 margin: Margin::Rifted,
                 parent: None,
             };
@@ -515,7 +524,7 @@ mod tests {
     fn a_parent_reach_limits_its_sub_reaches_to_its_children() {
         let ground = CoastGround {
             latitude: Some(65.),
-            relief_m: 1_000.,
+            relief_m: Some(1_000.),
             margin: Margin::Continental,
             parent: Some(CoastForm::BarrierAndLagoon),
         };

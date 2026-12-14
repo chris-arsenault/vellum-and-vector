@@ -3,7 +3,7 @@
 //! noise that bends and roughens all of them. Growth floods the plan's field from the
 //! core; the flood alone decides how much land there is.
 use super::*;
-use crate::chance::{Noise, Patches, Stride, Walker, Warp, Whims};
+use crate::chance::{Noise, Stride, Walker, Warp, Whims};
 
 /// A tapered capsule about a segment, in metres from the continent's core.
 #[derive(Clone, Copy, Debug)]
@@ -38,18 +38,6 @@ impl Limb {
     }
 }
 
-/// How the coast of a body is roughened. Smooth reaches keep only the broad form;
-/// jagged reaches carry a rough fractal displacement down to the growth cell.
-pub(super) struct Coast {
-    /// Patches of the coast ranked for jaggedness; the lowest `jagged` share is rough.
-    pub character: Patches,
-    pub jagged: f64,
-    /// Displacement in metres of a jagged and of a smooth reach.
-    pub rough: f64,
-    pub smooth: f64,
-    pub detail: Fractal,
-}
-
 pub(super) struct Body {
     pub limbs: Vec<Limb>,
     /// Bends every limb by up to `bend` metres so axes hook and blocks lean.
@@ -58,13 +46,12 @@ pub(super) struct Body {
     /// Regional variation of the body's edge in metres, read as a share of the local
     /// half-width.
     pub form: Noise,
-    pub coast: Coast,
-    pub cell: f64,
 }
 
 impl Body {
     /// How favourable a point is for this continent: zero on the skeleton, about minus
-    /// one at the nominal edge, shifted by the broad form and the local coast.
+    /// one at the nominal edge, shifted by the broad form. Its coast is shaped after
+    /// growth by the forms of its reaches.
     pub fn score(&self, world: WorldFrame, core: Point, p: Point) -> f64 {
         let east = world.sample(p, |x| self.warp.east.signed(x));
         let north = world.sample(p, |x| self.warp.north.signed(x));
@@ -72,18 +59,13 @@ impl Body {
             world.dx(p[0] - core[0]) + self.bend * east,
             p[1] - core[1] + self.bend * north,
         ];
-        let (reach, width) = self
+        let reach = self
             .limbs
             .iter()
-            .map(|l| l.reach(q))
-            .min_by(|a, b| a.0.total_cmp(&b.0))
-            .unwrap_or((f64::INFINITY, 1.));
+            .map(|l| l.reach(q).0)
+            .fold(f64::INFINITY, f64::min);
         let form = world.sample(p, |x| self.form.signed(x));
-        let jag = self.jaggedness(world, p);
-        let amplitude =
-            (self.coast.smooth + (self.coast.rough - self.coast.smooth) * jag).min(0.6 * width);
-        let detail = world.sample(p, |x| self.coast.detail.sample(x, self.cell)) / DETAIL_SPREAD;
-        -reach - amplitude * detail / width + 0.7 * form
+        -reach + 0.7 * form
     }
     /// The skeleton's reach at a point, unbent and unroughened: under one inside the
     /// body's nominal outline. Other continents keep their plans out of it.
@@ -93,31 +75,6 @@ impl Body {
             .iter()
             .map(|l| l.reach(q).0)
             .fold(f64::INFINITY, f64::min)
-    }
-    /// From nought on a smooth reach to one on a jagged reach, with a short transition.
-    pub fn jaggedness(&self, world: WorldFrame, p: Point) -> f64 {
-        let rank = world.sample(p, |x| self.coast.character.rank(x));
-        crate::spatial::smooth(((self.coast.jagged - rank) / 0.08 * 0.5 + 0.5).clamp(0., 1.))
-    }
-    /// High-frequency coastal displacement in metres between `coarse_m` and `finest_m`:
-    /// zero on smooth reaches, full `rough` fractal residual on jagged reaches.
-    pub fn fine_shore_shift(
-        &self,
-        world: WorldFrame,
-        p: Point,
-        coarse_m: f64,
-        finest_m: f64,
-    ) -> f64 {
-        if finest_m >= coarse_m * 0.95 {
-            return 0.;
-        }
-        let jag = self.jaggedness(world, p);
-        if jag <= 0.02 {
-            return 0.;
-        }
-        let fine = world.sample(p, |x| self.coast.detail.sample(x, finest_m));
-        let coarse = world.sample(p, |x| self.coast.detail.sample(x, coarse_m));
-        jag * self.coast.rough * (fine - coarse) / DETAIL_SPREAD
     }
 }
 
@@ -167,7 +124,6 @@ pub(super) fn plan(
     area: f64,
     roll: Chance,
     cell: f64,
-    roughness: f64,
     ground: impl Fn(Point) -> Option<f64>,
 ) -> Body {
     let absolute = |q: Point| [core[0] + q[0], core[1] + q[1]];
@@ -284,9 +240,6 @@ pub(super) fn plan(
     }
     let main = blocks.first().map_or(area.sqrt(), |b| b.width);
     let extent = (area / std::f64::consts::PI).sqrt();
-    // Drowned valleys, fjords and skerries have a physical reach in metres whatever the
-    // size of the continent they cut; a narrow limb limits them in `Body::score`.
-    let rough = roll.between([52., 0.], [60_000., 180_000.]).max(1.5 * cell);
     Body {
         limbs,
         warp: Warp::new([roll.nth(30), roll.nth(31)], extent * 0.9, 3),
@@ -296,23 +249,11 @@ pub(super) fn plan(
         form: roll
             .nth(40)
             .noise(roll.between([5., 8.], [140_000., 320_000.]), 3),
-        coast: Coast {
-            character: Patches::of(
-                roll.nth(50)
-                    .noise(roll.between([51., 0.], [400_000., 1_200_000.]), 2),
-            ),
-            jagged: 0.12 + 0.6 * roughness,
-            rough,
-            smooth: 0.015 * main,
-            detail: detail(roll.nth(41), rough * 3.),
-        },
-        cell,
     }
 }
 
 /// A rough fractal from `length` down to 250 m. Sampling at the local detail drops
-/// the octaves finer than the cell, so a finer partition adds bends to the same coast
-/// without weakening the broader ones.
+/// the octaves finer than the cell.
 pub(super) fn detail(chance: Chance, length: f64) -> Fractal {
     let octaves = ((length / 250.).log2().ceil().max(0.) as usize + 1).min(16);
     Fractal::new(chance, length, octaves, 2., 0.5, FractalShape::Fbm)

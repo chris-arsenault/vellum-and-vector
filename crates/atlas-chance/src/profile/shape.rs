@@ -55,7 +55,8 @@ pub struct Course<'a> {
 pub struct Setting {
     /// The shortest length shaped, in metres; points are kept half this far apart.
     pub finest: f64,
-    /// The longest length shaped, in metres, which is left as it was given.
+    /// The longest length shaped, in metres. The line keeps its course above it; below
+    /// it the line as given carries only its sampling, which is settled before shaping.
     pub coarsest: f64,
     /// Metres over which neighbouring stretches blend.
     pub blend: f64,
@@ -138,6 +139,7 @@ pub fn shape(courses: &[Course<'_>], fences: &[Fence], setting: &Setting) -> Sha
         base,
         fences,
     };
+    context.settle(&mut rings);
     let mut k = 1;
     loop {
         let lambda = setting.coarsest / f64::from(1u32 << k.min(30));
@@ -712,11 +714,81 @@ impl Context<'_, '_> {
                     .collect(),
             );
         }
+        self.apply(rings, &moves, (lambda / self.spacing).ceil() as isize);
+    }
+
+    /// Settle each line below the coarsest length: the corners and kinks of its sampling
+    /// are no organisation of the coast, so the line follows its course smoothed along
+    /// its length. Open lines keep their ends; a loop too short to hold the coarsest
+    /// length settles over a third of its own radius, so it keeps its size. No point
+    /// moves past half its distance to another line, so nothing is passed over whole.
+    fn settle(&self, rings: &mut [Ring]) {
+        let widest = self.setting.coarsest / 6.;
+        let reach = (3. * widest / self.spacing).ceil() as isize;
+        let others = Occupied::of(rings, self.fences).standing;
+        let moves: Vec<Vec<Point>> = rings
+            .iter()
+            .enumerate()
+            .map(|(r, ring)| {
+                let n = ring.points.len() as isize;
+                let measure = Measure::of(ring);
+                let sigma = if ring.closed {
+                    widest.min(measure.total / (6. * PI))
+                } else {
+                    widest
+                };
+                (0..n)
+                    .map(|i| {
+                        let mut sum = [0., 0.];
+                        let mut weight = 0.;
+                        let s = measure.arcs[i as usize];
+                        for j in i - reach..=i + reach {
+                            let q = if ring.closed {
+                                j.rem_euclid(n)
+                            } else if (0..n).contains(&j) {
+                                j
+                            } else {
+                                continue;
+                            } as usize;
+                            let gap = measure.apart(s, measure.arcs[q]);
+                            let w = (-0.5 * (gap / sigma).powi(2)).exp();
+                            sum = [
+                                sum[0] + w * ring.points[q][0],
+                                sum[1] + w * ring.points[q][1],
+                            ];
+                            weight += w;
+                        }
+                        let p = ring.points[i as usize];
+                        let ends = if ring.closed {
+                            1.
+                        } else {
+                            smooth(s.min(measure.total - s) / self.setting.coarsest)
+                        };
+                        let d = [
+                            (sum[0] / weight - p[0]) * ends,
+                            (sum[1] / weight - p[1]) * ends,
+                        ];
+                        let length = d[0].hypot(d[1]);
+                        let room = others
+                            .nearest(p, 2. * length, |s| s.owner == r)
+                            .map_or(f64::INFINITY, |(gap, _)| gap / 2.);
+                        let keep = if length > room { room / length } else { 1. };
+                        [d[0] * keep, d[1] * keep]
+                    })
+                    .collect()
+            })
+            .collect();
+        self.apply(rings, &moves, reach);
+    }
+
+    /// Move each line's points by `moves`, withholding a move over `reach` points about
+    /// wherever it would make lines cross or cross a fence.
+    fn apply(&self, rings: &mut [Ring], moves: &[Vec<Point>], reach: isize) {
         let mut scale: Vec<Vec<f64>> = rings.iter().map(|r| vec![1.; r.points.len()]).collect();
         let moved = |scale: &[Vec<f64>]| -> Vec<Vec<Point>> {
             rings
                 .iter()
-                .zip(&moves)
+                .zip(moves)
                 .zip(scale)
                 .map(|((r, m), s)| {
                     r.points
@@ -730,9 +802,8 @@ impl Context<'_, '_> {
         };
         // Where a swing would make lines cross, it is halved over a wavelength about the
         // crossing, then halved again, then withheld; only the segments it touched are
-        // tested again. Each pass withholds more, and the lines before this octave did not
+        // tested again. Each pass withholds more, and the lines before the move did not
         // cross, so the passes end with lines that do not cross.
-        let reach = (lambda / self.spacing).ceil() as isize;
         let mut check: Option<Vec<(usize, usize)>> = None;
         for pass in 0..64 {
             let candidate = moved(&scale);
@@ -819,15 +890,13 @@ impl Context<'_, '_> {
                     if s >= measure.total {
                         break;
                     }
-                    let (c, t, home) = measure.at(ring, s);
+                    let (_, _, home) = measure.at(ring, s);
                     self.weights(ring.course, home, &mut weights);
                     if draw.unit([1., 0.]) >= weights[j] {
                         continue;
                     }
                     let length = lambda * (draw.unit([2., 0.]) - 0.5).exp2();
-                    let sea = [t[1], -t[0]];
-                    let offset = d.offset.at(length) * length + length / 2.;
-                    let centre = [c[0] + sea[0] * offset, c[1] + sea[1] * offset];
+                    let offset = d.offset.at(length) * length;
                     let parallel = d.parallel.at(length).clamp(0., 1.);
                     let along = d.spread.at(length) * length;
                     let across = along * (1. - parallel);
@@ -846,15 +915,25 @@ impl Context<'_, '_> {
                     for m in 0..members {
                         let member = draw.about(&(m as u32).to_le_bytes());
                         let (a, b) = (member.bell([7., 0.]), member.bell([8., 0.]));
-                        let pos = [
-                            centre[0] + t[0] * along * a + sea[0] * across * b,
-                            centre[1] + t[1] * along * a + sea[1] * across * b,
-                        ];
                         let long = length * (member.unit([9., 0.]) - 0.5).exp2();
                         let wide = long / d.elongation.at(length).max(1.);
-                        let theta = t[1].atan2(t[0])
-                            + (1. - parallel) * FRAC_PI_2 * member.signed([10., 0.]);
+                        // A member keeps to its own stretch of shore, and to the shore's
+                        // run over its length rather than the bends finer than it.
+                        let at = s + along * a;
+                        let (c, _, home) = measure.at(ring, at);
+                        let (before, _, _) = measure.at(ring, at - long / 2.);
+                        let (after, _, _) = measure.at(ring, at + long / 2.);
+                        let t = direction(before, after);
+                        let sea = [t[1], -t[0]];
+                        let along_shore = t[1].atan2(t[0]);
+                        let theta =
+                            along_shore + (1. - parallel) * FRAC_PI_2 * member.signed([10., 0.]);
                         let theta = follow(theta, st.grain, d.grain.at(length));
+                        // Each body stands clear of the shore by its own extent across it.
+                        let turn = theta - along_shore;
+                        let reach_out = (turn.sin().abs() * long + turn.cos().abs() * wide) / 2.;
+                        let out = offset + reach_out + across * b.abs();
+                        let pos = [c[0] + sea[0] * out, c[1] + sea[1] * out];
                         let outline = ellipse(pos, long, wide, theta, self.spacing);
                         let reach = 2. * (offset + length + 3. * along);
                         if occupied
@@ -1154,6 +1233,47 @@ mod tests {
     }
 
     #[test]
+    fn the_sampling_below_the_band_leaves_no_corners() {
+        // A staircase with steps at half the coarsest length, as a grid of cells leaves,
+        // shaped by a smooth character: its right-angled corners are no coast.
+        let step = setting(1).coarsest / 2.;
+        let mut stairs = vec![[0., 0.]];
+        for i in 0..16 {
+            let [x, y] = stairs[stairs.len() - 1];
+            stairs.push(if i % 2 == 0 {
+                [x + step, y]
+            } else {
+                [x, y - step]
+            });
+        }
+        let line = &run_on(stairs, false, &rough(0., 0.), 1).courses[0];
+        // The sharpest turn between chords a tenth of the coarsest length long, away from
+        // the ends, which an open line keeps.
+        let chord = step / 5.;
+        let (first, last) = (line[0], line[line.len() - 1]);
+        let mut points: Vec<Point> = Vec::new();
+        for &p in line {
+            if distance(p, first).min(distance(p, last)) < 2. * step {
+                continue;
+            }
+            if points.last().is_none_or(|&q| distance(p, q) >= chord) {
+                points.push(p);
+            }
+        }
+        assert!(points.len() > 20, "{}", points.len());
+        let sharpest = points
+            .windows(3)
+            .map(|w| {
+                let (a, b) = (direction(w[0], w[1]), direction(w[1], w[2]));
+                (a[0] * b[1] - a[1] * b[0])
+                    .atan2(a[0] * b[0] + a[1] * b[1])
+                    .abs()
+            })
+            .fold(0., f64::max);
+        assert!(sharpest < 0.6, "sharpest turn {sharpest}");
+    }
+
+    #[test]
     fn one_character_shows_different_organisation_in_different_bands() {
         let banded = |fine: f64, coarse: f64| Character {
             roughness: Roughness {
@@ -1319,6 +1439,72 @@ mod tests {
         };
         let (coupled, free) = (correlation(1.), correlation(0.));
         assert!(coupled > 0.5 && coupled > free + 0.3, "{coupled} vs {free}");
+    }
+
+    #[test]
+    fn barrier_bodies_lie_along_a_rough_shore_close_off_it() {
+        // A roughened shore, straight and curving: its local bends turn every short
+        // segment, but a barrier island follows the shore's run over its own length,
+        // where it stands, however far along the shore its cluster spreads.
+        let radius = 12_000.;
+        let bend: Vec<Point> = (0..=40)
+            .map(|i| {
+                let a = -1.4 + 2.8 * f64::from(i) / 40.;
+                [radius * a.cos(), radius * a.sin()]
+            })
+            .collect();
+        barriers_follow(line(), |p| (0., -p[1]));
+        barriers_follow(bend, |p| {
+            (p[1].atan2(p[0]) + FRAC_PI_2, p[0].hypot(p[1]) - radius)
+        });
+    }
+
+    /// Barrier bodies drawn on `shore` lie along it and close off it: `off` gives the
+    /// shore's bearing and the distance off it at a point out to sea.
+    fn barriers_follow(shore: Vec<Point>, off: impl Fn(Point) -> (f64, f64)) {
+        let character = Character {
+            detached: barrier().detached,
+            ..rough(0.12, 0.5)
+        };
+        let (mut turns, mut offsets, mut lengths) = (Vec::new(), Vec::new(), Vec::new());
+        for seed in 1..4 {
+            for body in run_on(shore.clone(), false, &character, seed).bodies {
+                let (mut a, mut b, mut far) = (body.ring[0], body.ring[0], 0.);
+                for &p in &body.ring {
+                    for &q in &body.ring {
+                        let d = distance(p, q);
+                        if d > far {
+                            (a, b, far) = (p, q, d);
+                        }
+                    }
+                }
+                let n = body.ring.len() as f64;
+                let mid = body
+                    .ring
+                    .iter()
+                    .fold([0., 0.], |m, p| [m[0] + p[0] / n, m[1] + p[1] / n]);
+                let (bearing, away) = off(mid);
+                let turn = ((b[1] - a[1]).atan2(b[0] - a[0]) - bearing).rem_euclid(PI);
+                turns.push(turn.min(PI - turn));
+                offsets.push(away.abs());
+                lengths.push(far);
+            }
+        }
+        assert!(turns.len() > 10, "{}", turns.len());
+        let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
+        let worst = turns.iter().copied().fold(0., f64::max);
+        assert!(
+            mean(&turns) < 0.2,
+            "mean turn from the shore {}",
+            mean(&turns)
+        );
+        assert!(worst < 0.6, "worst turn from the shore {worst}");
+        assert!(
+            mean(&offsets) < 0.6 * mean(&lengths),
+            "offset {} length {}",
+            mean(&offsets),
+            mean(&lengths)
+        );
     }
 
     #[test]

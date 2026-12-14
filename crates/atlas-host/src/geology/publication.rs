@@ -476,6 +476,22 @@ fn records(
                 json!({}),
             )?;
         }
+        for reach in &m.reaches {
+            let course = Geometry::LineString {
+                coordinates: reach.course.iter().map(|p| Position::XY(*p)).collect(),
+            };
+            let Some(shown) = k.clip_by_rect(&course, coords.bounds)? else {
+                continue;
+            };
+            add!(
+                reach.id,
+                "landmasses",
+                "coast-reach",
+                &shown,
+                land_owner,
+                json!({"form":reach.form,"cause":reach.cause,"parentReach":reach.parent,"landmass":m.id}),
+            )?;
+        }
     }
     let images = coords
         .width()

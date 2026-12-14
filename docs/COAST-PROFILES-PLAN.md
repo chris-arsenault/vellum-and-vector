@@ -6,7 +6,11 @@ distillation". The plan's contract and milestone acceptance live in Sulion. This
 findings, the taxonomy and the evidence. When the plan closes, the durable content moves to
 `docs/process-noise.md`, a coast-profile document and an ADR, and this file is deleted.
 
-## M0 survey: how coasts are made
+## M0 survey: how coasts were made
+
+This records the coasts that M0 measured. M2 and M3 replaced `Body.coast`, the jagged
+outline, `refine_ring`, `CoastProfile` and `coastal_islands` with coast reaches shaped by
+their forms; `docs/generation.md` describes the current mechanism.
 
 **World scale.** `Continents::at_scale` → `growth::assemble`:
 
