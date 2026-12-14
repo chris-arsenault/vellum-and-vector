@@ -914,7 +914,7 @@ guide to adding a family.
     establish further falls, cataracts and rapids on the same river. The form is a weighed draw on the rock and the river at the site
     (`CASCADE_FORMS`), and a plunge is shaped by the brink, split, incision and toe
     catalogues. Where the river has a channel surface the bed is cut to make the drop.
-    A cataract's ledges are falls of their own once a map notes them. A fall throws
+    A cataract's ledges are falls of their own once a map can part them. A fall throws
     spray further down its gorge than up it.
   - **Volcanics** (`landforms/volcanics.rs`). A volcanic province, or one a rift
     crosses, holds a share of its ground under edifices as its belt's budget, with a

@@ -133,14 +133,23 @@ impl Family for Springs {
     fn sites(&self, search: &Search<'_, TestDomain>) -> Result<Vec<Site>, String> {
         let first = ((search.at[0] - search.within_m) / SPRING_STATION_M).ceil() as i64;
         let last = ((search.at[0] + search.within_m) / SPRING_STATION_M).floor() as i64;
+        // The stations of the road as this map traces it, within the search.
+        let north = match &self.road {
+            Geometry::LineString { coordinates } => crate::spatial::xy(coordinates[0])[1],
+            _ => 0.,
+        };
         Ok((first..=last)
             .map(|n| Site {
-                point: [n as f64 * SPRING_STATION_M, 0.],
+                point: [n as f64 * SPRING_STATION_M, north],
                 anchor: CarrierAnchor::Free,
                 weight: 1.,
                 bearing_rad: 0.,
             })
             .filter(|site| (0. ..=100_000.).contains(&site.point[0]))
+            .filter(|site| {
+                (site.point[0] - search.at[0]).hypot(site.point[1] - search.at[1])
+                    <= search.within_m
+            })
             .collect())
     }
 
@@ -535,6 +544,131 @@ fn bunched_members_are_one_mark_until_a_sheet_can_part_them() {
         there(&on_town),
         there(&on_country)
     );
+}
+
+/// A spring's pools lie within it, so a sheet marks them only once it can tell them apart,
+/// however far a pool is known.
+#[test]
+fn parts_are_marked_once_a_sheet_can_tell_them_apart() {
+    let k = NativeGeos::new(0.01).unwrap();
+    let family = Springs {
+        road: road(),
+        evidence: Vec::new(),
+    };
+    // A spring 2.4 km across whose pools are each known six kilometres off.
+    let giant = || {
+        Subject::new(
+            Id::from_name("old-faithful"),
+            "spring",
+            Geometry::Point {
+                coordinates: Position::XY([40_000., 0.]),
+            },
+            TestDomain { power: 60. },
+        )
+        .with_sizes(
+            Sizes::of_extent(2_400.)
+                .with_renown(24_000.)
+                .with_parts(6_000.),
+        )
+    };
+    let pools_on = |frame: Bounds| {
+        let map = resolve(&family, &k, map_of(frame, 200.), None, vec![giant()]).unwrap();
+        map.records
+            .iter()
+            .filter(|r| r.subject.kind == "spring-pool")
+            .count()
+    };
+    // A sheet two hundred kilometres across tells apart four kilometres: more than the spring.
+    assert_eq!(pools_on(Bounds(-50_000., -100_000., 150_000., 100_000.)), 0);
+    // The country's sheet tells apart two kilometres, less than the spring is broad.
+    assert_eq!(pools_on(COUNTRY), 2);
+}
+
+/// A finer map that traces the road a little way off moves each spring to the nearest place on
+/// it, and no further than the road itself moved.
+#[test]
+fn a_feature_follows_its_carrier_by_the_least_move() {
+    let k = NativeGeos::new(0.01).unwrap();
+    let evidence = || vec![spring_line("warm-road", 400., 0.4)];
+    let coarse_family = Springs {
+        road: road(),
+        evidence: evidence(),
+    };
+    let coarse = resolve(
+        &coarse_family,
+        &k,
+        map_of(COUNTRY, 2_500.),
+        None,
+        Vec::new(),
+    )
+    .unwrap();
+    let before = springs(&coarse.records);
+    assert!(before.len() >= 3, "{} springs", before.len());
+
+    // The finer map traces the road three kilometres north: further than any spring's slack.
+    const MOVED_M: f64 = 3_000.;
+    let fine_family = Springs {
+        road: Geometry::LineString {
+            coordinates: vec![
+                Position::XY([0., MOVED_M]),
+                Position::XY([100_000., MOVED_M]),
+            ],
+        },
+        evidence: evidence(),
+    };
+    let fine = resolve(
+        &fine_family,
+        &k,
+        map_of(COUNTRY, 100.),
+        Some(&coarse.set),
+        Vec::new(),
+    )
+    .unwrap();
+    for was in before {
+        assert!(was.subject.slack_m() < MOVED_M);
+        let is = fine
+            .records
+            .iter()
+            .find(|r| r.subject.place_id == was.subject.place_id)
+            .expect("a spring the coarser map established is kept");
+        let (from, to) = (was.subject.locus_point(), is.subject.locus_point());
+        assert_eq!(
+            to[1], MOVED_M,
+            "the spring is on the road as this map traces it"
+        );
+        let moved = (to[0] - from[0]).hypot(to[1] - from[1]);
+        assert!(
+            moved <= MOVED_M + SPRING_STATION_M,
+            "moved {moved:.0} m when the road moved {MOVED_M:.0} m"
+        );
+    }
+}
+
+/// A course in two parts, as a river a lake interrupts, is read along both: a place beside the
+/// lower part is found on the lower part.
+#[test]
+fn a_course_in_parts_is_read_along_every_part() {
+    let river = Geometry::MultiLineString {
+        coordinates: vec![
+            vec![Position::XY([0., 0.]), Position::XY([10_000., 0.])],
+            vec![Position::XY([12_000., 0.]), Position::XY([20_000., 0.])],
+        ],
+    };
+    // Eighteen kilometres of river: nine tenths of the way along is on the lower part.
+    let (at, heading) = sample_line_fraction(&river, 0.9).unwrap();
+    assert!((at[0] - 18_200.).abs() < 1. && at[1] == 0., "{at:?}");
+    assert!(heading[0] > 0.99);
+    let (on, frac, off_m) = project_onto_line(&river, [18_000., 500.]).unwrap();
+    assert!((on[0] - 18_000.).abs() < 1. && (off_m - 500.).abs() < 1.);
+    assert!((frac - 16_000. / 18_000.).abs() < 1e-6, "{frac}");
+    // Nothing lies in the gap: a place there is nearest the end of a part.
+    let (_, _, off_m) = project_onto_line(&river, [11_000., 0.]).unwrap();
+    assert!((off_m - 1_000.).abs() < 1., "{off_m}");
+    // A piece of the course stops where the part it starts on stops.
+    let piece = slice_line_fraction(&river, 0.5, 0.6).unwrap();
+    let ends = crate::spatial::trace_paths(&piece);
+    let last = crate::spatial::xy(*ends[0].last().unwrap());
+    assert!((last[0] - 10_000.).abs() < 1., "{last:?}");
 }
 
 #[test]

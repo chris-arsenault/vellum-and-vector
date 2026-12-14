@@ -991,7 +991,10 @@ impl<'a, 'd> Cascades<'a, 'd> {
         };
         let mut sizes = Sizes::of_extent(extent_m).with_renown(form.renown_share * plunge.renown_m);
         if form.stepped {
-            sizes = sizes.with_parts(cascade_sizes(LEDGE_SHARE * drop_m, reach.width_m).renown_m);
+            // A ledge is known as a fall of its size is, and no further than its share of the
+            // run it stands in: a sheet marks the ledges once it can part them.
+            let ledge = cascade_sizes(LEDGE_SHARE * drop_m, reach.width_m);
+            sizes = sizes.with_parts(ledge.renown_m.min(LEDGE_SHARE * extent_m));
         }
         let assembly = if form.plunges {
             let ctx = self.context(carrier, frac, drop_m)?;
@@ -2326,6 +2329,13 @@ mod tests {
             (after.len() as f64) < 0.7 * steps,
             "the town's sheet marks {} of the river's {steps:.0} steps across it",
             after.len()
+        );
+        assert!(
+            !falls_of(&town).iter().any(|s| s
+                .relations
+                .iter()
+                .any(|r| matches!(r, SemanticRelation::PartOf { .. }))),
+            "a cataract's ledges are not marked on a sheet too broad to part them"
         );
         let spent: f64 = falls_of(&town).iter().map(|s| s.domain.drop_m).sum();
         assert!(

@@ -22,26 +22,25 @@ use atlas_map::{
 };
 use std::collections::BTreeMap;
 
-/// Sample a point and unit tangent along a polyline at normalized arc-length `frac` in `[0, 1]`.
+/// Sample a point and unit tangent along a course at normalized arc-length `frac` in `[0, 1]`.
 pub fn sample_line_fraction(line: &Geometry, frac: f64) -> Option<(Point, Point)> {
-    let stations = flatten_line_stations(line);
-    if stations.is_empty() {
-        return None;
-    }
-    if stations.len() == 1 {
-        return Some((stations[0].0, [1., 0.]));
-    }
-    let total = stations.last()?.1;
+    let parts = course_parts(line);
+    let first = parts.first()?.first()?.0;
+    let total = course_length(&parts);
     if total <= 1e-6 {
-        return Some((stations[0].0, [1., 0.]));
+        return Some((first, [1., 0.]));
     }
     let target = frac.clamp(0., 1.) * total;
-    let hi = stations
+    let part = parts
+        .iter()
+        .filter(|part| part.len() >= 2)
+        .find(|part| part.last().is_some_and(|&(_, s)| s >= target))
+        .or_else(|| parts.iter().rfind(|part| part.len() >= 2))?;
+    let hi = part
         .partition_point(|&(_, s)| s < target)
-        .clamp(1, stations.len() - 1);
-    let lo = hi - 1;
-    let (p0, s0) = stations[lo];
-    let (p1, s1) = stations[hi];
+        .clamp(1, part.len() - 1);
+    let (p0, s0) = part[hi - 1];
+    let (p1, s1) = part[hi];
     let ds = (s1 - s0).max(1e-9);
     let t = ((target - s0) / ds).clamp(0., 1.);
     let pt = [p0[0] + (p1[0] - p0[0]) * t, p0[1] + (p1[1] - p0[1]) * t];
@@ -51,18 +50,21 @@ pub fn sample_line_fraction(line: &Geometry, frac: f64) -> Option<(Point, Point)
     Some((pt, [dx / len, dy / len]))
 }
 
-/// Extract the sub-polyline spanning normalized arc-length `[start_frac, end_frac]` in `[0, 1]`.
+/// Extract the piece of a course spanning normalized arc-length `[start_frac, end_frac]` in
+/// `[0, 1]`. A piece never crosses a gap in its course: it ends where the part it starts on
+/// ends.
 pub fn slice_line_fraction(line: &Geometry, start_frac: f64, end_frac: f64) -> Option<Geometry> {
-    let stations = flatten_line_stations(line);
-    if stations.len() < 2 {
-        return None;
-    }
-    let total = stations.last()?.1;
+    let parts = course_parts(line);
+    let total = course_length(&parts);
     if total <= 1e-6 {
         return None;
     }
     let a = start_frac.clamp(0., 1.) * total;
-    let b = end_frac.clamp(start_frac.clamp(0., 1.), 1.) * total;
+    let part = parts
+        .iter()
+        .filter(|part| part.len() >= 2)
+        .find(|part| part.last().is_some_and(|&(_, s)| s >= a))?;
+    let b = (end_frac.clamp(start_frac.clamp(0., 1.), 1.) * total).min(part.last()?.1);
     if (b - a) <= 1e-4 {
         let (pt, _) = sample_line_fraction(line, start_frac)?;
         return Some(Geometry::Point {
@@ -73,7 +75,7 @@ pub fn slice_line_fraction(line: &Geometry, start_frac: f64, end_frac: f64) -> O
     let (end_pt, _) = sample_line_fraction(line, b / total)?;
     let mut coords = Vec::new();
     coords.push(Position::XY(start_pt));
-    for &(pt, s) in &stations {
+    for &(pt, s) in part {
         if s > a + 1e-4 && s < b - 1e-4 {
             coords.push(Position::XY(pt));
         }
@@ -93,13 +95,10 @@ pub fn slice_line_fraction(line: &Geometry, start_frac: f64, end_frac: f64) -> O
 
 /// Project a world-space point onto `line`, returning `(projected_point, arc_fraction, distance_m)`.
 pub fn project_onto_line(line: &Geometry, target: Point) -> Option<(Point, f64, f64)> {
-    let stations = flatten_line_stations(line);
-    if stations.len() < 2 {
-        return None;
-    }
-    let total = stations.last()?.1.max(1e-9);
+    let parts = course_parts(line);
+    let total = course_length(&parts).max(1e-9);
     let mut best: Option<(Point, f64, f64)> = None;
-    for w in stations.windows(2) {
+    for w in parts.iter().flat_map(|part| part.windows(2)) {
         let (a, s0) = w[0];
         let (b, s1) = w[1];
         let dx = b[0] - a[0];
@@ -120,22 +119,34 @@ pub fn project_onto_line(line: &Geometry, target: Point) -> Option<(Point, f64, 
     best
 }
 
-fn flatten_line_stations(line: &Geometry) -> Vec<(Point, f64)> {
-    let paths = trace_paths(line);
-    let Some(longest) = paths.into_iter().max_by_key(|p| p.len()) else {
-        return Vec::new();
-    };
-    let mut out: Vec<(Point, f64)> = Vec::with_capacity(longest.len());
-    let mut s = 0.;
-    for (idx, pos) in longest.into_iter().enumerate() {
-        let pt = xy(pos);
-        if idx > 0 {
-            let prev: Point = out[idx - 1].0;
-            s += (pt[0] - prev[0]).hypot(pt[1] - prev[1]);
-        }
-        out.push((pt, s));
-    }
-    out
+/// Every part of a course in order, each vertex with its distance along the course. A course
+/// in several parts, as a river that a lake interrupts, is measured along its parts: a gap
+/// between two parts has no length and nothing lies in it.
+fn course_parts(line: &Geometry) -> Vec<Vec<(Point, f64)>> {
+    let mut along = 0.;
+    trace_paths(line)
+        .into_iter()
+        .filter(|path| !path.is_empty())
+        .map(|path| {
+            let mut part: Vec<(Point, f64)> = Vec::with_capacity(path.len());
+            for pos in path {
+                let pt = xy(pos);
+                if let Some(&(prev, _)) = part.last() {
+                    along += (pt[0] - prev[0]).hypot(pt[1] - prev[1]);
+                }
+                part.push((pt, along));
+            }
+            part
+        })
+        .collect()
+}
+
+/// The length of a course along its parts.
+fn course_length(parts: &[Vec<(Point, f64)>]) -> f64 {
+    parts
+        .last()
+        .and_then(|part| part.last())
+        .map_or(0., |&(_, s)| s)
 }
 
 /// Spatial and 1D-course exclusion index populated by reconciled commitments before peer
@@ -606,13 +617,35 @@ impl<F: Family> Step<'_, F> {
             ))
     }
 
+    /// The site nearest the search's centre among those the family offers in the search: where
+    /// a feature goes when the slack it was left holds no site, so that it moves no further
+    /// than the ground it needs has moved.
+    fn nearest(
+        &self,
+        search: &Search<'_, F::Domain>,
+        id: Id,
+        extent_m: f64,
+    ) -> Result<Option<Site>, String> {
+        let off = |site: &Site| (site.point[0] - search.at[0]).hypot(site.point[1] - search.at[1]);
+        let clear = CLEAR_SHARE * extent_m;
+        Ok(self
+            .family
+            .sites(search)?
+            .into_iter()
+            .filter(|site| {
+                contains(self.scale.frame, site.point)
+                    && !self.occupied.blocks_other(id, site.point, clear)
+            })
+            .min_by(|a, b| off(a).total_cmp(&off(b))))
+    }
+
     /// Settle every individual on this map whose place a coarser map left more open than this
     /// map can settle. One that already has its body stays where its ground was drawn. A pinned
-    /// place is exact, so it is searched no further than that. Where
-    /// the search holds no site at all it is widened, twice as far each time, until it holds one
-    /// or covers the map: a feature a coarser map established is not dropped because the ground
-    /// it needs lies a little further off on this one. An authored feature is never searched for
-    /// beyond what its author allowed.
+    /// place is exact, so it is searched no further than that. Within the slack it was left,
+    /// chance weighs the sites. Where that slack holds no site at all, as when a finer map
+    /// traces its river a little way off, the feature goes to the nearest site there is: it is
+    /// not dropped, and it moves no further than its ground has. An authored feature is never
+    /// searched for beyond what its author allowed.
     fn settle(&mut self) -> Result<(), String> {
         let settled = settled_slack_m(self.scale);
         for at in 0..self.records.len() {
@@ -630,22 +663,21 @@ impl<F: Family> Step<'_, F> {
             } else {
                 subject.slack_m()
             };
-            let site = loop {
-                let search = Search {
-                    at: subject.locus_point(),
-                    within_m,
-                    population: None,
-                    individual: Some(subject),
-                };
-                let found = self.choose(&search, subject.place_id, subject.sizes.extent_m)?;
-                if found.is_some()
-                    || subject.authority.is_authored()
-                    || within_m >= self.scale.diagonal_m
-                {
-                    break found;
-                }
-                within_m *= 2.;
+            let mut search = Search {
+                at: subject.locus_point(),
+                within_m,
+                population: None,
+                individual: Some(subject),
             };
+            let mut site = self.choose(&search, subject.place_id, subject.sizes.extent_m)?;
+            while site.is_none()
+                && !subject.authority.is_authored()
+                && within_m < self.scale.diagonal_m
+            {
+                within_m *= 2.;
+                search.within_m = within_m;
+                site = self.nearest(&search, subject.place_id, subject.sizes.extent_m)?;
+            }
             let Some(site) = site else {
                 continue;
             };
@@ -681,8 +713,16 @@ impl<F: Family> Step<'_, F> {
                     decided.bodied = true;
                 }
             }
+            // Its parts lie within it, so a part is known no further than its whole is broad:
+            // a map holds them as individuals once it can tell them apart.
             let mut parts = Vec::new();
-            if !subject.parted && subject.sizes.part_m.is_some_and(|m| notes(self.scale, m)) {
+            let whole_m = subject.sizes.extent_m;
+            if !subject.parted
+                && subject
+                    .sizes
+                    .part_m
+                    .is_some_and(|part_m| notes(self.scale, part_m.min(whole_m)))
+            {
                 parts = self.family.parts(&subject)?;
                 subject.parted = true;
                 decided.parted = true;

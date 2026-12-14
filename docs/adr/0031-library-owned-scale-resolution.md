@@ -71,7 +71,9 @@ how its kind behaves.
    greatest of a river's falls is the greatest over about a tenth of the river, and one
    beside a greater one of its own is not marked. A sheet therefore marks only the
    members that stand apart on it, however large each is, and a flight of falls is one
-   mark until a map can part them. A
+   mark until a map can part them. The same holds for parts: they lie within their
+   whole, so a map holds them as individuals once the whole is broad enough on it to
+   tell them apart. A
    coarse map establishes the great members and stops at the first it does not note;
    neighbouring maps agree; the budget is spent once.
 4. **A family is a contract** (`Family`): the populations a map has evidence for, the
@@ -96,6 +98,9 @@ The step holds to these rules for every family:
 - A finer map moves a place only within the slack the coarser map left, and never once
   the feature has its body.
 - A part sits where its whole put it.
+- A place the slack holds no site for, as when a finer map traces a river a little way
+  off, goes to the nearest site there is.
+- A course in several parts, as a river a lake interrupts, is read along every part.
 - An authored feature stays within the tolerance its author gave.
 - A member whose form makes it less notable than its size promised, or whose ground
   would overlap a neighbour's, is not established on that map.
