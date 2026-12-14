@@ -19,7 +19,10 @@ use atlas_generation_v2::{
     climate::CLIMATE_BANDS,
     continents::{IslandSetting, ISLAND_FORMS},
     crafts::{ConfluenceSetting, LocalMagicGround, CRAFT_MEETING_FORMS, LOCAL_MAGIC_SITES},
-    ecology::{BESTIARY_SPECIES, CREATURES},
+    ecology::{
+        DepositSetting, FaunaSetting, StandSetting, BESTIARY_SPECIES, CREATURES, DEPOSIT_FORMS,
+        FAUNA_FORMS, STAND_FORMS,
+    },
     hydrology::{
         GlacierSetting, KarstSetting, LakeSetting, MouthSetting, BRINK_PLANFORMS, CASCADE_FORMS,
         FLOW_SPLITS, GLACIER_FORMS, INCISION_MODES, KARST_FORMS, LAKE_FORMS, RIVER_MOUTH_FORMS,
@@ -171,7 +174,7 @@ impl<I: CatalogueItem> Listed for Catalogue<I> {
 }
 
 /// Every catalogue with the group a reader finds it under.
-fn registry() -> [(CatalogueGroup, &'static dyn Listed); 64] {
+fn registry() -> [(CatalogueGroup, &'static dyn Listed); 67] {
     use CatalogueGroup::*;
     [
         (Ground, &ROCKS),
@@ -196,12 +199,15 @@ fn registry() -> [(CatalogueGroup, &'static dyn Listed); 64] {
         (Ground, &OROGEN_FORMS),
         (Ground, &ESCARPMENT_FORMS),
         (Ground, &ISLAND_FORMS),
+        (Ground, &DEPOSIT_FORMS),
         (Generation, &FAMILIES),
         (Generation, &MEDIA),
         (Generation, &PROCESSES),
         (Generation, &CLIMATE_BANDS),
         (Life, &CREATURES),
         (Life, &BESTIARY_SPECIES),
+        (Life, &STAND_FORMS),
+        (Life, &FAUNA_FORMS),
         (Peoples, &BASE_VOICES),
         (Peoples, &ANCESTRIES),
         (Peoples, &GOODS),
@@ -319,6 +325,9 @@ fn weighings() -> Vec<Box<dyn Weighing>> {
         weighed::<_, OrogenSetting>(&OROGEN_FORMS),
         weighed::<_, CaprockSetting>(&ESCARPMENT_FORMS),
         weighed::<_, IslandSetting>(&ISLAND_FORMS),
+        weighed::<_, DepositSetting>(&DEPOSIT_FORMS),
+        weighed::<_, StandSetting>(&STAND_FORMS),
+        weighed::<_, FaunaSetting>(&FAUNA_FORMS),
         weighed::<_, CivicGround>(&CIVIC_ORDERS),
         weighed::<_, DistrictGround>(&ECONOMIC_ROLES),
         weighed::<_, DistrictGround>(&SOCIAL_CHARACTERS),

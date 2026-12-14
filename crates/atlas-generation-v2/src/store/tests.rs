@@ -581,7 +581,10 @@ fn hydrology_and_ecology_products_slice_and_compress() {
             setting: None,
         });
     }
-    let resources = Resources { sites };
+    let resources = Resources {
+        sites,
+        ..Default::default()
+    };
     let res_key = "m/products/resources/r1.avpk";
     hem::write_resources(store.as_ref(), res_key, &resources).unwrap();
     let sliced = hem::load_resources(

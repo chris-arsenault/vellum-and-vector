@@ -26,7 +26,9 @@ use serde_json::json;
 mod bestiary;
 mod cover;
 mod danger;
+mod deposits;
 mod fauna;
+mod fauna_family;
 mod habitats;
 mod lineages;
 mod regions;
@@ -34,13 +36,18 @@ mod resources;
 mod signatures;
 mod soils;
 mod species;
+mod stands;
 pub use bestiary::{
     BestiarySpecies, BestiarySpeciesFacts, Creature, CreatureFacts, Need, Rarity, BESTIARY_SPECIES,
     CREATURES,
 };
 pub use cover::*;
 pub use danger::{Danger, Dangerous};
+pub use deposits::{
+    DepositDomain, DepositForm, DepositFormFacts, DepositSetting, DEPOSIT_FORMS,
+};
 pub use fauna::*;
+pub use fauna_family::{FaunaDomain, FaunaForm, FaunaFormFacts, FaunaSetting, FAUNA_FORMS};
 pub use habitats::*;
 pub use regions::{
     Body, BodyKind, Character, Conditions, Edge, Level, Link, NaturalRegion, NaturalRegions, Place,
@@ -49,6 +56,7 @@ pub use regions::{
 pub use resources::*;
 pub use soils::*;
 pub use species::*;
+pub use stands::{StandDomain, StandForm, StandFormFacts, StandSetting, STAND_FORMS};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Detail {
@@ -223,6 +231,19 @@ impl<'a> Domain<'a> {
     /// Metres between base terrain samples on this map.
     fn fidelity(&self) -> f64 {
         self.terrain.reading_m()
+    }
+    pub(crate) fn scale(&self) -> crate::scale::ScaleContext {
+        let spacing_m = self.fidelity();
+        let adaptive = self.terrain.adaptive_multiplier.unwrap_or(1).max(1);
+        let local_metric = matches!(self.detail, Detail::City | Detail::Street | Detail::Ground);
+        let regional = self.detail != Detail::World;
+        crate::scale::ScaleContext::from_sampling(
+            self.frame,
+            spacing_m,
+            adaptive,
+            local_metric,
+            regional,
+        )
     }
     pub(crate) fn detail_map(&self) -> &DetailMap {
         &self.detail_map

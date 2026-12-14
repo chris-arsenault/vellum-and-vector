@@ -125,6 +125,8 @@ impl Default for ResourceControls {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Resources {
     pub sites: Vec<ResourceSite>,
+    #[serde(skip)]
+    pub deposits: Box<crate::resolution::SubjectSet<super::DepositDomain>>,
 }
 pub struct HazardQuery<'a> {
     sites: &'a [ResourceSite],
@@ -155,25 +157,43 @@ impl Resources {
         })
     }
     pub fn features(&self) -> Vec<ProcessFeature> {
-        self.sites
-            .iter()
-            .filter(|s| s.drawn || s.pinned)
-            .map(|s| ProcessFeature {
+        let mut out = super::deposits::deposit_features(&self.deposits);
+        for s in &self.sites {
+            if !s.pinned || s.kind.hazard() {
+                continue;
+            }
+            if !matches!(
+                s.kind,
+                ResourceKind::MineralVein
+                    | ResourceKind::Placer
+                    | ResourceKind::Evaporite
+                    | ResourceKind::Peat
+                    | ResourceKind::Fish
+            ) {
+                continue;
+            }
+            if out.iter().any(|f| f.id == s.id) {
+                continue;
+            }
+            out.push(ProcessFeature {
                 id: s.id,
-                layer: if s.kind.hazard() {
-                    "hazards"
-                } else {
-                    "resources"
-                },
+                layer: "resources",
                 kind: class_name(s.kind),
                 geometry: s.geometry.clone(),
-                attributes: json!({"source":s.source,"grade":s.grade,"accessibility":s.access,
-                    "burialMetres":s.burial_m,"severity":s.severity,"pinned":s.pinned,
-                    "commodity":s.commodity,"species":s.species,"episodic":s.episodic,
-                    "setting":s.setting}),
+                attributes: json!({
+                    "source": s.source,
+                    "grade": s.grade,
+                    "accessibility": s.access,
+                    "burialMetres": s.burial_m,
+                    "pinned": s.pinned,
+                    "commodity": s.commodity,
+                    "species": s.species,
+                    "setting": s.setting,
+                }),
                 subject: Default::default(),
-            })
-            .collect()
+            });
+        }
+        out
     }
     pub fn generate(
         d: &Domain<'_>,
@@ -243,7 +263,22 @@ impl Resources {
         out.hazards()?;
         let mut found = out.found;
         pin_sites(d, &c.zones, &mut found)?;
-        Ok(Self { sites: found })
+        let deposits = Box::new(super::deposits::resolve_deposits(
+            super::deposits::DepositContext {
+                d,
+                scale: d.scale(),
+                seed,
+                controls: c,
+                natural,
+                soils,
+                sites: &found,
+                parent: parent.map(|p| p.deposits.as_ref()),
+            },
+        )?);
+        Ok(Self {
+            sites: found,
+            deposits,
+        })
     }
 }
 /// The map's resources as they form: what earlier processes made, the controls, and what

@@ -318,6 +318,7 @@ impl TestWorld {
                     setting: None,
                 },
             ],
+            ..Default::default()
         };
 
         // Dragon lair & dangerous country covering r3 ("dragon-wastes").

@@ -55,9 +55,11 @@ impl SoilRegion {
     }
 }
 impl Soils {
-    /// The soil lands the map draws.
+    /// Soil catenas and regions remain internal substrate products for biomes, cover,
+    /// resources, and agriculture; the retired `soils` vector layer publishes no features.
     pub fn features(&self) -> Vec<ProcessFeature> {
-        self.regions.iter().map(SoilRegion::feature).collect()
+        let _ = SoilRegion::feature;
+        Vec::new()
     }
 }
 /// The ground a map's soils form on.

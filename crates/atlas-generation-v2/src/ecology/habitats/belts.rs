@@ -304,7 +304,7 @@ impl Belting<'_> {
                 rain_mm: a.annual_mm.round(),
                 water: (site.water() * 100.).round() / 100.,
                 dry_season: (a.seasonal_contrast * 100.).round() / 100.,
-                shown: (habitat.figure() || against) && km2 >= self.natural.least_km2,
+                shown: (habitat.figure() || against) && km2 >= self.natural.least_km2 * 0.12,
             },
             scale_m: self.d.fidelity(),
             seed: id_seed(id),

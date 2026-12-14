@@ -8,9 +8,9 @@ use crate::{
     detail::DetailTrigger,
     ecology::{
         Arena, Biomes, Biota, Body, Catena, Community, Cover, CoverObject, Danger, Dangerous,
-        Fixed, Habitat, Held, Lair, Link, LoessSheet, NaturalRegion, NaturalRegions, Patch, Regime,
-        ResourceSite, Resources, Scar, Signature, SoilKind, SoilRegion, Soils, Species,
-        StandSample, Taxon, WildRange, Wildlife, Zone,
+        DepositDomain, Fixed, FaunaDomain, Habitat, Held, Lair, Link, LoessSheet, NaturalRegion,
+        NaturalRegions, Patch, Regime, ResourceSite, Resources, Scar, Signature, SoilKind,
+        SoilRegion, Soils, Species, StandDomain, StandSample, Taxon, WildRange, Wildlife, Zone,
     },
     hydrology::{
         Amendment, AuroraBinding, CascadeDomain, GlacierDomain, HydroFeature, IceGeography,
@@ -418,6 +418,8 @@ pub fn write_resources(
     r: &Resources,
 ) -> Result<ContainerKind, String> {
     SpatialSet::from_items(r.sites.clone()).write_to(store, key)?;
+    r.deposits
+        .write_beside(store, crate::resolution::FamilyKey::Deposits, key)?;
     Ok(ContainerKind::SpatialSet)
 }
 
@@ -426,12 +428,21 @@ pub fn load_resources(
     key: String,
     slice: Option<Bounds>,
 ) -> Result<Resources, String> {
+    let deposits = crate::resolution::SubjectSet::<DepositDomain>::load_beside(
+        store.clone(),
+        crate::resolution::FamilyKey::Deposits,
+        &key,
+        slice,
+    )?;
     let set = SpatialSet::<ResourceSite>::open(store, key)?;
     let sites = match slice {
         Some(b) => set.query(b)?,
         None => set.load_all()?,
     };
-    Ok(Resources { sites })
+    Ok(Resources {
+        sites,
+        deposits: Box::new(deposits),
+    })
 }
 
 // --- NaturalRegions (`SpatialSet` preserving region/body ordinal indices) ---
@@ -734,6 +745,8 @@ pub fn write_cover(store: &dyn ByteStore, key: &str, c: &Cover) -> Result<Contai
         scars_fixed_km2: c.scars_fixed_km2,
     };
     SpatialSet::from_items_with_meta(items, &meta)?.write_to(store, key)?;
+    c.stand_subjects
+        .write_beside(store, crate::resolution::FamilyKey::Stands, key)?;
     Ok(ContainerKind::SpatialSet)
 }
 
@@ -742,6 +755,12 @@ pub fn load_cover(
     key: String,
     slice: Option<Bounds>,
 ) -> Result<Cover, String> {
+    let stand_subjects = crate::resolution::SubjectSet::<StandDomain>::load_beside(
+        store.clone(),
+        crate::resolution::FamilyKey::Stands,
+        &key,
+        slice,
+    )?;
     let set = SpatialSet::<CoverEntry>::open(store, key)?;
     let meta: CoverMeta = set.meta()?;
     let items = match slice {
@@ -769,6 +788,7 @@ pub fn load_cover(
         places: meta.places,
         scars: scars.into_iter().map(|(_, s)| s).collect(),
         scars_fixed_km2: meta.scars_fixed_km2,
+        stand_subjects: Box::new(stand_subjects),
     })
 }
 
@@ -829,6 +849,8 @@ pub fn write_wildlife(
         danger: w.danger.clone(),
     };
     SpatialSet::from_items_with_meta(items, &meta)?.write_to(store, key)?;
+    w.subjects
+        .write_beside(store, crate::resolution::FamilyKey::Fauna, key)?;
     Ok(ContainerKind::SpatialSet)
 }
 
@@ -837,6 +859,12 @@ pub fn load_wildlife(
     key: String,
     slice: Option<Bounds>,
 ) -> Result<Wildlife, String> {
+    let subjects = crate::resolution::SubjectSet::<FaunaDomain>::load_beside(
+        store.clone(),
+        crate::resolution::FamilyKey::Fauna,
+        &key,
+        slice,
+    )?;
     let set = SpatialSet::<FaunaEntry>::open(store, key)?;
     let meta: FaunaMeta = set.meta()?;
     let items = match slice {
@@ -865,5 +893,6 @@ pub fn load_wildlife(
         held: meta.held,
         danger: meta.danger,
         dangerous: dangerous.into_iter().map(|(_, d)| d).collect(),
+        subjects: Box::new(subjects),
     })
 }

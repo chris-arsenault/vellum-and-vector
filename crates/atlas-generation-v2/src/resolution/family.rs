@@ -44,6 +44,12 @@ pub enum FamilyKey {
     MagicLoci,
     /// Volatile inter-craft fronts, wild zones, steam fractures, rot halos, and sealed doors.
     CraftMeetings,
+    /// Woodland, riparian gallery, wetland, and fungal stands, glade clearings, and dated disturbance scars.
+    Stands,
+    /// Herd grounds, seasonal migration corridors, coastal and wetland breeding colonies, and apex lairs.
+    Fauna,
+    /// Mineralized ore veins, alluvial placer bars, closed-basin salt fields, peat bogs, and fishing banks.
+    Deposits,
 }
 
 /// Catalogue facts for one [`FamilyKey`] in [`FAMILIES`].
@@ -57,7 +63,7 @@ pub struct FamilyFacts {
 }
 
 impl FamilyKey {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 14] = [
         Self::Cascades,
         Self::Volcanics,
         Self::Orogens,
@@ -69,6 +75,9 @@ impl FamilyKey {
         Self::Karst,
         Self::MagicLoci,
         Self::CraftMeetings,
+        Self::Stands,
+        Self::Fauna,
+        Self::Deposits,
     ];
 
     pub fn side_key(self, product_key: &str) -> String {
@@ -197,6 +206,24 @@ pub static FAMILIES: Catalogue<FamilyFacts> = Catalogue {
                 "Volatile inter-craft confluences, wild zones, steam fractures, rot halos, and sealed doors.",
             ),
             measure: "square kilometres of inter-craft strain front",
+        },
+        FamilyFacts {
+            entry: Entry::new(FamilyKey::Stands, "Stands").about(
+                "Woodland, riparian gallery, wetland, and fungal stands, interior glade clearings, and dated disturbance scars.",
+            ),
+            measure: "square kilometres of canopy, wetland, and scar stand ground",
+        },
+        FamilyFacts {
+            entry: Entry::new(FamilyKey::Fauna, "Fauna").about(
+                "Grazing herd grounds, seasonal migration corridors, coastal and wetland breeding colonies, and apex territorial lairs.",
+            ),
+            measure: "square kilometres of trophic wildlife habitat capacity",
+        },
+        FamilyFacts {
+            entry: Entry::new(FamilyKey::Deposits, "Deposits").about(
+                "Mineralized ore veins, alluvial placer gravels, closed-basin salt fields, peat bogs, and continental-shelf fishing banks.",
+            ),
+            measure: "square kilometres of prospectable mineral, organic, and marine resource ground",
         },
     ],
 };

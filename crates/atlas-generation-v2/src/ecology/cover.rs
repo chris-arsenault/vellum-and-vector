@@ -162,6 +162,9 @@ pub struct Cover {
     /// only smaller ones.
     #[serde(default)]
     pub scars_fixed_km2: f64,
+    /// Progressive multi-scale stand, gallery, wetland, glade, and scar subjects (`FamilyKey::Stands`).
+    #[serde(skip)]
+    pub stand_subjects: Box<crate::resolution::SubjectSet<super::StandDomain>>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CoverChange {
@@ -203,21 +206,47 @@ impl Cover {
         })
     }
     pub fn features(&self) -> Vec<ProcessFeature> {
-        let natural: &[Patch<StandSample>] = if self.drawn { &self.stands } else { &[] };
-        let mut out: Vec<_> = natural
-            .iter()
-            .chain(&self.overrides)
-            .map(|p| feature(p, "surface-cover", &class_name(p.value.kind)))
-            .collect();
-        out.extend(self.objects.iter().map(|o| ProcessFeature {
-            id: o.id,
-            layer: "surface-cover",
-            kind: class_name(o.kind),
-            geometry: Geometry::Point {
-                coordinates: Position::XY(o.point),
-            },
-            attributes: json!({"stand":o.stand,"crownMetres":o.crown_m,"heightMetres":o.height_m,"pinned":o.pinned}),
-            subject: Default::default(),
+        let mut out = super::stands::stand_features(&self.stand_subjects);
+        for p in &self.overrides {
+            if !p.pinned || p.source.is_some() {
+                continue;
+            }
+            let kind = match p.value.kind {
+                CoverKind::Woodland => "woodland",
+                CoverKind::Fungal => "fungal-colony",
+                CoverKind::Reeds | CoverKind::WetGround | CoverKind::Moss => "wetland",
+                CoverKind::Clearing => "clearing",
+                CoverKind::Shrub => "scrub",
+                CoverKind::Grass => "grassland",
+                CoverKind::BareRock | CoverKind::BareSoil => "desert",
+            };
+            out.push(feature(p, "biomes", kind));
+        }
+        out.extend(self.objects.iter().map(|o| {
+            let (kind, plant_form) = match o.kind {
+                ObjectKind::Tree => ("tree", "tree"),
+                ObjectKind::Mushroom => ("tree", "fungal-stalk"),
+                ObjectKind::Shrub => ("shrub", "shrub"),
+                ObjectKind::ReedClump => ("reeds", "reeds"),
+                ObjectKind::Boulder => ("boulder", "boulder"),
+                ObjectKind::Deadwood => ("log", "deadwood"),
+            };
+            ProcessFeature {
+                id: o.id,
+                layer: "objects",
+                kind: kind.into(),
+                geometry: Geometry::Point {
+                    coordinates: Position::XY(o.point),
+                },
+                attributes: json!({
+                    "stand": o.stand,
+                    "plantForm": plant_form,
+                    "crownMetres": o.crown_m,
+                    "heightMetres": o.height_m,
+                    "pinned": o.pinned,
+                }),
+                subject: Default::default(),
+            }
         }));
         out
     }
@@ -329,6 +358,18 @@ impl Cover {
             });
         }
         cover.open_corridors(d, seed);
+        cover.stand_subjects = Box::new(super::stands::resolve_stands(super::stands::StandContext {
+            d,
+            scale: d.scale(),
+            seed,
+            controls: c,
+            natural,
+            soils,
+            habitats: &biomes.places,
+            places: &cover.places,
+            scars: &cover.scars,
+            parent: parent.map(|p| p.stand_subjects.as_ref()),
+        })?);
         let pins = cover_pins(d, parent, c)?;
         cover.objects = cover.populate(d, biota, seed, pins)?;
         Ok(cover)

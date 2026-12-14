@@ -54,14 +54,15 @@ const TROPICAL_C: f64 = 18.;
 const ARID: f64 = 0.2;
 const SEMI_ARID: f64 = 0.5;
 
-/// The smallest region a map shows, in square kilometres: a world's regions are great
-/// lands a reader sees across a continent, a region's the lands within them.
-fn least(detail: Detail) -> f64 {
-    match detail {
-        Detail::World => 20_000.,
-        Detail::Region => 500.,
-        _ => 5.,
-    }
+/// Minimum area of a natural region on `d`, in square kilometres, derived continuously
+/// from the map's physical frame extent (`~20,000 km²` on a `6,000 × 3,000 km` reference
+/// world, `~1,330 km²` on a country, `~89 km²` on a province, `~1 km²` on a city).
+fn least(d: &Domain<'_>) -> f64 {
+    let width_km = ((d.frame.2 - d.frame.0).abs() / 1e3).max(0.1);
+    let height_km = ((d.frame.3 - d.frame.1).abs() / 1e3).max(0.1);
+    let area_km2 = width_km * height_km;
+    let cell_floor_km2 = (4. * d.fidelity()).powi(2) / 1e6;
+    (0.016 * area_km2.powf(0.84)).max(cell_floor_km2)
 }
 
 /// The ground's shape at a region.
@@ -220,7 +221,12 @@ fn bodies(
         let reach_m = form.width * RANGE_REACH;
         let pad = if matches!(
             form.kind,
-            Shape::Range | Shape::FoldBelt | Shape::FaultBlocks
+            Shape::Range
+                | Shape::FoldBelt
+                | Shape::FaultBlocks
+                | Shape::Volcano
+                | Shape::ShieldVolcano
+                | Shape::Caldera
         ) {
             reach_m * 1.5
         } else {
@@ -232,6 +238,10 @@ fn bodies(
             || fb.3 + pad < d.frame.1
             || d.frame.3 < fb.1 - pad
         {
+            continue;
+        }
+        let max_area_km2 = ((fb.2 - fb.0).abs() + 2. * pad) * ((fb.3 - fb.1).abs() + 2. * pad) / 1e6;
+        if max_area_km2 < least_km2 {
             continue;
         }
         if let Some((geometry, relief)) = body(k, form, feet)? {
@@ -282,13 +292,25 @@ fn body(
     feet: &Feet<'_>,
 ) -> Result<Option<(Geometry, Relief)>, String> {
     let relief = match form.kind {
-        Shape::Range | Shape::FoldBelt | Shape::FaultBlocks => Relief::Mountain,
-        Shape::Plateau | Shape::LavaPlateau => Relief::Upland,
+        Shape::Range
+        | Shape::FoldBelt
+        | Shape::FaultBlocks
+        | Shape::Volcano
+        | Shape::ShieldVolcano
+        | Shape::Caldera => Relief::Mountain,
+        Shape::Hill | Shape::Plateau | Shape::LavaPlateau | Shape::Escarpment | Shape::Mesa => {
+            Relief::Upland
+        }
         Shape::Basin => Relief::Basin,
         _ => return Ok(None),
     };
-    let geometry = if relief == Relief::Mountain {
+    let geometry = if matches!(
+        form.kind,
+        Shape::Range | Shape::FoldBelt | Shape::FaultBlocks
+    ) {
         feet.range(k, form)?
+    } else if relief == Relief::Mountain {
+        feet.range(k, form)?.or_else(|| Some(form.geometry()))
     } else {
         Some(form.geometry())
     };
@@ -381,7 +403,8 @@ impl Feet<'_> {
         else {
             return Ok(None);
         };
-        let Some(foot) = self.foot(k, &reach)? else {
+        let rise_m = (0.35 * form.height).clamp(80., FOOT_RISE_M);
+        let Some(foot) = self.foot(k, &reach, rise_m)? else {
             return Ok(None);
         };
         let above = self.tracer.above(k.bounds(&reach)?, self.height, foot)?;
@@ -391,9 +414,13 @@ impl Feet<'_> {
         }
     }
     /// The height of a range's foot: the lower quarter of the lowland along the edge of its
-    /// reach — the sea is no lowland, its shore is — and the rise that makes hills
-    /// mountains.
-    fn foot(&self, k: &dyn SpatialKernel, reach: &Geometry) -> Result<Option<f64>, String> {
+    /// reach — the sea is no lowland, its shore is — plus the landform's foot rise.
+    fn foot(
+        &self,
+        k: &dyn SpatialKernel,
+        reach: &Geometry,
+        rise_m: f64,
+    ) -> Result<Option<f64>, String> {
         let Some(rim) = k.boundary(reach)? else {
             return Ok(None);
         };
@@ -405,7 +432,7 @@ impl Feet<'_> {
             return Ok(None);
         }
         lowland.sort_by(f64::total_cmp);
-        Ok(Some(lowland[lowland.len() / 4] + FOOT_RISE_M))
+        Ok(Some(lowland[lowland.len() / 4] + rise_m))
     }
 }
 
@@ -416,12 +443,15 @@ impl NaturalRegions {
         parent: Option<&Self>,
     ) -> Result<Self, String> {
         let k = d.k;
-        let least_km2 = least(d.detail);
+        let least_km2 = least(d);
         let mut pieces = match parent {
             Some(p) => Self::inherited(d, p)?,
             None => Self::rock(d)?,
         };
-        let sizes = (least_km2, parent.map_or(f64::INFINITY, |p| p.least_km2));
+        let parent_least = parent
+            .map(|p| p.least_km2.max(least_km2 * 1.5))
+            .unwrap_or(f64::INFINITY);
+        let sizes = (least_km2, parent_least);
         let terrain = d.terrain.evaluator(k)?;
         let fidelity = d.fidelity();
         let height = |p: Point| terrain.height(p, d.detail_map().at(p));
@@ -439,15 +469,10 @@ impl NaturalRegions {
                 ..c
             })?;
         }
-        if parent.is_none() {
-            pieces = Self::climate(d, &feet.tracer, pieces)?;
-        }
-        // A refined map's regions keep within its parent's.
-        let mut parts = vec![];
-        for r in parent.map_or(&[][..], |p| &p.regions) {
-            parts.extend(areal(k, &r.geometry, &d.outline, Overlay::Intersection)?);
-        }
-        let mut regions = formed::formed(d, &pieces, &parts, least_km2)?;
+        pieces = Self::climate(d, &feet.tracer, pieces)?;
+        // Fronts pay character tolls along inherited rock/relief/climate transitions while
+        // re-contouring edges along refined terrain spurs, localized landforms, and treelines.
+        let mut regions = formed::formed(d, &pieces, &[], least_km2)?;
         // What each region holds, and which meet where.
         let water = up
             .optional::<WaterNetwork>()?
@@ -653,23 +678,7 @@ impl NaturalRegions {
         Ok(out)
     }
     pub fn features(&self) -> Vec<ProcessFeature> {
-        self.regions
-            .iter()
-            .map(|r| ProcessFeature {
-                id: r.id,
-                layer: "natural-regions",
-                kind: class_name(r.character.relief),
-                geometry: r.geometry.clone(),
-                attributes: json!({
-                    "warmth": r.character.warmth,
-                    "wetness": r.character.wetness,
-                    "crust": r.character.crust,
-                    "share": r.share,
-                    "areaKm2": r.area_km2,
-                }),
-                subject: Default::default(),
-            })
-            .collect()
+        Vec::new()
     }
     /// The region each of `points` lies in, by its place in `regions`.
     pub fn of_points(
@@ -811,25 +820,33 @@ fn split(
     let Some(inside) = areal(k, &p.geometry, g, Overlay::Intersection)? else {
         return Ok(vec![p]);
     };
+    let Some(outside) = areal(k, &p.geometry, g, Overlay::Difference)? else {
+        return Ok(vec![p]);
+    };
     let c = p.character();
-    let outside = areal(k, &p.geometry, g, Overlay::Difference)?;
-    let mut out = vec![];
-    for g in [Some(inside), outside]
-        .into_iter()
-        .flatten()
-        .flat_map(parts)
-    {
+    let kept = p.kept;
+    let mut parts_with_area = vec![];
+    for g in [inside, outside].into_iter().flat_map(parts) {
         let km2 = k.area(&g)? / 1e6;
         if km2 > 0. {
-            out.push(Piece {
-                geometry: g,
-                km2,
-                made_of: vec![(c, km2)],
-                kept: None,
-            });
+            parts_with_area.push((g, km2));
         }
     }
-    Ok(out)
+    let largest = parts_with_area
+        .iter()
+        .enumerate()
+        .max_by(|a, b| a.1 .1.total_cmp(&b.1 .1))
+        .map(|(i, _)| i);
+    Ok(parts_with_area
+        .into_iter()
+        .enumerate()
+        .map(|(i, (geometry, km2))| Piece {
+            geometry,
+            km2,
+            made_of: vec![(c, km2)],
+            kept: if Some(i) == largest { kept } else { None },
+        })
+        .collect())
 }
 /// The area parts of an overlay of two areas; lines and points either leaves are dropped.
 fn areal(

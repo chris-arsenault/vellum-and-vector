@@ -438,6 +438,7 @@ fn placer_and_quarry_excavate_and_clear_cover_while_vein_mine_stays_underground(
                 vein_geom,
             ),
         ],
+        ..Default::default()
     };
     let fx = TestFixture {
         resources,

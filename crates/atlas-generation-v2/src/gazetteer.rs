@@ -57,7 +57,6 @@ pub enum Class {
     Grounds,
     Rookery,
     Lair,
-    Grove,
     Current,
     Settlement,
     Realm,
@@ -67,8 +66,6 @@ pub enum Class {
     WildZone,
     Ward,
     BarrowHeath,
-    /// Broad ground of a soil that matters: black earth, a moor, a salt flat.
-    SoilLand,
 }
 impl Class {
     /// Metres within which records of this class join into one place; none where each
@@ -87,10 +84,10 @@ impl Class {
     fn published_as(self) -> (&'static str, &'static str) {
         match self {
             Self::Range => ("geology", "range"),
-            Self::Forest => ("biomes", "forest-region"),
-            Self::Desert => ("biomes", "desert-region"),
-            Self::Marsh => ("biomes", "marsh-region"),
-            Self::Fungal => ("biomes", "fungal-region"),
+            Self::Forest => ("biomes", "woodland"),
+            Self::Desert => ("biomes", "desert"),
+            Self::Marsh => ("biomes", "wetland"),
+            Self::Fungal => ("biomes", "fungal-forest"),
             _ => ("places", "place"),
         }
     }
@@ -130,7 +127,6 @@ impl Class {
             "grounds" => Some(Self::Grounds),
             "rookery" => Some(Self::Rookery),
             "lair" => Some(Self::Lair),
-            "grove" => Some(Self::Grove),
             "current" => Some(Self::Current),
             "settlement" => Some(Self::Settlement),
             "realm" => Some(Self::Realm),
@@ -140,7 +136,6 @@ impl Class {
             "wildzone" => Some(Self::WildZone),
             "ward" => Some(Self::Ward),
             "barrowheath" => Some(Self::BarrowHeath),
-            "soilland" => Some(Self::SoilLand),
             _ => None,
         }
     }
@@ -207,20 +202,15 @@ pub fn treatment(layer: &str, kind: &str) -> Treatment {
         ("rivers", "rapids") => Mapped,
         ("rivers", "estuary") => Named(Estuary),
         ("rivers", "delta") => Named(Delta),
-        (
-            "biomes",
-            "rain-forest" | "seasonal-forest" | "needleleaf-forest" | "swamp" | "deepwood"
-            | "rime-forest" | "moss-forest" | "ember-grove",
-        ) => MappedAndNamed(Forest),
-        ("biomes", "desert" | "glass-flat" | "salt-pan") => MappedAndNamed(Desert),
-        ("biomes", "marsh" | "fen" | "bog" | "salt-marsh" | "wending-fen") => MappedAndNamed(Marsh),
+        ("biomes", "rain-forest" | "seasonal-forest" | "needleleaf-forest") => {
+            MappedAndNamed(Forest)
+        }
+        ("biomes", "desert") => MappedAndNamed(Desert),
+        ("biomes", "wetland") => MappedAndNamed(Marsh),
         ("biomes", "fungal-forest" | "fungal-mire") => MappedAndNamed(Fungal),
         ("wildlife", "herd-range") => MappedAndNamed(Grounds),
         ("wildlife", "colony") => MappedAndNamed(Rookery),
-        ("soils", "soil-landscape") => Mapped,
-        ("soils", _) => MappedAndNamed(SoilLand),
         ("wildlife", "lair") => Named(Lair),
-        ("wildlife", "grove") => Named(Grove),
         // An individual is shown on the instance it was raised from.
         ("notables", "individual") => Describes,
         // A biome region's living things, shown on the region itself; a town's trade, on

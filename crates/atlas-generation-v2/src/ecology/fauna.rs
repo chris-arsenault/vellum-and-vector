@@ -218,21 +218,29 @@ pub struct Wildlife {
     /// The dangerous country this map draws.
     #[serde(default)]
     pub dangerous: Vec<Dangerous>,
+    /// Progressive multi-scale herd-range, migration, colony, and lair subjects (`FamilyKey::Fauna`).
+    #[serde(skip)]
+    pub subjects: Box<crate::resolution::SubjectSet<super::FaunaDomain>>,
 }
 /// Share of a biome region's stations a living kind holds to be among its community.
 const COMMUNITY_SHARE: f64 = 0.05;
 /// Most living kinds a community lists.
 const COMMUNITY_KINDS: usize = 16;
 impl Wildlife {
-    /// The lairs and groves this map holds, one by one, each with its salience.
+    /// The animal lairs this map holds, one by one, each with its salience.
     pub fn instances(&self) -> Vec<crate::prominence::Instance> {
+        let resolved = super::fauna_family::fauna_instances(&self.subjects);
+        if !resolved.is_empty() {
+            return resolved;
+        }
         use crate::prominence::Instance;
         self.lairs
             .iter()
+            .filter(|l| l.holder == Kingdom::Animal)
             .map(|l| Instance {
                 id: l.id,
                 layer: "wildlife".into(),
-                kind: l.kind().into(),
+                kind: "lair".into(),
                 class: Some(l.lineage),
                 at: l.at,
                 salience: l.salience,
@@ -246,40 +254,7 @@ impl Wildlife {
                 .map(species_record)
                 .collect()
         };
-        let mut out: Vec<ProcessFeature> = self
-            .ranges
-            .iter()
-            .filter_map(|r| {
-                let sp = self.species.iter().find(|s| s.id == r.species)?;
-                Some(ProcessFeature {
-                    id: r.id,
-                    layer: "wildlife",
-                    kind: class_name(r.kind),
-                    geometry: r.geometry.clone(),
-                    attributes: json!({
-                        "abundance": r.abundance,
-                        "prey": r.prey,
-                        "species": [species_record(sp)],
-                    }),
-                    subject: Default::default(),
-                })
-            })
-            .collect();
-        out.extend(self.lairs.iter().map(|l| ProcessFeature {
-            id: l.id,
-            layer: "wildlife",
-            kind: l.kind().into(),
-            geometry: Geometry::Point {
-                coordinates: Position::XY(l.at),
-            },
-            attributes: json!({
-                "salience": l.salience,
-                "species": records(&[l.species]),
-                "prey": l.prey,
-                "favoured": l.favoured,
-            }),
-            subject: Default::default(),
-        }));
+        let mut out = super::fauna_family::fauna_features(&self.subjects, &self.species);
         out.extend(self.communities.iter().map(|c| ProcessFeature {
             id: c.id,
             layer: "wildlife",
@@ -288,18 +263,6 @@ impl Wildlife {
                 coordinates: Position::XY(c.at),
             },
             attributes: json!({"region": c.region, "species": records(&c.species)}),
-            subject: Default::default(),
-        }));
-        out.extend(self.dangerous.iter().map(|x| ProcessFeature {
-            id: x.id,
-            layer: "wildlife",
-            kind: "danger".into(),
-            geometry: x.geometry.clone(),
-            attributes: json!({
-                "species": records(&[x.species]),
-                "peril": x.peril,
-                "chance": x.how,
-            }),
             subject: Default::default(),
         }));
         out
@@ -339,14 +302,21 @@ impl Wildlife {
     fn fixing(d: &Domain<'_>, lairs: &[Lair], ranges: &[WildRange]) -> Result<Vec<Fixed>, String> {
         let mut out: Vec<Fixed> = lairs
             .iter()
+            .filter(|l| l.holder == Kingdom::Animal)
             .map(|l| Fixed {
                 id: l.id,
                 at: l.at,
-                kind: l.kind().into(),
+                kind: "lair".into(),
                 species: l.species,
             })
             .collect();
         for r in ranges {
+            if !matches!(
+                r.kind,
+                RangeKind::HerdRange | RangeKind::Colony | RangeKind::MigrationRoute
+            ) {
+                continue;
+            }
             let at = match d.k.interior_position(&r.geometry)? {
                 Position::XY(p) => p,
                 Position::XYZ([x, y, _]) => [x, y],
@@ -454,11 +424,30 @@ impl Wildlife {
         };
         let danger = menace.danger()?;
         let dangerous = menace.country(&danger)?;
+        let subjects = Box::new(super::fauna_family::resolve_fauna(
+            super::fauna_family::FaunaContext {
+                d,
+                scale: d.scale(),
+                seed,
+                controls: c,
+                natural,
+                biota,
+                ranges: &ranges,
+                lairs: &lairs,
+                held: &held,
+                parent: parent.map(|p| p.subjects.as_ref()),
+            },
+        )?);
         let mut shown: std::collections::BTreeSet<Id> =
             ranges.iter().map(|r: &WildRange| r.species).collect();
         shown.extend(dangerous.iter().map(|x| x.species));
         shown.extend(lairs.iter().map(|l| l.species));
         shown.extend(communities.iter().flat_map(|c| c.species.iter().copied()));
+        for subj in subjects.all()? {
+            if !subj.is_distribution() && !subj.domain.is_tract {
+                shown.insert(subj.domain.species);
+            }
+        }
         let mut species: Vec<Species> = biota
             .species
             .iter()
@@ -466,10 +455,28 @@ impl Wildlife {
             .cloned()
             .collect();
         species.sort_by_key(|s| s.id);
-        let fixed = match parent {
-            Some(parent) => parent.fixed.clone(),
+        let mut fixed = match parent {
+            Some(parent) => parent
+                .fixed
+                .iter()
+                .filter(|f| f.kind != "grove")
+                .cloned()
+                .collect(),
             None => Self::fixing(d, &lairs, &ranges)?,
         };
+        for subj in subjects.all()? {
+            if !subj.is_distribution()
+                && !subj.domain.is_tract
+                && !fixed.iter().any(|f| f.id == subj.place_id)
+            {
+                fixed.push(Fixed {
+                    id: subj.place_id,
+                    at: subj.locus_point(),
+                    kind: subj.kind.clone(),
+                    species: subj.domain.species,
+                });
+            }
+        }
         Ok(Self {
             ranges,
             lairs,
@@ -479,6 +486,7 @@ impl Wildlife {
             held,
             danger,
             dangerous,
+            subjects,
         })
     }
 }

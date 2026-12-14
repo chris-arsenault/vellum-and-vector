@@ -261,3 +261,164 @@ fn refugia_hold_past_regimes_on_sheltered_ground_only() {
     assert!(past(0.8).holds(h, &floor) > past(0.2).holds(h, &floor));
     assert_eq!(past(0.8).holds(h, &slope), 1.);
 }
+
+/// When a child map's refined relief raises part of a warm parent forest region above
+/// the treeline, the uplifted place switches to alpine/tundra while warm lowland retains
+/// soft continuity toward the parent forest, and published features emit bounded kinds.
+#[test]
+fn child_map_biomes_adapt_when_refined_terrain_rises_above_treeline() {
+    use crate::{
+        continents::{Continents, LandOrigin, Landmass},
+        elevation::Terrain,
+        landforms::Landforms,
+        spatial::Graph,
+        structure::{Province, Structure},
+    };
+    use atlas_gis::geometry::NativeGeos;
+    use atlas_materials::Crust;
+    use std::sync::Arc;
+
+    let k = NativeGeos::new(0.01).unwrap();
+    let frame = atlas_map::Bounds(0., 0., 20_000., 10_000.);
+    let cover = rectangle(frame);
+    let terrain = Terrain {
+        earthworks: vec![],
+        belt_width: None,
+        wavelength: 10_000.,
+        sampling_metres: Some(250.),
+        adaptive_multiplier: Some(1),
+        geography: None,
+        constructed: true,
+        local: false,
+        frame,
+        footprint: None,
+        seed: 23,
+        roughness: 0.05,
+        continents: Arc::new(Continents {
+            land: vec![Arc::new(Landmass {
+                id: Id::from_name("test-land"),
+                origin: LandOrigin::Continental,
+                geometry: cover.clone(),
+                pinned: false,
+            })],
+            ..Default::default()
+        }),
+        structure: Arc::new(Structure {
+            provinces: vec![Arc::new(Province {
+                pinned: false,
+                id: Id::from_name("test-prov"),
+                parent: Id::NIL,
+                geometry: cover.clone(),
+                center: [10_000., 5_000.],
+                crust: Crust::Shield,
+                bearing: 0.,
+                length: 20_000.,
+                corridors: Graph::default(),
+            })],
+            belts: vec![],
+        }),
+        forms: Arc::new(Landforms::default()),
+        anchors: vec![],
+        grades: vec![],
+        parent: None,
+        baked_parent: None,
+    };
+    let climate = |_: Point| Ok(site(14., 14., 1_000., 0.8, 0.2).air);
+    let d = Domain::new(
+        &k,
+        &terrain,
+        Detail::Region,
+        Lineage::of_world(23),
+        &[],
+        &climate,
+    )
+    .unwrap();
+
+    let parent_id = Id::from_name("parent-forest-region");
+    let mut lowland_reg = natural_region(0);
+    lowland_reg.id = parent_id;
+    lowland_reg.geometry = rectangle(atlas_map::Bounds(0., 0., 10_000., 10_000.));
+    let mut ridge_reg = natural_region(1);
+    ridge_reg.id = parent_id;
+    ridge_reg.geometry = rectangle(atlas_map::Bounds(10_000., 0., 20_000., 10_000.));
+    let natural = NaturalRegions {
+        regions: vec![lowland_reg, ridge_reg],
+        least_km2: 10.,
+        links: vec![],
+        bodies: vec![],
+    };
+    let parent_biomes = Biomes {
+        held: vec![(parent_id, Habitat::SeasonalForest)],
+        regions: vec![Patch {
+            id: Id::from_name("parent-patch"),
+            source: None,
+            geometry: cover,
+            value: Regime {
+                habitat: Habitat::SeasonalForest,
+                cause: RegimeCause::Trees,
+                summer_c: 21.,
+                winter_c: 7.,
+                rain_mm: 1_000.,
+                water: 1.2,
+                dry_season: 0.2,
+                shown: false,
+            },
+            scale_m: 1_000.,
+            seed: 1,
+            pinned: false,
+        }],
+        ..Default::default()
+    };
+    let c = BiomeControls::default();
+    let weighing = Weighing {
+        d: &d,
+        natural: &natural,
+        past: Past { cold: 0., wet: 0. },
+        parent: Some(&parent_biomes),
+        favoured: &[],
+        c: &c,
+    };
+    let lowland_site = site(14., 14., 1_000., 0.8, 0.2);
+    let mut alpine_site = site(-3., 14., 1_100., 0.5, 0.2);
+    alpine_site.height = 2_600.;
+    alpine_site.relief = 900.;
+    alpine_site.slope = 0.28;
+
+    let lowland_opts = weighing.options(Place::Region(0), &lowland_site).unwrap();
+    let alpine_opts = weighing.options(Place::Region(1), &alpine_site).unwrap();
+    assert!(weight(&lowland_opts, Habitat::SeasonalForest) > 0.);
+    assert_eq!(
+        weight(&alpine_opts, Habitat::SeasonalForest),
+        0.,
+        "uplifted ridge above treeline must shed the parent's warm forest: {alpine_opts:?}"
+    );
+    assert!(
+        alpine_opts
+            .iter()
+            .all(|(h, _)| matches!(h, Habitat::Alpine | Habitat::Tundra)),
+        "uplifted ridge must admit cold alpine/tundra regimes: {alpine_opts:?}"
+    );
+
+    let marsh_patch = Patch {
+        id: Id::from_name("marsh-patch"),
+        source: None,
+        geometry: rectangle(atlas_map::Bounds(0., 0., 5_000., 5_000.)),
+        value: Regime {
+            habitat: Habitat::SaltMarsh,
+            cause: RegimeCause::Waterlogged,
+            summer_c: 18.,
+            winter_c: 6.,
+            rain_mm: 900.,
+            water: 1.5,
+            dry_season: 0.2,
+            shown: true,
+        },
+        scale_m: 250.,
+        seed: 2,
+        pinned: false,
+    };
+    let f = biome_feature(&marsh_patch);
+    assert_eq!(f.layer, "biomes");
+    assert_eq!(f.kind, "wetland");
+    assert_eq!(f.attributes["wetlandKind"], "salt-marsh");
+}

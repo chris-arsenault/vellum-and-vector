@@ -278,6 +278,7 @@ impl SettlementFixture {
                 drawn: true,
                 setting: None,
             }],
+            ..Default::default()
         };
 
         let wildlife = Wildlife {

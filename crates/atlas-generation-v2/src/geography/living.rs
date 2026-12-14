@@ -242,6 +242,17 @@ pub(super) fn ecology(
                 ));
             }
         }
+        if let Some(towns) = stage.parent.and_then(Settlements::get) {
+            for town in &towns.centers {
+                local_supports.push(Support::new(
+                    town.id,
+                    SupportKind::Exclusion,
+                    town.envelope.clone(),
+                    0.,
+                    1.,
+                ));
+            }
+        }
         &local_supports
     } else {
         &cached.supports

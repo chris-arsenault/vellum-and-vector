@@ -205,12 +205,6 @@ pub static PROMINENCE: Catalogue<ProminenceFacts> = Catalogue {
             Tier::Everyday,
             [800_000., 2.0],
         ),
-        standing(
-            ("wildlife", "grove"),
-            "Grove",
-            Tier::Rare,
-            [1_500_000., 1.15],
-        ),
         standing(("wildlife", "lair"), "Lair", Tier::Rare, [1_500_000., 1.15]),
     ],
 };
@@ -380,10 +374,10 @@ mod tests {
             listed("geology", "volcano").map(|p| p.tier),
             Some(Tier::Rare)
         );
-        assert!(listed("biomes", "swamp").is_none());
-        let mut swamp = peak(2, [0., 0.], 1.);
-        (swamp.layer, swamp.kind) = ("biomes".into(), "swamp".into());
-        assert!(standing_out(&[swamp], 1.).is_empty());
+        assert!(listed("biomes", "wetland").is_none());
+        let mut wetland = peak(2, [0., 0.], 1.);
+        (wetland.layer, wetland.kind) = ("biomes".into(), "wetland".into());
+        assert!(standing_out(&[wetland], 1.).is_empty());
     }
 
     /// Two great works in the same metropolis do not mutually annihilate: the foremost

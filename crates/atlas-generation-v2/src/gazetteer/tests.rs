@@ -81,7 +81,7 @@ fn nearby_forest_patches_join_into_one_place() {
             offer(
                 2,
                 "biomes",
-                "deepwood",
+                "rain-forest",
                 Bounds(60_000., 0., 90_000., 40_000.),
             ),
             offer(
@@ -100,7 +100,7 @@ fn nearby_forest_patches_join_into_one_place() {
     assert_eq!(forests.len(), 2, "two forests, the near patches joined");
     let joined = forests
         .iter()
-        .find(|o| o.kind == "forest-region")
+        .find(|o| o.attributes.get("members").is_some())
         .expect("the near patches form one forest");
     assert_eq!(
         joined.attributes["members"].as_array().map(Vec::len),
@@ -111,7 +111,7 @@ fn nearby_forest_patches_join_into_one_place() {
     assert_eq!(
         shown
             .iter()
-            .filter(|o| o.layer == "biomes" && o.kind != "forest-region")
+            .filter(|o| o.layer == "biomes" && o.attributes.get("members").is_none())
             .count(),
         3
     );
@@ -179,7 +179,10 @@ fn biome_places_list_their_living_things_and_lairs_are_places() {
     };
     let first = shown.iter().find(|o| o.id == a.id).unwrap();
     assert_eq!(listed(first), ["oak"]);
-    let joined = shown.iter().find(|o| o.kind == "forest-region").unwrap();
+    let joined = shown
+        .iter()
+        .find(|o| o.attributes.get("members").is_some())
+        .unwrap();
     assert_eq!(listed(joined), ["oak", "elm"]);
     let lair = shown.iter().find(|o| o.kind == "lair").unwrap();
     assert_eq!(place(lair), Some("lair"));

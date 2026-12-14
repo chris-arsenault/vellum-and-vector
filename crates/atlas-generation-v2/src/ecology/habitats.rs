@@ -281,7 +281,7 @@ impl Biomes {
             .iter()
             .chain(&self.belts)
             .filter(|p| p.value.shown)
-            .map(|p| feature(p, "biomes", &class_name(p.value.habitat)))
+            .map(biome_feature)
             .collect()
     }
     pub fn generate(
@@ -337,20 +337,6 @@ impl Biomes {
             let Some(site) = &sites[n] else {
                 continue;
             };
-            // A region the parent held keeps its regime.
-            if let Place::Region(r) = place {
-                let kept = parent.and_then(|p| {
-                    p.held
-                        .iter()
-                        .find(|k| k.0 == natural.regions[r].id)
-                        .map(|k| k.1)
-                });
-                if kept.is_some() {
-                    held[n] = kept;
-                    drawn_here[n] = kept.filter(|h| !h.crafted());
-                    continue;
-                }
-            }
             // An author's required regime, where most of the place lies in its area.
             if let Some(z) = covering(k, g, &zones)? {
                 if !viable(site, c).iter().any(|o| o.0 == z.kind) && !z.kind.crafted() {
@@ -362,6 +348,8 @@ impl Biomes {
                 held[n] = Some(z.kind);
                 continue;
             }
+            // Refined terrain re-evaluates local climate, treeline, drainage, and craft media
+            // while `Weighing::options` applies `PARENT_KEEPS` soft continuity where viable.
             if let Some(h) = weighing.crafted(place, site) {
                 held[n] = Some(h);
                 continue;
@@ -407,6 +395,47 @@ impl Biomes {
         Ok(biomes)
     }
 }
+/// Maps an internal [`Habitat`] simulation regime onto the bounded `"biomes"` feature
+/// vocabulary while preserving subtype detail in attributes.
+fn biome_feature(p: &Patch<Regime>) -> ProcessFeature {
+    let h = p.value.habitat;
+    let kind = match h {
+        Habitat::RainForest => "rain-forest",
+        Habitat::SeasonalForest | Habitat::MossForest => "seasonal-forest",
+        Habitat::NeedleleafForest | Habitat::RimeForest => "needleleaf-forest",
+        Habitat::Woodland | Habitat::EmberGrove | Habitat::Deepwood => "woodland",
+        Habitat::Grassland | Habitat::ThawMeadow | Habitat::WellMeadow => "grassland",
+        Habitat::Scrub | Habitat::BarrowHeath => "scrub",
+        Habitat::CoastalHeath | Habitat::FogHeath => "coastal-heath",
+        Habitat::Desert | Habitat::SaltPan | Habitat::GlassFlat | Habitat::GlowLichenBarrens => {
+            "desert"
+        }
+        Habitat::Tundra => "tundra",
+        Habitat::Alpine => "alpine",
+        Habitat::Swamp
+        | Habitat::Marsh
+        | Habitat::Fen
+        | Habitat::Bog
+        | Habitat::SaltMarsh
+        | Habitat::WendingFen => "wetland",
+        Habitat::FungalForest => "fungal-forest",
+        Habitat::FungalMire => "fungal-mire",
+        Habitat::Shallows | Habitat::Shelf | Habitat::DeepSea | Habitat::LakeWater => "wetland",
+    };
+    let mut f = feature(p, "biomes", kind);
+    if let Some(obj) = f.attributes.as_object_mut() {
+        let raw = class_name(h);
+        obj.insert("regime".into(), json!(raw));
+        if h.wet() {
+            obj.insert("wetlandKind".into(), json!(raw));
+        }
+        if h.crafted() {
+            obj.insert("craftedRegime".into(), json!(raw));
+        }
+    }
+    f
+}
+
 /// A place in a map's list of places: its regions, then its bodies.
 fn index(natural: &NaturalRegions, place: Place) -> usize {
     match place {
@@ -471,16 +500,29 @@ impl Weighing<'_> {
         let (g, _, _) = self.natural.shape(place);
         let inherited = match self.parent {
             Some(parent) => {
-                // The parent's regime at the place's middle.
-                let p = crate::spatial::xy(k.interior_position(g)?);
-                parent
-                    .regions
-                    .iter()
-                    .find(|r| {
-                        k.covers_points(&r.geometry, &[Position::XY(p)])
-                            .is_ok_and(|c| c[0])
-                    })
-                    .map(|r| r.value.habitat)
+                // The parent's regime by shared natural-region identity or spatial cover.
+                let by_id = match place {
+                    Place::Region(r) => parent
+                        .held
+                        .iter()
+                        .find(|k| k.0 == self.natural.regions[r].id)
+                        .map(|k| k.1),
+                    Place::Body(_) => None,
+                };
+                match by_id {
+                    Some(h) => Some(h),
+                    None => {
+                        let p = crate::spatial::xy(k.interior_position(g)?);
+                        parent
+                            .regions
+                            .iter()
+                            .find(|r| {
+                                k.covers_points(&r.geometry, &[Position::XY(p)])
+                                    .is_ok_and(|c| c[0])
+                            })
+                            .map(|r| r.value.habitat)
+                    }
+                }
             }
             None => None,
         };

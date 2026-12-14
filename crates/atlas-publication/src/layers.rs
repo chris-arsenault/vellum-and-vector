@@ -439,7 +439,8 @@ pub static LAYERS: Catalogue<LayerFacts> = Catalogue {
             "vector",
             "#9a9078",
             PHYSICAL,
-        ),
+        )
+        .historical(),
         layer(
             L::Biomes,
             "Biomes",
@@ -449,7 +450,9 @@ pub static LAYERS: Catalogue<LayerFacts> = Catalogue {
             PHYSICAL,
         )
         .labelled(),
-        layer(L::Soils, "Soils", "physical", "vector", "#8c6d46", PHYSICAL).labelled(),
+        layer(L::Soils, "Soils", "physical", "vector", "#8c6d46", PHYSICAL)
+            .historical()
+            .labelled(),
         layer(
             L::Wildlife,
             "Wildlife",
@@ -474,7 +477,8 @@ pub static LAYERS: Catalogue<LayerFacts> = Catalogue {
             "vector",
             "#b8483a",
             PHYSICAL,
-        ),
+        )
+        .historical(),
         layer(L::Magic, "Magic", "magic", "field", "#c199ee", MAGIC).labelled(),
         layer(
             L::Settlements,
@@ -781,16 +785,15 @@ mod tests {
         assert_eq!(LayerId::of("caveEntrances"), Some(LayerId::CaveEntrances));
         assert_eq!(LayerId::of("population"), None);
         let builtin = builtin();
-        assert_eq!(builtin.len(), 28);
+        assert_eq!(builtin.len(), 25);
         assert_eq!(builtin["buildings"].profiles.len(), 3);
         assert_eq!(
             builtin["geology"].representations.as_deref(),
             Some(&["field".into(), "vector".into()][..])
         );
-        assert_eq!(
-            builtin["soils"].facts.as_deref(),
-            Some(&["soils".to_string()][..])
-        );
+        assert!(!builtin.contains_key("natural-regions"));
+        assert!(!builtin.contains_key("soils"));
+        assert!(!builtin.contains_key("hazards"));
         assert!(!builtin.contains_key("sovereignty"));
     }
 }

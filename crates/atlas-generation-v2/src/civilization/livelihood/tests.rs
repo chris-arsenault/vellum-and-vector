@@ -182,6 +182,7 @@ impl EconomyFixture {
                     setting: None,
                 },
             ],
+            ..Default::default()
         };
 
         let elk_id = Id::from_name("great-elk");
