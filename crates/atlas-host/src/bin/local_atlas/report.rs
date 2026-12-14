@@ -1066,7 +1066,7 @@ fn draw_map_hydrology(canvas: &mut Canvas, hydro: &[(String, Geometry)]) {
             "pool" | "lagoon" | "reservoir" | "channel-surface"
         ) {
             canvas.fill(geometry, "#5c92c4", Some(("#30608c", 0.8)));
-        } else if matches!(kind.as_str(), "glacier" | "ice-cap" | "snowfield") {
+        } else if matches!(kind.as_str(), "glacier" | "ice-cap") {
             canvas.fill(geometry, "#edf6ffaa", Some(("#90b4d2", 0.7)));
         }
     }
@@ -1095,16 +1095,10 @@ fn draw_hydrology_feature(canvas: &mut Canvas, kind: &str, geometry: &Geometry) 
         "river" | "stream" | "canal" => {
             canvas.outline(geometry, 0., 1.8, "#25639a");
         }
-        "floodplain" => canvas.fill(geometry, "#7aa89966", None),
-        "alluvial-fan" | "alluvial-plain" | "lake-flat" => {
-            canvas.fill(geometry, "#b8c78a55", None);
-        }
-        "pluvial-lake-bed" | "salt-pan" => canvas.fill(geometry, "#d8cf9e66", None),
-        "old-shoreline" => canvas.outline(geometry, 0., 1.0, "#7c6b4d"),
-        "glacier" | "ice-cap" | "snowfield" | "seasonal-sea-ice" => {
+        "salt-pan" => canvas.fill(geometry, "#d8cf9e66", None),
+        "glacier" | "ice-cap" | "seasonal-sea-ice" => {
             canvas.fill(geometry, "#eef7ffbb", Some(("#7da7c9", 1.0)));
         }
-        "relict-icefield" => canvas.outline(geometry, 0., 1.0, "#8aa4b866"),
         "waterfall" => {
             if matches!(geometry, Geometry::Point { .. }) {
                 canvas.mark(geometry, 3.0, "#0ea5e9");
@@ -1114,7 +1108,21 @@ fn draw_hydrology_feature(canvas: &mut Canvas, kind: &str, geometry: &Geometry) 
         }
         "cataract" => canvas.outline(geometry, 0., 2.8, "#0284c7"),
         "rapids" => canvas.outline(geometry, 0., 2.0, "#38bdf8"),
-        "delta" | "estuary" | "spring" => canvas.mark(geometry, 3.5, "#1d4ed8"),
+        "delta" => {
+            if matches!(geometry, Geometry::Point { .. }) {
+                canvas.mark(geometry, 3.5, "#1d4ed8");
+            } else {
+                canvas.fill(geometry, "#98b88a88", Some(("#2e6f95", 1.1)));
+            }
+        }
+        "estuary" => {
+            if matches!(geometry, Geometry::Point { .. }) {
+                canvas.mark(geometry, 3.5, "#1d4ed8");
+            } else {
+                canvas.fill(geometry, "#4f86b8aa", Some(("#285580", 1.1)));
+            }
+        }
+        "spring" => canvas.mark(geometry, 3.5, "#1d4ed8"),
         _ => {
             canvas.fill(geometry, &kind_colour(kind), None);
         }

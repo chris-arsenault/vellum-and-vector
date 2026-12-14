@@ -350,6 +350,7 @@ impl WaterNetwork {
                 water.reach_forms(d, c, i, dry_land.as_ref())?;
             }
         }
+        water.resolve_mouths_lakes_and_karst(d, ice, c, seed, parent)?;
         for requirement in &c.requirements {
             if !water.satisfies(d.kernel, requirement)? {
                 return Err(format!("Unmet water requirement: {requirement:?}"));
@@ -426,6 +427,9 @@ impl WaterNetwork {
         }
         self.capture_bindings(p);
         self.cascades = p.cascades.slice_bounds(d.bounds)?;
+        *self.lake_subjects = p.lake_subjects.slice_bounds(d.bounds)?;
+        *self.mouths = p.mouths.slice_bounds(d.bounds)?;
+        *self.karst = p.karst.slice_bounds(d.bounds)?;
         for f in &p.landforms {
             // Reach-derived channel surfaces and floodplains are regenerated along the child's
             // thalweg-aligned courses rather than carried as coarse unaligned parent strips.

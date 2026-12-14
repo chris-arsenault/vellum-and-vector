@@ -17,8 +17,12 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 mod contours;
+mod glaciers;
 mod ice;
+mod karst;
+mod lakes;
 mod mesh;
+mod mouths;
 mod network;
 mod reshaping;
 mod water;
@@ -26,7 +30,13 @@ mod water_forms;
 mod waterfalls;
 mod work;
 pub(crate) use contours::{polygons_of, simple, Outline};
+pub use glaciers::{GlacierDomain, GlacierForm, GlacierFormFacts, GlacierSetting, GLACIER_FORMS};
 pub use ice::*;
+pub use karst::{KarstDomain, KarstForm, KarstFormFacts, KarstSetting, KARST_FORMS};
+pub use lakes::{LakeDomain, LakeForm, LakeFormFacts, LakeSetting, LAKE_FORMS};
+pub use mouths::{
+    MouthSetting, RiverMouthDomain, RiverMouthForm, RiverMouthFormFacts, RIVER_MOUTH_FORMS,
+};
 pub use network::*;
 pub use reshaping::*;
 pub use water::WaterControls;
@@ -347,25 +357,55 @@ pub struct HydroFeature {
     pub subject: crate::resolution::SubjectMeta,
 }
 impl HydroFeature {
-    /// The subject a reader finds the feature under: a river's plains, mouths and falls
-    /// with its rivers, a basin's flats with its lakes, ice with ice, the shore's forms
-    /// with the land and coasts, the rest with the landforms.
+    /// Whether this record belongs to Stage 3's bounded published feature vocabulary
+    /// (as opposed to internal substrate/erosion scaffolding kept for downstream processes).
+    pub fn is_published(&self) -> bool {
+        matches!(
+            self.kind.as_str(),
+            "river"
+                | "channel-surface"
+                | "mill-intake"
+                | "spring"
+                | "waterfall"
+                | "cataract"
+                | "rapids"
+                | "delta"
+                | "estuary"
+                | "lake"
+                | "salt-pan"
+                | "glacier"
+                | "ice-cap"
+                | "seasonal-sea-ice"
+                | "cirque"
+                | "moraine"
+                | "karst"
+                | "gorge"
+                | "sinkhole"
+                | "caveMouth"
+        )
+    }
+
+    /// The subject a reader finds the feature under: a river's mouths, springs and falls
+    /// with its rivers, a basin's pans with its lakes, ice with ice, subterranean entrances
+    /// with cave entrances, and karst, gorges, cirques and moraines with landforms.
     fn subject(&self) -> &'static str {
         match self.kind.as_str() {
-            "river" | "stream" | "spring" | "waterfall" | "cataract" | "rapids" | "floodplain"
-            | "alluvial-plain" | "alluvial-fan" | "delta" | "estuary" | "distributary"
-            | "drowned-valley" => "rivers",
+            "river" | "stream" | "channel-surface" | "mill-intake" | "spring" | "waterfall"
+            | "cataract" | "rapids" | "floodplain" | "alluvial-plain" | "alluvial-fan"
+            | "delta" | "estuary" | "distributary" | "drowned-valley" => "rivers",
             "lake" | "pool" | "salt-pan" | "lake-flat" | "pluvial-lake-bed" | "old-shoreline" => {
                 "lakes"
             }
             "glacier" | "ice-cap" | "snowfield" | "relict-icefield" | "preserved-ice"
             | "thawed-ground" | "sea-ice" | "seasonal-sea-ice" => "ice",
+            "sinkhole" | "caveMouth" => "caveEntrances",
             "raised-shore" | "shore-bar" | "cliff" | "fjord" => "landmasses",
             _ => match self.layer.as_str() {
                 "rivers" => "rivers",
                 "lakes" => "lakes",
                 "ice" => "ice",
                 "oceans" => "oceans",
+                "caveEntrances" => "caveEntrances",
                 _ => "geology",
             },
         }

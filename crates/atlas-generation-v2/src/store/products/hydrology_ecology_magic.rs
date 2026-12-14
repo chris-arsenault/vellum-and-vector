@@ -11,8 +11,9 @@ use crate::{
         StandSample, Taxon, WildRange, Wildlife, Zone,
     },
     hydrology::{
-        Amendment, AuroraBinding, CascadeDomain, HydroFeature, IceGeography, Lake, Meltwater,
-        Reach, Reshaping, RiverBinding, WaterNetwork,
+        Amendment, AuroraBinding, CascadeDomain, GlacierDomain, HydroFeature, IceGeography,
+        KarstDomain, Lake, LakeDomain, Meltwater, Reach, Reshaping, RiverBinding, RiverMouthDomain,
+        WaterNetwork,
     },
     magic_foundations::{MagicSources, Source, SourceBinding, SourceNotice},
     spatial::{intersects, xy, Point},
@@ -123,6 +124,12 @@ pub fn write_water(
     SpatialGraph::from_parts_with_meta(nodes, edges, &meta)?.write_to(store, key)?;
     w.cascades
         .write_beside(store, crate::resolution::FamilyKey::Cascades, key)?;
+    w.lake_subjects
+        .write_beside(store, crate::resolution::FamilyKey::Lakes, key)?;
+    w.mouths
+        .write_beside(store, crate::resolution::FamilyKey::RiverMouths, key)?;
+    w.karst
+        .write_beside(store, crate::resolution::FamilyKey::Karst, key)?;
     Ok(ContainerKind::SpatialGraph)
 }
 
@@ -134,6 +141,24 @@ pub fn load_water(
     let cascades = crate::resolution::SubjectSet::<CascadeDomain>::load_beside(
         store.clone(),
         crate::resolution::FamilyKey::Cascades,
+        &key,
+        slice,
+    )?;
+    let lake_subjects = crate::resolution::SubjectSet::<LakeDomain>::load_beside(
+        store.clone(),
+        crate::resolution::FamilyKey::Lakes,
+        &key,
+        slice,
+    )?;
+    let mouths = crate::resolution::SubjectSet::<RiverMouthDomain>::load_beside(
+        store.clone(),
+        crate::resolution::FamilyKey::RiverMouths,
+        &key,
+        slice,
+    )?;
+    let karst = crate::resolution::SubjectSet::<KarstDomain>::load_beside(
+        store.clone(),
+        crate::resolution::FamilyKey::Karst,
         &key,
         slice,
     )?;
@@ -167,6 +192,9 @@ pub fn load_water(
         notices: meta.notices,
         detail_triggers: meta.detail_triggers,
         cascades,
+        lake_subjects: Box::new(lake_subjects),
+        mouths: Box::new(mouths),
+        karst: Box::new(karst),
     })
 }
 
@@ -203,6 +231,8 @@ pub fn write_ice(
         detail_triggers: ice.detail_triggers.clone(),
     };
     SpatialSet::from_items_with_meta(ice.records.clone(), &meta)?.write_to(store, key)?;
+    ice.glaciers
+        .write_beside(store, crate::resolution::FamilyKey::Glaciers, key)?;
     Ok(ContainerKind::SpatialSet)
 }
 
@@ -211,6 +241,12 @@ pub fn load_ice(
     key: String,
     slice: Option<Bounds>,
 ) -> Result<IceGeography, String> {
+    let glaciers = crate::resolution::SubjectSet::<GlacierDomain>::load_beside(
+        store.clone(),
+        crate::resolution::FamilyKey::Glaciers,
+        &key,
+        slice,
+    )?;
     let set = SpatialSet::<HydroFeature>::open(store, key)?;
     let meta: IceMeta = set.meta()?;
     let records = match slice {
@@ -224,6 +260,7 @@ pub fn load_ice(
         amendments: meta.amendments,
         reshaping: meta.reshaping,
         detail_triggers: meta.detail_triggers,
+        glaciers,
     })
 }
 

@@ -32,6 +32,14 @@ pub enum FamilyKey {
     Escarpments,
     /// Coastal shelf islands, barrier islands, oceanic chain islets, and offshore skerries.
     Islands,
+    /// Basin lakes, cirque tarns, kettle ponds, oxbow pools, salt pans, and springs.
+    Lakes,
+    /// Prograding river deltas, tidal estuaries, distributary lobes, and mouth shoals.
+    RiverMouths,
+    /// Highland ice caps, valley glacier tongues, cirque amphitheatres, and terminal moraines.
+    Glaciers,
+    /// Soluble-rock subterranean karst drainage, collapse sinkholes, and resurgence cave mouths.
+    Karst,
 }
 
 /// Catalogue facts for one [`FamilyKey`] in [`FAMILIES`].
@@ -45,12 +53,16 @@ pub struct FamilyFacts {
 }
 
 impl FamilyKey {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 9] = [
         Self::Cascades,
         Self::Volcanics,
         Self::Orogens,
         Self::Escarpments,
         Self::Islands,
+        Self::Lakes,
+        Self::RiverMouths,
+        Self::Glaciers,
+        Self::Karst,
     ];
 
     pub fn side_key(self, product_key: &str) -> String {
@@ -143,6 +155,30 @@ pub static FAMILIES: Catalogue<FamilyFacts> = Catalogue {
                 "Coastal shelf islands, barrier islands, oceanic chain islets, and offshore skerries.",
             ),
             measure: "square kilometres of offshore island and skerry ground",
+        },
+        FamilyFacts {
+            entry: Entry::new(FamilyKey::Lakes, "Lakes").about(
+                "Basin lakes, cirque tarns, kettle ponds, oxbow pools, salt pans, and groundwater or geothermal springs.",
+            ),
+            measure: "square kilometres of standing-water and spring catchment",
+        },
+        FamilyFacts {
+            entry: Entry::new(FamilyKey::RiverMouths, "River mouths").about(
+                "Prograding river deltas, tidal estuaries, distributary lobes, and mouth shoals.",
+            ),
+            measure: "square kilometres of deltaic fan and estuarine funnel",
+        },
+        FamilyFacts {
+            entry: Entry::new(FamilyKey::Glaciers, "Glaciers").about(
+                "Highland ice caps, valley glacier tongues, cirque amphitheatres, and terminal moraines.",
+            ),
+            measure: "square kilometres of glacial ice, cirque, and moraine ground",
+        },
+        FamilyFacts {
+            entry: Entry::new(FamilyKey::Karst, "Karst").about(
+                "Soluble-rock subterranean karst drainage, collapse sinkholes, and resurgence cave mouths.",
+            ),
+            measure: "square kilometres of subterranean karst drainage",
         },
     ],
 };

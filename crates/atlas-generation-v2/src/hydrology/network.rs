@@ -66,6 +66,15 @@ pub struct WaterNetwork {
     /// Multiscale progressive waterfall, cataract, and rapids subjects persisted in `ByteStore`.
     #[serde(default)]
     pub cascades: crate::resolution::SubjectSet<super::waterfalls::CascadeDomain>,
+    /// Multiscale `Lakes` subjects (`lake`, `salt-pan`, `spring`).
+    #[serde(default)]
+    pub lake_subjects: Box<crate::resolution::SubjectSet<super::lakes::LakeDomain>>,
+    /// Multiscale `RiverMouths` subjects (`delta`, `estuary`).
+    #[serde(default)]
+    pub mouths: Box<crate::resolution::SubjectSet<super::mouths::RiverMouthDomain>>,
+    /// Multiscale `Karst` subjects (`karst`, `sinkhole`, `caveMouth`).
+    #[serde(default)]
+    pub karst: Box<crate::resolution::SubjectSet<super::karst::KarstDomain>>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RiverBinding {
@@ -215,7 +224,12 @@ impl WaterNetwork {
             .cloned()
     }
     pub fn features(&self) -> Vec<crate::stage::ProcessFeature> {
-        let mut out: Vec<_> = self.landforms.iter().map(HydroFeature::published).collect();
+        let mut out: Vec<_> = self
+            .landforms
+            .iter()
+            .filter(|f| f.is_published())
+            .map(HydroFeature::published)
+            .collect();
         let surface_causes: std::collections::BTreeSet<Id> = self
             .landforms
             .iter()
@@ -271,6 +285,17 @@ impl WaterNetwork {
         let is_metric = self.reaches.iter().any(|r| r.metric);
         let lake_ranks = lake_hierarchies(&lake_areas, is_metric);
         for ((lake, area), hierarchy) in self.lakes.iter().zip(lake_areas).zip(lake_ranks) {
+            let subject = self
+                .lake_subjects
+                .get(lake.id)
+                .ok()
+                .flatten()
+                .map(|s| s.to_meta())
+                .unwrap_or_else(|| {
+                    crate::resolution::SubjectMeta::default()
+                        .with_place_id(lake.id)
+                        .with_footprint(lake.geometry.clone())
+                });
             out.push(crate::stage::ProcessFeature {
                 id: lake.id,
                 layer: "lakes",
@@ -286,7 +311,7 @@ impl WaterNetwork {
                     "areaM2": area,
                     "hierarchy": hierarchy
                 }),
-                subject: Default::default(),
+                subject,
             });
         }
         out

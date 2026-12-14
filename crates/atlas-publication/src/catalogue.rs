@@ -334,12 +334,11 @@ mod tests {
     fn rivers_hold_their_own_landforms() {
         for kind in [
             "river",
+            "channel-surface",
             "spring",
             "waterfall",
             "cataract",
             "rapids",
-            "floodplain",
-            "alluvial-plain",
             "delta",
             "estuary",
         ] {
@@ -347,6 +346,35 @@ mod tests {
                 |layer| FeatureKindFacts::of(layer, kind).is_some_and(|k| !k.historical);
             assert!(delivered("rivers"), "{kind}");
             assert!(!delivered("geology"), "{kind}");
+        }
+        for (layer, retired) in [
+            ("landmasses", "shore-bar"),
+            ("landmasses", "raised-shore"),
+            ("geology", "glacial-trough"),
+            ("geology", "till-plain"),
+            ("geology", "outwash-plain"),
+            ("geology", "scoured-lowland"),
+            ("rivers", "stream"),
+            ("rivers", "distributary"),
+            ("rivers", "floodplain"),
+            ("rivers", "alluvial-plain"),
+            ("rivers", "alluvial-fan"),
+            ("rivers", "riverMouth"),
+            ("rivers", "drowned-valley"),
+            ("lakes", "pool"),
+            ("lakes", "lake-flat"),
+            ("lakes", "pluvial-lake-bed"),
+            ("lakes", "old-shoreline"),
+            ("ice", "snowfield"),
+            ("ice", "relict-icefield"),
+            ("ice", "preserved-ice"),
+            ("ice", "thawed-ground"),
+            ("ice", "sea-ice"),
+        ] {
+            assert!(
+                FeatureKindFacts::of(layer, retired).is_none(),
+                "{layer}/{retired} must not be in active vocabulary"
+            );
         }
         assert!(FeatureKindFacts::of("rivers", "steep-reach").is_none());
         assert!(FeatureKindFacts::of("rivers", "cataract-step").is_none());
@@ -407,7 +435,7 @@ mod tests {
         assert!(FeatureKindFacts::of("objects", "tree").is_some_and(|k| k.size.is_some()));
         assert_eq!(
             FEATURE_KINDS.iter().filter(|k| k.size.is_some()).count(),
-            22
+            21
         );
         let mut attributes = Attributes::new();
         attributes.insert("landmarkKind".into(), "falls".into());

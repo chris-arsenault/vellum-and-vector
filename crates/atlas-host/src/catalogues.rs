@@ -20,7 +20,11 @@ use atlas_generation_v2::{
     continents::{IslandSetting, ISLAND_FORMS},
     crafts::{LocalMagicGround, LOCAL_MAGIC_SITES},
     ecology::{BESTIARY_SPECIES, CREATURES},
-    hydrology::{BRINK_PLANFORMS, CASCADE_FORMS, FLOW_SPLITS, INCISION_MODES, TOE_RESPONSES},
+    hydrology::{
+        GlacierSetting, KarstSetting, LakeSetting, MouthSetting, BRINK_PLANFORMS, CASCADE_FORMS,
+        FLOW_SPLITS, GLACIER_FORMS, INCISION_MODES, KARST_FORMS, LAKE_FORMS, RIVER_MOUTH_FORMS,
+        TOE_RESPONSES,
+    },
     landforms::{
         CaprockSetting, OrogenSetting, VentSetting, EDIFICES, ESCARPMENT_FORMS, OROGEN_FORMS,
     },
@@ -167,7 +171,7 @@ impl<I: CatalogueItem> Listed for Catalogue<I> {
 }
 
 /// Every catalogue with the group a reader finds it under.
-fn registry() -> [(CatalogueGroup, &'static dyn Listed); 59] {
+fn registry() -> [(CatalogueGroup, &'static dyn Listed); 63] {
     use CatalogueGroup::*;
     [
         (Ground, &ROCKS),
@@ -183,6 +187,10 @@ fn registry() -> [(CatalogueGroup, &'static dyn Listed); 59] {
         (Ground, &INCISION_MODES),
         (Ground, &TOE_RESPONSES),
         (Ground, &CASCADE_FORMS),
+        (Ground, &GLACIER_FORMS),
+        (Ground, &LAKE_FORMS),
+        (Ground, &RIVER_MOUTH_FORMS),
+        (Ground, &KARST_FORMS),
         (Ground, &EDIFICES),
         (Ground, &OROGEN_FORMS),
         (Ground, &ESCARPMENT_FORMS),
@@ -301,6 +309,10 @@ fn weighings() -> Vec<Box<dyn Weighing>> {
         weighed::<_, SiteContext>(&INCISION_MODES),
         weighed::<_, SiteContext>(&TOE_RESPONSES),
         weighed::<_, SiteContext>(&CASCADE_FORMS),
+        weighed::<_, GlacierSetting>(&GLACIER_FORMS),
+        weighed::<_, LakeSetting>(&LAKE_FORMS),
+        weighed::<_, MouthSetting>(&RIVER_MOUTH_FORMS),
+        weighed::<_, KarstSetting>(&KARST_FORMS),
         weighed::<_, VentSetting>(&EDIFICES),
         weighed::<_, OrogenSetting>(&OROGEN_FORMS),
         weighed::<_, CaprockSetting>(&ESCARPMENT_FORMS),

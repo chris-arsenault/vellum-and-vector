@@ -59,6 +59,9 @@ pub struct IceGeography {
     /// Adaptive resolution triggers along glaciers, fjords, and drowned troughs.
     #[serde(default)]
     pub detail_triggers: Vec<crate::detail::DetailTrigger>,
+    /// Multi-scale `Glaciers` family subjects (`ice-cap`, `glacier`, `cirque`, `moraine`).
+    #[serde(default)]
+    pub glaciers: crate::resolution::SubjectSet<super::glaciers::GlacierDomain>,
 }
 /// Labels a station takes: lasting ice, mountain ice relict from a colder past, sea ice
 /// and seasonal sea ice.
@@ -196,7 +199,11 @@ impl IceBed {
 const SECTIONS: usize = 4;
 impl IceGeography {
     pub fn features(&self) -> Vec<crate::stage::ProcessFeature> {
-        self.records.iter().map(HydroFeature::published).collect()
+        self.records
+            .iter()
+            .filter(|f| f.is_published())
+            .map(HydroFeature::published)
+            .collect()
     }
     /// Today's ice and the evidence the world's last great cold left, as `past` records it.
     pub fn generate(
@@ -259,6 +266,7 @@ impl IceGeography {
         for pin in &controls.pins {
             ice.adopt(domain, pin)?;
         }
+        ice.resolve_glacier_family(domain, seed, controls, past, parent.map(|p| &p.glaciers))?;
         ice.populate_detail_triggers(domain);
         Ok(ice)
     }
@@ -286,6 +294,7 @@ impl IceGeography {
         // A region stands on ground its world's ice already reshaped.
         let mut ice = Self {
             reshaping: p.reshaping.clone(),
+            glaciers: p.glaciers.slice_bounds(domain.bounds)?,
             ..Self::default()
         };
         for f in &p.records {
@@ -838,7 +847,6 @@ impl IceGeography {
             ICE if area_m2 >= ICE_CAP_MIN_AREA_M2 => "ice-cap",
             ICE => "snowfield",
             RELICT => "relict-icefield",
-            SEA_ICE => "sea-ice",
             _ => "seasonal-sea-ice",
         };
         let id = domain.id(kind, peak);
@@ -850,7 +858,7 @@ impl IceGeography {
             Some(&|p, _| Ok(regime.margin(&(domain.sample)(p)?, label))),
         )?;
         if let Some(g) = outline {
-            self.records.push(HydroFeature::new(
+            let mut feat = HydroFeature::new(
                 id,
                 if label >= SEA_ICE {
                     "oceans"
@@ -860,7 +868,12 @@ impl IceGeography {
                 kind,
                 g,
                 id,
-            ));
+            );
+            if label == SEA_ICE {
+                feat.attributes
+                    .insert("perennial".into(), serde_json::json!(true));
+            }
+            self.records.push(feat);
             if label <= RELICT {
                 self.bind_aurora(mesh, cells, id);
             }
@@ -1081,6 +1094,139 @@ impl IceGeography {
         if bed.terminal {
             self.moraine(d, id, &path, end)?;
         }
+        Ok(())
+    }
+
+    fn resolve_glacier_family(
+        &mut self,
+        domain: &Domain<'_>,
+        seed: u64,
+        controls: &IceControls,
+        past: &WorldPast,
+        parent_set: Option<&crate::resolution::SubjectSet<super::glaciers::GlacierDomain>>,
+    ) -> Result<(), String> {
+        use super::glaciers::{
+            published_glacier_features, resolve_glaciers, GlacierContext, GlacierForm,
+            GlacierZoneSpec, KnownGlacierSpec,
+        };
+        let mut zones = Vec::new();
+        let mut known = Vec::new();
+        let pinned_ids: std::collections::BTreeSet<Id> =
+            controls.pins.iter().map(|p| p.id).collect();
+        for rec in &self.records {
+            match rec.kind.as_str() {
+                "ice-cap" | "snowfield" | "relict-icefield" => {
+                    let area_km2 = domain.kernel.area(&rec.geometry).unwrap_or(0.) / 1e6;
+                    let intensity = if rec.kind == "ice-cap" {
+                        1.15 / (1. + area_km2 / 40_000.)
+                    } else {
+                        0.85
+                    };
+                    zones.push(GlacierZoneSpec {
+                        id: rec.id,
+                        support: rec.geometry.clone(),
+                        active: rec.kind != "relict-icefield",
+                        intensity,
+                    });
+                }
+                _ => {}
+            }
+            let form = match rec.kind.as_str() {
+                "ice-cap" => Some(GlacierForm::IceCapDome),
+                "glacier" => Some(GlacierForm::ValleyGlacier),
+                "cirque" => Some(GlacierForm::CirqueAmphitheatre),
+                "moraine" => Some(GlacierForm::TerminalMoraine),
+                _ => None,
+            };
+            if let Some(form) = form {
+                let width_m = rec
+                    .attributes
+                    .get("widthM")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or_else(|| {
+                        domain
+                            .kernel
+                            .area(&rec.geometry)
+                            .ok()
+                            .filter(|&a| a > 0.)
+                            .map_or(domain.spacing * 0.35, |a| (a / std::f64::consts::PI).sqrt())
+                    });
+                let spine: Vec<Point> = crate::spatial::trace_paths(&rec.geometry)
+                    .into_iter()
+                    .next()
+                    .map(|pts| pts.into_iter().map(xy).collect())
+                    .unwrap_or_default();
+                let melt = self
+                    .meltwater
+                    .iter()
+                    .find(|m| m.cause == rec.id)
+                    .map_or(0., |m| m.volume_m3_year);
+                known.push(KnownGlacierSpec {
+                    id: rec.id,
+                    form,
+                    geometry: rec.geometry.clone(),
+                    half_width_m: (0.5 * width_m).max(20.),
+                    spine,
+                    active: matches!(form, GlacierForm::IceCapDome | GlacierForm::ValleyGlacier),
+                    annual_melt_m3: melt,
+                    pinned: pinned_ids.contains(&rec.id),
+                });
+            }
+        }
+        let present = Regime::present(controls, past);
+        let resolved = resolve_glaciers(GlacierContext {
+            domain,
+            scale: domain.scale_context(),
+            seed,
+            density: controls.density,
+            freezing_c: present.freezing,
+            glacial_cooling_c: present.glacial_c,
+            zones,
+            known,
+            parent: parent_set,
+        })?;
+        let mut combined_records: Vec<HydroFeature> = self
+            .records
+            .iter()
+            .filter(|f| {
+                matches!(
+                    f.kind.as_str(),
+                    "ice-cap" | "glacier" | "cirque" | "moraine"
+                )
+            })
+            .cloned()
+            .collect();
+        for g in resolved.ground {
+            self.amendments.retain(|a| a.cause != g.place_id);
+            for (kind, piece) in &g.earthworks {
+                if let Some(work) = controls.shaping.amendment(
+                    domain,
+                    g.place_id,
+                    *kind,
+                    &piece.axis,
+                    piece.radius_m,
+                    piece.displacement_m,
+                )? {
+                    self.amendments.push(work);
+                }
+            }
+            if let Some(mw) = g.meltwater {
+                if !self.meltwater.iter().any(|m| m.cause == mw.cause) {
+                    self.meltwater.push(mw);
+                }
+            }
+            combined_records.retain(|r| r.id != g.feature.id);
+            combined_records.push(g.feature);
+        }
+        let family_features = published_glacier_features(domain, &resolved.set, &combined_records)?;
+        self.records.retain(|f| {
+            !matches!(
+                f.kind.as_str(),
+                "ice-cap" | "glacier" | "cirque" | "moraine"
+            )
+        });
+        self.records.extend(family_features);
+        self.glaciers = resolved.set;
         Ok(())
     }
     fn moraine(

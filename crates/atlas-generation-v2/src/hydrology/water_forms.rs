@@ -308,7 +308,6 @@ impl WaterNetwork {
                 }
             }
         }
-        mouth(d, c, r, &path, &mut feature, &mut works)?;
         if let Some(spring) = spring {
             forms.push(spring);
         }
@@ -452,90 +451,255 @@ fn floodplain_polygon(
         .and_then(atlas_map::regions::polygon))
 }
 
-fn is_delta_mouth(d: &Domain<'_>, c: &WaterControls, r: &Reach, exposure: f64) -> bool {
-    let min_delta_area = d.spacing * d.spacing * 12.;
-    r.contributing_area_m2 >= min_delta_area
-        && r.slope < 0.006
-        && exposure < (0.24 + 0.45 * c.deltas) / (1. + r.slope * 40.)
-        && r.runoff_m3_s > 0.2
-}
+impl WaterNetwork {
+    pub(super) fn resolve_mouths_lakes_and_karst(
+        &mut self,
+        d: &Domain<'_>,
+        ice: &IceGeography,
+        c: &WaterControls,
+        seed: u64,
+        parent: Option<&Self>,
+    ) -> Result<(), String> {
+        let scale = d.scale_context();
+        self.resolve_river_mouth_family(d, scale, c, seed, parent)?;
+        self.resolve_karst_family(d, scale, c, seed, parent)?;
+        self.resolve_lake_family(d, ice, c, seed, parent)
+    }
 
-fn mouth(
-    d: &Domain<'_>,
-    c: &WaterControls,
-    r: &Reach,
-    path: &[Position],
-    feature: &mut impl FnMut(&str, &str, Geometry),
-    works: &mut Vec<Amendment>,
-) -> Result<(), String> {
-    let b = xy(*path.last().unwrap());
-    if r.downstream.is_none()
-        && matches!(r.outlet.kind, OutletKind::Ocean | OutletKind::InlandSea)
-        && d.kernel.distance(&point(b), &point(r.outlet.position))? < d.spacing * 0.1
-    {
-        let s = (d.sample)(b)?;
-        let p = xy(path[path.len() - 2]);
-        let length = (b[0] - p[0]).hypot(b[1] - p[1]).max(0.1);
-        let v = [(b[0] - p[0]) / length, (b[1] - p[1]) / length];
-        let delta = is_delta_mouth(d, c, r, s.climate.marine_exposure);
-        feature(if delta { "delta" } else { "estuary" }, "geology", point(b));
-        if delta {
-            let size = (r.width_m * (6. + 5. * c.deltas)).min(length * 0.32);
-            if let Some(g) = distributaries(d, b, v, size)? {
-                feature("distributary", "rivers", g.clone());
-                if let Some(a) = c.shaping.amendment(
-                    d,
-                    r.id,
-                    Earthwork::ShoreAccretion,
-                    &g,
-                    r.width_m * 1.4,
-                    r.depth_m * 0.4,
-                )? {
-                    works.push(a);
-                }
-            }
-        } else if r.slope > 0.04 {
-            feature("cliff", "geology", point(b));
-        } else {
-            let extent = r.width_m * (2. + 3. * s.climate.marine_exposure);
-            let tip = [b[0] - v[1] * extent, b[1] + v[0] * extent];
-            if let Some(g) = d.clip(&trace(&[b, tip]))? {
-                feature("shore-bar", "geology", g.clone());
-                if let Some(a) = c.shaping.amendment(
-                    d,
-                    r.id,
-                    Earthwork::Alluvium,
-                    &g,
-                    r.width_m * 0.6,
-                    r.depth_m * 0.25,
-                )? {
-                    works.push(a);
+    fn resolve_river_mouth_family(
+        &mut self,
+        d: &Domain<'_>,
+        scale: crate::scale::ScaleContext,
+        c: &WaterControls,
+        seed: u64,
+        parent: Option<&Self>,
+    ) -> Result<(), String> {
+        let mouths = super::mouths::resolve_river_mouths(super::mouths::RiverMouthContext {
+            domain: d,
+            scale,
+            seed,
+            deltas_control: c.deltas,
+            reaches: &self.reaches,
+            parent: parent.map(|p| &*p.mouths),
+        })?;
+        let mut mouth_records: Vec<HydroFeature> = self
+            .landforms
+            .iter()
+            .filter(|f| matches!(f.kind.as_str(), "delta" | "estuary"))
+            .cloned()
+            .collect();
+        for g in mouths.ground {
+            self.apply_typed_earthworks(d, c, g.place_id, &g.earthworks)?;
+            mouth_records.retain(|f| f.id != g.feature.id);
+            mouth_records.push(g.feature);
+        }
+        let pub_mouths = super::mouths::published_mouth_features(d, &mouths.set, &mouth_records)?;
+        self.landforms
+            .retain(|f| !matches!(f.kind.as_str(), "delta" | "estuary"));
+        self.landforms.extend(pub_mouths);
+        *self.mouths = mouths.set;
+        Ok(())
+    }
+
+    fn resolve_karst_family(
+        &mut self,
+        d: &Domain<'_>,
+        scale: crate::scale::ScaleContext,
+        c: &WaterControls,
+        seed: u64,
+        parent: Option<&Self>,
+    ) -> Result<(), String> {
+        let known_karst: Vec<HydroFeature> = self
+            .landforms
+            .iter()
+            .filter(|f| f.kind == "karst")
+            .cloned()
+            .collect();
+        let mut karst_zones: Vec<_> = known_karst
+            .iter()
+            .map(|f| super::karst::KarstZoneSpec {
+                id: f.id,
+                support: f.geometry.clone(),
+                intensity: 1.0,
+            })
+            .collect();
+        if karst_zones.is_empty() {
+            let center = [
+                0.5 * (d.bounds.0 + d.bounds.2),
+                0.5 * (d.bounds.1 + d.bounds.3),
+            ];
+            if let Ok(s) = (d.sample)(center) {
+                if s.coast > 0.
+                    && (s.rock.item().solubility >= 0.45 || s.permeability > 0.75)
+                    && s.climate.rainfall_mm_year >= 450.
+                {
+                    karst_zones.push(super::karst::KarstZoneSpec {
+                        id: d.id("karst-frame", 0),
+                        support: d.outline.clone(),
+                        intensity: 0.9,
+                    });
                 }
             }
         }
-    }
-    Ok(())
-}
-fn distributaries(
-    d: &Domain<'_>,
-    b: Point,
-    v: Point,
-    size: f64,
-) -> Result<Option<Geometry>, String> {
-    let head = [b[0] - v[0] * size, b[1] - v[1] * size];
-    let mut branches = vec![];
-    for side in [-1., 1.] {
-        let tip = [
-            b[0] + size * (v[0] * 0.3 - v[1] * side),
-            b[1] + size * (v[1] * 0.3 + v[0] * side),
-        ];
-        if let Some(g) = d.clip(&trace(&[head, tip]))? {
-            branches.push(g);
+        let karst = super::karst::resolve_karst(super::karst::KarstContext {
+            domain: d,
+            scale,
+            seed,
+            zones: karst_zones,
+            known_tracts: known_karst,
+            parent: parent.map(|p| &*p.karst),
+        })?;
+        let mut karst_records: Vec<HydroFeature> = self
+            .landforms
+            .iter()
+            .filter(|f| matches!(f.kind.as_str(), "karst" | "sinkhole" | "caveMouth"))
+            .cloned()
+            .collect();
+        let mut resurgent_springs = Vec::new();
+        for g in karst.ground {
+            self.apply_typed_earthworks(d, c, g.place_id, &g.earthworks)?;
+            for feat in g.features {
+                if feat.kind == "spring" {
+                    resurgent_springs.push(feat);
+                } else {
+                    karst_records.retain(|f| f.id != feat.id);
+                    karst_records.push(feat);
+                }
+            }
         }
+        let pub_karst = super::karst::published_karst_features(d, &karst.set, &karst_records)?;
+        self.landforms
+            .retain(|f| !matches!(f.kind.as_str(), "karst" | "sinkhole" | "caveMouth"));
+        self.landforms.extend(pub_karst);
+        for sp in resurgent_springs {
+            self.landforms.retain(|f| f.id != sp.id);
+            self.landforms.push(sp);
+        }
+        *self.karst = karst.set;
+        Ok(())
     }
-    if branches.is_empty() {
-        Ok(None)
-    } else {
-        d.kernel.union_all(&branches)
+
+    fn resolve_lake_family(
+        &mut self,
+        d: &Domain<'_>,
+        ice: &IceGeography,
+        c: &WaterControls,
+        seed: u64,
+        parent: Option<&Self>,
+    ) -> Result<(), String> {
+        let scale = d.scale_context();
+        let mut lake_zones = Vec::new();
+        if d.detail != Detail::World {
+            for rec in &ice.records {
+                if matches!(rec.kind.as_str(), "snowfield" | "relict-icefield") {
+                    lake_zones.push(super::lakes::LakeZoneSpec {
+                        id: rec.id,
+                        support: rec.geometry.clone(),
+                        glaciated: 1.0,
+                        intensity: 1.0,
+                    });
+                } else if rec.kind == "ice-cap" {
+                    let area_km2 = d.kernel.area(&rec.geometry).unwrap_or(0.) / 1e6;
+                    lake_zones.push(super::lakes::LakeZoneSpec {
+                        id: rec.id,
+                        support: rec.geometry.clone(),
+                        glaciated: 1.0,
+                        intensity: 0.85 / (1. + area_km2 / 30_000.),
+                    });
+                }
+            }
+            for f in &self.landforms {
+                if f.kind == "floodplain" {
+                    lake_zones.push(super::lakes::LakeZoneSpec {
+                        id: f.id,
+                        support: f.geometry.clone(),
+                        glaciated: 0.0,
+                        intensity: 0.75,
+                    });
+                }
+            }
+            let center = [
+                0.5 * (d.bounds.0 + d.bounds.2),
+                0.5 * (d.bounds.1 + d.bounds.3),
+            ];
+            if d.presences
+                .strongest(d.kernel, crate::resolution::EffectMedium::Heat, center)?
+                .is_some_and(|(_, h)| h >= 0.15)
+            {
+                lake_zones.push(super::lakes::LakeZoneSpec {
+                    id: d.id("thermal-spring-zone", 0),
+                    support: d.outline.clone(),
+                    glaciated: 0.0,
+                    intensity: 0.85,
+                });
+            }
+        }
+        let known_pans: Vec<HydroFeature> = self
+            .landforms
+            .iter()
+            .filter(|f| f.kind == "salt-pan")
+            .cloned()
+            .collect();
+        let known_springs: Vec<HydroFeature> = self
+            .landforms
+            .iter()
+            .filter(|f| f.kind == "spring")
+            .cloned()
+            .collect();
+        let lakes = super::lakes::resolve_lakes(super::lakes::LakeContext {
+            domain: d,
+            scale,
+            seed,
+            lakes_control: c.lakes,
+            zones: lake_zones,
+            reaches: &self.reaches,
+            known_lakes: &self.lakes,
+            known_pans,
+            known_springs,
+            parent: parent.map(|p| &*p.lake_subjects),
+        })?;
+        for g in lakes.ground {
+            self.apply_typed_earthworks(d, c, g.place_id, &g.earthworks)?;
+            if let Some(lake) = g.lake {
+                self.lakes.retain(|l| l.id != lake.id);
+                self.lakes.push(lake);
+            }
+            if let Some(feat) = g.feature {
+                self.landforms.retain(|f| f.id != feat.id);
+                self.landforms.push(feat);
+            }
+        }
+        for f in &mut self.landforms {
+            if matches!(f.kind.as_str(), "salt-pan" | "spring") {
+                if let Ok(Some(subj)) = lakes.set.get(f.id) {
+                    f.subject = subj.to_meta();
+                }
+            }
+        }
+        *self.lake_subjects = lakes.set;
+        Ok(())
+    }
+
+    fn apply_typed_earthworks(
+        &mut self,
+        d: &Domain<'_>,
+        c: &WaterControls,
+        place_id: Id,
+        pieces: &[(Earthwork, crate::resolution::EarthworkPiece)],
+    ) -> Result<(), String> {
+        self.amendments.retain(|a| a.cause != place_id);
+        for (kind, piece) in pieces {
+            if let Some(work) = c.shaping.amendment(
+                d,
+                place_id,
+                *kind,
+                &piece.axis,
+                piece.radius_m,
+                piece.displacement_m,
+            )? {
+                self.amendments.push(work);
+            }
+        }
+        Ok(())
     }
 }
