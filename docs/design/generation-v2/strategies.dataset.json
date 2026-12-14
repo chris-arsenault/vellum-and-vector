@@ -479,7 +479,7 @@
         "Manifest"
       ],
       "Resolution primitives": "resolve with the Cascades family: body (forming::corridor), parts (decompose_course_stretch, PartOf), outline (forming::halo), realize_corridor_locus (brink, split, incision and toe catalogues), shape_modulated_corridor (Pinch, Flare, Island), carve_valley_corridor, build_gorge_feature (ManifestationOf).",
-      "Refinement contract": "Re-project parent reaches into fine valley thalwegs via adaptive routing and carve valleys with carve_valley_corridor. A fall gains its body, and the bed is cut to make its drop, on the first map whose river has a channel surface; finer maps inherit that ground and never cut it again. A cataract's ledges become falls of their own (PartOf) once a map notes them. The channel-surface polygon is modulated at each fall (lip Pinch, plunge-pool Flare, dry Island), and the spray outline reaches further down the gorge than up it."
+      "Refinement contract": "Re-project parent reaches into fine valley thalwegs via adaptive routing and carve valleys with carve_valley_corridor. A fall gains its body, and the bed is cut to make its drop, on the first map whose river has a channel surface; finer maps inherit that ground and never cut it again. A cataract's ledges become falls of their own (PartOf) once a map can part them. A fall follows its river by the least move where a finer map traces the river a little way off. The channel-surface polygon is modulated at each fall (lip Pinch, plunge-pool Flare, dry Island), and the spray outline reaches further down the gorge than up it."
     },
     {
       "Acceptance": "Deltas vs swept estuaries meaningful; floodplains follow low valley floors; topology remains intact.",

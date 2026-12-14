@@ -13,8 +13,9 @@ All notable user-visible changes are recorded here.
   bedded and jointed rock a stepped cataract, a weak bed a run of rapids. Volcanic
   provinces place further centres along their fractures by the same rules, counting the
   great volcanoes already standing, and a centre gains its summit crater and flank vents
-  on the first map fine enough to draw them. Maps generated before this change are
-  regenerated to pick it up.
+  on the first map it fills a good part of. A map marks only the falls and centres that
+  stand apart on it, so a flight of falls is one mark until a closer map parts them.
+  Maps generated before this change are regenerated to pick it up.
   [Generation](docs/generation.md#features-across-map-scales)
 
 - The hosted API and MCP server at `api.maps.ahara.io` accept an Ahara API key for
