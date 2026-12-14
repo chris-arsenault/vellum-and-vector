@@ -21,6 +21,7 @@ use atlas_generation_v2::{
     continents::coast_form::{CoastGround, COAST_FORMS},
     crafts::{LocalMagicGround, LOCAL_MAGIC_SITES},
     ecology::{BESTIARY_SPECIES, CREATURES},
+    hydrology::cascade_form::{CascadeGround, CASCADE_FORMS},
     landforms::rim_form::{RimGround, RIM_FORMS},
     languages::{VoiceGround, BASE_VOICES},
     processes::PROCESSES,
@@ -164,7 +165,7 @@ impl<I: CatalogueItem> Listed for Catalogue<I> {
 }
 
 /// Every catalogue with the group a reader finds it under.
-fn registry() -> [(CatalogueGroup, &'static dyn Listed); 51] {
+fn registry() -> [(CatalogueGroup, &'static dyn Listed); 52] {
     use CatalogueGroup::*;
     [
         (Ground, &ROCKS),
@@ -180,6 +181,7 @@ fn registry() -> [(CatalogueGroup, &'static dyn Listed); 51] {
         (Generation, &COAST_FORMS),
         (Generation, &RIM_FORMS),
         (Generation, &CHAIN_FORMS),
+        (Generation, &CASCADE_FORMS),
         (Life, &CREATURES),
         (Life, &BESTIARY_SPECIES),
         (Peoples, &BASE_VOICES),
@@ -281,6 +283,7 @@ fn weighings() -> Vec<Box<dyn Weighing>> {
         weighed::<_, CoastGround>(&COAST_FORMS),
         weighed::<_, RimGround>(&RIM_FORMS),
         weighed::<_, ChainGround>(&CHAIN_FORMS),
+        weighed::<_, CascadeGround>(&CASCADE_FORMS),
         weighed::<_, DevotionGround>(&DEVOTIONS),
         weighed::<_, GovernanceGround>(&GOVERNANCES),
         weighed::<_, BuildingGround>(&BUILDINGS),

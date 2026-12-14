@@ -62,9 +62,14 @@ The tools are examples, run with `cargo run --release`:
 | `-p atlas-generation-v2 --example shape_forms -- chains gallery OUT DIR [form…]` | Writes chain gallery panels beside their teachers |
 
 `scripts/coast-teachers.py` cuts real teachers from Natural Earth and OpenStreetMap
-coastlines. Teachers and descriptors are kept in `.artifacts/coast-teachers/` and
-`.artifacts/rim-teachers/`. `scripts/chain-teachers.py` cuts whole island chains into
-`.artifacts/chain-teachers/`.
+coastlines. Teachers and descriptors are kept in `.artifacts/coast-teachers/`,
+`.artifacts/rim-teachers/` and `.artifacts/falls-teachers/`. `scripts/chain-teachers.py`
+cuts whole island chains into `.artifacts/chain-teachers/`.
+
+Coasts and rims are measured at a region's and a world's extent. Cascade lines live below a
+river's width, so `shape_forms` measures them on one line of 4 km at rulers from 8 m to
+1 km, and their teachers are described with `coast_descriptors -- 8 1024` into
+`falls-descriptors.jsonl`.
 
 ## Coast forms
 
@@ -156,3 +161,28 @@ that follows its mainland's shore. Barrier islands keep their fitted lie along t
 where later sweeps traded it for count.
 
 No craft meeting makes a chain: the world's chains are raised before its crafts exist.
+
+## Cascade forms
+
+`hydrology/cascade_form.rs` holds the kinds of waterfall, cataract and rapids. A cascade is a
+point on its river at most scales; where a map resolves it, it owns two lines. Hydrology
+bows the brink across the channel, splits it at the channel's islands and lays the gorge as
+a corridor along the river's course. Each cascade draws a form from its kind, drop, width
+and rock competence. The form sets how far the brink bows, and shapes the brink below its
+own length and the gorge walls below twice the gorge's width (`hydrology/cascade_lines.rs`).
+The brink keeps the lip upstream on its left and its ends on the banks, and stays inside the
+channel. The gorge walls keep the plateau on their left, so islets stand in the gorge as
+holes. A cataract's steps draw their own forms, which their kind favours towards the stepped
+cataract.
+
+| Form | Cause | Brink | Gorge |
+| --- | --- | --- | --- |
+| Horseshoe | A hard cap over soft beds, undercut where the flow is deepest | A deep horseshoe with notches at its head; blocks broken on square joints | Straight walls, a rare broad alcove |
+| Curtain | A wide river over a jointed lava flow | A nearly straight lip stepped on two joint sets, notched by narrow chutes | Walls notched and toothed between two joint sets, side slots |
+| Stepped cataract | Bars of crystalline rock across the river | Ragged ribs and chutes at every length | Ragged bays and spurs, islets in the gorge |
+| Ledge rapids | A low step in weak or thin-bedded rock | Nearly straight across, crowded with ribs and chutes at short lengths | Shallow and ragged; rarely cut |
+
+All the teachers are synthetic. Their constructions follow these causes, and their figures
+were written after Niagara's Horseshoe Falls and Gorge, Victoria Falls and the Batoka Gorge,
+Iguazu, Shoshone Falls, the Nile cataracts, Khone Phapheng, the Lachine Rapids and the
+fall-line rapids of the Potomac. Ledge rapids' gorge figures are written, not fitted.

@@ -16,6 +16,8 @@ use atlas_publication::identity::Lineage;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+pub mod cascade_form;
+mod cascade_lines;
 mod contours;
 mod ice;
 mod mesh;

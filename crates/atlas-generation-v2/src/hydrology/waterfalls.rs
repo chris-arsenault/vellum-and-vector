@@ -21,7 +21,11 @@
 //!    ([`shape_modulated_corridor`]), articulate bank-to-bank / island-split crests
 //!    ([`articulate_transverse_crest`]), carve graded transverse escarpments
 //!    ([`carve_transverse_scarp`]), and emit secondary landforms (`"gorge"` with
-//!    `SemanticRelation::ManifestationOf`).
+//!    `SemanticRelation::ManifestationOf`). The brink and the gorge walls are shaped below
+//!    the river's width by the form each cascade draws from
+//!    [`super::cascade_form::CASCADE_FORMS`].
+use super::cascade_form::{CascadeFormFacts, CascadeGround, CascadeKind};
+use super::cascade_lines::{cascade_form, shape_brink, shape_gorge, Shaping};
 use super::*;
 use crate::{
     chance::Chance,
@@ -37,6 +41,7 @@ use crate::{
         TransverseScarpProfile,
     },
     scale::ScaleContext,
+    spatial::trace_paths,
 };
 use atlas_hpc::PrefixProfile;
 use serde_json::json;
@@ -322,6 +327,23 @@ impl WaterNetwork {
     ) -> Result<(Geometry, Option<HydroFeature>), String> {
         let mut geom = subj.geometry.clone();
         let mut gorge = None;
+        // The form this cascade takes shapes its brink and gorge below the river's width.
+        let form = cascade_form(
+            seed,
+            subj.place_id,
+            &CascadeGround {
+                kind: if subj.kind == "cataract" {
+                    CascadeKind::Cataract
+                } else if is_part {
+                    CascadeKind::Step
+                } else {
+                    CascadeKind::Fall
+                },
+                drop_m: subj.domain.drop_m,
+                width_m: reach.width_m,
+                resistance: subj.domain.resistance,
+            },
+        );
 
         if subj.kind == "waterfall" {
             let pt = subj.locus_point();
@@ -343,7 +365,7 @@ impl WaterNetwork {
             );
 
             if params.shape_metric_corridors {
-                let bow_m = 0.18 * reach.width_m * subj.domain.resistance;
+                let bow_m = form.map_or(0.18, |f| f.bow) * reach.width_m * subj.domain.resistance;
                 geom = articulate_transverse_crest(
                     d.kernel,
                     pt,
@@ -352,6 +374,20 @@ impl WaterNetwork {
                     bow_m,
                     channel_surface,
                 )?;
+                if let Some(form) = form {
+                    geom = shape_brink(
+                        d.kernel,
+                        &geom,
+                        flow_dir,
+                        channel_surface,
+                        Shaping {
+                            form,
+                            place_id: subj.place_id,
+                            seed,
+                            finest_m: params.scale.finest_m,
+                        },
+                    )?;
+                }
 
                 let earthwork_gorge_m = gorge_recession_m * 2.1;
                 let end_earthwork_frac =
@@ -396,7 +432,7 @@ impl WaterNetwork {
                         d,
                         seed,
                         params.scale,
-                        subj.place_id,
+                        (subj.place_id, form),
                         axis,
                         (reach.width_m, subj.domain.drop_m),
                     )?;
@@ -434,7 +470,7 @@ impl WaterNetwork {
                         d,
                         seed,
                         params.scale,
-                        subj.place_id,
+                        (subj.place_id, form),
                         &gorge_axis,
                         (reach.width_m, subj.domain.drop_m),
                     )?;
@@ -760,7 +796,7 @@ fn build_gorge_feature(
     d: &Domain<'_>,
     seed: u64,
     scale: ScaleContext,
-    cascade_place_id: Id,
+    (cascade_place_id, form): (Id, Option<&CascadeFormFacts>),
     gorge_axis: &Geometry,
     (width_m, drop_m): (f64, f64),
 ) -> Result<Option<HydroFeature>, String> {
@@ -777,9 +813,28 @@ fn build_gorge_feature(
         "waterfall gorge",
         mesh_m.min(gorge_half_w),
     );
-    let Some(raw) = corridor(d.kernel, gorge_axis, &|_, _| gorge_half_w, &edge)? else {
+    let Some(mut raw) = corridor(d.kernel, gorge_axis, &|_, _| gorge_half_w, &edge)? else {
         return Ok(None);
     };
+    if let Some(form) = form {
+        let path: Vec<Point> = trace_paths(gorge_axis)
+            .into_iter()
+            .flatten()
+            .map(xy)
+            .collect();
+        if let (Some(a), Some(b)) = (path.first(), path.last()) {
+            let shaping = Shaping {
+                form,
+                place_id: cascade_place_id,
+                seed,
+                finest_m: mesh_m,
+            };
+            let along = [b[0] - a[0], b[1] - a[1]];
+            if let Some(shaped) = shape_gorge(&raw, along, 2. * gorge_half_w, shaping) {
+                raw = shaped;
+            }
+        }
+    }
     let Some(clipped) = d.clip(&raw)?.and_then(atlas_map::regions::polygon) else {
         return Ok(None);
     };

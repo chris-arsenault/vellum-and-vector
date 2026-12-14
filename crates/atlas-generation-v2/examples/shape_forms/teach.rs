@@ -22,6 +22,27 @@
 //!   a remnant of the ground they took is left standing in some.
 //! - Lobate: flow lobes push out from the front, each a run of discs swelling to its tip.
 //! - Sag: a smooth rim crossed by narrowing valleys that reach out from the basin.
+//!
+//! A cascade's lines start the same way at the falls extent, a line of four kilometres
+//! built from octaves of 1 km down to 8 m. A brink has the lip upstream to the north and
+//! the drop to the south; a gorge wall has the plateau to the north and the gorge to the
+//! south.
+//!
+//! - Horseshoe brink, after Niagara's Horseshoe Falls: the flow gathers where the lip is
+//!   already furthest back, so amphitheatres are cut there, nesting at the head; at short
+//!   lengths blocks break from a cap jointed in two square sets.
+//! - Horseshoe gorge, after the Niagara Gorge: straight walls with a rare broad alcove and
+//!   blocks broken from the cap.
+//! - Curtain brink, after Victoria Falls, Iguazu and Shoshone Falls: a lip along one joint
+//!   set, stepped back along it and a second set sixty degrees off, with narrow chutes cut
+//!   back along the second set.
+//! - Curtain gorge, after the Batoka Gorge below Victoria Falls: walls notched and toothed
+//!   between two joint sets, with side slots cut back along them.
+//! - Cataract brink, after the Nile cataracts and Khone Phapheng: rock ribs reaching
+//!   downstream and chutes cut back between them, alike at every length.
+//! - Cataract gorge: bays and spurs alike at every length, and islets standing in it.
+//! - Rapids brink, after the Lachine Rapids and the fall-line rapids of the Potomac: a
+//!   nearly straight ledge broken into ribs and chutes, more of them the shorter the length.
 use atlas_chance::chance::Chance;
 use atlas_gis::geometry::NativeGeos;
 use atlas_map::spatial::{Overlay, SpatialKernel};
@@ -54,6 +75,16 @@ pub fn spans() -> [Span; 2] {
             finest: 2_000.,
         },
     ]
+}
+
+/// The span the lines of a cascade are built over.
+pub fn falls_span() -> Span {
+    Span {
+        name: "falls",
+        width: 4_096.,
+        broadest: 1_024.,
+        finest: 8.,
+    }
 }
 
 fn ring(points: &[P]) -> Geometry {
@@ -559,12 +590,290 @@ fn sag(b: &mut Builder, span: &Span) {
     }
 }
 
+/// Drop the rock broken off the line: the brink, and a gorge wall of these forms, set
+/// nothing apart.
+fn keep_mainland(b: &mut Builder, span: &Span) {
+    b.drop_smaller(0.01 * span.width * span.width);
+}
+
+/// The bearing out to sea at a shore point.
+fn seaward(s: &ShorePoint) -> f64 {
+    s.sea[1].atan2(s.sea[0])
+}
+
+/// The shore point the lip is furthest back at among `count` drawn, first.
+fn furthest_back(b: &mut Builder, count: usize, keep: usize) -> Vec<ShorePoint> {
+    let mut points = b.shore_points(count);
+    points.sort_by(|x, y| y.p[1].total_cmp(&x.p[1]));
+    points.truncate(keep);
+    points
+}
+
+fn horseshoe_brink(b: &mut Builder, span: &Span) {
+    let mut l = span.broadest;
+    while l >= span.finest {
+        let mut cuts = Vec::new();
+        // The deepest flow is where the lip has retreated most: the plunge pool undercuts
+        // the soft beds there, and the cap above it falls in an amphitheatre.
+        let keep = b.count(l / 0.12);
+        for s in furthest_back(b, 4 * keep, keep) {
+            let r = l / 2. * b.between(0.8, 1.2);
+            let centre = at(s.p, s.sea, -0.35 * r);
+            cuts.push(ellipse(centre, 1.6 * r, 2. * r, seaward(&s)));
+        }
+        // Blocks broken from a cap jointed in two square sets.
+        if l <= 8. * span.finest {
+            for s in b.shore_points(b.count(l / 0.2)) {
+                let centre = at(s.p, s.sea, -0.15 * l);
+                let (a, w) = (l * b.between(0.5, 1.), 0.6 * l * b.between(0.5, 1.));
+                cuts.push(parallelogram(centre, along(0.), a, along(FRAC_PI_2), w));
+            }
+        }
+        b.overlay(cuts, Overlay::Difference);
+        b.drop_smaller(l * l);
+        l /= 2.;
+    }
+    keep_mainland(b, span);
+}
+
+fn horseshoe_gorge(b: &mut Builder, span: &Span) {
+    let mut l = span.broadest;
+    while l >= span.finest {
+        let mut cuts = Vec::new();
+        // A rare broad alcove where the falls once paused or a buried valley crossed.
+        if l >= 16. * span.finest {
+            for s in b.shore_points(b.count(l / 0.04)) {
+                let r = l / 2. * b.between(0.7, 1.2);
+                cuts.push(ellipse(
+                    at(s.p, s.sea, -0.3 * r),
+                    1.4 * r,
+                    2. * r,
+                    seaward(&s),
+                ));
+            }
+        } else {
+            for s in b.shore_points(b.count(l / 0.15)) {
+                let centre = at(s.p, s.sea, -0.1 * l);
+                let (a, w) = (l * b.between(0.5, 1.), 0.5 * l * b.between(0.5, 1.));
+                cuts.push(parallelogram(centre, along(0.), a, along(FRAC_PI_2), w));
+            }
+        }
+        b.overlay(cuts, Overlay::Difference);
+        b.drop_smaller(l * l);
+        l /= 2.;
+    }
+    keep_mainland(b, span);
+}
+
+fn curtain_brink(b: &mut Builder, span: &Span) {
+    // The lip runs along one joint set; a second runs sixty degrees off it.
+    let sets = [0., 1.05];
+    let mut l = span.broadest;
+    while l >= span.finest {
+        let mut cuts = Vec::new();
+        // Chutes like the Devil's Cataract, as wide as a few columns of the flow to a
+        // tenth of the lip.
+        if l >= 4. * span.finest && l <= span.broadest / 8. {
+            for s in b.shore_points(b.count(l / 0.04)) {
+                let mut u = along(sets[1]);
+                if u[0] * s.sea[0] + u[1] * s.sea[1] > 0. {
+                    u = [-u[0], -u[1]];
+                }
+                let length = l * b.between(1., 2.);
+                let centre = at(s.p, u, length / 2. - 0.1 * l);
+                cuts.push(parallelogram(
+                    centre,
+                    u,
+                    length,
+                    along(sets[1] + FRAC_PI_2),
+                    0.3 * l,
+                ));
+            }
+        }
+        // The lip stays straight at its broad lengths and steps back between the sets below.
+        let steps = if l <= span.broadest / 4. {
+            b.count(l / 0.15)
+        } else {
+            0
+        };
+        for s in b.shore_points(steps) {
+            let centre = at(s.p, s.sea, -0.2 * l);
+            let (a, w) = (l * b.between(0.6, 1.2), 0.5 * l * b.between(0.6, 1.2));
+            cuts.push(parallelogram(centre, along(sets[0]), a, along(sets[1]), w));
+        }
+        b.overlay(cuts, Overlay::Difference);
+        b.drop_smaller(l * l);
+        l /= 2.;
+    }
+    keep_mainland(b, span);
+}
+
+fn curtain_gorge(b: &mut Builder, span: &Span) {
+    // The two joint sets stand 0.6 radians either side of the wall.
+    let joint = 0.6_f64;
+    let mut l = span.broadest;
+    while l >= span.finest {
+        let (mut cuts, mut teeth) = (Vec::new(), Vec::new());
+        // The walls zigzag at the lengths of the gorge's own width and below.
+        let notches = if l <= span.broadest / 4. {
+            b.count(l / 0.8)
+        } else {
+            0
+        };
+        for s in b.shore_points(notches) {
+            let wall = [-s.sea[1], s.sea[0]];
+            let half = l / 2. * b.between(0.7, 1.3);
+            let deep = half * joint.tan();
+            let (a, c) = (at(s.p, wall, -half), at(s.p, wall, half));
+            let sea = |p: P, by: f64| at(p, s.sea, by);
+            cuts.push(ring(&[sea(a, 0.1 * l), sea(s.p, -deep), sea(c, 0.1 * l)]));
+            if b.unit() < 0.5 {
+                let (a, c) = (at(s.p, wall, -half * 0.8), at(s.p, wall, half * 0.8));
+                teeth.push(ring(&[
+                    sea(c, -0.1 * l),
+                    sea(s.p, 0.8 * deep),
+                    sea(a, -0.1 * l),
+                ]));
+            }
+        }
+        if l >= 4. * span.finest {
+            for s in b.shore_points(b.count(l / 0.05)) {
+                let side = if b.unit() < 0.5 { joint } else { PI - joint };
+                let u = along(seaward(&s) + PI - FRAC_PI_2 + side);
+                let length = 2. * l * b.between(0.6, 1.2);
+                let centre = at(s.p, u, length / 2. - 0.1 * l);
+                cuts.push(parallelogram(
+                    centre,
+                    u,
+                    length,
+                    along(seaward(&s) + side),
+                    0.15 * l,
+                ));
+            }
+        }
+        b.overlay(cuts, Overlay::Difference);
+        b.overlay(teeth, Overlay::Union);
+        b.drop_smaller(l * l);
+        l /= 2.;
+    }
+    keep_mainland(b, span);
+}
+
+fn cataract_brink(b: &mut Builder, span: &Span) {
+    let mut l = span.broadest;
+    while l >= span.finest {
+        let (mut ribs, mut chutes) = (Vec::new(), Vec::new());
+        for s in b.shore_points(b.count(l / 0.25)) {
+            let length = l * b.between(0.6, 1.2);
+            let theta = seaward(&s) + b.between(-0.6, 0.6);
+            let centre = at(s.p, along(theta), 0.3 * length);
+            ribs.push(ellipse(centre, length, 0.5 * l, theta));
+        }
+        for s in b.shore_points(b.count(l / 0.25)) {
+            let inland = seaward(&s) + PI + b.between(-0.4, 0.4);
+            let run = Run {
+                steps: 2,
+                step: 0.5 * l,
+                width: 0.35 * l,
+                taper: 0.5,
+                turn: 0.4,
+            };
+            chutes.extend(tapering_run(b, at(s.p, s.sea, 0.1 * l), inland, run));
+        }
+        b.overlay(ribs, Overlay::Union);
+        b.overlay(chutes, Overlay::Difference);
+        b.drop_smaller(l * l);
+        l /= 2.;
+    }
+    keep_mainland(b, span);
+}
+
+fn cataract_gorge(b: &mut Builder, span: &Span) {
+    let mut l = span.broadest;
+    while l >= span.finest {
+        let (mut bays, mut spurs, mut islets) = (Vec::new(), Vec::new(), Vec::new());
+        for s in b.shore_points(b.count(l / 0.2)) {
+            let r = l / 2. * b.between(0.6, 1.2);
+            let theta = seaward(&s) + b.between(-0.5, 0.5);
+            bays.push(ellipse(at(s.p, s.sea, -0.3 * r), 2. * r, 1.4 * r, theta));
+        }
+        for s in b.shore_points(b.count(l / 0.2)) {
+            let r = l / 2. * b.between(0.6, 1.2);
+            let theta = seaward(&s) + b.between(-0.5, 0.5);
+            spurs.push(ellipse(at(s.p, s.sea, 0.3 * r), 2. * r, 1.4 * r, theta));
+        }
+        // Islets of the hard rock the river has worked round, standing in the gorge.
+        if l <= span.broadest / 4. && l >= 2. * span.finest {
+            for s in b.shore_points(b.count(l / 0.08)) {
+                let centre = at(s.p, s.sea, l * b.between(0.8, 2.));
+                let wall = s.sea[0].atan2(-s.sea[1]);
+                islets.push(ellipse(
+                    centre,
+                    0.5 * l,
+                    0.3 * l,
+                    wall + b.between(-0.4, 0.4),
+                ));
+            }
+        }
+        b.overlay(bays, Overlay::Difference);
+        b.overlay(spurs, Overlay::Union);
+        b.overlay(islets, Overlay::Union);
+        b.drop_smaller(0.05 * l * l);
+        l /= 2.;
+    }
+}
+
+fn rapids_brink(b: &mut Builder, span: &Span) {
+    let mut l = span.broadest;
+    while l >= span.finest {
+        let (mut ribs, mut chutes) = (Vec::new(), Vec::new());
+        // A ledge across the river is nearly straight at its broad lengths; ribs and
+        // chutes crowd it at the short ones.
+        let density = 0.35 * (8. * span.finest / l).min(1.);
+        for s in b.shore_points(b.count(l / density)) {
+            let theta = seaward(&s) + b.between(-0.3, 0.3);
+            ribs.push(ellipse(at(s.p, s.sea, 0.25 * l), 1.2 * l, 0.35 * l, theta));
+        }
+        for s in b.shore_points(b.count(l / density)) {
+            let inland = seaward(&s) + PI + b.between(-0.3, 0.3);
+            let run = Run {
+                steps: 2,
+                step: 0.6 * l,
+                width: 0.3 * l,
+                taper: 0.4,
+                turn: 0.3,
+            };
+            chutes.extend(tapering_run(b, at(s.p, s.sea, 0.1 * l), inland, run));
+        }
+        b.overlay(ribs, Overlay::Union);
+        b.overlay(chutes, Overlay::Difference);
+        b.drop_smaller(l * l);
+        l /= 2.;
+    }
+    keep_mainland(b, span);
+}
+
 /// Write each synthetic teacher named in `only`, or every one, at both extents into
 /// `out`.
 pub fn teach(out: &str, only: &[&str]) {
     let k = NativeGeos::new(0.01).expect("a spatial kernel");
     std::fs::create_dir_all(out).expect("an output directory");
     type Build = fn(&mut Builder, &Span);
+    let falls: [(&str, Build); 7] = [
+        ("horseshoe-brink", horseshoe_brink),
+        ("horseshoe-gorge", horseshoe_gorge),
+        ("curtain-brink", curtain_brink),
+        ("curtain-gorge", curtain_gorge),
+        ("cataract-brink", cataract_brink),
+        ("cataract-gorge", cataract_gorge),
+        ("rapids-brink", rapids_brink),
+    ];
+    for (name, build) in falls {
+        if !only.is_empty() && !only.contains(&name) {
+            continue;
+        }
+        write(&k, out, name, build, &falls_span());
+    }
     let forms: [(&str, Build); 7] = [
         ("steam", steam),
         ("breach", breach),
@@ -579,24 +888,29 @@ pub fn teach(out: &str, only: &[&str]) {
             continue;
         }
         for span in spans() {
-            let started = std::time::Instant::now();
-            let mut b = Builder::new(
-                &k,
-                span.width,
-                Chance::named(1, "coast-teacher")
-                    .about(name.as_bytes())
-                    .about(span.name.as_bytes()),
-            );
-            build(&mut b, &span);
-            let shore = b.shore(name, span.name);
-            let path = format!("{out}/{name}-{}.json", span.name);
-            std::fs::write(&path, shore.to_string()).expect("a written teacher");
-            eprintln!(
-                "{path}: {} courses, {} rings, {:.1}s",
-                shore["courses"].as_array().map_or(0, Vec::len),
-                shore["rings"].as_array().map_or(0, Vec::len),
-                started.elapsed().as_secs_f64()
-            );
+            write(&k, out, name, build, &span);
         }
     }
+}
+
+/// Build one teacher over `span` and write it into `out`.
+fn write(k: &NativeGeos, out: &str, name: &str, build: fn(&mut Builder, &Span), span: &Span) {
+    let started = std::time::Instant::now();
+    let mut b = Builder::new(
+        k,
+        span.width,
+        Chance::named(1, "coast-teacher")
+            .about(name.as_bytes())
+            .about(span.name.as_bytes()),
+    );
+    build(&mut b, span);
+    let shore = b.shore(name, span.name);
+    let path = format!("{out}/{name}-{}.json", span.name);
+    std::fs::write(&path, shore.to_string()).expect("a written teacher");
+    eprintln!(
+        "{path}: {} courses, {} rings, {:.1}s",
+        shore["courses"].as_array().map_or(0, Vec::len),
+        shore["rings"].as_array().map_or(0, Vec::len),
+        started.elapsed().as_secs_f64()
+    );
 }

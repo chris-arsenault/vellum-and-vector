@@ -27,6 +27,11 @@
 //!
 //! `chains fit TEACHER_DIR [form ...]` and `chains gallery OUT_DIR TEACHER_DIR [form ...]`
 //! fit and draw the island chain forms of `continents/chain_form.rs` (see `chain.rs`).
+//! Coasts and rims are measured at a region's and a world's extent. The brinks and gorge
+//! walls of the cascade forms of `hydrology/cascade_form.rs` live below a river's width,
+//! so they are measured on one line of a few kilometres, at rulers from 8 m to 1 km:
+//! their teachers are measured with `coast_descriptors -- 8 1024` into
+//! `falls-descriptors.jsonl`.
 //!
 //! cargo run --release -p atlas-generation-v2 --example shape_forms -- \
 //!     fit .artifacts/coast-teachers [form ...]
@@ -41,6 +46,7 @@ use atlas_chance::profile::{
 };
 use atlas_generation_v2::continents::coast_form::CoastForm;
 use atlas_generation_v2::figures::Figured;
+use atlas_generation_v2::hydrology::cascade_form::CascadeForm;
 use atlas_generation_v2::landforms::rim_form::RimForm;
 use serde_json::Value;
 use std::f64::consts::TAU;
@@ -110,6 +116,51 @@ fn forms() -> Vec<Form> {
     out
 }
 
+/// The name each cascade form's teachers were written under, before `-brink` or `-gorge`.
+fn cascade_names(form: CascadeForm) -> [&'static str; 2] {
+    match form {
+        CascadeForm::Horseshoe => ["horseshoe-brink", "horseshoe-gorge"],
+        CascadeForm::Curtain => ["curtain-brink", "curtain-gorge"],
+        CascadeForm::SteppedCataract => ["cataract-brink", "cataract-gorge"],
+        CascadeForm::LedgeRapids => ["rapids-brink", "rapids-gorge"],
+    }
+}
+
+/// The two lines of each cascade form, each blending into the same line of the next form.
+fn falls_forms() -> Vec<Form> {
+    let strengths = |f: &dyn Figured| [0.5, 1., 1.5].map(|s| f.character(s));
+    let mut out = Vec::new();
+    for (i, form) in CascadeForm::ALL.into_iter().enumerate() {
+        let next = CascadeForm::ALL[(i + 1) % CascadeForm::ALL.len()];
+        let (facts, other) = (form.item(), next.item());
+        let (names, others) = (cascade_names(form), cascade_names(next));
+        for (line, (mine, theirs)) in [(&facts.brink, &other.brink), (&facts.gorge, &other.gorge)]
+            .into_iter()
+            .enumerate()
+        {
+            out.push(Form {
+                name: names[line],
+                key: format!("CascadeForm::{form:?} {}", ["brink", "gorge"][line]),
+                at: strengths(mine),
+                neighbour: (others[line], theirs.character(1.)),
+            });
+        }
+    }
+    out
+}
+
+/// The scales a family of forms is shaped and measured at.
+type Family = fn() -> Scales;
+
+/// Every form with the scales it is shaped and measured at.
+fn catalogue_forms() -> Vec<(Form, Family)> {
+    let shores = forms().into_iter().map(|f| (f, shore_scales as Family));
+    let falls = falls_forms()
+        .into_iter()
+        .map(|f| (f, falls_scales as Family));
+    shores.chain(falls).collect()
+}
+
 /// One extent a form is shaped and measured at.
 struct Extent {
     name: &'static str,
@@ -117,70 +168,113 @@ struct Extent {
     finest: f64,
     coarsest: f64,
     rulers: Vec<f64>,
+    /// Bodies per km below which a difference in bodies is not counted.
+    bodies_floor: f64,
 }
 
-fn extents() -> [Extent; 2] {
-    let curve = |length: f64, bend: f64| -> Vec<[f64; 2]> {
-        (0..=120)
-            .map(|i| {
-                let x = length * f64::from(i) / 120.;
-                [x, bend * (x / length * TAU * 0.7).sin()]
-            })
-            .collect()
-    };
-    [
-        Extent {
-            name: "region",
-            anchor: curve(60_000., 3_000.),
-            finest: 100.,
-            coarsest: 32_000.,
-            rulers: dyadic_rulers(125., 16_000.),
-        },
-        Extent {
-            name: "world",
-            anchor: curve(800_000., 60_000.),
-            finest: 1_000.,
-            coarsest: 512_000.,
-            // Regional teachers set every length up to 16 km.
-            rulers: dyadic_rulers(32_000., 256_000.),
-        },
-    ]
+/// The extents a family of forms is measured at, and how its fit is written.
+struct Scales {
+    extents: Vec<Extent>,
+    /// The length dividing the first pair of fitted levels and slopes from the second;
+    /// infinite where one pair covers every length.
+    split: f64,
+    /// The lengths each pair's slope turns about.
+    about: [f64; 2],
+    /// The lengths fitted curves are written at.
+    knots: Vec<f64>,
+    /// The lengths fitted curves are printed at.
+    shown: Vec<f64>,
+}
+
+fn curve(length: f64, bend: f64) -> Vec<[f64; 2]> {
+    (0..=120)
+        .map(|i| {
+            let x = length * f64::from(i) / 120.;
+            [x, bend * (x / length * TAU * 0.7).sin()]
+        })
+        .collect()
+}
+
+fn shore_scales() -> Scales {
+    Scales {
+        extents: vec![
+            Extent {
+                name: "region",
+                anchor: curve(60_000., 3_000.),
+                finest: 100.,
+                coarsest: 32_000.,
+                rulers: dyadic_rulers(125., 16_000.),
+                bodies_floor: 0.02,
+            },
+            Extent {
+                name: "world",
+                anchor: curve(800_000., 60_000.),
+                finest: 1_000.,
+                coarsest: 512_000.,
+                // Regional teachers set every length up to 16 km.
+                rulers: dyadic_rulers(32_000., 256_000.),
+                bodies_floor: 0.002,
+            },
+        ],
+        split: 16_000.,
+        about: [1_000., 64_000.],
+        knots: dyadic_rulers(62.5, 512_000.),
+        shown: vec![
+            125., 500., 2_000., 8_000., 16_000., 32_000., 128_000., 256_000.,
+        ],
+    }
+}
+
+/// A cascade's brink spans a river and its gorge walls are shaped below twice the
+/// gorge's width, so both live between a few metres and a kilometre or two: one line of
+/// four kilometres holds every length they are shaped at.
+fn falls_scales() -> Scales {
+    Scales {
+        extents: vec![Extent {
+            name: "falls",
+            anchor: curve(4_096., 100.),
+            finest: 4.,
+            coarsest: 2_048.,
+            rulers: dyadic_rulers(8., 1_024.),
+            bodies_floor: 0.25,
+        }],
+        split: f64::INFINITY,
+        about: [64., 64.],
+        knots: dyadic_rulers(2., 16_384.),
+        shown: vec![8., 32., 128., 512., 1_024., 2_048.],
+    }
 }
 
 /// Level and slope multipliers of the inlet, cape, roughness and island curves, one pair
-/// for the lengths regional teachers set and one for the longer lengths.
+/// for the lengths up to the scales' split and one for the longer lengths.
 #[derive(Clone, Copy, Default)]
 struct Tilt([f64; 16]);
 impl Tilt {
-    fn factor(&self, figure: usize, length: f64) -> f64 {
-        let (pair, about) = if length <= 16_000. {
-            (4 * figure, 1_000.)
+    fn factor(&self, figure: usize, length: f64, scales: &Scales) -> f64 {
+        let (pair, about) = if length <= scales.split {
+            (4 * figure, scales.about[0])
         } else {
-            (4 * figure + 2, 64_000.)
+            (4 * figure + 2, scales.about[1])
         };
         (self.0[pair] + self.0[pair + 1] * (length / about).log2()).exp()
     }
-    fn curve(&self, base: &ScaleCurve, figure: usize) -> ScaleCurve {
+    fn curve(&self, base: &ScaleCurve, figure: usize, scales: &Scales) -> ScaleCurve {
         ScaleCurve::new(
-            &knots()
+            &scales
+                .knots
                 .iter()
-                .map(|&l| (l, base.at(l) * self.factor(figure, l)))
+                .map(|&l| (l, base.at(l) * self.factor(figure, l, scales)))
                 .collect::<Vec<_>>(),
         )
     }
-    fn onto(&self, c: &Character) -> Character {
+    fn onto(&self, c: &Character, scales: &Scales) -> Character {
         let mut out = c.clone();
-        out.inlets.rate = self.curve(&c.inlets.rate, 0);
-        out.capes.rate = self.curve(&c.capes.rate, 1);
-        out.roughness.amplitude = self.curve(&c.roughness.amplitude, 2);
-        out.detached.rate = self.curve(&c.detached.rate, 3);
+        out.inlets.rate = self.curve(&c.inlets.rate, 0, scales);
+        out.capes.rate = self.curve(&c.capes.rate, 1, scales);
+        out.roughness.amplitude = self.curve(&c.roughness.amplitude, 2, scales);
+        out.detached.rate = self.curve(&c.detached.rate, 3, scales);
         out
     }
-}
-
-/// The lengths fitted curves are written at.
-fn knots() -> Vec<f64> {
-    dyadic_rulers(62.5, 512_000.)
 }
 
 /// One stretch of a course: its character, from where along the anchor, across which
@@ -273,9 +367,10 @@ fn teacher_bands(v: &Value, rulers: &[f64]) -> Vec<[f64; 3]> {
         .collect()
 }
 
+/// The teachers measured at `extent` in `dir`; none where it holds no measures there.
 fn read_teachers(dir: &str, extent: &str) -> Vec<Value> {
     std::fs::read_to_string(format!("{dir}/{extent}-descriptors.jsonl"))
-        .expect("teacher descriptors")
+        .unwrap_or_default()
         .lines()
         .map(|l| serde_json::from_str(l).expect("a descriptor line"))
         .collect()
@@ -309,8 +404,7 @@ fn misfit(
         }
         let bodies = measured.iter().map(|d| d.bodies.per_km).sum::<f64>() / measured.len() as f64;
         let taught_bodies = t["bodies"]["perKm"].as_f64().unwrap_or(0.);
-        let floor = if e.name == "region" { 0.02 } else { 0.002 };
-        sum += 3. * log(taught_bodies, bodies, floor).powi(2);
+        sum += 3. * log(taught_bodies, bodies, e.bodies_floor).powi(2);
         rows.push(format!(
             "{:>6} islands/km {bodies:.4} / {taught_bodies:.4}",
             e.name
@@ -319,10 +413,7 @@ fn misfit(
     (sum, rows)
 }
 
-fn print(key: &str, fitted: &Character, rows: &[String]) {
-    let shown = [
-        125., 500., 2_000., 8_000., 16_000., 32_000., 128_000., 256_000.,
-    ];
+fn print(key: &str, fitted: &Character, rows: &[String], shown: &[f64]) {
     let knots = |c: &ScaleCurve| {
         shown
             .iter()
@@ -344,13 +435,15 @@ fn print(key: &str, fitted: &Character, rows: &[String]) {
 }
 
 fn fit(dir: &str, only: &[&str]) {
-    let extents = extents();
-    let teachers: Vec<Vec<Value>> = extents.iter().map(|e| read_teachers(dir, e.name)).collect();
-    for form in forms() {
+    for (form, scales) in catalogue_forms() {
         let name = form.name;
         if !only.is_empty() && !only.contains(&name) {
             continue;
         }
+        let scales = scales();
+        let extents = &scales.extents;
+        let teachers: Vec<Vec<Value>> =
+            extents.iter().map(|e| read_teachers(dir, e.name)).collect();
         let base = &form.at[1];
         let found: Option<Vec<&Value>> = teachers
             .iter()
@@ -358,15 +451,20 @@ fn fit(dir: &str, only: &[&str]) {
             .collect();
         let Some(taught) = found else { continue };
         let mut tilt = Tilt::default();
-        let mut best = misfit(&tilt.onto(base), &extents, &taught, 2).0;
+        let mut best = misfit(&tilt.onto(base, &scales), extents, &taught, 2).0;
+        eprintln!("{name} start: misfit {best:.2}");
         let mut steps = [0.8, 0.25];
         for sweep in 0..6 {
             let mut moved = false;
             for p in 0..16 {
+                // With one pair for every length the second is never read.
+                if !scales.split.is_finite() && p % 4 >= 2 {
+                    continue;
+                }
                 for sign in [1., -1.] {
                     let mut trial = tilt;
                     trial.0[p] += sign * steps[p % 2];
-                    let (m, _) = misfit(&trial.onto(base), &extents, &taught, 2);
+                    let (m, _) = misfit(&trial.onto(base, &scales), extents, &taught, 2);
                     if m < best {
                         (best, tilt, moved) = (m, trial, true);
                         break;
@@ -381,20 +479,20 @@ fn fit(dir: &str, only: &[&str]) {
                 steps = steps.map(|s| s / 2.);
             }
         }
-        let fitted = tilt.onto(base);
-        let (_, rows) = misfit(&fitted, &extents, &taught, 3);
-        print(&form.key, &fitted, &rows);
+        let fitted = tilt.onto(base, &scales);
+        let (_, rows) = misfit(&fitted, extents, &taught, 3);
+        print(&form.key, &fitted, &rows, &scales.shown);
     }
 }
 
 fn gallery(out: &str, only: &[&str]) {
     std::fs::create_dir_all(out).expect("an output directory");
-    let extents = extents();
-    for form in forms() {
+    for (form, scales) in catalogue_forms() {
         let name = form.name;
         if !only.is_empty() && !only.contains(&name) {
             continue;
         }
+        let extents = scales().extents;
         let [weak, written, strong] = &form.at;
         let (neighbour, other) = &form.neighbour;
         let mut panels = Vec::new();
