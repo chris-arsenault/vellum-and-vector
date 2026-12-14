@@ -1,54 +1,291 @@
-//! Progressive volcanic province, edifice, caldera, and fracture-vent resolution built on the
-//! four-pillar [`crate::resolution`] library (ADR 0030).
+//! Volcanic centres, their calderas, craters and flank vents: the volcanics family of
+//! [`crate::resolution`].
 //!
-//! Follows the 5-section reference pattern of [`crate::hydrology::waterfalls`]:
-//! 1. **Persisted domain payload (`SubjectSet<VolcanicDomain>`):** Physical volcanic parameters live
-//!    on `D` while cross-scale `place_id`, `CarrierAnchor`, `RoleSet` (`Locus`, `Body` apron with
-//!    `parent_baked`, geothermal `Influence`, `DistributionRole`), `Salience`, and `PartOf`
-//!    relations live on [`Subject<D>`] in `ByteStore`.
-//! 2. **Continuous scale derivation (`ScaleContext`):** Spacing, fracture sampling, vent floors,
-//!    and complex decomposition thresholds derive continuously from `scale.spacing_m` and
-//!    `scale.finest_m`.
-//! 3. **Network discovery (`organize_on_network`):** Independent volcanic centers and fissure rows
-//!    localize along volcanic corridors and tectonic fault belts with junction boosting and
-//!    anisotropic along-strike vs. cross-strike competition after `WholePopulation` giant
-//!    discounting.
-//! 4. **Multi-scale reconciliation & decomposition (`refine_subjects`):** Captures off-map parent
-//!    volcanoes by apron + thermal `Influence` bounds, suppresses macro relief double-application
-//!    via `parent_baked`, and decomposes open calderas/edifices into `PartOf` interior domes,
-//!    summit craters, rim cones, and fracture-aligned flank vents.
-//! 5. **Physical realization (`sculpt_edifice_form`, `sculpt_sub_edifice_form`):** Emits real
-//!    terrain-deforming [`Form`]s for newly discovered vents and constituents without duplicating
-//!    or mutating inherited parent edifices.
+//! A volcanic province stands partly under edifices, and that ground is the budget of the
+//! province's belt ([`Volcanics::openings`]). The centres the landform builder already raised are
+//! counted against it first; the library draws the belt's further members from what is left and
+//! places each on the province's fractures once a map can draw it. What a member becomes — a
+//! stratovolcano where fractures meet, a shield on a rift, a caldera, a cinder cone on an open
+//! fracture — is a weighed draw on its site and its size ([`EDIFICES`]). A centre's summit
+//! crater or resurgent cone and the vents on its flanks are its parts, asked for once a map can
+//! show them. Every centre warms the ground about it, further along its fracture than across it.
 use super::*;
 use crate::{
     chance::Chance,
+    forming::{halo, Edge},
     resolution::{
-        organize_on_network, refine_subjects, sculpt_edifice_form, sculpt_sub_edifice_form,
-        Authority, Body, BodyZone, Candidate, CarrierAnchor, CarrierLookup, DistributionRole,
-        EdificeProfile, Influence, NetworkOrganizeSpec, NetworkSegment, Occupied,
-        PopulationAccounting, ProgressiveSpec, RoleSet, Salience, SemanticRelation, Subject,
-        SubjectSet,
+        draw_weighed, organize_on_network, project_onto_line, resolve, sample_line_fraction,
+        sculpt_edifice_form, sculpt_sub_edifice_form, Authority, Body, BodyZone, CarrierAnchor,
+        EdificeProfile, Effect, EffectMedium, Family, FamilyKey, Member, NetworkOrganizeSpec,
+        NetworkSegment, Occupied, Opening, Population, RoleSet, Salience, Search, SemanticRelation,
+        Site, Sizes, Subject, SubjectSet,
     },
     scale::ScaleContext,
     spatial::{contains, intersects, trace_paths, xy, Point},
     store::geometry_bounds,
     structure::{BeltKind, Corridor, Crust, Structure},
 };
+use atlas_catalogue::{
+    Catalogue, CatalogueItem, CatalogueKey, Closed, Entry, Inputs, Span, Weighed,
+};
 use atlas_map::{spatial::SpatialKernel, Bounds, Geometry, Id, Position};
-use atlas_publication::identity::Lineage;
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    f64::consts::{PI, TAU},
-    sync::Arc,
+use std::{collections::BTreeSet, f64::consts::PI, sync::Arc};
+
+// ---------------------------------------------------------------------------
+// 1. The forms a volcanic centre takes
+// ---------------------------------------------------------------------------
+
+/// A form of volcanic edifice.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum Edifice {
+    Stratovolcano,
+    Shield,
+    Caldera,
+    CinderCone,
+    SummitPit,
+}
+
+/// One form of [`EDIFICES`]: what the family and the library need to know of it, so no code asks
+/// which form a centre is.
+#[derive(Clone, Copy, Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct EdificeFacts {
+    #[serde(flatten)]
+    pub entry: Entry<Edifice>,
+    /// The landform it is raised as.
+    #[serde(skip)]
+    pub shape: Shape,
+    /// Whether a belt's member can take this form; otherwise it only occurs as a part.
+    pub stands_alone: bool,
+    /// Whether it is built as a central edifice with its apron, rather than as a cone or pit.
+    pub central: bool,
+    /// Whether one stands as a place of its own rather than as texture of its belt.
+    pub landmark: bool,
+    /// Its height as a share of what the relief law gives ground of its breadth.
+    pub relief: f64,
+    /// Its length along its fracture for each unit of breadth.
+    pub elongation: f64,
+    pub flat_floor_share: f64,
+    pub wall_steepness: f64,
+    /// One where it builds up, minus one where it sinks.
+    pub polarity: f64,
+    /// The years since it last erupted, from the youngest to the oldest a member is drawn at.
+    pub ages: Span,
+    /// The heat at its vent while it is active.
+    pub heat: f64,
+    /// How many of its radii its heat reaches while it is active.
+    pub heat_reach: f64,
+    /// What stands within it once a map can show its parts.
+    pub interior: Option<Edifice>,
+    /// How far off centre its interior feature sits, as a share of its radius.
+    pub interior_offset: f64,
+    /// The shares of its radius between which vents open on its flanks; none where both are nought.
+    pub flank: Span,
+    /// The share of its radius within which a flank vent sits on its rim.
+    pub rim: f64,
+}
+
+impl Edifice {
+    pub const ALL: [Self; 5] = [
+        Self::Stratovolcano,
+        Self::Shield,
+        Self::Caldera,
+        Self::CinderCone,
+        Self::SummitPit,
+    ];
+}
+impl CatalogueKey for Edifice {
+    type Item = EdificeFacts;
+    fn catalogue() -> &'static Catalogue<EdificeFacts> {
+        &EDIFICES
+    }
+}
+impl Closed for Edifice {
+    const KEYS: &'static [Self] = &Self::ALL;
+    fn ordinal(self) -> usize {
+        self as usize
+    }
+}
+impl CatalogueItem for EdificeFacts {
+    type Key = Edifice;
+    fn entry(&self) -> &Entry<Edifice> {
+        &self.entry
+    }
+}
+
+/// Where a belt's member breaks ground, and how much ground it takes.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct VentSetting {
+    /// From nought on a single fracture to one where three or more meet.
+    pub junction: f64,
+    /// One on a volcanic arc, nought on a rift or a hot spot's track.
+    pub arc: f64,
+    /// From nought for the least vent toward one for a great centre.
+    pub great: f64,
+}
+
+impl Inputs for VentSetting {
+    fn typical() -> Self {
+        Self {
+            junction: 0.,
+            arc: 0.,
+            great: 0.5,
+        }
+    }
+}
+
+impl Weighed<VentSetting> for EdificeFacts {
+    fn weight(&self, at: &VentSetting) -> f64 {
+        match self.entry.key {
+            Edifice::Stratovolcano => at.great * (0.4 + 1.2 * at.junction + 0.8 * at.arc),
+            Edifice::Shield => at.great * (0.9 - 0.6 * at.arc) * (1. - 0.5 * at.junction),
+            Edifice::Caldera => at.great * at.great * (0.15 + 0.5 * at.junction),
+            Edifice::CinderCone => (1. - at.great) * (1.3 - 0.7 * at.junction),
+            Edifice::SummitPit => 0.,
+        }
+    }
+}
+
+pub static EDIFICES: Catalogue<EdificeFacts> = Catalogue {
+    id: "edifices",
+    name: "Volcanic edifices",
+    about: "The forms a volcanic centre takes, weighed on where it breaks ground and how much ground it takes.",
+    items: &[
+        EdificeFacts {
+            entry: Entry::new(Edifice::Stratovolcano, "Stratovolcano").about(
+                "A steep central cone of ash and lava, at home where fractures meet and along an arc.",
+            ),
+            shape: Shape::Volcano,
+            stands_alone: true,
+            central: true,
+            landmark: true,
+            relief: 1.15,
+            elongation: 1.15,
+            flat_floor_share: 0.14,
+            wall_steepness: 0.62,
+            polarity: 1.,
+            ages: Span::new(200., 4_000.),
+            heat: 0.85,
+            heat_reach: 2.4,
+            interior: Some(Edifice::SummitPit),
+            interior_offset: 0.,
+            flank: Span::new(0.52, 1.65),
+            rim: 0.,
+        },
+        EdificeFacts {
+            entry: Entry::new(Edifice::Shield, "Shield volcano").about(
+                "A broad low dome of fluid lava, at home on a rift or a hot spot's track.",
+            ),
+            shape: Shape::ShieldVolcano,
+            stands_alone: true,
+            central: true,
+            landmark: true,
+            relief: 0.6,
+            elongation: 1.3,
+            flat_floor_share: 0.2,
+            wall_steepness: 0.4,
+            polarity: 1.,
+            ages: Span::new(200., 6_000.),
+            heat: 0.78,
+            heat_reach: 2.4,
+            interior: Some(Edifice::SummitPit),
+            interior_offset: 0.,
+            flank: Span::new(0.52, 1.65),
+            rim: 0.,
+        },
+        EdificeFacts {
+            entry: Entry::new(Edifice::Caldera, "Caldera").about(
+                "A great centre collapsed into its emptied chamber, ringed by its rim and often holding a new cone.",
+            ),
+            shape: Shape::Caldera,
+            stands_alone: true,
+            central: true,
+            landmark: true,
+            relief: 0.7,
+            elongation: 1.12,
+            flat_floor_share: 0.45,
+            wall_steepness: 0.65,
+            polarity: 1.,
+            ages: Span::new(300., 12_000.),
+            heat: 1.,
+            heat_reach: 2.8,
+            interior: Some(Edifice::CinderCone),
+            interior_offset: 0.18,
+            flank: Span::new(0.78, 1.75),
+            rim: 1.08,
+        },
+        EdificeFacts {
+            entry: Entry::new(Edifice::CinderCone, "Cinder cone").about(
+                "A small steep cone of scoria over one vent, on an open fracture or a greater centre's flank.",
+            ),
+            shape: Shape::CinderCone,
+            stands_alone: true,
+            central: false,
+            landmark: false,
+            relief: 0.85,
+            elongation: 1.38,
+            flat_floor_share: 0.2,
+            wall_steepness: 0.7,
+            polarity: 1.,
+            ages: Span::new(500., 9_000.),
+            heat: 0.55,
+            heat_reach: 1.8,
+            interior: None,
+            interior_offset: 0.,
+            flank: Span::new(0., 0.),
+            rim: 0.,
+        },
+        EdificeFacts {
+            entry: Entry::new(Edifice::SummitPit, "Summit crater").about(
+                "The pit a centre's summit collapsed into; it occurs only as part of a greater edifice.",
+            ),
+            shape: Shape::Crater,
+            stands_alone: false,
+            central: false,
+            landmark: false,
+            relief: 0.,
+            elongation: 1.08,
+            flat_floor_share: 0.42,
+            wall_steepness: 0.78,
+            polarity: -1.,
+            ages: Span::new(0., 0.),
+            heat: 0.35,
+            heat_reach: 1.8,
+            interior: None,
+            interior_offset: 0.,
+            flank: Span::new(0., 0.),
+            rim: 0.,
+        },
+    ],
 };
 
+/// The form a landform of `shape` is an edifice of.
+fn edifice_of(shape: Shape) -> Option<&'static EdificeFacts> {
+    EDIFICES.iter().find(|form| form.shape == shape)
+}
+
+/// What is left of a vent's heat once it has gone quiet, and the most of its radii it still
+/// warms.
+fn waning(last_eruption_years: f64) -> (f64, f64) {
+    match volcanic_state(last_eruption_years) {
+        "active" => (1., f64::INFINITY),
+        "dormant" => (0.65, 1.9),
+        _ => (0.18, 0.85),
+    }
+}
+
 // ---------------------------------------------------------------------------
-// 1. Persisted Domain Payload (`SubjectSet<VolcanicDomain>`)
+// 2. What is stored of a centre
 // ---------------------------------------------------------------------------
 
-/// Domain-specific physical state persisted in [`Landforms::volcanics`].
+/// Domain-specific physical state persisted in [`Landforms::volcanics`]. An open belt holds only
+/// the strike its members follow.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct VolcanicDomain {
     pub shape: Shape,
@@ -62,12 +299,10 @@ pub struct VolcanicDomain {
     pub polarity: f64,
     pub last_eruption_years: f64,
     pub thermal_power: f64,
-    #[serde(default)]
-    pub is_belt: bool,
 }
 
 impl VolcanicDomain {
-    fn from_form(f: &Form) -> Self {
+    fn from_form(f: &Form, form: &EdificeFacts) -> Self {
         let radius_m = 0.5 * f.width.max(f.length * 0.5).max(10.);
         let elongation = (f.length / f.width.max(1.)).clamp(0.8, 3.0);
         let (last_eruption_years, flat_floor_share, wall_steepness, polarity) = match &f.framework {
@@ -78,7 +313,7 @@ impl VolcanicDomain {
             }) => (
                 *last_eruption_years,
                 (1. - *summit).clamp(0., 0.8),
-                0.62,
+                form.wall_steepness,
                 1.,
             ),
             Some(Framework::Sculpted {
@@ -87,14 +322,8 @@ impl VolcanicDomain {
                 flat,
                 ..
             }) => (2_500., *flat, *wall, *polarity),
-            _ => (
-                15_000.,
-                if f.kind == Shape::Caldera { 0.45 } else { 0.12 },
-                0.58,
-                1.,
-            ),
+            _ => (15_000., form.flat_floor_share, form.wall_steepness, 1.),
         };
-        let thermal_power = thermal_power_from_age(f.kind, last_eruption_years);
         Self {
             shape: f.kind,
             radius_m,
@@ -106,35 +335,27 @@ impl VolcanicDomain {
             wall_steepness,
             polarity,
             last_eruption_years,
-            thermal_power,
-            is_belt: false,
+            thermal_power: form.heat * waning(last_eruption_years).0,
         }
     }
 
-    fn belt(bearing_rad: f64, characteristic_m: f64) -> Self {
+    fn belt(bearing_rad: f64) -> Self {
         Self {
             shape: Shape::Volcano,
-            radius_m: characteristic_m,
-            elongation: 1.0,
+            radius_m: 0.,
+            elongation: 1.,
             height_m: 0.,
             bearing_rad,
             asymmetry: 0.,
             flat_floor_share: 0.,
-            wall_steepness: 0.5,
+            wall_steepness: 0.,
             polarity: 1.,
-            last_eruption_years: 2_000.,
+            last_eruption_years: 0.,
             thermal_power: 0.,
-            is_belt: true,
         }
     }
 
-    fn to_edifice_profile(
-        &self,
-        id: Id,
-        center: Point,
-        pinned: bool,
-        parent_baked: bool,
-    ) -> EdificeProfile {
+    fn to_edifice_profile(&self, id: Id, center: Point, pinned: bool) -> EdificeProfile {
         EdificeProfile {
             id,
             center,
@@ -149,109 +370,711 @@ impl VolcanicDomain {
             polarity: self.polarity,
             last_eruption_years: self.last_eruption_years,
             pinned,
-            parent_baked,
         }
     }
 
-    /// Physical share counted against a volcanic belt's `WholePopulation` edifice budget.
-    fn population_weight(&self) -> f64 {
-        if self.is_belt {
-            return 0.;
-        }
-        match self.shape {
-            Shape::Caldera => 2.2,
-            Shape::ShieldVolcano => 1.8,
-            Shape::Volcano => 1.4,
-            Shape::CinderCone => 0.45,
-            _ => 0.25,
-        }
+    /// The ground the edifice stands on, in square kilometres.
+    fn ground_km2(&self) -> f64 {
+        PI * self.radius_m * self.radius_m * self.elongation / 1e6
     }
 }
 
-/// Inputs for one scale-invariant volcanic resolution pass.
+/// Inputs for resolving the volcanics of one map.
 pub struct VolcanicContext<'a> {
     pub kernel: &'a dyn SpatialKernel,
     pub structure: &'a Structure,
     pub coasts: Option<&'a crate::continents::CoastIndex>,
     pub boundary: Option<&'a crate::spatial::Boundary>,
     pub parent: Option<&'a SubjectSet<VolcanicDomain>>,
-    pub parent_baked_relief: bool,
-    pub lineage: Lineage,
     pub scale: ScaleContext,
     pub seed: u64,
     pub controls: FormControls,
 }
 
 // ---------------------------------------------------------------------------
-// 2. Continuous Scale Parameters from `ScaleContext`
+// 3. The volcanics family
 // ---------------------------------------------------------------------------
 
-struct VolcanicScaleParams {
-    scale: ScaleContext,
-    sample_step_m: f64,
-    along_strike_spacing_m: f64,
-    cross_strike_spacing_m: f64,
-    min_vent_radius_m: f64,
-    max_new_radius_m: f64,
-    decompose_min_radius_m: f64,
-    discovery_floor: f64,
-    landmark_magnitude: f64,
-    prominence_factor: f64,
+/// The kind an open belt is held as. It is never published: a map shows its members.
+const VOLCANIC_BELT: &str = "volcanic-belt";
+/// The share of a volcanic province's ground that stands under edifices: its belt's budget.
+const EDIFICE_GROUND_SHARE: f64 = 0.01;
+/// How unequal a belt's centres are: on volcanic crust a few great centres hold most of the
+/// ground, and where only a rift crosses other crust the vents are more alike.
+const VOLCANIC_CONCENTRATION: f64 = 0.4;
+const RIFT_CONCENTRATION: f64 = 0.25;
+/// How strongly a belt's centres bunch into fields.
+const BELT_CLUSTERING: f64 = 0.6;
+/// How far from its drawn position a member looks for a fracture, as a share of its province's
+/// breadth.
+const BELT_SEARCH_SHARE: f64 = 0.14;
+/// The ground at which a member is as likely a great centre as a lesser vent, in square
+/// kilometres.
+const GREAT_GROUND_KM2: f64 = 12.;
+/// How much a site where fractures meet is favoured over one along a single fracture.
+const JUNCTION_FAVOUR: f64 = 1.5;
+/// The favour of a member's drawn position itself, off every mapped fracture.
+const OFF_FRACTURE_FAVOUR: f64 = 0.2;
+/// The favour of a fracture by what it is: a rift, a volcanic arc, another belt, another fracture
+/// of volcanic crust.
+const RIFT_FAVOUR: f64 = 1.2;
+const ARC_FAVOUR: f64 = 1.3;
+const BELT_FAVOUR: f64 = 1.0;
+const FRACTURE_FAVOUR: f64 = 0.9;
+/// The most readings a search takes of a fracture each way from where it passes nearest.
+const SEARCH_READINGS: f64 = 48.;
+/// A centre's parts are this share of its breadth: its summit crater or cone and the vents on
+/// its flanks.
+const PART_SHARE: f64 = 0.1;
+/// The competence of the rock an edifice is built of, for the relief law.
+const EDIFICE_WALL: f64 = 0.82;
+/// The share of its reach along its fracture that a centre's heat has across it.
+const HEAT_ACROSS_SHARE: f64 = 0.6;
+/// A centre's interior feature and its flank vents as shares of its radius, and the flank vent
+/// that is cut off nearest the summit as a share of the radius kept clear about it.
+const INTERIOR_RADIUS_SHARE: f64 = 0.16;
+const FLANK_VENT_RADIUS_SHARES: [f64; 2] = [0.065, 0.105];
+const SUMMIT_CLEAR_SHARE: f64 = 0.42;
+
+fn point_at(p: Point) -> Geometry {
+    Geometry::Point {
+        coordinates: Position::XY(p),
+    }
 }
 
-impl VolcanicScaleParams {
-    fn of(scale: ScaleContext, controls: FormControls) -> Self {
-        let s = scale.spacing_m.max(1.);
-        let f = scale.finest_m.max(1.);
-        let along_strike_spacing_m = (3.4 * s).max(240.);
-        let cross_strike_spacing_m = 2.2 * along_strike_spacing_m;
-        let min_vent_radius_m = (1.6 * f).max(28.);
-        let max_new_radius_m = (0.14 * scale.span_m).max(min_vent_radius_m * 2.5);
+/// The radius of an edifice that stands on this much ground.
+fn radius_of(ground_km2: f64, elongation: f64) -> f64 {
+    (ground_km2.max(0.) * 1e6 / (PI * elongation)).sqrt()
+}
+
+/// A line of weakness a vent can open on.
+struct Fracture {
+    id: Id,
+    line: Geometry,
+    points: Vec<Point>,
+    length_m: f64,
+    bounds: Bounds,
+    favour: f64,
+    arc: bool,
+}
+
+/// The volcanics family on one map.
+struct Volcanics<'a> {
+    kernel: &'a dyn SpatialKernel,
+    structure: &'a Structure,
+    coasts: Option<&'a crate::continents::CoastIndex>,
+    boundary: Option<&'a crate::spatial::Boundary>,
+    scale: ScaleContext,
+    seed: u64,
+    /// How tall and how many the controls ask for, against their defaults.
+    prominence: f64,
+    density: f64,
+    fractures: Vec<Fracture>,
+}
+
+impl<'a> Volcanics<'a> {
+    fn new(ctx: &VolcanicContext<'a>) -> Self {
+        let usual = FormControls::default();
+        let mut fractures = Vec::new();
+        let mut add = |id: Id, points: Vec<Point>, favour: f64, arc: bool| {
+            let line = Geometry::LineString {
+                coordinates: points.iter().copied().map(Position::XY).collect(),
+            };
+            let length_m: f64 = points
+                .windows(2)
+                .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+                .sum();
+            if length_m > 0. {
+                fractures.push(Fracture {
+                    id,
+                    bounds: geometry_bounds(&line),
+                    line,
+                    points,
+                    length_m,
+                    favour,
+                    arc,
+                });
+            }
+        };
+        for p in &ctx.structure.provinces {
+            if p.crust.item().marine {
+                continue;
+            }
+            let volcanic = p.crust == Crust::Volcanic;
+            for edge in &p.corridors.edges {
+                let rift = edge.attribute == Corridor::Rift;
+                if !volcanic && !rift {
+                    continue;
+                }
+                let (Some(&a), Some(&b)) = (
+                    p.corridors.nodes.get(&edge.from),
+                    p.corridors.nodes.get(&edge.to),
+                ) else {
+                    continue;
+                };
+                let favour = if rift { RIFT_FAVOUR } else { FRACTURE_FAVOUR };
+                add(edge.id, vec![a, b], favour, false);
+            }
+        }
+        for belt in &ctx.structure.belts {
+            let arc = belt.kind == BeltKind::VolcanicArc;
+            if !arc
+                && !matches!(
+                    belt.kind,
+                    BeltKind::ContinentalRift | BeltKind::OceanicTrack
+                )
+            {
+                continue;
+            }
+            for (n, path) in trace_paths(&belt.geometry()).into_iter().enumerate() {
+                let favour = if arc { ARC_FAVOUR } else { BELT_FAVOUR };
+                add(
+                    Id::v5(belt.id, &(n as u64).to_le_bytes()),
+                    path.into_iter().map(xy).collect(),
+                    favour,
+                    arc,
+                );
+            }
+        }
         Self {
-            scale,
-            sample_step_m: (0.75 * f).max(24.),
-            along_strike_spacing_m,
-            cross_strike_spacing_m,
-            min_vent_radius_m,
-            max_new_radius_m,
-            decompose_min_radius_m: (4.5 * f).max(220.),
-            discovery_floor: 0.30,
-            landmark_magnitude: 1.15,
-            prominence_factor: (controls.prominence / FormControls::default().prominence)
-                .max(0.25)
-                .sqrt(),
+            kernel: ctx.kernel,
+            structure: ctx.structure,
+            coasts: ctx.coasts,
+            boundary: ctx.boundary,
+            scale: ctx.scale,
+            seed: ctx.seed,
+            prominence: (ctx.controls.prominence / usual.prominence).max(0.).sqrt(),
+            density: ctx.controls.density / usual.density,
+            fractures,
+        }
+    }
+
+    /// Whether a vent can open at `p`: on land, clear of the shore and of the map's edge.
+    fn open_ground(&self, p: Point, clear_m: f64) -> Result<bool, String> {
+        if let Some(edge) = self.boundary {
+            if edge.inside_distance(p)? <= clear_m {
+                return Ok(false);
+            }
+        }
+        if let Some(coasts) = self.coasts {
+            if coasts.distance(p)? <= clear_m {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// The ends of fractures in a window, each with the fracture it ends.
+    fn ends_in(&self, window: Bounds) -> Vec<(usize, Point)> {
+        let mut ends = Vec::new();
+        for (n, fracture) in self.fractures.iter().enumerate() {
+            if !intersects(fracture.bounds, window) {
+                continue;
+            }
+            for end in [fracture.points.first(), fracture.points.last()] {
+                if let Some(&end) = end.filter(|&&end| contains(window, end)) {
+                    ends.push((n, end));
+                }
+            }
+        }
+        ends
+    }
+
+    /// How much of a junction `p` is: nought on a single fracture or where one runs on into the
+    /// next, one where three or more end together.
+    fn junction(&self, ends: &[(usize, Point)], p: Point) -> f64 {
+        let near_m = self.scale.finest_m;
+        let mut meeting: Vec<usize> = Vec::new();
+        for &(n, end) in ends {
+            if (end[0] - p[0]).hypot(end[1] - p[1]) <= near_m && !meeting.contains(&n) {
+                meeting.push(n);
+            }
+        }
+        (meeting.len() as f64 - 2.).clamp(0., 1.)
+    }
+
+    /// Where a member of this much ground breaks ground at `p`.
+    fn setting_at(&self, p: Point, ground_km2: f64) -> VentSetting {
+        let near_m = self.scale.finest_m;
+        let window = Bounds(p[0] - near_m, p[1] - near_m, p[0] + near_m, p[1] + near_m);
+        let on_arc = self.fractures.iter().any(|fracture| {
+            fracture.arc
+                && intersects(fracture.bounds, window)
+                && project_onto_line(&fracture.line, p).is_some_and(|(_, _, off)| off <= near_m)
+        });
+        VentSetting {
+            junction: self.junction(&self.ends_in(window), p),
+            arc: f64::from(u8::from(on_arc)),
+            great: ground_km2 / (ground_km2 + GREAT_GROUND_KM2),
+        }
+    }
+
+    /// An edifice of this form at `at`, drawing what chance decides of it as `draws_as`.
+    fn raised(
+        &self,
+        form: &EdificeFacts,
+        draws_as: Id,
+        (at, anchor): (Point, CarrierAnchor),
+        (radius_m, height_m): (f64, f64),
+        (bearing_rad, last_eruption_years): (f64, f64),
+    ) -> Member<VolcanicDomain> {
+        let roll = Chance::for_seed(self.seed, "volcanic edifice").about(&draws_as.to_bytes());
+        let extent_m = 2. * radius_m;
+        let mut sizes = Sizes::of_extent(extent_m);
+        if form.interior.is_some() {
+            sizes = sizes.with_parts(PART_SHARE * extent_m);
+        }
+        Member {
+            kind: form.shape.name().into(),
+            at,
+            geometry: point_at(at),
+            anchor,
+            stretch: None,
+            sizes,
+            salience: if form.landmark {
+                Salience::Landmark
+            } else {
+                Salience::Subordinate
+            },
+            domain: VolcanicDomain {
+                shape: form.shape,
+                radius_m,
+                elongation: form.elongation,
+                height_m,
+                bearing_rad,
+                asymmetry: roll.signed([2., 0.]) * 0.25,
+                flat_floor_share: form.flat_floor_share,
+                wall_steepness: form.wall_steepness,
+                polarity: form.polarity,
+                last_eruption_years,
+                thermal_power: form.heat * waning(last_eruption_years).0,
+            },
+        }
+    }
+
+    /// The landform builder's edifice as an individual the family knows: it stands where it was
+    /// built, with the ground it was built on.
+    fn known(&self, f: &Form) -> Option<Subject<VolcanicDomain>> {
+        let form = edifice_of(f.kind).filter(|form| form.stands_alone)?;
+        let domain = VolcanicDomain::from_form(f, form);
+        let extent_m = 2. * domain.radius_m;
+        let mut sizes = Sizes::of_extent(extent_m);
+        if form.interior.is_some() {
+            sizes = sizes.with_parts(PART_SHARE * extent_m);
+        }
+        let roles = RoleSet::default()
+            .with_locus(f.center, 0.)
+            .with_body(Body::new(f.geometry(), domain.radius_m));
+        let mut subject = Subject::new(f.id, f.kind.name(), point_at(f.center), domain)
+            .with_roles(roles)
+            .with_sizes(sizes)
+            .with_authority(if f.pinned {
+                Authority::Pinned
+            } else {
+                Authority::Generated
+            })
+            .with_salience(if form.landmark {
+                Salience::Landmark
+            } else {
+                Salience::Subordinate
+            });
+        subject.roles.effects = heat_of(&subject);
+        Some(subject)
+    }
+
+    /// The rifts vents open along on a centre's flanks: its own radial rifts, the first pair
+    /// along its fracture and a third set off from them, and any mapped fracture that crosses
+    /// its flanks.
+    fn flank_rifts(
+        &self,
+        whole: &Subject<VolcanicDomain>,
+        (inner, outer): (f64, f64),
+        roll: Chance,
+    ) -> Vec<NetworkSegment> {
+        let (center, r) = (whole.locus_point(), whole.domain.radius_m);
+        let turn = if roll.unit([1., 0.]) < 0.5 { 1. } else { -1. };
+        let first = whole.domain.bearing_rad + roll.signed([3., 0.]) * 0.16;
+        let arms = [
+            first,
+            first + PI,
+            first + turn * roll.between([2., 0.], [2.0, 2.7]),
+        ];
+        let mut rifts = Vec::new();
+        for (n, angle) in arms.into_iter().enumerate() {
+            let dir = [angle.cos(), angle.sin()];
+            let at = |share: f64| {
+                [
+                    center[0] + dir[0] * r * share,
+                    center[1] + dir[1] * r * share,
+                ]
+            };
+            rifts.push(NetworkSegment {
+                id: Id::v5(whole.place_id, &(n as u64).to_le_bytes()),
+                points: vec![at(inner), at(outer)],
+                weight: if n < 2 { 1.15 } else { 0.85 },
+            });
+        }
+        let flanks = Bounds(
+            center[0] - r * outer,
+            center[1] - r * outer,
+            center[0] + r * outer,
+            center[1] + r * outer,
+        );
+        for fracture in &self.fractures {
+            if intersects(fracture.bounds, flanks) {
+                rifts.push(NetworkSegment {
+                    id: fracture.id,
+                    points: fracture.points.clone(),
+                    weight: fracture.favour,
+                });
+            }
+        }
+        rifts
+    }
+}
+
+/// The heat an edifice gives the ground about it.
+fn heat_of(individual: &Subject<VolcanicDomain>) -> Vec<Effect> {
+    let domain = &individual.domain;
+    let Some(form) = edifice_of(domain.shape).filter(|_| domain.thermal_power > 0.) else {
+        return Vec::new();
+    };
+    let radii = form
+        .heat_reach
+        .min(waning(domain.last_eruption_years).1)
+        .max(1.);
+    vec![Effect::new(
+        EffectMedium::Heat,
+        individual.locus_point(),
+        radii * domain.radius_m,
+        domain.thermal_power,
+    )]
+}
+
+/// How far an oval of half-length `along_m` on the strike and half-breadth `across_m` reaches in
+/// the direction `dir`.
+fn oval_reach(dir: Point, strike_rad: f64, along_m: f64, across_m: f64) -> f64 {
+    let (sin, cos) = strike_rad.sin_cos();
+    let (on, off) = (dir[0] * cos + dir[1] * sin, dir[1] * cos - dir[0] * sin);
+    along_m * across_m / (across_m * on).hypot(along_m * off).max(f64::MIN_POSITIVE)
+}
+
+impl Family for Volcanics<'_> {
+    type Domain = VolcanicDomain;
+    const KEY: FamilyKey = FamilyKey::Volcanics;
+
+    /// One belt for each province on the map that is volcanic crust or crossed by a rift. Its
+    /// budget is the ground its edifices stand on.
+    fn openings(&self, scale: ScaleContext) -> Result<Vec<Opening<VolcanicDomain>>, String> {
+        let mut found = Vec::new();
+        for p in &self.structure.provinces {
+            if p.crust.item().marine || !intersects(geometry_bounds(&p.geometry), scale.frame) {
+                continue;
+            }
+            let volcanic = p.crust == Crust::Volcanic;
+            let rifted = p
+                .corridors
+                .edges
+                .iter()
+                .any(|edge| edge.attribute == Corridor::Rift);
+            if !volcanic && !rifted {
+                continue;
+            }
+            let area_m2 = self.kernel.area(&p.geometry)?;
+            if area_m2 <= 0. {
+                continue;
+            }
+            let concentration = if volcanic {
+                VOLCANIC_CONCENTRATION
+            } else {
+                RIFT_CONCENTRATION
+            };
+            found.push(Opening {
+                id: Id::v5(p.id, b"volcanic-belt"),
+                kind: VOLCANIC_BELT.into(),
+                population: Population::new(
+                    p.geometry.clone(),
+                    EDIFICE_GROUND_SHARE * self.density * area_m2 / 1e6,
+                    BELT_SEARCH_SHARE * area_m2.sqrt(),
+                )
+                .with_character(concentration, BELT_CLUSTERING),
+                anchor: CarrierAnchor::Free,
+                domain: VolcanicDomain::belt(p.bearing),
+            });
+        }
+        Ok(found)
+    }
+
+    /// An edifice is on a map once the map can draw it: it is as notable as it is broad.
+    fn sizes(&self, _: &Subject<VolcanicDomain>, magnitude: f64) -> Sizes {
+        Sizes::of_extent(2. * radius_of(magnitude, 1.))
+    }
+
+    /// Readings along every fracture in the search, favoured where fractures meet, and the
+    /// searched position itself: a vent can break ground away from any mapped fracture.
+    fn sites(&self, search: &Search<'_, VolcanicDomain>) -> Result<Vec<Site>, String> {
+        let (at, within_m) = (search.at, search.within_m);
+        let window = Bounds(
+            at[0] - within_m,
+            at[1] - within_m,
+            at[0] + within_m,
+            at[1] + within_m,
+        );
+        let clear_m = self.scale.finest_m;
+        let step_m = clear_m.max(within_m / SEARCH_READINGS);
+        let ends = self.ends_in(window);
+        let mut sites = Vec::new();
+        for fracture in &self.fractures {
+            if !intersects(fracture.bounds, window) {
+                continue;
+            }
+            let Some((_, nearest, off_m)) = project_onto_line(&fracture.line, at) else {
+                continue;
+            };
+            if off_m > within_m {
+                continue;
+            }
+            // Readings stand at the same places along a fracture whichever search reads them.
+            let last = (fracture.length_m / step_m).ceil().max(1.);
+            let middle = nearest * fracture.length_m / step_m;
+            let each_way = within_m / step_m;
+            let (from, to) = (
+                (middle - each_way).floor().max(0.),
+                (middle + each_way).ceil().min(last),
+            );
+            let mut n = from;
+            while n <= to {
+                let frac = (n * step_m / fracture.length_m).min(1.);
+                n += 1.;
+                let Some((pt, strike)) = sample_line_fraction(&fracture.line, frac) else {
+                    continue;
+                };
+                if (pt[0] - at[0]).hypot(pt[1] - at[1]) > within_m
+                    || !self.open_ground(pt, clear_m)?
+                {
+                    continue;
+                }
+                sites.push(Site {
+                    point: pt,
+                    anchor: CarrierAnchor::Free,
+                    weight: fracture.favour * (1. + JUNCTION_FAVOUR * self.junction(&ends, pt)),
+                    bearing_rad: strike[1].atan2(strike[0]),
+                });
+            }
+        }
+        if self.open_ground(at, clear_m)? {
+            let strike = search
+                .individual
+                .or(search.population)
+                .map_or(0., |held| held.domain.bearing_rad);
+            sites.push(Site {
+                point: at,
+                anchor: CarrierAnchor::Free,
+                weight: OFF_FRACTURE_FAVOUR,
+                bearing_rad: strike,
+            });
+        }
+        Ok(sites)
+    }
+
+    fn member(
+        &self,
+        id: Id,
+        _: &Subject<VolcanicDomain>,
+        magnitude: f64,
+        site: &Site,
+    ) -> Result<Member<VolcanicDomain>, String> {
+        let setting = self.setting_at(site.point, magnitude);
+        let form = draw_weighed(&EDIFICES, self.seed, "volcanic.form", id, &setting)
+            .unwrap_or(Edifice::CinderCone.item());
+        let radius_m = radius_of(magnitude, form.elongation);
+        let height_m =
+            generative::physical_relief(2. * radius_m, EDIFICE_WALL, self.prominence) * form.relief;
+        let age = Chance::for_seed(self.seed, "volcanic age")
+            .about(&id.to_bytes())
+            .between([0., 0.], [form.ages.low, form.ages.high]);
+        Ok(self.raised(
+            form,
+            id,
+            (site.point, CarrierAnchor::Free),
+            (radius_m, height_m),
+            (site.bearing_rad, age),
+        ))
+    }
+
+    fn reseat(&self, individual: &mut Subject<VolcanicDomain>, site: &Site) -> Result<(), String> {
+        individual.geometry = point_at(site.point);
+        individual.domain.bearing_rad = site.bearing_rad;
+        Ok(())
+    }
+
+    /// The ground an edifice stands on: an oval drawn out along its fracture, with a rim the
+    /// map's own noise has moved.
+    fn body(&self, individual: &Subject<VolcanicDomain>) -> Result<Option<Body>, String> {
+        let domain = &individual.domain;
+        let (across_m, along_m) = (domain.radius_m, domain.radius_m * domain.elongation);
+        let strike = domain.bearing_rad;
+        let edge = Edge::of_map(
+            self.seed ^ 0x0ed1_f1ce,
+            "edifice ground",
+            self.scale.finest_m.min(0.25 * across_m),
+        );
+        let reach = |dir: Point| oval_reach(dir, strike, along_m, across_m);
+        Ok(halo(self.kernel, individual.locus_point(), &reach, &edge)?
+            .map(|ground| Body::new(ground, domain.radius_m)))
+    }
+
+    /// What stands within a centre, and the vents on its flanks: cones spaced along its radial
+    /// rifts and any fracture crossing them, clear of its summit.
+    fn parts(
+        &self,
+        whole: &Subject<VolcanicDomain>,
+    ) -> Result<Vec<Member<VolcanicDomain>>, String> {
+        let Some(form) = edifice_of(whole.domain.shape) else {
+            return Ok(Vec::new());
+        };
+        let (center, r, h) = (
+            whole.locus_point(),
+            whole.domain.radius_m,
+            whole.domain.height_m,
+        );
+        let roll =
+            Chance::for_seed(self.seed, "volcanic complex parts").about(&whole.place_id.to_bytes());
+        // A part erupted after the centre it stands on.
+        let age = 0.6 * whole.domain.last_eruption_years;
+        let on_whole = |zone, azimuth_rad, radial_share| CarrierAnchor::OnBody {
+            host_id: whole.place_id,
+            zone,
+            azimuth_rad,
+            radial_share,
+        };
+        let mut parts = Vec::new();
+
+        if let Some(interior) = form.interior.map(Edifice::item) {
+            let radius_m = INTERIOR_RADIUS_SHARE * r;
+            // A cone stands up out of a caldera's floor; a pit is sunk into a summit.
+            let height_m = if interior.polarity > 0. {
+                (0.44 * radius_m).max(0.55 * h).min(0.90 * h)
+            } else {
+                (0.28 * h).min(0.55 * radius_m)
+            };
+            let azimuth = whole.domain.bearing_rad + roll.signed([0., 0.]) * 1.2;
+            let at = [
+                center[0] + r * form.interior_offset * azimuth.cos(),
+                center[1] + r * form.interior_offset * azimuth.sin(),
+            ];
+            parts.push(self.raised(
+                interior,
+                Id::v5(whole.place_id, b"interior"),
+                (
+                    at,
+                    on_whole(BodyZone::Interior, azimuth, form.interior_offset),
+                ),
+                (radius_m, height_m),
+                (whole.domain.bearing_rad, age),
+            ));
+        }
+
+        let (inner, outer) = (form.flank.low, form.flank.high);
+        if outer <= inner {
+            return Ok(parts);
+        }
+        let cone = Edifice::CinderCone.item();
+        let rifts = self.flank_rifts(whole, (inner, outer), roll);
+        let mut summit = Occupied::new();
+        summit.insert_disc(center, SUMMIT_CLEAR_SHARE * r);
+        let greatest_m = FLANK_VENT_RADIUS_SHARES[1] * r;
+        let along_m = (3.4 * greatest_m).max(0.38 * r);
+        let organized = organize_on_network(
+            &rifts,
+            &summit,
+            &NetworkOrganizeSpec {
+                seed: self.seed ^ (whole.place_id.0 as u64),
+                purpose: "volcanic flank rift vents",
+                sample_step_m: 0.30 * along_m,
+                along_strike_spacing_m: along_m,
+                cross_strike_spacing_m: 2.3 * along_m,
+                junction_boost: 0.60,
+                min_score: 0.38,
+            },
+            &|pt, _| {
+                let share = (pt[0] - center[0]).hypot(pt[1] - center[1]) / r.max(1.);
+                if share < inner * 0.94 || share > outer * 1.05 {
+                    return Ok(0.);
+                }
+                if !self.open_ground(pt, greatest_m)? {
+                    return Ok(0.);
+                }
+                // Vents favour the foot of the cone over its upper flanks and its far apron.
+                let falloff = (-((share - 0.95) / 0.55).powi(2)).exp();
+                Ok(0.50 + 0.60 * falloff)
+            },
+        )?;
+        for (n, site) in organized.sites.into_iter().enumerate() {
+            let vent = roll.nth((n + 10) as i32);
+            let (dx, dy) = (site.point[0] - center[0], site.point[1] - center[1]);
+            let radial_share = dx.hypot(dy) / r.max(1.);
+            let zone = if radial_share <= form.rim {
+                BodyZone::Rim
+            } else {
+                BodyZone::Flank
+            };
+            // Cones dwindle down the rift, away from the summit.
+            let taper = 1.15 - 0.35 * ((radial_share - inner) / (outer - inner)).clamp(0., 1.);
+            let radius_m = r * taper * vent.between([0., 0.], FLANK_VENT_RADIUS_SHARES);
+            let height_m = (radius_m * vent.between([1., 0.], [0.38, 0.52])).min(0.45 * h);
+            parts.push(self.raised(
+                cone,
+                Id::v5(whole.place_id, &(n as u64).to_le_bytes()),
+                (site.point, on_whole(zone, dy.atan2(dx), radial_share)),
+                (radius_m, height_m),
+                (site.strike[1].atan2(site.strike[0]), age),
+            ));
+        }
+        Ok(parts)
+    }
+
+    fn effects(&self, individual: &Subject<VolcanicDomain>) -> Result<Vec<Effect>, String> {
+        Ok(heat_of(individual))
+    }
+
+    /// Heat follows the fracture the centre stands on: it reaches its full distance along the
+    /// strike and less across it.
+    fn outline(
+        &self,
+        individual: &Subject<VolcanicDomain>,
+        effect: &Effect,
+    ) -> Result<Option<Geometry>, String> {
+        let strike = individual.domain.bearing_rad;
+        let (along_m, across_m) = (effect.reach_m, HEAT_ACROSS_SHARE * effect.reach_m);
+        let edge = Edge::of_map(
+            self.seed ^ 0x4ea7_ed00,
+            "volcanic heat",
+            self.scale.finest_m.min(0.25 * across_m),
+        );
+        let reach = |dir: Point| oval_reach(dir, strike, along_m, across_m);
+        halo(self.kernel, effect.origin, &reach, &edge)
+    }
+
+    /// The ground an edifice takes of its belt's budget. A part stands on its whole's ground.
+    fn cost(&self, individual: &Subject<VolcanicDomain>) -> f64 {
+        let part = individual
+            .relations
+            .iter()
+            .any(|relation| matches!(relation, SemanticRelation::PartOf { .. }));
+        if part {
+            0.
+        } else {
+            individual.domain.ground_km2()
         }
     }
 }
 
 // ---------------------------------------------------------------------------
-// 3–5. Discovery, Reconciliation, Decomposition, and Physical Realization
+// 4. Relief
 // ---------------------------------------------------------------------------
 
 impl Landforms {
-    /// Query the strongest volcanic geothermal influence at `p` across all volcanic subjects
-    /// (including off-map inherited parent volcanoes whose `Influence` reaches into this map).
-    pub fn volcanic_thermal_at(&self, p: Point) -> Option<(Id, f64)> {
-        let query = Bounds(p[0], p[1], p[0], p[1]);
-        let subjects = self.volcanics.query(query).ok()?;
-        let mut best: Option<(Id, f64)> = None;
-        for subj in subjects {
-            if subj.domain.is_belt {
-                continue;
-            }
-            let heat = subj
-                .roles
-                .influences
-                .iter()
-                .map(|inf| inf.weight_at(p))
-                .fold(0.0_f64, f64::max);
-            if heat > 0.02 && best.is_none_or(|(_, bh)| heat > bh) {
-                best = Some((subj.place_id, heat));
-            }
-        }
-        best
-    }
-
     /// Look up persisted multiscale metadata for a volcanic landform by its `Form.id` / `place_id`.
     pub fn volcanic_subject(&self, id: Id) -> Option<Subject<VolcanicDomain>> {
         self.volcanics.get(id).ok().flatten()
@@ -262,869 +1085,47 @@ impl Landforms {
         self.volcanics.all().unwrap_or_default()
     }
 
-    /// Progressively resolve volcanic belts, edifices, calderas, and fracture-aligned flank vents
-    /// at the current map's [`ScaleContext`].
+    /// Resolve the volcanics this map holds and raise their relief: carry what coarser maps
+    /// held, take in the edifices the landform builder raised here, let the library place what
+    /// this map can show, then build the landform of every edifice this map gave its ground.
+    /// An edifice a coarser map already built is left as it was built.
     pub fn resolve_volcanics(&mut self, ctx: VolcanicContext<'_>) -> Result<(), String> {
-        let params = VolcanicScaleParams::of(ctx.scale, ctx.controls);
-
-        // Root pass (no parent volcanic SubjectSet): seed macro volcanic forms and volcanic
-        // province/belt WholePopulation envelopes from the forms already constructed.
-        let Some(parent_set) = ctx.parent else {
-            self.volcanics = seed_root_volcanics(ctx.kernel, &self.forms, ctx.structure, &params)?;
-            return Ok(());
-        };
-
-        // Slice parent volcanics (automatically capturing off-map giants whose Body apron or
-        // geothermal Influence reaches into `ctx.scale.frame`).
-        let mut incoming_parent = parent_set.query(ctx.scale.frame)?;
-        if incoming_parent.is_empty() {
-            // Legacy/parentless fallback: seed from inherited volcanic forms in `self.forms`.
-            let fallback = seed_root_volcanics(ctx.kernel, &self.forms, ctx.structure, &params)?;
-            incoming_parent = fallback.query(ctx.scale.frame)?;
-        }
-
-        // Mark inherited macro edifices as `parent_baked` when parent elevation is baked into
-        // `BakedParent` (or keep existing inherited `Form`s intact on regional maps) so macro
-        // relief is never double-applied.
-        for subj in &mut incoming_parent {
-            if !subj.domain.is_belt {
-                if let Some(body) = &mut subj.roles.body {
-                    body.parent_baked |= ctx.parent_baked_relief;
-                }
+        let family = Volcanics::new(&ctx);
+        let mut known = Vec::new();
+        for f in &self.forms {
+            let held = match ctx.parent {
+                Some(set) => set.get(f.id)?.is_some(),
+                None => false,
+            };
+            if !held {
+                known.extend(family.known(f));
             }
         }
-        let prepared_parent = SubjectSet::from_subjects(incoming_parent.clone());
+        let resolved = resolve(&family, ctx.kernel, ctx.scale, ctx.parent, known)?;
 
-        // Index inherited giants and volcanic belt envelopes for fracture network discovery and
-        // `WholePopulation` accounting.
-        let mut inherited_giants: Vec<Subject<VolcanicDomain>> = Vec::new();
-        let mut belt_envelopes: Vec<Subject<VolcanicDomain>> = Vec::new();
-        let mut body_index: BTreeMap<Id, (Point, f64, Geometry)> = BTreeMap::new();
-        let mut existing_ids: BTreeSet<Id> = self.forms.iter().map(|f| f.id).collect();
-
-        for subj in &incoming_parent {
-            if subj.domain.is_belt {
-                belt_envelopes.push(subj.clone());
-                continue;
-            }
-            let is_part = subj
-                .relations
-                .iter()
-                .any(|r| matches!(r, SemanticRelation::PartOf { .. }));
-            if !is_part {
-                if let Some(body) = &subj.roles.body {
-                    body_index.insert(
-                        subj.place_id,
-                        (
-                            subj.locus_point(),
-                            body.characteristic_m,
-                            body.geometry.clone(),
-                        ),
-                    );
-                }
-                inherited_giants.push(subj.clone());
-            }
-        }
-
-        // Also register any authored/pinned volcanic forms newly present on this map.
-        let authored: Vec<Subject<VolcanicDomain>> = self
-            .forms
-            .iter()
-            .filter(|f| f.pinned && is_edifice_shape(f.kind))
-            .map(|f| form_to_subject(f, params.scale.spacing_m, false))
-            .collect();
-
-        // Stage 3: Independent regional fracture/fault discovery outside existing giant aprons,
-        // governed by `WholePopulation` belt remainders and anisotropic `organize_on_network`.
-        let candidates =
-            discover_belt_fracture_candidates(&ctx, &params, &inherited_giants, &belt_envelopes)?;
-
-        // Stage 4: Multi-scale reconciliation + `PartOf` decomposition (caldera domes/rim cones
-        // and fracture-aligned flank vents via `organize_on_network` on radial rifts).
-        let body_lookup = |hid: Id| body_index.get(&hid).cloned();
-        let retained_mag = |s: &Subject<VolcanicDomain>| s.domain.population_weight();
-        let ctx_ref = &ctx;
-        let decompose_fn = |whole: &Subject<VolcanicDomain>, scale: ScaleContext| {
-            decompose_volcanic_complex(whole, scale, &params, ctx_ref)
-        };
-        let merge_fn = |prev: &Subject<VolcanicDomain>, cand: &Candidate<VolcanicDomain>| {
-            (
-                prev.kind.clone(),
-                prev.domain.clone().merged_with(&cand.domain),
-            )
-        };
-
-        let prog_spec = ProgressiveSpec {
-            lineage: ctx.lineage,
-            scale: ctx.scale,
-            tag: "volcanic",
-            carriers: CarrierLookup {
-                course: None,
-                body: Some(&body_lookup),
-            },
-            landmark_magnitude: params.landmark_magnitude,
-            discovery_floor: params.discovery_floor,
-            course_pad_frac: 0.05,
-            merge_domain: Some(&merge_fn),
-            retained_magnitude: Some(&retained_mag),
-            decompose: Some(&decompose_fn),
-        };
-
-        let outcome = refine_subjects(
-            ctx.kernel,
-            Some(&prepared_parent),
-            authored,
-            candidates,
-            &prog_spec,
-        )?;
-
-        // Stage 5: Realize physical `Form` relief for newly discovered vents and `PartOf`
-        // constituents while strictly skipping `parent_baked` and already-present parent forms.
-        let mut new_forms: Vec<Arc<Form>> = Vec::new();
-        for rec in &outcome.records {
-            let subj = &rec.subject;
-            if subj.domain.is_belt {
-                continue;
-            }
-            if existing_ids.contains(&subj.place_id) {
-                continue;
-            }
-            let is_part = subj
-                .relations
-                .iter()
-                .any(|r| matches!(r, SemanticRelation::PartOf { .. }));
-            let parent_baked = subj.roles.body.as_ref().is_some_and(|b| b.parent_baked);
-
-            // Inherited macro edifices are either already baked into `BakedParent` (on Local maps)
-            // or already preserved in `self.forms` (on Regional maps); never re-apply their relief.
-            if rec.inherited && !is_part {
-                continue;
-            }
-            // Skip sculpting off-map constituents whose support does not intersect this map frame.
-            let pt = subj.locus_point();
-            let r = subj.domain.radius_m.max(10.);
-            let approx_support = Bounds(
-                pt[0] - r * 1.5,
-                pt[1] - r * 1.5,
-                pt[0] + r * 1.5,
-                pt[1] + r * 1.5,
-            );
-            if !intersects(approx_support, ctx.scale.frame) {
-                continue;
-            }
-
-            let profile = subj.domain.to_edifice_profile(
-                subj.place_id,
-                pt,
-                subj.authority.locks_position(),
-                parent_baked,
-            );
-            let sculpted =
-                if is_part || matches!(subj.domain.shape, Shape::CinderCone | Shape::Crater) {
-                    sculpt_sub_edifice_form(&profile)?
-                } else {
-                    sculpt_edifice_form(&profile)?
-                };
-            if let Some(form) = sculpted {
-                existing_ids.insert(form.id);
-                new_forms.push(Arc::new(form));
-            }
-        }
-
-        self.forms.extend(new_forms);
-        self.volcanics = outcome.persisted;
-        Ok(())
-    }
-}
-
-impl VolcanicDomain {
-    fn merged_with(mut self, cand: &Self) -> Self {
-        self.thermal_power = self.thermal_power.max(cand.thermal_power);
-        self
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Root Seeding & Helper Builders
-// ---------------------------------------------------------------------------
-
-fn is_edifice_shape(kind: Shape) -> bool {
-    matches!(
-        kind,
-        Shape::Volcano | Shape::Caldera | Shape::ShieldVolcano | Shape::CinderCone
-    )
-}
-
-fn thermal_power_from_age(kind: Shape, last_eruption_years: f64) -> f64 {
-    let base = match kind {
-        Shape::Caldera => 1.0,
-        Shape::Volcano => 0.85,
-        Shape::ShieldVolcano => 0.78,
-        Shape::CinderCone => 0.55,
-        _ => 0.35,
-    };
-    match volcanic_state(last_eruption_years) {
-        "active" => base,
-        "dormant" => base * 0.65,
-        _ => base * 0.18,
-    }
-}
-
-fn thermal_reach_m(kind: Shape, radius_m: f64, last_eruption_years: f64) -> f64 {
-    let mult = match volcanic_state(last_eruption_years) {
-        "active" => match kind {
-            Shape::Caldera => 2.8,
-            Shape::Volcano | Shape::ShieldVolcano => 2.4,
-            _ => 1.8,
-        },
-        "dormant" => 1.9,
-        _ => 0.85,
-    };
-    (radius_m * mult).max(radius_m)
-}
-
-fn form_to_subject(f: &Form, spacing_m: f64, parent_baked: bool) -> Subject<VolcanicDomain> {
-    let dom = VolcanicDomain::from_form(f);
-    let reach = thermal_reach_m(f.kind, dom.radius_m, dom.last_eruption_years);
-    let roles = RoleSet::default()
-        .with_locus(f.center, (0.5 * spacing_m).max(dom.radius_m * 0.12))
-        .with_body(Body::new(f.geometry(), dom.radius_m).with_parent_baked(parent_baked))
-        .with_influence(Influence::new(f.center, reach, dom.thermal_power));
-    Subject::new(
-        f.id,
-        f.kind.name(),
-        Geometry::Point {
-            coordinates: Position::XY(f.center),
-        },
-        dom,
-    )
-    .with_roles(roles)
-    .with_authority(if f.pinned {
-        Authority::Pinned
-    } else {
-        Authority::Generated
-    })
-    .with_salience(if f.kind == Shape::CinderCone {
-        Salience::Subordinate
-    } else {
-        Salience::Landmark
-    })
-    .with_decomposable(matches!(
-        f.kind,
-        Shape::Caldera | Shape::Volcano | Shape::ShieldVolcano
-    ))
-}
-
-fn seed_root_volcanics(
-    kernel: &dyn SpatialKernel,
-    forms: &[Arc<Form>],
-    structure: &Structure,
-    params: &VolcanicScaleParams,
-) -> Result<SubjectSet<VolcanicDomain>, String> {
-    let mut subjects: Vec<Subject<VolcanicDomain>> = Vec::new();
-    for f in forms {
-        if is_edifice_shape(f.kind) {
-            subjects.push(form_to_subject(f, params.scale.spacing_m, false));
-        }
-    }
-
-    // Emit WholePopulation volcanic province/belt envelopes so regional refinement discounts
-    // established giants before nucleating additional independent volcanic centers.
-    for p in &structure.provinces {
-        if p.crust.item().marine {
-            continue;
-        }
-        let is_volcanic = p.crust == Crust::Volcanic
-            || p.corridors
-                .edges
-                .iter()
-                .any(|e| e.attribute == Corridor::Rift);
-        if !is_volcanic {
-            continue;
-        }
-        let area_m2 = kernel.area(&p.geometry)?.max(1.);
-        let characteristic_m = area_m2.sqrt().max(params.scale.spacing_m * 2.);
-        let total_budget =
-            ((area_m2 / 2.2e9).powf(0.75) * (0.6 + 0.8 * params.prominence_factor)).max(2.0);
-        let belt_id = Id::v5(p.id, b"volcanic-belt");
-        let roles = RoleSet::default()
-            .with_locus(p.center, 0.)
-            .with_distribution(DistributionRole {
-                support: p.geometry.clone(),
-                characteristic_spacing_m: (0.14 * characteristic_m)
-                    .max(params.scale.spacing_m * 2.),
-                accounting: PopulationAccounting::WholePopulation,
-                total_budget,
-            });
-        subjects.push(
-            Subject::new(
-                belt_id,
-                "volcanic-belt",
-                p.geometry.clone(),
-                VolcanicDomain::belt(p.bearing, characteristic_m),
-            )
-            .with_roles(roles)
-            .with_salience(Salience::Subordinate),
-        );
-    }
-
-    Ok(SubjectSet::from_subjects(subjects))
-}
-
-// ---------------------------------------------------------------------------
-// Section 3 Implementation: Fracture/Belt Discovery with WholePopulation Accounting
-// ---------------------------------------------------------------------------
-
-fn collect_belt_fracture_segments(
-    structure: &Structure,
-    frame: Bounds,
-    pad_m: f64,
-) -> Vec<NetworkSegment> {
-    let padded = Bounds(
-        frame.0 - pad_m,
-        frame.1 - pad_m,
-        frame.2 + pad_m,
-        frame.3 + pad_m,
-    );
-    let mut segments = Vec::new();
-    for p in &structure.provinces {
-        if p.crust.item().marine {
-            continue;
-        }
-        let volcanic_prov = p.crust == Crust::Volcanic;
-        for edge in &p.corridors.edges {
-            if !volcanic_prov && edge.attribute != Corridor::Rift {
-                continue;
-            }
-            let (Some(&a), Some(&b)) = (
-                p.corridors.nodes.get(&edge.from),
-                p.corridors.nodes.get(&edge.to),
-            ) else {
+        let mut raised: BTreeSet<Id> = self.forms.iter().map(|f| f.id).collect();
+        for record in resolved.records.iter().filter(|r| r.decided.bodied) {
+            let subject = &record.subject;
+            let Some(form) = edifice_of(subject.domain.shape) else {
                 continue;
             };
-            let eb = Bounds(
-                a[0].min(b[0]),
-                a[1].min(b[1]),
-                a[0].max(b[0]),
-                a[1].max(b[1]),
-            );
-            if !intersects(eb, padded) {
+            if !raised.insert(subject.place_id) {
                 continue;
             }
-            segments.push(NetworkSegment {
-                id: edge.id,
-                points: vec![a, b],
-                weight: if edge.attribute == Corridor::Rift {
-                    1.2
-                } else {
-                    0.9
-                },
-            });
-        }
-    }
-    for belt in &structure.belts {
-        if !matches!(
-            belt.kind,
-            BeltKind::VolcanicArc | BeltKind::ContinentalRift | BeltKind::OceanicTrack
-        ) {
-            continue;
-        }
-        let geom = belt.geometry();
-        if !intersects(geometry_bounds(&geom), padded) {
-            continue;
-        }
-        for (idx, path) in trace_paths(&geom).into_iter().enumerate() {
-            let pts: Vec<Point> = path.into_iter().map(xy).collect();
-            if pts.len() >= 2 {
-                segments.push(NetworkSegment {
-                    id: Id::v5(belt.id, &(idx as u64).to_le_bytes()),
-                    points: pts,
-                    weight: if belt.kind == BeltKind::VolcanicArc {
-                        1.3
-                    } else {
-                        1.0
-                    },
-                });
-            }
-        }
-    }
-    segments
-}
-
-fn discover_belt_fracture_candidates(
-    ctx: &VolcanicContext<'_>,
-    params: &VolcanicScaleParams,
-    inherited_giants: &[Subject<VolcanicDomain>],
-    belt_envelopes: &[Subject<VolcanicDomain>],
-) -> Result<Vec<Candidate<VolcanicDomain>>, String> {
-    let segments = collect_belt_fracture_segments(
-        ctx.structure,
-        ctx.scale.frame,
-        params.along_strike_spacing_m * 1.5,
-    );
-    if segments.is_empty() {
-        return Ok(Vec::new());
-    }
-
-    // Compute remaining WholePopulation budget per volcanic belt after subtracting established
-    // parent giants inside each belt support.
-    let mut belt_budgets: Vec<(std::rc::Rc<dyn atlas_map::spatial::AreaMask>, f64)> = Vec::new();
-    for belt in belt_envelopes {
-        let Some(dist) = &belt.roles.distribution else {
-            continue;
-        };
-        let mask = ctx.kernel.prepare_area(&dist.support)?;
-        let mut established_sum = 0.;
-        for g in inherited_giants {
-            let pt = g.locus_point();
-            if mask.covers(&Geometry::Point {
-                coordinates: Position::XY(pt),
-            })? {
-                established_sum += g.domain.population_weight();
-            }
-        }
-        let rem = dist
-            .accounting
-            .remaining_budget(dist.total_budget, established_sum);
-        belt_budgets.push((mask, rem));
-    }
-
-    // Block only established giant aprons here; flank vents on giant bodies are decomposed
-    // separately as `PartOf` constituents so they follow radial rifts without apron blocking.
-    let mut occupied = Occupied::new();
-    for g in inherited_giants {
-        occupied.insert_disc(
-            g.locus_point(),
-            (0.95 * g.domain.radius_m).max(params.along_strike_spacing_m * 0.5),
-        );
-    }
-
-    let net_spec = NetworkOrganizeSpec {
-        seed: ctx.seed,
-        purpose: "volcanic belt fracture vents",
-        sample_step_m: params.sample_step_m,
-        along_strike_spacing_m: params.along_strike_spacing_m,
-        cross_strike_spacing_m: params.cross_strike_spacing_m,
-        junction_boost: 0.55,
-        min_score: 0.35,
-    };
-
-    let org = organize_on_network(&segments, &occupied, &net_spec, &|pt, _| {
-        if !contains(ctx.scale.frame, pt) {
-            return Ok(0.);
-        }
-        if let Some(b) = ctx.boundary {
-            if b.inside_distance(pt)? <= params.min_vent_radius_m * 2. {
-                return Ok(0.);
-            }
-        }
-        if let Some(coasts) = ctx.coasts {
-            if coasts.distance(pt)? <= params.min_vent_radius_m * 1.5 {
-                return Ok(0.);
-            }
-        }
-        // Check WholePopulation belt remainder: if inside a belt whose established giants already
-        // exhausted its budget, suppress extra independent giants there.
-        if !belt_budgets.is_empty() {
-            let mut inside_any = false;
-            let mut best_rem = 0.0_f64;
-            for (mask, rem) in &belt_budgets {
-                if mask.covers(&Geometry::Point {
-                    coordinates: Position::XY(pt),
-                })? {
-                    inside_any = true;
-                    best_rem = best_rem.max(*rem);
-                }
-            }
-            if inside_any && best_rem <= 0.25 {
-                return Ok(0.);
-            }
-        }
-        Ok(0.75 * ctx.controls.density.clamp(0.15, 1.0))
-    })?;
-
-    // Accept candidates while decrementing remaining WholePopulation budget per belt.
-    let mut candidates = Vec::new();
-    for (idx, site) in org.sites.into_iter().enumerate() {
-        let mut allowed_budget = true;
-        for (mask, rem) in &mut belt_budgets {
-            if mask.covers(&Geometry::Point {
-                coordinates: Position::XY(site.point),
-            })? {
-                if *rem < 0.35 {
-                    allowed_budget = false;
-                } else {
-                    let cost = if site.at_junction { 1.1 } else { 0.45 };
-                    *rem = (*rem - cost).max(0.);
-                }
-                break;
-            }
-        }
-        if !allowed_budget {
-            continue;
-        }
-        let roll = Chance::for_seed(ctx.seed, "volcanic belt vent")
-            .about(&site.segment_id.to_bytes())
-            .nth(idx as i32);
-        let is_junction_cone = site.at_junction && site.score >= 1.05;
-        let shape = if is_junction_cone {
-            Shape::Volcano
-        } else {
-            Shape::CinderCone
-        };
-        let radius_m = (params.min_vent_radius_m
-            * if is_junction_cone {
-                roll.between([0., 0.], [2.4, 4.2])
+            let profile = subject.domain.to_edifice_profile(
+                subject.place_id,
+                subject.locus_point(),
+                subject.authority.locks_position(),
+            );
+            let built = if form.central {
+                sculpt_edifice_form(&profile)?
             } else {
-                roll.between([0., 0.], [1.3, 2.4])
-            })
-        .min(params.max_new_radius_m);
-        let height_m = generative::physical_relief(radius_m * 2., 0.82, params.prominence_factor)
-            * if is_junction_cone { 1.15 } else { 0.85 };
-        let bearing_rad = site.strike[1].atan2(site.strike[0]);
-        let age = if is_junction_cone {
-            roll.between([1., 0.], [200., 4_000.])
-        } else {
-            roll.between([1., 0.], [500., 9_000.])
-        };
-        let thermal = thermal_power_from_age(shape, age);
-        let dom = VolcanicDomain {
-            shape,
-            radius_m,
-            elongation: if is_junction_cone { 1.15 } else { 1.38 },
-            height_m,
-            bearing_rad,
-            asymmetry: roll.signed([2., 0.]) * 0.25,
-            flat_floor_share: if is_junction_cone { 0.14 } else { 0.20 },
-            wall_steepness: if is_junction_cone { 0.62 } else { 0.70 },
-            polarity: 1.0,
-            last_eruption_years: age,
-            thermal_power: thermal,
-            is_belt: false,
-        };
-        let reach = thermal_reach_m(shape, radius_m, age);
-        let footprint =
-            approx_oval_polygon(site.point, radius_m * dom.elongation, radius_m, bearing_rad);
-        let roles = RoleSet::default()
-            .with_locus(site.point, (0.4 * params.scale.spacing_m).max(20.))
-            .with_body(Body::new(footprint, radius_m))
-            .with_influence(Influence::new(site.point, reach, thermal));
-        candidates.push(Candidate {
-            kind: shape.name().into(),
-            cause_id: site.segment_id,
-            geometry: Geometry::Point {
-                coordinates: Position::XY(site.point),
-            },
-            anchor: CarrierAnchor::Free,
-            roles,
-            salience: if is_junction_cone {
-                Salience::Landmark
-            } else {
-                Salience::Subordinate
-            },
-            decomposable: is_junction_cone && radius_m >= params.decompose_min_radius_m,
-            magnitude: if is_junction_cone {
-                site.score * 1.35
-            } else {
-                site.score * 0.65
-            },
-            clearance_m: params.along_strike_spacing_m * 0.45,
-            domain: dom,
-        });
-    }
-    Ok(candidates)
-}
-
-// ---------------------------------------------------------------------------
-// Section 4 Implementation: Complex Decomposition (Caldera & Radial Rift Vents)
-// ---------------------------------------------------------------------------
-
-fn decompose_volcanic_complex(
-    whole: &Subject<VolcanicDomain>,
-    scale: ScaleContext,
-    params: &VolcanicScaleParams,
-    ctx: &VolcanicContext<'_>,
-) -> Vec<Candidate<VolcanicDomain>> {
-    let structure = ctx.structure;
-    let coasts = ctx.coasts;
-    let boundary = ctx.boundary;
-    let seed = ctx.seed;
-    if whole.domain.is_belt || whole.domain.radius_m < params.decompose_min_radius_m {
-        return Vec::new();
-    }
-    let center = whole.locus_point();
-    let r = whole.domain.radius_m;
-    let h = whole.domain.height_m.max(80.);
-    let bearing = whole.domain.bearing_rad;
-    let roll = Chance::for_seed(seed, "volcanic complex parts").about(&whole.place_id.to_bytes());
-    let mut parts: Vec<Candidate<VolcanicDomain>> = Vec::new();
-
-    // 1. Interior structural feature: resurgent intracaldera scoria cone (Wizard Island style)
-    //    for Caldera, or deep summit collapse crater for stratovolcano / shield volcano.
-    let (interior_shape, interior_r, interior_h, polarity, flat_share, wall) =
-        if whole.domain.shape == Shape::Caldera {
-            let dome_r = (r * 0.16).clamp(params.min_vent_radius_m, params.max_new_radius_m * 0.5);
-            // Steep scoria cone rising cleanly out of the caldera floor/lake (~22-28 deg flank).
-            let dome_h = (dome_r * 0.44).max(h * 0.55).min(h * 0.90);
-            (Shape::CinderCone, dome_r, dome_h, 1.0, 0.14, 0.72)
-        } else {
-            let pit_r = (r * 0.16).clamp(params.min_vent_radius_m, params.max_new_radius_m * 0.45);
-            let pit_d = (h * 0.28).min(pit_r * 0.55);
-            (Shape::Crater, pit_r, pit_d, -1.0, 0.42, 0.78)
-        };
-    let int_az = bearing + roll.signed([0., 0.]) * 1.2;
-    let int_radial = if whole.domain.shape == Shape::Caldera {
-        0.18
-    } else {
-        0.0
-    };
-    let int_pt = [
-        center[0] + r * int_radial * int_az.cos(),
-        center[1] + r * int_radial * int_az.sin(),
-    ];
-    if site_valid_in_frame(int_pt, interior_r, scale.frame, coasts, boundary) {
-        parts.push(build_part_candidate(
-            whole,
-            interior_shape,
-            int_pt,
-            BodyZone::Interior,
-            (int_az, int_radial),
-            (interior_r, interior_h, polarity, flat_share, wall),
-            bearing,
-            scale.spacing_m,
-        ));
-    }
-
-    // 2. Asymmetric radial-rift fracture-aligned flank cones via `organize_on_network`:
-    //    primary rift zone aligned with tectonic strike + one organic asymmetric conjugate rift
-    //    (115-155 deg offset), spaced >= 3.4x cone radius so cones never merge into overlapping
-    //    caterpillars or artificial symmetric '+' crosses.
-    let mut rift_segments: Vec<NetworkSegment> = Vec::new();
-    let conj_sign = if roll.unit([1., 0.]) < 0.5 { 1. } else { -1. };
-    let conj_offset = conj_sign * roll.between([2., 0.], [2.0, 2.7]);
-    let primary_arm = bearing + roll.signed([3., 0.]) * 0.16;
-    let arm_angles = vec![primary_arm, primary_arm + PI, primary_arm + conj_offset];
-    let inner_share = if whole.domain.shape == Shape::Caldera {
-        0.78
-    } else {
-        0.52
-    };
-    let outer_share = if whole.domain.shape == Shape::Caldera {
-        1.75
-    } else {
-        1.65
-    };
-    for (a_idx, angle) in arm_angles.into_iter().enumerate() {
-        let dir = [angle.cos(), angle.sin()];
-        let p0 = [
-            center[0] + dir[0] * (r * inner_share),
-            center[1] + dir[1] * (r * inner_share),
-        ];
-        let p1 = [
-            center[0] + dir[0] * (r * outer_share),
-            center[1] + dir[1] * (r * outer_share),
-        ];
-        let sb = Bounds(
-            p0[0].min(p1[0]),
-            p0[1].min(p1[1]),
-            p0[0].max(p1[0]),
-            p0[1].max(p1[1]),
-        );
-        if intersects(sb, scale.frame) {
-            rift_segments.push(NetworkSegment {
-                id: Id::v5(whole.place_id, &(a_idx as u64).to_le_bytes()),
-                points: vec![p0, p1],
-                weight: if a_idx < 2 { 1.15 } else { 0.85 },
-            });
+                sculpt_sub_edifice_form(&profile)?
+            };
+            self.forms.extend(built.map(Arc::new));
         }
-    }
-    // Include any structural corridors intersecting this edifice's flanks so flank vents lock
-    // preferentially onto real fault-rift intersections!
-    let flank_box = Bounds(
-        center[0] - r * 2.1,
-        center[1] - r * 2.1,
-        center[0] + r * 2.1,
-        center[1] + r * 2.1,
-    );
-    for seg in collect_belt_fracture_segments(structure, flank_box, r * 0.25) {
-        rift_segments.push(seg);
-    }
-
-    if !rift_segments.is_empty() {
-        // Block ONLY the central summit/caldera core (`0.42 * r`), NEVER the full apron!
-        let mut core_occ = Occupied::new();
-        core_occ.insert_disc(center, r * 0.42);
-
-        let max_cone_r = (r * 0.11).clamp(params.min_vent_radius_m, params.max_new_radius_m * 0.45);
-        let along = (max_cone_r * 3.4).max(r * 0.38).max(scale.spacing_m * 2.6);
-        let cross = along * 2.3;
-        let org = organize_on_network(
-            &rift_segments,
-            &core_occ,
-            &NetworkOrganizeSpec {
-                seed: seed ^ (whole.place_id.0 as u64),
-                purpose: "volcanic flank rift vents",
-                sample_step_m: (along * 0.30).max(params.sample_step_m),
-                along_strike_spacing_m: along,
-                cross_strike_spacing_m: cross,
-                junction_boost: 0.60,
-                min_score: 0.38,
-            },
-            &|pt, _| {
-                let d = (pt[0] - center[0]).hypot(pt[1] - center[1]);
-                let share = d / r.max(1.);
-                if share < inner_share * 0.94 || share > outer_share * 1.05 {
-                    return Ok(0.);
-                }
-                if !site_valid_in_frame(pt, params.min_vent_radius_m, scale.frame, coasts, boundary)
-                {
-                    return Ok(0.);
-                }
-                let ideal = 0.95;
-                let falloff = (-((share - ideal) / 0.55).powi(2)).exp();
-                Ok((0.50 + 0.60 * falloff).clamp(0., 1.2))
-            },
-        );
-        if let Ok(net) = org {
-            for (s_idx, site) in net.sites.into_iter().enumerate() {
-                let s_roll = roll.nth((s_idx + 10) as i32);
-                let dx = site.point[0] - center[0];
-                let dy = site.point[1] - center[1];
-                let az = dy.atan2(dx);
-                let radial_share = (dx.hypot(dy) / r.max(1.)).clamp(0.52, 2.0);
-                let zone = if whole.domain.shape == Shape::Caldera && radial_share <= 1.08 {
-                    BodyZone::Rim
-                } else {
-                    BodyZone::Flank
-                };
-                // Cones taper downhill along the rift and carry steep real scoria-cone slopes (~20-28 deg).
-                let taper =
-                    (1.15 - 0.35 * ((radial_share - 0.55) / 1.2).clamp(0., 1.)).clamp(0.65, 1.15);
-                let vent_r = (r * taper * s_roll.between([0., 0.], [0.065, 0.105]))
-                    .clamp(params.min_vent_radius_m, max_cone_r);
-                let vent_h = (vent_r * s_roll.between([1., 0.], [0.38, 0.52]))
-                    .min(h * 0.45)
-                    .max(vent_r * 0.30);
-                let strike_rad = site.strike[1].atan2(site.strike[0]);
-                parts.push(build_part_candidate(
-                    whole,
-                    Shape::CinderCone,
-                    site.point,
-                    zone,
-                    (az, radial_share),
-                    (vent_r, vent_h, 1.0, 0.16, 0.72),
-                    strike_rad,
-                    scale.spacing_m,
-                ));
-            }
-        }
-    }
-
-    parts
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Part construction maps host, zone, coordinates, physical profile, strike, and spacing cleanly"
-)]
-fn build_part_candidate(
-    whole: &Subject<VolcanicDomain>,
-    shape: Shape,
-    pt: Point,
-    zone: BodyZone,
-    (azimuth_rad, radial_share): (f64, f64),
-    (radius_m, height_m, polarity, flat_floor_share, wall_steepness): (f64, f64, f64, f64, f64),
-    bearing_rad: f64,
-    spacing_m: f64,
-) -> Candidate<VolcanicDomain> {
-    let elongation = if shape == Shape::Crater { 1.08 } else { 1.32 };
-    let age = (whole.domain.last_eruption_years * 0.6).max(50.);
-    let thermal = thermal_power_from_age(shape, age);
-    let dom = VolcanicDomain {
-        shape,
-        radius_m,
-        elongation,
-        height_m,
-        bearing_rad,
-        asymmetry: 0.18,
-        flat_floor_share,
-        wall_steepness,
-        polarity,
-        last_eruption_years: age,
-        thermal_power: thermal,
-        is_belt: false,
-    };
-    let footprint = approx_oval_polygon(pt, radius_m * elongation, radius_m, bearing_rad);
-    let reach = thermal_reach_m(shape, radius_m, age);
-    let roles = RoleSet::default()
-        .with_locus(pt, (0.35 * spacing_m).max(16.))
-        .with_body(Body::new(footprint, radius_m))
-        .with_influence(Influence::new(pt, reach, thermal));
-    Candidate {
-        kind: shape.name().into(),
-        cause_id: whole.place_id,
-        geometry: Geometry::Point {
-            coordinates: Position::XY(pt),
-        },
-        anchor: CarrierAnchor::OnBody {
-            host_id: whole.place_id,
-            zone,
-            azimuth_rad,
-            radial_share,
-        },
-        roles,
-        salience: Salience::Subordinate,
-        decomposable: false,
-        magnitude: 0.65,
-        clearance_m: radius_m * 1.4,
-        domain: dom,
-    }
-}
-
-fn site_valid_in_frame(
-    pt: Point,
-    radius_m: f64,
-    frame: Bounds,
-    coasts: Option<&crate::continents::CoastIndex>,
-    boundary: Option<&crate::spatial::Boundary>,
-) -> bool {
-    let b = Bounds(
-        pt[0] - radius_m,
-        pt[1] - radius_m,
-        pt[0] + radius_m,
-        pt[1] + radius_m,
-    );
-    if !intersects(b, frame) {
-        return false;
-    }
-    if let Some(bound) = boundary {
-        if bound.inside_distance(pt).unwrap_or(-1.) <= radius_m * 0.4 {
-            return false;
-        }
-    }
-    if let Some(c) = coasts {
-        if c.distance(pt).unwrap_or(-1.) <= radius_m * 0.5 {
-            return false;
-        }
-    }
-    true
-}
-
-fn approx_oval_polygon(center: Point, rx: f64, ry: f64, bearing_rad: f64) -> Geometry {
-    const N: usize = 16;
-    let (s, c) = bearing_rad.sin_cos();
-    let mut ring = Vec::with_capacity(N + 1);
-    for i in 0..=N {
-        let a = (i % N) as f64 / N as f64 * TAU;
-        let lx = rx * a.cos();
-        let ly = ry * a.sin();
-        ring.push(Position::XY([
-            center[0] + c * lx - s * ly,
-            center[1] + s * lx + c * ly,
-        ]));
-    }
-    Geometry::Polygon {
-        coordinates: vec![ring],
+        self.volcanics = resolved.set;
+        Ok(())
     }
 }
 
@@ -1132,33 +1133,96 @@ fn approx_oval_polygon(center: Point, rx: f64, ry: f64, bearing_rad: f64) -> Geo
 mod tests {
     use super::*;
     use crate::{
-        scale::{Quality, Scale},
+        resolution::Presences,
+        spatial::{Graph, Node},
         structure::Province,
     };
     use atlas_gis::geometry::NativeGeos;
 
-    fn test_scale(frame: Bounds, level: u32, regional: bool) -> ScaleContext {
-        ScaleContext::of(
-            frame,
-            Scale {
-                quality: Quality::Standard,
-                level,
-                adaptive: None,
-            },
-            None,
-            regional,
-            None,
-        )
+    /// A map of `frame` whose finest reading is `finest_m`.
+    fn map_of(frame: Bounds, finest_m: f64) -> ScaleContext {
+        ScaleContext::from_sampling(frame, finest_m, 1, false, true)
     }
 
-    fn make_caldera_form(id: Id, center: Point, radius_m: f64, height_m: f64) -> Arc<Form> {
+    /// The rifts of a province over `frame`: three across and three up it, meeting in nine
+    /// junctions, so no ground is far from one.
+    fn rift_net(frame: Bounds) -> Graph<Corridor> {
+        let at = |i: usize, j: usize| Node {
+            id: Id::from_name(&format!("rift-node-{i}-{j}")),
+            position: [
+                frame.0 + (frame.2 - frame.0) * i as f64 / 4.,
+                frame.1 + (frame.3 - frame.1) * j as f64 / 4.,
+            ],
+        };
+        let mut rifts = Graph::default();
+        for line in 1..4 {
+            for step in 0..4 {
+                rifts.connect(at(step, line), at(step + 1, line), Corridor::Rift);
+                rifts.connect(at(line, step), at(line, step + 1), Corridor::Rift);
+            }
+        }
+        rifts
+    }
+
+    fn volcanic_province(frame: Bounds, corridors: Graph<Corridor>) -> Structure {
+        Structure {
+            provinces: vec![Arc::new(Province {
+                pinned: false,
+                id: Id::from_name("fire-province"),
+                parent: Id::NIL,
+                geometry: atlas_map::regions::rectangle(frame),
+                center: [0.5 * (frame.0 + frame.2), 0.5 * (frame.1 + frame.3)],
+                crust: Crust::Volcanic,
+                bearing: 0.,
+                length: frame.2 - frame.0,
+                corridors,
+            })],
+            belts: vec![],
+        }
+    }
+
+    fn on<'a>(
+        k: &'a NativeGeos,
+        structure: &'a Structure,
+        parent: Option<&'a SubjectSet<VolcanicDomain>>,
+        scale: ScaleContext,
+    ) -> VolcanicContext<'a> {
+        VolcanicContext {
+            kernel: k,
+            structure,
+            coasts: None,
+            boundary: None,
+            parent,
+            scale,
+            seed: 19,
+            controls: FormControls::default(),
+        }
+    }
+
+    fn is_part(subject: &Subject<VolcanicDomain>) -> bool {
+        subject
+            .relations
+            .iter()
+            .any(|r| matches!(r, SemanticRelation::PartOf { .. }))
+    }
+
+    /// The centres a map holds: its individuals that are not parts of another.
+    fn centres(forms: &Landforms) -> Vec<Subject<VolcanicDomain>> {
+        forms
+            .volcanic_subjects()
+            .into_iter()
+            .filter(|s| !s.is_open() && !is_part(s))
+            .collect()
+    }
+
+    fn great_centre(id: Id, kind: Shape, center: Point, radius_m: f64) -> Arc<Form> {
         let form = sculpt_edifice_form(&EdificeProfile {
             id,
             center,
-            kind: Shape::Caldera,
+            kind,
             radius_m,
             elongation: 1.12,
-            height_m,
+            height_m: 0.16 * radius_m,
             bearing_rad: 0.25,
             asymmetry: 0.15,
             flat_floor_share: 0.45,
@@ -1166,493 +1230,331 @@ mod tests {
             polarity: 1.0,
             last_eruption_years: 350.,
             pinned: false,
-            parent_baked: false,
         })
         .unwrap()
         .unwrap();
         Arc::new(form)
     }
 
+    fn off_every_rift(structure: &Structure, p: Point) -> bool {
+        let province = &structure.provinces[0];
+        !province.corridors.edges.iter().any(|edge| {
+            let (a, b) = (
+                province.corridors.nodes[&edge.from],
+                province.corridors.nodes[&edge.to],
+            );
+            let line = Geometry::LineString {
+                coordinates: vec![Position::XY(a), Position::XY(b)],
+            };
+            project_onto_line(&line, p).is_some_and(|(_, _, off)| off <= 1.)
+        })
+    }
+
     #[test]
-    fn off_map_parent_volcano_contributes_thermal_influence_and_flank_vents_without_relief_doubling(
-    ) {
+    fn a_belt_places_its_centres_on_its_fractures_and_a_spent_belt_places_none() {
         let k = NativeGeos::new(0.01).unwrap();
-        let caldera_id = Id::from_name("motala-caldera");
-        // Giant caldera summit sits OFF-MAP to the west at x = -18 km, radius = 26 km!
-        // Its apron reaches x = +8 km and its geothermal Influence reaches x = +54 km.
-        let caldera = make_caldera_form(caldera_id, [-18_000., 0.], 26_000., 2_400.);
-        let world_frame = Bounds(-100_000., -100_000., 100_000., 100_000.);
-        let world_struct = Structure {
-            provinces: vec![Arc::new(Province {
-                pinned: false,
-                id: Id::from_name("volc-prov"),
-                parent: Id::NIL,
-                geometry: atlas_map::regions::rectangle(world_frame),
-                center: [0., 0.],
-                crust: Crust::Volcanic,
-                bearing: 0.25,
-                length: 160_000.,
-                corridors: Graph::default(),
-            })],
-            belts: vec![],
-        };
+        let frame = Bounds(0., 0., 120_000., 120_000.);
+        let structure = volcanic_province(frame, rift_net(frame));
+        let scale = map_of(frame, 1_000.);
 
-        let mut world_forms = Landforms {
-            forms: vec![caldera.clone()],
-            volcanics: SubjectSet::default(),
-        };
-        world_forms
-            .resolve_volcanics(VolcanicContext {
-                kernel: &k,
-                structure: &world_struct,
-                coasts: None,
-                boundary: None,
-                parent: None,
-                parent_baked_relief: false,
-                lineage: Lineage::of_world(77),
-                scale: test_scale(world_frame, 0, false),
-                seed: 77,
-                controls: FormControls::default(),
-            })
+        let mut open = Landforms::default();
+        open.resolve_volcanics(on(&k, &structure, None, scale))
             .unwrap();
-        assert!(world_forms.volcanic_subject(caldera_id).is_some());
-
-        // Child local frame lies wholly EAST of the caldera center (x in [4 km, 28 km]).
-        let child_frame = Bounds(4_000., -12_000., 28_000., 12_000.);
-        let mut child_forms = Landforms {
-            forms: vec![caldera.clone()],
-            volcanics: SubjectSet::default(),
-        };
-        child_forms
-            .resolve_volcanics(VolcanicContext {
-                kernel: &k,
-                structure: &world_struct,
-                coasts: None,
-                boundary: None,
-                parent: Some(&world_forms.volcanics),
-                parent_baked_relief: true,
-                lineage: Lineage::of_world(77).refined(b"east-flank-city"),
-                scale: test_scale(child_frame, 3, true),
-                seed: 77,
-                controls: FormControls::default(),
-            })
-            .unwrap();
-
-        // 1. Off-map giant captured with parent_baked = true, NEVER duplicated in child_forms.forms!
-        let inherited = child_forms
-            .volcanic_subject(caldera_id)
-            .expect("off-map caldera must be captured via apron/influence bounds");
-        assert!(
-            inherited.roles.body.as_ref().unwrap().parent_baked,
-            "inherited parent volcano must carry parent_baked = true on BakedParent child"
-        );
-        assert_eq!(
-            child_forms
-                .forms
-                .iter()
-                .filter(|f| f.id == caldera_id)
-                .count(),
-            1,
-            "must never duplicate the inherited parent giant form"
-        );
-
-        // 2. Off-map geothermal Influence reaches across the child map frame.
-        let (cause, heat) = child_forms
-            .volcanic_thermal_at([14_000., 0.])
-            .expect("off-map caldera thermal influence must be queryable inside child frame");
-        assert_eq!(cause, caldera_id);
-        assert!(heat > 0.1);
-
-        // 3. Flank vents decompose as PartOf the off-map caldera along its east radial rift!
-        let parts: Vec<_> = child_forms
+        let belt = open
             .volcanic_subjects()
             .into_iter()
-            .filter(|s| {
-                s.relations
-                    .contains(&SemanticRelation::PartOf { whole: caldera_id })
-            })
-            .collect();
+            .find(|s| s.is_open())
+            .expect("the province holds an open belt");
+        let budget = belt.roles.population.as_ref().unwrap().budget;
+        let placed = centres(&open);
         assert!(
-            !parts.is_empty(),
-            "off-map caldera's east flank inside child frame must decompose into PartOf flank vents"
+            placed.len() >= 3,
+            "the belt placed {} centres",
+            placed.len()
         );
+        let ground: f64 = placed.iter().map(|s| s.domain.ground_km2()).sum();
         assert!(
+            ground <= budget,
+            "centres stand on {ground:.0} of {budget:.0} km²"
+        );
+        let astray = placed
+            .iter()
+            .filter(|s| off_every_rift(&structure, s.locus_point()))
+            .count();
+        assert!(
+            2 * astray < placed.len(),
+            "{astray} of {} centres stand off every rift",
+            placed.len()
+        );
+        // Every centre the map drew has its landform, once.
+        for centre in &placed {
+            assert_eq!(
+                open.forms
+                    .iter()
+                    .filter(|f| f.id == centre.place_id)
+                    .count(),
+                1
+            );
+        }
+
+        // Two great calderas already stand on more ground than the belt holds.
+        let giants = vec![
+            great_centre(
+                Id::from_name("giant-1"),
+                Shape::Caldera,
+                [25_000., 25_000.],
+                10_000.,
+            ),
+            great_centre(
+                Id::from_name("giant-2"),
+                Shape::Caldera,
+                [95_000., 25_000.],
+                10_000.,
+            ),
+        ];
+        let mut spent = Landforms {
+            forms: giants,
+            ..Default::default()
+        };
+        spent
+            .resolve_volcanics(on(&k, &structure, None, scale))
+            .unwrap();
+        let belt = spent
+            .volcanic_subjects()
+            .into_iter()
+            .find(|s| s.is_open())
+            .unwrap();
+        assert!(belt.roles.population.as_ref().unwrap().open_budget() <= 0.);
+        assert_eq!(
+            centres(&spent).len(),
+            2,
+            "a belt whose ground its giants already hold places no further centre"
+        );
+    }
+
+    #[test]
+    fn a_finer_map_keeps_the_coarse_maps_centres_where_they_stand_and_adds_lesser_ones() {
+        let k = NativeGeos::new(0.01).unwrap();
+        let frame = Bounds(0., 0., 300_000., 300_000.);
+        let structure = volcanic_province(frame, rift_net(frame));
+
+        let mut coarse = Landforms::default();
+        coarse
+            .resolve_volcanics(on(&k, &structure, None, map_of(frame, 4_000.)))
+            .unwrap();
+        let first = centres(&coarse);
+        assert!(
+            !first.is_empty(),
+            "the coarse map shows the belt's great centres"
+        );
+
+        // The finer map starts, as a refined map does, from the coarse map's landforms and set.
+        let mut fine = Landforms {
+            forms: coarse.forms.clone(),
+            ..Default::default()
+        };
+        fine.resolve_volcanics(on(
+            &k,
+            &structure,
+            Some(&coarse.volcanics),
+            map_of(frame, 500.),
+        ))
+        .unwrap();
+        let second = centres(&fine);
+        assert!(
+            second.len() > first.len(),
+            "the finer map shows {} centres against {}",
+            second.len(),
+            first.len()
+        );
+        for before in &first {
+            let after = second
+                .iter()
+                .find(|s| s.place_id == before.place_id)
+                .expect("a centre the coarse map placed is still there");
+            assert_eq!(after.locus_point(), before.locus_point());
+            assert_eq!(after.domain.shape, before.domain.shape);
+            assert_eq!(after.domain.radius_m, before.domain.radius_m);
+        }
+        let least_before = first
+            .iter()
+            .map(|s| s.domain.radius_m)
+            .fold(f64::MAX, f64::min);
+        let least_after = second
+            .iter()
+            .map(|s| s.domain.radius_m)
+            .fold(f64::MAX, f64::min);
+        assert!(least_after < least_before);
+        // No landform is built twice, and the centres the coarse map built are not rebuilt.
+        let mut ids: Vec<Id> = fine.forms.iter().map(|f| f.id).collect();
+        ids.sort();
+        let built = ids.len();
+        ids.dedup();
+        assert_eq!(ids.len(), built);
+        for form in &coarse.forms {
+            assert!(fine.forms.iter().any(|f| Arc::ptr_eq(f, form)));
+        }
+    }
+
+    #[test]
+    fn a_great_centre_gains_its_interior_and_flank_vents_once_a_map_can_show_them() {
+        let k = NativeGeos::new(0.01).unwrap();
+        let frame = Bounds(0., 0., 80_000., 80_000.);
+        let nothing = Structure {
+            provinces: vec![],
+            belts: vec![],
+        };
+        let whole = Id::from_name("old-caldera");
+        let caldera = great_centre(whole, Shape::Caldera, [40_000., 40_000.], 10_000.);
+
+        let mut coarse = Landforms {
+            forms: vec![caldera.clone()],
+            ..Default::default()
+        };
+        coarse
+            .resolve_volcanics(on(&k, &nothing, None, map_of(frame, 3_000.)))
+            .unwrap();
+        assert_eq!(
+            coarse.volcanic_subjects().len(),
+            1,
+            "too coarse to show its parts"
+        );
+        assert!(!coarse.volcanic_subject(whole).unwrap().parted);
+
+        let mut fine = Landforms {
+            forms: coarse.forms.clone(),
+            ..Default::default()
+        };
+        fine.resolve_volcanics(on(
+            &k,
+            &nothing,
+            Some(&coarse.volcanics),
+            map_of(frame, 400.),
+        ))
+        .unwrap();
+        assert!(fine.volcanic_subject(whole).unwrap().parted);
+        let parts: Vec<_> = fine
+            .volcanic_subjects()
+            .into_iter()
+            .filter(is_part)
+            .collect();
+        let zone_of = |s: &Subject<VolcanicDomain>| match s.anchor {
+            CarrierAnchor::OnBody { host_id, zone, .. } if host_id == whole => Some(zone),
+            _ => None,
+        };
+        assert_eq!(
             parts
                 .iter()
-                .all(|p| child_forms.forms.iter().any(|f| f.id == p.place_id)),
-            "every on-frame PartOf flank vent must sculpt a real terrain Form"
+                .filter(|s| zone_of(s) == Some(BodyZone::Interior))
+                .count(),
+            1,
+            "a caldera holds one cone risen from its floor"
         );
-    }
-
-    #[test]
-    fn whole_population_belt_discounts_established_giants_before_localizing_fault_junction_vents() {
-        let k = NativeGeos::new(0.01).unwrap();
-        let frame = Bounds(0., 0., 120_000., 120_000.);
-        let mut corridors = Graph::default();
-        let n0 = Node {
-            id: Id::from_name("n0"),
-            position: [15_000., 60_000.],
-        };
-        let n1 = Node {
-            id: Id::from_name("n1"),
-            position: [60_000., 60_000.],
-        };
-        let n2 = Node {
-            id: Id::from_name("n2"),
-            position: [105_000., 60_000.],
-        };
-        let n3 = Node {
-            id: Id::from_name("n3"),
-            position: [60_000., 105_000.],
-        };
-        corridors.connect(n0, n1.clone(), Corridor::Rift);
-        corridors.connect(n1.clone(), n2, Corridor::Rift);
-        corridors.connect(n1, n3, Corridor::Rift);
-
-        let prov_id = Id::from_name("rift-belt");
-        let structure = Structure {
-            provinces: vec![Arc::new(Province {
-                pinned: false,
-                id: prov_id,
-                parent: Id::NIL,
-                geometry: atlas_map::regions::rectangle(frame),
-                center: [60_000., 60_000.],
-                crust: Crust::Volcanic,
-                bearing: 0.,
-                length: 100_000.,
-                corridors,
-            })],
-            belts: vec![],
-        };
-
-        // Case A: Empty volcanic belt with WholePopulation budget = 4.0 -> discovers vents along rift & junction!
-        let belt_subj = Subject::new(
-            Id::v5(prov_id, b"volcanic-belt"),
-            "volcanic-belt",
-            atlas_map::regions::rectangle(frame),
-            VolcanicDomain::belt(0., 120_000.),
-        )
-        .with_roles(RoleSet::default().with_distribution(DistributionRole {
-            support: atlas_map::regions::rectangle(frame),
-            characteristic_spacing_m: 15_000.,
-            accounting: PopulationAccounting::WholePopulation,
-            total_budget: 4.0,
-        }));
-
-        let parent_open = SubjectSet::from_subjects(vec![belt_subj.clone()]);
-        let mut open_forms = Landforms::default();
-        open_forms
-            .resolve_volcanics(VolcanicContext {
-                kernel: &k,
-                structure: &structure,
-                coasts: None,
-                boundary: None,
-                parent: Some(&parent_open),
-                parent_baked_relief: false,
-                lineage: Lineage::of_world(19).refined(b"open-belt"),
-                scale: test_scale(frame, 2, true),
-                seed: 19,
-                controls: FormControls::default(),
-            })
-            .unwrap();
-        let discovered_open = open_forms
-            .volcanic_subjects()
-            .into_iter()
-            .filter(|s| !s.domain.is_belt)
-            .count();
-        assert!(
-            discovered_open >= 2,
-            "unfilled volcanic belt must nucleate vents along rift/junction, got {discovered_open}"
-        );
-
-        // Case B: Saturated belt where two established calderas (2 * 2.2 = 4.4 > 4.0) already
-        // exhaust the WholePopulation budget -> zero extra independent belt giants nucleate!
-        let g1 = make_caldera_form(
-            Id::from_name("giant-1"),
-            [25_000., 25_000.],
-            10_000.,
-            1_600.,
-        );
-        let g2 = make_caldera_form(
-            Id::from_name("giant-2"),
-            [95_000., 25_000.],
-            10_000.,
-            1_600.,
-        );
-        let parent_full = SubjectSet::from_subjects(vec![
-            belt_subj,
-            form_to_subject(&g1, 2_000., false),
-            form_to_subject(&g2, 2_000., false),
-        ]);
-        let mut full_forms = Landforms {
-            forms: vec![g1, g2],
-            volcanics: SubjectSet::default(),
-        };
-        full_forms
-            .resolve_volcanics(VolcanicContext {
-                kernel: &k,
-                structure: &structure,
-                coasts: None,
-                boundary: None,
-                parent: Some(&parent_full),
-                parent_baked_relief: false,
-                lineage: Lineage::of_world(19).refined(b"full-belt"),
-                scale: test_scale(frame, 2, true),
-                seed: 19,
-                controls: FormControls::default(),
-            })
-            .unwrap();
-        let independent_new = full_forms
-            .volcanic_subjects()
-            .into_iter()
-            .filter(|s| {
-                !s.domain.is_belt
-                    && s.place_id != Id::from_name("giant-1")
-                    && s.place_id != Id::from_name("giant-2")
-                    && !s
-                        .relations
-                        .iter()
-                        .any(|r| matches!(r, SemanticRelation::PartOf { .. }))
-            })
-            .count();
-        assert_eq!(
-            independent_new, 0,
-            "saturated WholePopulation belt must not spawn extra independent giants once established giants exhaust its budget"
-        );
-    }
-
-    #[test]
-    fn flank_vents_align_along_radial_rifts_preserve_ids_and_separate_from_independent_neighbors() {
-        let k = NativeGeos::new(0.01).unwrap();
-        let frame = Bounds(0., 0., 120_000., 120_000.);
-        let host_id = Id::from_name("stratovolcano-host");
-        let host = Arc::new(
-            sculpt_edifice_form(&EdificeProfile {
-                id: host_id,
-                center: [40_000., 60_000.],
-                kind: Shape::Volcano,
-                radius_m: 12_000.,
-                elongation: 1.15,
-                height_m: 2_600.,
-                bearing_rad: 0.,
-                asymmetry: 0.1,
-                flat_floor_share: 0.12,
-                wall_steepness: 0.65,
-                polarity: 1.0,
-                last_eruption_years: 400.,
-                pinned: false,
-                parent_baked: false,
-            })
-            .unwrap()
-            .unwrap(),
-        );
-        // Distant independent volcanic rift fault 55 km to the east (outside host apron).
-        let mut corridors = Graph::default();
-        corridors.connect(
-            Node {
-                id: Id::from_name("f0"),
-                position: [95_000., 25_000.],
-            },
-            Node {
-                id: Id::from_name("f1"),
-                position: [95_000., 95_000.],
-            },
-            Corridor::Rift,
-        );
-        let structure = Structure {
-            provinces: vec![Arc::new(Province {
-                pinned: false,
-                id: Id::from_name("arc-prov"),
-                parent: Id::NIL,
-                geometry: atlas_map::regions::rectangle(frame),
-                center: [60_000., 60_000.],
-                crust: Crust::Volcanic,
-                bearing: 0.,
-                length: 120_000.,
-                corridors,
-            })],
-            belts: vec![],
-        };
-
-        let mut world_forms = Landforms {
-            forms: vec![host.clone()],
-            ..Default::default()
-        };
-        world_forms
-            .resolve_volcanics(VolcanicContext {
-                kernel: &k,
-                structure: &structure,
-                coasts: None,
-                boundary: None,
-                parent: None,
-                parent_baked_relief: false,
-                lineage: Lineage::of_world(51),
-                scale: test_scale(frame, 0, false),
-                seed: 51,
-                controls: FormControls::default(),
-            })
-            .unwrap();
-
-        let mut prov_forms = Landforms {
-            forms: vec![host.clone()],
-            ..Default::default()
-        };
-        prov_forms
-            .resolve_volcanics(VolcanicContext {
-                kernel: &k,
-                structure: &structure,
-                coasts: None,
-                boundary: None,
-                parent: Some(&world_forms.volcanics),
-                parent_baked_relief: false,
-                lineage: Lineage::of_world(51).refined(b"arc-region"),
-                scale: test_scale(frame, 2, true),
-                seed: 51,
-                controls: FormControls::default(),
-            })
-            .unwrap();
-
-        let flank_parts: Vec<_> = prov_forms
-            .volcanic_subjects()
-            .into_iter()
-            .filter(|s| {
-                s.relations
-                    .contains(&SemanticRelation::PartOf { whole: host_id })
-                    && matches!(
-                        s.anchor,
-                        CarrierAnchor::OnBody {
-                            zone: BodyZone::Flank,
-                            ..
-                        }
-                    )
-            })
+        let vents: Vec<_> = parts
+            .iter()
+            .filter(|s| matches!(zone_of(s), Some(BodyZone::Rim | BodyZone::Flank)))
             .collect();
         assert!(
-            !flank_parts.is_empty(),
-            "stratovolcano must decompose fracture-aligned PartOf flank cones"
+            vents.len() >= 2,
+            "{} vents on its rim and flanks",
+            vents.len()
         );
-        // Flank cones must align along the primary E-W rift or organic conjugate rift (115-155 deg).
-        for part in &flank_parts {
-            let p = part.locus_point();
-            let az = (p[1] - 60_000.).atan2(p[0] - 40_000.);
-            let aligned_primary = az.sin().abs() < 0.28;
-            let aligned_conj = az.abs() >= 1.8 && az.abs() <= 2.95;
-            assert!(
-                aligned_primary || aligned_conj,
-                "flank vent at {p:?} (az={az:.2}) must align along radial rift fracture"
-            );
+        for vent in &vents {
+            let from_centre =
+                (vent.locus_point()[0] - 40_000.).hypot(vent.locus_point()[1] - 40_000.);
+            assert!(from_centre > SUMMIT_CLEAR_SHARE * 10_000.);
+            assert!(vent.domain.radius_m < 0.15 * 10_000.);
+        }
+        // Each part the map can draw has its landform; the caldera's own is not built again.
+        assert_eq!(fine.forms.iter().filter(|f| f.id == whole).count(), 1);
+        for part in &parts {
+            assert!(fine.forms.iter().any(|f| f.id == part.place_id));
         }
 
-        let independent_east: Vec<_> = prov_forms
-            .volcanic_subjects()
-            .into_iter()
-            .filter(|s| {
-                !s.domain.is_belt
-                    && s.place_id != host_id
-                    && !s
-                        .relations
-                        .iter()
-                        .any(|r| matches!(r, SemanticRelation::PartOf { .. }))
-                    && s.locus_point()[0] > 80_000.
-            })
-            .collect();
-        assert!(
-            !independent_east.is_empty(),
-            "distant east rift fault must nucleate independent volcanic neighbors"
-        );
-
-        // Refining a second pass preserves existing PartOf vent identities without duplicating them.
-        let part_ids_before: BTreeSet<Id> = flank_parts.iter().map(|s| s.place_id).collect();
-        let mut child_forms = Landforms {
-            forms: prov_forms.forms.clone(),
+        // A still finer map does not part it a second time.
+        let mut finest = Landforms {
+            forms: fine.forms.clone(),
             ..Default::default()
         };
-        child_forms
-            .resolve_volcanics(VolcanicContext {
-                kernel: &k,
-                structure: &structure,
-                coasts: None,
-                boundary: None,
-                parent: Some(&prov_forms.volcanics),
-                parent_baked_relief: true,
-                lineage: Lineage::of_world(51).refined(b"arc-local"),
-                scale: test_scale(frame, 3, true),
-                seed: 51,
-                controls: FormControls::default(),
-            })
+        finest
+            .resolve_volcanics(on(&k, &nothing, Some(&fine.volcanics), map_of(frame, 100.)))
             .unwrap();
-        for pid in &part_ids_before {
-            assert!(
-                child_forms.volcanic_subject(*pid).is_some(),
-                "existing flank vent {pid} must preserve its place_id on further refinement"
-            );
-        }
+        let again = finest
+            .volcanic_subjects()
+            .into_iter()
+            .filter(is_part)
+            .count();
+        assert_eq!(again, parts.len());
+        assert_eq!(finest.forms.len(), fine.forms.len());
     }
 
     #[test]
-    fn bytestore_slices_off_map_volcano_and_emits_manifestation_of_thermal_spring() {
+    fn a_volcano_beyond_the_map_warms_ground_on_it_further_along_its_fracture_than_across() {
         use crate::{
             hydrology::{
                 Domain, HydroClimate, Outlet, OutletKind, Reach, Site, WaterControls, WaterNetwork,
             },
             store::{products::geology_climate, MemoryStore},
         };
+        use atlas_publication::identity::Lineage;
         let k = NativeGeos::new(0.01).unwrap();
         let volcano_id = Id::from_name("off-map-fire-peak");
-        let volcano = make_caldera_form(volcano_id, [-10_000., 5_000.], 16_000., 2_200.);
-        let world_frame = Bounds(-50_000., -50_000., 50_000., 50_000.);
-        let mut world_forms = Landforms {
+        let centre = [-10_000., 5_000.];
+        let volcano = great_centre(volcano_id, Shape::Caldera, centre, 16_000.);
+        let world_frame = Bounds(-60_000., -60_000., 60_000., 60_000.);
+        let nothing = Structure {
+            provinces: vec![],
+            belts: vec![],
+        };
+        let mut world = Landforms {
             forms: vec![volcano],
             ..Default::default()
         };
-        world_forms
-            .resolve_volcanics(VolcanicContext {
-                kernel: &k,
-                structure: &Structure {
-                    provinces: vec![],
-                    belts: vec![],
-                },
-                coasts: None,
-                boundary: None,
-                parent: None,
-                parent_baked_relief: false,
-                lineage: Lineage::of_world(9),
-                scale: test_scale(world_frame, 0, false),
-                seed: 9,
-                controls: FormControls::default(),
-            })
+        world
+            .resolve_volcanics(on(&k, &nothing, None, map_of(world_frame, 2_000.)))
             .unwrap();
 
-        let store = Arc::new(MemoryStore::default());
-        geology_climate::write_landforms(
-            store.as_ref(),
-            "m/products/landforms/r1.avpk",
-            &world_forms,
-        )
-        .unwrap();
-
-        let child_frame = Bounds(10_000., 0., 25_000., 10_000.);
-        let sliced = Arc::new(
-            geology_climate::load_landforms(
-                store,
-                "m/products/landforms/r1.avpk".into(),
-                Some(child_frame),
-            )
-            .unwrap(),
+        // Its heat reaches 35 km along its fracture and not 35 km across it.
+        let seen = Presences::gather([world.volcanics.presences(FamilyKey::Volcanics).unwrap()]);
+        let strike: f64 = world
+            .volcanic_subject(volcano_id)
+            .unwrap()
+            .domain
+            .bearing_rad;
+        let off = |along: f64, across: f64| {
+            [
+                centre[0] + along * strike.cos() - across * strike.sin(),
+                centre[1] + along * strike.sin() + across * strike.cos(),
+            ]
+        };
+        let warm = |p: Point| seen.strongest(&k, EffectMedium::Heat, p).unwrap();
+        assert_eq!(
+            warm(off(35_000., 0.)).map(|(from, _)| from),
+            Some(volcano_id)
         );
-        // Volcano summit (-10 km) and body edge (+6 km) are wholly west of child_frame (10..25 km),
-        // yet its geothermal Influence (reach = 2.8 * 16 km = 44.8 km) is captured by ByteStore slice!
-        let (cause, heat) = sliced
-            .volcanic_thermal_at([12_000., 5_000.])
-            .expect("ByteStore slice must capture off-map volcano thermal influence");
-        assert_eq!(cause, volcano_id);
-        assert!(heat > 0.1);
+        assert_eq!(warm(off(0., 35_000.)), None);
 
-        // Downstream Hydrology emits a thermal spring carrying ManifestationOf { cause: volcano_id }.
-        let reach_id = Id::from_name("thermal-creek");
+        // A map east of the volcano and of its ground still loads it, by its heat.
+        let store = Arc::new(MemoryStore::default());
+        let key = "m/products/landforms/r1.avpk";
+        geology_climate::write_landforms(store.as_ref(), key, &world).unwrap();
+        let child_frame = Bounds(10_000., 0., 25_000., 10_000.);
+        let sliced = geology_climate::load_landforms(store, key.into(), Some(child_frame)).unwrap();
+        let reaching = std::rc::Rc::new(Presences::gather([sliced
+            .volcanics
+            .presences(FamilyKey::Volcanics)
+            .unwrap()]));
+        let (cause, heat) = reaching
+            .strongest(&k, EffectMedium::Heat, [12_000., 5_000.])
+            .unwrap()
+            .expect("the map loads the volcano beyond its edge by its heat");
+        assert_eq!(cause, volcano_id);
+        assert!(heat > 0.25);
+
+        // A spring on that warm ground is a thermal spring, and says which volcano warms it.
         let mut net = WaterNetwork {
             reaches: vec![Reach {
-                id: reach_id,
+                id: Id::from_name("thermal-creek"),
                 pinned: false,
                 geometry: Geometry::LineString {
                     coordinates: vec![
@@ -1677,7 +1579,6 @@ mod tests {
             }],
             ..Default::default()
         };
-        let sliced_ref = sliced.clone();
         let dom = Domain {
             kernel: &k,
             bounds: child_frame,
@@ -1691,7 +1592,7 @@ mod tests {
             coast_distance: None,
             bed_height: None,
             fine_height: None,
-            volcanic_thermal: Some(Box::new(move |p| sliced_ref.volcanic_thermal_at(p))),
+            presences: reaching,
             sample: Box::new(|_| {
                 Ok(Site {
                     height: 200.,
@@ -1716,18 +1617,15 @@ mod tests {
             .landforms
             .iter()
             .find(|f| f.kind == "spring")
-            .expect("thermal spring must emerge over off-map volcanic heat");
+            .expect("a spring rises on the warm ground");
         assert_eq!(
             spring.attributes.get("thermal").and_then(|v| v.as_bool()),
             Some(true)
         );
-        assert!(
-            spring
-                .subject
-                .relations
-                .contains(&SemanticRelation::ManifestationOf { cause: volcano_id }),
-            "thermal spring must link back to off-map parent volcano via ManifestationOf"
-        );
+        assert!(spring
+            .subject
+            .relations
+            .contains(&SemanticRelation::ManifestationOf { cause: volcano_id }));
     }
 
     #[test]
@@ -1755,7 +1653,6 @@ mod tests {
                 polarity: 1.0,
                 last_eruption_years: 300.,
                 pinned: false,
-                parent_baked: false,
             })
             .unwrap()
             .unwrap(),
@@ -1776,7 +1673,6 @@ mod tests {
                 polarity: 1.0,
                 last_eruption_years: 200.,
                 pinned: false,
-                parent_baked: false,
             })
             .unwrap()
             .unwrap(),
@@ -1796,7 +1692,6 @@ mod tests {
                 polarity: -1.0,
                 last_eruption_years: 200.,
                 pinned: false,
-                parent_baked: false,
             })
             .unwrap()
             .unwrap(),

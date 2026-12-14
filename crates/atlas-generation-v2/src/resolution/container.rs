@@ -1,6 +1,11 @@
-//! Unified multiscale single-feature container (`Subject<D>` and `SubjectSet<D>`) persisted in
-//! `ByteStore` via ADR 0026 `SpatialSet`, paired with lean cartographic `SubjectMeta`
-//! projection for published GIS maps (ADR 0030).
+//! The record of one geographic feature across map scales (`Subject<D>`) and its persisted set
+//! (`SubjectSet<D>`, an ADR 0026 `SpatialSet`), with the lean `SubjectMeta` a published map
+//! carries (ADR 0030).
+//!
+//! A subject is either an open [`Population`] — members of a kind occur here to a budget, none
+//! of them an individual yet — or an established individual. An individual's exact place
+//! ([`Locus::slack_m`]), the ground it covers ([`Body`]) and its parts stay open until a map is
+//! fine enough for the [`Sizes`] that go with them; [`super::resolve`] closes them.
 use crate::{
     spatial::{xy, Point},
     store::{
@@ -8,7 +13,9 @@ use crate::{
         ContainerKind, PersistentProduct, SpatialItem, SpatialSet,
     },
 };
+use atlas_catalogue::{Catalogue, CatalogueItem, CatalogueKey, Closed, Entry};
 use atlas_map::{Bounds, Geometry, Id, MapRelation};
+use schemars::JsonSchema;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
 /// How strongly a subject's existence and position are locked across refinement passes.
@@ -51,26 +58,41 @@ pub enum Salience {
     Subordinate,
 }
 
-/// How an unresolved parent distribution accounts for already-established giants within its
-/// support when finer scales discover peer instances.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// The physical sizes that decide which map answers each open question about an individual.
+/// The library compares each with what a map can show; a family never tests the scale itself.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum PopulationAccounting {
-    /// Total budget includes established giants; child peer discovery subtracts their share.
-    #[default]
-    WholePopulation,
-    /// Total budget already represents only the unplaced remainder.
-    RemainderOnly,
+pub struct Sizes {
+    /// Across the ground the feature covers. A map that shows this size gives it a body.
+    pub extent_m: f64,
+    /// How far away it is still the notable thing of its kind. A map that shows this size holds
+    /// it as an individual, so a great fall stands on a world map as a place long before any map
+    /// can draw its crest.
+    pub renown_m: f64,
+    /// Across one of its parts, for a feature that has parts. A map that shows this size holds
+    /// the parts as individuals of their own.
+    pub part_m: Option<f64>,
 }
 
-impl PopulationAccounting {
-    /// Remaining discovery budget in `[0, total_budget]` after accounting for `established_sum`.
-    pub fn remaining_budget(self, total_budget: f64, established_sum: f64) -> f64 {
-        let total = total_budget.max(0.);
-        match self {
-            Self::WholePopulation => (total - established_sum.max(0.)).max(0.),
-            Self::RemainderOnly => total,
+impl Sizes {
+    /// A feature this far across, notable no further than its own extent, with no parts.
+    pub fn of_extent(extent_m: f64) -> Self {
+        let extent_m = extent_m.max(0.);
+        Self {
+            extent_m,
+            renown_m: extent_m,
+            part_m: None,
         }
+    }
+
+    pub fn with_renown(mut self, renown_m: f64) -> Self {
+        self.renown_m = renown_m.max(self.extent_m);
+        self
+    }
+
+    pub fn with_parts(mut self, part_m: f64) -> Self {
+        self.part_m = Some(part_m.max(0.));
+        self
     }
 }
 
@@ -156,17 +178,14 @@ impl Locus {
     }
 }
 
-/// Physical areal support of a subject (e.g. volcanic edifice apron, wetland basin, plunge pool).
-///
-/// `parent_baked` records whether macro elevation relief for this body is already baked into the
-/// parent handoff surface so child maps capture off-map aprons without double-applying relief.
+/// The ground a subject covers (a volcanic edifice and its apron, a fall's brink, pool and
+/// gorge head). The map that gives a subject its body is the one that builds its ground; a finer
+/// map inherits the body and builds nothing for it again.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Body {
     #[serde(with = "compact_geometry")]
     pub geometry: Geometry,
     pub characteristic_m: f64,
-    #[serde(default)]
-    pub parent_baked: bool,
 }
 
 impl Body {
@@ -174,13 +193,7 @@ impl Body {
         Self {
             geometry,
             characteristic_m: characteristic_m.max(0.),
-            parent_baked: false,
         }
-    }
-
-    pub fn with_parent_baked(mut self, baked: bool) -> Self {
-        self.parent_baked = baked;
-        self
     }
 
     pub fn capture_bounds(&self) -> Bounds {
@@ -207,43 +220,123 @@ impl CourseStretch {
     }
 }
 
-/// Radial physical influence (geothermal heat, waterfall mist, magical aura) whose `reach_m`
-/// expands `Subject::item_bounds()` so off-map parent causes are sliced into child frames.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Influence {
+/// What an effect is carried by. A reader asks the shared lookup ([`super::Presences`]) for a
+/// medium at a point and never needs to know which family of features emits it.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "kebab-case")]
+pub enum EffectMedium {
+    /// Ground and water warmed from below.
+    Heat,
+    /// Air and ground kept wet by falling water.
+    Spray,
+}
+
+/// One medium of [`MEDIA`].
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct EffectMediumFacts {
+    #[serde(flatten)]
+    pub entry: Entry<EffectMedium>,
+    /// How the medium thins between its source and the edge of its reach: at one it thins
+    /// evenly with the square of the distance, and the higher it is the more of its strength
+    /// stays close to the source.
+    pub thinning: f64,
+}
+
+impl EffectMedium {
+    pub const ALL: [Self; 2] = [Self::Heat, Self::Spray];
+}
+impl CatalogueKey for EffectMedium {
+    type Item = EffectMediumFacts;
+    fn catalogue() -> &'static Catalogue<EffectMediumFacts> {
+        &MEDIA
+    }
+}
+impl Closed for EffectMedium {
+    const KEYS: &'static [Self] = &Self::ALL;
+    fn ordinal(self) -> usize {
+        self as usize
+    }
+}
+impl CatalogueItem for EffectMediumFacts {
+    type Key = EffectMedium;
+    fn entry(&self) -> &Entry<EffectMedium> {
+        &self.entry
+    }
+}
+
+/// The media an effect can be carried by.
+pub static MEDIA: Catalogue<EffectMediumFacts> = Catalogue {
+    id: "effectMedia",
+    name: "Effect media",
+    about: "What a feature's effect on the ground around it is carried by.",
+    items: &[
+        EffectMediumFacts {
+            entry: Entry::new(EffectMedium::Heat, "Heat")
+                .about("Ground and water warmed from below, as around a volcano."),
+            thinning: 2.0,
+        },
+        EffectMediumFacts {
+            entry: Entry::new(EffectMedium::Spray, "Spray")
+                .about("Air and ground kept wet by falling water, as below a waterfall."),
+            thinning: 3.0,
+        },
+    ],
+};
+
+/// Something a feature does to the ground around it, apart from the ground it covers: what
+/// carries it, where it starts, how far it reaches and how strong it is at its source. Once a
+/// map is fine enough to shape it, it has an outline of its own, which is no circle and need
+/// not be centred on the feature. `reach_m` widens [`Subject::item_bounds`], so a child map's
+/// slice of its parent holds every feature whose effect reaches into it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Effect {
+    pub medium: EffectMedium,
     pub origin: Point,
     pub reach_m: f64,
     pub strength: f64,
-    pub decay_power: f64,
+    /// The ground the effect covers, where a map has shaped it; within reach of the origin
+    /// where none has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub footprint: Option<Geometry>,
 }
 
-impl Influence {
-    pub fn new(origin: Point, reach_m: f64, strength: f64) -> Self {
+impl Effect {
+    pub fn new(medium: EffectMedium, origin: Point, reach_m: f64, strength: f64) -> Self {
         Self {
+            medium,
             origin,
             reach_m: reach_m.max(0.),
             strength,
-            decay_power: 2.0,
+            footprint: None,
         }
     }
 
-    pub fn with_decay_power(mut self, power: f64) -> Self {
-        self.decay_power = power.max(0.25);
+    pub fn with_footprint(mut self, footprint: Geometry) -> Self {
+        self.footprint = Some(footprint);
         self
     }
 
     pub fn capture_bounds(&self) -> Bounds {
         let r = self.reach_m.max(0.);
-        Bounds(
+        let disc = Bounds(
             self.origin[0] - r,
             self.origin[1] - r,
             self.origin[0] + r,
             self.origin[1] + r,
-        )
+        );
+        match &self.footprint {
+            Some(g) => union_bounds(disc, geometry_bounds(g)),
+            None => disc,
+        }
     }
 
-    /// Smoothly attenuated influence value at `p`, zero outside `reach_m`.
-    pub fn weight_at(&self, p: Point) -> f64 {
+    /// The effect's strength at `p` by distance from its origin alone, nought beyond its reach.
+    /// The shared lookup applies the outline; readers ask the lookup.
+    pub(crate) fn strength_by_distance(&self, p: Point) -> f64 {
         if self.reach_m <= 0. || self.strength == 0. {
             return 0.;
         }
@@ -252,22 +345,65 @@ impl Influence {
             return 0.;
         }
         let u = 1. - (d / self.reach_m).powi(2);
-        self.strength * u.powf(self.decay_power)
+        self.strength * u.powf(self.medium.item().thinning)
     }
 }
 
-/// Population distribution envelope for coarse belts/provinces/wetland complexes that decompose
-/// or nucleate additional peers at finer scales.
+/// An open commitment: members of a kind occur over this support, to this budget, and none of
+/// them is an individual yet. A steep stretch of river holds metres of descent to be spent on
+/// falls and rapids; a volcanic belt holds centres still to be placed.
+///
+/// The members are one fixed sequence drawn from the population's own identity
+/// ([`super::population`]), so which member is which, how large and roughly where never depends
+/// on the map that asks. What is left for finer maps is the budget less `claimed` less the
+/// members maps have already established; nothing else is stored.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct DistributionRole {
+#[serde(rename_all = "camelCase")]
+pub struct Population {
+    /// Where members can be: the lines they sit along, or the ground they scatter over.
     #[serde(with = "compact_geometry")]
     pub support: Geometry,
-    pub characteristic_spacing_m: f64,
-    pub accounting: PopulationAccounting,
-    pub total_budget: f64,
+    /// How much the population holds, in its family's own measure.
+    pub budget: f64,
+    /// The part of the budget individuals already held when the population was opened, such as
+    /// a belt's known giants. Fixed at opening, so every finer map counts the same.
+    pub claimed: f64,
+    /// The usual distance between neighbouring members, and how far a member's settled place
+    /// may lie from where the sequence puts it.
+    pub spacing_m: f64,
+    /// The share of what is left that the next member takes on average, between nought and
+    /// one: high and one giant holds most of the budget, low and many members are alike.
+    pub concentration: f64,
+    /// How strongly members bunch into groups along the support, between nought (each falls
+    /// where it will) and one (all gather about a few centres).
+    pub clustering: f64,
 }
 
-impl DistributionRole {
+impl Population {
+    /// A population of evenly sized, unbunched members.
+    pub fn new(support: Geometry, budget: f64, spacing_m: f64) -> Self {
+        Self {
+            support,
+            budget: budget.max(0.),
+            claimed: 0.,
+            spacing_m: spacing_m.max(0.),
+            concentration: 0.5,
+            clustering: 0.,
+        }
+    }
+
+    /// The same population with its character: how unequal its members are and how they bunch.
+    pub fn with_character(mut self, concentration: f64, clustering: f64) -> Self {
+        self.concentration = concentration;
+        self.clustering = clustering;
+        self
+    }
+
+    /// What the member sequence has to spend: the budget less what was already held.
+    pub fn open_budget(&self) -> f64 {
+        (self.budget - self.claimed).max(0.)
+    }
+
     pub fn capture_bounds(&self) -> Bounds {
         geometry_bounds(&self.support)
     }
@@ -280,8 +416,9 @@ pub struct RoleSet {
     pub body: Option<Body>,
     pub stretch: Option<CourseStretch>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub influences: Vec<Influence>,
-    pub distribution: Option<DistributionRole>,
+    pub effects: Vec<Effect>,
+    /// Present on an open subject and absent on an individual.
+    pub population: Option<Population>,
 }
 
 impl RoleSet {
@@ -300,13 +437,13 @@ impl RoleSet {
         self
     }
 
-    pub fn with_influence(mut self, influence: Influence) -> Self {
-        self.influences.push(influence);
+    pub fn with_effect(mut self, effect: Effect) -> Self {
+        self.effects.push(effect);
         self
     }
 
-    pub fn with_distribution(mut self, distribution: DistributionRole) -> Self {
-        self.distribution = Some(distribution);
+    pub fn with_population(mut self, population: Population) -> Self {
+        self.population = Some(population);
         self
     }
 
@@ -321,11 +458,11 @@ impl RoleSet {
         if let Some(stretch) = &self.stretch {
             out = union_bounds(out, stretch.capture_bounds());
         }
-        for inf in &self.influences {
-            out = union_bounds(out, inf.capture_bounds());
+        for effect in &self.effects {
+            out = union_bounds(out, effect.capture_bounds());
         }
-        if let Some(dist) = &self.distribution {
-            out = union_bounds(out, dist.capture_bounds());
+        if let Some(population) = &self.population {
+            out = union_bounds(out, population.capture_bounds());
         }
         out
     }
@@ -421,11 +558,12 @@ impl SubjectMeta {
     }
 }
 
-/// Unified multiscale single-feature record stored in [`SubjectSet<D>`].
+/// One geographic feature as every map scale holds it, stored in [`SubjectSet<D>`].
 ///
-/// `D` is the process's strongly-typed domain payload (ADR 0020), keeping physical attributes
-/// in native Rust structs while `Subject<D>` manages cross-scale `place_id`, carrier anchoring,
-/// `slack_m` reconciliation, off-map role capture bounds, and lean GIS projection.
+/// `D` is its family's own typed payload (ADR 0020). The record itself says what is decided
+/// and what is open: an open subject carries a [`Population`] and no individual; an individual
+/// carries a place with the slack still open on it, a [`Body`] once a map has drawn one, and
+/// `parted` once a map has held its parts. [`Sizes`] says which map closes each.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Subject<D> {
     #[serde(with = "compact_id")]
@@ -437,7 +575,10 @@ pub struct Subject<D> {
     pub roles: RoleSet,
     pub authority: Authority,
     pub salience: Salience,
-    pub decomposable: bool,
+    pub sizes: Sizes,
+    /// Whether a map has already held this feature's parts as individuals.
+    #[serde(default)]
+    pub parted: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub relations: Vec<SemanticRelation>,
     pub domain: D,
@@ -454,7 +595,8 @@ impl<D> Subject<D> {
             roles: RoleSet::default().with_locus(rep, 0.),
             authority: Authority::Generated,
             salience: Salience::Landmark,
-            decomposable: false,
+            sizes: Sizes::default(),
+            parted: false,
             relations: Vec::new(),
             domain,
         }
@@ -489,9 +631,14 @@ impl<D> Subject<D> {
         self
     }
 
-    pub fn with_decomposable(mut self, decomposable: bool) -> Self {
-        self.decomposable = decomposable;
+    pub fn with_sizes(mut self, sizes: Sizes) -> Self {
+        self.sizes = sizes;
         self
+    }
+
+    /// Whether this is an open population rather than an established individual.
+    pub fn is_open(&self) -> bool {
+        self.roles.population.is_some()
     }
 
     pub fn with_relation(mut self, relation: SemanticRelation) -> Self {
@@ -541,7 +688,7 @@ where
 /// Morton-chunked, range-readable persistent container of multiscale [`Subject<D>`] records.
 ///
 /// Because [`Subject::item_bounds`] unions primary geometry, `slack_m`, `Body` aprons, and
-/// `Influence::reach_m`, `query(child_frame)` and `slice_bounds(child_frame)` capture off-map
+/// `Effect::reach_m`, `query(child_frame)` and `slice_bounds(child_frame)` capture off-map
 /// parent volcanoes and influences in $O(\text{intersecting chunks})$ byte-range reads.
 #[derive(Clone)]
 pub struct SubjectSet<D: Clone + Serialize + DeserializeOwned + Send + Sync + 'static> {

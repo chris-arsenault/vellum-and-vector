@@ -182,14 +182,16 @@ fn found(
             found.push((BodyKind::Volcano, f.id, f.geometry()));
         }
     }
-    if let Ok(volcanics) = d.terrain.forms.volcanics.query(d.terrain.frame) {
-        for subj in volcanics {
-            if subj.domain.is_belt || !seen_volcanoes.insert(subj.place_id) {
-                continue;
-            }
-            if let Some(body) = subj.roles.body {
-                found.push((BodyKind::Volcano, subj.place_id, body.geometry));
-            }
+    // Volcanic ground the landforms above do not draw: edifices beyond the map's edge whose
+    // aprons reach in.
+    let volcanic = crate::resolution::Presences::gather([d
+        .terrain
+        .forms
+        .volcanics
+        .presences(crate::resolution::FamilyKey::Volcanics)?]);
+    for (volcano, ground) in volcanic.bodies(d.terrain.frame) {
+        if seen_volcanoes.insert(volcano.place_id) {
+            found.push((BodyKind::Volcano, volcano.place_id, ground.clone()));
         }
     }
     Ok(found)

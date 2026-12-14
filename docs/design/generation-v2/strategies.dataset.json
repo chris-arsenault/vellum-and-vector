@@ -56,7 +56,7 @@
       },
       "Refinement contract": {
         "type": "string",
-        "description": "How inherited ByteStore SubjectSet<D> commitments reconcile (carrier re-projection, stay-put slack_m, WholePopulation discounting), what peer discoveries and PartOf decompositions realize at this ScaleContext, and which physical shapers deform terrain or water."
+        "description": "How inherited SubjectSet<D> records are carried by the scale step (carrier re-projection, settling within slack_m, budgets counted against established members), which members and parts this ScaleContext establishes, and which physical shapers deform terrain or water."
       }
     },
     "keys": [
@@ -107,8 +107,8 @@
         "Delineate",
         "Localize"
       ],
-      "Resolution primitives": "Region, SubjectSet (WholePopulation), Established, forming::form/corridor.",
-      "Refinement contract": "Root pass: establishes continental province identities, structural belt axes (Network), and WholePopulation volcanic/tectonic activity distributions for child refinement. Root pass: establishes continental crust/rock provinces, major tectonic corridors, and volcanic/rift belt structural belt SubjectSets for child geological structure and landforms."
+      "Resolution primitives": "forming::form, forming::corridor. Province records are the support the Volcanics family opens its belts over.",
+      "Refinement contract": "Root pass: establishes continental crust and rock provinces, structural belt axes and major tectonic corridors with durable IDs. A volcanic or rifted province is the ground the landforms Volcanics family opens a belt Population over; geological structure places no volcanic centre itself."
     },
     {
       "Acceptance": "Cross-border faults connect, local diversity remains consistent with macro provinces.",
@@ -127,8 +127,8 @@
         "Articulate",
         "Localize"
       ],
-      "Resolution primitives": "Resolved (subprovinces), SubjectSet, refine_subjects (decompose PartOf), forming::corridor/form.",
-      "Refinement contract": "Preserve parent province IDs and cross-border belt connections; refine fracture/fault axes FIRST before downstream landform vent localization so all consumers read one coherent refined network. Realizes branching fault splays, shear intersections, and rock-hardness subprovinces from parent belt structural belt SubjectSets and provinces before downstream landform and hydrology realization so all consumers share one coherent refined fracture and lithology network."
+      "Resolution primitives": "forming::corridor, forming::form.",
+      "Refinement contract": "Preserve parent province IDs and cross-border belt connections; refine fracture and fault axes before landforms place volcanic centres so every consumer reads one coherent refined network. Realizes branching fault splays, shear intersections and rock-hardness subprovinces from parent provinces before downstream landform and hydrology realization."
     },
     {
       "Acceptance": "Prominent summits, variable chain width, plains and basin contrast; no flat raised ribbons or land/sea contradictions. Preserve selected landform identities and intended shapes during elevation rerolls.",
@@ -249,8 +249,8 @@
         "Localize",
         "Manifest"
       ],
-      "Resolution primitives": "SubjectSet, Distribution (WholePopulation), refine_subjects (Occupied bounds + WholePopulation discounting), Established, Locus, Influence.",
-      "Refinement contract": "Root pass: establishes major world-scale source systems (Fire vein roots, impact cores, deep Pressure origins/rays, Aurora sky potential) with durable IDs, Influence reach bounds, and WholePopulation rarity budgets; never stamps generic unconditioned circular POIs. Root pass: establishes rare continental sources, deep ocean Pressure ray Networks, and unresolved magic Potential/SubjectSet/Distribution swaths conditioned on geology and climate."
+      "Resolution primitives": "SubjectSet, Population (budget), resolve (a budget counted against established members), Established, Locus, Effect.",
+      "Refinement contract": "Root pass: establishes major world-scale source systems (Fire vein roots, impact cores, deep Pressure origins/rays, Aurora sky potential) with durable IDs, Effect reach bounds, and Population rarity budgets; never stamps generic unconditioned circular POIs. Root pass: establishes rare continental sources, deep ocean Pressure ray Networks, and open magic Population swaths conditioned on geology and climate."
     },
     {
       "Acceptance": "Adjacent regions preserve connected source paths and source lineage; regional/local detail differs without duplicating parent sources or inventing unsupported local origins. A landlocked crop cannot create oceanic Pressure.",
@@ -273,8 +273,8 @@
         "Decompose",
         "Manifest"
       ],
-      "Resolution primitives": "ScaleContext (RealizePeers/ArticulateDetail), Influence::capture_bounds, Occupied bounds + WholePopulation discounting, organize_on_network (fault junctions), organize_patches_and_margins (Spacing), refine_subjects, refine_subjects (decompose PartOf), Influence::weight_at + ManifestationOf.",
-      "Refinement contract": "Capture parent sources whose geometry OR padded Influence reach intersects the frame (including off-map ocean Pressure rays and distant caldera veins). Discount established parent sources from WholePopulation eligibility via Distribution::residual_at before localizing finer veins at refined fault junctions or minor local sources conditioned on actual volcanoes/basins/wind/ice; reconcile child discoveries against parent source IDs without stealing names. Discounts established parent giants via Occupied bounds + WholePopulation discounting and generatively realizes minor regional/local sources from inherited Potential/structural belt SubjectSets conditioned on refined volcanoes, fault junctions, closed salt basins, wind corridors, and active ice via organize_on_network and organize_patches_and_margins (zero unconditioned circular POI scatter)."
+      "Resolution primitives": "ScaleContext, Presences::reaching, resolve (a budget counted against established members), organize_on_network (fault junctions), organize_patches_and_margins (Spacing), resolve, resolve (parts), Presences::strongest + ManifestationOf.",
+      "Refinement contract": "Capture parent sources whose geometry OR padded Effect reach intersects the frame (including off-map ocean Pressure rays and distant caldera veins). Discount established parent sources from the Population's open budget before localizing finer veins at refined fault junctions or minor local sources conditioned on actual volcanoes/basins/wind/ice; reconcile child discoveries against parent source IDs without stealing names. Discounts established parent giants via resolve (a budget counted against established members) and generatively realizes minor regional/local sources from inherited Potential/structural belt SubjectSets conditioned on refined volcanoes, fault junctions, closed salt basins, wind corridors, and active ice via organize_on_network and organize_patches_and_margins (zero unconditioned circular POI scatter)."
     },
     {
       "Acceptance": "Equatorial-to-polar contrast, warm lowlands/cold highlands, maritime vs continental seasonal range and source-linked anomalies; distinct climate regimes across seeds without changing geology.",
@@ -434,8 +434,8 @@
         "Delineate",
         "Manifest"
       ],
-      "Resolution primitives": "CourseProfile, CourseStretch, organize_along_course (PrefixProfile), promote_rare_course_landmarks (Occupied course spans), Established, Influence.",
-      "Refinement contract": "Root pass: establishes durable trunk reach IDs, lake bodies, steep-corridor parent river profiles (WholePopulation), and rare extreme-tail Great Falls (Established + Occupied course spans), never classifying ordinary steep world DEM cells as waterfalls. Root pass (no parent swaths). Establishes continental trunk reaches, major lake bodies, rare world-class Great Falls, and steep-descent parent river profiles for regional generative realization."
+      "Resolution primitives": "resolve with the Cascades family (FAMILIES): Population (descent budget on a CourseStretch), Sizes (renown), Locus (slack_m), Effect (spray, MEDIA).",
+      "Refinement contract": "Root pass (no parent). Establishes durable trunk reach IDs and lake bodies. Each perennial reach that descends faster than a river of its flow carries at grade opens a Population over the steep stretch whose budget is the excess descent in metres. The world map establishes a member only when its renown shows at world scale; an ordinary steep reach stays an open stretch and is never drawn as a waterfall. Unspent descent stays with the stretch for finer maps."
     },
     {
       "Acceptance": "Adjacent independently refined regions connect the same reaches, contributing area and outlet context; visible tributaries and varied channel/lake forms, no boundary-as-outlet artifact. Required confluence or same-river relations hold at actual topology; protected incompatible courses report conflict.",
@@ -455,8 +455,8 @@
         "Decompose",
         "Manifest"
       ],
-      "Resolution primitives": "SubjectSet<CascadeDomain>, CarrierAnchor::OnCourse, organize_along_course (atlas_hpc::PrefixProfile), refine_subjects, build_gorge_feature (ManifestationOf), Influence.",
-      "Refinement contract": "Re-project inherited SubjectSet<CascadeDomain> commitments onto thalweg-refined child reaches (including inherited trunks) via CarrierAnchor::OnCourse; run refine_subjects so established named waterfalls and cataracts stay anchored within stay-put slack_m without teleporting, while newly discovered scale-native cascades receive deterministic lineage_discovery_id identities and major escarpments emit downstream gorge landforms (ManifestationOf)."
+      "Resolution primitives": "resolve with the Cascades family: inherited stretches and falls carried on refined reaches (CarrierAnchor::OnCourse), member (weighed draw on CASCADE_FORMS), settling within Locus slack_m, build_gorge_feature (ManifestationOf), Effect (spray) read through Presences.",
+      "Refinement contract": "Inherited falls keep their identity and are re-seated on the thalweg-refined reach within their slack; an authored fall is never moved beyond its tolerance. The scale step spends what is left of each stretch's descent budget on further members, several to a river, each a waterfall, cataract or rapids by a weighed draw on the rock and the river at its site, and each the same member on every map that can show it. Members this map cannot show stay in the open stretch. A fall or cataract in rock that holds its walls emits a downstream gorge landform (ManifestationOf)."
     },
     {
       "Acceptance": "True channel geometry supports actual road/ford/bridge decisions; no decoratively constant width, severed trunk or discontinuous stage at edge; preserve existing crossings and parent identity, report conflicts with protected works.",
@@ -478,8 +478,8 @@
         "Decompose",
         "Manifest"
       ],
-      "Resolution primitives": "SubjectSet<CascadeDomain>, organize_along_course, refine_subjects (PartOf decomposition), carve_valley_corridor, carve_transverse_scarp, shape_modulated_corridor (Pinch, Flare, Island), articulate_transverse_crest, ManifestationOf.",
-      "Refinement contract": "Re-project parent reaches into fine valley thalwegs via adaptive routing and carve 3-tier valleys/gorges with carve_valley_corridor; run refine_subjects to keep established falls/cataracts anchored, decompose cataracts into Salience::Subordinate waterfall steps (PartOf), modulate channel-surface polygons via shape_modulated_corridor (lip Pinch, plunge-pool Flare, dry Island cutouts), articulate bank-to-bank split crests via articulate_transverse_crest, and carve graded escarpment steps and downstream gorges via carve_transverse_scarp."
+      "Resolution primitives": "resolve with the Cascades family: body (forming::corridor), parts (decompose_course_stretch, PartOf), outline (forming::halo), realize_corridor_locus (brink, split, incision and toe catalogues), shape_modulated_corridor (Pinch, Flare, Island), carve_valley_corridor, build_gorge_feature (ManifestationOf).",
+      "Refinement contract": "Re-project parent reaches into fine valley thalwegs via adaptive routing and carve valleys with carve_valley_corridor. A fall gains its body, and the bed is cut to make its drop, on the first map whose river has a channel surface; finer maps inherit that ground and never cut it again. A cataract's ledges become falls of their own (PartOf) once a map can show them. The channel-surface polygon is modulated at each fall (lip Pinch, plunge-pool Flare, dry Island), and the spray outline reaches further down the gorge than up it."
     },
     {
       "Acceptance": "Deltas vs swept estuaries meaningful; floodplains follow low valley floors; topology remains intact.",
@@ -564,8 +564,8 @@
         "Decompose",
         "Manifest"
       ],
-      "Resolution primitives": "Influence::capture_bounds, organize_patches_and_margins (hysteresis), organize_on_network, forming::around, refine_subjects (decompose PartOf), Influence::weight_at + ManifestationOf.",
-      "Refinement contract": "Capture parent Fire landscapes and off-map source/volcano Influences via padded capture_bounds; preserve established vein IDs across clipping, articulate corridor outlines to refined fault strike and valley terrain (never circular blobs), decompose into PartOf branches/ember ground/thaw belts, and manifest warm-river and melt interactions via ManifestationOf. Realizes parent Fire warmth Potential and off-map volcanic/vein Influences into competing terrain-carved forms (FaultCorridor veins along refined fractures, ValleySeep warm channels, ember ground, thaw belts) with local baked/fractured ground deformation where veins surface."
+      "Resolution primitives": "Presences::reaching, organize_patches_and_margins (hysteresis), organize_on_network, forming::around, resolve (parts), Presences::strongest + ManifestationOf.",
+      "Refinement contract": "Capture parent Fire landscapes and off-map source/volcano Effects via padded capture_bounds; preserve established vein IDs across clipping, articulate corridor outlines to refined fault strike and valley terrain (never circular blobs), decompose into PartOf branches/ember ground/thaw belts, and manifest warm-river and melt interactions via ManifestationOf. Realizes parent Fire warmth Potential and off-map volcanic/vein Effects into competing terrain-carved forms (FaultCorridor veins along refined fractures, ValleySeep warm channels, ember ground, thaw belts) with local baked/fractured ground deformation where veins surface."
     },
     {
       "Acceptance": "Thick ice holds more charge than thin; charge gathers toward the cold; rims only with Fire.",
@@ -589,8 +589,8 @@
         "Decompose",
         "Manifest"
       ],
-      "Resolution primitives": "Influence::capture_bounds, organize_patches_and_margins (hysteresis), forming::around, refine_subjects (decompose PartOf), Influence::weight_at + ManifestationOf.",
-      "Refinement contract": "Capture parent Aurora landscapes and off-map charge/ice Influences; delineate charged ground with hysteresis strictly gated on active ice or cold alpine elevation (excluding melted relict icefields), articulate terrain-conforming rime contours, and manifest Fire-Aurora cracked-rim meetings via ManifestationOf. Realizes parent Aurora sky-charge Potential and off-map ice Influences strictly on active ice or cold alpine terrain (excluding melted relict icefields) into terrain-carved rime contours, charged glaciers, melt lines, and cracked-rim Fire meetings."
+      "Resolution primitives": "Presences::reaching, organize_patches_and_margins (hysteresis), forming::around, resolve (parts), Presences::strongest + ManifestationOf.",
+      "Refinement contract": "Capture parent Aurora landscapes and off-map charge/ice Effects; delineate charged ground with hysteresis strictly gated on active ice or cold alpine elevation (excluding melted relict icefields), articulate terrain-conforming rime contours, and manifest Fire-Aurora cracked-rim meetings via ManifestationOf. Realizes parent Aurora sky-charge Potential and off-map ice Effects strictly on active ice or cold alpine terrain (excluding melted relict icefields) into terrain-carved rime contours, charged glaciers, melt lines, and cracked-rim Fire meetings."
     },
     {
       "Acceptance": "Deep exposed coasts crush and wear; shelf coasts fog; steam shores only with Fire.",
@@ -614,8 +614,8 @@
         "Decompose",
         "Manifest"
       ],
-      "Resolution primitives": "Influence::capture_bounds, organize_patches_and_margins (hysteresis), forming::around, refine_subjects (decompose PartOf), Influence::weight_at + ManifestationOf.",
-      "Refinement contract": "Always capture off-map marine Pressure ray Influences whose directional reach intersects the child coast; articulate coastal crush strips and windward fog plumes along refined shorelines and terrain ridges without re-originating deep ocean rays inside a coastal tile, and manifest steam-shore/breached-coast meetings via ManifestationOf. Realizes off-map deep-ocean Pressure ray Influences hitting the refined coast into competing coastal forms (CoastStrip crush zones, sheltered leeward wakes, terrain-guided WindPlume inland fog corridors) and coastal steam/breach meetings."
+      "Resolution primitives": "Presences::reaching, organize_patches_and_margins (hysteresis), forming::around, resolve (parts), Presences::strongest + ManifestationOf.",
+      "Refinement contract": "Always capture off-map marine Pressure ray Effects whose directional reach intersects the child coast; articulate coastal crush strips and windward fog plumes along refined shorelines and terrain ridges without re-originating deep ocean rays inside a coastal tile, and manifest steam-shore/breached-coast meetings via ManifestationOf. Realizes off-map deep-ocean Pressure ray Effects hitting the refined coast into competing coastal forms (CoastStrip crush zones, sheltered leeward wakes, terrain-guided WindPlume inland fog corridors) and coastal steam/breach meetings."
     },
     {
       "Acceptance": "Brine seeps downslope, blows downwind and flushes in rain; Fire clears it.",
@@ -639,7 +639,7 @@
         "Decompose",
         "Manifest"
       ],
-      "Resolution primitives": "Influence::capture_bounds, organize_patches_and_margins (hysteresis), forming::around, refine_subjects (decompose PartOf), Influence::weight_at + ManifestationOf.",
+      "Resolution primitives": "Presences::reaching, organize_patches_and_margins (hysteresis), forming::around, resolve (parts), Presences::strongest + ManifestationOf.",
       "Refinement contract": "Capture parent Salt landscapes and upstream closed-basin brine context; delineate pans, glass flats, and sabkha along refined depression/terrain contours with hysteresis (preserving dry interior rises), decompose into PartOf pan/seep/dust constituents, and manifest Fire/Pressure meetings via ManifestationOf. Realizes parent endorheic brine Potential into competing basin-floor forms (salt pans, glass flats, sabkha margins, ValleySeep brine channels, WindPlume dust fans) preserving dry interior rises via hysteresis."
     },
     {
@@ -665,7 +665,7 @@
         "Decompose",
         "Manifest"
       ],
-      "Resolution primitives": "Influence::capture_bounds, organize_patches_and_margins (hysteresis), organize_on_network, forming::around, refine_subjects (decompose PartOf), Influence::weight_at + ManifestationOf.",
+      "Resolution primitives": "Presences::reaching, organize_patches_and_margins (hysteresis), organize_on_network, forming::around, resolve (parts), Presences::strongest + ManifestationOf.",
       "Refinement contract": "Capture parent Greenwood landscapes and upstream water/spring/soil context; delineate vitality fronts with hysteresis respecting refined drainage valleys and substrates, localize secondary spring/oasis nodes along permeable contacts without stamping circular pins, decompose into PartOf deepwood/fen/meadow zones, and manifest craft meetings via ManifestationOf. Realizes parent vitality Potential and upstream spring/river context into competing verdant forms (deepwood cores, wending fens, well meadows, oasis chains along permeable ValleySeeps) and craft meetings."
     },
     {
@@ -691,8 +691,8 @@
         "Decompose",
         "Manifest"
       ],
-      "Resolution primitives": "Locus, Influence::capture_bounds, organize_patches_and_margins (hysteresis), organize_patches_and_margins, refine_subjects, refine_subjects (decompose PartOf), Influence::weight_at + ManifestationOf.",
-      "Refinement contract": "Capture parent tears, paired partner references (even off-map), and wild zones; recompute two-craft interference strain on refined craft fields, localize/reconcile tear Loci via reconcile + locus_correspondence so existing named tears keep their IDs and partner links, delineate wild-zone alternate ground with hysteresis, and manifest new minor tears only at genuine refined strain peaks. Recomputes two-craft strain on refined craft fields, reconciles parent tears/partner links via refine_subjects, delineates terrain-hugging wild-zone alternate ground via organize_patches_and_margins, and generatively realizes minor secondary tears only at genuine refined strain peaks."
+      "Resolution primitives": "Locus, Presences::reaching, organize_patches_and_margins (hysteresis), organize_patches_and_margins, resolve, resolve (parts), Presences::strongest + ManifestationOf.",
+      "Refinement contract": "Capture parent tears, paired partner references (even off-map), and wild zones; recompute two-craft interference strain on refined craft fields, localize/reconcile tear Loci via reconcile + locus_correspondence so existing named tears keep their IDs and partner links, delineate wild-zone alternate ground with hysteresis, and manifest new minor tears only at genuine refined strain peaks. Recomputes two-craft strain on refined craft fields, reconciles parent tears/partner links via resolve, delineates terrain-hugging wild-zone alternate ground via organize_patches_and_margins, and generatively realizes minor secondary tears only at genuine refined strain peaks."
     },
     {
       "Acceptance": "Heath reaches downslope from a burial; preserved dead only with Aurora.",
@@ -712,8 +712,8 @@
         "Articulate",
         "Manifest"
       ],
-      "Resolution primitives": "Influence::capture_bounds, organize_patches_and_margins (hysteresis), forming::around, Influence::weight_at + ManifestationOf.",
-      "Refinement contract": "Capture parent barrow heaths and mass-burial source Sites (including off-map burial origins draining into the frame); delineate seepage plumes along refined slopes via delineate_field and manifest Aurora preserved-dead meetings via ManifestationOf. Realizes parent burial-site Influences into slope-following barrow-heath seepage plumes via organize_patches_and_margins and manifests Aurora preserved-dead meetings via Influence::weight_at + ManifestationOf."
+      "Resolution primitives": "Presences::reaching, organize_patches_and_margins (hysteresis), forming::around, Presences::strongest + ManifestationOf.",
+      "Refinement contract": "Capture parent barrow heaths and mass-burial source Sites (including off-map burial origins draining into the frame); delineate seepage plumes along refined slopes via delineate_field and manifest Aurora preserved-dead meetings via ManifestationOf. Realizes parent burial-site Effects into slope-following barrow-heath seepage plumes via organize_patches_and_margins and manifests Aurora preserved-dead meetings via Presences::strongest + ManifestationOf."
     },
     {
       "Acceptance": "Wards run along walked routes; inside weakens, rim concentrates, doors seal.",
@@ -734,8 +734,8 @@
         "Decompose",
         "Manifest"
       ],
-      "Resolution primitives": "Influence::capture_bounds, organize_patches_and_margins (hysteresis), refine_subjects, forming::around, refine_subjects (decompose PartOf), Influence::weight_at + ManifestationOf.",
-      "Refinement contract": "Capture parent wards, sanctuaries, and walked ways crossing frame borders (plus off-map sanctuary Influences); delineate sanctity interiors and ward rims with hysteresis aligned to refined settlements/ways/boundaries, preserve established ward IDs via reconcile(), and manifest warded/sealed-door meetings via ManifestationOf. Realizes parent sanctuary/walked-way Influences into terrain- and border-aligned ward interiors, ward rims, and warded/sealed-door meetings against intruding crafts or Veil tears."
+      "Resolution primitives": "Presences::reaching, organize_patches_and_margins (hysteresis), resolve, forming::around, resolve (parts), Presences::strongest + ManifestationOf.",
+      "Refinement contract": "Capture parent wards, sanctuaries, and walked ways crossing frame borders (plus off-map sanctuary Effects); delineate sanctity interiors and ward rims with hysteresis aligned to refined settlements/ways/boundaries, preserve established ward IDs via reconcile(), and manifest warded/sealed-door meetings via ManifestationOf. Realizes parent sanctuary/walked-way Effects into terrain- and border-aligned ward interiors, ward rims, and warded/sealed-door meetings against intruding crafts or Veil tears."
     },
     {
       "Acceptance": "World distinguishes major basins, alluvial lowlands and rocky uplands; region reveals coherent crest-to-floor profiles and distinct raised terraces, wet depressions and glacial deposits. At comparable climate, sand, peat and rock behave differently; no alluvial buffer across hillsides or identical soil patches on every site. Adjacent crops agree on deposit support and protected ground.",
@@ -755,7 +755,7 @@
         "Decompose",
         "Manifest"
       ],
-      "Resolution primitives": "DelineationSpec, organize_patches_and_margins (hysteresis preserving dry rises), Potential, Established, refine_subjects (decompose PartOf), Influence::weight_at + ManifestationOf.",
+      "Resolution primitives": "organize_patches_and_margins (hysteresis preserving dry rises), Potential, Established, resolve (parts), Presences::strongest + ManifestationOf.",
       "Refinement contract": "Preserve parent soil province and deposit provenance IDs across borders; derive saturation and waterlogging from refined wetness, terrain depression, and bedrock permeability rather than stamping circular soil blobs. Reconcile refined substrate bodies against parent deposits without losing cross-edge continuity. Region realizes ridge-to-valley catenas, alluvial bottoms, and waterlogged peat substrates from parent soil provinces + refined hydrology saturation Potential via organize_patches_and_margins (preserving dry rises)."
     },
     {
@@ -778,7 +778,7 @@
         "Decompose",
         "Manifest"
       ],
-      "Resolution primitives": "organize_patches_and_margins (hysteresis keeping dry interior islets), forming::around, refine_subjects (decompose PartOf), Influence::weight_at + ManifestationOf.",
+      "Resolution primitives": "organize_patches_and_margins (hysteresis keeping dry interior islets), forming::around, resolve (parts), Presences::strongest + ManifestationOf.",
       "Refinement contract": "Retain inherited substrate provenance and parent drainage/deposit identities while resolving metric banks, gravel bars, saturated hollows, and dry hummocks; preserve authored protected soils and effective prior ground amendments. Realizes metric bank bars, rock shelves, saturated peat hollows, and dry hummocks from parent soil Potential + local channel/slope contacts via organize_patches_and_margins and forming::around."
     },
     {
@@ -797,8 +797,8 @@
         "Delineate",
         "Manifest"
       ],
-      "Resolution primitives": "Potential, Distribution (WholePopulation), Established, DelineationSpec, organize_patches_and_margins (hysteresis), Influence::weight_at + ManifestationOf.",
-      "Refinement contract": "Root pass: establishes named bioregions and major wetland/refugium regions as areal Region/Body commitments (never Locus points) plus broad ecological Potential/Distribution character for child mosaic realization. Root pass: establishes continental bioregions, rare grand wetland Regions, and climate/soil/wetness ecological Potential for child habitat mosaic realization."
+      "Resolution primitives": "Potential, Population (budget), Established, organize_patches_and_margins (hysteresis), Presences::strongest + ManifestationOf.",
+      "Refinement contract": "Root pass: establishes named bioregions and major wetland/refugium regions as areal Region/Body commitments (never Locus points) plus broad ecological Population character for child mosaic realization. Root pass: establishes continental bioregions, rare grand wetland Regions, and climate/soil/wetness ecological Potential for child habitat mosaic realization."
     },
     {
       "Acceptance": "Adjacent regions retain the same habitat continuity and boundary character; mountain belts, floodplain cross-section and shelter refuges emerge at finer detail, not parent polygons copied and decorated by random discs. A child reveals finer habitat, not arbitrary ecological reset. Fungal, mixed and aquatic habitat regimes possible where supported; no mandatory mundane Earth classes or predetermined fantasy scenes.",
@@ -821,8 +821,8 @@
         "Decompose",
         "Manifest"
       ],
-      "Resolution primitives": "ScaleContext (RealizePeers/ArticulateDetail), DelineationSpec, organize_patches_and_margins (hysteresis preserving dry islets), reconcile, refine_subjects (decompose PartOf), grade_sill_and_basin, Influence::weight_at + ManifestationOf, forming::around.",
-      "Refinement contract": "Capture parent bioregion/wetland identities and external wetness/corridor support. Re-delineate saturation and habitat zones via delineate_field with hysteresis so dry interior islands survive and specks vanish; match refined extents to parent named wetlands by spatial overlap rather than rank, decompose into PartOf bog/reed/pool/channel constituents keeping complex membership across partial crops, and manifest specialized refugia from off-map waterfall mist or craft Influences via ManifestationOf. Delineates regional and local wetlands from saturation Potential via organize_patches_and_margins (hysteresis preserving dry interior islands, never turning marshes into points), decomposes wetland complexes into PartOf competing zones (peat bog, reed fringe, open water pool, sluggish channels) with grade_sill_and_basin where open pools form, and manifests localized refugia/mist pockets from waterfall and craft Influences via Influence::weight_at + ManifestationOf."
+      "Resolution primitives": "ScaleContext, organize_patches_and_margins (hysteresis preserving dry islets), reconcile, resolve (parts), grade_sill_and_basin, Presences::strongest + ManifestationOf, forming::around.",
+      "Refinement contract": "Capture parent bioregion/wetland identities and external wetness/corridor support. Re-delineate saturation and habitat zones via delineate_field with hysteresis so dry interior islands survive and specks vanish; match refined extents to parent named wetlands by spatial overlap rather than rank, decompose into PartOf bog/reed/pool/channel constituents keeping complex membership across partial crops, and manifest specialized refugia from off-map waterfall mist or craft Effects via ManifestationOf. Delineates regional and local wetlands from saturation Potential via organize_patches_and_margins (hysteresis preserving dry interior islands, never turning marshes into points), decomposes wetland complexes into PartOf competing zones (peat bog, reed fringe, open water pool, sluggish channels) with grade_sill_and_basin where open pools form, and manifests localized refugia/mist pockets from waterfall and craft Effects via Presences::strongest + ManifestationOf."
     },
     {
       "Acceptance": "Compare same biome and abundance with connected mature canopy vs fragmented scar/recovery vs riparian mosaic; actual connected geometry and structure differ under controls, no identical stand per habitat or regular circles. Finer regions maintain stand continuity and protected openings, no broad treeless river buffers. Distinct fungal-dominant and mixed ecosystems emerge without template or species-ID branches; fungi can define visible regional structure and functional relationships. No population members.",
@@ -843,8 +843,8 @@
         "Decompose",
         "Manifest"
       ],
-      "Resolution primitives": "Distribution (WholePopulation + RemainderOnly), Occupied bounds + WholePopulation discounting, organize_patches_and_margins (hysteresis), organize_patches_and_margins (Spacing clustering), refine_subjects (decompose PartOf), Influence::weight_at + ManifestationOf.",
-      "Refinement contract": "Preserve parent cover patch and named grove/forest identities and cross-border stand continuity; discount established named stands/clearings from WholePopulation cover density via Distribution::residual_at before delineating finer stand patches and manifesting localized fungal/wetland colonies from saturation and Influence. Region discounts established named forests/clearings via Occupied bounds + WholePopulation discounting and generatively realizes competing stand patches, canopy gaps, wetland reed belts, and fungal networks from habitat + saturation Potential via organize_patches_and_margins and organize_patches_and_margins."
+      "Resolution primitives": "Population (budget, unspent budget), resolve (a budget counted against established members), organize_patches_and_margins (hysteresis), organize_patches_and_margins (Spacing clustering), resolve (parts), Presences::strongest + ManifestationOf.",
+      "Refinement contract": "Preserve parent cover patch and named grove/forest identities and cross-border stand continuity; discount established named stands/clearings from the Population's open cover budget before delineating finer stand patches and manifesting localized fungal/wetland colonies from saturation and Effect. Region discounts established named forests/clearings via resolve (a budget counted against established members) and generatively realizes competing stand patches, canopy gaps, wetland reed belts, and fungal networks from habitat + saturation Potential via organize_patches_and_margins and organize_patches_and_margins."
     },
     {
       "Acceptance": "Local map distinguishes species-linked forms, including fungal canopy/mats and mixed communities, by actual spatial structure and cover dimensions. Parent community identity and local overlap continuity preserved; no duplicate features, impossible overlaps with protected geometry or simulation/count of biological individuals.",
@@ -866,8 +866,8 @@
         "Decompose",
         "Manifest"
       ],
-      "Resolution primitives": "Distribution (RemainderOnly), organize_patches_and_margins (Spacing clustering), refine_subjects (decompose PartOf), Influence::weight_at + ManifestationOf, Established (pinned plants).",
-      "Refinement contract": "Retain parent stand/community IDs, pinned individual plants, and water/path exclusions; localize metric tree, shrub, reed, and fungal clusters from RemainderOnly stand density with Spacing clustering and coordinate-anchored halos so cross-tile boundaries stay seamless without inventing a global individual inventory. Generatively realizes remaining RemainderOnly stand density into coordinate-anchored tree, shrub, reed, and fungal clusters via organize_patches_and_margins (clustered Spacing, respecting water/path exclusions and pinned individual plants)."
+      "Resolution primitives": "Population (unspent budget), organize_patches_and_margins (Spacing clustering), resolve (parts), Presences::strongest + ManifestationOf, Established (pinned plants).",
+      "Refinement contract": "Retain parent stand/community IDs, pinned individual plants, and water/path exclusions; localize metric tree, shrub, reed, and fungal clusters from the unspent stand budget with Spacing clustering and coordinate-anchored halos so cross-tile boundaries stay seamless without inventing a global individual inventory. Generatively realizes the unspent stand budget into coordinate-anchored tree, shrub, reed, and fungal clusters via organize_patches_and_margins (clustered Spacing, respecting water/path exclusions and pinned individual plants)."
     },
     {
       "Acceptance": "Meaningful regional economies could later distinguish ore vs quarry/clay vs forestry/fishing opportunities on the same otherwise habitable map. Deposits not ubiquitous; source and downstream placer align, fish grounds follow actual marine/river environment, hazard extent and safe passages follow geography, not uniform circles. Biological opportunities link to actual existing species populations and supports, rather than generic resource labels or separately generated animals.",
@@ -1218,8 +1218,8 @@
         "Articulate",
         "Manifest"
       ],
-      "Resolution primitives": "SubjectSet, Potential, Distribution (WholePopulation), refine_subjects (Occupied bounds + WholePopulation discounting), Established, Locus, Body, Influence.",
-      "Refinement contract": "Root pass: establishes major named ranges, calderas, volcanoes, and basins with durable IDs, multi-role descriptors (Locus + Body + Network + Influence), and records whether parent belt activity is WholePopulation or RemainderOnly. Root pass: establishes continental giants and emits unresolved belt/rim swaths for regional generative realization."
+      "Resolution primitives": "SubjectSet, resolve with the Volcanics family (FAMILIES): Population (belt budget in ground under edifices), known members (centres the builder raised), Sizes, Locus, Body, Effect (heat, MEDIA).",
+      "Refinement contract": "Root pass: establishes major named ranges, calderas, volcanoes and basins with durable IDs. Each volcanic or rifted province opens a belt Population whose budget is a share of its ground under edifices. The centres the landform builder raised are counted against it first, and further centres are established only where the world map can draw them. Unspent budget stays with the belt for finer maps."
     },
     {
       "Acceptance": "Distinct coherent landform definitions; inherited identities and boundary shapes preserved; elevation rerolls preserve accepted landforms while varying terrain detail.",
@@ -1239,8 +1239,8 @@
         "Decompose",
         "Manifest"
       ],
-      "Resolution primitives": "Occupied bounds + WholePopulation discounting, organize_on_network (junction boost + giant discounting), organize_patches_and_margins, resolution::shaping (sculpt_edifice_form/carve_valley_corridor), refine_subjects, forming::around, refine_subjects (decompose PartOf), Influence::weight_at + ManifestationOf.",
-      "Refinement contract": "Capture parent landforms intersecting frame by full Body/apron and Influence bounds (including off-map giants). Discount already-established giants from WholePopulation volcanic/belt intensity via Distribution::residual_at before calling localize_along_network (favoring fault intersections) or localize_in_region (using Spacing clustering instead of uniform exclusion circles). Reconcile flank candidates against existing vents, PartOf constituents, and independent neighbors; emit remaining belt character for finer maps. Generatively realizes inherited volcanic belt structural belt SubjectSets (after discounting established giants via Occupied bounds + WholePopulation discounting) into competing volcanic forms (secondary stratovolcanoes, cinder fields, fissure swarms, flank vents via organize_on_network favoring fault junctions) and realizes plateau-rim/escarpment Potential swaths (via organize_patches_and_margins) into competing erosional forms (incised canyons, mesas, scarps, badlands) — every realized formation carries resolution::shaping (sculpt_edifice_form/carve_valley_corridor/grade_sill_and_basin) so regional Elevation deforms genuinely."
+      "Resolution primitives": "resolve with the Volcanics family (inherited belts and centres, weighed draw on EDIFICES, organize_on_network for flank vents), organize_patches_and_margins, resolution::shaping (sculpt_edifice_form, sculpt_sub_edifice_form, carve_valley_corridor), forming::halo, Presences.",
+      "Refinement contract": "Capture parent landforms whose Body or Effect reach intersects the frame, including giants beyond its edge. Inherited centres stay where they stand. The scale step spends what is left of each belt's budget on further centres at stations along the province's fractures, favouring junctions, each a stratovolcano, shield, caldera or cinder cone by a weighed draw on its site and size. A centre gains its summit crater or resurgent cone and its flank vents (PartOf) on the first map that can show them. Relief is raised only for a centre given its body on this map, so inherited relief is never doubled. Realizes plateau-rim and escarpment swaths (via organize_patches_and_margins) into competing erosional forms (incised canyons, mesas, scarps, badlands) carrying resolution::shaping."
     },
     {
       "Acceptance": "Distinct coherent landform definitions; inherited identities and boundary shapes preserved; elevation rerolls preserve accepted landforms while varying terrain detail.",
@@ -1261,8 +1261,8 @@
         "Articulate",
         "Decompose"
       ],
-      "Resolution primitives": "organize_patches_and_margins, resolution::shaping, refine_subjects (decompose PartOf), forming::around, refine_subjects.",
-      "Refinement contract": "Retain intersecting parent landforms and off-map apron context without refounding parent edifices; decompose exposed rock into PartOf outcrops, ledges, crater rims, and fissure vents consistent with inherited substrate grain. Generatively realizes remaining local rock/rim Potential and volcanic RemainderOnly into Sedona-style rock spires/fins, cliff ledges, exposed outcrops, flank vents, and crater-rim irregularities carrying resolution::shaping (sculpt_edifice_form/carve_valley_corridor/grade_sill_and_basin), while articulating inherited parent landforms without refounding or doubling parent edifices."
+      "Resolution primitives": "resolve with the Volcanics family (parts), organize_patches_and_margins, resolution::shaping, forming::around.",
+      "Refinement contract": "Retain intersecting parent landforms and off-map apron context without refounding parent edifices; decompose exposed rock into PartOf outcrops, ledges, crater rims and fissure vents consistent with inherited substrate grain. Realizes remaining local rock and rim swaths and unspent volcanic belt budget into rock spires and fins, cliff ledges, exposed outcrops, flank vents and crater-rim irregularities carrying resolution::shaping, raising relief only for forms given their body on this map."
     },
     {
       "Process ID": "world-past",

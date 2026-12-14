@@ -1,41 +1,34 @@
-//! Reference consumer of the [`crate::resolution`] compositional architecture for waterfalls,
-//! cataracts, rapids, recession gorges, and metric river corridor regimes.
+//! Waterfalls, cataracts and rapids: the cascades family of [`crate::resolution`].
 //!
-//! ## Compositional Pattern for Domain Authors
-//!
-//! 1. **Orthogonal `Weighed<SiteContext>` catalogues:** Declare small, closed catalogues of
-//!    discrete morphological parts (`BRINK_PLANFORMS × FLOW_SPLITS × INCISION_MODES × TOE_RESPONSES`
-//!    = $4^4 = 256$ physical assemblies) weighed against [`SiteContext`] rather than branching on
-//!    material enums or hardcoding one stereotyped feature template.
-//! 2. **Persisted domain payload (`SubjectSet<CascadeDomain>`):** Store physical scalars and the
-//!    composed [`CascadeAssembly`] on `CascadeDomain` so cross-scale refinement preserves both
-//!    identity (`place_id`) and morphology from Region to Ground scale.
-//! 3. **Manifold discovery & profile-driven decomposition:** Discover anomalies continuously from
-//!    [`ScaleContext`] via [`organize_along_course`], reconcile across scales with
-//!    [`refine_subjects`], and decompose stretches along real fine-profile shelves via
-//!    [`decompose_course_stretch`].
-//! 4. **Shared geometric realization:** Realize any composed assembly through
-//!    [`corridor_locus_modulations`] and [`realize_corridor_locus`], and scan non-waterfall reaches
-//!    with [`scan_corridor_regimes`] so bedrock water-gap pinches and alluvial braids share one
-//!    corridor pipeline.
+//! A river that descends faster than its bed would carry at grade holds the excess as a budget
+//! over the steep stretch ([`Cascades::openings`]). At world scale that is all a map knows: the
+//! slope is steep. The library draws the stretch's members from the budget and establishes those
+//! a map can show, so a great fall can stand on the world map while its lesser neighbours wait
+//! for a regional one. What a member becomes — a single plunge, a stepped cataract, a run of
+//! rapids — is a weighed draw on the rock and the river at its site ([`CASCADE_FORMS`]), times
+//! the four catalogues that shape a plunge (`BRINK_PLANFORMS × FLOW_SPLITS × INCISION_MODES ×
+//! TOE_RESPONSES`). Nothing here scans the bed for a fall that is already there: the bed is cut
+//! to make the drop where the fall was placed.
 use super::*;
 use crate::{
     detail::DetailTrigger,
-    forming::{corridor, Edge},
+    forming::{corridor, halo, Edge},
     resolution::{
-        corridor_locus_modulations, decompose_course_stretch, draw_weighed, lineage_discovery_id,
-        organize_along_course, project_onto_line, realize_corridor_locus, refine_subjects,
-        sample_line_fraction, scan_corridor_regimes, shape_modulated_corridor, slice_line_fraction,
-        Authority, Candidate, CarrierAnchor, CarrierLookup, CorridorLocusSpec, CorridorModulation,
-        CorridorRegimeSpec, CourseOrganizeSpec, CourseRegime, CourseSegment, CourseStationSample,
-        CourseStretch, DeformOp, Influence, LocusAssembly, Occupied, PlanformOp, ProgressiveSpec,
-        ReconciledSubject, RoleSet, Salience, SemanticRelation, SiteContext, SplitOp,
-        StretchDecomposeSpec, Subject, SubjectMeta, SubjectSet, ToeOp,
+        corridor_locus_modulations, decompose_course_stretch, draw_weighed, project_onto_line,
+        realize_corridor_locus, resolve, sample_line_fraction, scan_corridor_regimes,
+        shape_modulated_corridor, slice_line_fraction, Authority, Body, CarrierAnchor,
+        CorridorLocusSpec, CorridorModulation, CorridorRegimeSpec, CourseStationSample,
+        CourseStretch, DeformOp, Effect, EffectMedium, Family, FamilyKey, LocusAssembly, Member,
+        Opening, PlanformOp, Population, Record, Salience, Search, SemanticRelation, Site,
+        SiteContext, Sizes, SplitOp, StretchDecomposeSpec, Subject, SubjectMeta, ToeOp,
     },
     scale::ScaleContext,
+    spatial::intersects,
+    store::geometry_bounds,
 };
-use atlas_catalogue::{id_of, Catalogue, CatalogueItem, CatalogueKey, Closed, Entry, Weighed};
-use atlas_hpc::PrefixProfile;
+use atlas_catalogue::{
+    id_of, Catalogue, CatalogueItem, CatalogueKey, Closed, Entry, Span, Weighed,
+};
 use schemars::JsonSchema;
 use serde_json::json;
 
@@ -586,6 +579,149 @@ pub static TOE_RESPONSES: Catalogue<ToeResponseFacts> = Catalogue {
 // ---------------------------------------------------------------------------
 // 2. Persisted Domain Payload (`SubjectSet<CascadeDomain>`)
 // ---------------------------------------------------------------------------
+// 2. The forms a member of a steep stretch takes
+// ---------------------------------------------------------------------------
+
+/// The form in which a river spends a share of a steep stretch's descent.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum CascadeForm {
+    Waterfall,
+    Cataract,
+    Rapids,
+}
+
+/// One form of [`CASCADE_FORMS`]: what the library and the map need to know of it, so no code
+/// asks which form a feature is.
+#[derive(Clone, Copy, Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CascadeFormFacts {
+    #[serde(flatten)]
+    pub entry: Entry<CascadeForm>,
+    /// The kind its features are published as.
+    pub kind: &'static str,
+    /// Whether one stands as a place of its own rather than as texture of its river.
+    pub landmark: bool,
+    /// Whether it falls in one plunge, shaped by the brink, split, incision and toe catalogues.
+    pub plunges: bool,
+    /// How far it runs along the river in channel widths, before what its drop adds.
+    pub run_widths: f64,
+    /// How many metres it runs along the river for each metre it drops.
+    pub run_per_drop: f64,
+    /// Its renown as a share of a single plunge's of the same drop.
+    pub renown_share: f64,
+    /// Whether it breaks into ledges that are falls in their own right.
+    pub stepped: bool,
+    /// The spray it throws as a share of a single plunge's of the same drop.
+    pub spray_share: f64,
+}
+
+impl CascadeForm {
+    pub const ALL: [Self; 3] = [Self::Waterfall, Self::Cataract, Self::Rapids];
+}
+impl CatalogueKey for CascadeForm {
+    type Item = CascadeFormFacts;
+    fn catalogue() -> &'static Catalogue<CascadeFormFacts> {
+        &CASCADE_FORMS
+    }
+}
+impl Closed for CascadeForm {
+    const KEYS: &'static [Self] = &Self::ALL;
+    fn ordinal(self) -> usize {
+        self as usize
+    }
+}
+impl CatalogueItem for CascadeFormFacts {
+    type Key = CascadeForm;
+    fn entry(&self) -> &Entry<CascadeForm> {
+        &self.entry
+    }
+}
+impl Weighed<SiteContext> for CascadeFormFacts {
+    fn weight(&self, ctx: &SiteContext) -> f64 {
+        // How tall the drop stands against the river's width, from nought (a broad low sill)
+        // toward one (a ribbon off a cliff).
+        let tall = ctx.aspect_relief_over_width / (1. + ctx.aspect_relief_over_width);
+        // A powerful river grinds a tall drop back into a gorge of ledges; only a slight stream
+        // leaves a great height standing as one plunge.
+        let ground_down = ctx.flux_power * tall;
+        match self.entry.key {
+            CascadeForm::Waterfall => {
+                ctx.hardness
+                    * (0.35
+                        + 1.40 * ctx.undercutting
+                        + 0.90 * ctx.massive_cliff
+                        + 0.80 * ctx.glaciation)
+                    * (0.40 + tall)
+                    * (1. - 0.8 * ground_down)
+            }
+            CascadeForm::Cataract => {
+                (0.25 + ctx.hardness)
+                    * (0.30 + 1.20 * ctx.bedding + 0.90 * ctx.jointing)
+                    * (1.10 - 0.60 * tall + 1.5 * ground_down)
+            }
+            CascadeForm::Rapids => {
+                (1.15 - ctx.hardness) * (0.60 + 0.80 * ctx.flux_power) * (1.20 - tall)
+            }
+        }
+    }
+}
+
+pub static CASCADE_FORMS: Catalogue<CascadeFormFacts> = Catalogue {
+    id: "cascadeForms",
+    name: "Cascade forms",
+    about: "The forms in which a river spends descent beyond grade, weighed on the rock and the river at the site.",
+    items: &[
+        CascadeFormFacts {
+            entry: Entry::new(CascadeForm::Waterfall, "Waterfall").about(
+                "One plunge over a lip of resistant rock: caprock undercut from below, a massive cliff, or the mouth of a hanging valley.",
+            ),
+            kind: "waterfall",
+            landmark: true,
+            plunges: true,
+            run_widths: 0.,
+            run_per_drop: 0.,
+            renown_share: 1.,
+            stepped: false,
+            spray_share: 1.,
+        },
+        CascadeFormFacts {
+            entry: Entry::new(CascadeForm::Cataract, "Cataract").about(
+                "A broken descent over ledges of bedded or jointed rock, each ledge a fall of its own once a map can show it.",
+            ),
+            kind: "cataract",
+            landmark: true,
+            plunges: false,
+            run_widths: 6.,
+            run_per_drop: 8.,
+            renown_share: 1.,
+            stepped: true,
+            spray_share: 0.6,
+        },
+        CascadeFormFacts {
+            entry: Entry::new(CascadeForm::Rapids, "Rapids").about(
+                "A long steep run of broken water over weak or loose bed, with no single lip.",
+            ),
+            kind: "rapids",
+            landmark: false,
+            plunges: false,
+            run_widths: 10.,
+            run_per_drop: 30.,
+            renown_share: 0.2,
+            stepped: false,
+            spray_share: 0.,
+        },
+    ],
+};
+
+/// The form whose features are published as `kind`.
+fn form_of(kind: &str) -> Option<&'static CascadeFormFacts> {
+    CASCADE_FORMS.iter().find(|form| form.kind == kind)
+}
+
+// ---------------------------------------------------------------------------
 
 /// Composed 4-axis waterfall morphology persisted across refinement scales.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -626,7 +762,8 @@ impl CascadeAssembly {
     }
 }
 
-/// Domain-specific physical state persisted in `WaterNetwork::cascades`.
+/// Domain-specific physical state persisted in `WaterNetwork::cascades`. On an open steep
+/// stretch `drop_m` is the descent it still holds beyond grade; on a fall it is the fall's drop.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct CascadeDomain {
     pub drop_m: f64,
@@ -634,74 +771,606 @@ pub struct CascadeDomain {
     pub resistance: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assembly: Option<CascadeAssembly>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub steps: Vec<CascadeLedge>,
-}
-
-/// One constituent ledge inside a multi-step cataract complex.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub struct CascadeLedge {
-    pub frac: f64,
-    pub point: Point,
-    pub tangent: Point,
-    pub drop_m: f64,
 }
 
 // ---------------------------------------------------------------------------
-// 3. Continuous Scale Parameters from `ScaleContext`
+// 4. The cascades family
 // ---------------------------------------------------------------------------
 
-struct CascadeScaleParams {
+/// The kind an open steep stretch is held as. It is never published: a map shows its members.
+const STEEP_STRETCH: &str = "steep-stretch";
+/// The bed slope a river of one cubic metre a second carries at grade, and how fast that slope
+/// falls as the river grows: a brook runs steep without falling, a great river does not.
+const GRADED_SLOPE_AT_UNIT_FLOW: f64 = 0.12;
+const GRADED_SLOPE_FALLOFF: f64 = 0.5;
+/// The least descent beyond grade a stretch holds as a budget; less is an ordinary riffle.
+const LEAST_DESCENT_M: f64 = 1.0;
+/// How unequal a stretch's members are, from rock of one resistance throughout (many alike) to
+/// the sharpest contrast along it (one fall takes most of the descent).
+const CONCENTRATION_BY_CONTRAST: Span = Span::new(0.15, 0.70);
+/// How strongly a stretch's members bunch, from the weakest bed to the hardest: hard rock holds
+/// its ledges together in flights.
+const CLUSTERING_BY_HARDNESS: Span = Span::new(0.10, 0.70);
+/// A fall's ground runs its river's width and this many metres more for each metre it drops:
+/// its brink, its pool and the head of its gorge.
+const EXTENT_PER_DROP: f64 = 2.0;
+/// A fall is the notable thing of its kind this many times its own extent away for each metre it
+/// drops, so a great fall on a great river is known across a country and a ledge on a brook
+/// only beside it.
+const RENOWN_PER_DROP_M: f64 = 0.5;
+/// The share of a cataract's drop one of its ledges takes, for the size of a ledge.
+const LEDGE_SHARE: f64 = 0.25;
+/// How much a site is favoured for each step of rock competence the river crosses there, hard
+/// above and weak below: the lip a fall hangs on.
+const LIP_FAVOUR: f64 = 6.0;
+/// The most readings a search takes of a course each way from its middle. Finer, and a wide
+/// search on a fine map would read the bed every few metres for kilometres.
+const SEARCH_READINGS: f64 = 48.;
+/// Half the breadth of a cascade's ground, in channel widths and in metres for each metre of drop.
+const BODY_HALF_WIDTHS: f64 = 0.68;
+const BODY_HALF_PER_DROP: f64 = 0.22;
+/// How far spray reaches, in channel widths and in metres for each metre of drop; the drop at
+/// which a fall throws nearly all the spray it can; and the share of its reach it has upstream.
+const SPRAY_REACH_WIDTHS: f64 = 4.0;
+const SPRAY_REACH_PER_DROP: f64 = 6.0;
+const SPRAY_FULL_DROP_M: f64 = 40.;
+const SPRAY_UPSTREAM_SHARE: f64 = 0.25;
+
+/// The bed slope a river of this flow carries at grade.
+fn graded_slope(runoff_m3_s: f64) -> f64 {
+    GRADED_SLOPE_AT_UNIT_FLOW
+        * runoff_m3_s
+            .max(f64::MIN_POSITIVE)
+            .powf(-GRADED_SLOPE_FALLOFF)
+}
+
+/// The sizes of a single plunge of this drop on a river this wide.
+fn cascade_sizes(drop_m: f64, width_m: f64) -> Sizes {
+    let extent_m = width_m + EXTENT_PER_DROP * drop_m;
+    Sizes::of_extent(extent_m).with_renown(RENOWN_PER_DROP_M * drop_m * extent_m)
+}
+
+fn point_at(p: Point) -> Geometry {
+    Geometry::Point {
+        coordinates: Position::XY(p),
+    }
+}
+
+/// A reach a cascade can sit on.
+struct Carrier<'a> {
+    reach: &'a Reach,
+    length_m: f64,
+    bounds: Bounds,
+}
+
+/// A run of readings along a reach over which the bed descends faster than grade.
+struct Stretch {
+    /// The reading it starts at, which names it.
+    first: usize,
+    from: f64,
+    to: f64,
+    excess_m: f64,
+    /// The rock's competence at each reading along it.
+    competence: Vec<f64>,
+}
+
+/// The cascades family on one map.
+struct Cascades<'a, 'd> {
+    d: &'a Domain<'d>,
+    ice: &'a IceGeography,
+    c: &'a WaterControls,
+    seed: u64,
     scale: ScaleContext,
-    min_carrier_width_m: f64,
-    discovery_floor: f64,
-    landmark_magnitude: f64,
-    allow_rapids_texture: bool,
-    shape_metric_corridors: bool,
-    organize: CourseOrganizeSpec,
+    carriers: Vec<Carrier<'a>>,
+    by_id: BTreeMap<Id, usize>,
 }
 
-impl CascadeScaleParams {
-    fn of(scale: ScaleContext) -> Self {
-        let s = scale.spacing_m;
-        let f = scale.finest_m;
-        let step_m = (0.45 * f).max(4.0);
-        let short_w = (2.4 * step_m).max(16.0);
-        let bg_w = (8.5 * short_w).max(160.0);
-
-        let min_impulse = 4.0 + 0.15 * s.sqrt() + 0.0021 * s;
-        let min_sustained_rate = 0.022 + 0.055 * (1. - (-s / 4_500.).exp());
-        let impulse_contrast = 1.85 + 0.50 * (1. - (-s / 1_200.).exp());
-
-        Self {
-            scale,
-            min_carrier_width_m: 4.2 + 0.0042 * s,
-            discovery_floor: 5.5 + 0.18 * s.sqrt() + 0.0023 * s,
-            landmark_magnitude: 12.5 + 0.30 * s.sqrt() + 0.0025 * s,
-            allow_rapids_texture: f <= 1_000.,
-            shape_metric_corridors: scale.is_local(),
-            organize: CourseOrganizeSpec {
-                station_step_m: step_m,
-                short_window_m: short_w,
-                background_window_m: bg_w,
-                min_impulse,
-                min_sustained_rate,
-                impulse_contrast,
-                modifier_step_weight: 0.75,
-                recovery_gap_m: short_w * 2.4,
-                min_separation_m: short_w * 2.4,
-            },
+impl<'a, 'd> Cascades<'a, 'd> {
+    fn new(
+        (d, ice, c): (&'a Domain<'d>, &'a IceGeography, &'a WaterControls),
+        seed: u64,
+        scale: ScaleContext,
+        reaches: &'a [Reach],
+    ) -> Result<Self, String> {
+        let mut carriers = Vec::new();
+        for reach in reaches.iter().filter(|r| r.perennial) {
+            let length_m = d.kernel.length(&reach.geometry)?;
+            if length_m > 0. {
+                carriers.push(Carrier {
+                    reach,
+                    length_m,
+                    bounds: geometry_bounds(&reach.geometry),
+                });
+            }
         }
+        let by_id = carriers
+            .iter()
+            .enumerate()
+            .map(|(n, carrier)| (carrier.reach.id, n))
+            .collect();
+        Ok(Self {
+            d,
+            ice,
+            c,
+            seed,
+            scale,
+            carriers,
+            by_id,
+        })
+    }
+
+    /// The reach an anchor is on and the fractions of it the anchor spans.
+    fn carrier_of(&self, anchor: CarrierAnchor) -> Option<(&Carrier<'a>, f64, f64)> {
+        let CarrierAnchor::OnCourse {
+            course_id,
+            start_frac,
+            end_frac,
+        } = anchor
+        else {
+            return None;
+        };
+        let carrier = &self.carriers[*self.by_id.get(&course_id)?];
+        Some((carrier, start_frac, end_frac))
+    }
+
+    fn reading(&self, carrier: &Carrier<'_>, pt: Point) -> Result<CourseStationSample, String> {
+        sample_course_station(self.d, self.scale.finest_m, carrier.reach.width_m, pt)
+    }
+
+    /// The rock and the river about `frac` of a reach, for a drop of `drop_m` there.
+    fn context(
+        &self,
+        carrier: &Carrier<'_>,
+        frac: f64,
+        drop_m: f64,
+    ) -> Result<SiteContext, String> {
+        sample_cascade_context(
+            (self.d, self.ice, self.c),
+            self.scale.finest_m,
+            carrier.reach,
+            (carrier.length_m, frac, drop_m),
+        )
+    }
+
+    /// The stretch of a reach a form of this drop runs over about `frac`, for a form that runs.
+    fn run_of(
+        &self,
+        form: &CascadeFormFacts,
+        carrier: &Carrier<'_>,
+        frac: f64,
+        drop_m: f64,
+    ) -> Option<(f64, f64, Geometry)> {
+        let run_m = form.run_widths * carrier.reach.width_m + form.run_per_drop * drop_m;
+        if run_m <= 0. {
+            return None;
+        }
+        let half = 0.5 * run_m / carrier.length_m;
+        let (from, to) = ((frac - half).max(0.), (frac + half).min(1.));
+        slice_line_fraction(&carrier.reach.geometry, from, to)
+            .filter(|line| matches!(line, Geometry::LineString { .. }))
+            .map(|line| (from, to, line))
+    }
+
+    /// A cascade of this form and drop at `frac` of a reach.
+    fn formed(
+        &self,
+        id: Id,
+        form: &CascadeFormFacts,
+        (carrier, frac, at): (&Carrier<'_>, f64, Point),
+        drop_m: f64,
+        resistance: f64,
+    ) -> Result<Member<CascadeDomain>, String> {
+        let reach = carrier.reach;
+        let plunge = cascade_sizes(drop_m, reach.width_m);
+        let (geometry, anchor, stretch, extent_m) = match self.run_of(form, carrier, frac, drop_m) {
+            Some((from, to, line)) => (
+                line.clone(),
+                CarrierAnchor::course_stretch(reach.id, from, to),
+                Some(CourseStretch {
+                    course_id: reach.id,
+                    geometry: line,
+                    drop_m,
+                    width_m: reach.width_m,
+                }),
+                plunge.extent_m.max((to - from) * carrier.length_m),
+            ),
+            None => (
+                point_at(at),
+                CarrierAnchor::course_point(reach.id, frac),
+                None,
+                plunge.extent_m,
+            ),
+        };
+        let mut sizes = Sizes::of_extent(extent_m).with_renown(form.renown_share * plunge.renown_m);
+        if form.stepped {
+            sizes = sizes.with_parts(cascade_sizes(LEDGE_SHARE * drop_m, reach.width_m).extent_m);
+        }
+        let assembly = if form.plunges {
+            let ctx = self.context(carrier, frac, drop_m)?;
+            Some(CascadeAssembly::compose(self.seed, id, &ctx))
+        } else {
+            None
+        };
+        Ok(Member {
+            kind: form.kind.into(),
+            at,
+            geometry,
+            anchor,
+            stretch,
+            sizes,
+            salience: if form.landmark {
+                Salience::Landmark
+            } else {
+                Salience::Subordinate
+            },
+            domain: CascadeDomain {
+                drop_m,
+                width_m: reach.width_m,
+                resistance,
+                assembly,
+            },
+        })
+    }
+
+    /// The population a steep stretch opens, if it holds descent enough.
+    fn opened(&self, carrier: &Carrier<'_>, stretch: Stretch) -> Option<Opening<CascadeDomain>> {
+        if stretch.excess_m < LEAST_DESCENT_M {
+            return None;
+        }
+        let reach = carrier.reach;
+        let support = slice_line_fraction(&reach.geometry, stretch.from, stretch.to)?;
+        let readings = stretch.competence.len().max(1) as f64;
+        let mean = stretch.competence.iter().sum::<f64>() / readings;
+        let hardest = stretch.competence.iter().copied().fold(0., f64::max);
+        let weakest = stretch.competence.iter().copied().fold(1., f64::min);
+        let mut name = *b"steep stretch\0\0\0\0\0\0\0\0";
+        name[13..].copy_from_slice(&(stretch.first as u64).to_le_bytes());
+        Some(Opening {
+            id: Id::v5(reach.id, &name),
+            kind: STEEP_STRETCH.into(),
+            population: Population::new(
+                support,
+                stretch.excess_m,
+                self.scale.spacing_m.max(reach.width_m),
+            )
+            .with_character(
+                CONCENTRATION_BY_CONTRAST.at((hardest - weakest).clamp(0., 1.)),
+                CLUSTERING_BY_HARDNESS.at(mean.clamp(0., 1.)),
+            ),
+            anchor: CarrierAnchor::course_stretch(reach.id, stretch.from, stretch.to),
+            domain: CascadeDomain {
+                drop_m: stretch.excess_m,
+                width_m: reach.width_m,
+                resistance: mean,
+                assembly: None,
+            },
+        })
+    }
+
+    /// The falls an author asked for, each on the perennial reach nearest where it was asked.
+    fn authored(&self) -> Result<Vec<Subject<CascadeDomain>>, String> {
+        let mut out = Vec::new();
+        for req in &self.c.requirements {
+            let WaterRequirement::Waterfall { near, tolerance_m } = *req else {
+                continue;
+            };
+            let mut best: Option<(&Carrier<'_>, Point, f64, f64)> = None;
+            for carrier in &self.carriers {
+                if let Some((proj, frac, dist)) = project_onto_line(&carrier.reach.geometry, near) {
+                    if dist <= tolerance_m && best.is_none_or(|(_, _, _, held)| dist < held) {
+                        best = Some((carrier, proj, frac, dist));
+                    }
+                }
+            }
+            let Some((carrier, at, frac, _)) = best else {
+                continue;
+            };
+            // The same request names the same fall on every map that holds it.
+            let mut name = [0u8; 16];
+            name[..8].copy_from_slice(&near[0].to_le_bytes());
+            name[8..].copy_from_slice(&near[1].to_le_bytes());
+            let id = Id::v5(Id::from_name("authored waterfall"), &name);
+            let member = self.formed(
+                id,
+                CascadeForm::Waterfall.item(),
+                (carrier, frac, at),
+                AUTHORED_DROP_M,
+                AUTHORED_RESISTANCE,
+            )?;
+            out.push(
+                Subject::new(id, member.kind, member.geometry, member.domain)
+                    .with_anchor(member.anchor)
+                    .with_slack(tolerance_m)
+                    .with_sizes(member.sizes)
+                    .with_authority(Authority::Required),
+            );
+        }
+        Ok(out)
+    }
+}
+
+/// The drop and the rock an authored fall is given where its author named neither.
+const AUTHORED_DROP_M: f64 = 16.;
+const AUTHORED_RESISTANCE: f64 = 0.75;
+/// Rock resistance at or above which a cataract's walls stand as a gorge beside its run.
+const GORGE_HOLDING_RESISTANCE: f64 = 0.34;
+
+impl Family for Cascades<'_, '_> {
+    type Domain = CascadeDomain;
+    const KEY: FamilyKey = FamilyKey::Cascades;
+
+    /// Steep stretches: runs of a perennial reach, read once every map spacing, over which the
+    /// bed descends faster than a river of that flow carries at grade. The excess is the budget.
+    fn openings(&self, scale: ScaleContext) -> Result<Vec<Opening<CascadeDomain>>, String> {
+        let mut found = Vec::new();
+        for carrier in &self.carriers {
+            let reach = carrier.reach;
+            let reading_m = scale.spacing_m.max(reach.width_m);
+            let count = ((carrier.length_m / reading_m).ceil() as usize).max(1);
+            let graded = graded_slope(reach.runoff_m3_s);
+            let mut readings = Vec::with_capacity(count + 1);
+            for n in 0..=count {
+                let frac = n as f64 / count as f64;
+                let Some((pt, _)) = sample_line_fraction(&reach.geometry, frac) else {
+                    break;
+                };
+                readings.push((frac, self.reading(carrier, pt)?));
+            }
+            let mut run: Option<Stretch> = None;
+            for (n, pair) in readings.windows(2).enumerate() {
+                let ((from, upper), (to, lower)) = (pair[0], pair[1]);
+                let excess_m =
+                    (upper.value - lower.value) - graded * (to - from) * carrier.length_m;
+                if excess_m > 0. {
+                    let stretch = run.get_or_insert_with(|| Stretch {
+                        first: n,
+                        from,
+                        to,
+                        excess_m: 0.,
+                        competence: vec![upper.modifier],
+                    });
+                    stretch.to = to;
+                    stretch.excess_m += excess_m;
+                    stretch.competence.push(lower.modifier);
+                } else if let Some(stretch) = run.take() {
+                    found.extend(self.opened(carrier, stretch));
+                }
+            }
+            if let Some(stretch) = run.take() {
+                found.extend(self.opened(carrier, stretch));
+            }
+        }
+        Ok(found)
+    }
+
+    fn sizes(&self, population: &Subject<CascadeDomain>, magnitude: f64) -> Sizes {
+        cascade_sizes(magnitude, population.domain.width_m)
+    }
+
+    /// Readings along every reach in the search. Each is a place a cascade can be built; one
+    /// where the river crosses from hard rock to weak is favoured, and one on a river unlike the
+    /// feature's own in size is not.
+    fn sites(&self, search: &Search<'_, CascadeDomain>) -> Result<Vec<Site>, String> {
+        let held = search.individual.or(search.population);
+        let own = held
+            .and_then(|s| self.carrier_of(s.anchor))
+            .map(|(c, _, _)| c.reach.id);
+        let river_width = held.map_or(0., |s| s.domain.width_m);
+        let reach_m = search.within_m;
+        let window = Bounds(
+            search.at[0] - reach_m,
+            search.at[1] - reach_m,
+            search.at[0] + reach_m,
+            search.at[1] + reach_m,
+        );
+        let mut sites = Vec::new();
+        for carrier in &self.carriers {
+            let reach = carrier.reach;
+            if own.is_some_and(|id| id != reach.id) || !intersects(carrier.bounds, window) {
+                continue;
+            }
+            let Some((_, middle, off_m)) = project_onto_line(&reach.geometry, search.at) else {
+                continue;
+            };
+            if off_m > reach_m {
+                continue;
+            }
+            let station_m = self
+                .scale
+                .finest_m
+                .max(reach.width_m)
+                .max(reach_m / SEARCH_READINGS);
+            let each_way = (reach_m / station_m).floor() as i64 + 1;
+            let alike = if river_width > 0. {
+                (reach.width_m / river_width).min(river_width / reach.width_m)
+            } else {
+                1.
+            };
+            let mut readings = Vec::new();
+            for k in -each_way..=each_way {
+                let frac = middle + k as f64 * station_m / carrier.length_m;
+                if !(0. ..=1.).contains(&frac) {
+                    continue;
+                }
+                let Some((pt, tangent)) = sample_line_fraction(&reach.geometry, frac) else {
+                    continue;
+                };
+                readings.push((frac, pt, tangent, self.reading(carrier, pt)?.modifier));
+            }
+            for (n, &(frac, pt, tangent, here)) in readings.iter().enumerate() {
+                if (pt[0] - search.at[0]).hypot(pt[1] - search.at[1]) > reach_m {
+                    continue;
+                }
+                let above = readings.get(n.wrapping_sub(1)).map_or(here, |r| r.3);
+                let below = readings.get(n + 1).map_or(here, |r| r.3);
+                sites.push(Site {
+                    point: pt,
+                    anchor: CarrierAnchor::course_point(reach.id, frac),
+                    weight: alike * (1. + LIP_FAVOUR * (above - below).max(0.)),
+                    bearing_rad: tangent[1].atan2(tangent[0]),
+                });
+            }
+        }
+        Ok(sites)
+    }
+
+    fn member(
+        &self,
+        id: Id,
+        _: &Subject<CascadeDomain>,
+        magnitude: f64,
+        site: &Site,
+    ) -> Result<Member<CascadeDomain>, String> {
+        let (carrier, frac, _) = self
+            .carrier_of(site.anchor)
+            .ok_or("A cascade's site is on no reach of this map")?;
+        let ctx = self.context(carrier, frac, magnitude)?;
+        let form = draw_weighed(&CASCADE_FORMS, self.seed, "cascade.form", id, &ctx)
+            .unwrap_or(CascadeForm::Rapids.item());
+        let resistance = self.reading(carrier, site.point)?.modifier;
+        self.formed(id, form, (carrier, frac, site.point), magnitude, resistance)
+    }
+
+    fn reseat(&self, individual: &mut Subject<CascadeDomain>, site: &Site) -> Result<(), String> {
+        let (Some(form), Some((carrier, frac, _))) =
+            (form_of(&individual.kind), self.carrier_of(site.anchor))
+        else {
+            return Ok(());
+        };
+        let reach = carrier.reach;
+        let drop_m = individual.domain.drop_m;
+        individual.domain.width_m = reach.width_m;
+        match self.run_of(form, carrier, frac, drop_m) {
+            Some((from, to, line)) => {
+                individual.anchor = CarrierAnchor::course_stretch(reach.id, from, to);
+                individual.roles.stretch = Some(CourseStretch {
+                    course_id: reach.id,
+                    geometry: line.clone(),
+                    drop_m,
+                    width_m: reach.width_m,
+                });
+                individual.geometry = line;
+            }
+            None => individual.geometry = point_at(site.point),
+        }
+        Ok(())
+    }
+
+    /// The ground a cascade covers: its run along the river, or for a plunge the reach from its
+    /// brink to the foot of its pool, as broad as the channel and broader for a taller drop.
+    fn body(&self, individual: &Subject<CascadeDomain>) -> Result<Option<Body>, String> {
+        let Some((carrier, from, to)) = self.carrier_of(individual.anchor) else {
+            return Ok(None);
+        };
+        let to = if to > from {
+            to
+        } else {
+            (from + individual.sizes.extent_m / carrier.length_m).min(1.)
+        };
+        let Some(axis) = slice_line_fraction(&carrier.reach.geometry, from, to)
+            .filter(|line| matches!(line, Geometry::LineString { .. }))
+        else {
+            return Ok(None);
+        };
+        let half_m = BODY_HALF_WIDTHS * carrier.reach.width_m
+            + BODY_HALF_PER_DROP * individual.domain.drop_m;
+        let edge = Edge::of_map(
+            self.seed ^ 0xca5c_ade0,
+            "cascade ground",
+            self.scale.finest_m.min(half_m),
+        );
+        let Some(raw) = corridor(self.d.kernel, &axis, &|_, _| half_m, &edge)? else {
+            return Ok(None);
+        };
+        Ok(self
+            .d
+            .clip(&raw)?
+            .and_then(atlas_map::regions::polygon)
+            .map(|ground| Body::new(ground, individual.sizes.extent_m)))
+    }
+
+    /// A cataract's ledges, read from the fine bed along its run; each is a fall of its own.
+    fn parts(&self, whole: &Subject<CascadeDomain>) -> Result<Vec<Member<CascadeDomain>>, String> {
+        let Some((carrier, from, to)) = self.carrier_of(whole.anchor) else {
+            return Ok(Vec::new());
+        };
+        let steps = decompose_course_stretch(
+            &StretchDecomposeSpec {
+                seed: self.seed,
+                whole_id: whole.place_id,
+                course: &carrier.reach.geometry,
+                course_len_m: carrier.length_m,
+                start_frac: from,
+                end_frac: to,
+                total_drop_m: whole.domain.drop_m,
+                finest_m: self.scale.finest_m,
+            },
+            &|pt, _| self.reading(carrier, pt),
+        )?;
+        let mut ledges = Vec::with_capacity(steps.len());
+        for (n, step) in steps.into_iter().enumerate() {
+            let draws_as = Id::v5(whole.place_id, &(n as u64).to_le_bytes());
+            let mut ledge = self.formed(
+                draws_as,
+                CascadeForm::Waterfall.item(),
+                (carrier, step.frac, step.point),
+                step.drop_m,
+                whole.domain.resistance,
+            )?;
+            ledge.salience = Salience::Subordinate;
+            ledges.push(ledge);
+        }
+        Ok(ledges)
+    }
+
+    fn effects(&self, individual: &Subject<CascadeDomain>) -> Result<Vec<Effect>, String> {
+        let Some(form) = form_of(&individual.kind).filter(|form| form.spray_share > 0.) else {
+            return Ok(Vec::new());
+        };
+        let drop_m = individual.domain.drop_m;
+        Ok(vec![Effect::new(
+            EffectMedium::Spray,
+            individual.locus_point(),
+            SPRAY_REACH_WIDTHS * individual.domain.width_m + SPRAY_REACH_PER_DROP * drop_m,
+            form.spray_share * (1. - (-drop_m / SPRAY_FULL_DROP_M).exp()),
+        )])
+    }
+
+    /// Spray drifts down the gorge: its ground reaches far below the fall and a little above.
+    fn outline(
+        &self,
+        individual: &Subject<CascadeDomain>,
+        effect: &Effect,
+    ) -> Result<Option<Geometry>, String> {
+        let down = self
+            .carrier_of(individual.anchor)
+            .and_then(|(carrier, from, _)| sample_line_fraction(&carrier.reach.geometry, from))
+            .map_or([1., 0.], |(_, tangent)| tangent);
+        let reach = |dir: Point| {
+            let downstream = (dir[0] * down[0] + dir[1] * down[1]).max(0.);
+            effect.reach_m * (SPRAY_UPSTREAM_SHARE + (1. - SPRAY_UPSTREAM_SHARE) * downstream)
+        };
+        let edge = Edge::of_map(
+            self.seed ^ 0x5b7a_11ed,
+            "cascade spray",
+            self.scale.finest_m,
+        );
+        halo(self.d.kernel, effect.origin, &reach, &edge)
+    }
+
+    fn cost(&self, individual: &Subject<CascadeDomain>) -> f64 {
+        individual.domain.drop_m
     }
 }
 
 // ---------------------------------------------------------------------------
-// 4. Discovery, Reconciliation, Catalogue Composition, and Physical Realization
+// 5. Publication and ground
 // ---------------------------------------------------------------------------
 
 impl WaterNetwork {
-    /// Progressively discover, reconcile, compose from [`Weighed`] catalogues, and physically carve
-    /// waterfalls, cataracts, rapids, recession gorges, and metric corridor regimes.
+    /// Resolve the cascades this map holds and cut their ground: carry what coarser maps held,
+    /// let the library place what this map can show, then publish each fall, cataract and run of
+    /// rapids and shape the bed of every one whose river has a channel surface here.
     pub(super) fn resolve_waterfalls_and_rapids(
         &mut self,
         d: &Domain<'_>,
@@ -716,151 +1385,16 @@ impl WaterNetwork {
             )
         });
 
-        let params = CascadeScaleParams::of(d.scale_context());
-        let parent_set = (!self.cascades.is_empty()).then(|| self.cascades.clone());
-
-        let mut profile = PrefixProfile::with_capacity(256);
-        let empty_occupied = Occupied::new();
-        let mut candidates: Vec<Candidate<CascadeDomain>> = Vec::new();
-
-        for r in &self.reaches {
-            if !r.perennial || r.width_m < params.min_carrier_width_m {
-                continue;
-            }
-            let segments = organize_along_course(
-                r.id,
-                &r.geometry,
-                &mut profile,
-                &empty_occupied,
-                &params.organize,
-                &|pt, _| sample_course_station(d, params.scale.finest_m, r.width_m, pt),
-            )?;
-            for seg in segments {
-                if let Some(cand) = segment_to_candidate(d, r, seg, &params) {
-                    candidates.push(cand);
-                }
-            }
-        }
-
-        let authored = authored_waterfall_subjects(d, c, &self.reaches);
-        let reach_map: BTreeMap<Id, Geometry> = self
-            .reaches
-            .iter()
-            .map(|r| (r.id, r.geometry.clone()))
-            .collect();
-        let course_lookup = |cid: Id| reach_map.get(&cid).cloned();
-
-        let merge_fn = |prev: &Subject<CascadeDomain>, cand: &Candidate<CascadeDomain>| {
-            let kind = if prev.kind == "waterfall" || prev.kind == "cataract" {
-                prev.kind.clone()
-            } else {
-                cand.kind.clone()
-            };
-            let mut merged = cand.domain.clone();
-            if prev.domain.assembly.is_some() {
-                merged.assembly = prev.domain.assembly;
-            }
-            (kind, merged)
+        let scale = d.scale_context();
+        let parent = (!self.cascades.is_empty()).then(|| self.cascades.clone());
+        let resolved = {
+            let family = Cascades::new((d, ice, c), seed, scale, &self.reaches)?;
+            let known = family.authored()?;
+            resolve(&family, d.kernel, scale, parent.as_ref(), known)?
         };
-        let decompose_fn = |whole: &Subject<CascadeDomain>, ctx: ScaleContext| {
-            if !ctx.is_local() || whole.kind != "cataract" {
-                return Vec::new();
-            }
-            decompose_cataract_steps(d, seed, whole, &reach_map, ctx)
-        };
-
-        let prog_spec = ProgressiveSpec {
-            lineage: d.lineage,
-            scale: params.scale,
-            tag: "cascade",
-            carriers: CarrierLookup {
-                course: Some(&course_lookup),
-                body: None,
-            },
-            landmark_magnitude: params.landmark_magnitude,
-            discovery_floor: params.discovery_floor,
-            course_pad_frac: 0.025,
-            merge_domain: Some(&merge_fn),
-            retained_magnitude: None,
-            decompose: Some(&decompose_fn),
-        };
-
-        let mut outcome = refine_subjects(
-            d.kernel,
-            parent_set.as_ref(),
-            authored,
-            candidates,
-            &prog_spec,
-        )?;
-
-        // Compose and persist orthogonal 4-axis assemblies for any newly discovered or decomposed
-        // waterfall subjects so morphology stays locked across subsequent zoom levels.
-        self.assign_cascade_assemblies((d, ice, c), seed, &params, &mut outcome)?;
-        self.cascades = outcome.persisted.clone();
-
-        if params.shape_metric_corridors {
-            self.modulate_metric_corridors(d, seed, params.scale, &outcome.records)?;
-        }
-        self.emit_reconciled_cascades(d, c, seed, &params, &outcome.records)
-    }
-
-    fn assign_cascade_assemblies(
-        &self,
-        (d, ice, c): (&Domain<'_>, &IceGeography, &WaterControls),
-        seed: u64,
-        params: &CascadeScaleParams,
-        outcome: &mut crate::resolution::RefinementOutcome<CascadeDomain>,
-    ) -> Result<(), String> {
-        let reaches_by_id: BTreeMap<Id, (&Reach, f64)> = self
-            .reaches
-            .iter()
-            .map(|r| {
-                let len = d.kernel.length(&r.geometry).unwrap_or(1.).max(1.);
-                (r.id, (r, len))
-            })
-            .collect();
-
-        let mut assigned: BTreeMap<Id, CascadeAssembly> = BTreeMap::new();
-        for rec in &mut outcome.records {
-            if rec.subject.kind != "waterfall" {
-                continue;
-            }
-            if let Some(existing) = rec.subject.domain.assembly {
-                assigned.insert(rec.subject.place_id, existing);
-                continue;
-            }
-            let CarrierAnchor::OnCourse {
-                course_id,
-                start_frac,
-                ..
-            } = rec.subject.anchor
-            else {
-                continue;
-            };
-            let Some(&(reach, reach_len_m)) = reaches_by_id.get(&course_id) else {
-                continue;
-            };
-            let ctx = sample_cascade_context(
-                (d, ice, c),
-                params,
-                reach,
-                (reach_len_m, start_frac, rec.subject.domain.drop_m),
-            )?;
-            let assembly = CascadeAssembly::compose(seed, rec.subject.place_id, &ctx);
-            rec.subject.domain.assembly = Some(assembly);
-            assigned.insert(rec.subject.place_id, assembly);
-        }
-
-        if !assigned.is_empty() {
-            let mut subjects = outcome.persisted.all()?;
-            for s in &mut subjects {
-                if let Some(&asm) = assigned.get(&s.place_id) {
-                    s.domain.assembly = Some(asm);
-                }
-            }
-            outcome.persisted = SubjectSet::from_subjects(subjects);
-        }
-        Ok(())
+        self.cascades = resolved.set;
+        self.modulate_metric_corridors(d, seed, scale, &resolved.records)?;
+        self.emit_cascades(d, c, seed, scale, &resolved.records)
     }
 
     fn modulate_metric_corridors(
@@ -868,7 +1402,7 @@ impl WaterNetwork {
         d: &Domain<'_>,
         seed: u64,
         scale: ScaleContext,
-        records: &[ReconciledSubject<CascadeDomain>],
+        records: &[Record<CascadeDomain>],
     ) -> Result<(), String> {
         let mut by_reach: BTreeMap<Id, Vec<&Subject<CascadeDomain>>> = BTreeMap::new();
         for rec in records {
@@ -962,13 +1496,13 @@ impl WaterNetwork {
         Ok(())
     }
 
-    fn emit_reconciled_cascades(
+    fn emit_cascades(
         &mut self,
         d: &Domain<'_>,
         c: &WaterControls,
         seed: u64,
-        params: &CascadeScaleParams,
-        records: &[ReconciledSubject<CascadeDomain>],
+        scale: ScaleContext,
+        records: &[Record<CascadeDomain>],
     ) -> Result<(), String> {
         let surfaces_by_reach: BTreeMap<Id, Geometry> = self
             .landforms
@@ -979,11 +1513,9 @@ impl WaterNetwork {
         let reaches_by_id: BTreeMap<Id, Reach> =
             self.reaches.iter().map(|r| (r.id, r.clone())).collect();
         let mut base_incision_by_reach: BTreeMap<Id, f64> = BTreeMap::new();
-        if params.shape_metric_corridors {
-            for r in &self.reaches {
-                if let Ok(vp) = super::water_forms::metric_valley_profile(d, c, r) {
-                    base_incision_by_reach.insert(r.id, vp.incision_depth_m);
-                }
+        for r in self.reaches.iter().filter(|r| r.metric) {
+            if let Ok(vp) = super::water_forms::metric_valley_profile(d, c, r) {
+                base_incision_by_reach.insert(r.id, vp.incision_depth_m);
             }
         }
 
@@ -992,6 +1524,10 @@ impl WaterNetwork {
 
         for rec in records {
             let subj = &rec.subject;
+            // An open steep stretch is not a feature of the map: its members are.
+            let Some(form) = form_of(&subj.kind) else {
+                continue;
+            };
             let CarrierAnchor::OnCourse { course_id, .. } = subj.anchor else {
                 continue;
             };
@@ -1009,8 +1545,8 @@ impl WaterNetwork {
                 .any(|r| matches!(r, SemanticRelation::PartOf { .. }));
 
             let (geom, maybe_gorge) = self.realize_cascade_subject(
-                (d, c, seed, params),
-                subj,
+                (d, c, seed, scale),
+                (subj, form),
                 reach,
                 (reach_len_m, base_incision_m, is_part),
                 surfaces_by_reach.get(&course_id),
@@ -1037,10 +1573,10 @@ impl WaterNetwork {
             hf.subject = subj.to_meta();
             cascade_features.push(hf);
 
-            if !is_part && (subj.kind == "waterfall" || subj.kind == "cataract") {
+            if !is_part && form.landmark {
                 self.detail_triggers.push(DetailTrigger::disc(
                     subj.locus_point(),
-                    (reach.width_m * 3.5 + 120.).max(params.scale.finest_m * 1.5),
+                    (reach.width_m * 3.5 + 120.).max(scale.finest_m * 1.5),
                 ));
             }
         }
@@ -1052,13 +1588,15 @@ impl WaterNetwork {
 
     fn realize_cascade_subject(
         &mut self,
-        (d, c, seed, params): (&Domain<'_>, &WaterControls, u64, &CascadeScaleParams),
-        subj: &Subject<CascadeDomain>,
+        (d, c, seed, scale): (&Domain<'_>, &WaterControls, u64, ScaleContext),
+        (subj, form): (&Subject<CascadeDomain>, &CascadeFormFacts),
         reach: &Reach,
         (reach_len_m, base_incision_m, is_part): (f64, f64, bool),
         channel_surface: Option<&Geometry>,
     ) -> Result<(Geometry, Option<HydroFeature>), String> {
-        if subj.kind == "waterfall" {
+        // The bed is cut wherever the cascade's river has a channel surface on this map.
+        let cuts_bed = reach.metric;
+        if form.plunges {
             let frac = match subj.anchor {
                 CarrierAnchor::OnCourse { start_frac, .. } => start_frac,
                 _ => 0.5,
@@ -1075,8 +1613,8 @@ impl WaterNetwork {
                 relief_m: subj.domain.drop_m,
                 base_incision_m,
                 rim_competence: subj.domain.resistance,
-                finest_m: params.scale.finest_m,
-                shape_corridor: params.shape_metric_corridors,
+                finest_m: scale.finest_m,
+                shape_corridor: cuts_bed,
                 assembly: asm.to_locus_assembly(),
             };
             let realized = realize_corridor_locus(d.kernel, &spec, channel_surface)?;
@@ -1104,7 +1642,7 @@ impl WaterNetwork {
                     build_gorge_feature(
                         d,
                         seed,
-                        params.scale,
+                        scale,
                         subj.place_id,
                         axis,
                         (reach.width_m, subj.domain.drop_m),
@@ -1119,7 +1657,7 @@ impl WaterNetwork {
         }
 
         let mut gorge = None;
-        if subj.kind == "cataract" && subj.domain.drop_m >= 14. {
+        if form.stepped {
             let (sf, ef) = match subj.anchor {
                 CarrierAnchor::OnCourse {
                     start_frac,
@@ -1133,7 +1671,7 @@ impl WaterNetwork {
             if let Some(gorge_axis) =
                 slice_line_fraction(&reach.geometry, sf, (ef + tail_frac).min(1.))
             {
-                if params.shape_metric_corridors {
+                if cuts_bed {
                     if let Some(work) = c.shaping.amendment(
                         d,
                         subj.place_id,
@@ -1146,11 +1684,13 @@ impl WaterNetwork {
                     }
                 }
                 let span_m = d.kernel.length(&gorge_axis)?;
-                if subj.domain.resistance >= 0.34 && span_m >= params.scale.finest_m * 1.8 {
+                if subj.domain.resistance >= GORGE_HOLDING_RESISTANCE
+                    && scale.resolves_extent(span_m)
+                {
                     gorge = build_gorge_feature(
                         d,
                         seed,
-                        params.scale,
+                        scale,
                         subj.place_id,
                         &gorge_axis,
                         (reach.width_m, subj.domain.drop_m),
@@ -1183,13 +1723,11 @@ fn sample_course_station(
 
 fn sample_cascade_context(
     (d, ice, c): (&Domain<'_>, &IceGeography, &WaterControls),
-    params: &CascadeScaleParams,
+    finest_m: f64,
     reach: &Reach,
     (reach_len_m, frac, drop_m): (f64, f64, f64),
 ) -> Result<SiteContext, String> {
-    let look_m = (1.25 * reach.width_m)
-        .max(0.65 * params.organize.short_window_m)
-        .max(18.0);
+    let look_m = (1.25 * reach.width_m).max(0.7 * finest_m);
     let up_f = (frac - look_m / reach_len_m).clamp(0., 1.);
     let dn_f = (frac + look_m / reach_len_m).clamp(0., 1.);
 
@@ -1215,20 +1753,20 @@ fn sample_cascade_context(
     // Measure lateral valley-wall confinement across `±2.2 * width` perpendicular to the reach.
     let normal = [-tan[1], tan[0]];
     let probe_d = (2.2 * reach.width_m).max(30.);
-    let center_h = d.height_at(center_pt, params.scale.finest_m)?;
+    let center_h = d.height_at(center_pt, finest_m)?;
     let left_h = d.height_at(
         [
             center_pt[0] + normal[0] * probe_d,
             center_pt[1] + normal[1] * probe_d,
         ],
-        params.scale.finest_m,
+        finest_m,
     )?;
     let right_h = d.height_at(
         [
             center_pt[0] - normal[0] * probe_d,
             center_pt[1] - normal[1] * probe_d,
         ],
-        params.scale.finest_m,
+        finest_m,
     )?;
     let side_slope =
         (((left_h - center_h).max(0.) + (right_h - center_h).max(0.)) / (2.0 * probe_d)).max(0.);
@@ -1259,226 +1797,6 @@ fn ice_scour_weight(ice: &IceGeography, pt: Point) -> f64 {
         .clamp(0., 1.)
 }
 
-fn segment_to_candidate(
-    d: &Domain<'_>,
-    r: &Reach,
-    seg: CourseSegment,
-    params: &CascadeScaleParams,
-) -> Option<Candidate<CascadeDomain>> {
-    if !params.allow_rapids_texture && seg.regime == CourseRegime::SustainedSpan {
-        return None;
-    }
-    let sample = (d.sample)(seg.center).ok()?;
-    let center_comp = (0.7 * sample.hardness + 0.3 * (1. - sample.permeability)).clamp(0., 1.);
-    let competence = (center_comp + 0.7 * seg.modifier_delta).clamp(0., 1.);
-
-    let regime = if competence < 0.26 && seg.total_change < 35. && seg.modifier_delta < 0.15 {
-        if seg.mean_rate >= 0.025 {
-            CourseRegime::SustainedSpan
-        } else {
-            return None;
-        }
-    } else {
-        seg.regime
-    };
-    if !params.allow_rapids_texture && regime == CourseRegime::SustainedSpan {
-        return None;
-    }
-
-    let (kind, salience, decomposable) = match regime {
-        CourseRegime::LocalizedImpulse => ("waterfall", Salience::Landmark, false),
-        CourseRegime::SteppedCluster => ("cataract", Salience::Landmark, true),
-        CourseRegime::SustainedSpan => ("rapids", Salience::Subordinate, false),
-    };
-
-    let anchor = if regime == CourseRegime::LocalizedImpulse {
-        CarrierAnchor::course_point(r.id, 0.5 * (seg.start_frac + seg.end_frac))
-    } else {
-        CarrierAnchor::course_stretch(r.id, seg.start_frac, seg.end_frac)
-    };
-
-    let slack_m = (0.85 * params.scale.spacing_m).max(params.scale.finest_m * 1.2);
-    let mut roles = RoleSet::default().with_locus(seg.center, slack_m);
-    if regime != CourseRegime::LocalizedImpulse {
-        roles = roles.with_stretch(CourseStretch {
-            course_id: r.id,
-            geometry: seg.geometry.clone(),
-            drop_m: seg.total_change,
-            width_m: r.width_m,
-        });
-    }
-    if regime != CourseRegime::SustainedSpan {
-        let mist_reach = r.width_m * 4.0 + seg.total_change * 6.0;
-        roles = roles.with_influence(Influence::new(
-            seg.center,
-            mist_reach,
-            1. - (-seg.total_change / 40.).exp(),
-        ));
-    }
-
-    let steps = seg
-        .impulses
-        .iter()
-        .map(|s| CascadeLedge {
-            frac: s.frac,
-            point: s.point,
-            tangent: s.tangent,
-            drop_m: s.impulse,
-        })
-        .collect();
-    let magnitude =
-        seg.total_change * (0.65 + 0.35 * seg.peak_contrast.min(3.5)) * (0.7 + 0.3 * competence);
-
-    Some(Candidate {
-        kind: kind.into(),
-        cause_id: r.id,
-        geometry: seg.geometry,
-        anchor,
-        roles,
-        salience,
-        decomposable,
-        magnitude,
-        clearance_m: (params.scale.finest_m * 1.5).max(r.width_m * 1.5),
-        domain: CascadeDomain {
-            drop_m: seg.total_change,
-            width_m: r.width_m,
-            resistance: competence,
-            assembly: None,
-            steps,
-        },
-    })
-}
-
-fn decompose_cataract_steps(
-    d: &Domain<'_>,
-    seed: u64,
-    whole: &Subject<CascadeDomain>,
-    reach_map: &BTreeMap<Id, Geometry>,
-    ctx: ScaleContext,
-) -> Vec<Candidate<CascadeDomain>> {
-    let CarrierAnchor::OnCourse {
-        course_id,
-        start_frac,
-        end_frac,
-    } = whole.anchor
-    else {
-        return Vec::new();
-    };
-    let Some(course_geom) = reach_map.get(&course_id) else {
-        return Vec::new();
-    };
-    let course_len_m = d.kernel.length(course_geom).unwrap_or(1.).max(1.);
-
-    let ledges: Vec<CascadeLedge> = if whole.domain.steps.len() >= 2 {
-        whole
-            .domain
-            .steps
-            .iter()
-            .filter_map(|s| {
-                let frac = s.frac.clamp(start_frac, end_frac);
-                let (pt, tan) = sample_line_fraction(course_geom, frac)?;
-                Some(CascadeLedge {
-                    frac,
-                    point: pt,
-                    tangent: tan,
-                    drop_m: s.drop_m,
-                })
-            })
-            .collect()
-    } else {
-        decompose_course_stretch(
-            &StretchDecomposeSpec {
-                seed,
-                whole_id: whole.place_id,
-                course: course_geom,
-                course_len_m,
-                start_frac,
-                end_frac,
-                total_drop_m: whole.domain.drop_m,
-                finest_m: ctx.finest_m,
-            },
-            &|pt, _| sample_course_station(d, ctx.finest_m, whole.domain.width_m, pt),
-        )
-        .unwrap_or_default()
-        .into_iter()
-        .map(|step| CascadeLedge {
-            frac: step.frac,
-            point: step.point,
-            tangent: step.tangent,
-            drop_m: step.drop_m,
-        })
-        .collect()
-    };
-
-    ledges
-        .into_iter()
-        .map(|ledge| Candidate {
-            kind: "waterfall".into(),
-            cause_id: whole.place_id,
-            geometry: Geometry::Point {
-                coordinates: Position::XY(ledge.point),
-            },
-            anchor: CarrierAnchor::course_point(course_id, ledge.frac),
-            roles: RoleSet::default().with_locus(ledge.point, (0.4 * ctx.finest_m).max(6.)),
-            salience: Salience::Subordinate,
-            decomposable: false,
-            magnitude: ledge.drop_m,
-            clearance_m: (whole.domain.width_m * 0.8).max(12.),
-            domain: CascadeDomain {
-                drop_m: ledge.drop_m,
-                width_m: whole.domain.width_m,
-                resistance: whole.domain.resistance,
-                assembly: None,
-                steps: Vec::new(),
-            },
-        })
-        .collect()
-}
-
-fn authored_waterfall_subjects(
-    d: &Domain<'_>,
-    c: &WaterControls,
-    reaches: &[Reach],
-) -> Vec<Subject<CascadeDomain>> {
-    let mut out = Vec::new();
-    for (idx, req) in c.requirements.iter().enumerate() {
-        let WaterRequirement::Waterfall { near, tolerance_m } = *req else {
-            continue;
-        };
-        let mut best: Option<(Id, Point, f64, f64, f64)> = None;
-        for r in reaches.iter().filter(|r| r.perennial) {
-            if let Some((proj, frac, dist)) = project_onto_line(&r.geometry, near) {
-                if dist <= tolerance_m && best.is_none_or(|(_, _, _, best_d, _)| dist < best_d) {
-                    best = Some((r.id, proj, frac, dist, r.width_m));
-                }
-            }
-        }
-        if let Some((course_id, proj, frac, _, width_m)) = best {
-            let pid = lineage_discovery_id(d.lineage, course_id, "authored-waterfall", idx);
-            out.push(
-                Subject::new(
-                    pid,
-                    "waterfall",
-                    Geometry::Point {
-                        coordinates: Position::XY(proj),
-                    },
-                    CascadeDomain {
-                        drop_m: 16.,
-                        width_m,
-                        resistance: 0.75,
-                        assembly: None,
-                        steps: Vec::new(),
-                    },
-                )
-                .with_anchor(CarrierAnchor::course_point(course_id, frac))
-                .with_slack(tolerance_m.min(d.spacing).max(20.))
-                .with_authority(Authority::Required),
-            );
-        }
-    }
-    out
-}
-
 fn build_gorge_feature(
     d: &Domain<'_>,
     seed: u64,
@@ -1506,7 +1824,8 @@ fn build_gorge_feature(
     let Some(clipped) = d.clip(&raw)?.and_then(atlas_map::regions::polygon) else {
         return Ok(None);
     };
-    let gorge_id = lineage_discovery_id(d.lineage, cascade_place_id, "gorge", 0);
+    // A fall's gorge is the same gorge on every map that draws it.
+    let gorge_id = Id::v5(cascade_place_id, b"gorge");
     let mut hf = HydroFeature::new(
         gorge_id,
         "geology",
@@ -1560,6 +1879,7 @@ mod tests {
         assert_eq!(atlas_catalogue::check_closed::<FlowSplit>(), Ok(()));
         assert_eq!(atlas_catalogue::check_closed::<IncisionMode>(), Ok(()));
         assert_eq!(atlas_catalogue::check_closed::<ToeResponse>(), Ok(()));
+        assert_eq!(atlas_catalogue::check_closed::<CascadeForm>(), Ok(()));
 
         // 1. Bedded sandstone caprock over soft shale on a broad powerful river.
         let caprock = SiteContext::from_rocks(Rock::Sandstone, Rock::Shale)
@@ -1651,99 +1971,6 @@ mod tests {
     }
 
     #[test]
-    fn massive_granite_hanging_plunge_suppresses_fake_recession_gorge_and_goat_island() {
-        let k = Box::leak(Box::new(NativeGeos::new(0.01).unwrap()));
-        let reach_id = Id::from_name("granite-creek");
-        let mut net = WaterNetwork {
-            reaches: vec![test_reach(
-                reach_id,
-                vec![[0., 0.], [1_600., 0.]],
-                26.,
-                true,
-            )],
-            ..Default::default()
-        };
-
-        let cliff_h = |pt: Point| -> f64 {
-            let step = if pt[0] < 788. {
-                0.
-            } else if pt[0] > 812. {
-                -72.
-            } else {
-                -72. * ((pt[0] - 788.) / 24.)
-            };
-            320. - 0.015 * pt[0] + step + 0.30 * pt[1].abs()
-        };
-
-        let bounds = Bounds(0., -400., 1_600., 400.);
-        let dom = Domain {
-            kernel: k,
-            bounds,
-            outline: rectangle(bounds),
-            spacing: 24.,
-            adaptive: 1,
-            lineage: Lineage::of_world(31).refined(b"granite-valley"),
-            detail: Detail::Metric,
-            wrap: None,
-            protected: Vec::new(),
-            coast_distance: None,
-            bed_height: Some(Box::new(move |pt| Ok(cliff_h(pt)))),
-            fine_height: Some(Box::new(move |pt, _| Ok(cliff_h(pt)))),
-            volcanic_thermal: None,
-            sample: Box::new(move |pt| {
-                Ok(Site {
-                    height: cliff_h(pt),
-                    coast: 8_000.,
-                    inland_sea: false,
-                    rock: Rock::Granite,
-                    permeability: Rock::Granite.item().permeability(),
-                    hardness: Rock::Granite.item().hardness(),
-                    crater: false,
-                    climate: HydroClimate {
-                        temperature_c: 8.,
-                        seasonal_range_c: 9.,
-                        rainfall_mm_year: 1_050.,
-                        ..Default::default()
-                    },
-                })
-            }),
-        };
-
-        net.reach_forms(&dom, &WaterControls::default(), 0, None)
-            .unwrap();
-        net.resolve_waterfalls_and_rapids(
-            &dom,
-            &IceGeography::default(),
-            &WaterControls::default(),
-            31,
-        )
-        .unwrap();
-
-        let falls = net
-            .landforms
-            .iter()
-            .find(|f| f.kind == "waterfall")
-            .expect("hanging granite cliff must discover a waterfall");
-        assert_eq!(
-            falls
-                .attributes
-                .get("incisionMode")
-                .and_then(|v| v.as_str()),
-            Some("sheerCliffFace"),
-            "monolithic granite hanging cliff must select sheerCliffFace rather than headward sapping gorge"
-        );
-        assert_ne!(
-            falls.attributes.get("flowSplit").and_then(|v| v.as_str()),
-            Some("caprockIslandSplit"),
-            "monolithic granite hanging cliff must never stamp a caprock Goat Island"
-        );
-        assert!(
-            !net.landforms.iter().any(|f| f.kind == "gorge"),
-            "sheer monolithic granite cliff plunge must not emit a fake 1.4 km downstream recession gorge"
-        );
-    }
-
-    #[test]
     fn non_waterfall_metric_river_pinches_through_hard_bedrock_water_gap() {
         let k = Box::leak(Box::new(NativeGeos::new(0.01).unwrap()));
         let reach_id = Id::from_name("water-gap-river");
@@ -1771,7 +1998,7 @@ mod tests {
             coast_distance: None,
             bed_height: Some(Box::new(|pt| Ok(80. - 0.006 * pt[0]))),
             fine_height: Some(Box::new(|pt, _| Ok(80. - 0.006 * pt[0]))),
-            volcanic_thermal: None,
+            presences: Default::default(),
             sample: Box::new(|pt| {
                 // Resistant quartzite rib at x in [520, 680] crossing weak shale plains, with a
                 // gentle uniform 0.6% river grade (no waterfall knickpoint).
@@ -1780,7 +2007,7 @@ mod tests {
                 } else {
                     Rock::Shale
                 };
-                Ok(Site {
+                Ok(crate::hydrology::Site {
                     height: 80. - 0.006 * pt[0],
                     coast: 4_000.,
                     inland_sea: false,
@@ -1839,251 +2066,226 @@ mod tests {
         );
     }
 
-    #[test]
-    fn metric_cataract_reprojects_onto_meander_modulates_channel_and_decomposes_into_subordinate_waterfalls(
-    ) {
-        let k = Box::leak(Box::new(NativeGeos::new(0.01).unwrap()));
-        let reach_id = Id::from_name("southmere-river");
-        let cat_id = Id::from_name("southmere-cataract");
-
-        let mut net = WaterNetwork {
-            reaches: vec![test_reach(
-                reach_id,
-                vec![[0., 0.], [400., -120.], [800., -120.], [1_200., 0.]],
-                54.,
-                true,
-            )],
-            ..Default::default()
-        };
-        let parent_subj = Subject::new(
-            cat_id,
-            "cataract",
-            Geometry::LineString {
-                coordinates: vec![Position::XY([380., 0.]), Position::XY([820., 0.])],
-            },
-            CascadeDomain {
-                drop_m: 28.,
-                width_m: 54.,
-                resistance: 0.8,
-                assembly: None,
-                steps: Vec::new(),
-            },
-        )
-        .with_anchor(CarrierAnchor::course_stretch(reach_id, 0.32, 0.68))
-        .with_slack(250.)
-        .with_decomposable(true);
-        net.cascades = SubjectSet::from_subjects(vec![parent_subj]);
-
-        let bounds = Bounds(-200., -400., 1_400., 400.);
-        let dom = Domain {
+    /// A map of `bounds` read every `spacing` metres, over ground of one rock whose height is
+    /// `height`.
+    fn ground<'a>(
+        k: &'a NativeGeos,
+        (bounds, spacing, detail): (Bounds, f64, Detail),
+        height: impl Fn(Point) -> f64 + Copy + 'a,
+        rock: Rock,
+    ) -> Domain<'a> {
+        Domain {
             kernel: k,
             bounds,
             outline: rectangle(bounds),
-            spacing: 24.,
-            adaptive: 1,
-            lineage: Lineage::of_world(19).refined(b"city"),
-            detail: Detail::Metric,
+            spacing,
+            adaptive: u8::from(detail == Detail::Metric),
+            lineage: Lineage::of_world(31).refined(b"cascade-ground"),
+            detail,
             wrap: None,
             protected: Vec::new(),
             coast_distance: None,
-            bed_height: None,
-            fine_height: Some(Box::new(|pt, _| Ok(120. - 0.04 * pt[0]))),
-            volcanic_thermal: None,
-            sample: Box::new(|pt| {
-                Ok(Site {
-                    height: 120. - 0.04 * pt[0],
-                    coast: 5_000.,
+            bed_height: Some(Box::new(move |pt| Ok(height(pt)))),
+            fine_height: Some(Box::new(move |pt, _| Ok(height(pt)))),
+            presences: Default::default(),
+            sample: Box::new(move |pt| {
+                Ok(crate::hydrology::Site {
+                    height: height(pt),
+                    coast: 8_000.,
                     inland_sea: false,
-                    rock: Rock::Sandstone,
-                    permeability: 0.15,
-                    hardness: 0.85,
+                    rock,
+                    permeability: rock.item().permeability(),
+                    hardness: rock.item().hardness(),
                     crater: false,
                     climate: HydroClimate {
-                        temperature_c: 12.,
-                        seasonal_range_c: 8.,
-                        rainfall_mm_year: 950.,
+                        temperature_c: 8.,
+                        seasonal_range_c: 9.,
+                        rainfall_mm_year: 1_050.,
                         ..Default::default()
                     },
                 })
             }),
-        };
+        }
+    }
 
-        net.resolve_waterfalls_and_rapids(
-            &dom,
-            &IceGeography::default(),
-            &WaterControls::default(),
-            19,
-        )
-        .unwrap();
-
-        assert!(
-            !net.landforms
-                .iter()
-                .any(|f| f.kind == "steep-reach" || f.kind == "cataract-step"),
-            "retired steep-reach and cataract-step kinds must never be emitted"
-        );
-        let retained = net
-            .landforms
+    fn cascades_of(net: &WaterNetwork) -> Vec<&HydroFeature> {
+        net.landforms
             .iter()
-            .find(|f| f.subject.place_id == Some(cat_id))
-            .expect("cataract place_id preserved");
-        let mid = xy(k.line_at(&retained.geometry, 0.5).unwrap());
-        assert!(
-            mid[1] < -80.,
-            "reprojected cataract stretch must follow southern meander bend, got {mid:?}"
-        );
-
-        let parts: Vec<&HydroFeature> = net
-            .landforms
-            .iter()
-            .filter(|f| {
-                f.kind == "waterfall"
-                    && f.subject
-                        .relations
-                        .contains(&SemanticRelation::PartOf { whole: cat_id })
-            })
-            .collect();
-        assert!(parts.len() >= 2);
-        assert!(
-            parts
-                .iter()
-                .all(|p| p.subject.salience == Salience::Subordinate),
-            "constituent cataract steps must be Salience::Subordinate so they do not spam regional labels"
-        );
-        assert!(
-            net.landforms.iter().any(|f| f.kind == "channel-surface"),
-            "modulated channel-surface polygon must be emitted on Metric waterfall/cataract reaches"
-        );
+            .filter(|f| matches!(f.kind.as_str(), "waterfall" | "cataract" | "rapids"))
+            .collect()
     }
 
     #[test]
-    fn inherited_metric_river_seats_into_curved_thalweg_and_carves_valley_escarpment_and_gorge() {
-        let k = Box::leak(Box::new(NativeGeos::new(0.01).unwrap()));
-        let reach_id = Id::from_name("escarpment-river");
+    fn a_steep_river_holds_a_descent_budget_that_finer_maps_spend_on_several_cascades() {
+        let k = NativeGeos::new(0.01).unwrap();
+        let river = Id::from_name("long-descent");
+        // Sixty kilometres falling evenly at 1.5%: no break anywhere in the bed to find.
+        let bed = |pt: Point| 1_000. - 0.015 * pt[0] + 0.3 * pt[1].abs();
+        let reach = || test_reach(river, vec![[0., 0.], [60_000., 0.]], 120., false);
+        let frame = Bounds(0., -4_000., 60_000., 4_000.);
 
-        let parent_net = WaterNetwork {
-            reaches: vec![test_reach(
-                reach_id,
-                vec![[0., 0.], [2_000., 0.]],
-                38.,
-                false,
-            )],
+        let coarse_ground = ground(&k, (frame, 2_000., Detail::Region), bed, Rock::Sandstone);
+        let mut coarse = WaterNetwork {
+            reaches: vec![reach()],
             ..Default::default()
         };
-
-        let terrain_h = |pt: Point| -> f64 {
-            let valley_y = -160. * (std::f64::consts::PI * (pt[0] / 2_000.).clamp(0., 1.)).sin();
-            let cross = (pt[1] - valley_y).abs();
-            let valley_wall = 0.22 * cross + 0.0004 * cross * cross;
-            let step = if pt[0] < 985. {
-                0.
-            } else if pt[0] > 1_015. {
-                -26.
-            } else {
-                -26. * ((pt[0] - 985.) / 30.)
-            };
-            220. - 0.012 * pt[0] + step + valley_wall
-        };
-
-        let bounds = Bounds(0., -500., 2_000., 500.);
-        let dom = Domain {
-            kernel: k,
-            bounds,
-            outline: rectangle(bounds),
-            spacing: 45.,
-            adaptive: 8,
-            lineage: Lineage::of_world(23).refined(b"escarpment-city"),
-            detail: Detail::Metric,
-            wrap: None,
-            protected: Vec::new(),
-            coast_distance: Some(Box::new(|pt| Ok(3_000. - pt[0]))),
-            bed_height: Some(Box::new(move |pt| Ok(terrain_h(pt)))),
-            fine_height: Some(Box::new(move |pt, _| Ok(terrain_h(pt)))),
-            volcanic_thermal: None,
-            sample: Box::new(move |pt| {
-                let (rock, hard) = if pt[0] <= 1_005. {
-                    (Rock::Sandstone, 0.88)
-                } else {
-                    (Rock::Shale, 0.42)
-                };
-                Ok(Site {
-                    height: terrain_h(pt),
-                    coast: 3_000. - pt[0],
-                    inland_sea: false,
-                    rock,
-                    permeability: 0.14,
-                    hardness: hard,
-                    crater: false,
-                    climate: HydroClimate {
-                        temperature_c: 11.,
-                        seasonal_range_c: 7.,
-                        rainfall_mm_year: 920.,
-                        ..Default::default()
-                    },
-                })
-            }),
-        };
-
-        let ice = IceGeography::default();
-        let up =
-            crate::geography::Upstream::of(crate::processes::ProcessId::RiversLakes).with(&ice);
-        let child_net =
-            WaterNetwork::generate(&dom, &up, 23, &WaterControls::default(), Some(&parent_net))
-                .unwrap();
-
-        let refined_reach = child_net
-            .reaches
-            .iter()
-            .find(|r| r.id == reach_id)
-            .expect("inherited trunk reach retained");
-        let mid = xy(k.line_at(&refined_reach.geometry, 0.5).unwrap());
-        assert!(
-            mid[1] < -110.,
-            "inherited straight chord must seat into southern valley thalweg (y ≈ -160), got {mid:?}"
-        );
-
-        let falls = child_net
-            .landforms
-            .iter()
-            .find(|f| f.kind == "waterfall" && f.cause == reach_id)
-            .expect("caprock escarpment on trunk river must discover a waterfall");
-        let falls_place = falls.subject.place_id.unwrap();
-        let gorge = child_net
-            .landforms
-            .iter()
-            .find(|f| f.kind == "gorge" && f.cause == falls_place)
-            .expect("competent caprock-over-shale escarpment must emit a downstream gorge feature");
-        assert!(gorge
-            .subject
-            .relations
-            .contains(&SemanticRelation::ManifestationOf { cause: falls_place }));
-
-        let works = Earthworks::new(k, &child_net.amendments).unwrap();
-        let lip_pt = falls
-            .subject
-            .place_id
-            .and_then(|pid| {
-                child_net
-                    .cascades
-                    .get(pid)
-                    .ok()
-                    .flatten()
-                    .map(|s| s.locus_point())
-            })
+        coarse
+            .resolve_waterfalls_and_rapids(
+                &coarse_ground,
+                &IceGeography::default(),
+                &WaterControls::default(),
+                31,
+            )
             .unwrap();
-        let up_pt = [lip_pt[0] - 45., lip_pt[1]];
-        let plunge_pt = [lip_pt[0] + 22., lip_pt[1]];
-        let far_bank = [lip_pt[0], lip_pt[1] + 380.];
-        let d_up = works.displacement(up_pt).unwrap();
-        let d_plunge = works.displacement(plunge_pt).unwrap();
-        let d_far = works.displacement(far_bank).unwrap();
+        let held = coarse.cascades.all().unwrap();
+        let stretch = held
+            .iter()
+            .find(|s| s.is_open())
+            .expect("the steep river is held as an open stretch");
+        let budget = stretch.roles.population.as_ref().unwrap().budget;
+        let graded = graded_slope(140.) * 60_000.;
         assert!(
-            d_up < -4. && d_far == 0.,
-            "carve_valley_corridor must incise the valley floor while leaving distant hillsides untouched: d_up={d_up}, d_far={d_far}"
+            (budget - (900. - graded)).abs() < 0.2 * budget,
+            "the stretch holds {budget:.0} m of the {:.0} m the river falls beyond grade",
+            900. - graded
         );
         assert!(
-            d_plunge < d_up - 12.,
-            "carve_transverse_scarp must cut a sharp step below the upstream valley floor: d_plunge={d_plunge} vs d_up={d_up}"
+            !coarse.landforms.iter().any(|f| f.kind == STEEP_STRETCH),
+            "a steep stretch is not a feature of the map"
         );
+        let coarse_falls: Vec<_> = held.iter().filter(|s| !s.is_open()).collect();
+        let coarse_scale = coarse_ground.scale_context();
+        for fall in &coarse_falls {
+            assert!(coarse_scale.resolves_extent(fall.sizes.renown_m));
+        }
+
+        // A finer map of the same river inherits the stretch and what the coarse map placed.
+        let fine_ground = ground(&k, (frame, 250., Detail::Region), bed, Rock::Sandstone);
+        let mut fine = WaterNetwork {
+            reaches: vec![reach()],
+            cascades: coarse.cascades.clone(),
+            ..Default::default()
+        };
+        fine.resolve_waterfalls_and_rapids(
+            &fine_ground,
+            &IceGeography::default(),
+            &WaterControls::default(),
+            31,
+        )
+        .unwrap();
+        let fine_held = fine.cascades.all().unwrap();
+        let fine_falls: Vec<_> = fine_held.iter().filter(|s| !s.is_open()).collect();
+        assert!(
+            fine_falls.len() >= 2 && fine_falls.len() > coarse_falls.len(),
+            "one river holds several cascades on the finer map: {} against {}",
+            fine_falls.len(),
+            coarse_falls.len()
+        );
+        assert_eq!(cascades_of(&fine).len(), fine_falls.len());
+        assert_eq!(fine_held.iter().filter(|s| s.is_open()).count(), 1);
+        let spent: f64 = fine_falls.iter().map(|s| s.domain.drop_m).sum();
+        assert!(
+            spent <= budget + 1e-6,
+            "cascades drop {spent:.0} m of {budget:.0} m"
+        );
+        for before in &coarse_falls {
+            let after = fine_falls
+                .iter()
+                .find(|s| s.place_id == before.place_id)
+                .expect("a cascade the coarse map placed is still there");
+            let moved = (after.locus_point()[0] - before.locus_point()[0]).abs();
+            assert!(moved <= before.slack_m(), "moved {moved:.0} m");
+            assert_eq!(after.kind, before.kind);
+            assert_eq!(after.domain.drop_m, before.domain.drop_m);
+        }
+    }
+
+    #[test]
+    fn the_rock_at_a_site_decides_whether_descent_is_spent_in_a_plunge_or_a_run() {
+        let share = |ctx: &SiteContext, form: CascadeForm| {
+            CASCADE_FORMS
+                .odds(ctx)
+                .into_iter()
+                .find(|(facts, _)| facts.key() == form)
+                .map_or(0., |(_, share)| share)
+        };
+        let caprock = SiteContext::from_rocks(Rock::Sandstone, Rock::Shale)
+            .with_geometry(30., 40., 0.5)
+            .with_forcing(0.6, 0.0, 0.6);
+        let weak = SiteContext::from_rocks(Rock::Shale, Rock::Shale)
+            .with_geometry(30., 40., 0.5)
+            .with_forcing(0.6, 0.0, 0.6);
+        assert!(
+            share(&caprock, CascadeForm::Waterfall) > 2. * share(&weak, CascadeForm::Waterfall)
+        );
+        assert!(share(&weak, CascadeForm::Rapids) > share(&caprock, CascadeForm::Rapids));
+        assert!(share(&weak, CascadeForm::Rapids) > share(&weak, CascadeForm::Waterfall));
+    }
+
+    #[test]
+    fn a_fall_on_a_metric_river_is_built_where_it_was_placed_with_ground_and_drifting_spray() {
+        let k = NativeGeos::new(0.01).unwrap();
+        let creek = Id::from_name("granite-creek");
+        // An even 5% bed: steep throughout, with no cliff in the terrain for a scan to find.
+        let bed = |pt: Point| 320. - 0.05 * pt[0] + 0.3 * pt[1].abs();
+        let frame = Bounds(0., -400., 1_600., 400.);
+        let dom = ground(&k, (frame, 24., Detail::Metric), bed, Rock::Granite);
+        let asked = WaterControls {
+            requirements: vec![WaterRequirement::Waterfall {
+                near: [800., 0.],
+                tolerance_m: 60.,
+            }],
+            ..Default::default()
+        };
+        let mut net = WaterNetwork {
+            reaches: vec![test_reach(creek, vec![[0., 0.], [1_600., 0.]], 26., true)],
+            ..Default::default()
+        };
+        net.reach_forms(&dom, &asked, 0, None).unwrap();
+        let cut_before = net.amendments.len();
+        net.resolve_waterfalls_and_rapids(&dom, &IceGeography::default(), &asked, 31)
+            .unwrap();
+
+        let held = net.cascades.all().unwrap();
+        let fall = held
+            .iter()
+            .filter(|s| s.kind == "waterfall")
+            .min_by(|a, b| {
+                (a.locus_point()[0] - 800.)
+                    .abs()
+                    .total_cmp(&(b.locus_point()[0] - 800.).abs())
+            })
+            .expect("the fall an author asked for stands on the creek");
+        let at = fall.locus_point();
+        assert!((at[0] - 800.).abs() <= 60. && at[1].abs() < 1.);
+        assert!(fall.domain.assembly.is_some());
+        assert!(
+            fall.roles.body.is_some(),
+            "a metric map draws the fall's ground"
+        );
+        assert!(
+            net.amendments.len() > cut_before,
+            "the bed is cut to make the drop where the fall was placed"
+        );
+        assert!(
+            held.iter().filter(|s| !s.is_open()).count() >= 2,
+            "the creek's own descent adds cascades beside the one asked for"
+        );
+
+        // Spray is read through the shared lookup, and drifts further down the gorge than up it.
+        let seen = crate::resolution::Presences::gather([net
+            .cascades
+            .presences(FamilyKey::Cascades)
+            .unwrap()]);
+        let spray = fall.roles.effects.first().expect("a plunge throws spray");
+        assert!(spray.footprint.is_some());
+        let reach = spray.reach_m;
+        let from = |along: f64| {
+            seen.strongest(&k, EffectMedium::Spray, [at[0] + along, 0.])
+                .unwrap()
+                .filter(|(source, _)| *source == fall.place_id)
+        };
+        assert!(from(0.6 * reach).is_some());
+        assert!(from(-0.6 * reach).is_none());
     }
 }

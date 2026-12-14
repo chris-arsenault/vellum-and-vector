@@ -140,11 +140,14 @@ fn volcanic_shift(
     if let Some(stretch) = &mut subj.roles.stretch {
         stretch.geometry = atlas_map::regions::translate(&stretch.geometry, dx);
     }
-    for inf in &mut subj.roles.influences {
-        inf.origin[0] += dx;
+    for effect in &mut subj.roles.effects {
+        effect.origin[0] += dx;
+        if let Some(outline) = &mut effect.footprint {
+            *outline = atlas_map::regions::translate(outline, dx);
+        }
     }
-    if let Some(dist) = &mut subj.roles.distribution {
-        dist.support = atlas_map::regions::translate(&dist.support, dx);
+    if let Some(population) = &mut subj.roles.population {
+        population.support = atlas_map::regions::translate(&population.support, dx);
     }
 }
 

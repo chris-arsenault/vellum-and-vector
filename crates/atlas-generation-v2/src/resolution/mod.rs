@@ -1,22 +1,51 @@
-//! Four-pillar progressive geographic resolution library (ADR 0030).
+//! Features across map scales: one record, one scale step, one lookup ([ADR 0031]).
 //!
-//! Reference consumer: [`crate::hydrology::waterfalls`].
+//! A feature — a waterfall, a volcano, later a marsh or a ford — is held as a [`Subject`] that
+//! says what maps have decided about it and what is still open. It is either an open
+//! [`Population`] (members of a kind occur here to a budget, none of them an individual yet) or
+//! an established individual whose exact place, body and parts stay open until a map is fine
+//! enough for the [`Sizes`] that go with each.
 //!
-//! ## Quick-Pick Guide for Domain Authors
+//! [`resolve`] is the scale step every family runs on every map. It decides *when*: it compares
+//! a size with what the map can show, and only then asks the family. A family fills in
+//! [`Family`] and decides only *how*.
 //!
-//! | Domain Geometry | Container & Anchor | Organizer | Physical Shaper(s) |
-//! | :--- | :--- | :--- | :--- |
-//! | **1D Course / Corridor** (rivers, coasts, faults, routes) | `SubjectSet<D>` + `CarrierAnchor::OnCourse` | [`organize_along_course`] (`atlas_hpc::PrefixProfile`) | [`carve_valley_corridor`], [`carve_transverse_scarp`], [`shape_modulated_corridor`], [`articulate_transverse_crest`] |
-//! | **1D Network / Fractures** (volcanic belts, ore lodes, springs) | `SubjectSet<D>` + `CarrierAnchor::OnBody` or `Free` | [`organize_on_network`] (anisotropic strike + junction boost) | [`sculpt_edifice_form`], [`sculpt_sub_edifice_form`] |
-//! | **2D Areal Patch / Margin** (wetlands, forests, tarns, districts) | `SubjectSet<D>` + `CarrierAnchor::OnBody` (`Interior` / `Margin`) | [`organize_patches_and_margins`] (`DominantMargins`, `InterfaceClusters`, `SillDelineatedBasin`) | [`grade_sill_and_basin`] |
-//! | **Dual-Manifold Interface** (crossings, fords, passes, landings) | `SubjectSet<D>` + `CarrierAnchor::OnCourse` | [`organize_interface_sites`] (opposing-bank / constriction pairing) | [`shape_modulated_corridor`], [`articulate_transverse_crest`] |
+//! ## Adding a family
 //!
-//! Always derive discovery floors, spacing, and dimensions continuously from
-//! [`crate::scale::ScaleContext`] (`spacing_m`, `finest_m`) rather than branching on scale enums,
-//! and persist `SubjectSet<D>` in `ByteStore` so off-map aprons and influences slice automatically.
+//! 1. Add its row to [`FAMILIES`].
+//! 2. Fill in [`Family`]: the populations a map has evidence for and their budgets, the sizes
+//!    of a member, the sites a member can sit on, the member itself, its body, its parts, its
+//!    effects and the outline of each effect, and what an individual costs its population.
+//!    Choose among forms with a weighed catalogue through [`draw_weighed`], whose rows carry
+//!    what the code would otherwise branch on; find sites with the organizers below; cut the
+//!    ground with the shapers.
+//! 3. Call [`resolve`] from the process that owns the family's product, store the returned set
+//!    beside the product with [`SubjectSet::write_beside`], and shape the ground for each record
+//!    by what the map [`Decided`]: build relief only for a record this map gave its body.
+//!
+//! What the step holds to, whatever the family: a member is the same member, of the same size
+//! and near the same place, on every map that can show it; a finer map moves a place only
+//! within the search the coarser map left open, and never once the feature has its body; a part
+//! sits where its whole put it; an authored feature stays within what its author allowed; and a
+//! population's members never take more than its budget.
+//!
+//! | Where the kind lives | Sites from | Ground shaped by |
+//! | :--- | :--- | :--- |
+//! | Along a course (rivers, coasts, faults, routes) | [`organize_along_course`] | [`carve_valley_corridor`], [`carve_transverse_scarp`], [`shape_modulated_corridor`], [`articulate_transverse_crest`] |
+//! | On a network of fractures (belts, lodes, spring lines) | [`organize_on_network`] | [`sculpt_edifice_form`], [`sculpt_sub_edifice_form`] |
+//! | Over ground in patches and margins (wetlands, woods, tarns) | [`organize_patches_and_margins`] | [`grade_sill_and_basin`] |
+//! | Where two things meet (crossings, fords, passes, landings) | [`organize_interface_sites`] | [`shape_modulated_corridor`], [`articulate_transverse_crest`] |
+//!
+//! Readers of other families' features go through [`Presences`]: what covers this ground, what
+//! heat or spray reaches this point.
+//!
+//! [ADR 0031]: ../../../../docs/adr/0031-library-owned-scale-resolution.md
 pub mod compose;
 pub mod container;
+pub mod family;
 pub mod organizers;
+pub mod population;
+pub mod presence;
 pub mod runner;
 pub mod shaping;
 #[cfg(test)]
@@ -28,9 +57,11 @@ pub use compose::{
     LocusAssembly, PlanformOp, RealizedLocus, SiteContext, SplitOp, StretchDecomposeSpec, ToeOp,
 };
 pub use container::{
-    Authority, Body, BodyZone, CarrierAnchor, CourseStretch, DistributionRole, Influence, Locus,
-    PopulationAccounting, RoleSet, Salience, SemanticRelation, Subject, SubjectMeta, SubjectSet,
+    Authority, Body, BodyZone, CarrierAnchor, CourseStretch, Effect, EffectMedium,
+    EffectMediumFacts, Locus, Population, RoleSet, Salience, SemanticRelation, Sizes, Subject,
+    SubjectMeta, SubjectSet, MEDIA,
 };
+pub use family::{Family, FamilyFacts, FamilyKey, Member, Opening, Search, Site, FAMILIES};
 pub use organizers::{
     organize_along_course, organize_interface_sites, organize_on_network,
     organize_patches_and_margins, CourseImpulse, CourseOrganizeSpec, CourseRegime, CourseSegment,
@@ -38,11 +69,11 @@ pub use organizers::{
     NetworkCluster, NetworkOrganization, NetworkOrganizeSpec, NetworkSegment, NetworkSite,
     OrganizedPatch, PatchOrganizeSpec,
 };
+pub use population::{member_id, Drawn, Sequence};
+pub use presence::{Presence, Presences};
 pub use runner::{
-    lineage_discovery_id, project_onto_line, refine_subjects, sample_line_fraction,
-    slice_line_fraction, BodyCarrierFn, Candidate, CarrierLookup, CourseCarrierFn, DecomposeFn,
-    MergeDomainFn, Occupied, ProgressiveSpec, ReconciledSubject, RefinementOutcome,
-    RetainedMagnitudeFn,
+    project_onto_line, resolve, sample_line_fraction, slice_line_fraction, Decided, Occupied,
+    Record, Resolved,
 };
 pub use shaping::{
     articulate_transverse_crest, carve_transverse_scarp, carve_valley_corridor,

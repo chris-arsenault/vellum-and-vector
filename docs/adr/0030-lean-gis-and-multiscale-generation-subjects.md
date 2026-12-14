@@ -1,6 +1,9 @@
 # 0030 — Lean finished-map GIS and multiscale generation subjects in ByteStore
 
-- Status: Accepted
+- Status: Accepted. [ADR 0031](0031-library-owned-scale-resolution.md) replaces the record
+  roles named here (`Influence`, `DistributionRole`, `parent_baked`) and the runner
+  (`refine_subjects`); the lean GIS contract, `SubjectSet<D>` storage, organizers, shapers
+  and feature-kind facts stand.
 - Date: 2026-12-13
 
 ## Context
@@ -34,13 +37,12 @@ container, and provide a four-pillar progressive resolution library in
      and baseline SQLite schema replacement).
 2. **Unified multiscale single-feature container (`Subject<D>` and `SubjectSet<D>`):**
    - Inside `atlas-generation-v2`, `Subject<D>` holds cross-scale `place_id`, presentation
-     `geometry`, manifold `CarrierAnchor` (`Free`, `OnCourse`, `OnBody`), typed `RoleSet` (`Locus`
-     with `slack_m`, `Body` with `parent_baked`, `CourseStretch`, `Influence` with `reach_m`, and
-     `DistributionRole` with `WholePopulation` / `RemainderOnly` accounting), `Authority`,
+     `geometry`, manifold `CarrierAnchor` (`Free`, `OnCourse`, `OnBody`), a typed `RoleSet`
+     (the roles are those of [ADR 0031](0031-library-owned-scale-resolution.md)), `Authority`,
      `Salience` (`Landmark` vs. `Subordinate`), `SemanticRelation`s, and the process's strongly
      typed domain payload `D` (preserving [ADR 0020](0020-current-generation-outcome-owning-processes.md)).
    - `Subject<D>` implements `SpatialItem` with `item_bounds()` equal to the union of primary
-     geometry bounds, `slack_m`, `Body` aprons, `Influence` reach, and `DistributionRole` support.
+     geometry bounds and the bounds of each role it carries.
    - `SubjectSet<D>` wraps ADR 0026 `SpatialSet<Subject<D>>`, so `slice_bounds(child_frame)`
      captures off-map volcano aprons and thermal/mist influences in $O(\text{intersecting chunks})$
      byte-range reads.
@@ -48,10 +50,8 @@ container, and provide a four-pillar progressive resolution library in
      `SemanticRelation`s into `MapFeature.relations`, while `Salience::Subordinate` suppresses
      gazetteer place-label promotion on minor constituents.
 3. **Four-pillar progressive resolution shelf (`crate::resolution` + `atlas-hpc` + `atlas-publication`):**
-   - **Pillar 1 (`container`, `runner`):** `SubjectSet<D>` and `refine_subjects` (automatic
-     `OnCourse`/`OnBody` carrier re-projection onto refined meanders/bodies, stay-put `slack_m`
-     reconciliation without name teleporting, `WholePopulation` giant discounting, `Occupied`
-     exclusions, and `PartOf` complex decomposition).
+   - **Pillar 1 (`container`, `runner`):** `SubjectSet<D>` and the scale step of
+     [ADR 0031](0031-library-owned-scale-resolution.md).
    - **Pillar 2 (`organizers`):** `organize_along_course` (backed by packed
      `atlas_hpc::PrefixProfile` multi-window integrals and grade contrast), `organize_on_network`
      (junction boosting and anisotropic along-strike vs. cross-strike competition),
@@ -59,8 +59,7 @@ container, and provide a four-pillar progressive resolution library in
      `organize_interface_sites` (dual-manifold opposing-bank/constriction pairing).
    - **Pillar 3 (`shaping`):** Executable physical terrain and corridor shapers
      (`carve_valley_corridor`, `carve_transverse_scarp`, `grade_sill_and_basin`,
-     `sculpt_edifice_form` with `parent_baked` relief-doubling suppression,
-     `sculpt_sub_edifice_form`, `shape_modulated_corridor`, and `articulate_transverse_crest`).
+     `sculpt_edifice_form`, `sculpt_sub_edifice_form`, `shape_modulated_corridor`, and `articulate_transverse_crest`).
    - **Pillar 4 (`FeatureKindFacts` in `atlas-publication`):** Single-point feature vocabulary
      metadata (`publication`, `placeClass`, `namingPattern`) eliminating scattered per-kind switch
      tables and retiring placeholder deferral feature kinds (`steep-reach`, `cataract-step`).

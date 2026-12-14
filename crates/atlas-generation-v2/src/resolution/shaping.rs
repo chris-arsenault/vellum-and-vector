@@ -6,9 +6,8 @@
 //!   ledges, breached sills, marine/river terrace risers — zero circular bullseye craters).
 //! - [`grade_sill_and_basin`] — obstructed flat basin behind an outlet sill ridge (tarns, wetlands,
 //!   closed basins, crater lakes).
-//! - [`sculpt_edifice_form`] & [`sculpt_sub_edifice_form`] — `landforms::Form` constructors that
-//!   suppress relief double-application on `parent_baked` inherited edifices while adding crisp
-//!   local caldera rims, craters, domes, and flank cones.
+//! - [`sculpt_edifice_form`] & [`sculpt_sub_edifice_form`] — `landforms::Form` constructors for
+//!   central edifices and for the caldera rims, craters, domes and flank cones on them.
 //! - [`shape_modulated_corridor`] & [`articulate_transverse_crest`] — world-warped variable-width
 //!   corridor polygons (`Pinch`, `Flare`, `Island` cutouts) and transverse arc crests clipped
 //!   cleanly against host polygons (river channels, braided eyots, estuary bars, canyon defiles,
@@ -499,15 +498,12 @@ pub struct EdificeProfile {
     pub polarity: f64,
     pub last_eruption_years: f64,
     pub pinned: bool,
-    /// True when this edifice's macro relief is already baked into the parent elevation handoff.
-    pub parent_baked: bool,
 }
 
-/// Construct a macro [`Form`] (`Framework::Edifice`) while automatically suppressing relief
-/// double-application when `profile.parent_baked == true` (e.g. an inherited or off-map parent
-/// volcano whose cone is already baked into `BakedParent`).
+/// Construct a macro [`Form`] (`Framework::Edifice`). The caller builds one only on the map that
+/// gives the edifice its body, so relief a coarser map built is never applied twice.
 pub fn sculpt_edifice_form(profile: &EdificeProfile) -> Result<Option<Form>, String> {
-    if profile.parent_baked || profile.height_m.abs() <= 1e-3 || profile.radius_m <= 1. {
+    if profile.height_m.abs() <= 1e-3 || profile.radius_m <= 1. {
         return Ok(None);
     }
     let width = (2.0 * profile.radius_m).max(4.);

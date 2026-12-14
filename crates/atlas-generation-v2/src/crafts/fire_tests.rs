@@ -28,7 +28,7 @@ fn domain(k: &NativeGeos) -> Domain<'_> {
         coast_distance: None,
         bed_height: None,
         fine_height: None,
-        volcanic_thermal: None,
+        presences: Default::default(),
         sample: Box::new(|p| {
             Ok(Site {
                 height: if p[1] < SHORE { -50. } else { 300. },

@@ -1,0 +1,295 @@
+//! The members of a [`Population`], as one fixed sequence drawn from the population's identity.
+//!
+//! Member `n` of a population has the same identity, the same magnitude and the same nominal
+//! place whichever map asks, because all three are drawn from the population's own id and the
+//! member's number. A coarse map establishes the few members it can show; a finer map walks the
+//! same sequence further. Nothing a map does changes what the next map finds, so maps of
+//! neighbouring regions agree on who is where, and the budget is spent once.
+use super::container::Population;
+use crate::chance::Chance;
+use crate::{
+    spatial::{trace_paths, xy, Point},
+    store::geometry_bounds,
+};
+use atlas_map::{
+    spatial::{AreaMask, SpatialKernel},
+    Bounds, Geometry, Id, Position,
+};
+use std::rc::Rc;
+
+/// A group of bunched members spans about this many of the population's spacings, so a support
+/// holds one group for each such span along or across it.
+const GROUP_SPACINGS: f64 = 6.0;
+/// The least and greatest concentration a sequence is drawn with: at nought a member takes
+/// nothing and the sequence never ends, at one the first member takes everything.
+const CONCENTRATION_RANGE: [f64; 2] = [0.02, 0.98];
+/// The places a member tries on a support of ground before it takes the ground's own interior
+/// point: a draw in the ground's bounds misses a thin or ragged ground often.
+const GROUND_TRIES: i32 = 24;
+/// The sequence ends once less than this share of the open budget is left.
+const SPENT_SHARE: f64 = 1e-6;
+
+/// One member as the sequence has it, before any map has settled its place.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Drawn {
+    /// Its number in the sequence, from nought.
+    pub number: u32,
+    /// Its identity on every map.
+    pub id: Id,
+    /// Its share of the budget, in the family's measure.
+    pub magnitude: f64,
+    /// Roughly where it is: a place on the support that a map settles within the population's
+    /// spacing.
+    pub nominal: Point,
+}
+
+/// The identity of member `number` of the population `population`.
+pub fn member_id(population: Id, number: u32) -> Id {
+    let mut name = *b"member\0\0\0\0";
+    name[6..].copy_from_slice(&number.to_le_bytes());
+    Id::v5(population, &name)
+}
+
+/// One straight piece of a support of lines and how far along the whole it starts.
+pub(crate) struct Piece {
+    from: Point,
+    to: Point,
+    starts_m: f64,
+    length_m: f64,
+}
+
+/// Where a population's members can be, ready to draw places on.
+pub(crate) enum Support {
+    /// Lines, measured end to end as one length.
+    Lines { pieces: Vec<Piece>, total_m: f64 },
+    /// Ground, with its bounds and a point certainly inside it.
+    Ground {
+        mask: Rc<dyn AreaMask>,
+        bounds: Bounds,
+        interior: Point,
+        area_m2: f64,
+    },
+}
+
+impl Support {
+    pub(crate) fn of(kernel: &dyn SpatialKernel, support: &Geometry) -> Result<Self, String> {
+        if matches!(
+            support,
+            Geometry::Polygon { .. } | Geometry::MultiPolygon { .. }
+        ) {
+            return Ok(Self::Ground {
+                mask: kernel.prepare_area(support)?,
+                bounds: geometry_bounds(support),
+                interior: xy(kernel.interior_position(support)?),
+                area_m2: kernel.area(support)?,
+            });
+        }
+        let mut pieces = Vec::new();
+        let mut total_m = 0.;
+        for path in trace_paths(support) {
+            for pair in path.windows(2) {
+                let (from, to) = (xy(pair[0]), xy(pair[1]));
+                let length_m = (to[0] - from[0]).hypot(to[1] - from[1]);
+                if length_m > 0. {
+                    pieces.push(Piece {
+                        from,
+                        to,
+                        starts_m: total_m,
+                        length_m,
+                    });
+                    total_m += length_m;
+                }
+            }
+        }
+        if pieces.is_empty() {
+            // A support of one point: every member's nominal place is that point.
+            let at = super::container::representative_point(support);
+            pieces.push(Piece {
+                from: at,
+                to: at,
+                starts_m: 0.,
+                length_m: 0.,
+            });
+        }
+        Ok(Self::Lines { pieces, total_m })
+    }
+
+    /// How many groups of bunched members the support holds.
+    fn groups(&self, spacing_m: f64) -> usize {
+        let span = (GROUP_SPACINGS * spacing_m).max(1.);
+        let count = match self {
+            Self::Lines { total_m, .. } => total_m / span,
+            Self::Ground { area_m2, .. } => area_m2 / (span * span),
+        };
+        (count.ceil() as usize).max(1)
+    }
+
+    /// A place anywhere on the support, each as likely as the next.
+    pub(crate) fn anywhere(&self, chance: Chance) -> Result<Point, String> {
+        match self {
+            Self::Lines { pieces, total_m } => Ok(along(pieces, chance.unit([0., 0.]) * total_m)),
+            Self::Ground {
+                mask,
+                bounds,
+                interior,
+                ..
+            } => {
+                for attempt in 0..GROUND_TRIES {
+                    let draw = chance.nth(attempt);
+                    let p = [
+                        draw.between([0., 0.], [bounds.0, bounds.2]),
+                        draw.between([1., 0.], [bounds.1, bounds.3]),
+                    ];
+                    if covers(mask.as_ref(), p)? {
+                        return Ok(p);
+                    }
+                }
+                Ok(*interior)
+            }
+        }
+    }
+
+    /// A place near `centre`, about `spread_m` from it, still on the support.
+    fn near(&self, centre: Point, spread_m: f64, chance: Chance) -> Result<Point, String> {
+        match self {
+            Self::Lines { pieces, total_m } => {
+                let at = arc_of(pieces, centre) + chance.bell([0., 0.]) * spread_m;
+                Ok(along(pieces, at.clamp(0., *total_m)))
+            }
+            Self::Ground { mask, .. } => {
+                let p = [
+                    centre[0] + chance.bell([0., 0.]) * spread_m,
+                    centre[1] + chance.bell([1., 0.]) * spread_m,
+                ];
+                Ok(if covers(mask.as_ref(), p)? { p } else { centre })
+            }
+        }
+    }
+}
+
+fn covers(mask: &dyn AreaMask, p: Point) -> Result<bool, String> {
+    mask.covers(&Geometry::Point {
+        coordinates: Position::XY(p),
+    })
+}
+
+/// The point `arc_m` along the pieces.
+fn along(pieces: &[Piece], arc_m: f64) -> Point {
+    let at = pieces
+        .partition_point(|piece| piece.starts_m <= arc_m)
+        .clamp(1, pieces.len())
+        - 1;
+    let piece = &pieces[at];
+    let t = if piece.length_m > 0. {
+        ((arc_m - piece.starts_m) / piece.length_m).clamp(0., 1.)
+    } else {
+        0.
+    };
+    [
+        piece.from[0] + (piece.to[0] - piece.from[0]) * t,
+        piece.from[1] + (piece.to[1] - piece.from[1]) * t,
+    ]
+}
+
+/// How far along the pieces the point of them nearest `p` lies.
+fn arc_of(pieces: &[Piece], p: Point) -> f64 {
+    let mut best = (f64::INFINITY, 0.);
+    for piece in pieces {
+        let (dx, dy) = (piece.to[0] - piece.from[0], piece.to[1] - piece.from[1]);
+        let t = if piece.length_m > 0. {
+            (((p[0] - piece.from[0]) * dx + (p[1] - piece.from[1]) * dy)
+                / (piece.length_m * piece.length_m))
+                .clamp(0., 1.)
+        } else {
+            0.
+        };
+        let near = [piece.from[0] + dx * t, piece.from[1] + dy * t];
+        let d = (p[0] - near[0]).hypot(p[1] - near[1]);
+        if d < best.0 {
+            best = (d, piece.starts_m + t * piece.length_m);
+        }
+    }
+    best.1
+}
+
+/// The walk along one population's members, from the first.
+pub struct Sequence {
+    population: Id,
+    support: Support,
+    spacing_m: f64,
+    clustering: f64,
+    /// The power a draw is raised to for a member's share: a draw `u` gives the share
+    /// `1 - u^power`, whose average is the population's concentration.
+    share_power: f64,
+    open_budget: f64,
+    left: f64,
+    next: u32,
+}
+
+impl Sequence {
+    pub fn of(
+        kernel: &dyn SpatialKernel,
+        population: Id,
+        held: &Population,
+    ) -> Result<Self, String> {
+        let c = held
+            .concentration
+            .clamp(CONCENTRATION_RANGE[0], CONCENTRATION_RANGE[1]);
+        Ok(Self {
+            population,
+            support: Support::of(kernel, &held.support)?,
+            spacing_m: held.spacing_m,
+            clustering: held.clustering.clamp(0., 1.),
+            share_power: c / (1. - c),
+            open_budget: held.open_budget(),
+            left: held.open_budget(),
+            next: 0,
+        })
+    }
+
+    /// What of the budget no member has yet taken. No later member is larger than this.
+    pub fn left(&self) -> f64 {
+        self.left
+    }
+
+    /// The next member, or none once the budget is spent.
+    pub fn next_member(&mut self) -> Result<Option<Drawn>, String> {
+        if self.left <= SPENT_SHARE * self.open_budget || self.left <= 0. {
+            return Ok(None);
+        }
+        let number = self.next;
+        self.next += 1;
+        let about = self.population.to_bytes();
+        let turn = number as i32;
+        let share = 1.
+            - Chance::named(0, "population member share")
+                .about(&about)
+                .nth(turn)
+                .unit([0., 0.])
+                .powf(self.share_power);
+        let magnitude = share * self.left;
+        self.left -= magnitude;
+
+        let place = Chance::named(0, "population member place")
+            .about(&about)
+            .nth(turn);
+        let nominal = if place.happens([2., 0.], self.clustering) {
+            let groups = self.support.groups(self.spacing_m);
+            let group = place.one_of([3., 0.], groups) as i32;
+            let centre = self.support.anywhere(
+                Chance::named(0, "population group centre")
+                    .about(&about)
+                    .nth(group),
+            )?;
+            self.support.near(centre, self.spacing_m, place)?
+        } else {
+            self.support.anywhere(place)?
+        };
+        Ok(Some(Drawn {
+            number,
+            id: member_id(self.population, number),
+            magnitude,
+            nominal,
+        }))
+    }
+}

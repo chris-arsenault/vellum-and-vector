@@ -147,7 +147,9 @@ mod skeletons;
 mod volcanics;
 pub use construction::{volcanic_state, Framework};
 use skeletons::dome;
-pub use volcanics::{VolcanicContext, VolcanicDomain};
+pub use volcanics::{
+    Edifice, EdificeFacts, VentSetting, VolcanicContext, VolcanicDomain, EDIFICES,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Shape {

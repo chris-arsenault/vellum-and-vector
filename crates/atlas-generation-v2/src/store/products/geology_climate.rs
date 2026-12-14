@@ -132,9 +132,8 @@ pub fn write_landforms(
 ) -> Result<ContainerKind, String> {
     let items: Vec<Form> = l.forms.iter().map(|f| (**f).clone()).collect();
     SpatialSet::from_items(items).write_to(store, key)?;
-    if !l.volcanics.is_empty() {
-        l.volcanics.write_to(store, &format!("{key}.volcanics"))?;
-    }
+    l.volcanics
+        .write_beside(store, crate::resolution::FamilyKey::Volcanics, key)?;
     Ok(ContainerKind::SpatialSet)
 }
 
@@ -143,16 +142,12 @@ pub fn load_landforms(
     key: String,
     slice: Option<Bounds>,
 ) -> Result<Landforms, String> {
-    let volcanics_key = format!("{key}.volcanics");
-    let volcanics = if store.exists(&volcanics_key)? {
-        crate::resolution::SubjectSet::<crate::landforms::VolcanicDomain>::load_from(
-            store.clone(),
-            volcanics_key,
-            slice,
-        )?
-    } else {
-        crate::resolution::SubjectSet::default()
-    };
+    let volcanics = crate::resolution::SubjectSet::<crate::landforms::VolcanicDomain>::load_beside(
+        store.clone(),
+        crate::resolution::FamilyKey::Volcanics,
+        &key,
+        slice,
+    )?;
     let set = SpatialSet::<Form>::open(store, key)?;
     let items = match slice {
         Some(b) => set.query(b)?,

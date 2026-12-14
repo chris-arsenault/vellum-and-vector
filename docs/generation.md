@@ -876,6 +876,54 @@ make local-up
 time scripts/local-atlas.sh world --name Timing-42 --seed 42 --width 6000000 --height 3000000
 ```
 
+## Features across map scales
+
+A waterfall, a volcano and any later feature that must stay itself from the world map
+down to a street map is resolved by the library in
+[`crates/atlas-generation-v2/src/resolution`](../crates/atlas-generation-v2/src/resolution/mod.rs)
+([ADR 0031](adr/0031-library-owned-scale-resolution.md)). The module's own page is the
+guide to adding a family.
+
+- **What is stored.** Each feature is one record, kept beside the product of the
+  process that owns it. A record is either an open **population** (members of a kind
+  occur over this support, to this budget, and none is an individual yet) or an
+  **individual**. An individual carries the extent of its ground, the distance at which
+  it is still the notable thing of its kind, and the size of its parts. Its place keeps
+  the slack a finer map may still settle. Its body, its parts and the outlines of its
+  effects are added by the first map that can show them.
+- **The scale step.** On every map the library carries what the coarser map held, opens
+  the populations this map has evidence for, establishes the members it can show,
+  settles places within their slack and adds bodies, parts and effect outlines whose
+  sizes show. A population's members are one fixed sequence drawn from the population's
+  identity, so every map that can show a member finds the same member, of the same
+  size, near the same place, and a budget is spent once.
+- **Families.** A family tells the library where its kind occurs, where a member can
+  sit, what a member is, what ground it covers, what parts it has and what it does to
+  the ground around it. The families are the `FAMILIES` catalogue.
+  - **Cascades** (`hydrology/waterfalls.rs`). A river that descends faster than a river
+    of its flow carries at grade holds the excess as a descent budget over the steep
+    stretch. A world map holds the stretch and names only a fall great enough to be
+    notable at that scale; finer maps establish further falls, cataracts and rapids on
+    the same river. The form is a weighed draw on the rock and the river at the site
+    (`CASCADE_FORMS`), and a plunge is shaped by the brink, split, incision and toe
+    catalogues. Where the river has a channel surface the bed is cut to make the drop.
+    A cataract's ledges are falls of their own once a map can show them. A fall throws
+    spray further down its gorge than up it.
+  - **Volcanics** (`landforms/volcanics.rs`). A volcanic province, or one a rift
+    crosses, holds a share of its ground under edifices as its belt's budget. The
+    centres the landform builder raised are counted against it first. Further members
+    sit on the province's fractures, favouring junctions, and become stratovolcanoes,
+    shields, calderas or cinder cones by a weighed draw on the site and the member's
+    size (`EDIFICES`). A centre's summit crater or resurgent cone and the vents on its
+    flanks are its parts. Each centre warms the ground about it, further along its
+    fracture than across it.
+- **Ground is built once.** A process raises relief or cuts a bed for a feature only on
+  the map that gives the feature its body; finer maps inherit it.
+- **What other processes read.** One lookup (`resolution::Presences`) answers what
+  covers a point and what reaches it in a medium (`MEDIA`: heat, spray), from features
+  on the map and from those beyond its edge. Thermal springs, Fire's anchors and the
+  volcanic ground ecology reads all ask it.
+
 ## Spatial representations
 
 Generation asks the same spatial questions millions of times, so each is answered from a
@@ -912,10 +960,11 @@ structure built once rather than by the geometry engine per point:
 
 ## Libraries and checks
 
-| Need                                | Where                                                           |
-| ----------------------------------- | --------------------------------------------------------------- |
-| Chance, noise, fractals, walks      | [Process sampling guide](process-noise.md)                      |
-| Packed collections and work buffers | [`crates/atlas-hpc/src/lib.rs`](../crates/atlas-hpc/src/lib.rs) |
-| Fast tests on explicit inputs       | `cargo +stable test -p atlas-chance -p atlas-generation-v2`     |
-| Benchmarks                          | `make test-perf`                                                |
-| A generated map to look at          | [Local atlas](local-atlas.md)                                   |
+| Need                                | Where                                                               |
+| ----------------------------------- | ------------------------------------------------------------------- |
+| Chance, noise, fractals, walks      | [Process sampling guide](process-noise.md)                          |
+| Features that persist across scales | [`resolution`](../crates/atlas-generation-v2/src/resolution/mod.rs) |
+| Packed collections and work buffers | [`crates/atlas-hpc/src/lib.rs`](../crates/atlas-hpc/src/lib.rs)     |
+| Fast tests on explicit inputs       | `cargo +stable test -p atlas-chance -p atlas-generation-v2`         |
+| Benchmarks                          | `make test-perf`                                                    |
+| A generated map to look at          | [Local atlas](local-atlas.md)                                       |

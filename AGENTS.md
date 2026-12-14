@@ -18,6 +18,7 @@ mechanisms live in the documents below.
 | Current generator: architecture                             | [ADR 0020](docs/adr/0020-current-generation-outcome-owning-processes.md)                                                                             |
 | Current generator: stage, candidates, refinement            | [docs/generation.md](docs/generation.md)                                                                                                             |
 | Generator design authority: processes, strategies, products | [docs/design/generation-v2/](docs/design/generation-v2/)                                                                                             |
+| Features across map scales: families and the scale step     | [ADR 0031](docs/adr/0031-library-owned-scale-resolution.md), [docs/generation.md](docs/generation.md#features-across-map-scales)                     |
 | Chance, noise and sampling                                  | [docs/process-noise.md](docs/process-noise.md)                                                                                                       |
 | Packed numerical collections                                | [crates/atlas-hpc/src/lib.rs](crates/atlas-hpc/src/lib.rs)                                                                                           |
 | Coordinates and spatial identity                            | [ADR 0001](docs/adr/0001-spatial-authority.md)                                                                                                       |
@@ -48,6 +49,11 @@ mechanisms live in the documents below.
 - Chance is deterministic from the seed and the map's lineage
   (`crates/atlas-publication/src/identity.rs`). The identity a map is stored under is
   random: it locates records and never keys a draw, a name or an order.
+- A feature that must stay itself across map scales is a family of
+  `crates/atlas-generation-v2/src/resolution`: add its row to `FAMILIES`, fill in `Family`
+  and call `resolve`. Process code never scans terrain for finished features, tests the
+  map's scale, or spends a budget itself. Other processes read such features through
+  `Presences`.
 - Numerical loops use the packed collections in `crates/atlas-hpc`.
 - Do not introduce arbitrary hard caps, fixed floors, or scale-specific magic clamps in
   generation processes; derive dimensions, amplitudes, counts, and thresholds continuously

@@ -4,6 +4,19 @@ All notable user-visible changes are recorded here.
 
 ## Unreleased
 
+- Waterfalls, cataracts and rapids are made where a river spends descent, instead of
+  being picked out of breaks in its bed. A steep stretch of a world river holds a budget
+  of descent; the world map names a fall only when it is great enough to be known at
+  that scale, and regional and local maps of the same river add further falls,
+  cataracts and rapids, several to a river, each the same fall on every map that shows
+  it. Rock and river decide the form: caprock over weak beds favours a single plunge,
+  bedded and jointed rock a stepped cataract, a weak bed a run of rapids. Volcanic
+  provinces place further centres along their fractures by the same rules, counting the
+  great volcanoes already standing, and a centre gains its summit crater and flank vents
+  on the first map fine enough to draw them. Maps generated before this change are
+  regenerated to pick it up.
+  [Generation](docs/generation.md#features-across-map-scales)
+
 - The hosted API and MCP server at `api.maps.ahara.io` accept an Ahara API key for
   Vellum & Vector, created in the account app at `account.ahara.io`, so agents and scripts
   can work with your maps without signing in.

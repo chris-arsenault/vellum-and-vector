@@ -403,41 +403,34 @@ fn gather_local_anchors(
             near_ice_hint: false,
         });
     }
-    // Capture off-map volcanic edifices whose geothermal `Influence` reaches into this map frame
-    // so regional/local Fire and thermal formations manifest from off-map parent volcanoes too.
-    if let Ok(volc_subjects) = terrain.forms.volcanics.query(d.bounds) {
-        let b = d.bounds;
-        let pad_x = (b.2 - b.0) * 0.08;
-        let pad_y = (b.3 - b.1) * 0.08;
-        for subj in volc_subjects {
-            if subj.domain.is_belt {
-                continue;
-            }
-            let center = subj.locus_point();
-            if d.holds(center) || candidates.iter().any(|c| c.evidence == subj.place_id) {
-                continue;
-            }
-            let edge_pt = [
-                center[0].clamp(b.0 + pad_x, b.2 - pad_x),
-                center[1].clamp(b.1 + pad_y, b.3 - pad_y),
-            ];
-            let heat = subj
-                .roles
-                .influences
-                .iter()
-                .map(|inf| inf.weight_at(edge_pt))
-                .fold(0.0_f64, f64::max);
-            if heat > 0.05 {
-                candidates.push(LocalAnchor {
-                    evidence: subj.place_id,
-                    point: edge_pt,
-                    cause_name: format!("off-map {} geothermal heat", subj.kind),
-                    geometry: None,
-                    volcanic: true,
-                    basin: false,
-                    near_ice_hint: false,
-                });
-            }
+    // Whatever warms this map from beyond its edge anchors fire and thermal formations here too:
+    // the anchor stands where the map's ground lies nearest the source.
+    let warmth = crate::resolution::Presences::gather([terrain
+        .forms
+        .volcanics
+        .presences(crate::resolution::FamilyKey::Volcanics)?]);
+    let b = d.bounds;
+    let pad_x = (b.2 - b.0) * 0.08;
+    let pad_y = (b.3 - b.1) * 0.08;
+    for (source, _) in warmth.reaching(crate::resolution::EffectMedium::Heat, b) {
+        if d.holds(source.at) || candidates.iter().any(|c| c.evidence == source.place_id) {
+            continue;
+        }
+        let edge_pt = [
+            source.at[0].clamp(b.0 + pad_x, b.2 - pad_x),
+            source.at[1].clamp(b.1 + pad_y, b.3 - pad_y),
+        ];
+        let felt = warmth.strongest(k, crate::resolution::EffectMedium::Heat, edge_pt)?;
+        if felt.is_some_and(|(from, heat)| from == source.place_id && heat > 0.05) {
+            candidates.push(LocalAnchor {
+                evidence: source.place_id,
+                point: edge_pt,
+                cause_name: format!("off-map {} geothermal heat", source.kind),
+                geometry: None,
+                volcanic: true,
+                basin: false,
+                near_ice_hint: false,
+            });
         }
     }
     if let Some(w) = water {

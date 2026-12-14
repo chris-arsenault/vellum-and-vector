@@ -625,14 +625,6 @@ impl Stage<'_> {
                     forms.forms.retain(|f| f.id != pin.id);
                     forms.forms.push(pin.clone());
                 }
-                let lineage = if self.parent.is_some() {
-                    Lineage::of_world(s.seed).refined(
-                        &serde_json::to_vec(&(self.frame, self.footprint))
-                            .map_err(|e| e.to_string())?,
-                    )
-                } else {
-                    Lineage::of_world(s.seed)
-                };
                 let world_coords = self.coordinates()?;
                 let boundary = edge()?;
                 let land_src = if s.local.is_some() {
@@ -667,8 +659,6 @@ impl Stage<'_> {
                     coasts: Some(&coasts),
                     boundary: boundary.as_ref(),
                     parent: parent_volcanics.as_ref(),
-                    parent_baked_relief: s.local.is_some(),
-                    lineage,
                     scale: ctx,
                     seed,
                     controls: s.landforms,

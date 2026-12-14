@@ -19,11 +19,12 @@ use atlas_generation_v2::{
     climate::CLIMATE_BANDS,
     crafts::{LocalMagicGround, LOCAL_MAGIC_SITES},
     ecology::{BESTIARY_SPECIES, CREATURES},
-    hydrology::{BRINK_PLANFORMS, FLOW_SPLITS, INCISION_MODES, TOE_RESPONSES},
+    hydrology::{BRINK_PLANFORMS, CASCADE_FORMS, FLOW_SPLITS, INCISION_MODES, TOE_RESPONSES},
+    landforms::{VentSetting, EDIFICES},
     languages::{VoiceGround, BASE_VOICES},
     processes::PROCESSES,
     prominence::PROMINENCE,
-    resolution::SiteContext,
+    resolution::{SiteContext, FAMILIES, MEDIA},
     street::{
         HoldingSite, InstitutionSite, SignatureGround, StyleGround, TradeSite, HOLDING_USES,
         PREMISES, SERVICES, STREET_STYLES, STREET_TIERS, TRADES,
@@ -163,7 +164,7 @@ impl<I: CatalogueItem> Listed for Catalogue<I> {
 }
 
 /// Every catalogue with the group a reader finds it under.
-fn registry() -> [(CatalogueGroup, &'static dyn Listed); 52] {
+fn registry() -> [(CatalogueGroup, &'static dyn Listed); 56] {
     use CatalogueGroup::*;
     [
         (Ground, &ROCKS),
@@ -178,6 +179,10 @@ fn registry() -> [(CatalogueGroup, &'static dyn Listed); 52] {
         (Ground, &FLOW_SPLITS),
         (Ground, &INCISION_MODES),
         (Ground, &TOE_RESPONSES),
+        (Ground, &CASCADE_FORMS),
+        (Ground, &EDIFICES),
+        (Generation, &FAMILIES),
+        (Generation, &MEDIA),
         (Generation, &PROCESSES),
         (Generation, &CLIMATE_BANDS),
         (Life, &CREATURES),
@@ -289,6 +294,8 @@ fn weighings() -> Vec<Box<dyn Weighing>> {
         weighed::<_, SiteContext>(&FLOW_SPLITS),
         weighed::<_, SiteContext>(&INCISION_MODES),
         weighed::<_, SiteContext>(&TOE_RESPONSES),
+        weighed::<_, SiteContext>(&CASCADE_FORMS),
+        weighed::<_, VentSetting>(&EDIFICES),
         weighed::<_, CivicGround>(&CIVIC_ORDERS),
         weighed::<_, DistrictGround>(&ECONOMIC_ROLES),
         weighed::<_, DistrictGround>(&SOCIAL_CHARACTERS),

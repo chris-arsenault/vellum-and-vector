@@ -121,9 +121,8 @@ pub fn write_water(
         detail_triggers: w.detail_triggers.clone(),
     };
     SpatialGraph::from_parts_with_meta(nodes, edges, &meta)?.write_to(store, key)?;
-    if !w.cascades.is_empty() {
-        w.cascades.write_to(store, &format!("{key}.cascades"))?;
-    }
+    w.cascades
+        .write_beside(store, crate::resolution::FamilyKey::Cascades, key)?;
     Ok(ContainerKind::SpatialGraph)
 }
 
@@ -132,16 +131,12 @@ pub fn load_water(
     key: String,
     slice: Option<Bounds>,
 ) -> Result<WaterNetwork, String> {
-    let cascades_key = format!("{key}.cascades");
-    let cascades = if store.exists(&cascades_key)? {
-        crate::resolution::SubjectSet::<CascadeDomain>::load_from(
-            store.clone(),
-            cascades_key,
-            slice,
-        )?
-    } else {
-        crate::resolution::SubjectSet::default()
-    };
+    let cascades = crate::resolution::SubjectSet::<CascadeDomain>::load_beside(
+        store.clone(),
+        crate::resolution::FamilyKey::Cascades,
+        &key,
+        slice,
+    )?;
     let graph = SpatialGraph::<HydroNode, HydroEdge>::open(store, key)?;
     let meta: WaterMeta = graph.meta()?;
     let edges = match slice {

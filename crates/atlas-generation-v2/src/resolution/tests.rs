@@ -1,13 +1,11 @@
 use super::*;
 use crate::{
     forming::Edge,
-    landforms::Shape,
     scale::{Quality, Scale, ScaleContext},
     store::MemoryStore,
 };
 use atlas_gis::geometry::NativeGeos;
 use atlas_map::{spatial::SpatialKernel, Bounds, Geometry, Id, Position};
-use atlas_publication::identity::Lineage;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -30,7 +28,7 @@ fn test_scale(frame: Bounds, regional: bool) -> ScaleContext {
 }
 
 #[test]
-fn subject_set_persists_in_bytestore_and_slices_off_map_influence_and_body() {
+fn subject_set_persists_in_bytestore_and_slices_off_map_effect_and_body() {
     let volcano_id = Id::from_name("off-map-volcano");
     let summit = Geometry::Point {
         coordinates: Position::XY([-12_000., 0.]),
@@ -46,8 +44,13 @@ fn subject_set_persists_in_bytestore_and_slices_off_map_influence_and_body() {
     };
     let roles = RoleSet::default()
         .with_locus([-12_000., 0.], 1_000.)
-        .with_body(Body::new(apron, 13_000.).with_parent_baked(true))
-        .with_influence(Influence::new([-12_000., 0.], 28_000., 0.9));
+        .with_body(Body::new(apron, 13_000.))
+        .with_effect(Effect::new(
+            EffectMedium::Heat,
+            [-12_000., 0.],
+            28_000.,
+            0.9,
+        ));
     let subject =
         Subject::new(volcano_id, "volcano", summit, TestDomain { power: 95. }).with_roles(roles);
 
@@ -55,135 +58,414 @@ fn subject_set_persists_in_bytestore_and_slices_off_map_influence_and_body() {
     let set = SubjectSet::from_subjects(vec![subject]);
     set.write_to(store.as_ref(), "test/volcanoes").unwrap();
 
-    // Child window sits wholly east of the summit (`x = -12_000`) and east of the apron (`x = 4_000`),
-    // but inside the 28 km geothermal `Influence` (`reaches x = +16_000`).
+    // The child window lies wholly east of the summit and of the apron, inside the reach of
+    // the volcano's heat.
     let child_frame = Bounds(6_000., -5_000., 20_000., 5_000.);
     let sliced =
         SubjectSet::<TestDomain>::load_from(store, "test/volcanoes", Some(child_frame)).unwrap();
     assert_eq!(sliced.len(), 1);
     let captured = sliced.get(volcano_id).unwrap().unwrap();
-    assert!(captured.roles.body.as_ref().unwrap().parent_baked);
-    assert!(captured.roles.influences[0].weight_at([8_000., 0.]) > 0.1);
+    assert!(captured.roles.body.is_some());
+
+    let k = NativeGeos::new(0.01).unwrap();
+    let seen = Presences::gather([sliced.presences(FamilyKey::Volcanics).unwrap()]);
+    let (source, heat) = seen
+        .strongest(&k, EffectMedium::Heat, [8_000., 0.])
+        .unwrap()
+        .expect("heat reaches the child map from beyond its edge");
+    assert_eq!(source, volcano_id);
+    assert!(heat > 0.1);
+    assert_eq!(
+        seen.strongest(&k, EffectMedium::Spray, [8_000., 0.])
+            .unwrap(),
+        None
+    );
+}
+
+/// Springs along a road: a family small enough to read in one screen, that fills in the whole
+/// contract. A population's budget is in "flow"; a member's sizes grow with its share.
+struct Springs {
+    road: Geometry,
+    /// The populations this map reports evidence for.
+    evidence: Vec<Opening<TestDomain>>,
+}
+
+const SPRING_EXTENT_PER_FLOW: f64 = 40.;
+const SPRING_RENOWN_PER_FLOW: f64 = 400.;
+const SPRING_STATION_M: f64 = 250.;
+
+fn road() -> Geometry {
+    Geometry::LineString {
+        coordinates: vec![Position::XY([0., 0.]), Position::XY([100_000., 0.])],
+    }
+}
+
+fn spring_line(name: &str, budget: f64, concentration: f64) -> Opening<TestDomain> {
+    Opening {
+        id: Id::from_name(name),
+        kind: "spring-line".into(),
+        population: Population::new(road(), budget, 3_000.).with_character(concentration, 0.3),
+        anchor: CarrierAnchor::Free,
+        domain: TestDomain { power: budget },
+    }
+}
+
+impl Family for Springs {
+    type Domain = TestDomain;
+    const KEY: FamilyKey = FamilyKey::Cascades;
+
+    fn openings(&self, _: ScaleContext) -> Result<Vec<Opening<TestDomain>>, String> {
+        Ok(self.evidence.clone())
+    }
+
+    fn sizes(&self, _: &Subject<TestDomain>, magnitude: f64) -> Sizes {
+        let extent = SPRING_EXTENT_PER_FLOW * magnitude;
+        Sizes::of_extent(extent)
+            .with_renown(SPRING_RENOWN_PER_FLOW * magnitude)
+            .with_parts(0.25 * extent)
+    }
+
+    fn sites(&self, search: &Search<'_, TestDomain>) -> Result<Vec<Site>, String> {
+        let first = ((search.at[0] - search.within_m) / SPRING_STATION_M).ceil() as i64;
+        let last = ((search.at[0] + search.within_m) / SPRING_STATION_M).floor() as i64;
+        Ok((first..=last)
+            .map(|n| Site {
+                point: [n as f64 * SPRING_STATION_M, 0.],
+                anchor: CarrierAnchor::Free,
+                weight: 1.,
+                bearing_rad: 0.,
+            })
+            .filter(|site| (0. ..=100_000.).contains(&site.point[0]))
+            .collect())
+    }
+
+    fn member(
+        &self,
+        _: Id,
+        _: &Subject<TestDomain>,
+        magnitude: f64,
+        site: &Site,
+    ) -> Result<Member<TestDomain>, String> {
+        Ok(Member {
+            kind: "spring".into(),
+            at: site.point,
+            geometry: Geometry::Point {
+                coordinates: Position::XY(site.point),
+            },
+            anchor: site.anchor,
+            stretch: None,
+            sizes: self.sizes(
+                &Subject::new(Id::NIL, "", road(), TestDomain { power: 0. }),
+                magnitude,
+            ),
+            salience: Salience::Landmark,
+            domain: TestDomain { power: magnitude },
+        })
+    }
+
+    fn reseat(&self, individual: &mut Subject<TestDomain>, site: &Site) -> Result<(), String> {
+        individual.geometry = Geometry::Point {
+            coordinates: Position::XY(site.point),
+        };
+        Ok(())
+    }
+
+    fn body(&self, individual: &Subject<TestDomain>) -> Result<Option<Body>, String> {
+        let [x, y] = individual.locus_point();
+        let half = 0.5 * individual.sizes.extent_m;
+        Ok(Some(Body::new(
+            atlas_map::regions::rectangle(Bounds(x - half, y - half, x + half, y + half)),
+            individual.sizes.extent_m,
+        )))
+    }
+
+    fn parts(&self, whole: &Subject<TestDomain>) -> Result<Vec<Member<TestDomain>>, String> {
+        let [x, y] = whole.locus_point();
+        let part = whole.sizes.part_m.unwrap_or(0.);
+        Ok([-1., 1.]
+            .into_iter()
+            .map(|side| {
+                let at = [x + side * part, y];
+                Member {
+                    kind: "spring-pool".into(),
+                    at,
+                    geometry: Geometry::Point {
+                        coordinates: Position::XY(at),
+                    },
+                    anchor: CarrierAnchor::Free,
+                    stretch: None,
+                    sizes: Sizes::of_extent(part),
+                    salience: Salience::Subordinate,
+                    domain: TestDomain {
+                        power: 0.5 * whole.domain.power,
+                    },
+                }
+            })
+            .collect())
+    }
+
+    fn effects(&self, individual: &Subject<TestDomain>) -> Result<Vec<Effect>, String> {
+        Ok(vec![Effect::new(
+            EffectMedium::Heat,
+            individual.locus_point(),
+            3. * individual.sizes.extent_m,
+            1.,
+        )])
+    }
+
+    fn outline(&self, _: &Subject<TestDomain>, _: &Effect) -> Result<Option<Geometry>, String> {
+        Ok(None)
+    }
+
+    fn cost(&self, individual: &Subject<TestDomain>) -> f64 {
+        individual.domain.power
+    }
+}
+
+/// A map of `frame` whose finest reading is `finest_m`.
+fn map_of(frame: Bounds, finest_m: f64) -> ScaleContext {
+    ScaleContext {
+        finest_m,
+        spacing_m: 2. * finest_m,
+        ..test_scale(frame, false)
+    }
+}
+
+const WHOLE_ROAD: Bounds = Bounds(-1_000., -5_000., 101_000., 5_000.);
+
+fn springs(records: &[Record<TestDomain>]) -> Vec<&Record<TestDomain>> {
+    records
+        .iter()
+        .filter(|r| r.on_map && r.subject.kind == "spring")
+        .collect()
 }
 
 #[test]
-fn refine_subjects_preserves_place_id_within_slack_reprojects_meanders_and_discounts_whole_population(
-) {
+fn a_coarse_map_shows_only_the_great_members_and_a_finer_map_shows_more_without_moving_them() {
     let k = NativeGeos::new(0.01).unwrap();
-    let river_id = Id::from_name("great-river");
-    let falls_id = Id::from_name("southmere-falls");
-    let belt_id = Id::from_name("volcanic-belt");
-
-    // Parent waterfall sits on a straight chord at (5_000, 0) with 1_200 m slack.
-    let parent_falls = Subject::new(
-        falls_id,
-        "waterfall",
-        Geometry::Point {
-            coordinates: Position::XY([5_000., 0.]),
-        },
-        TestDomain { power: 40. },
-    )
-    .with_anchor(CarrierAnchor::course_point(river_id, 0.5))
-    .with_slack(1_200.);
-
-    // Parent distribution with WholePopulation budget = 100 covering the whole frame.
-    let belt_poly = atlas_map::regions::rectangle(Bounds(0., -5_000., 12_000., 5_000.));
-    let parent_belt = Subject::new(
-        belt_id,
-        "volcanic-field",
-        belt_poly.clone(),
-        TestDomain { power: 100. },
-    )
-    .with_roles(RoleSet::default().with_distribution(DistributionRole {
-        support: belt_poly,
-        characteristic_spacing_m: 3_000.,
-        accounting: PopulationAccounting::WholePopulation,
-        total_budget: 100.,
-    }));
-
-    let parent_set = SubjectSet::from_subjects(vec![parent_falls, parent_belt]);
-
-    // Child river meanders south to y = -350 at x = 5_000, and has a stronger distant drop at x = 9_500.
-    let child_river = Geometry::LineString {
-        coordinates: vec![
-            Position::XY([0., 0.]),
-            Position::XY([5_000., -350.]),
-            Position::XY([10_000., 0.]),
-        ],
+    let family = Springs {
+        road: road(),
+        evidence: vec![spring_line("warm-road", 100., 0.4)],
     };
-    let near_cand = Candidate {
-        kind: "waterfall".into(),
-        cause_id: river_id,
-        geometry: Geometry::Point {
-            coordinates: Position::XY([5_150., -340.]),
-        },
-        anchor: CarrierAnchor::course_point(river_id, 0.51),
-        roles: RoleSet::default().with_locus([5_150., -340.], 120.),
-        salience: Salience::Landmark,
-        decomposable: false,
-        magnitude: 38.,
-        clearance_m: 1_000.,
-        domain: TestDomain { power: 38. },
-    };
-    let distant_bigger_cand = Candidate {
-        kind: "waterfall".into(),
-        cause_id: river_id,
-        geometry: Geometry::Point {
-            coordinates: Position::XY([9_500., -18.]),
-        },
-        anchor: CarrierAnchor::course_point(river_id, 0.95),
-        roles: RoleSet::default().with_locus([9_500., -18.], 120.),
-        salience: Salience::Landmark,
-        decomposable: false,
-        magnitude: 75.,
-        clearance_m: 1_000.,
-        domain: TestDomain { power: 75. },
-    };
+    let coarse_scale = map_of(WHOLE_ROAD, 2_000.);
+    let coarse = resolve(&family, &k, coarse_scale, None, Vec::new()).unwrap();
+    let coarse_springs = springs(&coarse.records);
+    assert!(
+        !coarse_springs.is_empty(),
+        "the giant stands on the coarse map"
+    );
+    for spring in &coarse_springs {
+        assert!(spring.decided.established && spring.subject.roles.body.is_none());
+        assert!(coarse_scale.resolves_extent(spring.subject.sizes.renown_m));
+        assert!(!spring.subject.parted);
+    }
 
-    let frame = Bounds(0., -5_000., 12_000., 5_000.);
-    let course_lookup = |cid: Id| (cid == river_id).then(|| child_river.clone());
-    let spec = ProgressiveSpec {
-        lineage: Lineage::of_world(11).refined(b"province"),
-        scale: test_scale(frame, true),
-        tag: "cascade",
-        carriers: CarrierLookup {
-            course: Some(&course_lookup),
-            body: None,
-        },
-        landmark_magnitude: 25.,
-        discovery_floor: 15.,
-        course_pad_frac: 0.04,
-        merge_domain: None,
-        retained_magnitude: None,
-        decompose: None,
+    // The finer map of the same ground reports no evidence of its own: everything it adds comes
+    // from the population it inherits.
+    let heir = Springs {
+        road: family.road.clone(),
+        evidence: Vec::new(),
     };
-
-    let out = refine_subjects(
+    let fine = resolve(
+        &heir,
         &k,
-        Some(&parent_set),
+        map_of(WHOLE_ROAD, 200.),
+        Some(&coarse.set),
         Vec::new(),
-        vec![near_cand, distant_bigger_cand],
-        &spec,
     )
     .unwrap();
+    let fine_springs = springs(&fine.records);
+    assert!(fine_springs.len() > coarse_springs.len());
+    for before in &coarse_springs {
+        let after = fine_springs
+            .iter()
+            .find(|r| r.subject.place_id == before.subject.place_id)
+            .expect("a member a coarser map established is still there");
+        assert!(after.inherited && !after.decided.established && after.decided.settled);
+        let moved = (after.subject.locus_point()[0] - before.subject.locus_point()[0]).abs();
+        assert!(moved <= before.subject.slack_m(), "moved {moved} m");
+        assert!(after.subject.slack_m() < before.subject.slack_m());
+        assert_eq!(after.subject.domain, before.subject.domain);
+    }
 
-    // Inherited falls kept its place_id near (5_150, -340) instead of teleporting to x = 9_500,
-    // and the distant drop was discovered as a second distinct waterfall!
-    let kept = out
+    // What the finer map can show of the giant, it now holds: its body and its two pools.
+    let giant = fine_springs
+        .iter()
+        .max_by(|a, b| a.subject.domain.power.total_cmp(&b.subject.domain.power))
+        .unwrap();
+    assert!(giant.decided.bodied && giant.decided.parted && giant.subject.parted);
+    let pools = fine
         .records
         .iter()
-        .find(|r| r.subject.place_id == falls_id)
-        .expect("inherited waterfall preserved");
-    assert!((kept.subject.locus_point()[0] - 5_150.).abs() < 1.);
-    assert!((kept.subject.locus_point()[1] - (-340.)).abs() < 1.);
+        .filter(|r| {
+            r.subject.relations.contains(&SemanticRelation::PartOf {
+                whole: giant.subject.place_id,
+            })
+        })
+        .count();
+    assert_eq!(pools, 2);
+    // The least spring the finer map shows is too small for a body there.
+    let least = fine_springs
+        .iter()
+        .min_by(|a, b| a.subject.domain.power.total_cmp(&b.subject.domain.power))
+        .unwrap();
+    assert!(least.subject.roles.body.is_none() && !least.subject.parted);
+}
+
+#[test]
+fn neighbouring_maps_agree_on_who_is_where_and_the_budget_is_spent_once() {
+    let k = NativeGeos::new(0.01).unwrap();
+    let family = Springs {
+        road: road(),
+        evidence: vec![spring_line("warm-road", 100., 0.25)],
+    };
+    let world = resolve(&family, &k, map_of(WHOLE_ROAD, 2_000.), None, Vec::new()).unwrap();
+    let heir = Springs {
+        road: road(),
+        evidence: Vec::new(),
+    };
+    let west = Bounds(-1_000., -5_000., 50_000., 5_000.);
+    let east = Bounds(50_000., -5_000., 101_000., 5_000.);
+    let mut seen = std::collections::BTreeMap::new();
+    let mut spent = 0.;
+    for frame in [west, east] {
+        let region = resolve(&heir, &k, map_of(frame, 200.), Some(&world.set), Vec::new()).unwrap();
+        for spring in springs(&region.records) {
+            let first = seen
+                .insert(spring.subject.place_id, spring.subject.locus_point())
+                .is_none();
+            assert!(first, "a spring stands on one region's ground only");
+            spent += spring.subject.domain.power;
+        }
+    }
+    assert!(seen.len() > springs(&world.records).len());
     assert!(
-        out.records
-            .iter()
-            .filter(|r| r.subject.kind == "waterfall")
-            .count()
-            == 2
+        spent <= 100. + 1e-9,
+        "members took {spent} of a budget of 100"
     );
-    assert_eq!(out.distribution_remainders, vec![(belt_id, 62.)]);
+    assert!(spent > 50., "a fine map has spent most of the budget");
+}
+
+#[test]
+fn the_same_budget_resolves_differently_by_the_populations_character() {
+    let k = NativeGeos::new(0.01).unwrap();
+    let greatest_of = |concentration: f64| {
+        let family = Springs {
+            road: road(),
+            evidence: vec![spring_line("warm-road", 100., concentration)],
+        };
+        let map = resolve(&family, &k, map_of(WHOLE_ROAD, 200.), None, Vec::new()).unwrap();
+        let found = springs(&map.records);
+        let greatest = found
+            .iter()
+            .map(|r| r.subject.domain.power)
+            .fold(0., f64::max);
+        (greatest, found.len())
+    };
+    let (one_giant, few) = greatest_of(0.85);
+    let (many_alike, many) = greatest_of(0.05);
+    assert!(
+        one_giant > 3. * many_alike,
+        "{one_giant} against {many_alike}"
+    );
+    assert!(many > few, "{many} alike against {few} unequal");
+}
+
+#[test]
+fn a_known_giant_is_counted_first_and_an_inherited_population_is_not_opened_again() {
+    let k = NativeGeos::new(0.01).unwrap();
+    let giant = Subject::new(
+        Id::from_name("old-faithful"),
+        "spring",
+        Geometry::Point {
+            coordinates: Position::XY([40_000., 0.]),
+        },
+        TestDomain { power: 60. },
+    )
+    .with_sizes(Sizes::of_extent(2_400.).with_renown(24_000.));
+    let family = Springs {
+        road: road(),
+        evidence: vec![spring_line("warm-road", 100., 0.4)],
+    };
+    let world = resolve(&family, &k, map_of(WHOLE_ROAD, 200.), None, vec![giant]).unwrap();
+    let line = world
+        .records
+        .iter()
+        .find(|r| r.subject.is_open())
+        .expect("the population is held open");
+    let held = line.subject.roles.population.as_ref().unwrap();
+    assert_eq!(held.claimed, 60.);
+    let drawn: f64 = springs(&world.records)
+        .iter()
+        .filter(|r| r.subject.place_id != Id::from_name("old-faithful"))
+        .map(|r| r.subject.domain.power)
+        .sum();
+    assert!(
+        drawn > 0. && drawn <= 40. + 1e-9,
+        "members took {drawn} of the 40 left"
+    );
+
+    // A finer map sees the same warm road and reports it under its own name. The inherited
+    // population already holds that ground, so nothing is opened and no second budget is spent.
+    let again = Springs {
+        road: road(),
+        evidence: vec![spring_line("warm-road-as-the-region-sees-it", 100., 0.4)],
+    };
+    let region = resolve(
+        &again,
+        &k,
+        map_of(WHOLE_ROAD, 100.),
+        Some(&world.set),
+        Vec::new(),
+    )
+    .unwrap();
+    let open = region
+        .records
+        .iter()
+        .filter(|r| r.subject.is_open())
+        .count();
+    assert_eq!(open, 1);
+    let all: f64 = springs(&region.records)
+        .iter()
+        .map(|r| r.subject.domain.power)
+        .sum();
+    assert!(
+        all <= 100. + 1e-9,
+        "the road holds {all} of a budget of 100"
+    );
+}
+
+#[test]
+fn an_effect_with_its_own_outline_is_felt_only_inside_it() {
+    let k = NativeGeos::new(0.01).unwrap();
+    let downwind = atlas_map::regions::rectangle(Bounds(0., -200., 3_000., 200.));
+    let falls = Presence {
+        place_id: Id::from_name("falls"),
+        family: FamilyKey::Cascades,
+        kind: "waterfall".into(),
+        at: [0., 0.],
+        body: Some(atlas_map::regions::rectangle(Bounds(-50., -50., 50., 50.))),
+        effects: vec![
+            Effect::new(EffectMedium::Spray, [0., 0.], 3_000., 1.).with_footprint(downwind)
+        ],
+    };
+    let seen = Presences::gather([vec![falls]]);
+    let spray = |p| {
+        seen.strongest(&k, EffectMedium::Spray, p)
+            .unwrap()
+            .map(|(_, s)| s)
+    };
+    let near = spray([500., 0.]).expect("spray is felt downwind");
+    let far = spray([2_500., 0.]).expect("spray is felt downwind");
+    assert!(near > far && far > 0.);
+    assert_eq!(
+        spray([-500., 0.]),
+        None,
+        "upwind lies within reach but outside the outline"
+    );
+    assert_eq!(spray([500., 900.]), None);
+    assert_eq!(seen.occupying(&k, [10., 10.]).unwrap().len(), 1);
+    assert!(seen.occupying(&k, [500., 0.]).unwrap().is_empty());
 }
 
 #[test]
@@ -341,28 +623,6 @@ fn organizers_and_shapers_satisfy_core_geometric_contracts() {
         );
         prev_h = h.min(prev_h);
     }
-
-    let baked_edifice = sculpt_edifice_form(&EdificeProfile {
-        id: Id::from_name("baked-volcano"),
-        center: [0., 0.],
-        kind: Shape::Volcano,
-        radius_m: 8_000.,
-        elongation: 1.1,
-        height_m: 2_200.,
-        bearing_rad: 0.,
-        asymmetry: 0.,
-        flat_floor_share: 0.1,
-        wall_steepness: 0.6,
-        polarity: 1.0,
-        last_eruption_years: 500.,
-        pinned: false,
-        parent_baked: true,
-    })
-    .unwrap();
-    assert!(
-        baked_edifice.is_none(),
-        "parent_baked volcano must not re-apply macro relief over BakedParent"
-    );
 }
 
 #[test]

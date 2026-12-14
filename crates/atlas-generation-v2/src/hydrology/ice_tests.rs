@@ -20,7 +20,7 @@ fn domain<'a>(k: &'a NativeGeos, site: impl Fn(Point) -> Site + 'a) -> Domain<'a
         coast_distance: None,
         bed_height: None,
         fine_height: None,
-        volcanic_thermal: None,
+        presences: Default::default(),
         sample: Box::new(move |p| Ok(site(p))),
     }
 }
@@ -284,7 +284,7 @@ fn regional_ice_preserves_parent_reshaping_and_classifies_by_physical_area() {
         coast_distance: None,
         bed_height: None,
         fine_height: None,
-        volcanic_thermal: None,
+        presences: Default::default(),
         sample: Box::new(|p| {
             let r = (p[0] - 50_000.).hypot(p[1] - 50_000.);
             let h = 2_800. * (-(r / 12_000.).powi(2)).exp();

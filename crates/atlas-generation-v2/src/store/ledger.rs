@@ -203,8 +203,9 @@ pub fn copy_revision(
             let bytes = source.get(&stored.pack.key)?;
             target.put(&stored.pack.key, &bytes)?;
         }
-        for suffix in [".cascades", ".volcanics"] {
-            let sidecar = format!("{}{suffix}", stored.pack.key);
+        // Every family's set travels with the product it is stored beside.
+        for family in crate::resolution::FamilyKey::ALL {
+            let sidecar = family.side_key(&stored.pack.key);
             if !target.exists(&sidecar)? && source.exists(&sidecar)? {
                 let bytes = source.get(&sidecar)?;
                 target.put(&sidecar, &bytes)?;

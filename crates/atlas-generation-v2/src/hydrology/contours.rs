@@ -809,7 +809,7 @@ mod tests {
                 coast_distance: None,
                 bed_height: None,
                 fine_height: None,
-                volcanic_thermal: None,
+                presences: Default::default(),
                 protected: vec![],
             };
             let m = crate::hydrology::mesh::Mesh::sample(&d, 11).unwrap();
@@ -866,7 +866,7 @@ mod tests {
             coast_distance: None,
             bed_height: None,
             fine_height: None,
-            volcanic_thermal: None,
+            presences: Default::default(),
             protected: vec![],
         };
         let mm = crate::hydrology::mesh::Mesh::sample(&dm, 12).unwrap();
@@ -919,7 +919,7 @@ mod tests {
             coast_distance: None,
             bed_height: None,
             fine_height: None,
-            volcanic_thermal: None,
+            presences: Default::default(),
             protected: vec![],
         };
         let mr = crate::hydrology::mesh::Mesh::sample(&dr, 13).unwrap();
