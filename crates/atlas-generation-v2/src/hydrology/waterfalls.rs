@@ -780,9 +780,12 @@ pub struct CascadeDomain {
 /// The kind an open steep stretch is held as. It is never published: a map shows its members.
 const STEEP_STRETCH: &str = "steep-stretch";
 /// The bed slope a river of one cubic metre a second carries at grade, and how fast that slope
-/// falls as the river grows: a brook runs steep without falling, a great river does not.
-const GRADED_SLOPE_AT_UNIT_FLOW: f64 = 0.12;
-const GRADED_SLOPE_FALLOFF: f64 = 0.5;
+/// falls as the river grows: a brook of a tenth of a cubic metre runs at five in a hundred
+/// without falling, a river of a hundred and forty at a quarter of one in a hundred. This is
+/// the slope the ordinary river of each flow carries, so the steeper half of rivers hold some
+/// descent beyond it and the steep tenth hold most of what they fall.
+const GRADED_SLOPE_AT_UNIT_FLOW: f64 = 0.02;
+const GRADED_SLOPE_FALLOFF: f64 = 0.4;
 /// A steep river steps down about once every this many of its own widths, so the usual cascade
 /// spends the descent beyond grade the river makes over that run: a few metres, with a rare
 /// great fall among them.
@@ -799,9 +802,10 @@ const CLUSTERING_BY_HARDNESS: Span = Span::new(0.10, 0.70);
 /// its brink, its pool and the head of its gorge.
 const EXTENT_PER_DROP: f64 = 2.0;
 /// A fall is the notable thing of its kind this many times its own extent away for each metre it
-/// drops, so a great fall on a great river is known across a country and a ledge on a brook
-/// only beside it.
-const RENOWN_PER_DROP_M: f64 = 0.5;
+/// drops. A two-metre step on a brook is known across its own village, a five-metre fall on
+/// a stream across its town, a thirty-metre fall on a river across its country, and fifty
+/// metres over a great river across the world.
+const RENOWN_PER_DROP_M: f64 = 10.;
 /// The share of a cataract's drop one of its ledges takes, for the size of a ledge.
 const LEDGE_SHARE: f64 = 0.25;
 /// How much a site is favoured for each step of rock competence the river crosses there, hard
@@ -2122,13 +2126,110 @@ mod tests {
             .collect()
     }
 
+    /// A square sheet this far across.
+    fn sheet(across_m: f64) -> ScaleContext {
+        ScaleContext::from_sampling(
+            Bounds(0., 0., across_m, across_m),
+            across_m / 200.,
+            1,
+            false,
+            true,
+        )
+    }
+
+    const VILLAGE_M: f64 = 5_000.;
+    const TOWN_M: f64 = 28_000.;
+    const PROVINCE_M: f64 = 160_000.;
+    const COUNTRY_M: f64 = 800_000.;
+    const WORLD_M: f64 = 3_000_000.;
+
+    /// Each fall is named on sheets up to the one its renown reaches across, and on no broader
+    /// one: the sizes a cartographer would mark at each scale.
+    #[test]
+    fn a_sheet_names_the_falls_known_across_a_good_part_of_it() {
+        // Drop, river width, the broadest sheet that names it, the next sheet, which does not.
+        let ladder = [
+            (2., 3., VILLAGE_M, TOWN_M),
+            (5., 5., TOWN_M, PROVINCE_M),
+            (12., 7., PROVINCE_M, COUNTRY_M),
+            (30., 25., COUNTRY_M, WORLD_M),
+        ];
+        for (drop_m, width_m, named_on, not_on) in ladder {
+            let renown_m = cascade_sizes(drop_m, width_m).renown_m;
+            assert!(
+                sheet(named_on).notes_renown(renown_m),
+                "a {drop_m} m fall on a {width_m} m river is known {renown_m:.0} m off, too \
+                 little for a sheet {named_on} m across"
+            );
+            assert!(
+                !sheet(not_on).notes_renown(renown_m),
+                "a {drop_m} m fall on a {width_m} m river is known {renown_m:.0} m off, enough \
+                 for a sheet {not_on} m across"
+            );
+        }
+        assert!(
+            sheet(WORLD_M).notes_renown(cascade_sizes(50., 100.).renown_m),
+            "fifty metres over a great river is on the map of the world"
+        );
+    }
+
+    /// The ordinary river of each map scale runs near grade and holds little descent to spend;
+    /// the steep tenth holds a budget. Each row is the flow of the median river a kept map of
+    /// that scale carries, with the median gradient and the gradient of the steep tenth.
+    #[test]
+    fn the_steep_rivers_of_every_map_scale_hold_descent_and_the_ordinary_river_little() {
+        // Flow in cubic metres a second, median gradient, gradient of the steep tenth.
+        let rivers = [
+            ("world", 139., 0.0018, 0.0064),
+            ("country", 16.4, 0.0070, 0.0218),
+            ("province", 1.0, 0.0188, 0.0671),
+            ("town", 0.098, 0.0358, 0.0694),
+        ];
+        for (scale, runoff_m3_s, ordinary, steep) in rivers {
+            let graded = graded_slope(runoff_m3_s);
+            assert!(
+                steep > 1.25 * graded,
+                "the steep rivers of a {scale} map fall at {steep} against {graded:.4} at grade"
+            );
+            assert!(
+                ordinary < 1.25 * graded,
+                "the ordinary river of a {scale} map falls at {ordinary} against {graded:.4} at grade"
+            );
+        }
+    }
+
+    /// The usual step of a river is not a feature of a map of that river's own scale. The widths
+    /// and gradients are the median and the steep tenth of the rivers each kept map carries.
+    #[test]
+    fn the_usual_step_of_a_river_is_not_named_on_a_sheet_of_its_own_scale() {
+        // Sheet, river width, river gradient.
+        let rivers = [
+            (WORLD_M, 31., 0.0018),
+            (WORLD_M, 66., 0.0064),
+            (COUNTRY_M, 12., 0.0070),
+            (COUNTRY_M, 26., 0.0218),
+            (PROVINCE_M, 3.2, 0.0188),
+            (PROVINCE_M, 7.1, 0.0671),
+            (TOWN_M, 1.1, 0.0358),
+            (TOWN_M, 2.5, 0.0694),
+        ];
+        for (across_m, width_m, gradient) in rivers {
+            let step_m = gradient * CASCADE_SPACING_WIDTHS * width_m;
+            let renown_m = cascade_sizes(step_m, width_m).renown_m;
+            assert!(
+                !sheet(across_m).notes_renown(renown_m),
+                "a {step_m:.1} m step on a {width_m} m river is named on a sheet {across_m} m across"
+            );
+        }
+    }
+
     #[test]
     fn a_steep_river_holds_a_descent_budget_that_finer_maps_spend_on_several_cascades() {
         let k = NativeGeos::new(0.01).unwrap();
         let river = Id::from_name("long-descent");
         // Sixty kilometres falling evenly at 1.5%: no break anywhere in the bed to find.
         let bed = |pt: Point| 1_000. - 0.015 * pt[0] + 0.3 * pt[1].abs();
-        let reach = || test_reach(river, vec![[0., 0.], [60_000., 0.]], 120., false);
+        let reach = || test_reach(river, vec![[0., 0.], [60_000., 0.]], 30., false);
         let resolved = |frame: Bounds, spacing: f64, parent: Option<&WaterNetwork>| {
             let dom = ground(&k, (frame, spacing, Detail::Region), bed, Rock::Sandstone);
             let mut net = WaterNetwork {
@@ -2154,10 +2255,10 @@ mod tests {
                 .collect()
         };
 
-        // On a map of the country the river crosses it is only steep.
+        // On the sheet of the country the river crosses it is only steep.
         let country = resolved(
-            Bounds(-120_000., -150_000., 180_000., 150_000.),
-            2_000.,
+            Bounds(-370_000., -400_000., 430_000., 400_000.),
+            4_000.,
             None,
         );
         let held = country.cascades.all().unwrap();
@@ -2178,21 +2279,21 @@ mod tests {
         );
         assert!(
             falls_of(&country).is_empty() && cascades_of(&country).is_empty(),
-            "a river that is only steep carries no fall on a map of its country"
+            "a river that is only steep carries no fall on the sheet of its country"
         );
 
-        // A map of the river's own valley inherits the stretch and spends its descent.
-        let valley = resolved(Bounds(0., -4_000., 60_000., 4_000.), 250., Some(&country));
-        let valley_falls = falls_of(&valley);
+        // The sheet of the river's own district inherits the stretch and spends its descent.
+        let district = resolved(Bounds(0., -30_000., 60_000., 30_000.), 300., Some(&country));
+        let district_falls = falls_of(&district);
         assert!(
-            valley_falls.len() >= 2,
-            "one river holds several cascades on the map of its valley: {}",
-            valley_falls.len()
+            district_falls.len() >= 2,
+            "one river holds several cascades on the sheet of its district: {}",
+            district_falls.len()
         );
-        assert_eq!(cascades_of(&valley).len(), valley_falls.len());
-        let valley_held = valley.cascades.all().unwrap();
-        assert_eq!(valley_held.iter().filter(|s| s.is_open()).count(), 1);
-        let greatest = valley_falls
+        assert_eq!(cascades_of(&district).len(), district_falls.len());
+        let district_held = district.cascades.all().unwrap();
+        assert_eq!(district_held.iter().filter(|s| s.is_open()).count(), 1);
+        let greatest = district_falls
             .iter()
             .map(|s| s.domain.drop_m)
             .fold(0., f64::max);
@@ -2201,25 +2302,32 @@ mod tests {
             "no one cascade takes the river's descent: {greatest:.0} m of {budget:.0} m"
         );
 
-        // A map of one gorge of the valley keeps the valley's cascades and adds lesser ones.
-        let gorge_frame = Bounds(20_000., -1_000., 30_000., 1_000.);
-        let gorge = resolved(gorge_frame, 40., Some(&valley));
-        let on_gorge = |falls: &[Subject<CascadeDomain>]| -> Vec<Subject<CascadeDomain>> {
+        // The sheet of a town on the river keeps the district's cascades and adds lesser ones,
+        // and still marks only those that stand apart on it, not every step of the river.
+        let town_frame = Bounds(20_000., -10_000., 40_000., 10_000.);
+        let town = resolved(town_frame, 100., Some(&district));
+        let in_town = |falls: &[Subject<CascadeDomain>]| -> Vec<Subject<CascadeDomain>> {
             falls
                 .iter()
-                .filter(|s| crate::spatial::contains(gorge_frame, s.locus_point()))
+                .filter(|s| crate::spatial::contains(town_frame, s.locus_point()))
                 .cloned()
                 .collect()
         };
-        let before = on_gorge(&valley_falls);
-        let after = on_gorge(&falls_of(&gorge));
+        let before = in_town(&district_falls);
+        let after = in_town(&falls_of(&town));
         assert!(
             after.len() > before.len(),
-            "the gorge map holds {} cascades against {} on the valley map",
+            "the town's sheet holds {} cascades against {} there on the district's",
             after.len(),
             before.len()
         );
-        let spent: f64 = falls_of(&gorge).iter().map(|s| s.domain.drop_m).sum();
+        let steps = 20_000. / (CASCADE_SPACING_WIDTHS * 30.);
+        assert!(
+            (after.len() as f64) < 0.7 * steps,
+            "the town's sheet marks {} of the river's {steps:.0} steps across it",
+            after.len()
+        );
+        let spent: f64 = falls_of(&town).iter().map(|s| s.domain.drop_m).sum();
         assert!(
             spent <= budget + 1e-6,
             "cascades drop {spent:.0} m of {budget:.0} m"
@@ -2228,7 +2336,7 @@ mod tests {
             let is = after
                 .iter()
                 .find(|s| s.place_id == was.place_id)
-                .expect("a cascade the valley map placed is still there");
+                .expect("a cascade the district's sheet placed is still there");
             let moved = (is.locus_point()[0] - was.locus_point()[0]).abs();
             assert!(moved <= was.slack_m(), "moved {moved:.0} m");
             assert_eq!(is.kind, was.kind);

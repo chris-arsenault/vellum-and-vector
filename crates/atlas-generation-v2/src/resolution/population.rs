@@ -7,8 +7,9 @@
 //!
 //! The support holds one member for each of its spacings, so the usual member is the budget
 //! divided among them: a longer river holds more falls, not taller ones. Members come largest
-//! first. A coarse map establishes the few it can note and stops at the first it cannot; a
-//! finer map walks the same sequence further. The greatest member of a larger population is
+//! first, and each stands out over the run of the support no greater member is expected in.
+//! A coarse map establishes the few it can note and stops at the first it cannot; a finer map
+//! walks the same sequence further. The greatest member of a larger population is
 //! greater, as the tallest of a larger crowd is taller, and never more than the budget.
 use super::container::Population;
 use crate::chance::Chance;
@@ -43,6 +44,10 @@ pub struct Drawn {
     pub id: Id,
     /// Its share of the budget, in the family's measure.
     pub magnitude: f64,
+    /// How far it stands out among its own: the run of the support over which no greater member
+    /// of the population is expected. The tenth greatest of a river's falls is the greatest
+    /// over about a tenth of the river, however tall the falls are.
+    pub standing_m: f64,
     /// Roughly where it is: a place on the support that a map settles within the population's
     /// spacing.
     pub nominal: Point,
@@ -127,6 +132,16 @@ impl Support {
             Self::Ground { area_m2, .. } => area_m2 / (spacing * spacing),
         };
         count.max(1.)
+    }
+
+    /// The run of the support over which a member stands alone, when this share of the
+    /// population's members exceed it.
+    fn standing_m(&self, spacing_m: f64, exceeded: f64) -> f64 {
+        let exceeded = exceeded.max(f64::MIN_POSITIVE);
+        match self {
+            Self::Lines { .. } => spacing_m / exceeded,
+            Self::Ground { .. } => spacing_m / exceeded.sqrt(),
+        }
     }
 
     /// How many groups of bunched members the support holds.
@@ -321,6 +336,7 @@ impl Sequence {
             number,
             id: member_id(self.population, number),
             magnitude,
+            standing_m: self.support.standing_m(self.spacing_m, exceeded),
             nominal,
         }))
     }

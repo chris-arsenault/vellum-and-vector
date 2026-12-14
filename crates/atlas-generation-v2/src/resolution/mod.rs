@@ -14,7 +14,8 @@
 //! A [`Population`]'s members are one fixed sequence, greatest first. Its support holds one
 //! member for each of its spacings, so give a population the physical distance between
 //! neighbouring members: the usual member is the budget divided among them, whatever ground the
-//! population happens to cover.
+//! population happens to cover. A member is known no further than it stands out among its own,
+//! so a sheet marks only the members that stand apart on it.
 //!
 //! ## Adding a family
 //!

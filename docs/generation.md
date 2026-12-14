@@ -901,7 +901,9 @@ guide to adding a family.
   usual member is the budget divided among them: a longer river holds more falls, not
   taller ones. The members are one fixed sequence, greatest first, drawn from the
   population's identity. Every map that notes a member finds the same member, of the
-  same size, near the same place, and a budget is spent once.
+  same size, near the same place, and a budget is spent once. A member is known no
+  further than it stands out among its own, so a sheet marks only the members that stand
+  apart on it.
 - **Families.** A family tells the library where its kind occurs, where a member can
   sit, what a member is, what ground it covers, what parts it has and what it does to
   the ground around it. The families are the `FAMILIES` catalogue.

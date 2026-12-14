@@ -67,8 +67,11 @@ how its kind behaves.
    unequal the members are is the population's character. Member _n_ has its identity,
    its size and its drawn position from the population's own identity, never from the
    map. Any map that notes a member finds the same member, of the same size, near the
-   same place. A coarse map establishes the great members and stops at the first it does
-   not note; neighbouring maps agree; the budget is spent once.
+   same place. A member is known no further than it stands out among its own: the tenth
+   greatest of a river's falls is the greatest over about a tenth of the river. A sheet
+   therefore marks only the members that stand apart on it, however large each is. A
+   coarse map establishes the great members and stops at the first it does not note;
+   neighbouring maps agree; the budget is spent once.
 4. **A family is a contract** (`Family`): the populations a map has evidence for, the
    sizes of a member, the sites a member can sit on, the member itself, its body, its
    parts, its effects and their outlines, and what an individual costs its population.

@@ -95,6 +95,8 @@ const SPRING_RENOWN_PER_FLOW: f64 = 400.;
 const SPRING_STATION_M: f64 = 250.;
 /// A spring's two pools are each this share of it across, and known this share as far.
 const SPRING_POOL_SHARE: f64 = 0.25;
+/// A flow great enough that a spring of it is known across the sheet of the country.
+const WELL_KNOWN_FLOW: f64 = 8.;
 
 fn road() -> Geometry {
     Geometry::LineString {
@@ -425,6 +427,50 @@ fn a_longer_support_holds_more_members_not_greater_ones() {
         "{} against {}",
         mean(&long),
         mean(&short)
+    );
+}
+
+/// A sheet marks the members that stand apart on it, however far each is known: a road of a
+/// hundred springs, every one known across the country, shows the greatest of each run of it.
+#[test]
+fn a_sheet_marks_only_the_members_that_stand_apart_on_it() {
+    let k = NativeGeos::new(0.01).unwrap();
+    // A hundred springs a kilometre apart and alike.
+    let family = Springs {
+        road: road(),
+        evidence: vec![Opening {
+            id: Id::from_name("famous-road"),
+            kind: "spring-line".into(),
+            population: Population::new(road(), 100. * WELL_KNOWN_FLOW, 1_000.)
+                .with_character(0.05, 0.),
+            anchor: CarrierAnchor::Free,
+            domain: TestDomain {
+                power: 100. * WELL_KNOWN_FLOW,
+            },
+        }],
+    };
+    let town = Bounds(40_000., -12_500., 65_000., 12_500.);
+    let marked = |frame: Bounds| {
+        let map = resolve(&family, &k, map_of(frame, 200.), None, Vec::new()).unwrap();
+        let all = springs(&map.records);
+        let in_town = all
+            .iter()
+            .filter(|r| crate::spatial::contains(town, r.subject.locus_point()))
+            .count();
+        (all.len(), in_town)
+    };
+    // The country sheet is a hundred kilometres across, so a spring must stand alone over two
+    // kilometres of the road to be marked on it, and about half of them do.
+    let (on_country, of_them_in_town) = marked(COUNTRY);
+    assert!(
+        (25..=75).contains(&on_country),
+        "{on_country} of a hundred springs on the sheet of the country"
+    );
+    // On the sheet of a town a quarter as broad, each spring stands apart.
+    let (_, on_town) = marked(town);
+    assert!(
+        2 * on_town > 3 * of_them_in_town,
+        "{on_town} on the sheet of the town against {of_them_in_town} there on the country's"
     );
 }
 

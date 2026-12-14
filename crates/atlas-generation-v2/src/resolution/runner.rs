@@ -499,10 +499,11 @@ impl<F: Family> Step<'_, F> {
             };
             let mut sequence = Sequence::of(self.kernel, whole.place_id, population)?;
             while let Some(drawn) = sequence.next_member()? {
-                // Members come largest first and a larger member is known further, so once
-                // one is not noted on this map none after it is.
+                // A member is known no further than it stands out among its own. Members come
+                // largest first, a larger member is known further and stands out further, so
+                // once one is not noted on this map none after it is.
                 let sizes = self.family.sizes(&whole, drawn.magnitude);
-                if !notes(self.scale, sizes.renown_m) {
+                if !notes(self.scale, sizes.renown_m.min(drawn.standing_m)) {
                     break;
                 }
                 if self.by_id.contains_key(&drawn.id) || !contains(frame, drawn.nominal) {
@@ -528,7 +529,7 @@ impl<F: Family> Step<'_, F> {
                     .member(drawn.id, &whole, drawn.magnitude, &site)?;
                 // The form it took may make it less notable than its share promised, or need
                 // more ground than the site has clear of its neighbours.
-                if !notes(self.scale, member.sizes.renown_m)
+                if !notes(self.scale, member.sizes.renown_m.min(drawn.standing_m))
                     || self.occupied.blocks_other(
                         drawn.id,
                         member.at,

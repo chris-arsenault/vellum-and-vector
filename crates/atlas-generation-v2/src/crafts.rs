@@ -497,6 +497,19 @@ fn gather_local_anchors(
     Ok(candidates)
 }
 
+/// The evidence a craft's formations weigh, where the craft declares that it reads it. Wind,
+/// water and ice each bear on some crafts' formations only, and a craft that does not read one
+/// weighs its sites without it.
+fn declared<'a, T: crate::geography::Owned + 'static>(
+    up: &crate::geography::Upstream<'a>,
+) -> Result<Option<&'a T>, String> {
+    if up.reads(T::ID) {
+        up.optional::<T>()
+    } else {
+        Ok(None)
+    }
+}
+
 /// Discover localized regional/local magical formations from `LOCAL_MAGIC_SITES`, anchored
 /// strictly on real landforms, hydrology, ice, faults, and coasts, and carved into organic
 /// terrain-hugging geometries (corridors, valley seeps, wind plumes, elevation contours, or
@@ -514,9 +527,9 @@ fn discover_local_sites(
     let k = d.kernel;
     let span_m = crate::spatial::span(d.bounds);
     let min_sep = (span_m * 0.14).max(ground.mesh_m() * 2.5);
-    let wind = up.optional::<crate::climate::Wind>()?;
-    let water = up.optional::<crate::hydrology::WaterNetwork>()?;
-    let ice = up.optional::<crate::hydrology::IceGeography>()?;
+    let wind = declared::<crate::climate::Wind>(up)?;
+    let water = declared::<crate::hydrology::WaterNetwork>(up)?;
+    let ice = declared::<crate::hydrology::IceGeography>(up)?;
     let magic = Magic::read(up)?;
     let faults: Vec<Geometry> = terrain
         .structure
@@ -1629,6 +1642,43 @@ craft_owners! {
     GreenwoodCraft => Greenwood,
     VeilCraft => Veil,
     HallowedCraft => Hallowed,
+}
+
+#[cfg(test)]
+mod local_site_tests {
+    use super::*;
+    use crate::geography::{Owned, Upstream};
+
+    /// Local formations run for every craft on every map finer than the world, and weigh wind,
+    /// water and ice only where the craft reads them: none of the three may stop a craft that
+    /// does not declare it.
+    #[test]
+    fn a_craft_weighs_its_local_sites_without_evidence_it_does_not_read() {
+        let crafts = [
+            FireCraft::ID,
+            AuroraCraft::ID,
+            PressureCraft::ID,
+            SaltCraft::ID,
+            BarrowCraft::ID,
+            GreenwoodCraft::ID,
+            VeilCraft::ID,
+            HallowedCraft::ID,
+        ];
+        for craft in crafts {
+            let up = Upstream::of(craft);
+            // Nothing is supplied, so a craft that reads one finds none and one that does not
+            // is not asked: either way no error.
+            let wind = declared::<crate::climate::Wind>(&up).map(|found| found.is_some());
+            let water = declared::<crate::hydrology::WaterNetwork>(&up).map(|f| f.is_some());
+            let ice = declared::<crate::hydrology::IceGeography>(&up).map(|f| f.is_some());
+            assert_eq!(
+                (wind, water, ice),
+                (Ok(false), Ok(false), Ok(false)),
+                "{}",
+                craft.owner()
+            );
+        }
+    }
 }
 
 #[cfg(test)]
