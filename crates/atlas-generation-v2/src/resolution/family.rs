@@ -1,12 +1,13 @@
-//! The contract a family of features fills in, and the catalogue that names every family.
+//! Domain contract (`Family`) for progressive geographic resolution (Essay §§02–06), and the
+//! [`FAMILIES`] catalogue registered with `atlas-host`.
 //!
-//! A family says *how*: where its kind occurs, where a member can sit, what a member is, what
-//! ground it covers, what parts it has and what it does to the ground around it. It never says
-//! *when*. [`super::resolve`] compares the sizes a family reports with what the map notes and
-//! draws, and calls the family only for the questions that map answers, so no family tests the
-//! scale, scans for finished features or matches them against inherited ones.
+//! A `Family` defines *how* its geographic phenomenon behaves — what aggregate [`Distribution`]s
+//! exist, where occurrences [`Family::localize`], how an established subject [`Family::articulate`]s
+//! its occupied [`Body`] and physical `Ground` work, how a complex [`Family::decompose`]s into
+//! `PartOf` constituents, and what [`Effect`]s it [`Family::effects`] manifests.
+//! [`super::resolve`] owns *when* each operation runs against `ScaleContext`.
 use super::container::{
-    Body, CarrierAnchor, CourseStretch, Effect, Population, Salience, Sizes, Subject, SubjectSet,
+    Body, CarrierAnchor, CourseStretch, Distribution, Effect, Radii, Salience, Subject, SubjectSet,
 };
 use crate::{scale::ScaleContext, spatial::Point, store::ByteStore};
 use atlas_catalogue::{Catalogue, CatalogueItem, CatalogueKey, Closed, Entry};
@@ -15,41 +16,40 @@ use schemars::JsonSchema;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::sync::Arc;
 
-/// A family of features resolved through [`super::resolve`].
+/// Registered multiscale feature family resolved through [`super::resolve`].
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
 #[serde(rename_all = "kebab-case")]
 pub enum FamilyKey {
-    /// Waterfalls, cataracts and rapids on a river's steep stretches.
+    /// Cataract systems, waterfalls, divided arms, and rapids localized from river descent.
     Cascades,
-    /// Volcanic centres, their calderas, craters and flank vents on a belt.
+    /// Volcanic edifices, calderas, summit craters, and fissure vents localized from active belts.
     Volcanics,
 }
 
-/// One family of [`FAMILIES`].
+/// Catalogue facts for one [`FamilyKey`] in [`FAMILIES`].
 #[derive(Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct FamilyFacts {
     #[serde(flatten)]
     pub entry: Entry<FamilyKey>,
-    /// What a population of the family counts its budget in.
+    /// Physical unit in which an aggregate [`Distribution`] measures abundance.
     pub measure: &'static str,
 }
 
 impl FamilyKey {
     pub const ALL: [Self; 2] = [Self::Cascades, Self::Volcanics];
 
-    /// The key under which the family's subjects are stored beside the product that holds them.
     pub fn side_key(self, product_key: &str) -> String {
         format!("{product_key}.{}", self.item().id())
     }
 }
+
 impl<D> SubjectSet<D>
 where
     D: Clone + Serialize + DeserializeOwned + Send + Sync + 'static,
 {
-    /// Store a family's set beside the product that holds it. An empty set stores nothing.
     pub fn write_beside(
         &self,
         store: &dyn ByteStore,
@@ -62,8 +62,6 @@ where
         Ok(())
     }
 
-    /// The family's set stored beside a product, or an empty one where none was stored. With a
-    /// window, only what reaches into it is loaded.
     pub fn load_beside(
         store: Arc<dyn ByteStore>,
         family: FamilyKey,
@@ -78,6 +76,7 @@ where
         }
     }
 }
+
 impl CatalogueKey for FamilyKey {
     type Item = FamilyFacts;
     fn catalogue() -> &'static Catalogue<FamilyFacts> {
@@ -97,142 +96,144 @@ impl CatalogueItem for FamilyFacts {
     }
 }
 
-/// Every family of features the library resolves. A new family adds a row here and fills in
-/// [`Family`]; storage and the shared lookup follow the row.
+/// Catalogue of progressive-resolution feature families.
 pub static FAMILIES: Catalogue<FamilyFacts> = Catalogue {
     id: "featureFamilies",
     name: "Feature families",
-    about: "The families of features resolved across map scales by the resolution library.",
+    about: "Multiscale geographic feature families resolved through crate::resolution.",
     items: &[
         FamilyFacts {
             entry: Entry::new(FamilyKey::Cascades, "Cascades").about(
-                "Waterfalls, cataracts and rapids: where a river spends descent beyond what its bed would carry at grade.",
+                "Cataract systems, waterfalls, island-split arms, and rapids localized from river descent beyond grade.",
             ),
             measure: "metres of descent beyond grade",
         },
         FamilyFacts {
             entry: Entry::new(FamilyKey::Volcanics, "Volcanics").about(
-                "Volcanic centres along a belt's fractures, with their calderas, craters and flank vents.",
+                "Volcanic edifices, calderas, summit craters, and flank fissure vents localized across active provinces.",
             ),
             measure: "square kilometres of ground under edifices",
         },
     ],
 };
 
-/// A population a map has evidence for: a stretch, belt or ground where the family's kind occurs
-/// and that no coarser map held. The library discounts what an inherited population already
-/// covers and counts known individuals on the support into [`Population::claimed`].
+/// Aggregate [`Distribution`] evidence discovered on a map (`Potential` / `Distribution`, Essay §02).
 #[derive(Clone, Debug)]
-pub struct Opening<D> {
-    /// The population's identity, the same whenever the same map is made again: derive it from
-    /// what causes the population (a reach, a province), never from a map's stored identity.
+pub struct DistributionSpec<D> {
+    /// Deterministic lineage identity derived from the physical host (reach, province), never
+    /// from a random map storage ID.
     pub id: Id,
     pub kind: String,
-    pub population: Population,
-    /// Where the population lies on a carrier, for one that follows a course.
+    pub distribution: Distribution,
     pub anchor: CarrierAnchor,
     pub domain: D,
 }
 
-/// A search for places a feature could sit.
+/// Spatial search context passed to [`Family::sites`] during `Localize` and `Settle`.
 pub struct Search<'a, D> {
-    /// The middle of the search: a member's nominal place, or where a coarser map left it.
     pub at: Point,
-    /// How far from the middle the place may be.
     pub within_m: f64,
-    /// The population the member is drawn from, for a member no map has yet placed.
-    pub population: Option<&'a Subject<D>>,
-    /// The individual being settled, for one a coarser map already holds.
-    pub individual: Option<&'a Subject<D>>,
+    pub distribution: Option<&'a Subject<D>>,
+    pub established: Option<&'a Subject<D>>,
 }
 
-/// A place a feature could sit, as the family's evidence weighs it.
+/// Candidate physical site offered by [`Family::sites`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Site {
     pub point: Point,
-    /// What the place is on: a fraction of a course, a flank of a host body, or open ground.
     pub anchor: CarrierAnchor,
-    /// How strongly the evidence favours the place. A family offers plain places as well as
-    /// favoured ones, so a feature can always be built somewhere in its search; nought or less
-    /// leaves a place out.
     pub weight: f64,
-    /// The direction the ground runs at the place — downstream, along the fracture — in radians.
     pub bearing_rad: f64,
 }
 
-/// An individual as its family makes it: a member of a population seated on a site, or a part of
-/// a whole.
+/// Newly localized or decomposed `Established` occurrence before `resolve` wraps it into a
+/// [`Subject`].
 #[derive(Clone, Debug)]
-pub struct Member<D> {
+pub struct Occurrence<D> {
     pub kind: String,
     pub at: Point,
     pub geometry: Geometry,
     pub anchor: CarrierAnchor,
     pub stretch: Option<CourseStretch>,
-    pub sizes: Sizes,
+    pub radii: Radii,
     pub salience: Salience,
     pub domain: D,
 }
 
-/// What a family supplies. Every method answers for one feature on the map the family was built
-/// for; the library decides which features to ask about.
-pub trait Family {
-    /// The family's own typed payload on a subject (ADR 0020).
-    type Domain: Clone + PartialEq + Serialize + DeserializeOwned + Send + Sync + 'static;
+/// Spatial [`Body`] and typed physical `Ground` deformation emitted once when [`super::resolve`]
+/// first articulates an `Established` subject (`Articulate`, Essay §04).
+pub struct Articulation<G> {
+    pub body: Option<Body>,
+    pub ground: Vec<G>,
+}
 
-    /// The family's row in [`FAMILIES`].
+impl<G> Default for Articulation<G> {
+    fn default() -> Self {
+        Self {
+            body: None,
+            ground: Vec::new(),
+        }
+    }
+}
+
+/// Progressive geographic resolution contract implemented by each domain family (Essay §§02–06).
+pub trait Family {
+    /// Typed domain payload stored on [`Subject::domain`] (ADR 0020).
+    type Domain: Clone + PartialEq + Serialize + DeserializeOwned + Send + Sync + 'static;
+    /// Typed physical ground or corridor deformation emitted once upon first articulation.
+    type Ground;
+
     const KEY: FamilyKey;
 
-    /// The populations this map has evidence for. Evidence is of a stretch or ground where the
-    /// kind occurs and of how much, never of a finished feature.
-    fn openings(&self, scale: ScaleContext) -> Result<Vec<Opening<Self::Domain>>, String>;
+    /// Aggregate [`Distribution`]s this map has physical evidence for.
+    fn distributions(
+        &self,
+        scale: ScaleContext,
+    ) -> Result<Vec<DistributionSpec<Self::Domain>>, String>;
 
-    /// The sizes of a member of `population` that takes `magnitude` of its budget, whatever site
-    /// it is later given. A larger magnitude must not give a smaller renown: members come
-    /// greatest first, and the library stops walking a population at the first member the map
-    /// does not note.
-    fn sizes(&self, population: &Subject<Self::Domain>, magnitude: f64) -> Sizes;
+    /// Physical [`Radii`] of an occurrence taking `magnitude` of `distribution`.
+    fn radii(&self, distribution: &Subject<Self::Domain>, magnitude: f64) -> Radii;
 
-    /// The places within the search where a feature could sit, each weighed by the evidence.
+    /// Eligible physical sites within `search`, weighted by local rock/network/course evidence.
     fn sites(&self, search: &Search<'_, Self::Domain>) -> Result<Vec<Site>, String>;
 
-    /// The member `id` of `population` that takes `magnitude` of its budget, seated on `site`.
-    /// What form it takes is the family's draw, keyed by the member's identity. The form may
-    /// make it less notable than [`Family::sizes`] said, or broader; a map that does not note
-    /// it as formed, or has no clear ground for it there, does not establish it.
-    fn member(
+    /// Localize occurrence `id` consuming `magnitude` of `distribution` onto `site` (`Localize`).
+    fn localize(
         &self,
         id: Id,
-        population: &Subject<Self::Domain>,
+        distribution: &Subject<Self::Domain>,
         magnitude: f64,
         site: &Site,
-    ) -> Result<Member<Self::Domain>, String>;
+    ) -> Result<Occurrence<Self::Domain>, String>;
 
-    /// Move an individual a coarser map placed onto the site this map settled it on. The library
-    /// has already set its place and its anchor to the site's; the family changes what else
-    /// follows the place — its geometry, and its anchor where it spans more than the site.
-    fn reseat(&self, individual: &mut Subject<Self::Domain>, site: &Site) -> Result<(), String>;
+    /// Update derived geometry/domain when an inherited subject settles onto a finer `site`.
+    fn settle(&self, subject: &mut Subject<Self::Domain>, site: &Site) -> Result<(), String>;
 
-    /// The ground the individual covers, asked once a map can draw its extent.
-    fn body(&self, individual: &Subject<Self::Domain>) -> Result<Option<Body>, String>;
-
-    /// The individual's parts, asked once a map notes a part. Each part is an individual with
-    /// sizes of its own, so a finer map gives it a body and parts in turn.
-    fn parts(&self, whole: &Subject<Self::Domain>) -> Result<Vec<Member<Self::Domain>>, String>;
-
-    /// What the individual does to the ground around it: each effect's medium, source, reach
-    /// and strength.
-    fn effects(&self, individual: &Subject<Self::Domain>) -> Result<Vec<Effect>, String>;
-
-    /// The ground one of the individual's effects covers, asked once a map can draw the effect's
-    /// reach. It lies within that reach of the effect's source and need not surround it.
-    fn outline(
+    /// Articulate local morphological composition, occupied [`Body`], and physical [`Self::Ground`]
+    /// deformation (`Articulate`). Called **once** on the first map whose fine mesh resolves
+    /// `subject.radii.extent_m`.
+    fn articulate(
         &self,
-        individual: &Subject<Self::Domain>,
+        subject: &mut Subject<Self::Domain>,
+    ) -> Result<Articulation<Self::Ground>, String>;
+
+    /// Decompose an established complex into addressable `PartOf` constituents (`Decompose`).
+    /// Called once a map's base sampling lattice resolves `subject.radii.constituent_m`.
+    fn decompose(
+        &self,
+        whole: &Subject<Self::Domain>,
+    ) -> Result<Vec<Occurrence<Self::Domain>>, String>;
+
+    /// Manifest cross-process environmental effects (`Manifest`: `Heat`, `Spray`).
+    fn effects(&self, subject: &Subject<Self::Domain>) -> Result<Vec<Effect>, String>;
+
+    /// Articulate an effect's non-circular footprint outline once `effect.reach_m` resolves.
+    fn effect_footprint(
+        &self,
+        subject: &Subject<Self::Domain>,
         effect: &Effect,
     ) -> Result<Option<Geometry>, String>;
 
-    /// How much of a population's budget an individual holds that no population's sequence made:
-    /// an authored feature, or one a coarser process already built.
-    fn cost(&self, individual: &Subject<Self::Domain>) -> f64;
+    /// Aggregate budget already accounted for by an existing or authored `Established` subject.
+    fn accounted_budget(&self, subject: &Subject<Self::Domain>) -> f64;
 }

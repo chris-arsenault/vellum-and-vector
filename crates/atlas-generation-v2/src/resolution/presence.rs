@@ -48,13 +48,13 @@ impl<D> SubjectSet<D>
 where
     D: Clone + Serialize + DeserializeOwned + Send + Sync + 'static,
 {
-    /// The set's individuals as the shared lookup holds them. Open populations cover no ground
-    /// and have no effects, so they are left out.
+    /// The set's established occurrences as the shared lookup holds them. Aggregate
+    /// distributions cover no specific body and emit no localized effects, so they are excluded.
     pub fn presences(&self, family: FamilyKey) -> Result<Vec<Presence>, String> {
         Ok(self
             .all()?
             .into_iter()
-            .filter(|subject| !subject.is_open())
+            .filter(|subject| !subject.is_distribution())
             .map(|subject| Presence::of(family, subject))
             .collect())
     }

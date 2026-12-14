@@ -184,13 +184,10 @@ fn found(
     }
     // Volcanic ground the landforms above do not draw: edifices beyond the map's edge whose
     // aprons reach in.
-    let volcanic = crate::resolution::Presences::gather([d
-        .terrain
-        .forms
-        .volcanics
-        .presences(crate::resolution::FamilyKey::Volcanics)?]);
-    for (volcano, ground) in volcanic.bodies(d.terrain.frame) {
-        if seen_volcanoes.insert(volcano.place_id) {
+    for (volcano, ground) in d.presences.bodies(d.terrain.frame) {
+        if volcano.family == crate::resolution::FamilyKey::Volcanics
+            && seen_volcanoes.insert(volcano.place_id)
+        {
             found.push((BodyKind::Volcano, volcano.place_id, ground.clone()));
         }
     }

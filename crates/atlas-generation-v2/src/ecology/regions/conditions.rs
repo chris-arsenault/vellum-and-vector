@@ -293,8 +293,19 @@ impl<'a> Measure<'a> {
             let airs = cells
                 .iter()
                 .step_by(stride)
-                .map(|r| (self.d.climate)(r.at))
-                .collect::<Result<Vec<_>, _>>()?;
+                .map(|r| {
+                    let mut air = (self.d.climate)(r.at)?;
+                    if let Some((_, spray)) = self.d.presences.strongest(
+                        self.d.k,
+                        crate::resolution::EffectMedium::Spray,
+                        r.at,
+                    )? {
+                        air.annual_mm += SPRAY_DRIP_MM * spray;
+                        air.fog = (air.fog + SPRAY_FOG_BOOST * spray).clamp(0., 1.);
+                    }
+                    Ok(air)
+                })
+                .collect::<Result<Vec<_>, String>>()?;
             c.catena[slot] = Level {
                 share: m / n,
                 height_m: cells.iter().map(|r| r.height).sum::<f64>() / m,
@@ -637,4 +648,136 @@ pub(crate) fn weighted_air(parts: &[(f64, Atmosphere)]) -> Atmosphere {
         a.fog += w * x.fog;
     }
     a
+}
+
+const SPRAY_DRIP_MM: f64 = 320.;
+const SPRAY_FOG_BOOST: f64 = 0.65;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        continents::{Continents, LandOrigin, Landmass},
+        landforms::Landforms,
+        resolution::{Effect, EffectMedium, FamilyKey, Presences, RoleSet, Subject, SubjectSet},
+        spatial::Graph,
+        structure::{Province, Structure},
+    };
+    use atlas_gis::geometry::NativeGeos;
+    use atlas_map::regions::rectangle;
+    use std::rc::Rc;
+    use std::sync::Arc;
+
+    #[test]
+    fn spray_presence_additively_raises_fog_and_moisture_inside_gorge_plume() {
+        let k = NativeGeos::new(0.01).unwrap();
+        let frame = Bounds(0., 0., 2_000., 1_000.);
+        let cover = rectangle(Bounds(-500., -500., 2_500., 1_500.));
+        let terrain = Terrain {
+            earthworks: vec![],
+            belt_width: None,
+            wavelength: 10_000.,
+            sampling_metres: Some(25.),
+            adaptive_multiplier: Some(1),
+            geography: None,
+            constructed: true,
+            local: false,
+            frame,
+            footprint: None,
+            seed: 17,
+            roughness: 0.05,
+            continents: Arc::new(Continents {
+                land: vec![Arc::new(Landmass {
+                    id: Id::from_name("gorge-land"),
+                    origin: LandOrigin::Continental,
+                    geometry: cover.clone(),
+                    pinned: false,
+                })],
+            }),
+            structure: Arc::new(Structure {
+                provinces: vec![Arc::new(Province {
+                    pinned: false,
+                    id: Id::from_name("gorge-prov"),
+                    parent: Id::NIL,
+                    geometry: cover,
+                    center: [1_000., 500.],
+                    crust: Crust::Shield,
+                    bearing: 0.,
+                    length: 3_000.,
+                    corridors: Graph::default(),
+                })],
+                belts: vec![],
+            }),
+            forms: Arc::new(Landforms::default()),
+            anchors: vec![],
+            grades: vec![],
+            parent: None,
+            baked_parent: None,
+        };
+
+        let plume_box = rectangle(Bounds(400., 300., 900., 700.));
+        let fall_id = Id::from_name("mist-falls");
+        let fall = Subject::new(
+            fall_id,
+            "waterfall",
+            Geometry::Point {
+                coordinates: Position::XY([450., 500.]),
+            },
+            0_u8,
+        )
+        .with_roles(
+            RoleSet::default()
+                .with_locus([450., 500.], 10.)
+                .with_effect(
+                    Effect::new(EffectMedium::Spray, [450., 500.], 450., 0.85)
+                        .with_footprint(plume_box),
+                ),
+        );
+        let set = SubjectSet::from_subjects(vec![fall]);
+        let presences = Rc::new(Presences::gather([set
+            .presences(FamilyKey::Cascades)
+            .unwrap()]));
+
+        let climate = |_: Point| {
+            Ok(Atmosphere {
+                mean_c: 12.,
+                seasonal_range_c: 10.,
+                annual_mm: 800.,
+                demand_mm: 950.,
+                seasonal_contrast: 0.2,
+                fog: 0.10,
+            })
+        };
+        let dom = Domain::new(
+            &k,
+            &terrain,
+            crate::ecology::Detail::City,
+            Lineage::of_world(17),
+            &[],
+            &climate,
+        )
+        .unwrap()
+        .with_presences(presences);
+
+        let measure = Measure::new(&dom, vec![]).unwrap();
+        let misty_gorge = measure
+            .of(&rectangle(Bounds(500., 400., 800., 600.)))
+            .unwrap();
+        let dry_bench = measure
+            .of(&rectangle(Bounds(1_300., 400., 1_600., 600.)))
+            .unwrap();
+
+        assert!(
+            misty_gorge.air.fog > dry_bench.air.fog + 0.25,
+            "spray plume must raise gorge fog ({:.2} vs {:.2})",
+            misty_gorge.air.fog,
+            dry_bench.air.fog
+        );
+        assert!(
+            misty_gorge.air.moisture() > dry_bench.air.moisture() + 0.20,
+            "spray drip and fog must raise ecological moisture ({:.2} vs {:.2})",
+            misty_gorge.air.moisture(),
+            dry_bench.air.moisture()
+        );
+    }
 }

@@ -55,11 +55,6 @@ pub(super) fn write(root: &Path, r: &MapRef, d: &Draft) -> io::Result<()> {
 }
 
 pub(super) fn write_with(store: &dyn ByteStore, r: &MapRef, d: &Draft) -> io::Result<()> {
-    let products = ledger::write_geology_products(store, r.map_id, &d.geology).map_err(error)?;
-    let surface = match &d.published {
-        Some(surface) => Some(ledger::write_surface(store, r, surface).map_err(error)?),
-        None => d.surface_key.clone(),
-    };
     let mut prior = Vec::with_capacity(d.prior.len());
     for entry in &d.prior {
         match entry {
@@ -94,6 +89,11 @@ pub(super) fn write_with(store: &dyn ByteStore, r: &MapRef, d: &Draft) -> io::Re
             }
         }
     }
+    let products = ledger::write_geology_products(store, r.map_id, &d.geology).map_err(error)?;
+    let surface = match &d.published {
+        Some(surface) => Some(ledger::write_surface(store, r, surface).map_err(error)?),
+        None => d.surface_key.clone(),
+    };
     let manifest = RevisionManifest {
         frame: d.frame,
         space: d.space,

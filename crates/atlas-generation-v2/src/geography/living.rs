@@ -155,6 +155,7 @@ pub(super) struct EcologyCache {
     key: atlas_map::Id,
     terrain: Arc<crate::elevation::Terrain>,
     supports: Vec<Support>,
+    presences: std::rc::Rc<crate::resolution::Presences>,
 }
 
 fn ecology_cache_key(g: &Geology, owner: ProcessId) -> atlas_map::Id {
@@ -192,10 +193,25 @@ pub(super) fn ecology(
     if run.ecology.as_ref().is_none_or(|c| c.key != key) {
         let terrain = g.terrain_before(k, Some(owner))?;
         let supports = supports(k, g, up)?;
+        let mut presence_sets = vec![terrain
+            .forms
+            .volcanics
+            .presences(crate::resolution::FamilyKey::Volcanics)?];
+        if let Some(water) = up.optional::<WaterNetwork>()? {
+            let magic = Magic::read(up)?;
+            let effective = magic.effective_water(k, water)?;
+            presence_sets.push(
+                effective
+                    .cascades
+                    .presences(crate::resolution::FamilyKey::Cascades)?,
+            );
+        }
+        let presences = std::rc::Rc::new(crate::resolution::Presences::gather(presence_sets));
         run.ecology = Some(EcologyCache {
             key,
             terrain,
             supports,
+            presences,
         });
     }
     let cached = run.ecology.as_ref().unwrap();
@@ -230,7 +246,8 @@ pub(super) fn ecology(
         supports,
         &weather,
     )?
-    .with_deposits(deposits(up)?);
+    .with_deposits(deposits(up)?)
+    .with_presences(cached.presences.clone());
     let p = stage.parent;
     Ok(match owner {
         ecology::NaturalRegions::ID => Outcome::Regions(ecology::NaturalRegions::generate(

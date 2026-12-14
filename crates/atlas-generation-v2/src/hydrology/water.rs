@@ -328,27 +328,33 @@ impl WaterNetwork {
                 water.past_shores(d, &net.m, past)?;
             }
         }
+        let parent_metric = parent.is_some_and(|p| p.reaches.iter().any(|r| r.metric));
         let dry_land = net.dry_land.take();
         water.pin_courses(d, c)?;
         water.realize_rivers(d, seed, declarations)?;
         adaptive::refine_network(d, ice, c, (seed, inherited), &mut water)?;
-        for i in 0..water.reaches.len() {
-            if i >= inherited
-                && d.adaptive > 1
-                && d.detail != Detail::Metric
-                && !water.reaches[i].pinned
-            {
-                let reach = water.reaches[i].clone();
-                for raw in crate::spatial::trace_paths(&reach.geometry) {
-                    let pts: Vec<Point> = raw.into_iter().map(xy).collect();
-                    water.twigs(d, seed, &reach, &pts)?;
+        let before_twigs = water.reaches.len();
+        if d.adaptive > 1 && d.detail != Detail::Metric {
+            for i in inherited..before_twigs {
+                if !water.reaches[i].pinned {
+                    let reach = water.reaches[i].clone();
+                    for raw in crate::spatial::trace_paths(&reach.geometry) {
+                        let pts: Vec<Point> = raw.into_iter().map(xy).collect();
+                        water.twigs(d, seed, &reach, &pts)?;
+                    }
                 }
-            }
-            if i >= inherited || d.detail == Detail::Metric {
-                water.reach_forms(d, c, i, dry_land.as_ref())?;
             }
         }
         water.resolve_waterfalls_and_rapids(d, ice, c, seed)?;
+        for i in 0..water.reaches.len() {
+            if i >= inherited || d.detail == Detail::Metric {
+                if i < inherited && parent_metric {
+                    water.reach_forms_with_bed(d, c, i, false, dry_land.as_ref())?;
+                } else {
+                    water.reach_forms(d, c, i, dry_land.as_ref())?;
+                }
+            }
+        }
         for requirement in &c.requirements {
             if !water.satisfies(d.kernel, requirement)? {
                 return Err(format!("Unmet water requirement: {requirement:?}"));
@@ -435,12 +441,14 @@ impl WaterNetwork {
                 self.landforms.push(g);
             }
         }
-        for a in &p.amendments {
-            if let Some(support) = d.clip(&a.support)? {
-                self.amendments.push(Amendment {
-                    support,
-                    ..a.clone()
-                });
+        if d.detail != Detail::Metric {
+            for a in &p.amendments {
+                if let Some(support) = d.clip(&a.support)? {
+                    self.amendments.push(Amendment {
+                        support,
+                        ..a.clone()
+                    });
+                }
             }
         }
         Ok(())

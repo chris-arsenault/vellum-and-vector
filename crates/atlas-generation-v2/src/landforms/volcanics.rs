@@ -1,24 +1,22 @@
-//! Volcanic centres, their calderas, craters and flank vents: the volcanics family of
-//! [`crate::resolution`].
+//! Volcanic edifices, calderas, summit craters, and flank fissure vents: the `Volcanics`
+//! [`Family`] of [`crate::resolution`] (Essay §08).
 //!
-//! A volcanic province stands partly under edifices, and that ground is the budget of the
-//! province's belt ([`Volcanics::openings`]). The centres the landform builder already raised are
-//! counted against it first; the library draws the belt's further members from what is left and
-//! places each on the province's fractures once a map can draw it. What a member becomes — a
-//! stratovolcano where fractures meet, a shield on a rift, a caldera, a cinder cone on an open
-//! fracture — is a weighed draw on its site and its size ([`EDIFICES`]). A centre's summit
-//! crater or resurgent cone and the vents on its flanks are its parts, asked for once a map can
-//! show them. Every centre warms the ground about it, further along its fracture than across it.
+//! Each active volcanic or rifted province opens an aggregate [`Distribution`] whose budget is the
+//! area of ground under edifices. Existing giants raised by the macro landform builder account for
+//! their footprint first; [`resolve`] localizes additional centers along fractures and junctions
+//! as `ScaleContext` refines, articulates each edifice's [`Body`] and [`Form`] relief **once**,
+//! decomposes resolved edifices into summit craters/resurgent cones and anisotropic flank fissure
+//! vents (`PartOf`), and manifests conductive `Heat` along fracture strike via [`Presences`].
 use super::*;
 use crate::{
     chance::Chance,
     forming::{halo, Edge},
     resolution::{
         draw_weighed, organize_on_network, project_onto_line, resolve, sample_line_fraction,
-        sculpt_edifice_form, sculpt_sub_edifice_form, Authority, Body, BodyZone, CarrierAnchor,
-        EdificeProfile, Effect, EffectMedium, Family, FamilyKey, Member, NetworkOrganizeSpec,
-        NetworkSegment, Occupied, Opening, Population, RoleSet, Salience, Search, SemanticRelation,
-        Site, Sizes, Subject, SubjectSet,
+        sculpt_edifice_form, sculpt_sub_edifice_form, Articulation, Authority, Body, BodyZone,
+        CarrierAnchor, Distribution, DistributionSpec, EdificeProfile, Effect, EffectMedium,
+        Family, FamilyKey, NetworkOrganizeSpec, NetworkSegment, Occupied, Occurrence, Radii,
+        RoleSet, Salience, Search, SemanticRelation, Site, Subject, SubjectSet,
     },
     scale::ScaleContext,
     spatial::{contains, intersects, trace_paths, xy, Point},
@@ -31,7 +29,7 @@ use atlas_catalogue::{
 use atlas_map::{spatial::SpatialKernel, Bounds, Geometry, Id, Position};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeSet, f64::consts::PI, sync::Arc};
+use std::{f64::consts::PI, sync::Arc};
 
 // ---------------------------------------------------------------------------
 // 1. The forms a volcanic centre takes
@@ -395,26 +393,18 @@ pub struct VolcanicContext<'a> {
 // 3. The volcanics family
 // ---------------------------------------------------------------------------
 
-/// The sizes of an edifice this far across: the broader it stands, the further it is known.
-fn edifice_sizes(extent_m: f64) -> Sizes {
-    Sizes::of_extent(extent_m).with_renown(RENOWN_BREADTHS * extent_m)
+/// Physical Radius Test extents for an edifice of diameter `extent_m`: an areal edifice localizes
+/// once its outer footprint spans the map's base sampling lattice.
+fn edifice_radii(extent_m: f64) -> Radii {
+    Radii::of_extent(extent_m)
 }
 
-/// The kind an open belt is held as. It is never published: a map shows its members.
 const VOLCANIC_BELT: &str = "volcanic-belt";
-/// The share of a volcanic province's ground that stands under edifices: its belt's budget.
 const EDIFICE_GROUND_SHARE: f64 = 0.01;
-/// How unequal a belt's centres are: on volcanic crust a few great centres hold most of the
-/// ground, and where only a rift crosses other crust the vents are more alike.
 const VOLCANIC_CONCENTRATION: f64 = 0.4;
 const RIFT_CONCENTRATION: f64 = 0.25;
-/// How strongly a belt's centres bunch into fields.
 const BELT_CLUSTERING: f64 = 0.6;
-/// The usual distance between neighbouring centres of a belt, great and small together. With
-/// the belt's share of ground under edifices it fixes the ground the usual centre takes.
 const CENTRE_SPACING_M: f64 = 12_000.;
-/// A centre is the notable volcano of its country out to this many times its own breadth.
-const RENOWN_BREADTHS: f64 = 10.;
 /// How far from its drawn position a member looks for a fracture, as a share of its province's
 /// breadth.
 const BELT_SEARCH_SHARE: f64 = 0.14;
@@ -620,7 +610,6 @@ impl<'a> Volcanics<'a> {
         }
     }
 
-    /// An edifice of this form at `at`, drawing what chance decides of it as `draws_as`.
     fn raised(
         &self,
         form: &EdificeFacts,
@@ -628,20 +617,20 @@ impl<'a> Volcanics<'a> {
         (at, anchor): (Point, CarrierAnchor),
         (radius_m, height_m): (f64, f64),
         (bearing_rad, last_eruption_years): (f64, f64),
-    ) -> Member<VolcanicDomain> {
+    ) -> Occurrence<VolcanicDomain> {
         let roll = Chance::for_seed(self.seed, "volcanic edifice").about(&draws_as.to_bytes());
         let extent_m = 2. * radius_m;
-        let mut sizes = edifice_sizes(extent_m);
+        let mut radii = edifice_radii(extent_m);
         if form.interior.is_some() {
-            sizes = sizes.with_parts(PART_SHARE * extent_m);
+            radii = radii.with_constituents(PART_SHARE * extent_m);
         }
-        Member {
+        Occurrence {
             kind: form.shape.name().into(),
             at,
             geometry: point_at(at),
             anchor,
             stretch: None,
-            sizes,
+            radii,
             salience: if form.landmark {
                 Salience::Landmark
             } else {
@@ -663,22 +652,23 @@ impl<'a> Volcanics<'a> {
         }
     }
 
-    /// The landform builder's edifice as an individual the family knows: it stands where it was
-    /// built, with the ground it was built on.
+    /// Wrap an edifice already raised by the macro landform builder as an articulated `Subject`
+    /// so `resolve` accounts for its footprint and never rebuilds its `Form`.
     fn known(&self, f: &Form) -> Option<Subject<VolcanicDomain>> {
         let form = edifice_of(f.kind).filter(|form| form.stands_alone)?;
         let domain = VolcanicDomain::from_form(f, form);
         let extent_m = 2. * domain.radius_m;
-        let mut sizes = edifice_sizes(extent_m);
+        let mut radii = edifice_radii(extent_m);
         if form.interior.is_some() {
-            sizes = sizes.with_parts(PART_SHARE * extent_m);
+            radii = radii.with_constituents(PART_SHARE * extent_m);
         }
         let roles = RoleSet::default()
             .with_locus(f.center, 0.)
             .with_body(Body::new(f.geometry(), domain.radius_m));
         let mut subject = Subject::new(f.id, f.kind.name(), point_at(f.center), domain)
             .with_roles(roles)
-            .with_sizes(sizes)
+            .with_radii(radii)
+            .with_articulated(true)
             .with_authority(if f.pinned {
                 Authority::Pinned
             } else {
@@ -772,11 +762,13 @@ fn oval_reach(dir: Point, strike_rad: f64, along_m: f64, across_m: f64) -> f64 {
 
 impl Family for Volcanics<'_> {
     type Domain = VolcanicDomain;
+    type Ground = Arc<Form>;
     const KEY: FamilyKey = FamilyKey::Volcanics;
 
-    /// One belt for each province on the map that is volcanic crust or crossed by a rift. Its
-    /// budget is the ground its edifices stand on.
-    fn openings(&self, scale: ScaleContext) -> Result<Vec<Opening<VolcanicDomain>>, String> {
+    fn distributions(
+        &self,
+        scale: ScaleContext,
+    ) -> Result<Vec<DistributionSpec<VolcanicDomain>>, String> {
         let mut found = Vec::new();
         for p in &self.structure.provinces {
             if p.crust.item().marine || !intersects(geometry_bounds(&p.geometry), scale.frame) {
@@ -800,15 +792,15 @@ impl Family for Volcanics<'_> {
             } else {
                 RIFT_CONCENTRATION
             };
-            found.push(Opening {
+            found.push(DistributionSpec {
                 id: Id::v5(p.id, b"volcanic-belt"),
                 kind: VOLCANIC_BELT.into(),
-                population: Population::new(
+                distribution: Distribution::new(
                     p.geometry.clone(),
                     EDIFICE_GROUND_SHARE * self.density * area_m2 / 1e6,
                     CENTRE_SPACING_M,
                 )
-                .searching(BELT_SEARCH_SHARE * area_m2.sqrt())
+                .with_uncertainty(BELT_SEARCH_SHARE * area_m2.sqrt())
                 .with_character(concentration, BELT_CLUSTERING),
                 anchor: CarrierAnchor::Free,
                 domain: VolcanicDomain::belt(p.bearing),
@@ -817,12 +809,10 @@ impl Family for Volcanics<'_> {
         Ok(found)
     }
 
-    fn sizes(&self, _: &Subject<VolcanicDomain>, magnitude: f64) -> Sizes {
-        edifice_sizes(2. * radius_of(magnitude, 1.))
+    fn radii(&self, _: &Subject<VolcanicDomain>, magnitude: f64) -> Radii {
+        edifice_radii(2. * radius_of(magnitude, 1.))
     }
 
-    /// Readings along every fracture in the search, favoured where fractures meet, and the
-    /// searched position itself: a vent can break ground away from any mapped fracture.
     fn sites(&self, search: &Search<'_, VolcanicDomain>) -> Result<Vec<Site>, String> {
         let (at, within_m) = (search.at, search.within_m);
         let window = Bounds(
@@ -845,7 +835,6 @@ impl Family for Volcanics<'_> {
             if off_m > within_m {
                 continue;
             }
-            // Readings stand at the same places along a fracture whichever search reads them.
             let last = (fracture.length_m / step_m).ceil().max(1.);
             let middle = nearest * fracture.length_m / step_m;
             let each_way = within_m / step_m;
@@ -875,8 +864,8 @@ impl Family for Volcanics<'_> {
         }
         if self.open_ground(at, clear_m)? {
             let strike = search
-                .individual
-                .or(search.population)
+                .established
+                .or(search.distribution)
                 .map_or(0., |held| held.domain.bearing_rad);
             sites.push(Site {
                 point: at,
@@ -888,13 +877,13 @@ impl Family for Volcanics<'_> {
         Ok(sites)
     }
 
-    fn member(
+    fn localize(
         &self,
         id: Id,
         _: &Subject<VolcanicDomain>,
         magnitude: f64,
         site: &Site,
-    ) -> Result<Member<VolcanicDomain>, String> {
+    ) -> Result<Occurrence<VolcanicDomain>, String> {
         let setting = self.setting_at(site.point, magnitude);
         let form = draw_weighed(&EDIFICES, self.seed, "volcanic.form", id, &setting)
             .unwrap_or(Edifice::CinderCone.item());
@@ -913,16 +902,17 @@ impl Family for Volcanics<'_> {
         ))
     }
 
-    fn reseat(&self, individual: &mut Subject<VolcanicDomain>, site: &Site) -> Result<(), String> {
-        individual.geometry = point_at(site.point);
-        individual.domain.bearing_rad = site.bearing_rad;
+    fn settle(&self, subject: &mut Subject<VolcanicDomain>, site: &Site) -> Result<(), String> {
+        subject.geometry = point_at(site.point);
+        subject.domain.bearing_rad = site.bearing_rad;
         Ok(())
     }
 
-    /// The ground an edifice stands on: an oval drawn out along its fracture, with a rim the
-    /// map's own noise has moved.
-    fn body(&self, individual: &Subject<VolcanicDomain>) -> Result<Option<Body>, String> {
-        let domain = &individual.domain;
+    fn articulate(
+        &self,
+        subject: &mut Subject<VolcanicDomain>,
+    ) -> Result<Articulation<Arc<Form>>, String> {
+        let domain = &subject.domain;
         let (across_m, along_m) = (domain.radius_m, domain.radius_m * domain.elongation);
         let strike = domain.bearing_rad;
         let edge = Edge::of_map(
@@ -931,16 +921,31 @@ impl Family for Volcanics<'_> {
             self.scale.finest_m.min(0.25 * across_m),
         );
         let reach = |dir: Point| oval_reach(dir, strike, along_m, across_m);
-        Ok(halo(self.kernel, individual.locus_point(), &reach, &edge)?
-            .map(|ground| Body::new(ground, domain.radius_m)))
+        let body = halo(self.kernel, subject.locus_point(), &reach, &edge)?
+            .map(|ground| Body::new(ground, domain.radius_m));
+
+        let mut ground = Vec::new();
+        if let Some(form) = edifice_of(domain.shape) {
+            let profile = domain.to_edifice_profile(
+                subject.place_id,
+                subject.locus_point(),
+                subject.authority.locks_position(),
+            );
+            let built = if form.central {
+                sculpt_edifice_form(&profile)?
+            } else {
+                sculpt_sub_edifice_form(&profile)?
+            };
+            ground.extend(built.map(Arc::new));
+        }
+
+        Ok(Articulation { body, ground })
     }
 
-    /// What stands within a centre, and the vents on its flanks: cones spaced along its radial
-    /// rifts and any fracture crossing them, clear of its summit.
-    fn parts(
+    fn decompose(
         &self,
         whole: &Subject<VolcanicDomain>,
-    ) -> Result<Vec<Member<VolcanicDomain>>, String> {
+    ) -> Result<Vec<Occurrence<VolcanicDomain>>, String> {
         let Some(form) = edifice_of(whole.domain.shape) else {
             return Ok(Vec::new());
         };
@@ -951,7 +956,6 @@ impl Family for Volcanics<'_> {
         );
         let roll =
             Chance::for_seed(self.seed, "volcanic complex parts").about(&whole.place_id.to_bytes());
-        // A part erupted after the centre it stands on.
         let age = 0.6 * whole.domain.last_eruption_years;
         let on_whole = |zone, azimuth_rad, radial_share| CarrierAnchor::OnBody {
             host_id: whole.place_id,
@@ -963,7 +967,6 @@ impl Family for Volcanics<'_> {
 
         if let Some(interior) = form.interior.map(Edifice::item) {
             let radius_m = INTERIOR_RADIUS_SHARE * r;
-            // A cone stands up out of a caldera's floor; a pit is sunk into a summit.
             let height_m = if interior.polarity > 0. {
                 (0.44 * radius_m).max(0.55 * h).min(0.90 * h)
             } else {
@@ -1016,7 +1019,6 @@ impl Family for Volcanics<'_> {
                 if !self.open_ground(pt, greatest_m)? {
                     return Ok(0.);
                 }
-                // Vents favour the foot of the cone over its upper flanks and its far apron.
                 let falloff = (-((share - 0.95) / 0.55).powi(2)).exp();
                 Ok(0.50 + 0.60 * falloff)
             },
@@ -1030,7 +1032,6 @@ impl Family for Volcanics<'_> {
             } else {
                 BodyZone::Flank
             };
-            // Cones dwindle down the rift, away from the summit.
             let taper = 1.15 - 0.35 * ((radial_share - inner) / (outer - inner)).clamp(0., 1.);
             let radius_m = r * taper * vent.between([0., 0.], FLANK_VENT_RADIUS_SHARES);
             let height_m = (radius_m * vent.between([1., 0.], [0.38, 0.52])).min(0.45 * h);
@@ -1045,18 +1046,16 @@ impl Family for Volcanics<'_> {
         Ok(parts)
     }
 
-    fn effects(&self, individual: &Subject<VolcanicDomain>) -> Result<Vec<Effect>, String> {
-        Ok(heat_of(individual))
+    fn effects(&self, subject: &Subject<VolcanicDomain>) -> Result<Vec<Effect>, String> {
+        Ok(heat_of(subject))
     }
 
-    /// Heat follows the fracture the centre stands on: it reaches its full distance along the
-    /// strike and less across it.
-    fn outline(
+    fn effect_footprint(
         &self,
-        individual: &Subject<VolcanicDomain>,
+        subject: &Subject<VolcanicDomain>,
         effect: &Effect,
     ) -> Result<Option<Geometry>, String> {
-        let strike = individual.domain.bearing_rad;
+        let strike = subject.domain.bearing_rad;
         let (along_m, across_m) = (effect.reach_m, HEAT_ACROSS_SHARE * effect.reach_m);
         let edge = Edge::of_map(
             self.seed ^ 0x4ea7_ed00,
@@ -1067,16 +1066,15 @@ impl Family for Volcanics<'_> {
         halo(self.kernel, effect.origin, &reach, &edge)
     }
 
-    /// The ground an edifice takes of its belt's budget. A part stands on its whole's ground.
-    fn cost(&self, individual: &Subject<VolcanicDomain>) -> f64 {
-        let part = individual
+    fn accounted_budget(&self, subject: &Subject<VolcanicDomain>) -> f64 {
+        let part = subject
             .relations
             .iter()
             .any(|relation| matches!(relation, SemanticRelation::PartOf { .. }));
         if part {
             0.
         } else {
-            individual.domain.ground_km2()
+            subject.domain.ground_km2()
         }
     }
 }
@@ -1086,20 +1084,15 @@ impl Family for Volcanics<'_> {
 // ---------------------------------------------------------------------------
 
 impl Landforms {
-    /// Look up persisted multiscale metadata for a volcanic landform by its `Form.id` / `place_id`.
     pub fn volcanic_subject(&self, id: Id) -> Option<Subject<VolcanicDomain>> {
         self.volcanics.get(id).ok().flatten()
     }
 
-    /// Return all persisted volcanic subjects (including off-map parent aprons/influences).
     pub fn volcanic_subjects(&self) -> Vec<Subject<VolcanicDomain>> {
         self.volcanics.all().unwrap_or_default()
     }
 
-    /// Resolve the volcanics this map holds and raise their relief: carry what coarser maps
-    /// held, take in the edifices the landform builder raised here, let the library place what
-    /// this map can show, then build the landform of every edifice this map gave its ground.
-    /// An edifice a coarser map already built is left as it was built.
+    /// Resolve multiscale volcanics and append newly articulated `Form` relief once.
     pub fn resolve_volcanics(&mut self, ctx: VolcanicContext<'_>) -> Result<(), String> {
         let family = Volcanics::new(&ctx);
         let mut known = Vec::new();
@@ -1113,30 +1106,7 @@ impl Landforms {
             }
         }
         let resolved = resolve(&family, ctx.kernel, ctx.scale, ctx.parent, known)?;
-
-        // An edifice is ground: the map that first holds a centre raises it, and every finer
-        // map inherits that landform.
-        let mut raised: BTreeSet<Id> = self.forms.iter().map(|f| f.id).collect();
-        for record in resolved.records.iter().filter(|r| r.decided.established) {
-            let subject = &record.subject;
-            let Some(form) = edifice_of(subject.domain.shape) else {
-                continue;
-            };
-            if !raised.insert(subject.place_id) {
-                continue;
-            }
-            let profile = subject.domain.to_edifice_profile(
-                subject.place_id,
-                subject.locus_point(),
-                subject.authority.locks_position(),
-            );
-            let built = if form.central {
-                sculpt_edifice_form(&profile)?
-            } else {
-                sculpt_sub_edifice_form(&profile)?
-            };
-            self.forms.extend(built.map(Arc::new));
-        }
+        self.forms.extend(resolved.ground);
         self.volcanics = resolved.set;
         Ok(())
     }
@@ -1224,7 +1194,7 @@ mod tests {
         forms
             .volcanic_subjects()
             .into_iter()
-            .filter(|s| !s.is_open() && !is_part(s))
+            .filter(|s| !s.is_distribution() && !is_part(s))
             .collect()
     }
 
@@ -1276,9 +1246,9 @@ mod tests {
         let belt = open
             .volcanic_subjects()
             .into_iter()
-            .find(|s| s.is_open())
+            .find(|s| s.is_distribution())
             .expect("the province holds an open belt");
-        let budget = belt.roles.population.as_ref().unwrap().budget;
+        let budget = belt.roles.distribution.as_ref().unwrap().budget;
         let placed = centres(&open);
         assert!(
             placed.len() >= 3,
@@ -1335,9 +1305,9 @@ mod tests {
         let belt = spent
             .volcanic_subjects()
             .into_iter()
-            .find(|s| s.is_open())
+            .find(|s| s.is_distribution())
             .unwrap();
-        assert!(belt.roles.population.as_ref().unwrap().open_budget() <= 0.);
+        assert!(belt.roles.distribution.as_ref().unwrap().open_budget() <= 0.);
         assert_eq!(
             centres(&spent).len(),
             2,
@@ -1443,7 +1413,7 @@ mod tests {
             1,
             "on a map of the country the caldera is too small a part of the sheet for its parts"
         );
-        assert!(!coarse.volcanic_subject(whole).unwrap().parted);
+        assert!(!coarse.volcanic_subject(whole).unwrap().decomposed);
 
         let mut fine = Landforms {
             forms: coarse.forms.clone(),
@@ -1456,7 +1426,7 @@ mod tests {
             map_of(frame, 400.),
         ))
         .unwrap();
-        assert!(fine.volcanic_subject(whole).unwrap().parted);
+        assert!(fine.volcanic_subject(whole).unwrap().decomposed);
         let parts: Vec<_> = fine
             .volcanic_subjects()
             .into_iter()

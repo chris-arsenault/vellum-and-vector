@@ -156,6 +156,124 @@ impl WaterNetwork {
         });
         Ok(())
     }
+    pub(super) fn apply_cascade_ground(
+        &mut self,
+        d: &Domain<'_>,
+        c: &WaterControls,
+        grounds: Vec<super::waterfalls::CascadeGround>,
+    ) -> Result<(), String> {
+        for ground in grounds {
+            let gorge_id = Id::v5(ground.place_id, b"gorge");
+            self.amendments.retain(|a| a.cause != ground.place_id);
+            self.landforms.retain(|f| f.id != gorge_id);
+            for piece in &ground.earthworks {
+                if let Some(work) = c.shaping.amendment(
+                    d,
+                    ground.place_id,
+                    Earthwork::ChannelBed,
+                    &piece.axis,
+                    piece.radius_m,
+                    piece.displacement_m,
+                )? {
+                    self.amendments.push(work);
+                }
+            }
+            if let Some(gorge) = ground.gorge {
+                self.landforms.push(gorge);
+            }
+        }
+        Ok(())
+    }
+
+    fn modulated_channel_surface(
+        &self,
+        d: &Domain<'_>,
+        c: &WaterControls,
+        r: &Reach,
+    ) -> Result<Option<Geometry>, String> {
+        let scale = d.scale_context();
+        let reach_len_m = d.kernel.length(&r.geometry)?.max(1.);
+        let seed = u64::from_le_bytes(
+            d.lineage.own("channel surface", "0").to_bytes()[..8]
+                .try_into()
+                .unwrap_or([0; 8]),
+        );
+        let base_incision_m = metric_valley_profile(d, c, r)?.incision_depth_m;
+
+        let mut mods: Vec<crate::resolution::CorridorModulation> = Vec::new();
+        let mut excluded_along_m: Vec<f64> = Vec::new();
+        for subj in self
+            .cascades
+            .query(crate::store::geometry_bounds(&r.geometry))?
+        {
+            if subj.is_distribution() || !subj.articulated || subj.domain.divided_arm {
+                continue;
+            }
+            let crate::resolution::CarrierAnchor::OnCourse { course_id, .. } = subj.anchor else {
+                continue;
+            };
+            if course_id != r.id
+                || !super::waterfalls::form_of(&subj.kind).is_some_and(|form| form.plunges)
+            {
+                continue;
+            }
+            let Some(asm) = subj.domain.assembly else {
+                continue;
+            };
+            let frac = crate::resolution::project_onto_line(&r.geometry, subj.locus_point())
+                .map_or(0.5, |(_, f, _)| f);
+            excluded_along_m.push(frac * reach_len_m);
+            let spec = crate::resolution::CorridorLocusSpec {
+                seed,
+                place_id: subj.place_id,
+                course: &r.geometry,
+                course_len_m: reach_len_m,
+                frac,
+                locus_point: subj.locus_point(),
+                corridor_width_m: r.width_m,
+                relief_m: subj.domain.drop_m,
+                base_incision_m,
+                rim_competence: subj.domain.resistance,
+                finest_m: scale.finest_m,
+                shape_corridor: true,
+                assembly: asm.to_locus_assembly(),
+            };
+            mods.extend(crate::resolution::corridor_locus_modulations(&spec));
+        }
+
+        mods.extend(crate::resolution::scan_corridor_regimes(
+            &crate::resolution::CorridorRegimeSpec {
+                seed,
+                course_id: r.id,
+                course: &r.geometry,
+                course_len_m: reach_len_m,
+                base_width_m: r.width_m,
+                finest_m: scale.finest_m,
+                excluded_along_m: &excluded_along_m,
+            },
+            &|pt, _| sample_course_station(d, scale.finest_m, r.width_m, pt),
+        )?);
+
+        if mods.is_empty() {
+            return r.banks(d);
+        }
+        let edge = crate::forming::Edge::of_map(
+            seed ^ 0xca5c_c077,
+            "modulated channel surface",
+            scale.finest_m.min(0.5 * r.width_m.max(2.)),
+        );
+        match crate::resolution::shape_modulated_corridor(
+            d.kernel,
+            &r.geometry,
+            &|pt, _| r.section(pt).map_or(r.width_m, |s| s.0),
+            &mods,
+            &edge,
+        )? {
+            Some(poly) => d.clip(&poly),
+            None => r.banks(d),
+        }
+    }
+
     pub(crate) fn reach_forms(
         &mut self,
         d: &Domain<'_>,
@@ -163,7 +281,19 @@ impl WaterNetwork {
         index: usize,
         dry_land: Option<&Geometry>,
     ) -> Result<(), String> {
+        self.reach_forms_with_bed(d, c, index, true, dry_land)
+    }
+
+    pub(super) fn reach_forms_with_bed(
+        &mut self,
+        d: &Domain<'_>,
+        c: &WaterControls,
+        index: usize,
+        carve_bed: bool,
+        dry_land: Option<&Geometry>,
+    ) -> Result<(), String> {
         let r = &self.reaches[index];
+        let reach_id = r.id;
         let Some(path) = crate::spatial::trace_paths(&r.geometry).into_iter().next() else {
             return Ok(());
         };
@@ -171,17 +301,19 @@ impl WaterNetwork {
         let upstream = (d.sample)(a)?;
         let mut forms = Vec::new();
         let mut works = Vec::new();
+        let mut channel_surface: Option<Geometry> = None;
         let mut feature = |kind: &str, layer: &str, geometry: Geometry| {
             forms.push(HydroFeature::new(
-                Id::v5(r.id, kind.as_bytes()),
+                Id::v5(reach_id, kind.as_bytes()),
                 layer,
                 kind,
                 geometry,
-                r.id,
+                reach_id,
             ));
         };
         if r.metric {
-            if let Some(surface) = r.banks(d)? {
+            if let Some(surface) = self.modulated_channel_surface(d, c, r)? {
+                channel_surface = Some(surface.clone());
                 feature("channel-surface", "rivers", surface);
             }
         }
@@ -195,10 +327,15 @@ impl WaterNetwork {
         let perm_floor = if thermal_source.is_some() { 0.42 } else { 0.65 };
         let spring = (upstream.permeability > perm_floor
             && upstream.climate.rainfall_mm_year > 300.
-            && !self.reaches.iter().any(|t| t.downstream == Some(r.id)))
+            && !self.reaches.iter().any(|t| t.downstream == Some(reach_id)))
         .then(|| {
-            let mut feat =
-                HydroFeature::new(Id::v5(r.id, b"spring"), "geology", "spring", point(a), r.id);
+            let mut feat = HydroFeature::new(
+                Id::v5(reach_id, b"spring"),
+                "geology",
+                "spring",
+                point(a),
+                reach_id,
+            );
             if let Some((cause, heat)) = thermal_source {
                 feat.attributes
                     .insert("thermal".into(), serde_json::json!(true));
@@ -211,12 +348,13 @@ impl WaterNetwork {
             feat
         });
         // On a metric map, carve a multi-width physical valley or bedrock gorge corridor along
-        // the thalweg-aligned course; at coarser scales `reshaping` carries macro valley wear.
-        if r.metric {
+        // newly metric courses; inherited courses from an already-metric parent have their bed
+        // baked into `BakedParent` and must not be carved twice.
+        if r.metric && carve_bed {
             for piece in metric_valley_pieces(d, c, r)? {
                 if let Some(work) = c.shaping.amendment(
                     d,
-                    r.id,
+                    reach_id,
                     Earthwork::ChannelBed,
                     &piece.axis,
                     piece.radius_m,
@@ -230,8 +368,32 @@ impl WaterNetwork {
         if let Some(spring) = spring {
             forms.push(spring);
         }
+        if let Some(surface) = &channel_surface {
+            for f in &mut self.landforms {
+                if f.cause == reach_id
+                    && f.kind == "waterfall"
+                    && matches!(
+                        f.geometry,
+                        Geometry::LineString { .. } | Geometry::MultiLineString { .. }
+                    )
+                {
+                    if let Some(clipped) = d
+                        .kernel
+                        .overlay(&f.geometry, surface, Overlay::Intersection)?
+                        .filter(|g| {
+                            matches!(
+                                g,
+                                Geometry::LineString { .. } | Geometry::MultiLineString { .. }
+                            )
+                        })
+                    {
+                        f.geometry = clipped;
+                    }
+                }
+            }
+        }
         self.landforms.retain(|f| {
-            !(f.cause == r.id && matches!(f.kind.as_str(), "channel-surface" | "floodplain"))
+            !(f.cause == reach_id && matches!(f.kind.as_str(), "channel-surface" | "floodplain"))
                 && !forms.iter().any(|new| new.id == f.id)
         });
         self.amendments.retain(|a| {
@@ -243,6 +405,25 @@ impl WaterNetwork {
         self.amendments.extend(works);
         Ok(())
     }
+}
+
+pub(super) fn sample_course_station(
+    d: &Domain<'_>,
+    finest_m: f64,
+    width_m: f64,
+    pt: Point,
+) -> Result<crate::resolution::CourseStationSample, String> {
+    let site = (d.sample)(pt)?;
+    let h = match &d.fine_height {
+        Some(fh) => fh(pt, finest_m)?,
+        None => site.height,
+    };
+    let competence = (0.7 * site.hardness + 0.3 * (1. - site.permeability)).clamp(0., 1.);
+    Ok(crate::resolution::CourseStationSample {
+        value: h,
+        modifier: competence,
+        width_m,
+    })
 }
 
 pub(super) fn metric_valley_profile(

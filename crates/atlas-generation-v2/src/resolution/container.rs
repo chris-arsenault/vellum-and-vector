@@ -1,11 +1,15 @@
-//! The record of one geographic feature across map scales (`Subject<D>`) and its persisted set
-//! (`SubjectSet<D>`, an ADR 0026 `SpatialSet`), with the lean `SubjectMeta` a published map
-//! carries (ADR 0030).
+//! Multiscale geographic subject record (`Subject<D>`) and persisted spatial container
+//! (`SubjectSet<D>`, an ADR 0026 `SpatialSet`), with the lean `SubjectMeta` projected into
+//! published GIS maps (ADR 0030).
 //!
-//! A subject is either an open [`Population`] — members of a kind occur here to a budget, none
-//! of them an individual yet — or an established individual. An individual's exact place
-//! ([`Locus::slack_m`]), the ground it covers ([`Body`]) and its parts stay open until a map is
-//! fine enough for the [`Sizes`] that go with them; [`super::resolve`] closes them.
+//! Grounded directly in the Generation V2 Geographic Resolution design study:
+//! - **Epistemic commitment (§02):** A subject is either an aggregate [`Distribution`] over a
+//!   `Course`, `Network`, or `Region` support, or an `Established` individual occurrence whose
+//!   exact site ([`Locus::uncertainty_m`]), physical [`Body`], constituent parts (`decomposed`),
+//!   and [`Effect`] footprints resolve progressively across scales.
+//! - **The Radius Test (§03):** Physical body extent ([`Radii::extent_m`]), positional uncertainty
+//!   ([`Locus::uncertainty_m`]), reach of influence ([`Effect::reach_m`]), and characteristic
+//!   spacing ([`Distribution::spacing_m`]) remain distinct stored dimensions.
 use crate::{
     spatial::{xy, Point},
     store::{
@@ -18,14 +22,14 @@ use atlas_map::{Bounds, Geometry, Id, MapRelation};
 use schemars::JsonSchema;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
-/// How strongly a subject's existence and position are locked across refinement passes.
+/// Authoring and generation authority on a subject's existence and location (Essay §02).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Authority {
-    /// Discovered by a generation process; stays put within `slack_m` once committed.
+    /// Localized by generation; stays put within `uncertainty_m` once established.
     #[default]
     Generated,
-    /// Softly requested by an intent; yields only where physical ground forbids it.
+    /// Softly requested by an authored preference; yields only where physical ground forbids it.
     Preferred,
     /// Position-locked by an author or pinned landmark.
     Pinned,
@@ -38,16 +42,12 @@ impl Authority {
         self >= Self::Preferred
     }
 
-    pub fn locks_existence(self) -> bool {
-        matches!(self, Self::Pinned | Self::Required)
-    }
-
     pub fn locks_position(self) -> bool {
         self == Self::Pinned
     }
 }
 
-/// Whether a feature stands as a top-level named place or a subordinate mapped constituent.
+/// Whether an established subject stands as a named landmark or a subordinate constituent.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Salience {
@@ -58,47 +58,48 @@ pub enum Salience {
     Subordinate,
 }
 
-/// The physical sizes that decide which map answers each open question about an individual.
-/// The library compares an extent with what a map can draw and a renown with how much country
-/// the map covers; a family never tests the scale itself.
+/// Physical extents from the Essay §03 Radius Test that govern when a map localizes, articulates,
+/// and decomposes an established subject against `ScaleContext`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Sizes {
-    /// Across the ground the feature covers. A map that can draw this size gives it a body.
+pub struct Radii {
+    /// Characteristic physical span across the subject's occupied [`Body`] or [`CourseStretch`].
+    /// Articulated (`Body` + `Ground` built once) when `ScaleContext` resolves this extent on its
+    /// fine mesh.
     pub extent_m: f64,
-    /// How far away it is still the notable thing of its kind. A map that notes this far holds
-    /// it as an individual, so a great fall stands on a world map as a place long before any map
-    /// can draw its crest, and a ledge on a brook stands on no map but the one of its own valley.
-    pub renown_m: f64,
-    /// How far one of its parts is known, for a feature that has parts. A map that notes this
-    /// far holds the parts as individuals of their own.
-    pub part_m: Option<f64>,
+    /// Physical scale of the hydro-geomorphic or structural system anomaly at which a map's base
+    /// sampling lattice localizes the occurrence out of a [`Distribution`].
+    pub localize_m: f64,
+    /// Physical scale at which internal `PartOf` constituents become distinct occurrences on a
+    /// map's base sampling lattice (`Decompose`).
+    pub constituent_m: Option<f64>,
 }
 
-impl Sizes {
-    /// A feature this far across, notable no further than its own extent, with no parts.
+impl Radii {
+    /// A subject of physical span `extent_m` localized at its own physical extent, with no parts.
     pub fn of_extent(extent_m: f64) -> Self {
         let extent_m = extent_m.max(0.);
         Self {
             extent_m,
-            renown_m: extent_m,
-            part_m: None,
+            localize_m: extent_m,
+            constituent_m: None,
         }
     }
 
-    pub fn with_renown(mut self, renown_m: f64) -> Self {
-        self.renown_m = renown_m.max(self.extent_m);
+    /// Set the system localization scale at which maps establish identity out of a distribution.
+    pub fn with_localize(mut self, localize_m: f64) -> Self {
+        self.localize_m = localize_m.max(0.);
         self
     }
 
-    /// The same sizes for a feature whose parts are each known `part_m` away.
-    pub fn with_parts(mut self, part_m: f64) -> Self {
-        self.part_m = Some(part_m.max(0.));
+    /// Mark this subject as decomposable into `PartOf` constituents once `constituent_m` resolves.
+    pub fn with_constituents(mut self, constituent_m: f64) -> Self {
+        self.constituent_m = Some(constituent_m.max(0.));
         self
     }
 }
 
-/// Zone of a host areal body that an `OnBody` constituent attaches to.
+/// Structural zone of a host areal body that an `OnBody` constituent attaches to.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum BodyZone {
@@ -109,8 +110,8 @@ pub enum BodyZone {
     Margin,
 }
 
-/// Manifold carrier attachment so inherited subjects re-project automatically onto refined
-/// meandering courses or articulated host bodies instead of floating on coarse parent chords.
+/// Manifold carrier attachment so inherited subjects re-project onto refined meandering courses
+/// or articulated host bodies rather than floating on coarse parent chords.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum CarrierAnchor {
@@ -154,36 +155,38 @@ impl CarrierAnchor {
     }
 }
 
-/// Representative anchor point and positional search slack (`slack_m`) for stay-put matching.
+/// Representative anchor location and positional uncertainty (`uncertainty_m`, Essay §03 Radius
+/// Test) for stay-put localization across scales.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Locus {
     pub point: Point,
-    pub slack_m: f64,
+    pub uncertainty_m: f64,
 }
 
 impl Locus {
-    pub fn new(point: Point, slack_m: f64) -> Self {
+    pub fn new(point: Point, uncertainty_m: f64) -> Self {
         Self {
             point,
-            slack_m: slack_m.max(0.),
+            uncertainty_m: uncertainty_m.max(0.),
         }
     }
 
     pub fn capture_bounds(&self) -> Bounds {
-        let s = self.slack_m.max(0.);
+        let u = self.uncertainty_m.max(0.);
         Bounds(
-            self.point[0] - s,
-            self.point[1] - s,
-            self.point[0] + s,
-            self.point[1] + s,
+            self.point[0] - u,
+            self.point[1] - u,
+            self.point[0] + u,
+            self.point[1] + u,
         )
     }
 }
 
-/// The ground a subject covers (a volcanic edifice and its apron, a fall's brink, pool and
-/// gorge head). The map that gives a subject its body is the one that builds its ground; a finer
-/// map inherits the body and builds nothing for it again.
+/// Occupied physical extent of an articulated subject (Essay §03 `Body`: a volcanic edifice and
+/// apron, a cataract envelope, or a waterfall brink-and-plunge basin).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Body {
     #[serde(with = "compact_geometry")]
     pub geometry: Geometry,
@@ -203,8 +206,10 @@ impl Body {
     }
 }
 
-/// Oriented 1D stretch along a linear carrier with physical drop and channel/corridor width.
+/// Oriented 1D interval along a linear carrier with physical drop and corridor width (Essay §03
+/// `Course` role).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CourseStretch {
     #[serde(with = "compact_id")]
     pub course_id: Id,
@@ -222,28 +227,25 @@ impl CourseStretch {
     }
 }
 
-/// What an effect is carried by. A reader asks the shared lookup ([`super::Presences`]) for a
-/// medium at a point and never needs to know which family of features emits it.
+/// Environmental medium carrying a cross-process manifestation (`Manifest`, Essay §04).
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
 #[serde(rename_all = "kebab-case")]
 pub enum EffectMedium {
-    /// Ground and water warmed from below.
+    /// Conductive and hydrothermal warmth around volcanic centers and rifts.
     Heat,
-    /// Air and ground kept wet by falling water.
+    /// Mist and wind-borne spray plumes below plunging waterfalls and cataracts.
     Spray,
 }
 
-/// One medium of [`MEDIA`].
+/// Catalogue facts for one [`EffectMedium`] in [`MEDIA`].
 #[derive(Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct EffectMediumFacts {
     #[serde(flatten)]
     pub entry: Entry<EffectMedium>,
-    /// How the medium thins between its source and the edge of its reach: at one it thins
-    /// evenly with the square of the distance, and the higher it is the more of its strength
-    /// stays close to the source.
+    /// Radial falloff exponent between origin and `reach_m`.
     pub thinning: f64,
 }
 
@@ -269,30 +271,27 @@ impl CatalogueItem for EffectMediumFacts {
     }
 }
 
-/// The media an effect can be carried by.
+/// Catalogue of environmental media queried through [`super::Presences`].
 pub static MEDIA: Catalogue<EffectMediumFacts> = Catalogue {
     id: "effectMedia",
     name: "Effect media",
-    about: "What a feature's effect on the ground around it is carried by.",
+    about: "Environmental media through which geographic features manifest effects on surrounding ground.",
     items: &[
         EffectMediumFacts {
             entry: Entry::new(EffectMedium::Heat, "Heat")
-                .about("Ground and water warmed from below, as around a volcano."),
+                .about("Ground and groundwater warmed by volcanic centers and active fissures."),
             thinning: 2.0,
         },
         EffectMediumFacts {
             entry: Entry::new(EffectMedium::Spray, "Spray")
-                .about("Air and ground kept wet by falling water, as below a waterfall."),
+                .about("Air and valley walls kept mist-soaked below plunging falls and cataracts."),
             thinning: 3.0,
         },
     ],
 };
 
-/// Something a feature does to the ground around it, apart from the ground it covers: what
-/// carries it, where it starts, how far it reaches and how strong it is at its source. Once a
-/// map is fine enough to shape it, it has an outline of its own, which is no circle and need
-/// not be centred on the feature. `reach_m` widens [`Subject::item_bounds`], so a child map's
-/// slice of its parent holds every feature whose effect reaches into it.
+/// Manifested cross-process influence (`Manifest`, Essay §§03–04), distinct from occupied [`Body`].
+/// `reach_m` expands [`Subject::item_bounds`] so off-map parent sources are captured automatically.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Effect {
@@ -300,8 +299,6 @@ pub struct Effect {
     pub origin: Point,
     pub reach_m: f64,
     pub strength: f64,
-    /// The ground the effect covers, where a map has shaped it; within reach of the origin
-    /// where none has.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub footprint: Option<Geometry>,
 }
@@ -336,8 +333,6 @@ impl Effect {
         }
     }
 
-    /// The effect's strength at `p` by distance from its origin alone, nought beyond its reach.
-    /// The shared lookup applies the outline; readers ask the lookup.
     pub(crate) fn strength_by_distance(&self, p: Point) -> f64 {
         if self.reach_m <= 0. || self.strength == 0. {
             return 0.;
@@ -351,69 +346,53 @@ impl Effect {
     }
 }
 
-/// An open commitment: members of a kind occur over this support, to this budget, and none of
-/// them is an individual yet. A steep stretch of river holds metres of descent to be spent on
-/// falls and rapids; a volcanic belt holds centres still to be placed.
-///
-/// The members are one fixed sequence drawn from the population's own identity
-/// ([`super::population`]), so which member is which, how large and roughly where never depends
-/// on the map that asks. What is left for finer maps is the budget less `claimed` less the
-/// members maps have already established; nothing else is stored.
+/// Aggregate abundance commitment (Essay §§02, 05: `Distribution or abundance`): the phenomenon
+/// exists collectively over `support`, with characteristic `spacing_m`, inequality
+/// (`concentration`), and `clustering`, before particular occurrences are localized.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Population {
-    /// Where members can be: the lines they sit along, or the ground they scatter over.
+pub struct Distribution {
     #[serde(with = "compact_geometry")]
     pub support: Geometry,
-    /// How much the population holds, in its family's own measure.
+    /// Total aggregate abundance in the family's physical measure.
     pub budget: f64,
-    /// The part of the budget individuals already held when the population was opened, such as
-    /// a belt's known giants. Fixed at opening, so every finer map counts the same.
+    /// Portion already accounted for by pre-existing or authored occurrences when opened.
     pub claimed: f64,
-    /// The usual distance between neighbouring members. With the budget it fixes how many
-    /// members the support holds and so the usual size of one: a support twice as long holds
-    /// twice as many members, not members twice as large.
+    /// Characteristic spacing between neighboring occurrences (Essay §03 Radius Test).
     pub spacing_m: f64,
-    /// How far from where the sequence puts it a member may look for its site, and how far the
-    /// support itself may lie from the ground a finer map traces for it.
-    pub search_m: f64,
-    /// How unequal the members are, between nought and one: low and they are much alike, high
-    /// and a rare giant stands far above a crowd of small ones.
+    /// Positional search radius within which a drawn occurrence localizes onto physical sites.
+    pub uncertainty_m: f64,
+    /// Size inequality across occurrences in `[0, 1]` (few dominant giants vs many similar peers).
     pub concentration: f64,
-    /// How strongly members bunch into groups along the support, between nought (each falls
-    /// where it will) and one (all gather about a few centres).
+    /// Spatial bunching along/across `support` in `[0, 1]`.
     pub clustering: f64,
 }
 
-impl Population {
-    /// A population of unbunched members that each look for a site within their own spacing.
+impl Distribution {
     pub fn new(support: Geometry, budget: f64, spacing_m: f64) -> Self {
+        let spacing = spacing_m.max(0.);
         Self {
             support,
             budget: budget.max(0.),
             claimed: 0.,
-            spacing_m: spacing_m.max(0.),
-            search_m: spacing_m.max(0.),
+            spacing_m: spacing,
+            uncertainty_m: spacing,
             concentration: 0.5,
             clustering: 0.,
         }
     }
 
-    /// The same population whose members look for a site as far as `search_m` from where the
-    /// sequence puts them, never nearer than their own spacing.
-    pub fn searching(mut self, search_m: f64) -> Self {
-        self.search_m = search_m.max(self.spacing_m);
+    pub fn with_uncertainty(mut self, uncertainty_m: f64) -> Self {
+        self.uncertainty_m = uncertainty_m.max(self.spacing_m);
         self
     }
 
-    /// The same population with its character: how unequal its members are and how they bunch.
     pub fn with_character(mut self, concentration: f64, clustering: f64) -> Self {
-        self.concentration = concentration;
-        self.clustering = clustering;
+        self.concentration = concentration.clamp(0., 1.);
+        self.clustering = clustering.clamp(0., 1.);
         self
     }
 
-    /// What the member sequence has to spend: the budget less what was already held.
     pub fn open_budget(&self) -> f64 {
         (self.budget - self.claimed).max(0.)
     }
@@ -423,7 +402,7 @@ impl Population {
     }
 }
 
-/// Typed multiscale spatial roles carried by a [`Subject`] in `ByteStore`.
+/// Named multiscale spatial roles carried by a [`Subject`] in `ByteStore` (Essay §03).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct RoleSet {
     pub locus: Option<Locus>,
@@ -431,13 +410,13 @@ pub struct RoleSet {
     pub stretch: Option<CourseStretch>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub effects: Vec<Effect>,
-    /// Present on an open subject and absent on an individual.
-    pub population: Option<Population>,
+    /// Present on an aggregate `Distribution` commitment; `None` on an `Established` occurrence.
+    pub distribution: Option<Distribution>,
 }
 
 impl RoleSet {
-    pub fn with_locus(mut self, point: Point, slack_m: f64) -> Self {
-        self.locus = Some(Locus::new(point, slack_m));
+    pub fn with_locus(mut self, point: Point, uncertainty_m: f64) -> Self {
+        self.locus = Some(Locus::new(point, uncertainty_m));
         self
     }
 
@@ -456,8 +435,8 @@ impl RoleSet {
         self
     }
 
-    pub fn with_population(mut self, population: Population) -> Self {
-        self.population = Some(population);
+    pub fn with_distribution(mut self, distribution: Distribution) -> Self {
+        self.distribution = Some(distribution);
         self
     }
 
@@ -475,28 +454,28 @@ impl RoleSet {
         for effect in &self.effects {
             out = union_bounds(out, effect.capture_bounds());
         }
-        if let Some(population) = &self.population {
-            out = union_bounds(out, population.capture_bounds());
+        if let Some(dist) = &self.distribution {
+            out = union_bounds(out, dist.capture_bounds());
         }
         out
     }
 }
 
-/// Typed semantic cross-feature relation projected into `MapFeature.relations` at publication.
+/// Stored semantic relationship projected into `MapFeature.relations` (Essay §06).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SemanticRelation {
-    /// Constituent belongs to an enclosing complex (`whole`).
+    /// Constituent belongs to an enclosing geographic complex (`whole`).
     PartOf {
         #[serde(with = "compact_id")]
         whole: Id,
     },
-    /// Downstream feature is physically caused by or manifests `cause` (e.g. thermal spring -> volcano).
+    /// Distinct phenomenon physically sustained or caused by `cause`.
     ManifestationOf {
         #[serde(with = "compact_id")]
         cause: Id,
     },
-    /// Secondary published mark represents a specific named role of `subject` (e.g. summit -> range).
+    /// Secondary published mark representing a specific role of `subject`.
     RepresentationOf {
         #[serde(with = "compact_id")]
         subject: Id,
@@ -529,8 +508,7 @@ impl SemanticRelation {
     }
 }
 
-/// Lean publication metadata projected from a generation [`Subject`] onto a `ProcessFeature`
-/// and ultimately into `atlas-map::MapFeature` (`place_id`, `footprint`, `relations`).
+/// Lean cartographic publication metadata projected onto `ProcessFeature` and `MapFeature`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct SubjectMeta {
     pub place_id: Option<Id>,
@@ -572,12 +550,7 @@ impl SubjectMeta {
     }
 }
 
-/// One geographic feature as every map scale holds it, stored in [`SubjectSet<D>`].
-///
-/// `D` is its family's own typed payload (ADR 0020). The record itself says what is decided
-/// and what is open: an open subject carries a [`Population`] and no individual; an individual
-/// carries a place with the slack still open on it, a [`Body`] once a map has drawn one, and
-/// `parted` once a map has held its parts. [`Sizes`] says which map closes each.
+/// Unified multiscale geographic subject record persisted in [`SubjectSet<D>`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Subject<D> {
     #[serde(with = "compact_id")]
@@ -589,10 +562,13 @@ pub struct Subject<D> {
     pub roles: RoleSet,
     pub authority: Authority,
     pub salience: Salience,
-    pub sizes: Sizes,
-    /// Whether a map has already held this feature's parts as individuals.
+    pub radii: Radii,
+    /// True once a map's fine mesh has articulated this subject's `Body` and physical `Ground`.
     #[serde(default)]
-    pub parted: bool,
+    pub articulated: bool,
+    /// True once a map's base sampling lattice has decomposed this subject into `PartOf` parts.
+    #[serde(default)]
+    pub decomposed: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub relations: Vec<SemanticRelation>,
     pub domain: D,
@@ -609,8 +585,9 @@ impl<D> Subject<D> {
             roles: RoleSet::default().with_locus(rep, 0.),
             authority: Authority::Generated,
             salience: Salience::Landmark,
-            sizes: Sizes::default(),
-            parted: false,
+            radii: Radii::default(),
+            articulated: false,
+            decomposed: false,
             relations: Vec::new(),
             domain,
         }
@@ -626,12 +603,12 @@ impl<D> Subject<D> {
         self
     }
 
-    pub fn with_slack(mut self, slack_m: f64) -> Self {
+    pub fn with_uncertainty(mut self, uncertainty_m: f64) -> Self {
         let pt = self
             .roles
             .locus
             .map_or_else(|| representative_point(&self.geometry), |l| l.point);
-        self.roles.locus = Some(Locus::new(pt, slack_m));
+        self.roles.locus = Some(Locus::new(pt, uncertainty_m));
         self
     }
 
@@ -645,14 +622,20 @@ impl<D> Subject<D> {
         self
     }
 
-    pub fn with_sizes(mut self, sizes: Sizes) -> Self {
-        self.sizes = sizes;
+    pub fn with_radii(mut self, radii: Radii) -> Self {
+        self.radii = radii;
         self
     }
 
-    /// Whether this is an open population rather than an established individual.
-    pub fn is_open(&self) -> bool {
-        self.roles.population.is_some()
+    pub fn with_articulated(mut self, articulated: bool) -> Self {
+        self.articulated = articulated;
+        self
+    }
+
+    /// True when this record holds an aggregate [`Distribution`] rather than an `Established`
+    /// individual occurrence.
+    pub fn is_distribution(&self) -> bool {
+        self.roles.distribution.is_some()
     }
 
     pub fn with_relation(mut self, relation: SemanticRelation) -> Self {
@@ -668,8 +651,8 @@ impl<D> Subject<D> {
             .map_or_else(|| representative_point(&self.geometry), |l| l.point)
     }
 
-    pub fn slack_m(&self) -> f64 {
-        self.roles.locus.map_or(0., |l| l.slack_m)
+    pub fn uncertainty_m(&self) -> f64 {
+        self.roles.locus.map_or(0., |l| l.uncertainty_m)
     }
 
     /// Project this generation subject into lean cartographic publication metadata.
@@ -700,10 +683,6 @@ where
 }
 
 /// Morton-chunked, range-readable persistent container of multiscale [`Subject<D>`] records.
-///
-/// Because [`Subject::item_bounds`] unions primary geometry, `slack_m`, `Body` aprons, and
-/// `Effect::reach_m`, `query(child_frame)` and `slice_bounds(child_frame)` capture off-map
-/// parent volcanoes and influences in $O(\text{intersecting chunks})$ byte-range reads.
 #[derive(Clone)]
 pub struct SubjectSet<D: Clone + Serialize + DeserializeOwned + Send + Sync + 'static> {
     inner: SpatialSet<Subject<D>>,
@@ -805,14 +784,6 @@ where
         })
     }
 
-    pub fn into_spatial_set(self) -> SpatialSet<Subject<D>> {
-        self.inner
-    }
-
-    pub fn from_spatial_set(inner: SpatialSet<Subject<D>>) -> Self {
-        Self { inner }
-    }
-
     pub fn write_to(&self, store: &dyn ByteStore, key: &str) -> Result<ContainerKind, String> {
         self.inner.write_to(store, key)?;
         Ok(ContainerKind::SpatialSet)
@@ -833,18 +804,41 @@ where
     }
 }
 
-pub(crate) fn representative_point(g: &Geometry) -> Point {
-    match g {
+pub(crate) fn representative_point(geometry: &Geometry) -> Point {
+    match geometry {
         Geometry::Point { coordinates } => xy(*coordinates),
-        Geometry::LineString { coordinates } if !coordinates.is_empty() => {
-            xy(coordinates[coordinates.len() / 2])
+        Geometry::MultiPoint { coordinates } | Geometry::LineString { coordinates } => {
+            if coordinates.is_empty() {
+                [0., 0.]
+            } else {
+                xy(coordinates[coordinates.len() / 2])
+            }
         }
-        Geometry::MultiLineString { coordinates } => coordinates
+        Geometry::MultiLineString { coordinates } | Geometry::Polygon { coordinates } => {
+            coordinates
+                .first()
+                .and_then(|ring| {
+                    if ring.is_empty() {
+                        None
+                    } else {
+                        Some(xy(ring[ring.len() / 2]))
+                    }
+                })
+                .unwrap_or([0., 0.])
+        }
+        Geometry::MultiPolygon { coordinates } => coordinates
             .first()
-            .and_then(|line| line.get(line.len() / 2))
-            .map_or([0., 0.], |&p| xy(p)),
-        _ => {
-            let b = geometry_bounds(g);
+            .and_then(|poly| poly.first())
+            .and_then(|ring| {
+                if ring.is_empty() {
+                    None
+                } else {
+                    Some(xy(ring[ring.len() / 2]))
+                }
+            })
+            .unwrap_or([0., 0.]),
+        Geometry::GeometryCollection { .. } => {
+            let b = geometry_bounds(geometry);
             [0.5 * (b.0 + b.2), 0.5 * (b.1 + b.3)]
         }
     }

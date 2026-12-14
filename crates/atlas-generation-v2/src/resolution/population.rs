@@ -1,17 +1,11 @@
-//! The members of a [`Population`], as one fixed sequence drawn from the population's identity.
+//! Deterministic occurrence localization stream for an aggregate [`Distribution`] (Essay §05:
+//! *From a distribution to individual occurrences*).
 //!
-//! Member `n` of a population has the same identity, the same magnitude and the same nominal
-//! place whichever map asks, because all three are drawn from the population's own id and the
-//! member's number. Nothing a map does changes what the next map finds, so maps of neighbouring
-//! regions agree on who is where, and the budget is spent once.
-//!
-//! The support holds one member for each of its spacings, so the usual member is the budget
-//! divided among them: a longer river holds more falls, not taller ones. Members come largest
-//! first, and each stands out over the run of the support no greater member is expected in.
-//! A coarse map establishes the few it can note and stops at the first it cannot; a finer map
-//! walks the same sequence further. The greatest member of a larger population is
-//! greater, as the tallest of a larger crowd is taller, and never more than the budget.
-use super::container::Population;
+//! Occurrence `n` of a [`Distribution`] derives its identity, physical magnitude, and nominal
+//! search center deterministically from the distribution's own `Id` and `n`. Neighboring crops
+//! and direct scale jumps therefore localize the exact same occurrences in rank order without
+//! double-spending the aggregate budget.
+use super::container::Distribution;
 use crate::chance::Chance;
 use crate::{
     spatial::{trace_paths, xy, Point},
@@ -23,44 +17,25 @@ use atlas_map::{
 };
 use std::rc::Rc;
 
-/// A group of bunched members spans about this many of the population's spacings, so a support
-/// holds one group for each such span along or across it.
 const GROUP_SPACINGS: f64 = 6.0;
-/// The least and greatest concentration a sequence is drawn with: at nought every member is
-/// the usual size, at one the usual size has no meaning because a giant holds everything.
 const CONCENTRATION_RANGE: [f64; 2] = [0.02, 0.98];
-/// The places a member tries on a support of ground before it takes the ground's own interior
-/// point: a draw in the ground's bounds misses a thin or ragged ground often.
 const GROUND_TRIES: i32 = 24;
-/// The sequence ends once less than this share of the open budget is left.
 const SPENT_SHARE: f64 = 1e-6;
 
-/// One member as the sequence has it, before any map has settled its place.
+/// One rank-ordered occurrence drawn from a [`Distribution`] prior to local site settling.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Drawn {
-    /// Its number in the sequence, from nought.
-    pub number: u32,
-    /// Its identity on every map.
+pub(crate) struct DrawnOccurrence {
     pub id: Id,
-    /// Its share of the budget, in the family's measure.
     pub magnitude: f64,
-    /// How far it stands out among its own: the run of the support over which no greater member
-    /// of the population is expected. The tenth greatest of a river's falls is the greatest
-    /// over about a tenth of the river, however tall the falls are.
-    pub standing_m: f64,
-    /// Roughly where it is: a place on the support that a map settles within the population's
-    /// spacing.
     pub nominal: Point,
 }
 
-/// The identity of member `number` of the population `population`.
-pub fn member_id(population: Id, number: u32) -> Id {
+pub(crate) fn occurrence_id(distribution: Id, ordinal: u32) -> Id {
     let mut name = *b"member\0\0\0\0";
-    name[6..].copy_from_slice(&number.to_le_bytes());
-    Id::v5(population, &name)
+    name[6..].copy_from_slice(&ordinal.to_le_bytes());
+    Id::v5(distribution, &name)
 }
 
-/// One straight piece of a support of lines and how far along the whole it starts.
 pub(crate) struct Piece {
     from: Point,
     to: Point,
@@ -68,11 +43,11 @@ pub(crate) struct Piece {
     length_m: f64,
 }
 
-/// Where a population's members can be, ready to draw places on.
 pub(crate) enum Support {
-    /// Lines, measured end to end as one length.
-    Lines { pieces: Vec<Piece>, total_m: f64 },
-    /// Ground, with its bounds and a point certainly inside it.
+    Lines {
+        pieces: Vec<Piece>,
+        total_m: f64,
+    },
     Ground {
         mask: Rc<dyn AreaMask>,
         bounds: Bounds,
@@ -112,7 +87,6 @@ impl Support {
             }
         }
         if pieces.is_empty() {
-            // A support of one point: every member's nominal place is that point.
             let at = super::container::representative_point(support);
             pieces.push(Piece {
                 from: at,
@@ -124,7 +98,6 @@ impl Support {
         Ok(Self::Lines { pieces, total_m })
     }
 
-    /// How many members the support holds at one to a spacing: never fewer than one.
     fn spacings(&self, spacing_m: f64) -> f64 {
         let spacing = spacing_m.max(1e-6);
         let count = match self {
@@ -134,17 +107,6 @@ impl Support {
         count.max(1.)
     }
 
-    /// The run of the support over which a member stands alone, when this share of the
-    /// population's members exceed it.
-    fn standing_m(&self, spacing_m: f64, exceeded: f64) -> f64 {
-        let exceeded = exceeded.max(f64::MIN_POSITIVE);
-        match self {
-            Self::Lines { .. } => spacing_m / exceeded,
-            Self::Ground { .. } => spacing_m / exceeded.sqrt(),
-        }
-    }
-
-    /// How many groups of bunched members the support holds.
     fn groups(&self, spacing_m: f64) -> usize {
         let span = (GROUP_SPACINGS * spacing_m).max(1.);
         let count = match self {
@@ -154,7 +116,6 @@ impl Support {
         (count.ceil() as usize).max(1)
     }
 
-    /// A place anywhere on the support, each as likely as the next.
     pub(crate) fn anywhere(&self, chance: Chance) -> Result<Point, String> {
         match self {
             Self::Lines { pieces, total_m } => Ok(along(pieces, chance.unit([0., 0.]) * total_m)),
@@ -179,7 +140,6 @@ impl Support {
         }
     }
 
-    /// A place near `centre`, about `spread_m` from it, still on the support.
     fn near(&self, centre: Point, spread_m: f64, chance: Chance) -> Result<Point, String> {
         match self {
             Self::Lines { pieces, total_m } => {
@@ -203,7 +163,6 @@ fn covers(mask: &dyn AreaMask, p: Point) -> Result<bool, String> {
     })
 }
 
-/// The point `arc_m` along the pieces.
 fn along(pieces: &[Piece], arc_m: f64) -> Point {
     let at = pieces
         .partition_point(|piece| piece.starts_m <= arc_m)
@@ -221,7 +180,6 @@ fn along(pieces: &[Piece], arc_m: f64) -> Point {
     ]
 }
 
-/// How far along the pieces the point of them nearest `p` lies.
 fn arc_of(pieces: &[Piece], p: Point) -> f64 {
     let mut best = (f64::INFINITY, 0.);
     for piece in pieces {
@@ -242,22 +200,15 @@ fn arc_of(pieces: &[Piece], p: Point) -> f64 {
     best.1
 }
 
-/// The walk along one population's members, from the greatest.
-pub struct Sequence {
-    population: Id,
+/// Rank-ordered occurrence stream for one [`Distribution`], largest magnitude first.
+pub(crate) struct Sequence {
+    distribution: Id,
     support: Support,
     spacing_m: f64,
     clustering: f64,
-    /// How unequal member sizes are: the population's concentration. The greatest of a
-    /// hundred members is about a hundred to this power times the least.
     tail: f64,
-    /// The size of the least member, set so the usual member is the budget divided among the
-    /// support's spacings.
     least: f64,
-    /// How many members the open budget makes at the usual size.
     members: f64,
-    /// How far the walk has come: the members so far are those greater than the size this many
-    /// of the whole population exceed.
     arrived: f64,
     open_budget: f64,
     left: f64,
@@ -265,10 +216,10 @@ pub struct Sequence {
 }
 
 impl Sequence {
-    pub fn of(
+    pub(crate) fn of(
         kernel: &dyn SpatialKernel,
-        population: Id,
-        held: &Population,
+        distribution: Id,
+        held: &Distribution,
     ) -> Result<Self, String> {
         let tail = held
             .concentration
@@ -277,7 +228,7 @@ impl Sequence {
         let usual = held.budget / support.spacings(held.spacing_m);
         let open_budget = held.open_budget();
         Ok(Self {
-            population,
+            distribution,
             support,
             spacing_m: held.spacing_m,
             clustering: held.clustering.clamp(0., 1.),
@@ -291,17 +242,14 @@ impl Sequence {
         })
     }
 
-    /// The next member, no greater than the one before, or none once the budget is spent.
-    pub fn next_member(&mut self) -> Result<Option<Drawn>, String> {
+    pub(crate) fn next_occurrence(&mut self) -> Result<Option<DrawnOccurrence>, String> {
         if self.left <= SPENT_SHARE * self.open_budget || self.left <= 0. {
             return Ok(None);
         }
-        let number = self.next;
-        let about = self.population.to_bytes();
-        let turn = number as i32;
-        // Sizes in falling order: each member lies a chance step further down the ranks of the
-        // whole population than the last, and its size is the size that rank exceeds.
-        let step = -Chance::named(0, "population member rank")
+        let ordinal = self.next;
+        let about = self.distribution.to_bytes();
+        let turn = ordinal as i32;
+        let step = -Chance::named(0, "distribution occurrence rank")
             .about(&about)
             .nth(turn)
             .unit([0., 0.])
@@ -317,14 +265,14 @@ impl Sequence {
         let magnitude = (self.least * exceeded.powf(-self.tail)).min(self.left);
         self.left -= magnitude;
 
-        let place = Chance::named(0, "population member place")
+        let place = Chance::named(0, "distribution occurrence place")
             .about(&about)
             .nth(turn);
         let nominal = if place.happens([2., 0.], self.clustering) {
             let groups = self.support.groups(self.spacing_m);
             let group = place.one_of([3., 0.], groups) as i32;
             let centre = self.support.anywhere(
-                Chance::named(0, "population group centre")
+                Chance::named(0, "distribution cluster centre")
                     .about(&about)
                     .nth(group),
             )?;
@@ -332,11 +280,9 @@ impl Sequence {
         } else {
             self.support.anywhere(place)?
         };
-        Ok(Some(Drawn {
-            number,
-            id: member_id(self.population, number),
+        Ok(Some(DrawnOccurrence {
+            id: occurrence_id(self.distribution, ordinal),
             magnitude,
-            standing_m: self.support.standing_m(self.spacing_m, exceeded),
             nominal,
         }))
     }

@@ -1,50 +1,20 @@
-//! Features across map scales: one record, one scale step, one lookup ([ADR 0031]).
+//! Progressive geographic resolution across map scales (Essay v2: *Progressive geographic
+//! resolution*, [ADR 0031]).
 //!
-//! A feature — a waterfall, a volcano, later a marsh or a ford — is held as a [`Subject`] that
-//! says what maps have decided about it and what is still open. It is either an open
-//! [`Population`] (members of a kind occur here to a budget, none of them an individual yet) or
-//! an established individual whose exact place, body and parts stay open until a map is fine
-//! enough for the [`Sizes`] that go with each.
+//! A geographic feature is stored in [`SubjectSet<D>`] as a [`Subject<D>`] expressing its current
+//! epistemic commitment (Essay §02):
+//! - an aggregate [`Distribution`] over a `Course`, `Network`, or `Region` support with a physical
+//!   budget and characteristic `spacing_m`, or
+//! - an `Established` individual occurrence carrying distinct Radius Test dimensions (Essay §03):
+//!   positional `uncertainty_m` on [`container::Locus`], physical body [`Radii::extent_m`], system
+//!   localization scale [`Radii::localize_m`], constituent decomposition scale
+//!   [`Radii::constituent_m`], and cross-process [`Effect::reach_m`].
 //!
-//! [`resolve`] is the scale step every family runs on every map. It decides *when*: a map
-//! *notes* a feature, and holds it as an individual, when its renown reaches across a set share
-//! of the country the map covers, and *draws* its body when its extent spans the map's mesh.
-//! Only then does it ask the family. A family fills in [`Family`] and decides only *how*.
-//!
-//! A [`Population`]'s members are one fixed sequence, greatest first. Its support holds one
-//! member for each of its spacings, so give a population the physical distance between
-//! neighbouring members: the usual member is the budget divided among them, whatever ground the
-//! population happens to cover. A member is known no further than it stands out among its own,
-//! so a sheet marks only the members that stand apart on it.
-//!
-//! ## Adding a family
-//!
-//! 1. Add its row to [`FAMILIES`].
-//! 2. Fill in [`Family`]: the populations a map has evidence for and their budgets, the sizes
-//!    of a member, the sites a member can sit on, the member itself, its body, its parts, its
-//!    effects and the outline of each effect, and what an individual costs its population.
-//!    Choose among forms with a weighed catalogue through [`draw_weighed`], whose rows carry
-//!    what the code would otherwise branch on; find sites with the organizers below; cut the
-//!    ground with the shapers.
-//! 3. Call [`resolve`] from the process that owns the family's product, store the returned set
-//!    beside the product with [`SubjectSet::write_beside`], and shape the ground for each record
-//!    by what the map [`Decided`], on one map only: every finer map inherits that ground.
-//!
-//! What the step holds to, whatever the family: a member is the same member, of the same size
-//! and near the same place, on every map that notes it; a finer map moves a place only
-//! within the search the coarser map left open, and never once the feature has its body; a part
-//! sits where its whole put it; an authored feature stays within what its author allowed; and a
-//! population's members never take more than its budget.
-//!
-//! | Where the kind lives | Sites from | Ground shaped by |
-//! | :--- | :--- | :--- |
-//! | Along a course (rivers, coasts, faults, routes) | [`organize_along_course`] | [`carve_valley_corridor`], [`carve_transverse_scarp`], [`shape_modulated_corridor`], [`articulate_transverse_crest`] |
-//! | On a network of fractures (belts, lodes, spring lines) | [`organize_on_network`] | [`sculpt_edifice_form`], [`sculpt_sub_edifice_form`] |
-//! | Over ground in patches and margins (wetlands, woods, tarns) | [`organize_patches_and_margins`] | [`grade_sill_and_basin`] |
-//! | Where two things meet (crossings, fords, passes, landings) | [`organize_interface_sites`] | [`shape_modulated_corridor`], [`articulate_transverse_crest`] |
-//!
-//! Readers of other families' features go through [`Presences`]: what covers this ground, what
-//! heat or spray reaches this point.
+//! [`resolve`] owns the scale step (`Inherit -> Localize -> Settle -> Articulate -> Decompose ->
+//! Manifest`). A domain implements [`Family`], defining only *how* its phenomenon behaves and how
+//! [`Family::articulate`] builds occupied [`Body`] geometry and physical `Ground` work **once** on
+//! the first map whose fine mesh resolves `extent_m`. Downstream processes query occupied ground
+//! and environmental media (`Heat`, `Spray`) through [`Presences`].
 //!
 //! [ADR 0031]: ../../../../docs/adr/0031-library-owned-scale-resolution.md
 pub mod compose;
@@ -60,31 +30,23 @@ mod tests;
 
 pub use compose::{
     corridor_locus_modulations, decompose_course_stretch, draw_weighed, realize_corridor_locus,
-    scan_corridor_regimes, CorridorLocusSpec, CorridorRegimeSpec, DecomposedCourseStep, DeformOp,
-    LocusAssembly, PlanformOp, RealizedLocus, SiteContext, SplitOp, StretchDecomposeSpec, ToeOp,
+    scan_corridor_regimes, BrinkIsland, CorridorLocusSpec, CorridorRegimeSpec, DeformOp,
+    LocusAssembly, PlanformOp, SiteContext, SplitOp, StretchDecomposeSpec, ToeOp,
 };
 pub use container::{
-    Authority, Body, BodyZone, CarrierAnchor, CourseStretch, Effect, EffectMedium,
-    EffectMediumFacts, Locus, Population, RoleSet, Salience, SemanticRelation, Sizes, Subject,
-    SubjectMeta, SubjectSet, MEDIA,
+    Authority, Body, BodyZone, CarrierAnchor, CourseStretch, Distribution, Effect, EffectMedium,
+    Radii, RoleSet, Salience, SemanticRelation, Subject, SubjectMeta, SubjectSet, MEDIA,
 };
-pub use family::{Family, FamilyFacts, FamilyKey, Member, Opening, Search, Site, FAMILIES};
+pub use family::{
+    Articulation, DistributionSpec, Family, FamilyKey, Occurrence, Search, Site, FAMILIES,
+};
 pub use organizers::{
-    organize_along_course, organize_interface_sites, organize_on_network,
-    organize_patches_and_margins, CourseImpulse, CourseOrganizeSpec, CourseRegime, CourseSegment,
-    CourseStationSample, DistributionRegime, InterfaceOrganizeSpec, InterfaceProbe, InterfaceSite,
-    NetworkCluster, NetworkOrganization, NetworkOrganizeSpec, NetworkSegment, NetworkSite,
-    OrganizedPatch, PatchOrganizeSpec,
+    organize_along_course, organize_on_network, CourseOrganizeSpec, CourseRegime,
+    CourseStationSample, NetworkOrganizeSpec, NetworkSegment,
 };
-pub use population::{member_id, Drawn, Sequence};
-pub use presence::{Presence, Presences};
-pub use runner::{
-    project_onto_line, resolve, sample_line_fraction, slice_line_fraction, Decided, Occupied,
-    Record, Resolved,
-};
+pub use presence::Presences;
+pub use runner::{project_onto_line, resolve, sample_line_fraction, slice_line_fraction, Occupied};
 pub use shaping::{
-    articulate_transverse_crest, carve_transverse_scarp, carve_valley_corridor,
-    grade_sill_and_basin, sculpt_edifice_form, sculpt_sub_edifice_form, shape_modulated_corridor,
-    BasinProfile, CorridorModulation, EarthworkPiece, EdificeProfile, TransverseScarp,
-    TransverseScarpProfile, ValleyCorridor, ValleyProfile,
+    carve_valley_corridor, sculpt_edifice_form, sculpt_sub_edifice_form, shape_modulated_corridor,
+    CorridorModulation, EarthworkPiece, EdificeProfile, ValleyProfile,
 };

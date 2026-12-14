@@ -362,12 +362,15 @@ impl RockFacts {
             .clamp(0., 1.)
     }
     /// Layered caprock overhang and headward-undercutting habit (`0..=1`) when `self`
-    /// overlies `under_bed`: requires coherent bedded strata (`bedding`) standing over
-    /// weaker rock (`resistance > under_bed.resistance`). Zero in uniform massive rock.
+    /// overlies `under_bed`: driven by coherent bedded strata (`bedding`) over a weaker bed,
+    /// including intrinsic shale/parting interbeds within thickly bedded sedimentary units.
+    /// Zero in uniform massive crystalline rock.
     pub fn caprock_undercutting(&self, under_bed: &Self) -> f64 {
-        let strength_step = ((self.resistance - under_bed.resistance).max(0.)
+        let contact_step = ((self.resistance - under_bed.resistance).max(0.)
             / self.resistance.max(1.))
         .clamp(0., 1.);
+        let interbed_step = 0.45 * self.bedding.powi(3) * (0.35 + 0.65 * self.hardness());
+        let strength_step = contact_step.max(interbed_step);
         let shelf_coherence = (0.15 + 0.85 * self.bedding)
             * (0.4 + 0.6 * (self.resistance / ORDINARY_RESISTANCE).min(2.0) * 0.5);
         (1.8 * strength_step * shelf_coherence).clamp(0., 1.)

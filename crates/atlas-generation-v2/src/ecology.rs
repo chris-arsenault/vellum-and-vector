@@ -177,6 +177,7 @@ pub struct Domain<'a> {
     outline: Geometry,
     supports: &'a [Support],
     deposits: Vec<&'a Reshaping>,
+    presences: std::rc::Rc<crate::resolution::Presences>,
     climate: &'a dyn Fn(Point) -> Result<Atmosphere, String>,
 }
 impl<'a> Domain<'a> {
@@ -205,12 +206,18 @@ impl<'a> Domain<'a> {
             outline,
             supports,
             deposits: vec![],
+            presences: Default::default(),
             climate,
         })
     }
     /// What water and ice laid on the ground, read station by station.
     pub fn with_deposits(mut self, fields: Vec<&'a Reshaping>) -> Self {
         self.deposits = fields;
+        self
+    }
+    /// Multiscale occupied bodies and environmental media (`Heat`, `Spray`) from earlier families.
+    pub fn with_presences(mut self, presences: std::rc::Rc<crate::resolution::Presences>) -> Self {
+        self.presences = presences;
         self
     }
     /// Metres between base terrain samples on this map.

@@ -146,8 +146,8 @@ fn volcanic_shift(
             *outline = atlas_map::regions::translate(outline, dx);
         }
     }
-    if let Some(population) = &mut subj.roles.population {
-        population.support = atlas_map::regions::translate(&population.support, dx);
+    if let Some(distribution) = &mut subj.roles.distribution {
+        distribution.support = atlas_map::regions::translate(&distribution.support, dx);
     }
 }
 

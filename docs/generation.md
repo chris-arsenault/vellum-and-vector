@@ -879,59 +879,55 @@ time scripts/local-atlas.sh world --name Timing-42 --seed 42 --width 6000000 --h
 ## Features across map scales
 
 A waterfall, a volcano and any later feature that must stay itself from the world map
-down to a street map is resolved by the library in
+down to a street or ground map is resolved by
 [`crates/atlas-generation-v2/src/resolution`](../crates/atlas-generation-v2/src/resolution/mod.rs)
-([ADR 0031](adr/0031-library-owned-scale-resolution.md)). The module's own page is the
-guide to adding a family.
+([ADR 0031](adr/0031-library-owned-scale-resolution.md)).
 
-- **What is stored.** Each feature is one record, kept beside the product of the
-  process that owns it. A record is either an open **population** (members of a kind
-  occur over this support, to this budget, and none is an individual yet) or an
-  **individual**. An individual carries the extent of its ground, its renown (the
-  distance at which it is still the notable thing of its kind) and the renown of its
-  parts. Its place keeps the slack a finer map may still settle. Its body, its parts and
-  the outlines of its effects are added by the first map that answers for them.
-- **The scale step.** On every map the library carries what the coarser map held, opens
-  the populations this map has evidence for, establishes the members it notes, settles
-  places within their slack and adds bodies, parts and effect outlines. A map notes a
-  feature, and holds it or its parts as individuals, when its renown reaches across a
-  set share of the country the map covers. A map draws a feature's body or an effect's
-  outline when the extent spans the map's mesh.
-- **Members.** A population's support holds one member for each of its spacings, so the
-  usual member is the budget divided among them: a longer river holds more falls, not
-  taller ones. The members are one fixed sequence, greatest first, drawn from the
-  population's identity. Every map that notes a member finds the same member, of the
-  same size, near the same place, and a budget is spent once. A member is known no
-  further than it stands out among its own, so a sheet marks only the members that stand
-  apart on it, and a bunch of them is one mark until a map can part them.
-- **Families.** A family tells the library where its kind occurs, where a member can
-  sit, what a member is, what ground it covers, what parts it has and what it does to
-  the ground around it. The families are the `FAMILIES` catalogue.
-  - **Cascades** (`hydrology/waterfalls.rs`). A river that descends faster than a river
-    of its flow carries at grade holds the excess as a descent budget over the steep
-    stretch, and steps down about once every few of its own widths. A world map holds
-    the stretch and names only a fall known across a good part of the world; finer maps
-    establish further falls, cataracts and rapids on the same river. The form is a weighed draw on the rock and the river at the site
-    (`CASCADE_FORMS`), and a plunge is shaped by the brink, split, incision and toe
-    catalogues. Where the river has a channel surface the bed is cut to make the drop.
-    A cataract's ledges are falls of their own once a map can part them. A fall throws
-    spray further down its gorge than up it.
-  - **Volcanics** (`landforms/volcanics.rs`). A volcanic province, or one a rift
-    crosses, holds a share of its ground under edifices as its belt's budget, with a
-    usual distance between neighbouring centres. The centres the landform builder
-    raised are counted against it first. Further members
-    sit on the province's fractures, favouring junctions, and become stratovolcanoes,
-    shields, calderas or cinder cones by a weighed draw on the site and the member's
-    size (`EDIFICES`). A centre's summit crater or resurgent cone and the vents on its
-    flanks are its parts, held once the centre fills a good part of the sheet. Each centre warms the ground about it, further along its
-    fracture than across it.
-- **Ground is built once.** An edifice is raised by the map that first holds the
-  centre, and a bed is cut by the first map that gives a fall its body on a river with a
-  channel surface. Finer maps inherit that ground.
-- **What other processes read.** One lookup (`resolution::Presences`) answers what
-  covers a point and what reaches it in a medium (`MEDIA`: heat, spray), from features
-  on the map and from those beyond its edge. Thermal springs, Fire's anchors and the
-  volcanic ground ecology reads all ask it.
+- **What is stored.** Each feature is one `Subject<D>` in a `SubjectSet<D>` stored beside
+  the product of the process that owns it. A record expresses its epistemic commitment:
+  either an aggregate **`Distribution`** over a `Course`, `Network`, or `Region` support
+  with a physical `budget` and characteristic `spacing_m`, or an **`Established`**
+  occurrence carrying distinct Radius Test extents (`Radii`: body `extent_m`, system
+  `localize_m`, and optional `constituent_m`), positional `Locus.uncertainty_m`,
+  `articulated` and `decomposed` flags, occupied `Body`, and cross-process `Effect`s.
+- **The scale step (`resolve`).** On every map the library inherits parent subjects
+  (including off-map bodies and effects reaching into the frame), opens aggregate
+  `Distribution`s discounted against inherited distributions and established occurrences,
+  localizes occurrences whose `localize_m` spans `ScaleContext.spacing_m`, settles coarse
+  loci within `uncertainty_m` onto finer carrier sites, articulates `Body` and typed
+  physical `Ground` **once** when `extent_m` spans `ScaleContext.finest_m`, recursively
+  decomposes complexes into `PartOf` constituents when `constituent_m` spans
+  `ScaleContext.spacing_m`, and shapes `Effect` footprints when `reach_m` spans
+  `ScaleContext.finest_m`.
+- **Rank-ordered occurrence streams.** A distribution's support holds about one occurrence
+  per `spacing_m`, so a river twice as long holds twice as many falls rather than falls
+  twice as tall. Occurrences draw deterministically in rank order (largest first) from the
+  distribution's own lineage `Id`, so neighboring crops and direct scale jumps localize
+  the exact same features and spend the budget once.
+- **Families (`FAMILIES`).** A domain implements `Family`, defining only how its kind
+  behaves and what typed `Ground` work `articulate` emits.
+  - **Cascades** (`hydrology/waterfalls.rs`). Super-grade perennial river intervals open
+    steep-stretch descent `Distribution`s via `organize_along_course`. Localized
+    occurrences draw `CASCADE_FORMS` (`Waterfall`, `Cataract`, `Rapids`) from local rock
+    and hydraulic context. Cascade resolution runs before `reach_forms` so articulated
+    plunges (`BRINK_PLANFORMS × FLOW_SPLITS × INCISION_MODES × TOE_RESPONSES`) cut their
+    scarp/gorge earthworks once and modulate `channel-surface` widths, plunge pools, and
+    mid-brink islands in one pass. Finer maps decompose cataracts into `PartOf` ledges
+    and island-split brinks into `PartOf` divided arms. Plunges and cataracts emit
+    downstream-drifting `EffectMedium::Spray`.
+  - **Volcanics** (`landforms/volcanics.rs`). Active volcanic and rifted provinces open
+    edifice-area `Distribution`s; macro centers count against the budget first, and
+    further centers localize along fracture networks (`organize_on_network`) into
+    `EDIFICES`, raising `Arc<Form>` relief once on first articulation, decomposing into
+    `PartOf` summit craters/cones and flank fissure vents, and emitting fracture-aligned
+    `EffectMedium::Heat`.
+- **Ground is built once.** `Family::articulate` emits physical `Ground` work on the first
+  map whose fine mesh resolves `extent_m`; child metric maps inherit the baked surface
+  without re-applying parent earthworks.
+- **What other processes read (`Presences`).** Downstream processes query occupied bodies
+  and environmental media (`MEDIA`: `Heat`, `Spray`) through `resolution::Presences`:
+  Hydrology (thermal springs), Magic (Fire anchors), and Ecology (off-map volcanic aprons
+  plus waterfall `Spray` mist drip and fog in `ecology/regions/conditions.rs`).
 
 ## Spatial representations
 
