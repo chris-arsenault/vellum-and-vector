@@ -120,11 +120,37 @@ pub struct Rim {
     pub coarsest_m: f64,
 }
 
+/// Build a landform's framework, a platform following its province's whole block.
 pub(super) fn framework(
     k: &dyn SpatialKernel,
     f: &mut Form,
     p: &Province,
     key: u64,
+) -> Result<(), String> {
+    framework_on(k, f, p, key, &p.geometry, p.length)
+}
+
+/// Build a companion's framework: a rift's basin or a suture's plateau stands on its own
+/// footprint at its corridor's node, not on the block its province's primary fills.
+pub(super) fn companion_framework(
+    k: &dyn SpatialKernel,
+    f: &mut Form,
+    p: &Province,
+    key: u64,
+) -> Result<(), String> {
+    let own = f.geometry();
+    let length = f.length;
+    framework_on(k, f, p, key, &own, length)
+}
+
+/// The framework of a landform whose platform follows `block`, a footprint `length` long.
+fn framework_on(
+    k: &dyn SpatialKernel,
+    f: &mut Form,
+    p: &Province,
+    key: u64,
+    block: &Geometry,
+    length: f64,
 ) -> Result<(), String> {
     let roll = Chance::for_seed(key, "formation profile").about(&f.id.to_bytes());
     match f.kind {
@@ -155,8 +181,8 @@ pub(super) fn framework(
         Shape::Basin | Shape::Plateau | Shape::LavaPlateau => {
             // Follow the available block. A connected interior surviving the inset
             // supplies the nucleus, with slopes reaching into the surrounding platform.
-            let inset = (p.length * 0.10).min(f.width * 0.45);
-            let interior = k.buffer(&p.geometry, -inset)?.and_then(polygon);
+            let inset = (length * 0.10).min(f.width * 0.45);
+            let interior = k.buffer(block, -inset)?.and_then(polygon);
             let Some(interior) = interior else {
                 return Ok(());
             };
@@ -192,7 +218,7 @@ pub(super) fn framework(
                     return Ok(());
                 };
                 let Some(outline) = k
-                    .overlay(&p.geometry, &expanded, Overlay::Intersection)?
+                    .overlay(block, &expanded, Overlay::Intersection)?
                     .and_then(polygon)
                 else {
                     return Ok(());
@@ -849,6 +875,58 @@ mod tests {
             height(1e7),
             height(500.)
         );
+    }
+
+    /// A rift's companion basin stands on its own footprint with a rim to shape, while the
+    /// province's primary platform follows the whole block.
+    #[test]
+    fn a_companion_basin_takes_its_own_footprint_as_its_platform() {
+        let k = atlas_gis::geometry::NativeGeos::new(0.01).unwrap();
+        let side = 1_000_000.;
+        let province = Province {
+            pinned: false,
+            id: Id::from_name("rift-province"),
+            parent: Id::NIL,
+            geometry: atlas_map::regions::rectangle(Bounds(0., 0., side, side)),
+            center: [side / 2., side / 2.],
+            crust: Crust::Sedimentary,
+            bearing: 0.,
+            length: side,
+            corridors: Graph::default(),
+        };
+        let basin = |center: Point| Form {
+            id: Id::from_name("rift basin"),
+            center,
+            kind: Shape::Basin,
+            width: 40_000.,
+            length: 72_000.,
+            bearing: 0.4,
+            height: 1_500.,
+            ridges: Graph::default(),
+            asymmetry: 0.3,
+            pinned: false,
+            framework: None,
+        };
+        let mut companion = basin([300_000., 300_000.]);
+        let footprint = k.area(&companion.geometry()).unwrap();
+        companion_framework(&k, &mut companion, &province, 11).unwrap();
+        let Some(Framework::Platform { outline, rim, .. }) = &companion.framework else {
+            panic!("the companion has no platform");
+        };
+        let area = k.area(outline).unwrap();
+        assert!(rim.is_some());
+        assert!(
+            area > 0.3 * footprint && area < 1.2 * footprint,
+            "{area} against {footprint}"
+        );
+        let [x, y] = companion.center;
+        assert!((x - 300_000.).hypot(y - 300_000.) < 72_000.);
+        let mut primary = basin([500_000., 500_000.]);
+        framework(&k, &mut primary, &province, 11).unwrap();
+        let Some(Framework::Platform { outline, .. }) = &primary.framework else {
+            panic!("the primary has no platform");
+        };
+        assert!(k.area(outline).unwrap() > 20. * footprint);
     }
 
     #[test]

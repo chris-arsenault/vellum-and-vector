@@ -313,7 +313,7 @@ pub static RIM_FORMS: Catalogue<RimFormFacts> = Catalogue {
                 cusp: NONE,
                 skew: NONE,
                 patchiness: &[k(1., 0.4)],
-                grain: NONE,
+                grain: ONE,
                 facet: NONE,
                 facets: &[],
             },
