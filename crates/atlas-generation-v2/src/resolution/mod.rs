@@ -6,9 +6,15 @@
 //! an established individual whose exact place, body and parts stay open until a map is fine
 //! enough for the [`Sizes`] that go with each.
 //!
-//! [`resolve`] is the scale step every family runs on every map. It decides *when*: it compares
-//! a size with what the map can show, and only then asks the family. A family fills in
-//! [`Family`] and decides only *how*.
+//! [`resolve`] is the scale step every family runs on every map. It decides *when*: a map
+//! *notes* a feature, and holds it as an individual, when its renown reaches across a set share
+//! of the country the map covers, and *draws* its body when its extent spans the map's mesh.
+//! Only then does it ask the family. A family fills in [`Family`] and decides only *how*.
+//!
+//! A [`Population`]'s members are one fixed sequence, greatest first. Its support holds one
+//! member for each of its spacings, so give a population the physical distance between
+//! neighbouring members: the usual member is the budget divided among them, whatever ground the
+//! population happens to cover.
 //!
 //! ## Adding a family
 //!
@@ -21,10 +27,10 @@
 //!    ground with the shapers.
 //! 3. Call [`resolve`] from the process that owns the family's product, store the returned set
 //!    beside the product with [`SubjectSet::write_beside`], and shape the ground for each record
-//!    by what the map [`Decided`]: build relief only for a record this map gave its body.
+//!    by what the map [`Decided`], on one map only: every finer map inherits that ground.
 //!
 //! What the step holds to, whatever the family: a member is the same member, of the same size
-//! and near the same place, on every map that can show it; a finer map moves a place only
+//! and near the same place, on every map that notes it; a finer map moves a place only
 //! within the search the coarser map left open, and never once the feature has its body; a part
 //! sits where its whole put it; an authored feature stays within what its author allowed; and a
 //! population's members never take more than its budget.

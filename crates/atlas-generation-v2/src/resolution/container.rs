@@ -59,18 +59,19 @@ pub enum Salience {
 }
 
 /// The physical sizes that decide which map answers each open question about an individual.
-/// The library compares each with what a map can show; a family never tests the scale itself.
+/// The library compares an extent with what a map can draw and a renown with how much country
+/// the map covers; a family never tests the scale itself.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Sizes {
-    /// Across the ground the feature covers. A map that shows this size gives it a body.
+    /// Across the ground the feature covers. A map that can draw this size gives it a body.
     pub extent_m: f64,
-    /// How far away it is still the notable thing of its kind. A map that shows this size holds
+    /// How far away it is still the notable thing of its kind. A map that notes this far holds
     /// it as an individual, so a great fall stands on a world map as a place long before any map
-    /// can draw its crest.
+    /// can draw its crest, and a ledge on a brook stands on no map but the one of its own valley.
     pub renown_m: f64,
-    /// Across one of its parts, for a feature that has parts. A map that shows this size holds
-    /// the parts as individuals of their own.
+    /// How far one of its parts is known, for a feature that has parts. A map that notes this
+    /// far holds the parts as individuals of their own.
     pub part_m: Option<f64>,
 }
 
@@ -90,6 +91,7 @@ impl Sizes {
         self
     }
 
+    /// The same sizes for a feature whose parts are each known `part_m` away.
     pub fn with_parts(mut self, part_m: f64) -> Self {
         self.part_m = Some(part_m.max(0.));
         self
@@ -368,11 +370,15 @@ pub struct Population {
     /// The part of the budget individuals already held when the population was opened, such as
     /// a belt's known giants. Fixed at opening, so every finer map counts the same.
     pub claimed: f64,
-    /// The usual distance between neighbouring members, and how far a member's settled place
-    /// may lie from where the sequence puts it.
+    /// The usual distance between neighbouring members. With the budget it fixes how many
+    /// members the support holds and so the usual size of one: a support twice as long holds
+    /// twice as many members, not members twice as large.
     pub spacing_m: f64,
-    /// The share of what is left that the next member takes on average, between nought and
-    /// one: high and one giant holds most of the budget, low and many members are alike.
+    /// How far from where the sequence puts it a member may look for its site, and how far the
+    /// support itself may lie from the ground a finer map traces for it.
+    pub search_m: f64,
+    /// How unequal the members are, between nought and one: low and they are much alike, high
+    /// and a rare giant stands far above a crowd of small ones.
     pub concentration: f64,
     /// How strongly members bunch into groups along the support, between nought (each falls
     /// where it will) and one (all gather about a few centres).
@@ -380,16 +386,24 @@ pub struct Population {
 }
 
 impl Population {
-    /// A population of evenly sized, unbunched members.
+    /// A population of unbunched members that each look for a site within their own spacing.
     pub fn new(support: Geometry, budget: f64, spacing_m: f64) -> Self {
         Self {
             support,
             budget: budget.max(0.),
             claimed: 0.,
             spacing_m: spacing_m.max(0.),
+            search_m: spacing_m.max(0.),
             concentration: 0.5,
             clustering: 0.,
         }
+    }
+
+    /// The same population whose members look for a site as far as `search_m` from where the
+    /// sequence puts them, never nearer than their own spacing.
+    pub fn searching(mut self, search_m: f64) -> Self {
+        self.search_m = search_m.max(self.spacing_m);
+        self
     }
 
     /// The same population with its character: how unequal its members are and how they bunch.

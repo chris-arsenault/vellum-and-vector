@@ -2,9 +2,9 @@
 //!
 //! A family says *how*: where its kind occurs, where a member can sit, what a member is, what
 //! ground it covers, what parts it has and what it does to the ground around it. It never says
-//! *when*. [`super::resolve`] compares the sizes a family reports with what the map can show and
-//! calls the family only for the questions that map answers, so no family tests the scale, scans
-//! for finished features or matches them against inherited ones.
+//! *when*. [`super::resolve`] compares the sizes a family reports with what the map notes and
+//! draws, and calls the family only for the questions that map answers, so no family tests the
+//! scale, scans for finished features or matches them against inherited ones.
 use super::container::{
     Body, CarrierAnchor, CourseStretch, Effect, Population, Salience, Sizes, Subject, SubjectSet,
 };
@@ -188,8 +188,9 @@ pub trait Family {
     fn openings(&self, scale: ScaleContext) -> Result<Vec<Opening<Self::Domain>>, String>;
 
     /// The sizes of a member of `population` that takes `magnitude` of its budget, whatever site
-    /// it is later given. A larger magnitude must not give a smaller renown: the library stops
-    /// walking a population once what is left of its budget could not be shown as one member.
+    /// it is later given. A larger magnitude must not give a smaller renown: members come
+    /// greatest first, and the library stops walking a population at the first member the map
+    /// does not note.
     fn sizes(&self, population: &Subject<Self::Domain>, magnitude: f64) -> Sizes;
 
     /// The places within the search where a feature could sit, each weighed by the evidence.
@@ -197,8 +198,8 @@ pub trait Family {
 
     /// The member `id` of `population` that takes `magnitude` of its budget, seated on `site`.
     /// What form it takes is the family's draw, keyed by the member's identity. The form may
-    /// make it less notable than [`Family::sizes`] said, or broader; a map that cannot show it
-    /// as formed, or has no clear ground for it there, does not establish it.
+    /// make it less notable than [`Family::sizes`] said, or broader; a map that does not note
+    /// it as formed, or has no clear ground for it there, does not establish it.
     fn member(
         &self,
         id: Id,
@@ -212,10 +213,10 @@ pub trait Family {
     /// follows the place — its geometry, and its anchor where it spans more than the site.
     fn reseat(&self, individual: &mut Subject<Self::Domain>, site: &Site) -> Result<(), String>;
 
-    /// The ground the individual covers, asked once a map can show its extent.
+    /// The ground the individual covers, asked once a map can draw its extent.
     fn body(&self, individual: &Subject<Self::Domain>) -> Result<Option<Body>, String>;
 
-    /// The individual's parts, asked once a map can show a part. Each part is an individual with
+    /// The individual's parts, asked once a map notes a part. Each part is an individual with
     /// sizes of its own, so a finer map gives it a body and parts in turn.
     fn parts(&self, whole: &Subject<Self::Domain>) -> Result<Vec<Member<Self::Domain>>, String>;
 
@@ -223,7 +224,7 @@ pub trait Family {
     /// and strength.
     fn effects(&self, individual: &Subject<Self::Domain>) -> Result<Vec<Effect>, String>;
 
-    /// The ground one of the individual's effects covers, asked once a map can show the effect's
+    /// The ground one of the individual's effects covers, asked once a map can draw the effect's
     /// reach. It lies within that reach of the effect's source and need not surround it.
     fn outline(
         &self,

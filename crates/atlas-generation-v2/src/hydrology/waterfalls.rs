@@ -783,10 +783,14 @@ const STEEP_STRETCH: &str = "steep-stretch";
 /// falls as the river grows: a brook runs steep without falling, a great river does not.
 const GRADED_SLOPE_AT_UNIT_FLOW: f64 = 0.12;
 const GRADED_SLOPE_FALLOFF: f64 = 0.5;
+/// A steep river steps down about once every this many of its own widths, so the usual cascade
+/// spends the descent beyond grade the river makes over that run: a few metres, with a rare
+/// great fall among them.
+const CASCADE_SPACING_WIDTHS: f64 = 6.;
 /// The least descent beyond grade a stretch holds as a budget; less is an ordinary riffle.
 const LEAST_DESCENT_M: f64 = 1.0;
 /// How unequal a stretch's members are, from rock of one resistance throughout (many alike) to
-/// the sharpest contrast along it (one fall takes most of the descent).
+/// the sharpest contrast along it (a rare great fall among many small ones).
 const CONCENTRATION_BY_CONTRAST: Span = Span::new(0.15, 0.70);
 /// How strongly a stretch's members bunch, from the weakest bed to the hardest: hard rock holds
 /// its ledges together in flights.
@@ -983,7 +987,7 @@ impl<'a, 'd> Cascades<'a, 'd> {
         };
         let mut sizes = Sizes::of_extent(extent_m).with_renown(form.renown_share * plunge.renown_m);
         if form.stepped {
-            sizes = sizes.with_parts(cascade_sizes(LEDGE_SHARE * drop_m, reach.width_m).extent_m);
+            sizes = sizes.with_parts(cascade_sizes(LEDGE_SHARE * drop_m, reach.width_m).renown_m);
         }
         let assembly = if form.plunges {
             let ctx = self.context(carrier, frac, drop_m)?;
@@ -1028,11 +1032,14 @@ impl<'a, 'd> Cascades<'a, 'd> {
         Some(Opening {
             id: Id::v5(reach.id, &name),
             kind: STEEP_STRETCH.into(),
+            // A member looks for its site as far as this map reads the river, since the
+            // stretch itself is known no more closely than that.
             population: Population::new(
                 support,
                 stretch.excess_m,
-                self.scale.spacing_m.max(reach.width_m),
+                CASCADE_SPACING_WIDTHS * reach.width_m,
             )
+            .searching(self.scale.spacing_m)
             .with_character(
                 CONCENTRATION_BY_CONTRAST.at((hardest - weakest).clamp(0., 1.)),
                 CLUSTERING_BY_HARDNESS.at(mean.clamp(0., 1.)),
@@ -2122,22 +2129,38 @@ mod tests {
         // Sixty kilometres falling evenly at 1.5%: no break anywhere in the bed to find.
         let bed = |pt: Point| 1_000. - 0.015 * pt[0] + 0.3 * pt[1].abs();
         let reach = || test_reach(river, vec![[0., 0.], [60_000., 0.]], 120., false);
-        let frame = Bounds(0., -4_000., 60_000., 4_000.);
-
-        let coarse_ground = ground(&k, (frame, 2_000., Detail::Region), bed, Rock::Sandstone);
-        let mut coarse = WaterNetwork {
-            reaches: vec![reach()],
-            ..Default::default()
-        };
-        coarse
-            .resolve_waterfalls_and_rapids(
-                &coarse_ground,
+        let resolved = |frame: Bounds, spacing: f64, parent: Option<&WaterNetwork>| {
+            let dom = ground(&k, (frame, spacing, Detail::Region), bed, Rock::Sandstone);
+            let mut net = WaterNetwork {
+                reaches: vec![reach()],
+                cascades: parent.map(|p| p.cascades.clone()).unwrap_or_default(),
+                ..Default::default()
+            };
+            net.resolve_waterfalls_and_rapids(
+                &dom,
                 &IceGeography::default(),
                 &WaterControls::default(),
                 31,
             )
             .unwrap();
-        let held = coarse.cascades.all().unwrap();
+            net
+        };
+        let falls_of = |net: &WaterNetwork| -> Vec<Subject<CascadeDomain>> {
+            net.cascades
+                .all()
+                .unwrap()
+                .into_iter()
+                .filter(|s| !s.is_open())
+                .collect()
+        };
+
+        // On a map of the country the river crosses it is only steep.
+        let country = resolved(
+            Bounds(-120_000., -150_000., 180_000., 150_000.),
+            2_000.,
+            None,
+        );
+        let held = country.cascades.all().unwrap();
         let stretch = held
             .iter()
             .find(|s| s.is_open())
@@ -2150,53 +2173,66 @@ mod tests {
             900. - graded
         );
         assert!(
-            !coarse.landforms.iter().any(|f| f.kind == STEEP_STRETCH),
+            !country.landforms.iter().any(|f| f.kind == STEEP_STRETCH),
             "a steep stretch is not a feature of the map"
         );
-        let coarse_falls: Vec<_> = held.iter().filter(|s| !s.is_open()).collect();
-        let coarse_scale = coarse_ground.scale_context();
-        for fall in &coarse_falls {
-            assert!(coarse_scale.resolves_extent(fall.sizes.renown_m));
-        }
-
-        // A finer map of the same river inherits the stretch and what the coarse map placed.
-        let fine_ground = ground(&k, (frame, 250., Detail::Region), bed, Rock::Sandstone);
-        let mut fine = WaterNetwork {
-            reaches: vec![reach()],
-            cascades: coarse.cascades.clone(),
-            ..Default::default()
-        };
-        fine.resolve_waterfalls_and_rapids(
-            &fine_ground,
-            &IceGeography::default(),
-            &WaterControls::default(),
-            31,
-        )
-        .unwrap();
-        let fine_held = fine.cascades.all().unwrap();
-        let fine_falls: Vec<_> = fine_held.iter().filter(|s| !s.is_open()).collect();
         assert!(
-            fine_falls.len() >= 2 && fine_falls.len() > coarse_falls.len(),
-            "one river holds several cascades on the finer map: {} against {}",
-            fine_falls.len(),
-            coarse_falls.len()
+            falls_of(&country).is_empty() && cascades_of(&country).is_empty(),
+            "a river that is only steep carries no fall on a map of its country"
         );
-        assert_eq!(cascades_of(&fine).len(), fine_falls.len());
-        assert_eq!(fine_held.iter().filter(|s| s.is_open()).count(), 1);
-        let spent: f64 = fine_falls.iter().map(|s| s.domain.drop_m).sum();
+
+        // A map of the river's own valley inherits the stretch and spends its descent.
+        let valley = resolved(Bounds(0., -4_000., 60_000., 4_000.), 250., Some(&country));
+        let valley_falls = falls_of(&valley);
+        assert!(
+            valley_falls.len() >= 2,
+            "one river holds several cascades on the map of its valley: {}",
+            valley_falls.len()
+        );
+        assert_eq!(cascades_of(&valley).len(), valley_falls.len());
+        let valley_held = valley.cascades.all().unwrap();
+        assert_eq!(valley_held.iter().filter(|s| s.is_open()).count(), 1);
+        let greatest = valley_falls
+            .iter()
+            .map(|s| s.domain.drop_m)
+            .fold(0., f64::max);
+        assert!(
+            greatest < 0.25 * budget,
+            "no one cascade takes the river's descent: {greatest:.0} m of {budget:.0} m"
+        );
+
+        // A map of one gorge of the valley keeps the valley's cascades and adds lesser ones.
+        let gorge_frame = Bounds(20_000., -1_000., 30_000., 1_000.);
+        let gorge = resolved(gorge_frame, 40., Some(&valley));
+        let on_gorge = |falls: &[Subject<CascadeDomain>]| -> Vec<Subject<CascadeDomain>> {
+            falls
+                .iter()
+                .filter(|s| crate::spatial::contains(gorge_frame, s.locus_point()))
+                .cloned()
+                .collect()
+        };
+        let before = on_gorge(&valley_falls);
+        let after = on_gorge(&falls_of(&gorge));
+        assert!(
+            after.len() > before.len(),
+            "the gorge map holds {} cascades against {} on the valley map",
+            after.len(),
+            before.len()
+        );
+        let spent: f64 = falls_of(&gorge).iter().map(|s| s.domain.drop_m).sum();
         assert!(
             spent <= budget + 1e-6,
             "cascades drop {spent:.0} m of {budget:.0} m"
         );
-        for before in &coarse_falls {
-            let after = fine_falls
+        for was in &before {
+            let is = after
                 .iter()
-                .find(|s| s.place_id == before.place_id)
-                .expect("a cascade the coarse map placed is still there");
-            let moved = (after.locus_point()[0] - before.locus_point()[0]).abs();
-            assert!(moved <= before.slack_m(), "moved {moved:.0} m");
-            assert_eq!(after.kind, before.kind);
-            assert_eq!(after.domain.drop_m, before.domain.drop_m);
+                .find(|s| s.place_id == was.place_id)
+                .expect("a cascade the valley map placed is still there");
+            let moved = (is.locus_point()[0] - was.locus_point()[0]).abs();
+            assert!(moved <= was.slack_m(), "moved {moved:.0} m");
+            assert_eq!(is.kind, was.kind);
+            assert_eq!(is.domain.drop_m, was.domain.drop_m);
         }
     }
 

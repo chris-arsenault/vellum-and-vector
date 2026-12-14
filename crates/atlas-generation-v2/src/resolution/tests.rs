@@ -93,6 +93,8 @@ struct Springs {
 const SPRING_EXTENT_PER_FLOW: f64 = 40.;
 const SPRING_RENOWN_PER_FLOW: f64 = 400.;
 const SPRING_STATION_M: f64 = 250.;
+/// A spring's two pools are each this share of it across, and known this share as far.
+const SPRING_POOL_SHARE: f64 = 0.25;
 
 fn road() -> Geometry {
     Geometry::LineString {
@@ -119,10 +121,10 @@ impl Family for Springs {
     }
 
     fn sizes(&self, _: &Subject<TestDomain>, magnitude: f64) -> Sizes {
-        let extent = SPRING_EXTENT_PER_FLOW * magnitude;
-        Sizes::of_extent(extent)
-            .with_renown(SPRING_RENOWN_PER_FLOW * magnitude)
-            .with_parts(0.25 * extent)
+        let renown = SPRING_RENOWN_PER_FLOW * magnitude;
+        Sizes::of_extent(SPRING_EXTENT_PER_FLOW * magnitude)
+            .with_renown(renown)
+            .with_parts(SPRING_POOL_SHARE * renown)
     }
 
     fn sites(&self, search: &Search<'_, TestDomain>) -> Result<Vec<Site>, String> {
@@ -181,7 +183,7 @@ impl Family for Springs {
 
     fn parts(&self, whole: &Subject<TestDomain>) -> Result<Vec<Member<TestDomain>>, String> {
         let [x, y] = whole.locus_point();
-        let part = whole.sizes.part_m.unwrap_or(0.);
+        let part = SPRING_POOL_SHARE * whole.sizes.extent_m;
         Ok([-1., 1.]
             .into_iter()
             .map(|side| {
@@ -231,7 +233,10 @@ fn map_of(frame: Bounds, finest_m: f64) -> ScaleContext {
     }
 }
 
+/// A strip map along the whole road: little country, so it notes springs known only nearby.
 const WHOLE_ROAD: Bounds = Bounds(-1_000., -5_000., 101_000., 5_000.);
+/// A map of the country the road crosses: it notes only springs known across a good part of it.
+const COUNTRY: Bounds = Bounds(-1_000., -51_000., 101_000., 51_000.);
 
 fn springs(records: &[Record<TestDomain>]) -> Vec<&Record<TestDomain>> {
     records
@@ -247,7 +252,7 @@ fn a_coarse_map_shows_only_the_great_members_and_a_finer_map_shows_more_without_
         road: road(),
         evidence: vec![spring_line("warm-road", 100., 0.4)],
     };
-    let coarse_scale = map_of(WHOLE_ROAD, 2_000.);
+    let coarse_scale = map_of(COUNTRY, 2_000.);
     let coarse = resolve(&family, &k, coarse_scale, None, Vec::new()).unwrap();
     let coarse_springs = springs(&coarse.records);
     assert!(
@@ -256,7 +261,7 @@ fn a_coarse_map_shows_only_the_great_members_and_a_finer_map_shows_more_without_
     );
     for spring in &coarse_springs {
         assert!(spring.decided.established && spring.subject.roles.body.is_none());
-        assert!(coarse_scale.resolves_extent(spring.subject.sizes.renown_m));
+        assert!(coarse_scale.notes_renown(spring.subject.sizes.renown_m));
         assert!(!spring.subject.parted);
     }
 
@@ -319,7 +324,7 @@ fn neighbouring_maps_agree_on_who_is_where_and_the_budget_is_spent_once() {
         road: road(),
         evidence: vec![spring_line("warm-road", 100., 0.25)],
     };
-    let world = resolve(&family, &k, map_of(WHOLE_ROAD, 2_000.), None, Vec::new()).unwrap();
+    let world = resolve(&family, &k, map_of(COUNTRY, 2_000.), None, Vec::new()).unwrap();
     let heir = Springs {
         road: road(),
         evidence: Vec::new(),
@@ -349,26 +354,78 @@ fn neighbouring_maps_agree_on_who_is_where_and_the_budget_is_spent_once() {
 #[test]
 fn the_same_budget_resolves_differently_by_the_populations_character() {
     let k = NativeGeos::new(0.01).unwrap();
-    let greatest_of = |concentration: f64| {
+    // The greatest and the least spring a strip map of the road notes.
+    let spread_of = |concentration: f64| {
         let family = Springs {
             road: road(),
             evidence: vec![spring_line("warm-road", 100., concentration)],
         };
         let map = resolve(&family, &k, map_of(WHOLE_ROAD, 200.), None, Vec::new()).unwrap();
-        let found = springs(&map.records);
-        let greatest = found
+        let flows: Vec<f64> = springs(&map.records)
             .iter()
             .map(|r| r.subject.domain.power)
-            .fold(0., f64::max);
-        (greatest, found.len())
+            .collect();
+        assert!(flows.len() > 5, "{} springs", flows.len());
+        (
+            flows.iter().copied().fold(0., f64::max),
+            flows.iter().copied().fold(f64::INFINITY, f64::min),
+        )
     };
-    let (one_giant, few) = greatest_of(0.85);
-    let (many_alike, many) = greatest_of(0.05);
+    let (giant, least) = spread_of(0.85);
+    let (greatest_alike, least_alike) = spread_of(0.05);
     assert!(
-        one_giant > 3. * many_alike,
-        "{one_giant} against {many_alike}"
+        greatest_alike < 2. * least_alike,
+        "alike: {greatest_alike} against {least_alike}"
     );
-    assert!(many > few, "{many} alike against {few} unequal");
+    assert!(giant > 5. * least, "unequal: {giant} against {least}");
+}
+
+/// A road twice as long with twice the flow holds more springs, not greater ones: a member's
+/// size comes from the spacing between members, never from how much ground the population
+/// happens to cover.
+#[test]
+fn a_longer_support_holds_more_members_not_greater_ones() {
+    let k = NativeGeos::new(0.01).unwrap();
+    let line = |length_m: f64, budget: f64| Opening {
+        id: Id::from_name("warm-road"),
+        kind: "spring-line".into(),
+        population: Population::new(
+            Geometry::LineString {
+                coordinates: vec![Position::XY([0., 0.]), Position::XY([length_m, 0.])],
+            },
+            budget,
+            1_000.,
+        )
+        .with_character(0.05, 0.),
+        anchor: CarrierAnchor::Free,
+        domain: TestDomain { power: budget },
+    };
+    let flows_on = |length_m: f64, budget: f64| {
+        let family = Springs {
+            road: road(),
+            evidence: vec![line(length_m, budget)],
+        };
+        let map = resolve(&family, &k, map_of(WHOLE_ROAD, 200.), None, Vec::new()).unwrap();
+        springs(&map.records)
+            .iter()
+            .map(|r| r.subject.domain.power)
+            .collect::<Vec<f64>>()
+    };
+    let short = flows_on(50_000., 100.);
+    let long = flows_on(100_000., 200.);
+    let mean = |flows: &[f64]| flows.iter().sum::<f64>() / flows.len() as f64;
+    assert!(
+        long.len() as f64 > 1.5 * short.len() as f64,
+        "{} springs on the long road against {} on the short",
+        long.len(),
+        short.len()
+    );
+    assert!(
+        (mean(&long) - mean(&short)).abs() < 0.25 * mean(&short),
+        "{} against {}",
+        mean(&long),
+        mean(&short)
+    );
 }
 
 #[test]

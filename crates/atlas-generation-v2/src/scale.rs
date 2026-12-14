@@ -94,6 +94,10 @@ pub struct ScaleContext {
     pub parent_least_km2: Option<f64>,
 }
 
+/// A map holds a feature as an individual once its renown reaches across this share of the
+/// map's span: about the room its name takes on the sheet.
+const NOTED_SHARE: f64 = 0.02;
+
 impl ScaleContext {
     /// Build physical scale context from frame bounds, scale settings, local map kind,
     /// regional flag, and optional parent `least_region_km2`.
@@ -189,6 +193,13 @@ impl ScaleContext {
     /// resolved grid cell on this map and can therefore be shaped as an areal polygon/corridor.
     pub fn resolves_extent(self, extent_m: f64) -> bool {
         extent_m >= 1.5 * self.finest_m
+    }
+
+    /// Whether this map notes a feature known `renown_m` away, and so holds it as an
+    /// individual. Renown is how far a feature is known, so it is measured against how much
+    /// country the map covers, never against the mesh.
+    pub fn notes_renown(self, renown_m: f64) -> bool {
+        renown_m >= NOTED_SHARE * self.span_m
     }
 
     /// Characteristic linear length `sqrt(frame_area)` in metres.

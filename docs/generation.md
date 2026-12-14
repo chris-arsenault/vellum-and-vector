@@ -887,38 +887,45 @@ guide to adding a family.
 - **What is stored.** Each feature is one record, kept beside the product of the
   process that owns it. A record is either an open **population** (members of a kind
   occur over this support, to this budget, and none is an individual yet) or an
-  **individual**. An individual carries the extent of its ground, the distance at which
-  it is still the notable thing of its kind, and the size of its parts. Its place keeps
-  the slack a finer map may still settle. Its body, its parts and the outlines of its
-  effects are added by the first map that can show them.
+  **individual**. An individual carries the extent of its ground, its renown (the
+  distance at which it is still the notable thing of its kind) and the renown of its
+  parts. Its place keeps the slack a finer map may still settle. Its body, its parts and
+  the outlines of its effects are added by the first map that answers for them.
 - **The scale step.** On every map the library carries what the coarser map held, opens
-  the populations this map has evidence for, establishes the members it can show,
-  settles places within their slack and adds bodies, parts and effect outlines whose
-  sizes show. A population's members are one fixed sequence drawn from the population's
-  identity, so every map that can show a member finds the same member, of the same
-  size, near the same place, and a budget is spent once.
+  the populations this map has evidence for, establishes the members it notes, settles
+  places within their slack and adds bodies, parts and effect outlines. A map notes a
+  feature, and holds it or its parts as individuals, when its renown reaches across a
+  set share of the country the map covers. A map draws a feature's body or an effect's
+  outline when the extent spans the map's mesh.
+- **Members.** A population's support holds one member for each of its spacings, so the
+  usual member is the budget divided among them: a longer river holds more falls, not
+  taller ones. The members are one fixed sequence, greatest first, drawn from the
+  population's identity. Every map that notes a member finds the same member, of the
+  same size, near the same place, and a budget is spent once.
 - **Families.** A family tells the library where its kind occurs, where a member can
   sit, what a member is, what ground it covers, what parts it has and what it does to
   the ground around it. The families are the `FAMILIES` catalogue.
   - **Cascades** (`hydrology/waterfalls.rs`). A river that descends faster than a river
     of its flow carries at grade holds the excess as a descent budget over the steep
-    stretch. A world map holds the stretch and names only a fall great enough to be
-    notable at that scale; finer maps establish further falls, cataracts and rapids on
-    the same river. The form is a weighed draw on the rock and the river at the site
+    stretch, and steps down about once every few of its own widths. A world map holds
+    the stretch and names only a fall known across a good part of the world; finer maps
+    establish further falls, cataracts and rapids on the same river. The form is a weighed draw on the rock and the river at the site
     (`CASCADE_FORMS`), and a plunge is shaped by the brink, split, incision and toe
     catalogues. Where the river has a channel surface the bed is cut to make the drop.
-    A cataract's ledges are falls of their own once a map can show them. A fall throws
+    A cataract's ledges are falls of their own once a map notes them. A fall throws
     spray further down its gorge than up it.
   - **Volcanics** (`landforms/volcanics.rs`). A volcanic province, or one a rift
-    crosses, holds a share of its ground under edifices as its belt's budget. The
-    centres the landform builder raised are counted against it first. Further members
+    crosses, holds a share of its ground under edifices as its belt's budget, with a
+    usual distance between neighbouring centres. The centres the landform builder
+    raised are counted against it first. Further members
     sit on the province's fractures, favouring junctions, and become stratovolcanoes,
     shields, calderas or cinder cones by a weighed draw on the site and the member's
     size (`EDIFICES`). A centre's summit crater or resurgent cone and the vents on its
-    flanks are its parts. Each centre warms the ground about it, further along its
+    flanks are its parts, held once the centre fills a good part of the sheet. Each centre warms the ground about it, further along its
     fracture than across it.
-- **Ground is built once.** A process raises relief or cuts a bed for a feature only on
-  the map that gives the feature its body; finer maps inherit it.
+- **Ground is built once.** An edifice is raised by the map that first holds the
+  centre, and a bed is cut by the first map that gives a fall its body on a river with a
+  channel surface. Finer maps inherit that ground.
 - **What other processes read.** One lookup (`resolution::Presences`) answers what
   covers a point and what reaches it in a medium (`MEDIA`: heat, spray), from features
   on the map and from those beyond its edge. Thermal springs, Fire's anchors and the

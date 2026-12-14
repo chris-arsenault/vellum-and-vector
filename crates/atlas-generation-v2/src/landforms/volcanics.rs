@@ -395,6 +395,11 @@ pub struct VolcanicContext<'a> {
 // 3. The volcanics family
 // ---------------------------------------------------------------------------
 
+/// The sizes of an edifice this far across: the broader it stands, the further it is known.
+fn edifice_sizes(extent_m: f64) -> Sizes {
+    Sizes::of_extent(extent_m).with_renown(RENOWN_BREADTHS * extent_m)
+}
+
 /// The kind an open belt is held as. It is never published: a map shows its members.
 const VOLCANIC_BELT: &str = "volcanic-belt";
 /// The share of a volcanic province's ground that stands under edifices: its belt's budget.
@@ -405,6 +410,11 @@ const VOLCANIC_CONCENTRATION: f64 = 0.4;
 const RIFT_CONCENTRATION: f64 = 0.25;
 /// How strongly a belt's centres bunch into fields.
 const BELT_CLUSTERING: f64 = 0.6;
+/// The usual distance between neighbouring centres of a belt, great and small together. With
+/// the belt's share of ground under edifices it fixes the ground the usual centre takes.
+const CENTRE_SPACING_M: f64 = 12_000.;
+/// A centre is the notable volcano of its country out to this many times its own breadth.
+const RENOWN_BREADTHS: f64 = 10.;
 /// How far from its drawn position a member looks for a fracture, as a share of its province's
 /// breadth.
 const BELT_SEARCH_SHARE: f64 = 0.14;
@@ -424,7 +434,8 @@ const FRACTURE_FAVOUR: f64 = 0.9;
 /// The most readings a search takes of a fracture each way from where it passes nearest.
 const SEARCH_READINGS: f64 = 48.;
 /// A centre's parts are this share of its breadth: its summit crater or cone and the vents on
-/// its flanks.
+/// its flanks. A part is known no further than it is broad, since it is its host that is
+/// known, so a map holds them once the host fills a good part of the sheet.
 const PART_SHARE: f64 = 0.1;
 /// The competence of the rock an edifice is built of, for the relief law.
 const EDIFICE_WALL: f64 = 0.82;
@@ -620,7 +631,7 @@ impl<'a> Volcanics<'a> {
     ) -> Member<VolcanicDomain> {
         let roll = Chance::for_seed(self.seed, "volcanic edifice").about(&draws_as.to_bytes());
         let extent_m = 2. * radius_m;
-        let mut sizes = Sizes::of_extent(extent_m);
+        let mut sizes = edifice_sizes(extent_m);
         if form.interior.is_some() {
             sizes = sizes.with_parts(PART_SHARE * extent_m);
         }
@@ -658,7 +669,7 @@ impl<'a> Volcanics<'a> {
         let form = edifice_of(f.kind).filter(|form| form.stands_alone)?;
         let domain = VolcanicDomain::from_form(f, form);
         let extent_m = 2. * domain.radius_m;
-        let mut sizes = Sizes::of_extent(extent_m);
+        let mut sizes = edifice_sizes(extent_m);
         if form.interior.is_some() {
             sizes = sizes.with_parts(PART_SHARE * extent_m);
         }
@@ -795,8 +806,9 @@ impl Family for Volcanics<'_> {
                 population: Population::new(
                     p.geometry.clone(),
                     EDIFICE_GROUND_SHARE * self.density * area_m2 / 1e6,
-                    BELT_SEARCH_SHARE * area_m2.sqrt(),
+                    CENTRE_SPACING_M,
                 )
+                .searching(BELT_SEARCH_SHARE * area_m2.sqrt())
                 .with_character(concentration, BELT_CLUSTERING),
                 anchor: CarrierAnchor::Free,
                 domain: VolcanicDomain::belt(p.bearing),
@@ -805,9 +817,8 @@ impl Family for Volcanics<'_> {
         Ok(found)
     }
 
-    /// An edifice is on a map once the map can draw it: it is as notable as it is broad.
     fn sizes(&self, _: &Subject<VolcanicDomain>, magnitude: f64) -> Sizes {
-        Sizes::of_extent(2. * radius_of(magnitude, 1.))
+        edifice_sizes(2. * radius_of(magnitude, 1.))
     }
 
     /// Readings along every fracture in the search, favoured where fractures meet, and the
@@ -1103,8 +1114,10 @@ impl Landforms {
         }
         let resolved = resolve(&family, ctx.kernel, ctx.scale, ctx.parent, known)?;
 
+        // An edifice is ground: the map that first holds a centre raises it, and every finer
+        // map inherits that landform.
         let mut raised: BTreeSet<Id> = self.forms.iter().map(|f| f.id).collect();
-        for record in resolved.records.iter().filter(|r| r.decided.bodied) {
+        for record in resolved.records.iter().filter(|r| r.decided.established) {
             let subject = &record.subject;
             let Some(form) = edifice_of(subject.domain.shape) else {
                 continue;
@@ -1335,17 +1348,23 @@ mod tests {
     #[test]
     fn a_finer_map_keeps_the_coarse_maps_centres_where_they_stand_and_adds_lesser_ones() {
         let k = NativeGeos::new(0.01).unwrap();
-        let frame = Bounds(0., 0., 300_000., 300_000.);
-        let structure = volcanic_province(frame, rift_net(frame));
+        // A province on a map of the country about it, then a map of part of the province.
+        let province = Bounds(0., 0., 600_000., 600_000.);
+        let country = Bounds(-450_000., -450_000., 1_050_000., 1_050_000.);
+        let frame = Bounds(100_000., 100_000., 500_000., 500_000.);
+        let structure = volcanic_province(province, rift_net(province));
 
         let mut coarse = Landforms::default();
         coarse
-            .resolve_volcanics(on(&k, &structure, None, map_of(frame, 4_000.)))
+            .resolve_volcanics(on(&k, &structure, None, map_of(country, 4_000.)))
             .unwrap();
-        let first = centres(&coarse);
+        let first: Vec<_> = centres(&coarse)
+            .into_iter()
+            .filter(|s| contains(frame, s.locus_point()))
+            .collect();
         assert!(
             !first.is_empty(),
-            "the coarse map shows the belt's great centres"
+            "the map of the country shows the belt's great centres"
         );
 
         // The finer map starts, as a refined map does, from the coarse map's landforms and set.
@@ -1360,7 +1379,10 @@ mod tests {
             map_of(frame, 500.),
         ))
         .unwrap();
-        let second = centres(&fine);
+        let second: Vec<_> = centres(&fine)
+            .into_iter()
+            .filter(|s| contains(frame, s.locus_point()))
+            .collect();
         assert!(
             second.len() > first.len(),
             "the finer map shows {} centres against {}",
@@ -1399,6 +1421,8 @@ mod tests {
     #[test]
     fn a_great_centre_gains_its_interior_and_flank_vents_once_a_map_can_show_them() {
         let k = NativeGeos::new(0.01).unwrap();
+        // The caldera on a map of the country about it, then on a map it fills a quarter of.
+        let country = Bounds(-160_000., -160_000., 240_000., 240_000.);
         let frame = Bounds(0., 0., 80_000., 80_000.);
         let nothing = Structure {
             provinces: vec![],
@@ -1412,12 +1436,12 @@ mod tests {
             ..Default::default()
         };
         coarse
-            .resolve_volcanics(on(&k, &nothing, None, map_of(frame, 3_000.)))
+            .resolve_volcanics(on(&k, &nothing, None, map_of(country, 3_000.)))
             .unwrap();
         assert_eq!(
             coarse.volcanic_subjects().len(),
             1,
-            "too coarse to show its parts"
+            "on a map of the country the caldera is too small a part of the sheet for its parts"
         );
         assert!(!coarse.volcanic_subject(whole).unwrap().parted);
 

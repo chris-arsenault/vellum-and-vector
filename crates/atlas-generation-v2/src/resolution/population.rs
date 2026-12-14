@@ -2,9 +2,14 @@
 //!
 //! Member `n` of a population has the same identity, the same magnitude and the same nominal
 //! place whichever map asks, because all three are drawn from the population's own id and the
-//! member's number. A coarse map establishes the few members it can show; a finer map walks the
-//! same sequence further. Nothing a map does changes what the next map finds, so maps of
-//! neighbouring regions agree on who is where, and the budget is spent once.
+//! member's number. Nothing a map does changes what the next map finds, so maps of neighbouring
+//! regions agree on who is where, and the budget is spent once.
+//!
+//! The support holds one member for each of its spacings, so the usual member is the budget
+//! divided among them: a longer river holds more falls, not taller ones. Members come largest
+//! first. A coarse map establishes the few it can note and stops at the first it cannot; a
+//! finer map walks the same sequence further. The greatest member of a larger population is
+//! greater, as the tallest of a larger crowd is taller, and never more than the budget.
 use super::container::Population;
 use crate::chance::Chance;
 use crate::{
@@ -20,8 +25,8 @@ use std::rc::Rc;
 /// A group of bunched members spans about this many of the population's spacings, so a support
 /// holds one group for each such span along or across it.
 const GROUP_SPACINGS: f64 = 6.0;
-/// The least and greatest concentration a sequence is drawn with: at nought a member takes
-/// nothing and the sequence never ends, at one the first member takes everything.
+/// The least and greatest concentration a sequence is drawn with: at nought every member is
+/// the usual size, at one the usual size has no meaning because a giant holds everything.
 const CONCENTRATION_RANGE: [f64; 2] = [0.02, 0.98];
 /// The places a member tries on a support of ground before it takes the ground's own interior
 /// point: a draw in the ground's bounds misses a thin or ragged ground often.
@@ -112,6 +117,16 @@ impl Support {
             });
         }
         Ok(Self::Lines { pieces, total_m })
+    }
+
+    /// How many members the support holds at one to a spacing: never fewer than one.
+    fn spacings(&self, spacing_m: f64) -> f64 {
+        let spacing = spacing_m.max(1e-6);
+        let count = match self {
+            Self::Lines { total_m, .. } => total_m / spacing,
+            Self::Ground { area_m2, .. } => area_m2 / (spacing * spacing),
+        };
+        count.max(1.)
     }
 
     /// How many groups of bunched members the support holds.
@@ -212,15 +227,23 @@ fn arc_of(pieces: &[Piece], p: Point) -> f64 {
     best.1
 }
 
-/// The walk along one population's members, from the first.
+/// The walk along one population's members, from the greatest.
 pub struct Sequence {
     population: Id,
     support: Support,
     spacing_m: f64,
     clustering: f64,
-    /// The power a draw is raised to for a member's share: a draw `u` gives the share
-    /// `1 - u^power`, whose average is the population's concentration.
-    share_power: f64,
+    /// How unequal member sizes are: the population's concentration. The greatest of a
+    /// hundred members is about a hundred to this power times the least.
+    tail: f64,
+    /// The size of the least member, set so the usual member is the budget divided among the
+    /// support's spacings.
+    least: f64,
+    /// How many members the open budget makes at the usual size.
+    members: f64,
+    /// How far the walk has come: the members so far are those greater than the size this many
+    /// of the whole population exceed.
+    arrived: f64,
     open_budget: f64,
     left: f64,
     next: u32,
@@ -232,42 +255,51 @@ impl Sequence {
         population: Id,
         held: &Population,
     ) -> Result<Self, String> {
-        let c = held
+        let tail = held
             .concentration
             .clamp(CONCENTRATION_RANGE[0], CONCENTRATION_RANGE[1]);
+        let support = Support::of(kernel, &held.support)?;
+        let usual = held.budget / support.spacings(held.spacing_m);
+        let open_budget = held.open_budget();
         Ok(Self {
             population,
-            support: Support::of(kernel, &held.support)?,
+            support,
             spacing_m: held.spacing_m,
             clustering: held.clustering.clamp(0., 1.),
-            share_power: c / (1. - c),
-            open_budget: held.open_budget(),
-            left: held.open_budget(),
+            tail,
+            least: usual * (1. - tail),
+            members: if usual > 0. { open_budget / usual } else { 0. },
+            arrived: 0.,
+            open_budget,
+            left: open_budget,
             next: 0,
         })
     }
 
-    /// What of the budget no member has yet taken. No later member is larger than this.
-    pub fn left(&self) -> f64 {
-        self.left
-    }
-
-    /// The next member, or none once the budget is spent.
+    /// The next member, no greater than the one before, or none once the budget is spent.
     pub fn next_member(&mut self) -> Result<Option<Drawn>, String> {
         if self.left <= SPENT_SHARE * self.open_budget || self.left <= 0. {
             return Ok(None);
         }
         let number = self.next;
-        self.next += 1;
         let about = self.population.to_bytes();
         let turn = number as i32;
-        let share = 1.
-            - Chance::named(0, "population member share")
-                .about(&about)
-                .nth(turn)
-                .unit([0., 0.])
-                .powf(self.share_power);
-        let magnitude = share * self.left;
+        // Sizes in falling order: each member lies a chance step further down the ranks of the
+        // whole population than the last, and its size is the size that rank exceeds.
+        let step = -Chance::named(0, "population member rank")
+            .about(&about)
+            .nth(turn)
+            .unit([0., 0.])
+            .max(f64::MIN_POSITIVE)
+            .ln();
+        let arrived = self.arrived + step;
+        if arrived >= self.members {
+            return Ok(None);
+        }
+        self.arrived = arrived;
+        self.next += 1;
+        let exceeded = arrived / self.members;
+        let magnitude = (self.least * exceeded.powf(-self.tail)).min(self.left);
         self.left -= magnitude;
 
         let place = Chance::named(0, "population member place")

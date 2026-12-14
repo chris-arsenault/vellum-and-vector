@@ -46,22 +46,29 @@ how its kind behaves.
 1. **The record says what is decided and what is open.** A subject is either an open
    **population** or an **individual**.
    - A population holds a support (a stretch of river, a province), a budget in the
-     family's own measure, and its character: how far apart members sit, how unequal
-     they are and how they bunch. None of its members is an individual yet.
-   - An individual holds three sizes: the extent of its ground, the distance at which it
-     is still the notable thing of its kind, and the size of its parts. Its place carries
-     the slack a finer map may still settle. Its body, its parts and the outline of each
-     effect are absent until a map can show them.
+     family's own measure, and its character: how far apart members usually sit, how far
+     a member may look for its site, how unequal members are and how they bunch. None of
+     its members is an individual yet.
+   - An individual holds three sizes: the extent of its ground, its renown (the distance
+     at which it is still the notable thing of its kind), and the renown of its parts.
+     Its place carries the slack a finer map may still settle. Its body, its parts and
+     the outline of each effect are absent until a map answers for them.
 2. **One scale step, run by the library** (`resolve`). On every map it carries what the
    coarser map held, opens the populations this map has evidence for, establishes the
-   members this map can show, settles each place within the slack left open, and gives a
-   feature its body, its parts and its effect outlines when their sizes show. One test
-   compares a physical size with what the map reads. No family tests the scale.
-3. **A population's members are one fixed sequence.** Member _n_ of a population has its
-   identity, its share of the budget and its drawn position from the population's own
-   identity, never from the map. Any map that can show a member finds the same member,
-   of the same size, near the same place. A coarse map establishes the great members and
-   leaves the rest; neighbouring maps agree; the budget is spent once.
+   members this map notes, settles each place within the slack left open, and gives a
+   feature its body, its parts and its effect outlines. Two tests meet a map's scale and
+   no family makes either. A map **notes** a feature, and holds it or its parts as
+   individuals, when its renown reaches across a set share of the country the map
+   covers. A map **draws** a feature, and gives it a body or an effect its outline, when
+   its extent spans the map's mesh.
+3. **A population's members are one fixed sequence, greatest first.** The support holds
+   one member for each of its spacings, so the usual member is the budget divided among
+   them: a river twice as long holds twice as many falls, not falls twice as tall. How
+   unequal the members are is the population's character. Member _n_ has its identity,
+   its size and its drawn position from the population's own identity, never from the
+   map. Any map that notes a member finds the same member, of the same size, near the
+   same place. A coarse map establishes the great members and stops at the first it does
+   not note; neighbouring maps agree; the budget is spent once.
 4. **A family is a contract** (`Family`): the populations a map has evidence for, the
    sizes of a member, the sites a member can sit on, the member itself, its body, its
    parts, its effects and their outlines, and what an individual costs its population.
@@ -73,9 +80,11 @@ how its kind behaves.
    (`MEDIA`), and an effect's own outline bounds where it is felt.
 6. **Families are a catalogue** (`FAMILIES`). Storage keeps each family's set beside
    the product that owns it and copies sets by walking the catalogue.
-7. **Ground is built once.** A process builds relief or cuts a bed for a feature only on
-   the map that gives the feature its body. A finer map inherits the body and builds
-   nothing for it again. This replaces the `parent_baked` flag of ADR 0030.
+7. **Ground is built once.** A process builds a feature's ground on one map, by what
+   that map decided: an edifice is raised by the map that first holds the centre, and a
+   bed is cut by the first map that gives a fall its body on a river with a channel
+   surface. A finer map inherits that ground and builds nothing for it again. This
+   replaces the `parent_baked` flag of ADR 0030.
 
 The step holds to these rules for every family:
 
@@ -83,7 +92,7 @@ The step holds to these rules for every family:
   the feature has its body.
 - A part sits where its whole put it.
 - An authored feature stays within the tolerance its author gave.
-- A member whose form makes it less notable than its share promised, or whose ground
+- A member whose form makes it less notable than its size promised, or whose ground
   would overlap a neighbour's, is not established on that map.
 - A population's members never take more than its budget; individuals already standing
   on its support are counted against it first.
@@ -91,12 +100,14 @@ The step holds to these rules for every family:
 The two families:
 
 - **Cascades.** A river that descends faster than a river of its flow carries at grade
-  holds the excess as a budget in metres over the steep stretch. Members become
+  holds the excess as a budget in metres over the steep stretch, and steps down about
+  once every few of its own widths. Members become
   waterfalls, cataracts or rapids by a weighed draw on the rock and the river at the
   site, and a plunge is shaped by the brink, split, incision and toe catalogues. The bed
   is cut where a fall was placed.
 - **Volcanics.** A volcanic province holds a share of its ground under edifices as its
-  belt's budget. The landform builder's centres are counted first. Further members sit
+  belt's budget, with a usual distance between neighbouring centres. The landform
+  builder's centres are counted first. Further members sit
   on the province's fractures and become stratovolcanoes, shields, calderas or cinder
   cones by a weighed draw on the site and the member's size. A centre's summit crater or
   cone and its flank vents are its parts. Heat is its effect, reaching further along the
@@ -123,9 +134,9 @@ The two families:
   writes no scan, match or split flow.
 - The stored form of a family's set changed. Maps generated before this record are
   regenerated.
-- A world map can show more volcanic centres than before where a province's built
-  centres leave ground in its belt's budget, and names a great fall only where the
-  fall's size makes it notable at that scale.
+- A world map holds a belt's few broadest further centres where a province's built
+  centres leave ground in its budget, and names a great fall only where the fall's
+  renown reaches across that share of the world.
 - ADR 0030's lean GIS contract, `SubjectSet<D>` storage, organizers, shapers and
   feature-kind facts stand. Its record roles (`Influence`, `DistributionRole`,
   `parent_baked`) and its runner (`refine_subjects`) are replaced by this record.
@@ -134,7 +145,9 @@ Limits of this decision:
 
 - Every member of a population exists. A feature that may or may not exist until a map
   looks is not modelled.
-- A member's size is a share of what its population has left, so a large budget can
-  yield one very large member.
+- The greatest member of a larger population is greater, as the tallest of a larger
+  crowd is taller, and a single member is bounded only by its population's budget.
+- A centre a map notes but cannot draw is raised all the same and read at that map's
+  mesh.
 - Spray is published to the lookup and has no reader yet; the ecology response to it is
   not designed.

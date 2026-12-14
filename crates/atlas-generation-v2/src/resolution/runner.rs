@@ -244,9 +244,16 @@ impl Occupied {
     }
 }
 
-/// Whether a map shows something this size: the one place a physical size meets a map's scale.
+/// Whether a map can draw something this size: the one place a physical extent meets a map's
+/// mesh.
 fn shows(scale: ScaleContext, size_m: f64) -> bool {
     scale.resolves_extent(size_m)
+}
+
+/// Whether a map notes a feature known this far, and so holds it as an individual: the one
+/// place renown meets a map's scale.
+fn notes(scale: ScaleContext, renown_m: f64) -> bool {
+    scale.notes_renown(renown_m)
 }
 
 /// The slack a place is left with once this map has settled it: the finest ground the map reads.
@@ -454,7 +461,7 @@ impl<F: Family> Step<'_, F> {
         for sample in 0..COVER_SAMPLES {
             let p = point(support.anywhere(chance.nth(sample))?);
             for population in &held {
-                if self.kernel.distance(&p, &population.support)? <= population.spacing_m {
+                if self.kernel.distance(&p, &population.support)? <= population.search_m {
                     covered += 1;
                     break;
                 }
@@ -472,7 +479,7 @@ impl<F: Family> Step<'_, F> {
                 continue;
             }
             let at = point(record.subject.locus_point());
-            if self.kernel.distance(&at, &population.support)? <= population.spacing_m {
+            if self.kernel.distance(&at, &population.support)? <= population.search_m {
                 claimed += cost;
             }
         }
@@ -491,15 +498,13 @@ impl<F: Family> Step<'_, F> {
                 continue;
             };
             let mut sequence = Sequence::of(self.kernel, whole.place_id, population)?;
-            // No later member is larger than what is left, so once that could not be shown as
-            // one member, nothing further can be.
-            while shows(
-                self.scale,
-                self.family.sizes(&whole, sequence.left()).renown_m,
-            ) {
-                let Some(drawn) = sequence.next_member()? else {
+            while let Some(drawn) = sequence.next_member()? {
+                // Members come largest first and a larger member is known further, so once
+                // one is not noted on this map none after it is.
+                let sizes = self.family.sizes(&whole, drawn.magnitude);
+                if !notes(self.scale, sizes.renown_m) {
                     break;
-                };
+                }
                 if self.by_id.contains_key(&drawn.id) || !contains(frame, drawn.nominal) {
                     continue;
                 }
@@ -509,13 +514,9 @@ impl<F: Family> Step<'_, F> {
                         continue;
                     }
                 }
-                let sizes = self.family.sizes(&whole, drawn.magnitude);
-                if !shows(self.scale, sizes.renown_m) {
-                    continue;
-                }
                 let search = Search {
                     at: drawn.nominal,
-                    within_m: population.spacing_m,
+                    within_m: population.search_m,
                     population: Some(&whole),
                     individual: None,
                 };
@@ -527,7 +528,7 @@ impl<F: Family> Step<'_, F> {
                     .member(drawn.id, &whole, drawn.magnitude, &site)?;
                 // The form it took may make it less notable than its share promised, or need
                 // more ground than the site has clear of its neighbours.
-                if !shows(self.scale, member.sizes.renown_m)
+                if !notes(self.scale, member.sizes.renown_m)
                     || self.occupied.blocks_other(
                         drawn.id,
                         member.at,
@@ -668,7 +669,7 @@ impl<F: Family> Step<'_, F> {
                 }
             }
             let mut parts = Vec::new();
-            if !subject.parted && subject.sizes.part_m.is_some_and(|m| shows(self.scale, m)) {
+            if !subject.parted && subject.sizes.part_m.is_some_and(|m| notes(self.scale, m)) {
                 parts = self.family.parts(&subject)?;
                 subject.parted = true;
                 decided.parted = true;

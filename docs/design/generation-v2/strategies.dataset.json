@@ -435,7 +435,7 @@
         "Manifest"
       ],
       "Resolution primitives": "resolve with the Cascades family (FAMILIES): Population (descent budget on a CourseStretch), Sizes (renown), Locus (slack_m), Effect (spray, MEDIA).",
-      "Refinement contract": "Root pass (no parent). Establishes durable trunk reach IDs and lake bodies. Each perennial reach that descends faster than a river of its flow carries at grade opens a Population over the steep stretch whose budget is the excess descent in metres. The world map establishes a member only when its renown shows at world scale; an ordinary steep reach stays an open stretch and is never drawn as a waterfall. Unspent descent stays with the stretch for finer maps."
+      "Refinement contract": "Root pass (no parent). Establishes durable trunk reach IDs and lake bodies. Each perennial reach that descends faster than a river of its flow carries at grade opens a Population over the steep stretch whose budget is the excess descent in metres. The stretch steps down about once every few river widths, so the usual member is a few metres and a great fall is rare. The world map establishes a member only when its renown reaches across a good part of the world; an ordinary steep reach stays an open stretch and is never drawn as a waterfall. Unspent descent stays with the stretch for finer maps."
     },
     {
       "Acceptance": "Adjacent independently refined regions connect the same reaches, contributing area and outlet context; visible tributaries and varied channel/lake forms, no boundary-as-outlet artifact. Required confluence or same-river relations hold at actual topology; protected incompatible courses report conflict.",
@@ -456,7 +456,7 @@
         "Manifest"
       ],
       "Resolution primitives": "resolve with the Cascades family: inherited stretches and falls carried on refined reaches (CarrierAnchor::OnCourse), member (weighed draw on CASCADE_FORMS), settling within Locus slack_m, build_gorge_feature (ManifestationOf), Effect (spray) read through Presences.",
-      "Refinement contract": "Inherited falls keep their identity and are re-seated on the thalweg-refined reach within their slack; an authored fall is never moved beyond its tolerance. The scale step spends what is left of each stretch's descent budget on further members, several to a river, each a waterfall, cataract or rapids by a weighed draw on the rock and the river at its site, and each the same member on every map that can show it. Members this map cannot show stay in the open stretch. A fall or cataract in rock that holds its walls emits a downstream gorge landform (ManifestationOf)."
+      "Refinement contract": "Inherited falls keep their identity and are re-seated on the thalweg-refined reach within their slack; an authored fall is never moved beyond its tolerance. The scale step spends what is left of each stretch's descent budget on further members, several to a river, each a waterfall, cataract or rapids by a weighed draw on the rock and the river at its site, and each the same member on every map that notes it. Members this map does not note stay in the open stretch. A fall or cataract in rock that holds its walls emits a downstream gorge landform (ManifestationOf)."
     },
     {
       "Acceptance": "True channel geometry supports actual road/ford/bridge decisions; no decoratively constant width, severed trunk or discontinuous stage at edge; preserve existing crossings and parent identity, report conflicts with protected works.",
@@ -479,7 +479,7 @@
         "Manifest"
       ],
       "Resolution primitives": "resolve with the Cascades family: body (forming::corridor), parts (decompose_course_stretch, PartOf), outline (forming::halo), realize_corridor_locus (brink, split, incision and toe catalogues), shape_modulated_corridor (Pinch, Flare, Island), carve_valley_corridor, build_gorge_feature (ManifestationOf).",
-      "Refinement contract": "Re-project parent reaches into fine valley thalwegs via adaptive routing and carve valleys with carve_valley_corridor. A fall gains its body, and the bed is cut to make its drop, on the first map whose river has a channel surface; finer maps inherit that ground and never cut it again. A cataract's ledges become falls of their own (PartOf) once a map can show them. The channel-surface polygon is modulated at each fall (lip Pinch, plunge-pool Flare, dry Island), and the spray outline reaches further down the gorge than up it."
+      "Refinement contract": "Re-project parent reaches into fine valley thalwegs via adaptive routing and carve valleys with carve_valley_corridor. A fall gains its body, and the bed is cut to make its drop, on the first map whose river has a channel surface; finer maps inherit that ground and never cut it again. A cataract's ledges become falls of their own (PartOf) once a map notes them. The channel-surface polygon is modulated at each fall (lip Pinch, plunge-pool Flare, dry Island), and the spray outline reaches further down the gorge than up it."
     },
     {
       "Acceptance": "Deltas vs swept estuaries meaningful; floodplains follow low valley floors; topology remains intact.",
@@ -1219,7 +1219,7 @@
         "Manifest"
       ],
       "Resolution primitives": "SubjectSet, resolve with the Volcanics family (FAMILIES): Population (belt budget in ground under edifices), known members (centres the builder raised), Sizes, Locus, Body, Effect (heat, MEDIA).",
-      "Refinement contract": "Root pass: establishes major named ranges, calderas, volcanoes and basins with durable IDs. Each volcanic or rifted province opens a belt Population whose budget is a share of its ground under edifices. The centres the landform builder raised are counted against it first, and further centres are established only where the world map can draw them. Unspent budget stays with the belt for finer maps."
+      "Refinement contract": "Root pass: establishes major named ranges, calderas, volcanoes and basins with durable IDs. Each volcanic or rifted province opens a belt Population whose budget is a share of its ground under edifices. The centres the landform builder raised are counted against it first, and further centres are established only where their renown reaches across a good part of the world. Unspent budget stays with the belt for finer maps."
     },
     {
       "Acceptance": "Distinct coherent landform definitions; inherited identities and boundary shapes preserved; elevation rerolls preserve accepted landforms while varying terrain detail.",
@@ -1240,7 +1240,7 @@
         "Manifest"
       ],
       "Resolution primitives": "resolve with the Volcanics family (inherited belts and centres, weighed draw on EDIFICES, organize_on_network for flank vents), organize_patches_and_margins, resolution::shaping (sculpt_edifice_form, sculpt_sub_edifice_form, carve_valley_corridor), forming::halo, Presences.",
-      "Refinement contract": "Capture parent landforms whose Body or Effect reach intersects the frame, including giants beyond its edge. Inherited centres stay where they stand. The scale step spends what is left of each belt's budget on further centres at stations along the province's fractures, favouring junctions, each a stratovolcano, shield, caldera or cinder cone by a weighed draw on its site and size. A centre gains its summit crater or resurgent cone and its flank vents (PartOf) on the first map that can show them. Relief is raised only for a centre given its body on this map, so inherited relief is never doubled. Realizes plateau-rim and escarpment swaths (via organize_patches_and_margins) into competing erosional forms (incised canyons, mesas, scarps, badlands) carrying resolution::shaping."
+      "Refinement contract": "Capture parent landforms whose Body or Effect reach intersects the frame, including giants beyond its edge. Inherited centres stay where they stand. The scale step spends what is left of each belt's budget on further centres at stations along the province's fractures, favouring junctions, each a stratovolcano, shield, caldera or cinder cone by a weighed draw on its site and size. A centre gains its summit crater or resurgent cone and its flank vents (PartOf) on the first map it fills a good part of. An edifice is raised by the map that first holds the centre, so inherited relief is never doubled. Realizes plateau-rim and escarpment swaths (via organize_patches_and_margins) into competing erosional forms (incised canyons, mesas, scarps, badlands) carrying resolution::shaping."
     },
     {
       "Acceptance": "Distinct coherent landform definitions; inherited identities and boundary shapes preserved; elevation rerolls preserve accepted landforms while varying terrain detail.",
@@ -1262,7 +1262,7 @@
         "Decompose"
       ],
       "Resolution primitives": "resolve with the Volcanics family (parts), organize_patches_and_margins, resolution::shaping, forming::around.",
-      "Refinement contract": "Retain intersecting parent landforms and off-map apron context without refounding parent edifices; decompose exposed rock into PartOf outcrops, ledges, crater rims and fissure vents consistent with inherited substrate grain. Realizes remaining local rock and rim swaths and unspent volcanic belt budget into rock spires and fins, cliff ledges, exposed outcrops, flank vents and crater-rim irregularities carrying resolution::shaping, raising relief only for forms given their body on this map."
+      "Refinement contract": "Retain intersecting parent landforms and off-map apron context without refounding parent edifices; decompose exposed rock into PartOf outcrops, ledges, crater rims and fissure vents consistent with inherited substrate grain. Realizes remaining local rock and rim swaths and unspent volcanic belt budget into rock spires and fins, cliff ledges, exposed outcrops, flank vents and crater-rim irregularities carrying resolution::shaping, raising relief only for forms this map is the first to hold."
     },
     {
       "Process ID": "world-past",

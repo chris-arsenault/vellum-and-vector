@@ -1163,7 +1163,7 @@
         "Site",
         "Influence"
       ],
-      "Capture support": "Capture all parent landforms whose Body or Effect reach intersects the child frame (even when the centre lies off-map), plus inherited volcanic belt Populations and plateau-rim/escarpment swaths. Relief is raised only on the map that gives a landform its body, so child Elevation never doubles inherited relief."
+      "Capture support": "Capture all parent landforms whose Body or Effect reach intersects the child frame (even when the centre lies off-map), plus inherited volcanic belt Populations and plateau-rim/escarpment swaths. An edifice is raised by the map that first holds it, so child Elevation never doubles inherited relief."
     },
     {
       "Field ID": "world-past",
