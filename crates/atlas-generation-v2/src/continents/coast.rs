@@ -3,7 +3,7 @@
 //! Each coastline of the parent is cut into reaches along its whole length, from its
 //! first vertex, so every region refined from one parent cuts it the same way and a
 //! reach keeps one identity across them. Each reach takes the form its causes favour:
-//! latitude, the height behind the shore, the margin's origin, and the form of the
+//! the great cold the shore knew, the height behind it, the margin's origin, and the form of the
 //! parent's reach it refines, whose finer forms it is drawn among. The part of each
 //! coastline inside the region is then shaped by its reaches' forms in the band of
 //! lengths the parent could not show, inside a fence along the region's edge, so the
@@ -12,6 +12,7 @@ use super::coast_form::{CoastForm, CoastGround, Margin, COAST_FORMS};
 use super::{polygons, CoastControls, Continents, LandOrigin, Landmass};
 use crate::chance::Chance;
 use crate::elevation::Evaluator;
+use crate::past::GreatCold;
 use crate::scale::{ScaleContext, WorldFrame};
 use crate::spatial::{edge_distance, xy, Boundary, Point};
 use crate::structure::{Province, ProvinceLocator};
@@ -30,8 +31,9 @@ const REACH_SPREAD: f64 = 0.4;
 
 /// What a region knows of the causes of its coasts, read from its parent.
 pub trait CoastCauses {
-    /// Degrees from the equator at `p`, where the map lies on a globe.
-    fn latitude(&self, p: Point) -> Option<f64>;
+    /// Sea-level air of the world's last great cold at `p`, in degrees, where the map
+    /// lies on a globe.
+    fn cold(&self, p: Point) -> Option<f64>;
     /// The ground height at `p` in metres, where it is known.
     fn height(&self, p: Point) -> Result<Option<f64>, String>;
     /// The bearing the parent's rock grain runs along at `p`, if it has one.
@@ -41,6 +43,7 @@ pub trait CoastCauses {
 /// The causes a region reads from its parent's ground and rock, and the world's frame.
 pub struct ParentCauses<'a> {
     pub world: WorldFrame,
+    pub great_cold: &'a GreatCold,
     pub terrain: Evaluator<'a>,
     pub provinces: &'a [Arc<Province>],
     pub locator: ProvinceLocator<'a>,
@@ -48,9 +51,9 @@ pub struct ParentCauses<'a> {
     pub fidelity: f64,
 }
 impl CoastCauses for ParentCauses<'_> {
-    fn latitude(&self, p: Point) -> Option<f64> {
+    fn cold(&self, p: Point) -> Option<f64> {
         let g = self.world.geography?;
-        Some(g.latitude(self.world.bounds, p[1]).abs())
+        Some(self.great_cold.air_c(g.latitude(self.world.bounds, p[1])))
     }
     fn height(&self, p: Point) -> Result<Option<f64>, String> {
         self.terrain.height(p, self.fidelity).map(Some)
@@ -61,13 +64,14 @@ impl CoastCauses for ParentCauses<'_> {
 }
 
 /// The causes a world's coasts are drawn for, before its rock and relief exist.
-pub struct WorldCauses {
+pub struct WorldCauses<'a> {
     pub world: WorldFrame,
+    pub great_cold: &'a GreatCold,
 }
-impl CoastCauses for WorldCauses {
-    fn latitude(&self, p: Point) -> Option<f64> {
+impl CoastCauses for WorldCauses<'_> {
+    fn cold(&self, p: Point) -> Option<f64> {
         let g = self.world.geography?;
-        Some(g.latitude(self.world.bounds, p[1]).abs())
+        Some(self.great_cold.air_c(g.latitude(self.world.bounds, p[1])))
     }
     fn height(&self, _: Point) -> Result<Option<f64>, String> {
         Ok(None)
@@ -475,7 +479,7 @@ impl Continents {
             }
             let parent = parents.nearest(mid, cx.coarsest_m);
             let cause = CoastGround {
-                latitude: cx.causes.latitude(mid),
+                cold_c: cx.causes.cold(mid),
                 relief_m: relief,
                 margin: margin(&mass.origin),
                 parent: parent.map(|r| r.form),
@@ -686,8 +690,8 @@ mod tests {
         relief: f64,
     }
     impl CoastCauses for Plain {
-        fn latitude(&self, _: Point) -> Option<f64> {
-            Some(self.latitude)
+        fn cold(&self, _: Point) -> Option<f64> {
+            Some(GreatCold::default().air_c(self.latitude))
         }
         fn height(&self, _: Point) -> Result<Option<f64>, String> {
             Ok(Some(self.relief))

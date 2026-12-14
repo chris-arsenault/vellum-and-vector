@@ -25,7 +25,7 @@ impl CoastForm {
     pub const ALL: [Self; 3] = [Self::Fjord, Self::HeadlandAndBay, Self::BarrierAndLagoon];
 }
 
-/// A figure at one point of a curve: a length in metres, a latitude in degrees or a
+/// A figure at one point of a curve: a length in metres, a temperature in degrees or a
 /// height in metres, as the curve says.
 #[derive(Clone, Copy, Debug, Serialize, JsonSchema)]
 pub struct Knot {
@@ -92,8 +92,9 @@ pub struct MarginFavour {
 /// The causes that favour a form.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct Favour {
-    /// Weight by latitude in degrees from the equator, either side.
-    pub latitude: &'static [Knot],
+    /// Weight by the sea-level air of the world's last great cold at the shore, in
+    /// degrees: the cold that carved fjords is the cold that left ice's relict troughs.
+    pub cold: &'static [Knot],
     /// Weight by the height the ground reaches close behind the shore, in metres.
     pub relief: &'static [Knot],
     pub margin: MarginFavour,
@@ -156,8 +157,9 @@ pub enum Margin {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CoastGround {
-    /// Degrees from the equator, where the map lies on a globe.
-    pub latitude: Option<f64>,
+    /// Sea-level air of the world's last great cold here, in degrees, where the map lies
+    /// on a globe.
+    pub cold_c: Option<f64>,
     /// The height the ground reaches close behind the shore, in metres, where the
     /// ground is known: a world's coasts are drawn before its relief.
     pub relief_m: Option<f64>,
@@ -168,7 +170,7 @@ pub struct CoastGround {
 impl Inputs for CoastGround {
     fn typical() -> Self {
         Self {
-            latitude: Some(50.),
+            cold_c: Some(-23.),
             relief_m: Some(300.),
             margin: Margin::Continental,
             parent: None,
@@ -254,7 +256,7 @@ impl CoastFormFacts {
 impl Weighed<CoastGround> for CoastFormFacts {
     fn weight(&self, g: &CoastGround) -> f64 {
         let f = &self.favour;
-        let latitude = g.latitude.map_or(1., |l| ramp(f.latitude, l.abs()));
+        let cold = g.cold_c.map_or(1., |c| ramp(f.cold, c));
         let margin = match g.margin {
             Margin::Continental => f.margin.continental,
             Margin::Rifted => f.margin.rifted,
@@ -265,7 +267,7 @@ impl Weighed<CoastGround> for CoastFormFacts {
             .parent
             .map_or(1., |p| p.item().child_weight(self.entry.key));
         let relief = g.relief_m.map_or(1., |r| ramp(f.relief, r.max(0.)));
-        latitude * relief * margin * parent
+        cold * relief * margin * parent
     }
 }
 
@@ -336,7 +338,7 @@ pub static COAST_FORMS: Catalogue<CoastFormFacts> = Catalogue {
                 },
             ],
             favour: Favour {
-                latitude: &[k(38., 0.), k(45., 0.4), k(52., 1.)],
+                cold: &[k(-25., 1.), k(-19., 0.4), k(-13., 0.)],
                 relief: &[k(100., 0.05), k(400., 0.5), k(900., 1.)],
                 margin: MarginFavour {
                     continental: 1.,
@@ -401,7 +403,7 @@ pub static COAST_FORMS: Catalogue<CoastFormFacts> = Catalogue {
                 },
             ],
             favour: Favour {
-                latitude: &[k(45., 1.), k(60., 0.4)],
+                cold: &[k(-32., 0.4), k(-19., 1.)],
                 relief: &[k(30., 0.2), k(150., 1.)],
                 margin: MarginFavour {
                     continental: 1.,
@@ -466,12 +468,12 @@ pub static COAST_FORMS: Catalogue<CoastFormFacts> = Catalogue {
                 },
             ],
             favour: Favour {
-                latitude: &[
-                    k(0., 0.5),
-                    k(20., 1.),
-                    k(45., 0.9),
-                    k(58., 0.2),
-                    k(70., 0.05),
+                cold: &[
+                    k(-39., 0.05),
+                    k(-30., 0.2),
+                    k(-19., 0.9),
+                    k(1., 1.),
+                    k(7., 0.5),
                 ],
                 relief: &[k(10., 1.), k(80., 0.6), k(250., 0.1), k(600., 0.02)],
                 margin: MarginFavour {
@@ -490,6 +492,33 @@ pub static COAST_FORMS: Catalogue<CoastFormFacts> = Catalogue {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::past::{GreatCold, PastControls};
+
+    #[test]
+    fn a_severer_great_cold_carves_fjords_nearer_the_equator() {
+        let fjord = |glaciation: f64, latitude: f64| {
+            let cold = GreatCold {
+                past: PastControls {
+                    glaciation,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            CoastForm::Fjord.item().weight(&CoastGround {
+                cold_c: Some(cold.air_c(latitude)),
+                relief_m: Some(900.),
+                margin: Margin::Continental,
+                parent: None,
+            })
+        };
+        assert!(fjord(0.8, 35.) > 0.5, "{}", fjord(0.8, 35.));
+        assert_eq!(fjord(0.35, 35.), 0.);
+        assert_eq!(fjord(0., 55.), 0.);
+        assert!(
+            fjord(0., 75.) > 0.5,
+            "polar ice carves fjords without a great cold"
+        );
+    }
 
     #[test]
     fn coast_forms_keep_the_catalogue_contract() {
@@ -500,7 +529,7 @@ mod tests {
     fn cold_high_ground_favours_fjords_and_warm_low_ground_barriers() {
         let odds = |latitude: f64, relief_m: f64| {
             let ground = CoastGround {
-                latitude: Some(latitude),
+                cold_c: Some(GreatCold::default().air_c(latitude)),
                 relief_m: Some(relief_m),
                 margin: Margin::Rifted,
                 parent: None,
@@ -523,7 +552,7 @@ mod tests {
     #[test]
     fn a_parent_reach_limits_its_sub_reaches_to_its_children() {
         let ground = CoastGround {
-            latitude: Some(65.),
+            cold_c: Some(GreatCold::default().air_c(65.)),
             relief_m: Some(1_000.),
             margin: Margin::Continental,
             parent: Some(CoastForm::BarrierAndLagoon),

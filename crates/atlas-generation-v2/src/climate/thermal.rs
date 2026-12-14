@@ -218,7 +218,11 @@ fn relief(d: &ClimateDomain) -> Relief {
 /// Sea-level air at a latitude under the default calibration, before the sea, the
 /// interior or the ground move it; air over water departs from this as the water does.
 fn default_air(lat_degrees: f64) -> f64 {
-    let c = ThermalControls::default();
+    sea_level_air(lat_degrees, &ThermalControls::default())
+}
+/// Mean sea-level air at a latitude in degrees under `c`, before the sea, the interior
+/// or the ground move it.
+pub(crate) fn sea_level_air(lat_degrees: f64, c: &ThermalControls) -> f64 {
     28. + c.warmth_c - c.latitude_contrast_c * lat_degrees.to_radians().sin().powi(2)
 }
 /// How far the air the sea gives each station departs from the default air of its
@@ -349,7 +353,7 @@ pub fn temperature(
         // Effects of ground finer than a parent resolves: a finer map adds their change.
         let local =
             m.fire_warming_c - 3. * m.aurora.clamp(0., 1.) + aspect_boost + hollow_chill + foehn;
-        let mean = 28. + c.warmth_c - c.latitude_contrast_c * lat.sin().powi(2) - lapse * ground
+        let mean = sea_level_air(lat.to_degrees(), c) - lapse * ground
             + inland * continental
             + (1. - inland) * marine[i]
             + macro_relief

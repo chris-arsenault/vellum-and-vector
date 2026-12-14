@@ -1,4 +1,5 @@
 use crate::chance::{sampled_band, Chance, Fractal, FractalShape};
+use crate::past::GreatCold;
 use crate::scale::{Scale, WorldFrame};
 use crate::spatial::{at, span, xy, LineIndex, Point};
 use atlas_map::{
@@ -171,8 +172,15 @@ impl Continents {
             controls,
             pins,
             Scale::default(),
+            &GreatCold::default(),
         )
     }
+    /// The land of a world grown at `scale`, its coasts shaped by the forms their
+    /// causes favour, among them `great_cold`.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "A world reads its frame, seed, authored coasts and pins, scale and the great cold its shores knew; none derives from another"
+    )]
     pub fn at_scale(
         kernel: &dyn SpatialKernel,
         world: WorldFrame,
@@ -180,6 +188,7 @@ impl Continents {
         controls: &CoastControls,
         pins: &[Arc<Landmass>],
         scale: Scale,
+        great_cold: &GreatCold,
     ) -> Result<Self, String> {
         if controls.count == 0
             || ![
@@ -230,8 +239,16 @@ impl Continents {
             controls.roughness,
             ocean.as_ref(),
         )?;
-        result =
-            result.shaped_world(kernel, world, scale, seed, controls, ocean.as_ref(), cell_m)?;
+        let causes = WorldCauses { world, great_cold };
+        result = result.shaped_world(
+            kernel,
+            &causes,
+            scale,
+            seed,
+            controls,
+            ocean.as_ref(),
+            cell_m,
+        )?;
         if world.bounds != chart.bounds {
             result.chop(kernel, chart)?;
         }
@@ -243,18 +260,19 @@ impl Continents {
     /// Straits stay open.
     #[expect(
         clippy::too_many_arguments,
-        reason = "World shaping reads the grown land, its frame and scale, the seed, the authored roughness, the straits and the growth cell; none derives from another"
+        reason = "World shaping reads the grown land, its causes and scale, the seed, the authored roughness, the straits and the growth cell; none derives from another"
     )]
     fn shaped_world(
         &self,
         kernel: &dyn SpatialKernel,
-        world: WorldFrame,
+        causes: &WorldCauses<'_>,
         scale: Scale,
         seed: u64,
         controls: &CoastControls,
         straits: Option<&Geometry>,
         cell_m: f64,
     ) -> Result<Self, String> {
+        let world = causes.world;
         let b = world.bounds;
         let frame = world
             .width()
@@ -267,13 +285,12 @@ impl Continents {
                 }
             }
         }
-        let causes = WorldCauses { world };
         let context = CoastContext {
             world_seed: seed,
             roughness: controls.roughness,
             scale: crate::scale::ScaleContext::of(b, scale, None, false, None),
             coarsest_m: 2. * cell_m,
-            causes: &causes,
+            causes,
         };
         self.shape_coasts(kernel, frame, None, water, seed, &context)
     }
@@ -596,7 +613,10 @@ mod coast_roughness {
         let shaped = grown
             .shaped_world(
                 &k,
-                world,
+                &WorldCauses {
+                    world,
+                    great_cold: &GreatCold::default(),
+                },
                 Scale::default(),
                 4,
                 &CoastControls::default(),
@@ -702,6 +722,7 @@ mod chart_band {
                     level: 0,
                     adaptive: None,
                 },
+                &GreatCold::default(),
             )
             .unwrap();
             for mass in &land.land {

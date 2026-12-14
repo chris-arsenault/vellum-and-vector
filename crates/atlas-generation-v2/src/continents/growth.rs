@@ -1029,6 +1029,7 @@ mod resolution {
                     level: 0,
                     adaptive: Some(adaptive),
                 },
+                &GreatCold::default(),
             )
             .unwrap();
             c.land
@@ -1057,6 +1058,7 @@ mod resolution {
                     level: 0,
                     adaptive: Some(4),
                 },
+                &GreatCold::default(),
             )
             .unwrap();
             let area: f64 = c.land.iter().map(|m| k.area(&m.geometry).unwrap()).sum();

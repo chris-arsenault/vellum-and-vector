@@ -60,6 +60,29 @@ const PLUVIAL_RAIN: f64 = 1.8;
 /// Metres the old warm sea stood above today's at full high stand.
 const HIGH_STAND_M: f64 = 16.;
 
+impl PastControls {
+    /// Degrees colder the last great cold's summers were. It is the authored severity
+    /// alone, so processes that run before the past is drawn read the same cold.
+    pub fn glacial_cooling_c(&self) -> f64 {
+        GLACIAL_COOLING_C * self.glaciation
+    }
+}
+
+/// The cold of the world's last great cold at sea level: what shaped its coasts before
+/// its climate and ice are drawn. Ice reads the same cooling for its relict glaciation.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct GreatCold {
+    pub past: PastControls,
+    pub thermal: crate::climate::ThermalControls,
+}
+impl GreatCold {
+    /// Mean sea-level air of the great cold at a latitude in degrees.
+    pub fn air_c(&self, latitude: f64) -> f64 {
+        crate::climate::thermal::sea_level_air(latitude, &self.thermal)
+            - self.past.glacial_cooling_c()
+    }
+}
+
 /// The past episodes of a world, oldest first.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct WorldPast {
@@ -91,7 +114,7 @@ impl WorldPast {
                 Episode {
                     kind: EpisodeKind::GlacialMaximum,
                     age_years: between(4., [18_000., 26_000.]),
-                    summer_cooling_c: GLACIAL_COOLING_C * c.glaciation,
+                    summer_cooling_c: c.glacial_cooling_c(),
                     rain: 1. - 0.5 * c.glaciation,
                     sea_level_m: -GLACIAL_FALL_M * c.glaciation * between(5., [0.85, 1.15]),
                 },

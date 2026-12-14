@@ -1969,7 +1969,7 @@ mod tests {
             form,
             parent: None,
             cause: CoastGround {
-                latitude: None,
+                cold_c: None,
                 relief_m: None,
                 margin: Margin::Continental,
                 parent: None,

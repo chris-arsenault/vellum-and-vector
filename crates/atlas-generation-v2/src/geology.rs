@@ -281,7 +281,12 @@ impl Stage<'_> {
         let s = self.settings;
         let pins = &s.instructions;
         let bytes = match process {
-            LandmassTopology => serde_json::to_vec(&(&s.coasts, &pins.land, &pins.adopted_coasts)),
+            LandmassTopology => serde_json::to_vec(&(
+                &s.coasts,
+                &pins.land,
+                &pins.adopted_coasts,
+                &self.great_cold()?,
+            )),
             GeologicalProvinces => serde_json::to_vec(&(&s.structure, &pins.provinces)),
             LandformDefinitions => serde_json::to_vec(&(&s.landforms, &pins.forms)),
             _ => serde_json::to_vec(&(s.roughness, &pins.heights)),
@@ -494,9 +499,29 @@ impl Stage<'_> {
             parent_least,
         ))
     }
+    /// The great cold the world's shores knew, from the authored past and climate,
+    /// which run after geology and read the same controls.
+    fn great_cold(&self) -> Result<crate::past::GreatCold, String> {
+        fn read<T: serde::de::DeserializeOwned + Default>(
+            s: &Settings,
+            id: ProcessId,
+        ) -> Result<T, String> {
+            s.processes
+                .get(&id)
+                .and_then(|p| p.controls.clone())
+                .map_or(Ok(T::default()), |v| {
+                    serde_json::from_value(v).map_err(|e| format!("{} controls: {e}", id.owner()))
+                })
+        }
+        Ok(crate::past::GreatCold {
+            past: read(self.settings, ProcessId::WorldPast)?,
+            thermal: read(self.settings, ProcessId::Temperature)?,
+        })
+    }
     fn continents(&self, k: &dyn SpatialKernel, seed: u64) -> Result<Product, String> {
         let s = self.settings;
         let pins = &s.instructions;
+        let great_cold = self.great_cold()?;
         let mut continents = if pins.adopted_coasts.is_some() {
             Continents { land: vec![] }
         } else if let Some(p) = self.parent {
@@ -507,6 +532,7 @@ impl Stage<'_> {
             let provinces = &p.rock()?.provinces;
             let causes = crate::continents::ParentCauses {
                 world,
+                great_cold: &great_cold,
                 terrain: terrain.evaluator(k)?,
                 provinces,
                 locator: crate::structure::ProvinceLocator::new(k, provinces)?.wrapping(world),
@@ -531,7 +557,15 @@ impl Stage<'_> {
                 &context,
             )?
         } else {
-            Continents::at_scale(k, self.coordinates()?, seed, &s.coasts, &pins.land, s.scale)?
+            Continents::at_scale(
+                k,
+                self.coordinates()?,
+                seed,
+                &s.coasts,
+                &pins.land,
+                s.scale,
+                &great_cold,
+            )?
         };
         if self.parent.is_some() || pins.adopted_coasts.is_some() {
             continents.adopt_in(k, &pins.land, self.coordinates()?.width())?;

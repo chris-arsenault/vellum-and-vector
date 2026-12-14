@@ -781,9 +781,12 @@ Draft, Standard and Fine set base physical sampling distance and default dyadic 
    neighbours are checked.
 
    Each coastline is then cut into reaches from its first point, and each reach
-   draws a form from the coast-form catalogue (`continents/coast_form.rs`) for its
-   latitude and its margin's origin: fjord coasts at high latitudes, barrier coasts
-   on low ones, headland-and-bay coasts between. The reach is shaped by its form's
+   draws a form from the coast-form catalogue (`continents/coast_form.rs`) for the
+   cold its shore knew and its margin's origin. That cold is the sea-level air of the
+   world's last great cold at the reach's latitude, from the authored past and
+   temperature controls that ice's relict glaciation also reads: fjord coasts where
+   the great cold was severe, barrier coasts where it was mild, headland-and-bay
+   coasts between. A severer great cold carves fjords nearer the equator. The reach is shaped by its form's
    organisation from the world's finest length up to two growth cells, below which
    the flood does not organise the shore: inlets, capes and detached islands, each by
    physical size ([process noise](process-noise.md)). Straits and pinned land stay as
