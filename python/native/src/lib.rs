@@ -44,6 +44,10 @@ fn process_seeds(seed: i32, area: &[u8], streams: Vec<(String, u32)>) -> PyResul
 }
 
 #[pyfunction]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The GIL token is implicit in the six-argument Python function"
+)]
 fn noise_grid<'py>(
     py: Python<'py>,
     seed: i32,
@@ -100,14 +104,15 @@ fn profile_drops<'py>(
             "Expected ordered station distances and matching heights",
         ));
     }
-    if !windows.len().is_multiple_of(2) || windows.chunks_exact(2).any(|w| w[1] < w[0]) {
+    let (pairs, trailing) = windows.as_chunks::<2>();
+    if !trailing.is_empty() || pairs.iter().any(|w| w[1] < w[0]) {
         return Err(PyValueError::new_err("Expected start/end pairs"));
     }
     let values = py.detach(|| {
         let mut profile = PrefixProfile::with_capacity(distances.len());
         profile.rebuild(&distances, &heights);
-        windows
-            .chunks_exact(2)
+        pairs
+            .iter()
             .map(|w| profile.positive_drop(w[0], w[1]))
             .collect::<Vec<_>>()
     });
