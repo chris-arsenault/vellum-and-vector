@@ -1167,6 +1167,8 @@ pub(crate) struct HostedJobInit {
 }
 
 /// Result of running one stage group on a hosted worker Lambda.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct HostedStageOutcome {
     pub published: MapRef,
     pub stage_through: usize,
@@ -1232,6 +1234,7 @@ pub(crate) struct HostedStageInput<'a> {
     pub init: HostedJobInit,
     pub name: &'a str,
     pub previous: Option<&'a MapRef>,
+    pub next_through: Option<usize>,
     pub edit: Option<Edit>,
     pub requested_target: Option<usize>,
     pub job_id: Id,
@@ -1276,7 +1279,15 @@ pub(crate) fn run_hosted_stage_step(
         .unwrap_or(total_stages);
 
     let t_compute = Instant::now();
-    advance_hosted_draft(&mut draft, resumed, input.edit, target_through)?;
+    if let Some(next) = input.next_through {
+        if !resumed || next != (draft.settings.through + 1).min(target_through) {
+            return Err(error("Unexpected next stage for retained checkpoint"));
+        }
+        draft.settings.through = next;
+        draft.update_processes()?;
+    } else {
+        advance_hosted_draft(&mut draft, resumed, input.edit, target_through)?;
+    }
     let stage_through = draft.settings.through;
     let done = stage_through >= target_through;
     let compute_ms = t_compute.elapsed().as_millis() as u64;

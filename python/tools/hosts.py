@@ -25,6 +25,7 @@ from atlas.hosts.generation import Generation
 from atlas.hosts.hosted import Gateway
 from atlas.hosts.identity import Identity
 from atlas.hosts.results import rows
+from tests.worker import retries
 from tools.postgis import ROOT, database
 
 BINARY = Path(os.environ.get("ATLAS_GENERATION_BIN", ROOT / "target/debug/atlas_generation"))
@@ -277,4 +278,5 @@ if __name__ == "__main__":
         with closing(Generation(BINARY, lan=False)) as gen:
             job_checks(db, Path(directory), gen)
             gateway_checks(db, Path(directory), gen)
+            retries(db, Path(directory), gen, Executions())
         local_checks(db, Path(directory))

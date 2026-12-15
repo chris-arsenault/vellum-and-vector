@@ -17,7 +17,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 from botocore.session import Session
 from pydantic import BaseModel, ConfigDict
 
-from atlas.gis.database import Database, Hosted, Maps, Record
+from atlas.gis.database import Hosted, Maps, Record
 from atlas.gis.service import Reply, error
 from atlas.gis.storage import PrivateAssets, s3_client
 from atlas.hosts import mcp
@@ -25,6 +25,7 @@ from atlas.hosts.application import Application, Request
 from atlas.hosts.generation import Generation
 from atlas.hosts.identity import Identity
 from atlas.hosts.jobs import StateMachine
+from atlas.hosts.rds import connect
 
 if TYPE_CHECKING:
     from mypy_boto3_stepfunctions import SFNClient
@@ -119,17 +120,7 @@ def runtime() -> tuple[PrivateAssets, Generation, StateMachine | None]:
 @contextmanager
 def application(subject: Hosted) -> Generator[Application]:
     storage, generation, machine = runtime()
-    db = Database.connect(
-        host=os.environ["DB_HOST"],
-        port=os.environ.get("DB_PORT", "5432"),
-        dbname=os.environ["DB_NAME"],
-        user=os.environ["DB_USERNAME"],
-        password=os.environ["DB_PASSWORD"],
-        sslmode="verify-full",
-        sslrootcert=str(Path(os.environ["LAMBDA_TASK_ROOT"]) / "rds-global-bundle.pem"),
-        autocommit=True,
-    )
-    with db:
+    with connect() as db:
         yield Application(Maps(db, subject, storage), generation, machine)
 
 

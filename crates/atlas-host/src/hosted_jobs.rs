@@ -115,6 +115,46 @@ impl GenerationJobSpec {
     }
 }
 
+/// Private stage inputs resolved from a claimed job and its retained checkpoint.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ClaimedStage {
+    job_id: Id,
+    subject: String,
+    attempt: i32,
+    previous: Option<MapRef>,
+    next_through: Option<usize>,
+    request: GenerationJobSpec,
+}
+
+impl ClaimedStage {
+    pub fn run(
+        self,
+        db: &mut PostgresMaps,
+        files: &MapFiles,
+        byte_store: Arc<dyn ByteStore>,
+    ) -> io::Result<()> {
+        let spec = self.request.into_init()?;
+        let outcome = run_hosted_stage_step(
+            db,
+            files,
+            byte_store,
+            HostedStageInput {
+                job_id: self.job_id,
+                subject: &self.subject,
+                attempt: self.attempt,
+                previous: self.previous.as_ref(),
+                next_through: self.next_through,
+                init: spec.init,
+                name: &spec.name,
+                edit: spec.edit,
+                requested_target: spec.target_through,
+            },
+        )?;
+        serde_json::to_writer(io::stdout().lock(), &outcome).map_err(io::Error::other)
+    }
+}
+
 /// Timings (milliseconds) recorded per stage-group invocation for observability.
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -182,6 +222,7 @@ pub fn execute_job_step(
             init: parsed.init,
             name: &parsed.name,
             previous: previous.as_ref(),
+            next_through: None,
             edit: step_edit,
             requested_target: parsed.target_through,
             job_id: job.job_id,

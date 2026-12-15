@@ -46,8 +46,17 @@ impl PostgresMaps {
         T::Stream: Send,
         <T::TlsConnect as postgres::tls::TlsConnect<postgres::Socket>>::Future: Send,
     {
+        Self::connect_config(url.parse().map_err(io::Error::other)?, tls)
+    }
+    pub fn connect_config<T>(config: postgres::Config, tls: T) -> io::Result<Self>
+    where
+        T: postgres::tls::MakeTlsConnect<postgres::Socket> + 'static + Send,
+        T::TlsConnect: Send,
+        T::Stream: Send,
+        <T::TlsConnect as postgres::tls::TlsConnect<postgres::Socket>>::Future: Send,
+    {
         Ok(Self {
-            db: RefCell::new(Client::connect(url, tls).map_err(io::Error::other)?),
+            db: RefCell::new(config.connect(tls).map_err(io::Error::other)?),
             geometry: NativeMapGeometry,
             open: RefCell::new(None),
             geometry_type: RefCell::new(None),
