@@ -183,92 +183,6 @@ enum AppliedSurface<'a> {
     Reshaping(crate::hydrology::Reshaped<'a>),
     Grading(crate::street::LocalGrading<'a>),
 }
-/// Compact baked snapshot of the immediate parent's effective terrain (including any
-/// parent earthworks/reshaping) over a child map's frame, eliminating recursive ancestor
-/// evaluator stacks during regional and local refinement.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct BakedParent {
-    pub bounds: Bounds,
-    pub cols: u32,
-    pub rows: u32,
-    pub heights: Vec<f32>,
-    /// Parent's effective resolved fidelity floor inside the child frame, in metres.
-    pub parent_resolved_m: f64,
-    /// Parent world frame for world-fixed coordinates.
-    pub world_frame: Bounds,
-    /// Parent height anchors intersecting the child frame.
-    #[serde(default)]
-    pub parent_anchors: Vec<HeightAnchor>,
-    /// Total count of parent anchors inherited into the child's `anchors` prefix.
-    #[serde(default)]
-    pub parent_anchor_count: usize,
-    /// Parent forms that were modified on a local child map (subtracted from baked base).
-    #[serde(default)]
-    pub replaced_forms: Vec<Arc<crate::landforms::Form>>,
-    /// True when the baked snapshot incorporates parent earthworks/reshaping not
-    /// present on the raw persisted parent `Terrain`.
-    #[serde(default)]
-    pub has_parent_earthworks: bool,
-}
-
-impl BakedParent {
-    fn get(&self, col: isize, row: isize) -> f64 {
-        let c = col.clamp(0, self.cols as isize - 1) as usize;
-        let r = row.clamp(0, self.rows as isize - 1) as usize;
-        f64::from(self.heights[r * self.cols as usize + c])
-    }
-
-    fn catmull_rom(p0: f64, p1: f64, p2: f64, p3: f64, t: f64) -> f64 {
-        let t2 = t * t;
-        let t3 = t2 * t;
-        0.5 * ((2. * p1)
-            + (-p0 + p2) * t
-            + (2. * p0 - 5. * p1 + 4. * p2 - p3) * t2
-            + (-p0 + 3. * p1 - 3. * p2 + p3) * t3)
-    }
-
-    /// C¹ Catmull-Rom bicubic interpolation of the baked parent height, clamped to the
-    /// enclosing 2×2 corner bracket whenever the cell straddles sea level so shorelines
-    /// never invert sign.
-    pub fn sample(&self, p: Point) -> f64 {
-        if self.cols < 2 || self.rows < 2 || self.heights.is_empty() {
-            return 0.;
-        }
-        let u = ((p[0] - self.bounds.0) / (self.bounds.2 - self.bounds.0).max(1e-9)).clamp(0., 1.)
-            * (self.cols - 1) as f64;
-        let v = ((p[1] - self.bounds.1) / (self.bounds.3 - self.bounds.1).max(1e-9)).clamp(0., 1.)
-            * (self.rows - 1) as f64;
-        let i = (u.floor() as isize).min(self.cols as isize - 2);
-        let j = (v.floor() as isize).min(self.rows as isize - 2);
-        let fx = u - i as f64;
-        let fy = v - j as f64;
-
-        let mut rows = [0.; 4];
-        for dy in -1..=2 {
-            rows[(dy + 1) as usize] = Self::catmull_rom(
-                self.get(i - 1, j + dy),
-                self.get(i, j + dy),
-                self.get(i + 1, j + dy),
-                self.get(i + 2, j + dy),
-                fx,
-            );
-        }
-        let value = Self::catmull_rom(rows[0], rows[1], rows[2], rows[3], fy);
-
-        let c00 = self.get(i, j);
-        let c10 = self.get(i + 1, j);
-        let c01 = self.get(i, j + 1);
-        let c11 = self.get(i + 1, j + 1);
-        let lo = c00.min(c10).min(c01).min(c11);
-        let hi = c00.max(c10).max(c01).max(c11);
-        if lo <= 0. && hi >= 0. {
-            value.clamp(lo, hi)
-        } else {
-            value
-        }
-    }
-}
-
 /// Precomputed blurred province relief parameters and tectonic strike over the terrain frame,
 /// replacing 5× per-sample GEOS province point-in-polygon lookups with O(1) bilinear lookup.
 struct ProvinceField {
@@ -532,8 +446,6 @@ pub struct Terrain {
     #[serde(default)]
     pub grades: Vec<RegionalGrade>,
     pub parent: Option<Arc<Terrain>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub baked_parent: Option<Arc<BakedParent>>,
 }
 /// Prepared masks of post-ice/water effective landmasses, queried only when reshaping
 /// pushes dry land near or below sea level.
@@ -598,9 +510,6 @@ pub struct Evaluator<'a> {
     relief: relief::Relief,
     seafloor: Option<Seafloor>,
     parent: Option<Box<Evaluator<'a>>>,
-    replaced_envelopes: BoundsIndex,
-    replaced_ridges: Vec<LineIndex>,
-    replaced_fields: Option<crate::landforms::fields::LandformFields>,
     changed_forms: Vec<bool>,
     replaced_forms: Vec<bool>,
 }
@@ -853,140 +762,7 @@ impl BeltRelief {
 }
 impl Terrain {
     pub fn world_frame(&self) -> Bounds {
-        self.baked_parent
-            .as_ref()
-            .map(|b| b.world_frame)
-            .or_else(|| self.parent.as_ref().map(|p| p.world_frame()))
-            .unwrap_or(self.frame)
-    }
-    /// Bake a compact snapshot of this terrain (including any earthworks / reshaping)
-    /// over a child map's frame so the child evaluates in O(1) without recursively
-    /// constructing ancestor evaluators.
-    pub fn bake_for_child(
-        &self,
-        kernel: &dyn SpatialKernel,
-        child_frame: Bounds,
-        child_footprint: Option<&atlas_map::RegionGeometry>,
-        child_forms: &Landforms,
-        local_mode: bool,
-    ) -> Result<BakedParent, String> {
-        // On local maps, bake the parent surface without sharp HeightAnchors or vector
-        // Displacement earthworks: anchors are re-applied analytically in local_height and
-        // vector Amendments are inherited directly by child hydrology, ice, magic, and
-        // civilization stages, keeping narrow peaks, gorges, troughs, and scarps sharp
-        // without 2x double-carving.
-        let stripped;
-        let has_displacements = self
-            .earthworks
-            .iter()
-            .any(|g| matches!(g, SurfaceChange::Displacement(_)));
-        let source = if local_mode && (!self.anchors.is_empty() || has_displacements) {
-            stripped = Terrain {
-                anchors: vec![],
-                earthworks: self
-                    .earthworks
-                    .iter()
-                    .filter(|g| !matches!(g, SurfaceChange::Displacement(_)))
-                    .cloned()
-                    .collect(),
-                ..self.clone()
-            };
-            &stripped
-        } else {
-            self
-        };
-        let ev = source.evaluator(kernel)?;
-        let parent_detail = ev.detail();
-        let parent_resolved_m = parent_detail
-            .finest_in(child_frame)
-            .min(self.reading_m() / f64::from(self.adaptive_multiplier().min(4)))
-            .max(0.5);
-        let w = (child_frame.2 - child_frame.0).abs().max(1.);
-        let h = (child_frame.3 - child_frame.1).abs().max(1.);
-        let child_span = w.min(h);
-        let (min_n, max_n) = if local_mode {
-            (48u32, 128u32)
-        } else {
-            (48u32, 96u32)
-        };
-        let target_step = (parent_resolved_m * 0.5)
-            .clamp(child_span / f64::from(max_n), child_span / f64::from(min_n));
-        let cols = ((w / target_step).ceil() as u32 + 5).clamp(min_n, max_n);
-        let rows = ((h / target_step).ceil() as u32 + 5).clamp(min_n, max_n);
-        let pad_x = 2. * w / f64::from(cols.saturating_sub(5).max(1));
-        let pad_y = 2. * h / f64::from(rows.saturating_sub(5).max(1));
-        let bounds = Bounds(
-            child_frame.0 - pad_x,
-            child_frame.1 - pad_y,
-            child_frame.2 + pad_x,
-            child_frame.3 + pad_y,
-        );
-        let boundary = child_footprint
-            .map(|f| crate::spatial::Boundary::new(kernel, f))
-            .transpose()?;
-        let collar_limit = child_span * 0.13 + 2.5 * pad_x.max(pad_y);
-        let mut heights = vec![0.0_f32; (cols * rows) as usize];
-        for r in 0..rows {
-            let v = f64::from(r) / f64::from(rows - 1);
-            let y = mix(bounds.1, bounds.3, v);
-            for c in 0..cols {
-                let u = f64::from(c) / f64::from(cols - 1);
-                let x = mix(bounds.0, bounds.2, u);
-                let p = [x, y];
-                if !local_mode {
-                    let room = match &boundary {
-                        Some(b) => b.inside_distance(p)?,
-                        None => edge_distance(child_frame, p),
-                    };
-                    if room > collar_limit {
-                        continue;
-                    }
-                }
-                heights[(r * cols + c) as usize] = ev.height(p, 0.)? as f32;
-            }
-        }
-        let parent_anchors: Vec<HeightAnchor> = self
-            .anchors
-            .iter()
-            .copied()
-            .filter(|a| crate::spatial::intersects(a.support(), bounds))
-            .collect();
-        let replaced_forms: Vec<Arc<crate::landforms::Form>> = if local_mode {
-            let child_by_id: std::collections::BTreeMap<_, _> =
-                child_forms.forms.iter().map(|f| (f.id, f)).collect();
-            self.forms
-                .forms
-                .iter()
-                .filter(|old| {
-                    child_by_id
-                        .get(&old.id)
-                        .is_some_and(|new_f| new_f.as_ref() != old.as_ref())
-                })
-                .cloned()
-                .collect()
-        } else {
-            vec![]
-        };
-        let has_parent_earthworks = self.earthworks.iter().any(|g| {
-            matches!(
-                g,
-                SurfaceChange::Displacement(_)
-                    | SurfaceChange::Reshaping(_)
-                    | SurfaceChange::Grading(_)
-            )
-        });
-        Ok(BakedParent {
-            bounds,
-            cols,
-            rows,
-            heights,
-            parent_resolved_m,
-            world_frame: self.world_frame(),
-            parent_anchors,
-            parent_anchor_count: self.anchors.len(),
-            replaced_forms,
-            has_parent_earthworks,
-        })
+        self.parent.as_ref().map_or(self.frame, |p| p.world_frame())
     }
     pub fn coordinates(&self) -> crate::scale::WorldFrame {
         crate::scale::WorldFrame {
@@ -1165,34 +941,21 @@ impl Terrain {
         }
     }
     pub fn evaluator<'a>(&'a self, kernel: &'a dyn SpatialKernel) -> Result<Evaluator<'a>, String> {
-        self.evaluator_at_depth(kernel, 0)
+        self.build_evaluator(kernel, false)
     }
 
-    fn evaluator_at_depth<'a>(
+    fn build_evaluator<'a>(
         &'a self,
         kernel: &'a dyn SpatialKernel,
-        depth: usize,
+        inherited_displacements: bool,
     ) -> Result<Evaluator<'a>, String> {
-        // Depth-0 handoff: regional maps and local maps (with active roughness, parent
-        // earthworks, or a local parent) read O(1) directly from their BakedParent so
-        // border collars never recursively re-evaluate ancestor landform/coast trees.
-        // Zero-roughness bare local maps and tests without a BakedParent fall back to
-        // evaluating their immediate parent at depth 1.
-        let use_baked_only = self.baked_parent.as_ref().is_some_and(|b| {
-            depth >= 1
-                || !self.local
-                || self.roughness > 0.
-                || b.has_parent_earthworks
-                || self.parent.as_ref().is_some_and(|p| p.local)
-        });
-        let parent = if use_baked_only {
-            None
-        } else {
-            self.parent
-                .as_ref()
-                .map(|p| p.evaluator_at_depth(kernel, depth + 1).map(Box::new))
-                .transpose()?
-        };
+        // Local processes inherit vector cuts as amendments. Evaluate the parent's
+        // shaping and grading here, then apply each cut once on the child.
+        let parent = self
+            .parent
+            .as_ref()
+            .map(|p| p.build_evaluator(kernel, self.local).map(Box::new))
+            .transpose()?;
         let mut source = self.clone();
         let has_reshaping = self
             .earthworks
@@ -1229,6 +992,7 @@ impl Terrain {
             .iter()
             .filter_map(|group| match group {
                 SurfaceChange::OriginalCoast(_) | SurfaceChange::Detail(_) => None,
+                SurfaceChange::Displacement(_) if inherited_displacements => None,
                 SurfaceChange::Displacement(ops) => Some(
                     crate::hydrology::Earthworks::new(kernel, ops)
                         .map(AppliedSurface::Displacement),
@@ -1457,7 +1221,7 @@ impl Terrain {
                 });
             }
         }
-        let relief = if wrap_x.is_none() && (self.parent.is_some() || self.baked_parent.is_some()) {
+        let relief = if wrap_x.is_none() && self.parent.is_some() {
             relief::Relief::for_frame(self.seed, self.frame, |p| province_field.strike_at(p))?
         } else {
             relief::Relief::world_only(self.seed)?
@@ -1474,10 +1238,11 @@ impl Terrain {
             .collect();
         let finest_m = detail.finest_in(self.frame);
         let patch_step_m = (self.reading_m() * 0.78).max(finest_m);
-        let local_parent_m = self
-            .local
-            .then(|| self.baked_parent.as_ref().map(|b| b.parent_resolved_m))
-            .flatten();
+        let local_parent_m = parent.as_ref().filter(|_| self.local).map(|p| {
+            p.detail
+                .finest_in(self.frame)
+                .min(p.source.reading_m() / f64::from(p.source.adaptive_multiplier().min(4)))
+        });
         let world_coords = self.coordinates();
         let form_fields = crate::landforms::fields::LandformFields::new(
             kernel,
@@ -1489,10 +1254,7 @@ impl Terrain {
             patch_step_m,
             local_parent_m,
         )?;
-        let parent_source = parent
-            .as_ref()
-            .map(|p| &p.source)
-            .or(self.parent.as_deref());
+        let parent_source = parent.as_ref().map(|p| &p.source);
         let (changed_forms, replaced_forms) = match parent_source.filter(|_| self.local) {
             Some(p) => {
                 let by_id: std::collections::BTreeMap<_, _> =
@@ -1522,29 +1284,6 @@ impl Terrain {
             }
             None => (vec![], vec![]),
         };
-        let mut replaced_envelopes = BoundsIndex::default();
-        let mut replaced_ridges = Vec::new();
-        let mut replaced_fields = None;
-        if self.local && parent.is_none() {
-            if let Some(baked) = &self.baked_parent {
-                for f in &baked.replaced_forms {
-                    replaced_envelopes.push(f.support());
-                    replaced_ridges.push(f.ridge_index());
-                }
-                if !baked.replaced_forms.is_empty() {
-                    replaced_fields = Some(crate::landforms::fields::LandformFields::new(
-                        kernel,
-                        self.seed,
-                        world_coords,
-                        self.frame,
-                        &baked.replaced_forms,
-                        self.roughness,
-                        baked.parent_resolved_m,
-                        None,
-                    )?);
-                }
-            }
-        }
         Ok(Evaluator {
             earthworks: vec![],
             effective_land: None,
@@ -1578,9 +1317,6 @@ impl Terrain {
             relief,
             seafloor,
             parent,
-            replaced_envelopes,
-            replaced_ridges,
-            replaced_fields,
             changed_forms,
             replaced_forms,
         })
@@ -1711,48 +1447,6 @@ impl Evaluator<'_> {
         }
         crest + parasitic_crest + excavation
     }
-    fn replaced_baked_relief(&self, p: Point, fidelity: f64) -> f64 {
-        let Some(baked) = &self.source.baked_parent else {
-            return 0.;
-        };
-        if baked.replaced_forms.is_empty() {
-            return 0.;
-        }
-        let mut nearby = self.nearby.borrow_mut();
-        self.replaced_envelopes
-            .query_into(Bounds(p[0], p[1], p[0], p[1]), &mut nearby);
-        let world = self.source.coordinates();
-        let mut crest: f64 = 0.;
-        let mut excavation: f64 = 0.;
-        let mut collapse_override: Option<(f64, f64)> = None;
-        for &i in nearby.iter() {
-            let f = &baked.replaced_forms[i];
-            let h = match &self.replaced_fields {
-                Some(fields) if fields.has_platform(i, f) => fields
-                    .evaluate_platform(i, f, world, p, 0., fidelity)
-                    .ok()
-                    .flatten()
-                    .map_or(0., |pe| pe.level),
-                Some(fields) => {
-                    let v = fields
-                        .evaluate_relief(i, f, &self.replaced_ridges[i], world, p, fidelity)
-                        .unwrap_or(0.);
-                    let cw = fields.evaluate_collapse_weight(i, p);
-                    if cw > 0.01 && collapse_override.is_none_or(|(best_w, _)| cw > best_w) {
-                        collapse_override = Some((cw, v.max(0.)));
-                    }
-                    v
-                }
-                None => f.sample_profile(p, &self.replaced_ridges[i], fidelity),
-            };
-            crest = crest.max(h);
-            excavation = excavation.min(h);
-        }
-        if let Some((cw, cal_h)) = collapse_override {
-            crest = mix(crest, cal_h, cw);
-        }
-        crest + excavation
-    }
     fn inherited_local_residual(&self, p: Point) -> f64 {
         let mut nearby = self.nearby.borrow_mut();
         self.envelopes
@@ -1771,45 +1465,14 @@ impl Evaluator<'_> {
     }
     fn local_height(&self, p: Point, fidelity: f64) -> Result<f64, String> {
         let terrain = &self.source;
-        let (base, parent_resolved_m, replaced_relief, parent_anchors, parent_anchor_count) =
-            if let Some(parent) = self.parent.as_deref() {
-                (
-                    parent.height(p, fidelity)?,
-                    parent.fidelity_floor(p),
-                    parent.selected_relief(p, &self.replaced_forms, fidelity),
-                    parent.source.anchors.as_slice(),
-                    parent.source.anchors.len(),
-                )
-            } else if let Some(baked) = &terrain.baked_parent {
-                let mut h = baked.sample(p);
-                if !baked.parent_anchors.is_empty() {
-                    let distance = self.coasts.distance(p)?;
-                    for anchor in &baked.parent_anchors {
-                        let r = terrain
-                            .coordinates()
-                            .dx(p[0] - anchor.point[0])
-                            .hypot(p[1] - anchor.point[1])
-                            / anchor.radius;
-                        if r < 1. && h.signum() == anchor.height.signum() {
-                            let coast_weight = if r == 0. {
-                                1.
-                            } else {
-                                smooth(distance.abs() / (r * anchor.radius * 0.25))
-                            };
-                            h = mix(h, anchor.height, coast_weight * smooth(1. - r));
-                        }
-                    }
-                }
-                (
-                    h,
-                    baked.parent_resolved_m,
-                    self.replaced_baked_relief(p, fidelity),
-                    baked.parent_anchors.as_slice(),
-                    baked.parent_anchor_count,
-                )
-            } else {
-                return Err("Missing local terrain parent".into());
-            };
+        let parent = self
+            .parent
+            .as_deref()
+            .ok_or("Missing local terrain parent")?;
+        let base = parent.height(p, fidelity)?;
+        let parent_resolved_m = parent.fidelity_floor(p);
+        let replaced_relief = parent.selected_relief(p, &self.replaced_forms, fidelity);
+        let parent_anchors = &parent.source.anchors;
         let room = match &self.boundary {
             Some(b) => b.inside_distance(p)?,
             None => edge_distance(terrain.frame, p),
@@ -1869,7 +1532,7 @@ impl Evaluator<'_> {
         };
         let mut height = base + edge * protected * smooth(room_to_datum) * adjusted;
         height = self.grade(p, height, edge * protected, fidelity)?;
-        for a in terrain.anchors.iter().skip(parent_anchor_count) {
+        for a in terrain.anchors.iter().skip(parent_anchors.len()) {
             height = mix(height, a.height, edge * smooth(1. - radius_fraction(a)));
         }
         Ok(height)
@@ -2320,20 +1983,14 @@ impl Evaluator<'_> {
                 height = mix(height, anchor.height, coast_weight * smooth(1. - r));
             }
         }
-        if self.parent.is_some() || terrain.baked_parent.is_some() {
+        if let Some(parent) = &self.parent {
             let room = match &self.boundary {
                 Some(b) => b.inside_distance(p)?,
                 None => edge_distance(terrain.frame, p),
             };
             let weight = smooth(room / (span(terrain.frame) * 0.1));
             if weight < 1. {
-                let parent_h = if let Some(parent) = &self.parent {
-                    parent.height(p, fidelity)?
-                } else if let Some(baked) = &terrain.baked_parent {
-                    baked.sample(p)
-                } else {
-                    height
-                };
+                let parent_h = parent.height(p, fidelity)?;
                 height = mix(parent_h, height, weight);
             }
         }
@@ -2456,7 +2113,6 @@ mod tests {
             anchors: vec![],
             grades: vec![],
             parent: None,
-            baked_parent: None,
         };
         let t1 = make(1);
         let t16 = make(16);
@@ -2552,7 +2208,6 @@ mod tests {
             anchors: vec![],
             grades: vec![],
             parent: None,
-            baked_parent: None,
         };
         // The share of the inland ground reached 3 km behind each shore, over its length.
         let risen = |ev: &Evaluator<'_>, x: f64, inland: f64| {
@@ -2656,7 +2311,6 @@ mod tests {
             anchors: vec![],
             grades: vec![],
             parent: None,
-            baked_parent: None,
         };
         let ev = terrain.evaluator(&k).unwrap();
         let inland_h = ev.height([140_000., 100_000.], 1_000.).unwrap();
@@ -2672,8 +2326,7 @@ mod tests {
     }
 
     #[test]
-    fn baked_parent_evaluates_without_recursion_bridges_world_to_city_and_keeps_small_islands_elevated(
-    ) {
+    fn native_parent_bridges_world_to_city_and_keeps_small_islands_elevated() {
         let k = NativeGeos::new(0.01).unwrap();
         let world_frame = Bounds(0., 0., 4_000_000., 2_000_000.);
         let mainland = rectangle(Bounds(400_000., 300_000., 2_400_000., 1_700_000.));
@@ -2744,7 +2397,6 @@ mod tests {
             anchors: vec![],
             grades: vec![],
             parent: None,
-            baked_parent: None,
         };
         let world_ev = world.evaluator(&k).unwrap();
         let island_h = world_ev.height([2_502_000., 1_000_000.], 200.).unwrap();
@@ -2753,14 +2405,9 @@ mod tests {
             "4 km coastal island should rise realistically instead of pancaking, got {island_h:.2} m"
         );
 
-        // Direct World -> City jump (10 km x 10 km) using BakedParent with parent: None.
+        // Direct World -> City jump (10 km x 10 km).
         let city_frame = Bounds(1_200_000., 900_000., 1_210_000., 910_000.);
         let child_forms = Arc::new(Landforms::default());
-        let baked = Arc::new(
-            world
-                .bake_for_child(&k, city_frame, None, &child_forms, true)
-                .unwrap(),
-        );
         let city = Terrain {
             earthworks: vec![],
             geography: None,
@@ -2779,22 +2426,23 @@ mod tests {
             forms: child_forms,
             anchors: vec![],
             grades: vec![],
-            parent: None,
-            baked_parent: Some(baked.clone()),
+            parent: Some(Arc::new(world.clone())),
         };
         let city_ev = city.evaluator(&k).unwrap();
-        // Border matches baked parent continuously.
+        // Border matches native parent continuously.
         let border_pt = [city_frame.0, 905_000.];
-        let border_diff = (city_ev.height(border_pt, 10.).unwrap() - baked.sample(border_pt)).abs();
+        let border_diff = (city_ev.height(border_pt, 10.).unwrap()
+            - world_ev.height(border_pt, 10.).unwrap())
+        .abs();
         assert!(
             border_diff < 0.2,
-            "city border must match baked parent, diff = {border_diff:.3} m"
+            "city border must match native parent, diff = {border_diff:.3} m"
         );
-        // Interior adds genuine band-pass mid-scale relief over the baked parent.
+        // Interior adds genuine band-pass mid-scale relief over the native parent.
         let residuals: Vec<f64> = (0..40)
             .map(|i| {
                 let p = [1_202_000. + f64::from(i) * 150., 905_000.];
-                city_ev.height(p, 10.).unwrap() - baked.sample(p)
+                city_ev.height(p, 10.).unwrap() - world_ev.height(p, 10.).unwrap()
             })
             .collect();
         let mean = residuals.iter().sum::<f64>() / residuals.len() as f64;
@@ -2803,7 +2451,7 @@ mod tests {
             .sqrt();
         assert!(
             std > 1.5,
-            "direct World->City baked handoff must bridge spectral gap with mid-scale relief, got std={std:.2} m"
+            "direct World->City handoff must bridge spectral gap with mid-scale relief, got std={std:.2} m"
         );
     }
 }

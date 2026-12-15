@@ -82,6 +82,16 @@ pub(super) fn write_with(store: &dyn ByteStore, r: &MapRef, d: &Draft) -> io::Re
     ledger::write_manifest(store, r, &manifest).map_err(error)
 }
 
+/// Parent amendments live in their owning products. Reconstruct them on every
+/// level of the lineage just as the relief process does for a new child.
+fn parent_terrain(
+    ancestor: &Geology,
+    frame: Bounds,
+) -> io::Result<Arc<atlas_generation_v2::elevation::Terrain>> {
+    let kernel = super::NativeGeos::new(super::precision(frame)).map_err(error)?;
+    ancestor.effective_terrain(&kernel).map_err(error)
+}
+
 fn read_ancestor(
     store: Arc<dyn ByteStore>,
     parent: &MapRef,
@@ -89,11 +99,8 @@ fn read_ancestor(
 ) -> io::Result<Geology> {
     let m = ledger::read_manifest(store.clone(), parent).map_err(error)?;
     let parent_terrain = if let Some(gp) = &m.parent {
-        let mut gp_geo = read_ancestor(store.clone(), gp, m.frame)?;
-        gp_geo
-            .ensure_loaded(atlas_generation_v2::processes::ProcessId::Elevation)
-            .map_err(error)?;
-        Some(gp_geo.terrain().map_err(error)?.clone())
+        let gp_geo = read_ancestor(store.clone(), gp, m.frame)?;
+        Some(parent_terrain(&gp_geo, m.frame)?)
     } else {
         None
     };
@@ -136,9 +143,8 @@ pub(super) fn read_with_store_and_parent(
     };
     let parent_terrain = ancestor
         .as_ref()
-        .map(|a| a.terrain().cloned())
-        .transpose()
-        .map_err(error)?;
+        .map(|a| parent_terrain(a, m.frame))
+        .transpose()?;
     let geology = ledger::open_lazy_geology(store, &m, None, parent_terrain);
     let prior = m.prior.into_iter().map(PriorEntry::Stored).collect();
     Ok(Draft {

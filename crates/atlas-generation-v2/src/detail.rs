@@ -9,6 +9,8 @@
 //! distance bound guarantees `2:1` quadtree balance across all cardinal, diagonal, and
 //! cylindrical-seam neighbours in a single top-down pass, and keeps total refined cell
 //! count `O(M)` linear in the adaptive multiplier `M = 2^L` rather than `O(M²)`.
+pub(crate) mod leaves;
+
 use crate::scale::WorldFrame;
 use crate::spatial::{trace_paths, xy, Point};
 use atlas_map::{spatial::BoundsIndex, Bounds, Geometry};

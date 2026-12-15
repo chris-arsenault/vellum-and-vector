@@ -3,7 +3,7 @@ use atlas_map::spatial::{Overlay, Predicate, SpatialIndex, SpatialKernel, Spatia
 use atlas_map::{Bounds, Geometry, Position};
 use geos::{CoordSeq, Geom, Geometry as Native, GeometryTypes, Precision};
 mod cache;
-mod coordinates;
+pub(crate) mod coordinates;
 
 #[derive(yoke::Yokeable)]
 pub(crate) struct Prepared<'a>(pub(crate) geos::PreparedGeometry<'a>);

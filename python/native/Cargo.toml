@@ -28,6 +28,7 @@ atlas-hpc = { path = "../../crates/atlas-hpc" }
 atlas-chance = { path = "../../crates/atlas-chance" }
 pyo3 = "0.30.1"
 bytemuck = "1"
+pythonize = "0.30.0"
 
 [lints.rust]
 unsafe_code = "forbid"

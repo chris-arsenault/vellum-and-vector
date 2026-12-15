@@ -233,6 +233,14 @@ describe("Rust crate dependency boundary", () => {
       ).toEqual([]);
     }
   });
+  it("keeps display raster grids and readers out of native generation", () => {
+    const files = rustFiles(join(root, "crates/atlas-generation-v2/src"));
+    const leaks = files.filter((file) => {
+      const code = readFileSync(file, "utf8").replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g, "");
+      return /\b(?:RasterGrid|atlas_raster|raster_into)\b/.test(code);
+    });
+    expect(leaks).toEqual([]);
+  });
   it("keeps the drainage station lattice private to hydrology in atlas-generation-v2", () => {
     const v2 = join(root, "crates/atlas-generation-v2/src");
     const files = rustFiles(v2).filter(

@@ -2824,12 +2824,11 @@ mod tests {
                 anchors: vec![],
                 grades: vec![],
                 parent: None,
-                baked_parent: None,
             }
         };
 
         // Verify actual terrain surface drop across the articulated brink via Terrain::evaluator,
-        // and verify baking into a Ground child map does NOT double-carve (`2x` drop).
+        // and verify the Ground child applies the inherited cut once.
         let mut city_terrain = test_terrain(frame, 24.);
         let base_ev = city_terrain.evaluator(&k).unwrap();
         let up_pt = [at[0] - 28., 0.];
@@ -2876,18 +2875,9 @@ mod tests {
             parent_fall_works,
             "child Ground map inherits parent scarp vector amendments without emitting a second copy"
         );
-        let baked = city_terrain
-            .bake_for_child(
-                &k,
-                child_frame,
-                None,
-                &crate::landforms::Landforms::default(),
-                true,
-            )
-            .unwrap();
         let mut ground_terrain = test_terrain(child_frame, 4.);
         ground_terrain.local = true;
-        ground_terrain.baked_parent = Some(std::sync::Arc::new(baked));
+        ground_terrain.parent = Some(std::sync::Arc::new(city_terrain));
         ground_terrain
             .earthworks
             .push(crate::elevation::SurfaceChange::Displacement(

@@ -2035,7 +2035,6 @@ mod tests {
             anchors: vec![],
             grades: vec![],
             parent: None,
-            baked_parent: None,
         };
 
         let host_only = make_terrain(vec![host.clone()]);

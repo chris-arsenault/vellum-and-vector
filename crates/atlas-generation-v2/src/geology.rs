@@ -948,21 +948,6 @@ impl Stage<'_> {
                 belt_width,
             } => {
                 let forms = g.forms()?.clone();
-                let baked_parent = self
-                    .parent
-                    .map(|p| {
-                        let effective_parent = p.effective_terrain(k)?;
-                        effective_parent
-                            .bake_for_child(
-                                k,
-                                self.frame,
-                                self.footprint,
-                                &forms,
-                                source == Source::Local,
-                            )
-                            .map(Arc::new)
-                    })
-                    .transpose()?;
                 Product::Height(Arc::new(Terrain {
                     earthworks: vec![],
                     sampling_metres: Some(s.scale.measures(self.frame, s.local).spacing),
@@ -995,8 +980,7 @@ impl Stage<'_> {
                         .into_iter()
                         .chain(pins.heights.iter().copied())
                         .collect(),
-                    parent: self.parent.map(|p| p.terrain().cloned()).transpose()?,
-                    baked_parent,
+                    parent: self.parent.map(|p| p.effective_terrain(k)).transpose()?,
                 }))
             }
         })

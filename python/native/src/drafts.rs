@@ -4,14 +4,16 @@ use crate::planning::HOST;
 use atlas_generation_v2::store::ByteStore;
 use atlas_host::{
     catalogues::{catalogues, odds},
-    geology::{AssetWriter, GenerationMaps, Page, Workspace},
+    geology::{AssetWriter, GenerationFrame, GenerationMaps, Workspace},
 };
 use atlas_map::{
-    MapDescriptor, MapFeature, MapLayer, MapRef, PublicationBatch, PublishedAsset, Publisher,
+    Bounds, Geometry, Id, MapDescriptor, MapLayer, MapRef, PublicationBatch, PublishedAsset,
+    Publisher,
 };
-use atlas_spatial::editing::FeatureQuery;
+use atlas_spatial::native_map_geometry::NativeMapGeometry;
 use pyo3::{exceptions::PyValueError, prelude::*, types::PyBytes};
-use serde::{de::DeserializeOwned, Serialize};
+use pythonize::pythonize;
+use serde::Serialize;
 use std::{
     io,
     sync::{Arc, Mutex},
@@ -21,13 +23,12 @@ struct Port(Py<PyAny>);
 struct Packs(Py<PyAny>);
 
 impl Port {
-    fn call<T: DeserializeOwned>(&self, name: &str, request: impl Serialize) -> io::Result<T> {
-        let input = serde_json::to_string(&request)?;
-        let result = Python::attach(|py| -> PyResult<String> {
-            self.0.call_method1(py, name, (input,))?.extract(py)
+    fn send(&self, name: &str, request: impl Serialize) -> io::Result<()> {
+        Python::attach(|py| -> PyResult<()> {
+            self.0.call_method1(py, name, (pythonize(py, &request)?,))?;
+            Ok(())
         })
-        .map_err(io::Error::other)?;
-        Ok(serde_json::from_str(&result)?)
+        .map_err(io::Error::other)
     }
 }
 impl AssetWriter for Port {
@@ -41,11 +42,64 @@ impl AssetWriter for Port {
     }
 }
 impl GenerationMaps for Port {
-    fn open(&self, reference: &MapRef) -> io::Result<MapDescriptor> {
-        self.call("open", reference)
+    fn frame(&self, reference: &MapRef) -> io::Result<GenerationFrame> {
+        type Frame = (
+            [u8; 16],
+            f64,
+            Option<f64>,
+            [f64; 4],
+            [f64; 4],
+            Vec<u8>,
+            u32,
+            String,
+            bool,
+            u32,
+        );
+        let (
+            space,
+            precision,
+            periodic_width,
+            [w, s, e, n],
+            [sw, ss, se, sn],
+            shape,
+            level,
+            profile,
+            authored,
+            edits,
+        ) = Python::attach(|py| -> PyResult<Frame> {
+            self.0
+                .call_method1(py, "frame", (pythonize(py, reference)?,))?
+                .extract(py)
+        })
+        .map_err(io::Error::other)?;
+        Ok(GenerationFrame {
+            space_id: Id::from_bytes(space),
+            precision,
+            periodic_width,
+            bounds: Bounds(w, s, e, n),
+            space_bounds: Bounds(sw, ss, se, sn),
+            footprint: atlas_map::regions::as_region(NativeMapGeometry.decode_wkb(&shape)?)
+                .map_err(io::Error::other)?,
+            level,
+            profile,
+            authored,
+            edits,
+        })
     }
-    fn features(&self, reference: &MapRef, query: &FeatureQuery) -> io::Result<Page<MapFeature>> {
-        self.call("features", (reference, query))
+    fn coasts(&self, reference: &MapRef, after: Option<Id>) -> io::Result<Vec<(Id, Geometry)>> {
+        let rows = Python::attach(|py| -> PyResult<Vec<([u8; 16], Vec<u8>)>> {
+            self.0
+                .call_method1(
+                    py,
+                    "coasts",
+                    (pythonize(py, reference)?, pythonize(py, &after)?),
+                )?
+                .extract(py)
+        })
+        .map_err(io::Error::other)?;
+        rows.into_iter()
+            .map(|(id, shape)| Ok((Id::from_bytes(id), NativeMapGeometry.decode_wkb(&shape)?)))
+            .collect()
     }
 }
 impl Publisher for Port {
@@ -55,10 +109,13 @@ impl Publisher for Port {
         expected: Option<&MapRef>,
         progressive: bool,
     ) -> io::Result<()> {
-        self.call("begin", (map, expected, progressive))
+        self.send(
+            "begin",
+            (crate::publication::header(map)?, expected, progressive),
+        )
     }
     fn append(&mut self, r: &MapRef, batch: PublicationBatch) -> io::Result<()> {
-        self.call("append", (r, batch))
+        self.send("append", (r, crate::publication::rows(&batch)?))
     }
     fn add_layers(
         &mut self,
@@ -66,13 +123,13 @@ impl Publisher for Port {
         layers: &[MapLayer],
         asset: PublishedAsset,
     ) -> io::Result<()> {
-        self.call("layers", (r, layers, asset))
+        self.send("layers", (r, layers, asset))
     }
     fn finish(&mut self, r: &MapRef) -> io::Result<()> {
-        self.call("finish", r)
+        self.send("finish", r)
     }
     fn discard(&mut self, r: &MapRef) -> io::Result<()> {
-        self.call("discard", r)
+        self.send("discard", r)
     }
 }
 
@@ -115,22 +172,22 @@ impl Drafts {
         Self(Mutex::new(Workspace::new(HOST)))
     }
 
-    fn execute(
+    fn execute<'py>(
         &self,
-        py: Python<'_>,
-        request: &str,
+        py: Python<'py>,
+        request: &Bound<'py, PyAny>,
         maps: Py<PyAny>,
         packs: Py<PyAny>,
-    ) -> PyResult<String> {
-        let action = serde_json::from_str(request).map_err(invalid)?;
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let action = pythonize::depythonize(request).map_err(invalid)?;
         let files = Port(maps.clone_ref(py));
-        py.detach(move || {
+        let result = py.detach(move || {
             let mut workspace = self.0.lock().map_err(|_| invalid("Draft unavailable"))?;
-            let result = workspace
+            workspace
                 .execute(action, &mut Port(maps), &files, Arc::new(Packs(packs)))
-                .map_err(invalid)?;
-            serde_json::to_string(&result).map_err(invalid)
-        })
+                .map_err(invalid)
+        })?;
+        pythonize(py, &result).map_err(invalid)
     }
 }
 fn invalid(err: impl std::fmt::Display) -> PyErr {

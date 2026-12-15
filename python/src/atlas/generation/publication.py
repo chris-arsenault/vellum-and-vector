@@ -1,25 +1,25 @@
 """Python owns map access, publication and the job transaction for generated maps."""
 
-import json
 from dataclasses import dataclass
 
 import atlas_native
 from pydantic import JsonValue, TypeAdapter
 
-from atlas.contracts import MapRef
+from atlas.contracts import MapRef, identifier
 from atlas.generation.packs import Bucket, Disk
-from atlas.gis.batches import Asset, Batch
-from atlas.gis.database import Maps, Record
-from atlas.gis.description import describe
-from atlas.gis.layout import Descriptor, Layer
+from atlas.gis.batches import Asset, PackedBatch
+from atlas.gis.database import NIL, PAGE, Maps, Record
+from atlas.gis.layout import Layer, PackedDescriptor
 from atlas.gis.publication import JobGuard, Publisher
-from atlas.gis.queries import FeatureQuery, features
+from atlas.gis.queries import Bounds
 from atlas.gis.storage import Storage, staged_assets
 
-BEGIN = TypeAdapter(tuple[Descriptor, MapRef | None, bool])
-APPEND = TypeAdapter(tuple[MapRef, Batch])
+BEGIN = TypeAdapter(tuple[PackedDescriptor, MapRef | None, bool])
+APPEND = TypeAdapter(tuple[MapRef, PackedBatch])
 LAYERS = TypeAdapter(tuple[MapRef, list[Layer], Asset])
-FEATURES = TypeAdapter(tuple[MapRef, FeatureQuery])
+type Frame = tuple[bytes, float, float | None, Bounds, Bounds, bytes, int, str, bool, int]
+FRAME = TypeAdapter(Frame)
+COASTS = TypeAdapter(list[tuple[bytes, bytes]])
 ANSWER = TypeAdapter(JsonValue)
 
 
@@ -31,41 +31,61 @@ class Publication:
     guard: JobGuard | None
     superseded: bool = False
 
-    def open(self, data: str) -> str:
-        ref = MapRef.model_validate_json(data)
-        self.writer.maps.require(ref.map_id)
-        return json.dumps(describe(self.writer.maps, ref), allow_nan=False)
+    def frame(self, data: object) -> Frame:
+        ref = MapRef.model_validate(data)
+        maps = self.writer.maps
+        maps.require(ref.map_id)
+        row = maps.db.execute(
+            """SELECT uuid_send(s.id),s.precision,s.periodic_width,r.bounds,s.bounds,
+            ST_AsBinary(r.footprint),r.region_level,r.profile,
+            coalesce(r.real_scale->>'kind'='authored',false),coalesce((r.real_scale->>'edits')::int,0)
+            FROM map.revisions r JOIN map.spaces s ON
+            (s.map_id,s.revision,s.id)=(r.map_id,r.revision,r.primary_space_id)
+            WHERE r.map_id=%s AND r.revision=%s""",
+            (ref.map_id, ref.revision),
+            binary=True,
+        ).fetchone()
+        if row is None:
+            raise LookupError("Map revision was not found")
+        return FRAME.validate_python(row, strict=True)
 
-    def features(self, data: str) -> str:
-        ref, query = FEATURES.validate_json(data, strict=True)
-        self.writer.maps.require(ref.map_id)
-        return json.dumps(features(self.writer.maps, ref, query), allow_nan=False)
+    def coasts(self, data: object, after: str | None) -> list[tuple[bytes, bytes]]:
+        ref = MapRef.model_validate(data)
+        maps = self.writer.maps
+        maps.require(ref.map_id)
+        rows = maps.db.execute(
+            """SELECT uuid_send(f.id),ST_AsBinary(f.geometry)
+            FROM map.features f JOIN map.revisions r USING(map_id,revision)
+            JOIN map.spaces s ON (s.map_id,s.revision,s.id)=(r.map_id,r.revision,r.primary_space_id)
+            WHERE r.map_id=%s AND r.revision=%s AND f.space_id=s.id
+            AND r.real_scale->>'kind'='authored' AND f.layer_id='vector:landmasses'
+            AND f.geometry && ST_MakeEnvelope(s.bounds[1],s.bounds[2],s.bounds[3],s.bounds[4],0)
+            AND f.id>%s ORDER BY f.id LIMIT %s""",
+            (ref.map_id, ref.revision, identifier(after) if after is not None else NIL, PAGE),
+            binary=True,
+        ).fetchall()
+        return COASTS.validate_python(rows, strict=True)
 
     def asset(self, location: str, body: bytes) -> None:
         mime = "image/tiff" if location.endswith(".tiff") else "application/geo+json"
         self.assets.put(location, body, mime)
 
-    def begin(self, data: str) -> str:
-        self.writer.begin(*BEGIN.validate_json(data, strict=True))
-        return "null"
+    def begin(self, data: object) -> None:
+        self.writer.begin(*BEGIN.validate_python(data, strict=True))
 
-    def append(self, data: str) -> str:
-        self.writer.append(*APPEND.validate_json(data, strict=True))
-        return "null"
+    def append(self, data: object) -> None:
+        self.writer.append(*APPEND.validate_python(data, strict=True))
 
-    def layers(self, data: str) -> str:
-        self.writer.add_layers(*LAYERS.validate_json(data, strict=True))
-        return "null"
+    def layers(self, data: object) -> None:
+        self.writer.add_layers(*LAYERS.validate_python(data, strict=True))
 
-    def finish(self, data: str) -> str:
-        if not self.writer.finish(MapRef.model_validate_json(data), self.guard):
+    def finish(self, data: object) -> None:
+        if not self.writer.finish(MapRef.model_validate(data), self.guard):
             self.superseded = True
             raise ValueError("Publication was superseded")
-        return "null"
 
-    def discard(self, data: str) -> str:
-        self.writer.discard(MapRef.model_validate_json(data))
-        return "null"
+    def discard(self, data: object) -> None:
+        self.writer.discard(MapRef.model_validate(data))
 
 
 class Superseded(Exception):
@@ -82,11 +102,9 @@ class Session:
         with staged_assets(self.maps.storage) as assets:
             publication = Publication(Publisher(self.maps), assets, guard)
             try:
-                payload = self.drafts.execute(
-                    json.dumps(request, allow_nan=False), publication, self.packs
-                )
+                payload = self.drafts.execute(request, publication, self.packs)
             except ValueError as exc:
                 if publication.superseded:
                     raise Superseded from exc
                 raise
-        return ANSWER.validate_json(payload, strict=True)
+        return ANSWER.validate_python(payload, strict=True)

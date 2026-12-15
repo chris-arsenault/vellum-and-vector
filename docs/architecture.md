@@ -80,10 +80,17 @@ separately. Rust returns compact planning inputs to the Python selectors and
 executes their ordered operations with the GIL released. It resolves dependencies
 against the revisions installed so far, including changes to the terrain.
 
-`atlas.generation.publication` adapts the map reader and writer to each call.
-The handle keeps only the pack reader for lazy data. Python sends individual
-assets to disk or S3 and validates batches of layers, features and history before
-writing them to PostGIS. GIS-only requests can run without the private store.
+Generation reopens and refines terrain from private native product packs. The
+draft handle retains the pack reader for lazy data. Its published-map reads are
+limited to the map frame and, for adoption, the authored land polygons.
+Previews and published rasters are outputs. Raster inspection belongs to GIS.
+
+`atlas.generation.publication` receives typed batches over PyO3. Rust encodes
+feature geometry and footprints once as binary WKB. Python validates the
+metadata and writes features, ordered relations and samples to PostGIS with
+binary COPY. Geometry never travels through a JSON document on this path.
+Python writes the final display assets to disk or S3 and commits the map and
+job state. GIS-only requests can run without the private store.
 
 The [generation ownership table](generation.md#process-ownership) lists the
 retained domain algorithms. `atlas-spatial` provides GEOS geometry and

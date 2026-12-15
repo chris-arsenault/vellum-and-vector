@@ -1,7 +1,9 @@
-"""Write bounded batches of published records. Use set operations for geometry and relations."""
+"""Publish typed rows with binary COPY. Only JSONB columns receive JSON."""
 
+from collections.abc import Sequence
 from typing import Self
 
+import atlas_native
 from pydantic import Field, TypeAdapter, model_validator
 
 from atlas.contracts import Contract, MapRef
@@ -80,7 +82,7 @@ class Group(Contract):
 GROUPS = TypeAdapter(list[Group])
 
 
-class Feature(Contract):
+class FeatureFields(Contract):
     id: Identity
     space_id: Identity
     entity_id: Identity | None = None
@@ -90,8 +92,6 @@ class Feature(Contract):
     kind: str
     type_id: str
     catalog: CatalogValues
-    geometry: Geometry
-    footprint: Outline | None = None
     attributes: Record
     relations: list[Relation]
     causes: list[str]
@@ -101,6 +101,16 @@ class Feature(Contract):
         if "groups" in self.attributes:
             GROUPS.validate_python(self.attributes["groups"], strict=True)
         return self
+
+
+class Feature(FeatureFields):
+    geometry: Geometry
+    footprint: Outline | None = None
+
+
+class PackedFeature(FeatureFields):
+    geometry: bytes
+    footprint: bytes | None
 
 
 class Window(Contract):
@@ -120,16 +130,23 @@ class Section(Contract):
     records: list[Record]
 
 
-class Sample(Contract):
+class SampleFields(Contract):
     id: Name
     space_id: Identity
-    footprint: Outline
     window: Window
     cell_span: Positive
     center: Position
     measure: float = Field(ge=0)
     active: bool
     sections: list[Section]
+
+
+class Sample(SampleFields):
+    footprint: Outline
+
+
+class PackedSample(SampleFields):
+    footprint: bytes
 
 
 class Entity(Contract):
@@ -149,68 +166,180 @@ class History(Contract):
     attributes: Record
 
 
-class Batch(Contract):
-    features: list[Feature] = Field(default_factory=list[Feature])
-    samples: list[Sample] = Field(default_factory=list[Sample])
+class BatchFields(Contract):
     entities: list[Entity] = Field(default_factory=list[Entity])
     history: list[History] = Field(default_factory=list[History])
     assets: list[Asset] = Field(default_factory=list[Asset])
     columns: list[Column] = Field(default_factory=list[Column])
 
 
-FEATURES = TypeAdapter(list[Feature])
-SAMPLES = TypeAdapter(list[Sample])
+class Batch(BatchFields):
+    features: list[Feature] = Field(default_factory=list[Feature])
+    samples: list[Sample] = Field(default_factory=list[Sample])
 
 
-def write_features(maps: Maps, r: MapRef, features: list[Feature]) -> None:
+class PackedBatch(BatchFields):
+    features: list[PackedFeature]
+    samples: list[PackedSample]
+
+
+def encode(shapes: Sequence[Geometry | bytes]) -> list[bytes]:
+    # The generator supplies WKB directly. Batch any Python-authored shapes in one call.
+    pending = [shape.model_dump() for shape in shapes if not isinstance(shape, bytes)]
+    encoded = iter(atlas_native.geometry_wkb(pending) if pending else [])
+    return [shape if isinstance(shape, bytes) else next(encoded) for shape in shapes]
+
+
+def write_features(maps: Maps, r: MapRef, features: Sequence[Feature | PackedFeature]) -> None:
     if not features:
         return
-    raw = FEATURES.dump_json(features, exclude_none=True, by_alias=True).decode()
-    result = maps.db.execute(
-        """INSERT INTO map.features(map_id,revision,id,space_id,layer_id,type_id,kind,
-        name,entity_id,place_id,origin,map_only,geometry,footprint,attributes,catalog,causes)
-        SELECT l.map_id,l.revision,(f->>'id')::uuid,l.space_id,l.id,t.id,f->>'kind',f->>'name',
-        (f->>'entityId')::uuid,(f->>'placeId')::uuid,f#>>'{catalog,origin}',(f#>>'{catalog,mapOnly}')::boolean,
-        ST_SetSRID(ST_GeomFromGeoJSON(f->'geometry'),0),ST_SetSRID(ST_GeomFromGeoJSON(f->'footprint'),0),
-        f->'attributes',jsonb_build_object('values',f#>'{catalog,values}'),
-        ARRAY(SELECT jsonb_array_elements_text(f->'causes'))
-        FROM jsonb_array_elements(%s::jsonb) f
-        JOIN map.layers l ON l.id=f->>'layerId' AND l.space_id=(f->>'spaceId')::uuid AND l.source=1
-        JOIN map.feature_types t ON (t.map_id,t.revision,t.layer)=(l.map_id,l.revision,l.ordinal)
-         AND t.id=f->>'typeId' WHERE l.map_id=%s AND l.revision=%s""",
-        (raw, r.map_id, r.revision),
-    )
-    if result.rowcount != len(features):
-        raise ValueError("Feature must belong to a published vector type in its space")
-    if any(f.relations for f in features):
+    key = (r.map_id, r.revision)
+    allowed = set(
         maps.db.execute(
-            """INSERT INTO map.relations
-            SELECT %s,%s,(f->>'id')::uuid,i-1,v->>'kind',(v->>'targetId')::uuid,
-            (v->>'targetMapId')::uuid,v->>'targetName' FROM jsonb_array_elements(%s::jsonb) f
-            CROSS JOIN LATERAL jsonb_array_elements(f->'relations') WITH ORDINALITY rel(v,i)""",
-            (r.map_id, r.revision, raw),
+            """SELECT l.space_id,l.id,t.id FROM map.layers l
+        JOIN map.feature_types t ON (t.map_id,t.revision,t.layer)=(l.map_id,l.revision,l.ordinal)
+        WHERE l.map_id=%s AND l.revision=%s AND l.source=1""",
+            key,
         )
+    )
+    if any((f.space_id, f.layer_id, f.type_id) not in allowed for f in features):
+        raise ValueError("Feature must belong to a published vector type in its space")
+    shapes = iter(encode([g for f in features for g in (f.geometry, f.footprint) if g is not None]))
+    # PostGIS's binary geometry receiver accepts WKB directly. bytea passes those bytes unchanged.
+    with (
+        maps.db.cursor() as cur,
+        cur.copy(
+            """COPY map.features(map_id,revision,id,space_id,layer_id,type_id,kind,name,
+        entity_id,place_id,origin,map_only,geometry,footprint,attributes,catalog,causes)
+        FROM STDIN (FORMAT BINARY)"""
+        ) as rows,
+    ):
+        rows.set_types(
+            [
+                "uuid",
+                "uuid",
+                "uuid",
+                "uuid",
+                "text",
+                "text",
+                "text",
+                "text",
+                "uuid",
+                "uuid",
+                "text",
+                "bool",
+                "bytea",
+                "bytea",
+                "jsonb",
+                "jsonb",
+                "text[]",
+            ]
+        )
+        for f in features:
+            rows.write_row(
+                (
+                    *key,
+                    f.id,
+                    f.space_id,
+                    f.layer_id,
+                    f.type_id,
+                    f.kind,
+                    f.name,
+                    f.entity_id,
+                    f.place_id,
+                    f.catalog.origin,
+                    f.catalog.map_only,
+                    next(shapes),
+                    next(shapes) if f.footprint is not None else None,
+                    f.attributes,
+                    {"values": f.catalog.values},
+                    f.causes,
+                )
+            )
+    if any(f.relations for f in features):
+        with (
+            maps.db.cursor() as cur,
+            cur.copy(
+                """COPY map.relations(map_id,revision,feature_id,ordinal,kind,target_id,
+            target_map_id,target_name) FROM STDIN (FORMAT BINARY)"""
+            ) as rows,
+        ):
+            rows.set_types(["uuid", "uuid", "uuid", "int4", "text", "uuid", "uuid", "text"])
+            for f in features:
+                for ordinal, rel in enumerate(f.relations):
+                    rows.write_row(
+                        (
+                            *key,
+                            f.id,
+                            ordinal,
+                            rel.kind,
+                            rel.target_id,
+                            rel.target_map_id,
+                            rel.target_name,
+                        )
+                    )
 
 
-def write_samples(maps: Maps, r: MapRef, samples: list[Sample]) -> None:
+def write_samples(maps: Maps, r: MapRef, samples: Sequence[Sample | PackedSample]) -> None:
     if not samples:
         return
-    raw = SAMPLES.dump_json(samples, by_alias=True).decode()
-    result = maps.db.execute(
-        """INSERT INTO map.samples
-        SELECT s.map_id,s.revision,v->>'id',s.id,ST_SetSRID(ST_GeomFromGeoJSON(v->'footprint'),0),
-        (v#>>'{window,bounds,0}')::float8,(v#>>'{window,bounds,1}')::float8,
-        (v#>>'{window,bounds,2}')::float8,(v#>>'{window,bounds,3}')::float8,
-        (v#>>'{window,closedEast}')::bool,(v#>>'{window,closedNorth}')::bool,
-        (v->>'cellSpan')::float8,(v#>>'{center,0}')::float8,(v#>>'{center,1}')::float8,
-        (v#>>'{center,2}')::float8,(v->>'measure')::float8,(v->>'active')::bool,
-        nullif(v->'sections','[]'::jsonb)
-        FROM jsonb_array_elements(%s::jsonb) v JOIN map.spaces s ON s.id=(v->>'spaceId')::uuid
-        WHERE s.map_id=%s AND s.revision=%s""",
-        (raw, r.map_id, r.revision),
-    )
-    if result.rowcount != len(samples):
+    key = (r.map_id, r.revision)
+    spaces = {
+        row[0]
+        for row in maps.db.execute("SELECT id FROM map.spaces WHERE map_id=%s AND revision=%s", key)
+    }
+    if any(s.space_id not in spaces for s in samples):
         raise ValueError("Sample is outside the map's coordinate spaces")
+    shapes = encode([s.footprint for s in samples])
+    with (
+        maps.db.cursor() as cur,
+        cur.copy(
+            """COPY map.samples(map_id,revision,id,space_id,geometry,window_west,window_south,
+        window_east,window_north,closed_east,closed_north,cell_span,center_x,center_y,center_z,
+        measure,active,sections) FROM STDIN (FORMAT BINARY)"""
+        ) as rows,
+    ):
+        rows.set_types(
+            [
+                "uuid",
+                "uuid",
+                "text",
+                "uuid",
+                "bytea",
+                "float8",
+                "float8",
+                "float8",
+                "float8",
+                "bool",
+                "bool",
+                "float8",
+                "float8",
+                "float8",
+                "float8",
+                "float8",
+                "bool",
+                "jsonb",
+            ]
+        )
+        for s, shape in zip(samples, shapes, strict=True):
+            rows.write_row(
+                (
+                    *key,
+                    s.id,
+                    s.space_id,
+                    shape,
+                    *s.window.bounds,
+                    s.window.closed_east,
+                    s.window.closed_north,
+                    s.cell_span,
+                    s.center[0],
+                    s.center[1],
+                    s.center[2] if len(s.center) == 3 else None,
+                    s.measure,
+                    s.active,
+                    [v.model_dump(mode="json") for v in s.sections] or None,
+                )
+            )
 
 
 def write_asset(maps: Maps, r: MapRef, asset: Asset) -> None:
@@ -230,7 +359,7 @@ def write_asset(maps: Maps, r: MapRef, asset: Asset) -> None:
     )
 
 
-def write_batch(maps: Maps, r: MapRef, batch: Batch) -> None:
+def write_batch(maps: Maps, r: MapRef, batch: Batch | PackedBatch) -> None:
     key = (r.map_id, r.revision)
     for col in batch.columns:
         maps.db.execute(

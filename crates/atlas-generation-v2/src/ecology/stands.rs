@@ -1279,7 +1279,6 @@ mod tests {
             anchors: vec![],
             grades: vec![],
             parent: None,
-            baked_parent: None,
         };
         let farm_box = rectangle(Bounds(4_500., 0., 7_500., 12_000.));
         let supports = vec![Support::new(

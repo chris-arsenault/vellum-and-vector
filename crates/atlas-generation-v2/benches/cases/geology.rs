@@ -1,5 +1,6 @@
 use super::measure::benchmark;
 use atlas_generation_v2::{
+    detail::DetailMap,
     spatial::{at, Point, Sample},
     summits::SummitWorkspace,
     surface::Surface,
@@ -8,11 +9,11 @@ use atlas_map::Bounds;
 use atlas_publication::raster::RasterGrid;
 use std::hint::black_box;
 
-type Peak = (Point, f32, f32);
+type Peak = (Point, f64, f64);
 
 // Reference path used by V2 before migration: a comparison sort of dry cells
 // and a fresh parent array with the highest summit as its representative.
-fn original_sweep(grid: RasterGrid, heights: &[f32]) -> Vec<Peak> {
+fn original_sweep(grid: RasterGrid, heights: &[f64]) -> Vec<Peak> {
     fn root(parents: &mut [usize], mut id: usize) -> usize {
         while parents[id] != id {
             parents[id] = parents[parents[id]];
@@ -62,7 +63,7 @@ fn original_sweep(grid: RasterGrid, heights: &[f32]) -> Vec<Peak> {
                     at(
                         grid.bounds,
                         ((i % cols) as f64 + 0.5) / cols as f64,
-                        1. - ((i / cols) as f64 + 0.5) / rows as f64,
+                        ((i / cols) as f64 + 0.5) / rows as f64,
                     ),
                     heights[i],
                     prom,
@@ -86,13 +87,15 @@ fn summit_workload(width: u32, land_offset: f64) {
                 + 68. * (y / 19.).cos()
                 + 11. * (x / 3. + y).sin()
                 + land_offset)
-                .round() as f32
+                .round()
         })
         .collect();
     let expected = original_sweep(grid, &heights);
+    let detail = DetailMap::uniform(grid.bounds, 1.);
+    let sample = |[x, y]: Point| Ok(heights[y as usize * width as usize + x as usize]);
     assert_eq!(
         SummitWorkspace::default()
-            .measure(grid, &heights)
+            .measure(&detail, false, sample)
             .unwrap()
             .peaks(),
         expected
@@ -111,7 +114,7 @@ fn summit_workload(width: u32, land_offset: f64) {
         |_| black_box(original_sweep(grid, &heights)).len(),
     );
     benchmark("V2 summit sweep", n, SummitWorkspace::default, |w| {
-        black_box(w.measure(grid, &heights).unwrap().peaks()).len()
+        black_box(w.measure(&detail, false, sample).unwrap().peaks()).len()
     });
 }
 pub(super) fn run() {

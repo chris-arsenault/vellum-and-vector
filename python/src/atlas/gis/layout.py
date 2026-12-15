@@ -3,11 +3,12 @@
 import json
 from typing import Annotated, Literal, Self
 
-from pydantic import Field, JsonValue, model_validator
+import atlas_native
+from pydantic import BeforeValidator, Field, JsonValue, model_validator
 
 from atlas.contracts import Contract, MapRef, RevisionId
 from atlas.gis.database import Maps, Record
-from atlas.gis.queries import Bounds, Identity, MultiPolygon, Polygon, Space
+from atlas.gis.queries import Bounds, Identity, MultiPolygon, Polygon, Space, numeric_list
 
 type Name = Annotated[str, Field(min_length=1)]
 type Positive = Annotated[float, Field(gt=0)]
@@ -47,7 +48,9 @@ class Scale(Contract):
 
 
 class Frame(Contract):
-    origin: list[float] = Field(min_length=3, max_length=3)
+    origin: Annotated[list[float], BeforeValidator(numeric_list)] = Field(
+        min_length=3, max_length=3
+    )
     rotation: float
     floor: str | None
 
@@ -142,7 +145,10 @@ class Band(Contract):
     display: Display
     nodata: float | None
     categories: list[Category]
-    range: Annotated[list[float], Field(min_length=2, max_length=2)] | None
+    range: (
+        Annotated[list[float], Field(min_length=2, max_length=2), BeforeValidator(numeric_list)]
+        | None
+    )
 
 
 class AssetRef(Contract):
@@ -197,14 +203,13 @@ class Layer(Contract):
         return self
 
 
-class Descriptor(Contract):
+class Layout(Contract):
     reference: MapRef
     world_id: Identity
     name: Name
     primary_space_id: Identity
     profile: str
     region_scale: Scale
-    footprint: Outline
     bounds: Bounds
     spaces: list[MapSpace]
     parent: MapRef | None
@@ -231,14 +236,24 @@ class Descriptor(Contract):
         return self
 
 
-def write_revision(maps: Maps, m: Descriptor, expected: RevisionId | None) -> None:
+class Descriptor(Layout):
+    footprint: Outline
+
+
+class PackedDescriptor(Layout):
+    footprint: bytes
+
+
+def write_revision(
+    maps: Maps, m: Descriptor | PackedDescriptor, expected: RevisionId | None
+) -> None:
     r = m.reference
     scale = m.region_scale
     maps.db.execute(
         """INSERT INTO map.revisions(map_id,revision,expected_revision,complete,world_id,name,
         primary_space_id,profile,region_level,region_next_area,region_subdivision,region_minimum_width,
         region_enabled,footprint,bounds,parent_map_id,parent_revision,real_scale,created_at,updated_at)
-        VALUES(%s,%s,%s,false,%s,%s,%s,%s,%s,%s,%s,%s,%s,ST_SetSRID(ST_GeomFromGeoJSON(%s::text),0),
+        VALUES(%s,%s,%s,false,%s,%s,%s,%s,%s,%s,%s,%s,%s,ST_GeomFromWKB(%b,0),
         %s,%s,%s,%s::jsonb,coalesce((SELECT created_at FROM map.revisions WHERE map_id=%s AND revision=%s),now()),now())""",
         (
             r.map_id,
@@ -253,7 +268,9 @@ def write_revision(maps: Maps, m: Descriptor, expected: RevisionId | None) -> No
             scale.subdivision,
             scale.minimum_width,
             scale.enabled,
-            m.footprint.model_dump_json(),
+            m.footprint
+            if isinstance(m, PackedDescriptor)
+            else atlas_native.geometry_wkb([m.footprint.model_dump()])[0],
             m.bounds,
             m.parent.map_id if m.parent else None,
             m.parent.revision if m.parent else None,
@@ -265,7 +282,7 @@ def write_revision(maps: Maps, m: Descriptor, expected: RevisionId | None) -> No
     write_layout(maps, m)
 
 
-def write_layout(maps: Maps, m: Descriptor) -> None:
+def write_layout(maps: Maps, m: Layout) -> None:
     r = m.reference
     for index, s in enumerate(m.spaces):
         maps.db.execute(

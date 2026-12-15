@@ -20,6 +20,12 @@ def violations(path: Path, source: str) -> Iterator[str]:
             yield f"{path}:{node.lineno}: bypassed model validation"
         if generation and isinstance(node, ast.Attribute) and node.attr in {"urandom", "random"}:
             yield f"{path}:{node.lineno}: use atlas-chance for generation draws"
+        if (
+            generation
+            and isinstance(node, ast.Attribute)
+            and node.attr in {"raster_samples", "inspection"}
+        ):
+            yield f"{path}:{node.lineno}: published raster inspection in generation"
         if isinstance(node, ast.Import):
             modules = [item.name for item in node.names]
         elif isinstance(node, ast.ImportFrom):
@@ -32,6 +38,8 @@ def violations(path: Path, source: str) -> Iterator[str]:
                 yield f"{path}:{node.lineno}: experimental lab dependency"
             if "gis" in path.parts and {"generation", "hosts"}.intersection(parts):
                 yield f"{path}:{node.lineno}: GIS depends on generation or hosts"
+            if generation and {"inspection", "raster_samples"}.intersection(parts):
+                yield f"{path}:{node.lineno}: published raster inspection in generation"
             if generation and {"random", "secrets", "urandom"}.intersection(parts):
                 yield f"{path}:{node.lineno}: use atlas-chance for generation draws"
 

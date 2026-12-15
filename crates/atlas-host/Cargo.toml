@@ -16,6 +16,7 @@ serde.workspace = true
 schemars.workspace = true
 atlas-catalogue.workspace = true
 atlas-map.workspace = true
+atlas-hpc.workspace = true
 atlas-spatial.workspace = true
 atlas-raster.workspace = true
 atlas-generation-v2.workspace = true

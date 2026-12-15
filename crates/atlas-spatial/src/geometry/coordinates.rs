@@ -192,7 +192,7 @@ fn polygon(rings: &Polygon, grid: Option<f64>) -> GResult<Native> {
         interiors.iter().map(ring).collect::<GResult<_>>()?,
     )
 }
-pub(super) fn read(value: &Geometry) -> GResult<Native> {
+pub(crate) fn read(value: &Geometry) -> GResult<Native> {
     read_on(value, None)
 }
 /// The geometry with each coordinate rounded to the grid; it may be invalid or collapsed.
@@ -253,7 +253,7 @@ fn rings(value: &impl Geom) -> GResult<Polygon> {
     }
     Ok(result)
 }
-pub(super) fn write(value: &impl Geom) -> GResult<Geometry> {
+pub(crate) fn write(value: &impl Geom) -> GResult<Geometry> {
     Ok(match value.geometry_type()? {
         GeometryTypes::Point => Geometry::Point {
             coordinates: points(value)?[0],

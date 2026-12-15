@@ -3,6 +3,7 @@
 import resource
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import override
 from uuid import UUID
 
 from atlas.generation.packs import Disk
@@ -15,8 +16,16 @@ from tools.hosts import Executions
 from tools.postgis import database
 
 
+class OutputFiles(Files):
+    """Resuming and refining must work with no access to published pixels."""
+
+    @override
+    def read(self, name: str, offset: int, length: int) -> bytes:
+        raise AssertionError(f"Generation tried to read published asset {name}")
+
+
 def stages(db: Database, root: Path) -> None:
-    worker = Worker(db, Disk(root / "packs"), Files(root / "assets"))
+    worker = Worker(db, Disk(root / "packs"), OutputFiles(root / "assets"))
     # A new workspace is created from only the committed boundary at each step.
     jobs = Jobs(Maps(db, Hosted("reader"), Files(root / "assets")), Executions())
     job = jobs.create(
@@ -60,7 +69,7 @@ def stages(db: Database, root: Path) -> None:
             "name": "Western Reach",
             "quality": "draft",
             "adaptive": 1,
-            "targetThrough": 0,
+            "targetThrough": 1,
             "selection": {
                 "parent": parent["reference"],
                 "spaceId": parent["primarySpaceId"],
@@ -82,7 +91,12 @@ def stages(db: Database, root: Path) -> None:
         }
     )
     child_event = Event(job_id=UUID(str(child["jobId"])), published_revision=None)
-    result = worker.step(child_event)
+    initial = worker.step(child_event)
+    assert initial.status == "running" and initial.published_revision
+    # Reconstruct the child's parent evaluator from the committed product packs.
+    result = worker.step(
+        Event(job_id=child_event.job_id, published_revision=initial.published_revision)
+    )
     print(result, flush=True)
     current = worker.current(child_event.job_id)
     assert current and current.previous and result.status == "succeeded"

@@ -78,10 +78,19 @@ def publication(db: Database, root: Path) -> None:
                     "entityId": entity_id,
                     "placeId": str(uuid4()),
                     "catalog": {"values": {"depth": 3}, "origin": "natural", "mapOnly": False},
-                    "geometry": {"type": "LineString", "coordinates": [[1, 1], [2, 2]]},
+                    "geometry": {"type": "LineString", "coordinates": [[1, 1, 12.5], [2, 2, -3]]},
+                    "footprint": template.footprint,
                     "attributes": {},
-                    "relations": [{"targetId": entity_id, "targetName": "Otter", "kind": "feeds"}],
-                    "causes": [],
+                    "relations": [
+                        {"targetId": entity_id, "targetName": "Otter", "kind": "feeds"},
+                        {
+                            "targetId": entity_id,
+                            "targetName": "Bank",
+                            "targetMapId": str(original.map_id),
+                            "kind": "crosses",
+                        },
+                    ],
+                    "causes": ["rain", "runoff"],
                 }
             ],
             "columns": [{"key": "depth", "label": "Depth", "numeric": True}],
@@ -137,9 +146,15 @@ def publication(db: Database, root: Path) -> None:
     assert Descriptor.model_validate(describe(maps, r)).layers == template.layers
     assert features(maps, r, FeatureQuery(space_id=template.primary_space_id))["items"] == [
         batch.features[0].model_dump(
-            mode="json", exclude_unset=False, exclude={"relations": {"__all__": {"target_map_id"}}}
+            mode="json", exclude_unset=False, exclude={"relations": {0: {"target_map_id"}}}
         )
     ]
+    assert db.execute(
+        """SELECT ST_Equals(s.geometry,f.footprint),s.center_z,s.sections
+           FROM map.samples s JOIN map.features f USING(map_id,revision)
+           WHERE s.map_id=%s AND s.revision=%s AND s.id='cell'""",
+        (r.map_id, r.revision),
+    ).fetchone() == (True, None, None)
     assert history(maps, r, None)["items"] == [batch.history[0].model_dump(mode="json")]
     second = revision(r.map_id)
     publisher.begin(staged(template, second), r, True)

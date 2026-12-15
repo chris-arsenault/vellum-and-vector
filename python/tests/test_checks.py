@@ -30,6 +30,18 @@ def test_generation_draws_come_from_atlas_chance() -> None:
     assert not list(violations(path, "from atlas_native import process_seeds"))
 
 
+def test_generation_cannot_inspect_published_pixels() -> None:
+    path = Path("src/atlas/generation/publication.py")
+    for source in [
+        "from atlas.gis.inspection import readings",
+        "from atlas.gis import inspection as viewer",
+        "from atlas_native import raster_samples as sample",
+        "import atlas_native as native; native.raster_samples(1, read, points)",
+    ]:
+        assert list(violations(path, source))
+        assert not list(violations(Path("src/atlas/gis/inspection.py"), source))
+
+
 def test_negative_type_cases(tmp_path: Path) -> None:
     (tmp_path / "native.pyi").write_text("def grid(values): ...\n")
     source = tmp_path / "bad.py"

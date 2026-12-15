@@ -2,6 +2,7 @@
 mod authoring;
 mod drafts;
 mod planning;
+mod publication;
 mod raster;
 mod regions;
 mod vector;
@@ -127,6 +128,7 @@ fn structure_vocabulary() -> &'static str {
 #[pymodule]
 fn atlas_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<drafts::Drafts>()?;
+    m.add_function(wrap_pyfunction!(publication::geometry_wkb, m)?)?;
     m.add_function(wrap_pyfunction!(drafts::catalogue_items, m)?)?;
     m.add_function(wrap_pyfunction!(drafts::catalogue_odds, m)?)?;
     m.add("EditRejected", m.py().get_type::<vector::EditRejected>())?;

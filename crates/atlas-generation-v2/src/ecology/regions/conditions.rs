@@ -721,7 +721,6 @@ mod tests {
             anchors: vec![],
             grades: vec![],
             parent: None,
-            baked_parent: None,
         };
 
         let plume_box = rectangle(Bounds(400., 300., 900., 700.));

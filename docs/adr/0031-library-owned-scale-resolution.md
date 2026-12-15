@@ -86,9 +86,10 @@ or run post-`resolve` ground-shaping loops.
    collected in `Resolved.ground`. An empty articulation leaves `subject.articulated`
    unset so edge-clipped subjects build properly on child maps centered over them. Once
    `subject.articulated` is set, child maps inherit the vector `Amendment`s or landform
-   relief without re-emitting or double-carving parent earthworks (and `Terrain::bake_for_child`
-   excludes vector `SurfaceChange::Displacement` cuts from local `128 × 128` raster bakes
-   so inherited gorges, troughs, and scarps stay sharp at metric resolution).
+   relief without re-emitting or double-carving parent earthworks. When evaluating
+   the parent for a local map, the terrain evaluator excludes vector
+   `SurfaceChange::Displacement` cuts. The child applies the inherited amendments
+   directly so gorges, troughs and scarps stay sharp at metric resolution.
 5. **Catalogued families and cross-process media (`FAMILIES`, `MEDIA`, `Presences`).**
    Families register in `FAMILIES` for sidecar persistence beside their owning product.
    Downstream processes query occupied bodies and environmental media (`EffectMedium::Heat`,

@@ -213,7 +213,7 @@ impl Reshaping {
     /// queries stay O(1) at any zoom depth. When `include_parent_height` is true (regional
     /// zooms whose interior elevation is rebuilt from geology), parent carving and deposition
     /// are preserved via signed envelope dominance (avoiding both loss and double-carving).
-    /// When false (City/Ground maps whose parent elevation is already baked into `BakedParent`),
+    /// When false (City/Ground maps that evaluate parent terrain directly),
     /// only new local height deltas are kept while parent deposits carry forward for Soils.
     pub fn compose_over(parent: &Self, mut local: Self, include_parent_height: bool) -> Self {
         let [sx, sy] = local.grid.step();

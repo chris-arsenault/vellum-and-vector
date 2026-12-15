@@ -1207,7 +1207,6 @@ mod tests {
             anchors: vec![],
             grades: vec![],
             parent: None,
-            baked_parent: None,
         };
         let civil = CivilInputs {
             rivers: &[],

@@ -1,7 +1,7 @@
 //! The ground between landforms. One world-fixed relief field in metres covers the
 //! world from 320 km swells down to ~4 m rock texture; a map reads it down to its
 //! own sampling distance, or samples a band-pass slice `[child_fidelity, parent_cut]`
-//! over a baked parent surface so nested chains and direct jumps share the same
+//! over the native parent surface so nested chains and direct jumps share the same
 //! physical spectrum with no spectral hole.
 //!
 //! Height and texture follow the rock beneath, blended across a scale-appropriate
@@ -301,7 +301,7 @@ impl Relief {
                 * (swells * 0.5 * (rolling + ridged * crests) + hilly * lift * hills + lift * fine)
     }
 
-    /// Band-pass residual over `[ctx.fidelity, parent_cut]` added on top of a baked parent
+    /// Band-pass residual over `[ctx.fidelity, parent_cut]` added on top of the native parent
     /// surface (for City/Street/Ground maps, bridging both nested Province -> City and direct
     /// World -> City hops without spectral holes or double-counted macro hills).
     /// Evaluates only the newly unlocked octaves via [`Fractal::sample_band`].

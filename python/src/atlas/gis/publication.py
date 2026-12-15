@@ -5,9 +5,9 @@ from typing import Literal
 from uuid import UUID
 
 from atlas.contracts import Contract, MapId, MapRef, RevisionId
-from atlas.gis.batches import Asset, Batch, write_asset, write_batch
+from atlas.gis.batches import Asset, Batch, PackedBatch, write_asset, write_batch
 from atlas.gis.database import Hosted, Maps, lock
-from atlas.gis.layout import Descriptor, Layer, write_layers, write_revision
+from atlas.gis.layout import Descriptor, Layer, PackedDescriptor, write_layers, write_revision
 from atlas.gis.queries import Identity
 
 
@@ -119,10 +119,12 @@ def remove_pending(maps: Maps, r: MapRef, mode: Literal["discard", "restart"]) -
 @dataclass
 class Publisher:
     maps: Maps
-    _opened: Descriptor | None = field(init=False, default=None)
+    _opened: Descriptor | PackedDescriptor | None = field(init=False, default=None)
 
     # Arconis: docs/architecture/subsystems.arconis#item=j_be_store
-    def begin(self, m: Descriptor, expected: MapRef | None, progressive: bool) -> None:
+    def begin(
+        self, m: Descriptor | PackedDescriptor, expected: MapRef | None, progressive: bool
+    ) -> None:
         r = m.reference
         if self._opened or m.state != "incomplete" or (expected and expected.map_id != r.map_id):
             raise ValueError("Begin with a new incomplete revision of the expected map")
@@ -152,12 +154,12 @@ class Publisher:
                 set_head(maps, r)
         self._opened = m
 
-    def _require(self, r: MapRef) -> Descriptor:
+    def _require(self, r: MapRef) -> Descriptor | PackedDescriptor:
         if not self._opened or self._opened.reference != r:
             raise ValueError("Map publication is not open on this producer")
         return self._opened
 
-    def append(self, r: MapRef, batch: Batch) -> None:
+    def append(self, r: MapRef, batch: Batch | PackedBatch) -> None:
         self._require(r)
         with self.maps.db.transaction():
             pending(self.maps, r)
@@ -167,7 +169,7 @@ class Publisher:
         m = self._require(r)
         if any(layer.source.data.asset_id != asset.id for layer in layers):
             raise ValueError("Layer and asset identities differ")
-        extended = Descriptor.model_validate(m.model_copy(update={"layers": [*m.layers, *layers]}))
+        extended = type(m).model_validate(m.model_copy(update={"layers": [*m.layers, *layers]}))
         with self.maps.db.transaction():
             pending(self.maps, r)
             write_layers(self.maps, r, layers, len(m.layers))

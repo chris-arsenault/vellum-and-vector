@@ -67,9 +67,10 @@ def drafts(db: Database, root: Path, saved: MapRef | None = None) -> None:
                 ),
             )
             assert edit["created"]
-            first = call(
-                {"action": "start", "adopt": ref, "adaptive": 1, "quality": "draft", "seed": 7}
-            )
+            with patch.object(Files, "read", side_effect=AssertionError("Adoption read an asset")):
+                first = call(
+                    {"action": "start", "adopt": ref, "adaptive": 1, "quality": "draft", "seed": 7}
+                )
             assert any(
                 f["owner"] == "landmass-topology" and f["pinned"] is True
                 for f in rows(first, "features")
@@ -120,7 +121,8 @@ def drafts(db: Database, root: Path, saved: MapRef | None = None) -> None:
                 {"action": "accept", "candidate": first["candidate"], "name": "LAN test"}
             )
             assert app.geology({"action": "available", "map": accepted})
-            reopened = call({"action": "start", "map": accepted})
+            with patch.object(Files, "read", side_effect=AssertionError("Reopen read an asset")):
+                reopened = call({"action": "start", "map": accepted})
             assert reopened["published"] == accepted
             print("Reopened", accepted, flush=True)
 

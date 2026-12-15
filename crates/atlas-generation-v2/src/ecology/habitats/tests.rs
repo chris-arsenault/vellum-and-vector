@@ -322,7 +322,6 @@ fn child_map_biomes_adapt_when_refined_terrain_rises_above_treeline() {
         anchors: vec![],
         grades: vec![],
         parent: None,
-        baked_parent: None,
     };
     let climate = |_: Point| Ok(site(14., 14., 1_000., 0.8, 0.2).air);
     let d = Domain::new(

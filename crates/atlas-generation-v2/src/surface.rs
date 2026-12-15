@@ -421,30 +421,6 @@ pub struct Surface {
     tiles: BTreeMap<Key, Arc<Tile>>,
 }
 impl Surface {
-    /// Write north-first publication pixels. Repeated windows can share the same buffer.
-    pub fn raster_into(
-        &self,
-        grid: atlas_publication::raster::RasterGrid,
-        fidelity: f64,
-        out: &mut Vec<f32>,
-    ) -> std::io::Result<()> {
-        let count = grid.count()?;
-        let width = grid.width as usize;
-        atlas_hpc::try_collect_into(
-            out,
-            (0..count).map(|i| {
-                let p = at(
-                    grid.bounds,
-                    ((i % width) as f64 + 0.5) / f64::from(grid.width),
-                    1. - ((i / width) as f64 + 0.5) / f64::from(grid.height),
-                );
-                self.sample(p, fidelity)
-                    .map_err(std::io::Error::other)?
-                    .map(|v| v as f32)
-                    .ok_or_else(|| std::io::Error::other("Terrain window is missing"))
-            }),
-        )
-    }
     pub fn new(domain: Bounds, fidelity: f64, tolerance: f64) -> Result<Self, String> {
         if !valid(domain)
             || !fidelity.is_finite()

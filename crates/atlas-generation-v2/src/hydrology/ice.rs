@@ -245,8 +245,8 @@ impl IceGeography {
                     ice.recontour_inherited_icefields(domain, &mesh, &now)?;
                 }
                 ice.contacts(domain)?;
-                // Parent glacial height carving is already baked into the local terrain's
-                // `BakedParent` snapshot; carry forward only parent glacial deposits (Till,
+                // The native parent evaluator includes glacial carving. Carry forward
+                // only parent glacial deposits (Till,
                 // Outwash) on a zero-displacement grid so Soils sees them without double-carving.
                 if let Some(pr) = parent_reshaping.as_deref() {
                     let cols = ((domain.bounds.2 - domain.bounds.0) / domain.spacing)

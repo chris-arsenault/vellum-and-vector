@@ -313,7 +313,7 @@ impl WaterNetwork {
         }
         let composed = match parent_reshaping.as_deref() {
             // Regional maps compose parent + fine reshaping into one flat grid; City/Ground
-            // maps already have parent elevation baked into `BakedParent`, so keep only
+            // maps evaluate the parent terrain directly, so keep only
             // local deposits + parent deposits for Soils without double-applying height.
             Some(pr) => Reshaping::compose_over(pr, field, d.detail != Detail::Metric),
             None => field,

@@ -2,6 +2,7 @@ use super::{error, Draft};
 use super::{AssetWriter, GenerationMaps};
 use atlas_catalogue::Closed;
 use atlas_generation_v2::{
+    elevation::Evaluator,
     geology::{Geology, LocalScale, Settings},
     processes::ProcessId,
     spatial::{at, Sample},
@@ -97,6 +98,32 @@ pub(super) struct Scratch {
     pub points: Vec<Position>,
     summits: SummitWorkspace,
 }
+/// Write north-first publication pixels. Repeated windows can share the same buffer.
+pub(super) fn raster_into(
+    surface: &atlas_generation_v2::surface::Surface,
+    grid: RasterGrid,
+    fidelity: f64,
+    out: &mut Vec<f32>,
+) -> std::io::Result<()> {
+    let count = grid.count()?;
+    let width = grid.width as usize;
+    atlas_hpc::try_collect_into(
+        out,
+        (0..count).map(|i| {
+            let p = at(
+                grid.bounds,
+                ((i % width) as f64 + 0.5) / f64::from(grid.width),
+                1. - ((i / width) as f64 + 0.5) / f64::from(grid.height),
+            );
+            surface
+                .sample(p, fidelity)
+                .map_err(std::io::Error::other)?
+                .map(|v| v as f32)
+                .ok_or_else(|| std::io::Error::other("Terrain window is missing"))
+        }),
+    )
+}
+
 pub(super) fn tolerance(settings: &Settings, fidelity: f64, continental: f64) -> f64 {
     if settings.local.is_some() {
         (fidelity * 0.05).min(0.15)
@@ -184,8 +211,7 @@ pub(super) fn coverage(
 }
 fn form_facts(
     f: &atlas_generation_v2::landforms::Form,
-    surface: &atlas_generation_v2::surface::Surface,
-    fidelity: f64,
+    evaluator: &Evaluator<'_>,
 ) -> Result<Value, String> {
     use atlas_generation_v2::landforms::Framework;
     use atlas_generation_v2::landforms::Shape;
@@ -262,9 +288,7 @@ fn form_facts(
         facts["structuralStyle"] = json!(style);
     }
     if matches!(f.kind, Shape::Outcrop | Shape::Ledge) {
-        if let Some(height) = surface.sample(f.center, fidelity)? {
-            facts["surfaceHeightMetres"] = json!(height);
-        }
+        facts["surfaceHeightMetres"] = json!(evaluator.height(f.center, 0.)?);
     }
     Ok(facts)
 }
@@ -314,8 +338,7 @@ fn records(
     k: &dyn SpatialKernel,
     map: &MapDescriptor,
     summits: &atlas_generation_v2::summits::Summits,
-    surface: &atlas_generation_v2::surface::Surface,
-    fidelity: f64,
+    evaluator: &Evaluator<'_>,
 ) -> Result<Records, String> {
     let g = &draft.geology;
     let instructions = &draft.settings.instructions;
@@ -544,7 +567,7 @@ fn records(
             json!({"openOcean":water.open,"setting":if water.open {"open-ocean"}else{"inland-sea"}}),
         )?;
     }
-    record_forms(g, summits, surface, fidelity, &mut add_subject)?;
+    record_forms(g, summits, evaluator, &mut add_subject)?;
     let magic = g.published_magic();
     record_outcomes(g, k, magic.as_ref(), &mut add_subject)?;
     // Places the map shows are named in the languages of their ground; an author's name
@@ -635,8 +658,7 @@ fn record_outcomes(
 fn record_forms(
     g: &Geology,
     summits: &atlas_generation_v2::summits::Summits,
-    surface: &atlas_generation_v2::surface::Surface,
-    fidelity: f64,
+    evaluator: &Evaluator<'_>,
     mut add: impl FnMut(
         Id,
         &str,
@@ -653,7 +675,7 @@ fn record_forms(
         let Some(published_kind) = f.kind.published_kind() else {
             continue;
         };
-        let facts = form_facts(f, surface, fidelity)?;
+        let facts = form_facts(f, evaluator)?;
         let geom = f.geometry();
         let mut subject = landforms
             .subject_meta_of(f.id)
@@ -837,15 +859,22 @@ fn publish_raster<S: atlas_map::Publisher + ?Sized>(
     };
     store.add_layers(reference, std::slice::from_ref(&layer), asset)
 }
-pub fn publish(
+/// Share the effective terrain and spatial indexes already prepared at acceptance.
+pub(super) struct Accepted<'a> {
+    pub draft: &'a Draft,
+    pub kernel: &'a dyn SpatialKernel,
+    pub evaluator: Evaluator<'a>,
+}
+
+pub(super) fn publish(
     store: &mut dyn GenerationMaps,
     files: &dyn AssetWriter,
-    draft: &Draft,
+    accepted: Accepted<'_>,
     scratch: &mut Scratch,
     reference: &MapRef,
     name: &str,
 ) -> io::Result<()> {
-    write_pending(store, files, draft, scratch, reference, name)?;
+    write_pending(store, files, accepted, scratch, reference, name)?;
     let result = store.finish(reference);
     if result.is_err() {
         let _ = store.discard(reference);
@@ -856,26 +885,44 @@ pub fn publish(
 fn write_pending(
     store: &mut dyn GenerationMaps,
     files: &dyn AssetWriter,
-    draft: &Draft,
+    accepted: Accepted<'_>,
     scratch: &mut Scratch,
     reference: &MapRef,
     name: &str,
 ) -> io::Result<()> {
+    let Accepted {
+        draft,
+        kernel: k,
+        evaluator,
+    } = accepted;
     let g = &draft.geology;
-    let k = &draft.kernel()?;
     let (mut map, profile) = map_descriptor(draft, reference, name);
-    let grid = output_grid(draft.frame, &draft.settings, draft.parent.is_some());
-    let fidelity = grid.pixel_span().into_iter().fold(f64::INFINITY, f64::min);
-    let surface = draft
-        .published
-        .as_ref()
-        .ok_or_else(|| error("Missing accepted terrain surface"))?;
-    surface.raster_into(grid, fidelity, &mut scratch.heights)?;
-    let summits = scratch.summits.measure(grid, &scratch.heights)?;
     let Records {
         features: rows,
         amendments,
-    } = records(draft, k, &map, summits, surface, fidelity).map_err(error)?;
+    } = {
+        let empty = atlas_generation_v2::summits::Summits::default();
+        let summits = if g
+            .forms()
+            .map_err(error)?
+            .forms
+            .iter()
+            .any(|f| f.kind.summited())
+        {
+            scratch
+                .summits
+                .measure(
+                    evaluator.detail(),
+                    map.spaces[0].periodic_width.is_some(),
+                    |p| evaluator.height(p, 0.),
+                )
+                .map_err(error)?
+        } else {
+            &empty
+        };
+        records(draft, k, &map, summits, &evaluator).map_err(error)?
+    };
+    drop(evaluator);
     let vocab = vocabulary(profile);
     let types = FeatureTypes {
         layers: &vocab,
@@ -1010,6 +1057,14 @@ fn write_pending(
                 ..Default::default()
             },
         )?;
+        // Only the display asset writers need pixels. All vector facts are complete.
+        let grid = output_grid(draft.frame, &draft.settings, draft.parent.is_some());
+        let fidelity = grid.pixel_span().into_iter().fold(f64::INFINITY, f64::min);
+        let surface = draft
+            .published
+            .as_ref()
+            .ok_or_else(|| error("Missing accepted terrain surface"))?;
+        raster_into(surface, grid, fidelity, &mut scratch.heights)?;
         let coverage = coverage(draft.footprint.as_ref(), grid, k, &mut scratch.points)?;
         publish_terrain(
             store,

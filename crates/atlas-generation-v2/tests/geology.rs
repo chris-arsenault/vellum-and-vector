@@ -41,16 +41,15 @@ fn irregular_regions_inherit_the_edge_profile_and_only_sample_the_requested_wind
     .checkpoint;
     let child = region.terrain().unwrap().evaluator(&k).unwrap();
     let parent = world.terrain().unwrap().evaluator(&k).unwrap();
-    let edge = [260_000., 125_000.];
-    // The boundary interpolates the retained collar. Verify the source samples
-    // independently at its grid points, where no interpolation is required.
-    let collar = region.terrain().unwrap().baked_parent.as_ref().unwrap();
-    for t in [0., 0.5, 1.] {
-        let u = (t * f64::from(collar.cols - 1)).round() / f64::from(collar.cols - 1);
-        let point = at(collar.bounds, u, 0.);
-        assert!((collar.sample(point) - parent.height(point, 0.).unwrap()).abs() < 0.01);
+    // Check points along the actual oblique edge at two sampling distances.
+    for t in [0.17, 0.5, 0.83] {
+        let edge = [180_000. + 160_000. * t, 60_000. + 130_000. * t];
+        for fidelity in [50., 500.] {
+            let actual = child.height(edge, fidelity).unwrap();
+            let expected = parent.height(edge, fidelity).unwrap();
+            assert!((actual - expected).abs() < 0.01);
+        }
     }
-    assert!((child.height(edge, 500.).unwrap() - collar.sample(edge)).abs() < 0.01);
     let mut surface = Surface::new(child_frame, 500., 10.).unwrap();
     let window = Bounds(184_000., 140_000., 188_000., 144_000.);
     let now = std::time::Instant::now();

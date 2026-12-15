@@ -19,10 +19,10 @@ use atlas_generation_v2::{
     surface::Surface,
 };
 use atlas_map::{
-    spatial::SpatialKernel, Bounds, Geometry, Id, MapDescriptor, MapFeature, MapRef, Publisher,
-    RegionGeometry, RegionSelection,
+    spatial::SpatialKernel, Bounds, Geometry, Id, MapRef, Publisher, RegionGeometry,
+    RegionSelection,
 };
-use atlas_spatial::{editing::FeatureQuery, geometry::NativeGeos};
+use atlas_spatial::geometry::NativeGeos;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, io, sync::Arc};
@@ -33,9 +33,24 @@ pub struct Page<T> {
     pub next: Option<Id>,
 }
 
+/// The published facts needed to frame a selection or adopt authored outlines.
+/// Terrain and process products come exclusively from the private generation store.
+pub struct GenerationFrame {
+    pub space_id: Id,
+    pub precision: f64,
+    pub periodic_width: Option<f64>,
+    pub bounds: Bounds,
+    pub space_bounds: Bounds,
+    pub footprint: RegionGeometry,
+    pub level: u32,
+    pub profile: String,
+    pub authored: bool,
+    pub edits: u32,
+}
+
 pub trait GenerationMaps: Publisher {
-    fn open(&self, reference: &MapRef) -> io::Result<MapDescriptor>;
-    fn features(&self, reference: &MapRef, query: &FeatureQuery) -> io::Result<Page<MapFeature>>;
+    fn frame(&self, reference: &MapRef) -> io::Result<GenerationFrame>;
+    fn coasts(&self, reference: &MapRef, after: Option<Id>) -> io::Result<Vec<(Id, Geometry)>>;
 }
 pub trait AssetWriter {
     fn write(&self, location: &str, bytes: &[u8]) -> io::Result<()>;
@@ -43,6 +58,9 @@ pub trait AssetWriter {
 
 fn error(e: impl std::fmt::Display) -> io::Error {
     io::Error::other(e.to_string())
+}
+fn precision(frame: Bounds) -> f64 {
+    ((frame.2 - frame.0).max(frame.3 - frame.1) / 1e9).max(1e-6)
 }
 fn adaptive_surface_fidelity(frame: Bounds, settings: &Settings, pixel_fidelity: f64) -> f64 {
     if settings.geography.is_none() {
@@ -187,7 +205,7 @@ impl Draft {
         Ok(())
     }
     fn precision(&self) -> f64 {
-        ((self.frame.2 - self.frame.0).max(self.frame.3 - self.frame.1) / 1e9).max(1e-6)
+        precision(self.frame)
     }
     fn kernel(&self) -> io::Result<NativeGeos> {
         NativeGeos::new(self.precision()).map_err(error)
@@ -382,30 +400,28 @@ pub enum Edit {
 }
 fn selection_chart(
     selection: &RegionSelection,
-    parent: &atlas_map::MapDescriptor,
+    parent: &GenerationFrame,
     k: &dyn SpatialKernel,
     centered_width: Option<f64>,
     local: Option<LocalScale>,
     framing: SelectionFraming,
 ) -> io::Result<Geometry> {
     use atlas_publication::features::chart::{working, Chart};
-    let space = parent
-        .spaces
-        .iter()
-        .find(|s| s.id == selection.space_id && s.id == parent.primary_space_id)
-        .ok_or_else(|| error("Region belongs to another map space"))?;
+    if selection.space_id != parent.space_id {
+        return Err(error("Region belongs to another map space"));
+    }
     let domain = atlas_map::regions::as_geometry(&parent.footprint);
     let chart = Chart {
         domain: &domain,
-        bounds: space.bounds,
-        cylindrical: space.periodic_width.is_some(),
+        bounds: parent.space_bounds,
+        cylindrical: parent.periodic_width.is_some(),
     };
     let shape = atlas_map::regions::as_geometry(&selection.geometry);
     let shape = if chart.cylindrical {
         let b = k.bounds(&shape).map_err(error)?;
-        if b.1 < space.bounds.1
-            || b.3 > space.bounds.3
-            || b.2 - b.0 > space.bounds.2 - space.bounds.0 + space.precision
+        if b.1 < parent.space_bounds.1
+            || b.3 > parent.space_bounds.3
+            || b.2 - b.0 > parent.space_bounds.2 - parent.space_bounds.0 + parent.precision
         {
             return Err(error("Region extends beyond its parent map"));
         }
@@ -419,7 +435,7 @@ fn selection_chart(
     let shape = atlas_map::regions::without_holes(&shape, k).map_err(error)?;
     let bounds = chart.compact_bounds(&shape, k).map_err(error)?;
     let clip_rect = |frame: Bounds| -> io::Result<Geometry> {
-        let mask = working(&domain, frame, space.periodic_width, k).map_err(error)?;
+        let mask = working(&domain, frame, parent.periodic_width, k).map_err(error)?;
         let clipped = k
             .clip_by_rect(&mask, frame)
             .map_err(error)?
@@ -480,7 +496,7 @@ fn selection_chart(
         }
         _ => {}
     }
-    let framed = working(&shape, bounds, space.periodic_width, k).map_err(error)?;
+    let framed = working(&shape, bounds, parent.periodic_width, k).map_err(error)?;
     atlas_map::regions::without_holes(&framed, k).map_err(error)
 }
 fn child_scale(
@@ -558,8 +574,8 @@ fn sampling_estimate(
             centered_width,
             framing,
         } => {
-            let parent = store.open(&selection.parent)?;
-            let kernel = NativeGeos::new(parent.spaces[0].precision).map_err(error)?;
+            let parent = store.frame(&selection.parent)?;
+            let kernel = NativeGeos::new(parent.precision).map_err(error)?;
             let (prior, parent_local) = storage::sampling_with(root, &selection.parent)?;
             let local = child_local(parent_local, local);
             let shape =
@@ -576,15 +592,15 @@ fn sampling_estimate(
             (scale, area, kernel.bounds(&shape).map_err(error)?, local)
         }
         EstimateGround::Adopted(source) => {
-            let map = store.open(source)?;
-            let kernel = NativeGeos::new(map.spaces[0].precision).map_err(error)?;
+            let map = store.frame(source)?;
+            let kernel = NativeGeos::new(map.precision).map_err(error)?;
             let area = kernel
                 .area(&atlas_map::regions::as_geometry(&map.footprint))
                 .map_err(error)?;
             (
                 Scale {
                     quality: quality.unwrap_or_default(),
-                    level: map.region_scale.level,
+                    level: map.level,
                     adaptive,
                 },
                 area,
@@ -701,8 +717,8 @@ impl Workspace {
                     return Err(error("Choose one geology source"));
                 }
                 let mut draft = if let Some(r) = map {
-                    let map = store.open(&r)?;
-                    if map.real_scale.is_some_and(|grid| grid.edits > 0) {
+                    let map = store.frame(&r)?;
+                    if map.edits > 0 {
                         return Err(error("This local map has authored ground edits"));
                     }
                     let mut d = storage::read_with_store_and_parent(root, &r, parent.as_ref())?;
@@ -715,8 +731,8 @@ impl Workspace {
                     }
                     d
                 } else if let Some(mut selection) = selection {
-                    let parent = store.open(&selection.parent)?;
-                    if selection.space_id != parent.primary_space_id {
+                    let parent = store.frame(&selection.parent)?;
+                    if selection.space_id != parent.space_id {
                         return Err(error("Region belongs to another map space"));
                     }
                     // The selection names an immutable publication. Resolve its stored
@@ -940,20 +956,21 @@ impl Workspace {
             )
             .map_err(error)?,
         );
-        draft
-            .geology
-            .effective_terrain(&kernel)
-            .map_err(error)?
-            .evaluator(&kernel)
-            .map_err(error)?
-            .fill(high, draft.frame, fidelity)
-            .map_err(error)?;
+        let terrain = draft.geology.effective_terrain(&kernel).map_err(error)?;
+        let evaluator = terrain.evaluator(&kernel).map_err(error)?;
+        evaluator.fill(high, draft.frame, fidelity).map_err(error)?;
         let reference = MapRef {
             map_id: draft.base.as_ref().map_or_else(new_id, |m| m.map_id),
             revision: new_id(),
         };
         storage::write_with(root.as_ref(), &reference, draft)?;
-        let result = publication::publish(store, files, draft, &mut self.scratch, &reference, name);
+        let accepted = publication::Accepted {
+            draft,
+            kernel: &kernel,
+            evaluator,
+        };
+        let result =
+            publication::publish(store, files, accepted, &mut self.scratch, &reference, name);
         if let Err(e) = result {
             storage::remove_revision_with(root.as_ref(), &reference)?;
             return Err(e);
@@ -1009,7 +1026,7 @@ impl Workspace {
         let evaluator = terrain.evaluator(&kernel).map_err(error)?;
         evaluator.fill(surface, d.frame, fidelity).map_err(error)?;
         drop(evaluator);
-        surface.raster_into(grid, fidelity, &mut self.scratch.heights)?;
+        publication::raster_into(surface, grid, fidelity, &mut self.scratch.heights)?;
         let heights = &self.scratch.heights;
         let (tiles, reused, sample_bytes) = surface.storage();
         let coverage = publication::coverage(
@@ -1157,46 +1174,37 @@ fn process_features(g: &Geology) -> Vec<(&str, atlas_generation_v2::stage::Proce
 }
 
 fn adopt_coasts(d: &mut Draft, store: &dyn GenerationMaps, source: MapRef) -> io::Result<()> {
-    let map = store.open(&source)?;
-    if map
-        .real_scale
-        .as_ref()
-        .is_none_or(|s| s.kind != atlas_map::RealScaleKind::Authored)
-        || !matches!(map.profile.as_str(), "world" | "region")
-    {
+    let map = store.frame(&source)?;
+    if !map.authored || !matches!(map.profile.as_str(), "world" | "region") {
         return Err(error("Choose an authored continental map"));
     }
     d.frame = map.bounds;
     if let Some(g) = &mut d.settings.geography {
-        g.cylindrical = map.spaces[0].periodic_width.is_some();
+        g.cylindrical = map.periodic_width.is_some();
     }
-    d.settings.scale.level = map.region_scale.level;
+    d.settings.scale.level = map.level;
     d.settings.instructions.adopted_region = map.profile == "region";
     d.footprint = Some(map.footprint);
     d.settings.instructions.adopted_coasts = Some(source.clone());
-    let mut query = FeatureQuery {
-        space_id: map.primary_space_id,
-        layer_ids: Some(vec!["vector:landmasses".into()]),
-        ..Default::default()
-    };
+    let mut after = None;
     loop {
-        let page = store.features(&source, &query)?;
-        for f in page.items {
-            atlas_generation_v2::continents::polygons(&f.geometry).map_err(error)?;
+        let coasts = store.coasts(&source, after)?;
+        if coasts.is_empty() {
+            return Ok(());
+        }
+        for (id, geometry) in coasts {
+            atlas_generation_v2::continents::polygons(&geometry).map_err(error)?;
             d.settings.instructions.land.push(Arc::new(
                 atlas_generation_v2::continents::Landmass {
                     origin: Default::default(),
-                    id: f.id,
-                    geometry: f.geometry,
+                    id,
+                    geometry,
                     pinned: true,
                     reaches: Vec::new(),
                 },
             ));
+            after = Some(id);
         }
-        if page.next.is_none() {
-            return Ok(());
-        }
-        query.cursor = page.next;
     }
 }
 
@@ -1228,31 +1236,20 @@ mod tests {
     use atlas_map::regions::{as_region, rectangle};
     use atlas_map::spatial::Overlay;
 
-    fn parent_map(bounds: Bounds) -> (atlas_map::MapDescriptor, Id) {
+    fn parent_map(bounds: Bounds) -> (GenerationFrame, Id) {
         let space_id = Id::from_name("surface");
-        let parent = serde_json::from_value(json!({
-            "reference": {"mapId": Id::from_name("parent"), "revision": Id::from_name("r1")},
-            "worldId": Id::from_name("world"),
-            "name": "Parent",
-            "primarySpaceId": space_id,
-            "profile": "region",
-            "footprint": rectangle(bounds),
-            "bounds": bounds,
-            "parent": null,
-            "state": "complete",
-            "layers": [],
-            "regionScale": {"level": 1, "nextArea": 1e8, "subdivision": 7, "minimumWidth": 100.0, "enabled": true},
-            "spaces": [{
-                "id": space_id,
-                "parentSpaceId": null,
-                "bounds": bounds,
-                "metresPerUnit": 1.0,
-                "precision": 0.01,
-                "periodicWidth": null,
-                "frame": {"origin": [0, 0, 0], "rotation": 0, "floor": null}
-            }]
-        }))
-        .unwrap();
+        let parent = GenerationFrame {
+            space_id,
+            precision: 0.01,
+            periodic_width: None,
+            bounds,
+            space_bounds: bounds,
+            footprint: as_region(rectangle(bounds)).unwrap(),
+            level: 1,
+            profile: "region".into(),
+            authored: false,
+            edits: 0,
+        };
         (parent, space_id)
     }
 
@@ -1263,7 +1260,10 @@ mod tests {
         // A 2.4 × 2.4 km settlement envelope selected as a polygon feature.
         let city_poly = rectangle(Bounds(20_000., 20_000., 22_400., 22_400.));
         let selection = RegionSelection {
-            parent: parent.reference.clone(),
+            parent: MapRef {
+                map_id: Id::from_name("parent"),
+                revision: Id::from_name("r1"),
+            },
             space_id,
             geometry: as_region(city_poly.clone()).unwrap(),
             feature_ids: vec![Id::from_name("oswich")],

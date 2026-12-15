@@ -80,6 +80,7 @@ version = "0.1.0"
 dependencies = [
  "atlas-catalogue",
  "atlas-generation-v2",
+ "atlas-hpc",
  "atlas-map",
  "atlas-materials",
  "atlas-names",

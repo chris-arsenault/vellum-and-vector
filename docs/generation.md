@@ -915,10 +915,18 @@ and accept one later. The Python publisher writes the effective features and
 terrain raster to the same finished-map format on both servers. The host retains
 the generator checkpoint separately for later authoring.
 
-A regional candidate captures the selected parent revision and polygon. It inherits
-identifiable features, adds detail inside the selection and meets the parent relief at
-the edge. An authored world or region can also supply the initial land polygons. Those
-coasts become pinned inputs in a new map.
+A regional candidate captures the selected parent revision and polygon. It
+evaluates the parent's effective terrain directly along the boundary. Local
+maps use that evaluator throughout their interior and add finer relief.
+Reopening a child reconstructs the evaluators from the ancestors' native
+products and amendments. An authored world or region can also supply the
+initial land polygons. Those coasts become pinned inputs in a new map.
+
+Publication measures summit height and prominence on the terrain's adaptive
+detail cells. The descending contour sweep joins neighbouring cells across
+detail levels and across wrapping world seams. Outcrop and ledge heights
+come from the same terrain evaluator. The display grid controls only the
+output raster.
 
 City, Street and outdoor Ground maps reuse the parent coast and province revisions.
 Their two local strategies retain overlapping landforms, grow outcrops and ledges
@@ -1001,8 +1009,8 @@ down to a street or ground map is resolved by
     `PartOf` summit craters/cones and flank fissure vents, and emitting fracture-aligned
     `EffectMedium::Heat`.
 - **Ground is built once.** `Family::articulate` emits physical `Ground` work on the first
-  map whose fine mesh resolves `extent_m`; child metric maps inherit the baked surface
-  without re-applying parent earthworks.
+  map whose fine mesh resolves `extent_m`. Metric maps inherit vector cuts as
+  amendments and apply them once, separately from the parent's reshaping and grading.
 - **What other processes read (`Presences`).** Downstream processes query occupied bodies
   and environmental media (`MEDIA`: `Heat`, `Spray`) through `resolution::Presences`:
   Hydrology (thermal springs), Magic (Fire anchors), and Ecology (off-map volcanic aprons
