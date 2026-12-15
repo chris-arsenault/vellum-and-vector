@@ -27,3 +27,71 @@ test("published maps and saved navigation through the Python server", async () =
   await expect(reader.open(denied)).rejects.toThrow(/access is denied/);
   await expect(library.find(denied.mapId)).rejects.toThrow(/access is denied/);
 });
+
+test("filters, pages and resolves published geography in the map space", async () => {
+  const reader = httpMapReader(base);
+  const { primarySpaceId: spaceId } = await reader.open(reference);
+  const query = { spaceId, layerIds: ["rivers"], text: "beck" };
+  const first = await reader.features(reference, query);
+  expect(first.items).toHaveLength(256);
+  const last = await reader.features(reference, { ...query, cursor: first.next! });
+  expect(last.items).toHaveLength(1);
+  expect(last.next).toBeNull();
+  const ponds = await reader.features(reference, {
+    spaceId,
+    geometry: { type: "Point", coordinates: [4, 4] },
+  });
+  expect(ponds.items.map((p) => p.name)).toEqual(["Pond"]);
+  const chosen = await reader.selectRegion(reference, { spaceId, featureIds: [ponds.items[0].id] });
+  const geometry = chosen.geometry;
+  expect(await reader.areas(reference, spaceId, [geometry])).toEqual([4]);
+  expect(
+    await reader.coverage(reference, {
+      spaceId,
+      polygons: [geometry],
+      points: [
+        [3, 3],
+        [0, 0],
+      ],
+    })
+  ).toEqual([[true, false]]);
+  const results = await reader.geometries(reference, spaceId, [
+    { operation: "intersects", geometry, other: geometry },
+    { operation: "difference", geometry, mask: geometry },
+    { operation: "covers", geometry, points: [[4, 4]] },
+  ]);
+  expect(results).toEqual([
+    { kind: "boolean", value: true },
+    { kind: "geometry", value: null },
+    { kind: "coverage", value: [true] },
+  ]);
+  const events = await reader.history(reference);
+  expect(events.items[0].title).toBe("Flood");
+  expect((await reader.entities(reference, [events.items[0].id]))[0].name).toBe("Otter");
+});
+
+test("reads source bytes, ranges, illustrations and export through public map storage", async () => {
+  const reader = httpMapReader(base);
+  const { url } = await reader.source(reference, "elevation");
+  const response = await fetch(url, { headers: { Range: "bytes=0-1" } });
+  expect(response.status).toBe(206);
+  expect(response.headers.get("content-range")).toBe("bytes 0-1/1194");
+  expect(await response.text()).toBe("II");
+  expect((await fetch(url, { headers: { Range: "bytes=1200-" } })).status).toBe(416);
+  expect((await fetch(url, { method: "HEAD" })).headers.get("content-length")).toBe("1194");
+  const image = await reader.asset(reference, "elevation");
+  expect(image.bytes.byteLength).toBe(1194);
+  expect((await reader.illustration(reference))[0].mediaType).toBe("image/tiff");
+  const exported = await reader.export(reference, "geojson");
+  expect(JSON.parse(new TextDecoder().decode(exported.bytes)).features).toHaveLength(258);
+});
+
+test("inspection reads the tile below the selected polygon and its history", async () => {
+  const reader = httpMapReader(base);
+  const { primarySpaceId: spaceId } = await reader.open(reference);
+  const result = await reader.inspect(reference, { spaceId, position: [4, 4] });
+  expect(result.features.map((f) => f.name)).toEqual(["Pond"]);
+  expect(result.values[0].value).toBe(150);
+  expect(result.samples[0].id).toBe("cell");
+  expect(result.causes[0].title).toBe("Flood");
+});

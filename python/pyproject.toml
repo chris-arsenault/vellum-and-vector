@@ -6,6 +6,7 @@ dependencies = [
     "pydantic>=2.11,<3",
     "cbor2>=6.1,<7",
     "psycopg[binary]>=3.2,<4",
+    "boto3>=1.40,<2",
 ]
 
 [dependency-groups]
@@ -15,6 +16,7 @@ dev = [
     "pytest>=8",
     "maturin>=1.9,<2",
     "basedpyright>=1.40.2",
+    "boto3-stubs-lite[s3]>=1.40,<2",
 ]
 
 [build-system]

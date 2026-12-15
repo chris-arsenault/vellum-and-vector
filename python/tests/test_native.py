@@ -53,7 +53,11 @@ def test_invalid_buffers() -> None:
 
 def test_installed_signatures(tmp_path: Path) -> None:
     stub = Path("native/atlas_native.pyi").read_text()
-    functions = {"noise_grid": atlas_native.noise_grid, "profile_drops": atlas_native.profile_drops}
+    functions = {
+        "raster_samples": atlas_native.raster_samples,
+        "noise_grid": atlas_native.noise_grid,
+        "profile_drops": atlas_native.profile_drops,
+    }
     for node in ast.parse(stub).body:
         if isinstance(node, ast.FunctionDef):
             parameters = inspect.signature(functions.pop(node.name)).parameters
@@ -63,3 +67,13 @@ def test_installed_signatures(tmp_path: Path) -> None:
     source.write_text("from atlas_native import profile_drops\nprofile_drops('bad', [], 10)\n")
     check = run(["pyright", "-p", ".", str(source)], capture_output=True, text=True, check=False)
     assert check.returncode == 1 and "reportArgumentType" in check.stdout, check.stdout
+
+
+def test_tiled_samples() -> None:
+    from tests.raster import fixture
+
+    data = fixture()
+    samples = atlas_native.raster_samples(
+        len(data), lambda offset, length: data[offset : offset + length], [(1, 3, 2), (1, 0, 0)]
+    )
+    assert samples == [35, 0]

@@ -8,6 +8,7 @@ from psycopg import Connection
 from pydantic import JsonValue, TypeAdapter
 
 from atlas.contracts import MapId, MapRef
+from atlas.gis.storage import Storage
 
 Database = Connection[tuple[object, ...]]
 type Record = dict[str, JsonValue]
@@ -34,6 +35,7 @@ class Hosted:
 class Maps:
     db: Database
     access: Lan | Hosted
+    storage: Storage
 
     def allows(self, identity: MapId) -> bool:
         if isinstance(self.access, Lan):

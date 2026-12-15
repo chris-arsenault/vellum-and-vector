@@ -8,55 +8,9 @@ use crate::{
 };
 use atlas_map::{BandValue, Bounds, Id, LayerSource, MapDescriptor, MapLayer, Position};
 // hpc-exempt: a few decoded tiles and open files per reading, keyed by chunk and asset.
+pub use atlas_raster::Raster;
 use std::collections::BTreeMap;
 use std::io::{self, Read, Seek};
-use tiff::decoder::{Decoder, DecodingResult};
-
-fn other(error: impl std::fmt::Display) -> io::Error {
-    io::Error::other(error.to_string())
-}
-/// One planar tiled GeoTIFF: chunks run band by band, tiles north-first within a band.
-pub struct Raster<R: Read + Seek> {
-    decoder: Decoder<R>,
-    tile: (u32, u32),
-    across: u32,
-    per_band: u32,
-    tiles: BTreeMap<u32, Vec<f32>>,
-}
-impl<R: Read + Seek> Raster<R> {
-    pub fn new(reader: R) -> io::Result<Self> {
-        let mut decoder = Decoder::new(reader).map_err(other)?;
-        let (width, height) = decoder.dimensions().map_err(other)?;
-        let tile = decoder.chunk_dimensions();
-        let across = width.div_ceil(tile.0);
-        Ok(Self {
-            decoder,
-            tile,
-            across,
-            per_band: across * height.div_ceil(tile.1),
-            tiles: BTreeMap::new(),
-        })
-    }
-    /// The sample of one-based TIFF band `band` at a pixel.
-    pub fn sample(&mut self, band: u16, (column, row): (u32, u32)) -> io::Result<f32> {
-        let band = u32::from(band)
-            .checked_sub(1)
-            .ok_or_else(|| other("TIFF bands are one-based"))?;
-        let chunk = band * self.per_band + (row / self.tile.1) * self.across + column / self.tile.0;
-        let width = self.decoder.chunk_data_dimensions(chunk).0;
-        if !self.tiles.contains_key(&chunk) {
-            let DecodingResult::F32(values) = self.decoder.read_chunk(chunk).map_err(other)? else {
-                return Err(other("Published map rasters hold 32-bit floats"));
-            };
-            self.tiles.insert(chunk, values);
-        }
-        let (x, y) = (column % self.tile.0, row % self.tile.1);
-        self.tiles[&chunk]
-            .get((y * width + x) as usize)
-            .copied()
-            .ok_or_else(|| other("Pixel outside its decoded tile"))
-    }
-}
 /// The pixel under a position: columns from the west edge, rows from the north edge. The
 /// east and north edges belong to the last pixel.
 pub fn pixel(bounds: Bounds, width: u32, height: u32, position: Position) -> Option<(u32, u32)> {

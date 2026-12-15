@@ -6,11 +6,14 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from subprocess import check_output, run
+from tempfile import TemporaryDirectory
 from threading import Thread
 from time import sleep
 
 from atlas.gis.database import Database, Hosted, Maps
-from atlas.gis.service import request
+from atlas.gis.service import Reply, get_asset, request
+from atlas.gis.storage import Files
+from tests.raster import fixture
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -87,13 +90,26 @@ def database() -> Generator[Database]:
         run(["docker", "rm", "-f", container], check=True)
 
 
-def test_client(db: Database) -> None:
+def test_client(db: Database, root: Path) -> None:
+    (root / "dem.tif").write_bytes(fixture())
+    maps = Maps(db, Hosted("reader"), Files(root))
+
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self) -> None:
             body = self.rfile.read(int(self.headers["Content-Length"]))
-            reply = request(Maps(db, Hosted("reader")), self.path, body)
+            self.reply(request(maps, self.path, body))
+
+        def do_GET(self) -> None:
+            self.reply(get_asset(maps, self.path, self.headers.get("Range")))
+
+        def do_HEAD(self) -> None:
+            self.reply(get_asset(maps, self.path, self.headers.get("Range"), head=True))
+
+        def reply(self, reply: Reply) -> None:
             self.send_response(reply.status)
             self.send_header("Content-Type", reply.content_type)
+            for key, value in reply.headers.items():
+                self.send_header(key, value)
             self.end_headers()
             self.wfile.write(reply.body)
 
@@ -120,5 +136,5 @@ def test_client(db: Database) -> None:
 
 
 if __name__ == "__main__":
-    with database() as connection:
-        test_client(connection)
+    with database() as connection, TemporaryDirectory() as directory:
+        test_client(connection, Path(directory))

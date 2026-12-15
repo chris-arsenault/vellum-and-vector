@@ -122,4 +122,4 @@ local-profile:
 
 .PHONY: test-python-gis
 test-python-gis: native-wheel
-	cd python && uv run --no-sync python tools/postgis.py
+	cd python && uv run --no-sync python -m tools.postgis

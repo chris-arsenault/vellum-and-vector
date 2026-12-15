@@ -1,4 +1,5 @@
 //! Packed, native-endian f64 in row-major order. Borrowed buffers never cross detach.
+mod raster;
 use atlas_chance::chance::Chance;
 use atlas_hpc::PrefixProfile;
 use pyo3::{buffer::PyBuffer, exceptions::PyValueError, prelude::*, types::PyBytes};
@@ -89,5 +90,6 @@ fn profile_drops<'py>(
 fn atlas_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(noise_grid, m)?)?;
     m.add_function(wrap_pyfunction!(profile_drops, m)?)?;
+    m.add_function(wrap_pyfunction!(raster::raster_samples, m)?)?;
     Ok(())
 }
