@@ -2824,7 +2824,6 @@ mod tests {
                 forms: std::sync::Arc::new(crate::landforms::Landforms::default()),
                 anchors: vec![],
                 grades: vec![],
-                parent: None,
                 ..Terrain::default()
             }
         };
@@ -2879,7 +2878,10 @@ mod tests {
         );
         let mut ground_terrain = test_terrain(child_frame, 4.);
         ground_terrain.local = true;
-        ground_terrain.parent = Some(std::sync::Arc::new(city_terrain));
+        ground_terrain.captured_parent = Some(
+            Terrain::capture_parent(&k, &city_terrain, child_frame, false, &Default::default())
+                .unwrap(),
+        );
         ground_terrain
             .earthworks
             .push(crate::elevation::SurfaceChange::Displacement(

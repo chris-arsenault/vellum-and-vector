@@ -27,6 +27,15 @@ def product_roundtrip(db: Database, path: Path) -> None:
     m = Descriptor.model_validate_json(path.read_bytes())
     maps = Maps(db, Lan(), Files(path.parent))
     with db.transaction(force_rollback=True):
+        if m.parent:
+            write_revision(
+                maps,
+                m.model_copy(update={"reference": m.parent, "parent": None, "layers": []}),
+                None,
+            )
+            maps.db.execute(
+                "INSERT INTO map.heads VALUES(%s,%s)", (m.parent.map_id, m.parent.revision)
+            )
         write_revision(maps, m, None)
         result = Descriptor.model_validate(describe(maps, m.reference))
         assert result.layers == m.layers and result.spaces == m.spaces

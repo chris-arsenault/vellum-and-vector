@@ -64,7 +64,7 @@ def refine(db: Database, home: Path, root: Path) -> None:
     state = worker.current(job)
     assert result.status == "succeeded" and state and state.previous
     fresh = read(packs, state.previous)
-    assert fresh.parent == child.parent
+    assert fresh.parent == child.parent.map_id
     for owner in ("landmass-topology", "geological-provinces"):
         assert fresh.products[owner].id == parent.products[owner].id
     for owner in ("landform-definitions", "elevation"):

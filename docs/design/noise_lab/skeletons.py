@@ -131,12 +131,6 @@ def summits_and_cols(base_field: np.ndarray, segs: list[tuple], junctions: np.nd
     return w_crest, peaks
 
 
-def profile_curve(t: np.ndarray, smooth_age: float, p_sharp: float) -> np.ndarray:
-    """s=0 -> (1-t)^p concave knife crest; s=1 -> (1-t^2)^2 convex rounded top."""
-    tc = np.clip(t, 0.0, 1.0)
-    return (1.0 - smooth_age) * ((1.0 - tc) ** p_sharp) + smooth_age * ((1.0 - tc * tc) ** 2)
-
-
 def profile_max(field: np.ndarray, fn: Callable[[np.ndarray, np.ndarray, np.ndarray], np.ndarray],
                 nx: np.ndarray, ny: np.ndarray, buckets: int = 12) -> np.ndarray:
     """Bucketed EDT max projection of fn(dist, source_val, dir_cos) without junction seams."""

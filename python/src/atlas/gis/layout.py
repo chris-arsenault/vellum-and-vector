@@ -252,9 +252,9 @@ def write_revision(
     maps.db.execute(
         """INSERT INTO map.revisions(map_id,revision,expected_revision,complete,world_id,name,
         primary_space_id,profile,region_level,region_next_area,region_subdivision,region_minimum_width,
-        region_enabled,footprint,bounds,parent_map_id,parent_revision,real_scale,created_at,updated_at)
+        region_enabled,footprint,bounds,parent_map_id,real_scale,created_at,updated_at)
         VALUES(%s,%s,%s,false,%s,%s,%s,%s,%s,%s,%s,%s,%s,ST_GeomFromWKB(%b,0),
-        %s,%s,%s,%s::jsonb,coalesce((SELECT created_at FROM map.revisions WHERE map_id=%s AND revision=%s),now()),now())""",
+        %s,%s,%s::jsonb,coalesce((SELECT created_at FROM map.revisions WHERE map_id=%s AND revision=%s),now()),now())""",
         (
             r.map_id,
             r.revision,
@@ -273,7 +273,6 @@ def write_revision(
             else atlas_native.geometry_wkb([m.footprint.model_dump()])[0],
             m.bounds,
             m.parent.map_id if m.parent else None,
-            m.parent.revision if m.parent else None,
             json.dumps(m.real_scale) if m.real_scale is not None else None,
             r.map_id,
             expected,

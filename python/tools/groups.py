@@ -8,7 +8,7 @@ from uuid import UUID
 import atlas_native
 
 from atlas.contracts import MapRef
-from atlas.generation.manifest import read
+from atlas.generation.manifest import live_head, read
 from atlas.generation.packs import Disk
 from atlas.generation.processes import Owner
 from atlas.generation.publication import Session
@@ -119,7 +119,7 @@ def generate(maps: Maps, packs: Disk, source: Record) -> Descriptor:
             checkpoint = publish(session, draft, "Hydrology handoff")
             state = read(packs, checkpoint)
             assert state.parent
-            assert verify(state, read(packs, state.parent)) == {
+            assert verify(state, read(packs, live_head(packs, state.parent))) == {
                 owner for group in schedule.groups[:through] for owner in group.owners
             }
     publishing = perf_counter()
@@ -127,7 +127,9 @@ def generate(maps: Maps, packs: Disk, source: Record) -> Descriptor:
     print("Publication", round(perf_counter() - publishing, 2), "seconds", flush=True)
     manifest = read(packs, result)
     assert manifest.settings.through == draft.limit and describe(maps, result)["layers"]
-    seen = verify(manifest, read(packs, manifest.parent) if manifest.parent else None)
+    seen = verify(
+        manifest, read(packs, live_head(packs, manifest.parent)) if manifest.parent else None
+    )
     assert seen == {owner for group in schedule.groups for owner in group.owners}
     if schedule.local == "street":
         assert set(manifest.products) == set(Owner)

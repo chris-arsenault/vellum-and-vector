@@ -8,7 +8,7 @@ from pydantic import TypeAdapter
 
 from atlas.contracts import MapRef
 from atlas.generation.geography import LATER, Inputs, Keep, Run, Setting, select
-from atlas.generation.manifest import Manifest, read
+from atlas.generation.manifest import Manifest, live_head, read
 from atlas.generation.packs import Disk
 from atlas.generation.processes import Owner
 from atlas.gis.database import RECORD
@@ -65,7 +65,7 @@ def retained(root: Path, folders: list[str]) -> None:
     for folder in folders:
         descriptor = RECORD.validate_json((root / "maps" / folder / "map.json").read_bytes())
         state = read(packs, MapRef.model_validate(descriptor["reference"]))
-        parent = read(packs, state.parent) if state.parent else None
+        parent = read(packs, live_head(packs, state.parent)) if state.parent else None
         owners = verify(state, parent)
         seen.update(owners)
         print(folder, len(owners), "local products", len(state.products), "total", flush=True)

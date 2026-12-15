@@ -399,8 +399,8 @@ struct Town {
     extent: Extent,
     sum: [f64; 2],
 }
-/// True when `kind` is a published building (V2 typed premises or legacy `building`).
-fn is_v2_building_kind(kind: &str) -> bool {
+/// True when `kind` is a published V2 building premise.
+fn is_building_kind(kind: &str) -> bool {
     matches!(
         kind,
         "house" | "shop" | "workshop" | "inn" | "warehouse" | "institution"
@@ -408,15 +408,10 @@ fn is_v2_building_kind(kind: &str) -> bool {
 }
 /// A building counted into its settlement's street-map summary and extent.
 fn count_building(towns: &mut Vec<(String, Town)>, feature: &MapFeature, fallback_name: &str) {
-    let attribute = |name: &str| feature.attributes.get(name);
-    let v2 = is_v2_building_kind(&feature.kind);
-    let legacy = feature.kind == "building"
-        && attribute("occupation")
-            .and_then(Value::as_f64)
-            .is_some_and(|o| o > 0.);
-    if !v2 && !legacy {
+    if !is_building_kind(&feature.kind) {
         return;
     }
+    let attribute = |name: &str| feature.attributes.get(name);
     let settlement = attribute("settlement")
         .and_then(Value::as_str)
         .unwrap_or(fallback_name);
@@ -429,11 +424,9 @@ fn count_building(towns: &mut Vec<(String, Town)>, feature: &MapFeature, fallbac
     };
     let town = &mut towns[index].1;
     town.buildings += 1;
-    let has_v2_address = attribute("route").is_some_and(|v| !v.is_null())
-        && attribute("entrance").is_some_and(|v| !v.is_null());
-    let has_legacy_address = attribute("address").is_some_and(|a| !a.is_null())
-        && atlas_map::authoring::street_of(feature).is_some();
-    if has_v2_address || has_legacy_address {
+    if attribute("route").is_some_and(|v| !v.is_null())
+        && attribute("entrance").is_some_and(|v| !v.is_null())
+    {
         town.addressed += 1;
     }
     let mut extent = Extent::default();

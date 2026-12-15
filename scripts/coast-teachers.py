@@ -17,6 +17,7 @@ import json
 import math
 import struct
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
@@ -57,7 +58,7 @@ def fetch(url, data=None, attempts=4):
             request = urllib.request.Request(url, data=data, headers={"User-Agent": USER_AGENT})
             with urllib.request.urlopen(request, timeout=180) as response:
                 return response.read()
-        except Exception as error:  # noqa: BLE001 - retried, then re-raised
+        except (OSError, urllib.error.URLError) as error:
             if attempt == attempts - 1:
                 raise
             print(f"  retry after {error}")

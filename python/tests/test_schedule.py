@@ -4,6 +4,7 @@ from uuid import uuid4
 from zlib import compress
 
 import cbor2
+import pytest
 
 from atlas.contracts import MapId, MapRef, RevisionId
 from atlas.generation.manifest import live_head
@@ -66,7 +67,7 @@ def _avpk_doc(payload: object) -> bytes:
     )
 
 
-def _manifest_dict(parent: dict[str, str] | None, owners: list[str]) -> dict[str, object]:
+def _manifest_dict(parent: str | None, owners: list[str]) -> dict[str, object]:
     prod_id = str(uuid4())
     empty_strs: list[str] = []
     empty_objs: list[object] = []
@@ -129,14 +130,17 @@ def _manifest_dict(parent: dict[str, str] | None, owners: list[str]) -> dict[str
     }
 
 
-def test_schedule_resolves_living_parent_head_when_initial_parent_revision_was_pruned(
+def test_schedule_resolves_living_parent_head_by_parent_map_id(
     tmp_path: Path,
 ) -> None:
     store = Disk(tmp_path)
     parent_id = MapId(uuid4())
-    old_parent = MapRef(map_id=parent_id, revision=RevisionId(uuid4()))
+    missing_parent_id = MapId(uuid4())
     new_parent = MapRef(map_id=parent_id, revision=RevisionId(uuid4()))
     child_ref = MapRef(map_id=MapId(uuid4()), revision=RevisionId(uuid4()))
+
+    with pytest.raises(LookupError):
+        live_head(store, missing_parent_id)
 
     geology_owners = [
         "landmass-topology",
@@ -144,7 +148,6 @@ def test_schedule_resolves_living_parent_head_when_initial_parent_revision_was_p
         "landform-definitions",
         "elevation",
     ]
-    # Old parent revision was pruned by bounded GC; head.avpk points to new_parent with MagicSources.
     store.put(
         f"{parent_id}/head.avpk",
         _avpk_doc({"mapId": str(parent_id), "revision": str(new_parent.revision)}),
@@ -155,14 +158,9 @@ def test_schedule_resolves_living_parent_head_when_initial_parent_revision_was_p
     )
     store.put(
         f"{child_ref.map_id}/manifests/{child_ref.revision}.avpk",
-        _avpk_doc(
-            _manifest_dict(
-                {"mapId": str(parent_id), "revision": str(old_parent.revision)},
-                geology_owners,
-            )
-        ),
+        _avpk_doc(_manifest_dict(str(parent_id), geology_owners)),
     )
 
-    assert live_head(store, old_parent) == new_parent
+    assert live_head(store, parent_id) == new_parent
     resolved = Schedule.resolve(store, {"map": child_ref.model_dump(mode="json")})
     assert resolved.limit == 1

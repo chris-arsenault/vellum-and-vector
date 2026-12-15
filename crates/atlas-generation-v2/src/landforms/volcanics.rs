@@ -2033,7 +2033,6 @@ mod tests {
             }),
             anchors: vec![],
             grades: vec![],
-            parent: None,
             ..Terrain::default()
         };
 

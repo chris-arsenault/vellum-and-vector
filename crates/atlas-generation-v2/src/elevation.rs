@@ -487,7 +487,6 @@ pub struct Terrain {
     pub grades: Vec<RegionalGrade>,
     #[serde(default)]
     pub captured_parent: Option<CapturedParent>,
-    pub parent: Option<Arc<Terrain>>,
 }
 
 impl Default for Terrain {
@@ -515,7 +514,6 @@ impl Default for Terrain {
             anchors: vec![],
             grades: vec![],
             captured_parent: None,
-            parent: None,
         }
     }
 }
@@ -859,20 +857,14 @@ impl BeltRelief {
 }
 impl Terrain {
     pub fn has_parent(&self) -> bool {
-        self.captured_parent.is_some() || self.parent.is_some()
+        self.captured_parent.is_some()
     }
     pub fn world_frame(&self) -> Bounds {
-        self.world_frame
-            .or_else(|| self.parent.as_ref().map(|p| p.world_frame()))
-            .unwrap_or(self.frame)
+        self.world_frame.unwrap_or(self.frame)
     }
     pub fn parent_had_feature(&self, id: Id) -> bool {
-        if let Some(cp) = &self.captured_parent {
-            return cp.inherited_forms.contains(&id) || cp.inherited_provinces.contains(&id);
-        }
-        self.parent.as_ref().is_some_and(|p| {
-            p.structure.provinces.iter().any(|s| s.id == id)
-                || p.forms.forms.iter().any(|s| s.id == id)
+        self.captured_parent.as_ref().is_some_and(|cp| {
+            cp.inherited_forms.contains(&id) || cp.inherited_provinces.contains(&id)
         })
     }
     pub fn inland_sea_geometries(
@@ -882,11 +874,7 @@ impl Terrain {
         if let Some(cp) = &self.captured_parent {
             return Ok(cp.inland_seas.clone());
         }
-        let mut root = self;
-        while let Some(p) = &root.parent {
-            root = p;
-        }
-        Ok(root
+        Ok(self
             .continents
             .waters_in(k, self.coordinates())?
             .into_iter()
@@ -899,7 +887,7 @@ impl Terrain {
     }
     /// Capture the immediate parent's effective terrain (excluding sharp vector `Displacement`
     /// cuts inherited by the child) into a child-owned adaptive `f64` [`Surface`] so child
-    /// evaluation runs in `O(1)` with `Terrain.parent == None` and zero ancestor pack loading.
+    /// evaluation runs in `O(1)` with zero ancestor pack loading.
     pub fn capture_parent(
         kernel: &dyn SpatialKernel,
         parent: &Self,
@@ -1178,18 +1166,12 @@ impl Terrain {
         kernel: &'a dyn SpatialKernel,
         inherited_displacements: bool,
     ) -> Result<Evaluator<'a>, String> {
-        let captured = match (&self.captured_parent, &self.parent) {
-            (Some(cp), _) if cp.surface.is_some() => Some(cp.clone()),
-            (_, Some(p)) => Some(Self::capture_parent(
-                kernel,
-                p,
-                self.frame,
-                !self.local,
-                &std::collections::BTreeSet::new(),
-            )?),
-            (Some(cp), None) => Some(cp.clone()),
-            (None, None) => None,
-        };
+        if let Some(cp) = &self.captured_parent {
+            if cp.surface.is_none() {
+                return Err("Captured parent terrain surface is unloaded".into());
+            }
+        }
+        let captured = self.captured_parent.clone();
         let mut source = self.clone();
         let has_reshaping = self
             .earthworks
@@ -2564,7 +2546,6 @@ mod tests {
             forms: Arc::new(Landforms::default()),
             anchors: vec![],
             grades: vec![],
-            parent: None,
             ..Terrain::default()
         };
         let t1 = make(1);
@@ -2660,7 +2641,6 @@ mod tests {
             forms: Arc::new(Landforms::default()),
             anchors: vec![],
             grades: vec![],
-            parent: None,
             ..Terrain::default()
         };
         // The share of the inland ground reached 3 km behind each shore, over its length.
@@ -2764,7 +2744,6 @@ mod tests {
             forms: Arc::new(Landforms::default()),
             anchors: vec![],
             grades: vec![],
-            parent: None,
             ..Terrain::default()
         };
         let ev = terrain.evaluator(&k).unwrap();
@@ -2851,7 +2830,6 @@ mod tests {
             forms: Arc::new(Landforms::default()),
             anchors: vec![],
             grades: vec![],
-            parent: None,
             ..Terrain::default()
         };
         let world_ev = world.evaluator(&k).unwrap();
@@ -2864,6 +2842,8 @@ mod tests {
         // Direct World -> City jump (10 km x 10 km).
         let city_frame = Bounds(1_200_000., 900_000., 1_210_000., 910_000.);
         let child_forms = Arc::new(Landforms::default());
+        let captured =
+            Terrain::capture_parent(&k, &world, city_frame, false, &Default::default()).unwrap();
         let city = Terrain {
             earthworks: vec![],
             geography: None,
@@ -2872,6 +2852,7 @@ mod tests {
             constructed: true,
             local: true,
             frame: city_frame,
+            world_frame: Some(world_frame),
             footprint: None,
             wavelength: 5_500.,
             belt_width: None,
@@ -2882,8 +2863,7 @@ mod tests {
             forms: child_forms,
             anchors: vec![],
             grades: vec![],
-            parent: Some(Arc::new(world.clone())),
-            ..Terrain::default()
+            captured_parent: Some(captured),
         };
         let city_ev = city.evaluator(&k).unwrap();
         // Border matches native parent continuously.
@@ -2983,7 +2963,7 @@ mod tests {
             continents: continents.clone(),
             structure: structure.clone(),
             forms: Arc::new(Landforms::default()),
-            anchors: vec![anchor.clone()],
+            anchors: vec![anchor],
             ..Terrain::default()
         };
 
@@ -3024,9 +3004,8 @@ mod tests {
                 continents: continents.clone(),
                 structure: structure.clone(),
                 forms: Arc::new(Landforms::default()),
-                anchors: vec![anchor.clone()],
+                anchors: vec![anchor],
                 captured_parent: Some(captured),
-                parent: None,
                 ..Terrain::default()
             };
             let key = format!("test/{label}/elevation.avpk");
@@ -3038,14 +3017,13 @@ mod tests {
                     continents: continents.clone(),
                     structure: structure.clone(),
                     forms: Arc::new(Landforms::default()),
-                    parent: None,
                     slice_bounds: None,
                 },
             )
             .unwrap();
             assert!(
-                loaded.parent.is_none() && loaded.has_parent(),
-                "{label} child must evaluate from captured sidecar with Terrain.parent == None"
+                loaded.has_parent(),
+                "{label} child must evaluate from captured sidecar"
             );
             let ev = loaded.evaluator(&k).unwrap();
             let valley_h = ev.height([202_000., 188_000.], sampling_m * 0.5).unwrap();

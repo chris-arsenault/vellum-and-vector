@@ -1132,7 +1132,6 @@ mod tests {
             forms: Arc::new(Landforms::default()),
             anchors: vec![],
             grades: vec![],
-            parent: None,
             ..Terrain::default()
         };
         let civil = CivilInputs {

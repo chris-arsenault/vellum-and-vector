@@ -7,7 +7,6 @@ export interface HostedGenerationJob {
   subject: string;
   mapId: string | null;
   parentMapId: string | null;
-  parentRevision: string | null;
   kind: string;
   status: GenerationJobStatus;
   stageThrough: number;

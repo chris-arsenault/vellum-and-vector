@@ -60,7 +60,6 @@ fn flat_terrain(frame: Bounds, continents: Continents, anchors: Vec<HeightAnchor
         forms: Arc::new(Landforms::default()),
         anchors,
         grades: vec![],
-        parent: None,
         ..Terrain::default()
     }
 }

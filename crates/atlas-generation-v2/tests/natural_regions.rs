@@ -84,7 +84,6 @@ fn continent(range: bool) -> Terrain {
         }),
         anchors: vec![],
         grades: vec![],
-        parent: None,
         ..Terrain::default()
     }
 }

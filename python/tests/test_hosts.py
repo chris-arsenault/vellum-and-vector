@@ -11,6 +11,7 @@ from atlas.gis.service import Reply
 from atlas.hosts.application import Request
 from atlas.hosts.identity import Identity
 from atlas.hosts.lan import address, static
+from atlas.hosts.schema import checksum, lock_id, migrations_dir
 
 AUTH = Identity(
     "https://pool.invalid",
@@ -79,3 +80,15 @@ def test_lan_paths(tmp_path: Path) -> None:
     assert static(root, "/").body == b"editor"
     assert static(root, "/%2e%2e/private").status == 404
     assert static(root, "/escape").status == 404
+
+
+def test_migration_ledger_primitives() -> None:
+    assert lock_id() == 5051563343747674175
+    assert len(checksum(b"SELECT 1;\n")) == 16
+    files = sorted(p.name for p in migrations_dir().glob("*.sql"))
+    assert files[:4] == [
+        "001_map_schema.sql",
+        "002_hosted_workspace.sql",
+        "003_published_columns.sql",
+        "004_living_parent_only.sql",
+    ]

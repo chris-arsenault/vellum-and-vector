@@ -63,27 +63,27 @@ class Schedule:
     def resolve(cls, store: Store, request: Record, retained: MapRef | None = None) -> Schedule:
         if retained or request.get("map"):
             checkpoint = read(store, retained or MapRef.model_validate(request["map"]))
-            parent = checkpoint.parent
+            parent_id = checkpoint.parent
+            parent: MapRef | None = None
             if request.get("parent"):
                 override = MapRef.model_validate(request["parent"])
-                if not parent or parent.map_id != override.map_id:
+                if not parent_id or parent_id != override.map_id:
                     raise ValueError("Choose another revision of the same parent")
                 parent = (
                     override
                     if store.exists(f"{override.map_id}/manifests/{override.revision}.avpk")
-                    else live_head(store, override)
+                    else live_head(store, parent_id)
                 )
-            elif parent:
-                parent = live_head(store, parent)
+            elif parent_id:
+                parent = live_head(store, parent_id)
             return cls.build(
                 checkpoint.settings.local.kind if checkpoint.settings.local else None,
                 set(read(store, parent).products) if parent else None,
                 adopted_region=checkpoint.settings.instructions.adopted_region,
             )
         if selection := request.get("selection"):
-            ref = live_head(
-                store, MapRef.model_validate(RECORD.validate_python(selection).get("parent"))
-            )
+            selected_parent = MapRef.model_validate(RECORD.validate_python(selection).get("parent"))
+            ref = live_head(store, selected_parent.map_id)
             source = read(store, ref)
             inherited = source.settings.local.kind if source.settings.local else None
             child = (

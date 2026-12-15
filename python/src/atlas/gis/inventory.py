@@ -25,9 +25,9 @@ def map_index(maps: Maps) -> list[Record]:
     return maps.records(
         """SELECT jsonb_build_object('reference',jsonb_build_object('mapId',m.map_id,'revision',m.revision),
         'name',m.name,'profile',m.profile,'complete',m.complete,'problem',null,
-        'parent',CASE WHEN m.parent_map_id IS NOT NULL AND (%s::text IS NULL OR EXISTS(
+        'parent',CASE WHEN ph.revision IS NOT NULL AND (%s::text IS NULL OR EXISTS(
         SELECT 1 FROM map.owners o WHERE o.map_id=m.parent_map_id AND o.subject=%s))
-        THEN jsonb_build_object('mapId',m.parent_map_id,'revision',coalesce(ph.revision,m.parent_revision)) END,
+        THEN jsonb_build_object('mapId',m.parent_map_id,'revision',ph.revision) END,
         'created',to_char(m.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
         'updated',to_char(m.updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
         'areaKm2',ST_Area(m.footprint)*p.metres_per_unit*p.metres_per_unit/1000000.,

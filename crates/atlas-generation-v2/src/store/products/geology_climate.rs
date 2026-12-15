@@ -222,7 +222,6 @@ pub fn write_terrain(
             belts: vec![],
         }),
         forms: Arc::new(Landforms::default()),
-        parent: None,
         ..terrain.clone()
     };
     Document::new(stripped).write_to(store, key)?;
@@ -241,17 +240,12 @@ pub fn load_terrain(
     t.structure = ctx.structure;
     t.forms = ctx.forms;
     if let Some(cp) = t.captured_parent.as_mut() {
-        if store.exists(&sidecar)? {
-            let packed = crate::store::AdaptiveSurface::open(store, sidecar)?;
-            let surf = match ctx.slice_bounds {
-                Some(b) => packed.load_surface_bounds(b)?,
-                None => packed.to_surface()?,
-            };
-            cp.surface = Some(Arc::new(surf));
-        }
-        t.parent = None;
-    } else {
-        t.parent = ctx.parent;
+        let packed = crate::store::AdaptiveSurface::open(store, sidecar)?;
+        let surf = match ctx.slice_bounds {
+            Some(b) => packed.load_surface_bounds(b)?,
+            None => packed.to_surface()?,
+        };
+        cp.surface = Some(Arc::new(surf));
     }
     Ok(t)
 }

@@ -77,7 +77,6 @@ fn islands() -> Terrain {
         forms: Arc::new(Landforms::default()),
         anchors: vec![],
         grades: vec![],
-        parent: None,
         ..Terrain::default()
     }
 }

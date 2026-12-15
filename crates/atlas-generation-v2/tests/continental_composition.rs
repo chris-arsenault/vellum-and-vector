@@ -182,7 +182,6 @@ fn deep_water_has_offset_crests_transform_cuts_and_quiet_floor() {
         forms,
         grades: vec![],
         anchors: vec![],
-        parent: None,
         ..Terrain::default()
     };
     let surface = terrain.evaluator(&k).unwrap();
@@ -277,7 +276,6 @@ fn a_platform_and_an_impact_have_distinct_interior_sections() {
         }),
         grades: vec![],
         anchors: vec![],
-        parent: None,
         ..Terrain::default()
     };
     let terrain = build(table.clone());
@@ -365,7 +363,6 @@ fn the_same_bent_trace_produces_a_range_or_a_rift_floor_and_changes_offshore_dep
             forms,
             grades: vec![],
             anchors: vec![],
-            parent: None,
             ..Terrain::default()
         }
     };

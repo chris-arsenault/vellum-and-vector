@@ -77,8 +77,8 @@ def context(maps: Maps, ref: MapRef) -> Context:
             """
         SELECT jsonb_build_object('name',name,'primary',primary_space_id,'bounds',bounds,
         'site',real_scale->'site','structure',coalesce(real_scale->>'kind'='structure',false),
-        'parent',CASE WHEN parent_map_id IS NOT NULL THEN jsonb_build_object(
-          'mapId',parent_map_id,'revision',coalesce(h.revision,parent_revision)) END)
+        'parent',CASE WHEN h.revision IS NOT NULL THEN jsonb_build_object(
+          'mapId',parent_map_id,'revision',h.revision) END)
         FROM map.revisions r LEFT JOIN map.heads h ON h.map_id=r.parent_map_id
         WHERE r.map_id=%s AND r.revision=%s""",
             ref,

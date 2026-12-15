@@ -24,7 +24,7 @@ import numpy as np
 from scipy import ndimage as ndi
 
 from .. import native, sheets, skeletons
-from ..skeletons import inside_grid, lerp, norm01, profile_curve, profile_max, sample_grid, smoothstep
+from ..skeletons import inside_grid, lerp, norm01, sample_grid, smoothstep
 
 N = 512
 TH = np.deg2rad(22.0)
@@ -580,54 +580,18 @@ def _refine_window(root_r: dict, parent_r: dict, center_world: tuple[float, floa
     base_child = make_base(seed, st, n=n_eval, window=e_win, octaves_extra=oct_extra,
                            ref_stats=root_r["base"]["ref_stats"])
 
-    # Project wide macro flanks on a 160x160 grid (O(1), <35ms) + crisp fine crests via O(N) local EDT on n_eval x n_eval!
     r0_w = 40.0 / N
     rp0_w = 38.0 / N
     lam_w = (16.0 / N) / (total_zoom ** 0.35)
-    n_coarse = 160
-    base_coarse = make_base(seed, st, n=n_coarse, window=e_win, octaves_extra=min(oct_extra, 2),
-                            ref_stats=root_r["base"]["ref_stats"])
-    S_c, Rh_c = native.vector_ridge_hardness(
-        (n_coarse, n_coarse), e_win, all_segs_w, all_peaks_w,
-        base_coarse["nx"], base_coarse["ny"],
+    X, Y = base_child["X"], base_child["Y"]
+    bounds = (X[0, 0], Y[0, 0], X[-1, -1], Y[-1, -1])
+    ridge, Rh = native.vector_ridge_hardness(
+        X.shape, bounds, all_segs_w, all_peaks_w,
+        base_child["nx"], base_child["ny"],
         r0_world=r0_w, rp0_world=rp0_w, lam_world=lam_w,
         smooth_age=st.smooth, asym_r=P["asym_r"],
     )
-    zoom_ratio = n_eval / float(n_coarse)
-    S_macro = ndi.zoom(S_c, zoom_ratio, order=1)
-    Rh_macro = ndi.zoom(Rh_c, zoom_ratio, order=1)
-
-    # Fine-pixel crest & arête sharpness via O(N) EDT on n_eval x n_eval
-    e_span = e_win[2] - e_win[0]
-    local_px_segs = [
-        (
-            (ax - e_win[0]) / e_span * n_eval - 0.5,
-            (ay - e_win[1]) / e_span * n_eval - 0.5,
-            (bx - e_win[0]) / e_span * n_eval - 0.5,
-            (by - e_win[1]) / e_span * n_eval - 0.5,
-            wa, wb,
-        )
-        for (ax, ay, bx, by, wa, wb) in all_segs_w
-        if max(ax, bx) >= e_win[0] and min(ax, bx) <= e_win[2] and max(ay, by) >= e_win[1] and min(ay, by) <= e_win[3]
-    ]
-    sk_local = skeletons.rasterize_segments(local_px_segs, n_eval)
-    fine_rad_px = max(14.0, (12.0 / N) / (e_span / n_eval) / (total_zoom ** 0.55))
-    S_local = profile_max(
-        sk_local,
-        lambda d, w, c: w * profile_curve(d / (fine_rad_px * (0.35 + 0.65 * w) * (1.0 + P["asym_r"] * c)), st.smooth, 1.8),
-        base_child["nx"], base_child["ny"],
-        buckets=10,
-    )
-    Rh_local = profile_max(
-        sk_local,
-        lambda d, w, c: np.sqrt(w) * np.exp(-d / (max(4.5, 0.35 * fine_rad_px) * (0.4 + 0.6 * w))),
-        base_child["nx"], base_child["ny"],
-        buckets=10,
-    )
-    S = ndi.gaussian_filter(np.maximum(S_macro, S_local), 0.75)
-    Rh = np.maximum(Rh_macro, Rh_local)
-
-    X, Y = base_child["X"], base_child["Y"]
+    S = ndi.gaussian_filter(ridge, 0.75)
     Xn, Yn = X + 0.5, Y + 0.5
     lith = native.fractal2d(Xn * 9.0, Yn * 9.0, seed + 4, wavelength=1.0, octaves=4 + oct_extra, hurst=0.88, mode="fbm")
     R = np.clip(Rh + 0.22 * lith, 0.0, 1.0)

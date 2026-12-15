@@ -173,8 +173,8 @@ def related(maps: Maps, ref: MapRef) -> Record:
     parent = first(
         maps.revision(
             """SELECT jsonb_build_object(
-                'mapId',r.parent_map_id,
-                'revision',coalesce(ph.revision,r.parent_revision)
+                'mapId',ph.map_id,
+                'revision',ph.revision
             )
             FROM map.revisions r LEFT JOIN map.heads ph ON ph.map_id=r.parent_map_id
             WHERE r.map_id=%s AND r.revision=%s""",

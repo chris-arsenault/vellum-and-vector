@@ -321,7 +321,6 @@ fn child_map_biomes_adapt_when_refined_terrain_rises_above_treeline() {
         forms: Arc::new(Landforms::default()),
         anchors: vec![],
         grades: vec![],
-        parent: None,
         ..Terrain::default()
     };
     let climate = |_: Point| Ok(site(14., 14., 1_000., 0.8, 0.2).air);

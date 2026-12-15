@@ -5,7 +5,8 @@ from typing import Final
 from pydantic import JsonValue
 
 from atlas.contracts import MapRef
-from atlas.gis.database import Maps, Record, first
+from atlas.gis.database import RECORD, Maps, Record, first
+from atlas.gis.layout import Descriptor
 
 REVISION: Final = """
 SELECT jsonb_build_object(
@@ -14,8 +15,8 @@ SELECT jsonb_build_object(
  'regionScale',jsonb_build_object('level',r.region_level,'nextArea',r.region_next_area,
     'subdivision',r.region_subdivision,'minimumWidth',r.region_minimum_width,'enabled',r.region_enabled),
  'bounds',r.bounds,'footprint',ST_AsGeoJSON(r.footprint,17)::jsonb,
- 'parent',CASE WHEN r.parent_map_id IS NOT NULL THEN
-    jsonb_build_object('mapId',r.parent_map_id,'revision',coalesce(ph.revision,r.parent_revision)) END,
+ 'parent',CASE WHEN ph.revision IS NOT NULL THEN
+    jsonb_build_object('mapId',r.parent_map_id,'revision',ph.revision) END,
  'state',CASE WHEN r.complete THEN 'complete' ELSE 'incomplete' END)
  || CASE WHEN r.real_scale IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('realScale',r.real_scale) END
  FROM map.revisions r LEFT JOIN map.heads ph ON ph.map_id=r.parent_map_id
@@ -80,9 +81,28 @@ FROM map.layers l CROSS JOIN vocab WHERE map_id=%s AND revision=%s ORDER BY l.or
 )
 
 
+def _float_real_scale(raw: Record) -> Record:
+    updated = dict(raw)
+    for key in ("acrossFlats", "feet"):
+        val = updated.get(key)
+        if isinstance(val, (int, float)) and not isinstance(val, bool):
+            updated[key] = float(val)
+    origin = updated.get("origin")
+    if isinstance(origin, list):
+        updated["origin"] = [
+            float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else v
+            for v in origin
+        ]
+    return updated
+
+
 def describe(maps: Maps, ref: MapRef) -> Record:
     maps.require(ref.map_id)
     result = first(maps.revision(REVISION, ref))
     result["spaces"] = list[JsonValue](maps.revision(SPACES, ref))
     result["layers"] = list[JsonValue](maps.revision(LAYERS, ref))
-    return result
+    typed = Descriptor.model_validate(result).model_dump(mode="json", exclude_unset=True)
+    real_scale = typed.get("realScale")
+    if isinstance(real_scale, dict):
+        typed["realScale"] = _float_real_scale(RECORD.validate_python(real_scale))
+    return typed

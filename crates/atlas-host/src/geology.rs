@@ -154,16 +154,7 @@ impl Draft {
         let Some(parent) = self.parent.clone() else {
             return Err(error("This map has no parent to refresh from"));
         };
-        let (live_ref, anc) = storage::reload_ancestor(root.clone(), &parent, self.frame)?;
-        if let Some(backing) = self.geology.backing.as_mut() {
-            let b = Arc::make_mut(backing);
-            b.parent_terrain = None;
-            b.parent_terrain_loader = Some(storage::terrain_loader_for(
-                root,
-                live_ref.clone(),
-                self.frame,
-            ));
-        }
+        let (live_ref, anc) = storage::reload_ancestor(root, parent.map_id, self.frame)?;
         self.parent = Some(live_ref);
         self.ancestor = Some(anc);
         Ok(())
@@ -855,9 +846,9 @@ impl Workspace {
                     }
                     d
                 } else if let Some(mut selection) = selection {
-                    selection.parent = atlas_generation_v2::store::ledger::live_parent(
+                    selection.parent = atlas_generation_v2::store::ledger::live_head(
                         root.clone(),
-                        &selection.parent,
+                        selection.parent.map_id,
                     )
                     .map_err(error)?;
                     let parent = store.frame(&selection.parent)?;
@@ -1648,13 +1639,13 @@ mod tests {
             (&world_ref, None, Bounds(0., 0., 6_000_000., 3_000_000.), 1),
             (
                 &country_ref,
-                Some(world_ref.clone()),
+                Some(world_ref.map_id),
                 Bounds(1_000_000., 1_000_000., 1_600_000., 1_600_000.),
                 2,
             ),
             (
                 &province_ref,
-                Some(country_ref.clone()),
+                Some(country_ref.map_id),
                 Bounds(1_200_000., 1_200_000., 1_300_000., 1_300_000.),
                 3,
             ),

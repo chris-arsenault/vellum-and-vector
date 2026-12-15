@@ -1,8 +1,8 @@
 //! Revision manifests, lazy product loading, and `ByteStore` persistence for [`Geology`].
 //!
 //! Each published revision stores:
-//! - A tiny [`RevisionManifest`] (`Document`) referencing `parent` and `prior` by [`MapRef`]
-//!   (never embedding parent `ancestor` copies or inline `prior` snapshots).
+//! - A tiny [`RevisionManifest`] (`Document`) referencing `parent` by living [`Id`] and `prior`
+//!   by [`MapRef`] (never embedding parent `ancestor` copies or inline `prior` snapshots).
 //! - Immutable, content-addressed product packs keyed by `(map_id, owner, revision_id)` so
 //!   unchanged products are reused across revisions without re-encoding or re-uploading.
 //! - One packed [`AdaptiveSurface`] (`<map_id>/surfaces/<revision>.avpk`) instead of loose tile files.
@@ -12,7 +12,6 @@ use super::{
 };
 use crate::{
     continents::Continents,
-    elevation::Terrain,
     geology::{Geology, Product, Settings},
     landforms::Landforms,
     stage::{Origin, Revision},
@@ -50,38 +49,28 @@ pub struct RevisionManifest {
     pub frame: Bounds,
     pub space: Id,
     pub world: Id,
-    pub parent: Option<MapRef>,
+    pub parent: Option<Id>,
     pub footprint: Option<RegionGeometry>,
     pub settings: Settings,
     pub checkpoint: Id,
     pub products: BTreeMap<String, StoredProduct>,
-    #[serde(default, rename = "parentInputs")]
+    #[serde(rename = "parentInputs")]
     pub parent_inputs: BTreeMap<String, Id>,
-    #[serde(default)]
     pub prior: Vec<PriorRef>,
     pub surface: Option<String>,
 }
-
-/// On-demand loader for parent terrain used only if `Elevation` faults in and requires one.
-pub type ParentTerrainLoader = Arc<dyn Fn() -> Result<Option<Arc<Terrain>>, String> + Send + Sync>;
 
 /// Lazy backing context attached to an opened [`Geology`] checkpoint.
 #[derive(Clone)]
 pub struct LazyBacking {
     pub store: Arc<dyn ByteStore>,
     pub slice_bounds: Option<Bounds>,
-    pub parent_terrain: Option<Arc<Terrain>>,
-    pub parent_terrain_loader: Option<ParentTerrainLoader>,
 }
 
 impl std::fmt::Debug for LazyBacking {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("LazyBacking")
             .field("slice_bounds", &self.slice_bounds)
-            .field(
-                "has_parent_terrain",
-                &(self.parent_terrain.is_some() || self.parent_terrain_loader.is_some()),
-            )
             .finish()
     }
 }
@@ -132,14 +121,17 @@ pub fn read_head(store: Arc<dyn ByteStore>, map_id: Id) -> Result<Option<MapRef>
     Ok(Some(head))
 }
 
-/// Resolve `parent` to the living head revision of `parent.map_id` when available in `store`.
-pub fn live_parent(store: Arc<dyn ByteStore>, parent: &MapRef) -> Result<MapRef, String> {
-    if let Some(head) = read_head(store.clone(), parent.map_id)? {
-        if available(store.as_ref(), &head)? {
-            return Ok(head);
-        }
+/// Resolve `map_id` to its living published head [`MapRef`] at `<map_id>/head.avpk`.
+pub fn live_head(store: Arc<dyn ByteStore>, map_id: Id) -> Result<MapRef, String> {
+    let head = read_head(store.clone(), map_id)?
+        .ok_or_else(|| format!("Missing head pointer for map {map_id}"))?;
+    if !available(store.as_ref(), &head)? {
+        return Err(format!(
+            "Missing manifest for head revision {} of map {map_id}",
+            head.revision
+        ));
     }
-    Ok(parent.clone())
+    Ok(head)
 }
 
 /// Garbage-collect superseded manifests, surfaces, product packs, and `.avpk.<family>` sidecars
@@ -203,19 +195,6 @@ pub fn open_lazy_geology(
     store: Arc<dyn ByteStore>,
     manifest: &RevisionManifest,
     slice_bounds: Option<Bounds>,
-    parent_terrain: Option<Arc<Terrain>>,
-) -> Geology {
-    open_lazy_geology_with_loader(store, manifest, slice_bounds, parent_terrain, None)
-}
-
-/// Build an unloaded lazy [`Geology`] handle with an optional deferred parent-terrain loader so
-/// opening a manifest never eagerly faults in parent or grandparent geology packs.
-pub fn open_lazy_geology_with_loader(
-    store: Arc<dyn ByteStore>,
-    manifest: &RevisionManifest,
-    slice_bounds: Option<Bounds>,
-    parent_terrain: Option<Arc<Terrain>>,
-    parent_terrain_loader: Option<ParentTerrainLoader>,
 ) -> Geology {
     Geology {
         id: manifest.checkpoint,
@@ -225,8 +204,6 @@ pub fn open_lazy_geology_with_loader(
         backing: Some(Arc::new(LazyBacking {
             store,
             slice_bounds,
-            parent_terrain,
-            parent_terrain_loader,
         })),
         derived: Default::default(),
     }
@@ -300,7 +277,6 @@ pub struct TerrainContext {
     pub continents: Arc<Continents>,
     pub structure: Arc<Structure>,
     pub forms: Arc<Landforms>,
-    pub parent: Option<Arc<Terrain>>,
     pub slice_bounds: Option<Bounds>,
 }
 

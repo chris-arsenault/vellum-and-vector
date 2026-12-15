@@ -376,7 +376,6 @@ fn ledger_reuses_unchanged_packs_and_loads_only_declared_reads() {
         forms: forms.clone(),
         anchors: vec![],
         grades: vec![],
-        parent: None,
         ..crate::elevation::Terrain::default()
     });
     let mut cand = g.branch();
@@ -421,7 +420,7 @@ fn ledger_reuses_unchanged_packs_and_loads_only_declared_reads() {
 
     // Opening lazily loads zero product packs; origin metadata works immediately.
     let m2 = ledger::read_manifest(store.clone(), &map_ref).unwrap();
-    let mut lazy = ledger::open_lazy_geology(store.clone(), &m2, None, None);
+    let mut lazy = ledger::open_lazy_geology(store.clone(), &m2, None);
     assert_eq!(lazy.loaded_count(), 0);
     assert_eq!(
         lazy.revision_id(WorldPast::ID),
@@ -885,13 +884,13 @@ fn living_head_and_bounded_gc_prune_superseded_packs_and_sidecars_safely() {
         published.push((r, prod_key, sidecar_key, surf_key));
     }
 
-    // Living head resolves old rev-1 reference to rev-6.
-    let stale_ref = published[0].0.clone();
+    // Living head resolves map_id directly to rev-6 and rejects unknown maps without head.avpk.
     let latest_ref = published[5].0.clone();
     assert_eq!(
-        ledger::live_parent(store.clone(), &stale_ref).unwrap(),
+        ledger::live_head(store.clone(), map_id).unwrap(),
         latest_ref
     );
+    assert!(ledger::live_head(store.clone(), Id::from_name("missing-map")).is_err());
 
     // Steps 1 and 2 (beyond head + MAX_PRIOR_REVISIONS=3) have manifests, packs, sidecars, and surfaces pruned.
     for (old_ref, prod, sidecar, surf) in &published[..2] {
@@ -982,7 +981,7 @@ fn inherited_unloaded_parent_products_persist_under_child_map_prefix() {
     ledger::write_manifest(store.as_ref(), &parent_ref, &parent_manifest).unwrap();
 
     // Open parent lazily (0 products loaded in memory!) and inherit `world-past` into child.
-    let lazy_parent = ledger::open_lazy_geology(store.clone(), &parent_manifest, None, None);
+    let lazy_parent = ledger::open_lazy_geology(store.clone(), &parent_manifest, None);
     assert_eq!(lazy_parent.loaded_count(), 0);
     let settings = Settings::default();
     let stage = Stage {
@@ -1020,7 +1019,7 @@ fn inherited_unloaded_parent_products_persist_under_child_map_prefix() {
         frame: Bounds(0., 0., 2_000., 2_000.),
         space: Id::from_name("space"),
         world: Id::from_name("world"),
-        parent: Some(parent_ref),
+        parent: Some(parent_id),
         footprint: None,
         settings,
         checkpoint: child_geo.id,
@@ -1029,7 +1028,7 @@ fn inherited_unloaded_parent_products_persist_under_child_map_prefix() {
         prior: vec![],
         surface: None,
     };
-    let mut reopened = ledger::open_lazy_geology(store.clone(), &child_manifest, None, None);
+    let mut reopened = ledger::open_lazy_geology(store.clone(), &child_manifest, None);
     reopened.ensure_loaded(WorldPast::ID).unwrap();
     assert_eq!(
         WorldPast::get(&reopened).unwrap().episodes[0].age_years,

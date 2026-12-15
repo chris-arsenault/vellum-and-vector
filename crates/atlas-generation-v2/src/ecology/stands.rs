@@ -1279,7 +1279,6 @@ mod tests {
             forms: Arc::new(Landforms::default()),
             anchors: vec![],
             grades: vec![],
-            parent: None,
             ..Terrain::default()
         };
         let farm_box = rectangle(Bounds(4_500., 0., 7_500., 12_000.));

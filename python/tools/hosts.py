@@ -14,6 +14,7 @@ from uuid import UUID
 
 import cbor2
 import jwt
+import psycopg
 
 from atlas.gis.database import RECORD, Database, Hosted, Lan, Maps, Record
 from atlas.gis.service import Reply
@@ -25,7 +26,7 @@ from atlas.hosts.generation import Generation
 from atlas.hosts.hosted import Gateway
 from atlas.hosts.identity import Identity
 from atlas.hosts.results import rows
-from atlas.hosts.schema import initialize
+from atlas.hosts.schema import checksum, initialize, migrations_dir
 from tests.worker import retries
 from tools.postgis import ROOT, database
 
@@ -229,7 +230,56 @@ def harness(gen: Generation, root: Path) -> None:
             thread.join()
 
 
+def migration_checks(db: Database, root: Path) -> None:
+    assert initialize(db) == 0
+    assert db.execute("SELECT to_regclass('map.schema_migrations')").fetchone() == (None,)
+    expected = [
+        (script.name, checksum(script.read_bytes()))
+        for script in sorted(migrations_dir().glob("*.sql"), key=lambda item: item.name)
+    ]
+    recorded = [
+        (row[0], row[1])
+        for row in db.execute(
+            "SELECT filename, checksum FROM schema_migrations ORDER BY filename"
+        ).fetchall()
+    ]
+    assert recorded == expected
+    tampered = root / "tampered_migrations"
+    tampered.mkdir()
+    for script in migrations_dir().glob("*.sql"):
+        (tampered / script.name).write_bytes(script.read_bytes())
+    (tampered / "001_map_schema.sql").write_bytes(b"-- modified applied migration\n")
+    try:
+        initialize(db, scripts=tampered)
+    except RuntimeError as exc:
+        assert "Checksum mismatch for 001_map_schema.sql" in str(exc)
+    else:
+        raise AssertionError("Expected checksum mismatch for edited applied migration")
+    failing = root / "failing_migrations"
+    failing.mkdir()
+    for script in migrations_dir().glob("*.sql"):
+        (failing / script.name).write_bytes(script.read_bytes())
+    (failing / "999_broken.sql").write_bytes(
+        b"CREATE TABLE map.broken_probe (id int);\nSELECT * FROM map.nonexistent_table;\n"
+    )
+    try:
+        initialize(db, scripts=failing)
+    except psycopg.Error:
+        pass
+    else:
+        raise AssertionError("Expected broken migration to fail")
+    assert db.execute("SELECT to_regclass('map.broken_probe')").fetchone() == (None,)
+    after = [
+        (row[0], row[1])
+        for row in db.execute(
+            "SELECT filename, checksum FROM schema_migrations ORDER BY filename"
+        ).fetchall()
+    ]
+    assert after == expected
+
+
 def local_checks(db: Database, root: Path) -> None:
+    migration_checks(db, root)
     settings = {
         "ATLAS_MAP_DATABASE_URL": f"postgresql://postgres@127.0.0.1:{db.info.port}/postgres",
         "ATLAS_MAP_ASSETS": str(root / "maps"),

@@ -16,6 +16,7 @@ from atlas.gis.database import Database, Hosted, Maps
 from atlas.gis.library import delete_map, find
 from atlas.gis.service import Reply, get_asset, request
 from atlas.gis.storage import Files
+from atlas.hosts.schema import initialize
 from tests.authoring import authoring
 from tests.publication import publication
 from tests.raster import fixture
@@ -66,28 +67,12 @@ def database(*, with_fixture: bool = True) -> Generator[Database]:
             ):
                 break
             sleep(0.25)
-        scripts = sorted((ROOT / "db/migrations").glob("*.sql"))
-        if with_fixture:
-            scripts.append(ROOT / "python/tests/published.sql")
-        run(
-            [
-                "docker",
-                "exec",
-                "-i",
-                container,
-                "psql",
-                "-v",
-                "ON_ERROR_STOP=1",
-                "-q",
-                "-U",
-                "postgres",
-            ],
-            input=b"\n".join(p.read_bytes() for p in scripts),
-            check=True,
-        )
         with Database.connect(
             host="127.0.0.1", port=port, user="postgres", dbname="postgres", autocommit=True
         ) as db:
+            initialize(db)
+            if with_fixture:
+                db.execute((ROOT / "python/tests/published.sql").read_bytes())
             yield db
     finally:
         run(["docker", "rm", "-f", container], check=True)

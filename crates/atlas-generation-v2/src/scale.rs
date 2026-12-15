@@ -36,7 +36,7 @@ pub const REGION_SUBDIVISION: f64 = 25.0;
 const WORLD_REFERENCE_AREA: f64 = 6e6 * 3e6;
 
 /// Observable localization length (`m`) on a Standard-quality reference continental world.
-const WORLD_OBSERVABLE_RESOLVE_M: f64 = 14_142.135623730951;
+const WORLD_OBSERVABLE_RESOLVE_M: f64 = 14_142.135_623_730_95;
 
 /// Continuous physical share of `sqrt(frame_area)` resolved on a Standard-quality regional or
 /// city map, independent of how many parent refinement hops led to the frame.

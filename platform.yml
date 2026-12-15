@@ -2,6 +2,7 @@ project: vellum-and-vector
 prefix: vellum-and-vector
 stack: [rust, typescript, terraform]
 rust_dir: .
+rust_artifacts: {}
 typescript_dir: frontend
 migrations: db/migrations
 # Browser scenarios remain available locally; CI uses the shared Rust/TypeScript job.

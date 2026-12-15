@@ -82,7 +82,6 @@ fn terrain() -> Terrain {
         forms: Arc::new(Landforms::default()),
         anchors: vec![],
         grades: vec![],
-        parent: None,
         ..Terrain::default()
     }
 }
@@ -224,7 +223,9 @@ fn region_recovers_an_exterior_ray_source_without_founding_a_new_locus() {
     let [x, y, _] = coordinates[0][3].coordinates();
     let mut t = (*parent).clone();
     t.frame = Bounds(x - 3000., y - 3000., x + 3000., y + 3000.);
-    t.parent = Some(parent);
+    t.world_frame = Some(parent.world_frame());
+    t.captured_parent =
+        Some(Terrain::capture_parent(&k, &parent, t.frame, true, &Default::default()).unwrap());
     let child = MagicSources::generate(&k, &t, 57, &c, Some(&original)).unwrap();
     assert!(child
         .records

@@ -40,7 +40,7 @@ class StateMachine:
 
 
 FIELDS: Final = """jsonb_build_object('jobId',job_id,'subject',subject,'mapId',map_id,
-    'parentMapId',parent_map_id,'parentRevision',parent_revision,'kind',kind,'status',status,
+    'parentMapId',parent_map_id,'kind',kind,'status',status,
     'stageThrough',stage_through,'targetThrough',target_through,'publishedMapId',published_map_id,
     'publishedRevision',published_revision,'executionArn',execution_arn,'request',request,
     'error',error,'attempt',attempt)"""
@@ -74,14 +74,13 @@ class Jobs:
                     self.maps.require(ref.map_id)
             record = first(
                 self.maps.records(
-                    """INSERT INTO map.jobs(job_id,subject,map_id,parent_map_id,parent_revision,kind,status,target_through,request)
-                VALUES (%s,%s,%s,%s,%s,%s,'queued',%s,%s) RETURNING """
+                    """INSERT INTO map.jobs(job_id,subject,map_id,parent_map_id,kind,status,target_through,request)
+                VALUES (%s,%s,%s,%s,%s,'queued',%s,%s) RETURNING """
                     + FIELDS,
                     identity,
                     self.subject,
                     target.map_id if target else None,
                     parent.map_id if parent else None,
-                    parent.revision if parent else None,
                     job.kind,
                     job.target_through or 0,
                     Jsonb(spec),

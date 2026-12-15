@@ -1463,7 +1463,6 @@ fn ridge_terrain(frame: Bounds, mountain_box: Bounds) -> crate::elevation::Terra
             height: 2_600.,
             feather: 24_000.,
         }],
-        parent: None,
         ..Terrain::default()
     }
 }

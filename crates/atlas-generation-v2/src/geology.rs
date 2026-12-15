@@ -278,25 +278,10 @@ impl Geology {
             self.ensure_loaded(LandmassTopology)?;
             self.ensure_loaded(GeologicalProvinces)?;
             self.ensure_loaded(LandformDefinitions)?;
-            let sidecar =
-                crate::store::products::geology_climate::parent_surface_key(&stored.pack.key);
-            let has_sidecar = backing.store.exists(&sidecar)?;
-            let parent = if has_sidecar {
-                None
-            } else {
-                match &backing.parent_terrain {
-                    Some(t) => Some(t.clone()),
-                    None => match &backing.parent_terrain_loader {
-                        Some(loader) => loader()?,
-                        None => None,
-                    },
-                }
-            };
             Some(crate::store::ledger::TerrainContext {
                 continents: self.land()?.clone(),
                 structure: self.rock()?.clone(),
                 forms: self.forms()?.clone(),
-                parent,
                 slice_bounds: backing.slice_bounds,
             })
         } else {
@@ -1085,7 +1070,6 @@ impl Stage<'_> {
                         .chain(pins.heights.iter().copied())
                         .collect(),
                     captured_parent,
-                    parent: None,
                 }))
             }
         })

@@ -5,7 +5,7 @@ from uuid import UUID
 
 from pydantic import BeforeValidator, Field, TypeAdapter
 
-from atlas.contracts import Contract, MapRef, decode_cbor, identifier
+from atlas.contracts import Contract, MapId, MapRef, decode_cbor, identifier
 from atlas.generation.packs import Pack, Store
 from atlas.generation.requests import Coasts, Geography, Landforms, LocalScale, Structure
 from atlas.gis.database import Record
@@ -90,13 +90,13 @@ class Manifest(Contract):
     frame: list[float] = Field(min_length=4, max_length=4)
     space: str
     world: str
-    parent: MapRef | None
+    parent: Annotated[MapId, BeforeValidator(identifier)] | None
     footprint: StoredValue
     settings: Settings
     checkpoint: Checkpoint
     products: dict[str, Product]
-    parent_inputs: dict[str, Id] = Field(default_factory=dict[str, Id])
-    prior: list[Prior] = Field(default_factory=list[Prior])
+    parent_inputs: dict[str, Id]
+    prior: list[Prior]
     surface: str | None
 
 
@@ -104,19 +104,19 @@ MANIFEST = TypeAdapter(Manifest)
 HEAD = TypeAdapter(MapRef)
 
 
-def live_head(store: Store, ref: MapRef) -> MapRef:
-    key = f"{ref.map_id}/head.avpk"
+def live_head(store: Store, map_id: MapId) -> MapRef:
+    key = f"{map_id}/head.avpk"
     if not store.exists(key):
-        return ref
+        raise LookupError(f"Missing map head {key}")
     document = Pack.open(store, key, 6)
     if len(document.spans) != 1:
         raise ValueError("Expected a map head document")
     resolved = decode_cbor(document.chunk(0), HEAD)
-    if resolved.map_id != ref.map_id:
+    if resolved.map_id != map_id:
         raise ValueError("Map head identity mismatch")
-    if store.exists(f"{resolved.map_id}/manifests/{resolved.revision}.avpk"):
-        return resolved
-    return ref
+    if not store.exists(f"{resolved.map_id}/manifests/{resolved.revision}.avpk"):
+        raise LookupError(f"Missing head manifest for map {map_id}")
+    return resolved
 
 
 def read(store: Store, ref: MapRef) -> Manifest:

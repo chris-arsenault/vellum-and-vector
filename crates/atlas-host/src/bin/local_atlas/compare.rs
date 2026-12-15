@@ -1,7 +1,7 @@
 //! Compare the geology that each accepted map actually published.
 use crate::{client::Server, report::features};
-use atlas_map::{HistoryEntry, MapRef};
-use serde_json::{json, Value};
+use atlas_map::{HistoryEntry, MapDescriptor, MapRef};
+use serde_json::json;
 use std::{
     collections::{BTreeMap, BTreeSet},
     io,
@@ -13,10 +13,8 @@ struct Inventory {
 }
 impl Inventory {
     fn read(server: &Server, reference: &MapRef) -> io::Result<Self> {
-        let map: Value = server.call("maps/read", &json!({"method":"open","args":[reference]}))?;
-        let primary_space = map["primarySpaceId"]
-            .as_str()
-            .ok_or_else(|| io::Error::other("maps/read open reply missing primarySpaceId"))?;
+        let map: MapDescriptor =
+            server.call("maps/read", &json!({"method":"open","args":[reference]}))?;
         let mut revisions = BTreeMap::new();
         let mut cursor = None;
         loop {
@@ -31,9 +29,15 @@ impl Inventory {
             }
         }
         let mut kinds = BTreeMap::new();
-        features(server, reference, primary_space, None, |f| {
-            *kinds.entry((f.layer_id, f.kind)).or_default() += 1;
-        })?;
+        features(
+            server,
+            reference,
+            &map.primary_space_id.to_string(),
+            None,
+            |f| {
+                *kinds.entry((f.layer_id, f.kind)).or_default() += 1;
+            },
+        )?;
         Ok(Self { revisions, kinds })
     }
 }
