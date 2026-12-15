@@ -1,5 +1,6 @@
 from collections.abc import Callable
 
+def process_seeds(seed: int, area: bytes, streams: list[tuple[str, int]]) -> list[int]: ...
 def noise_grid(
     seed: int,
     purpose: str,

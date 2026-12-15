@@ -6,8 +6,10 @@ from pathlib import Path
 from time import perf_counter
 
 from atlas.contracts import MapRef
-from atlas.generation.manifest import read
+from atlas.generation.geology import GEOLOGY, Inputs, select
+from atlas.generation.manifest import Manifest, read
 from atlas.generation.packs import Disk, Pack
+from atlas.generation.processes import Owner
 from atlas.gis.database import RECORD
 
 
@@ -24,11 +26,47 @@ class Measure:
         return result
 
 
+def verify_geology(manifest: Manifest, parent: Manifest | None) -> None:
+    settings = manifest.settings
+    current = {p.owner: manifest.products[p.owner] for p in GEOLOGY}
+    source = Inputs(
+        seed=settings.seed,
+        rolls=settings.rolls,
+        old_seed=None,
+        old_rolls=None,
+        local=settings.local.kind if settings.local else None,
+        parent={Owner(k): str(v.id) for k, v in parent.products.items()} if parent else None,
+        adopted_region=settings.instructions.adopted_region,
+        adopted_revision=str(settings.instructions.adopted_coasts.revision)
+        if settings.instructions.adopted_coasts
+        else None,
+        instructions={owner: product.origin.instructions for owner, product in current.items()},
+        base={},
+    )
+    plan = select(source)
+    for owner in plan.inherit:
+        assert parent and current[owner].id == parent.products[owner].id
+    for operation in plan.operations:
+        actual = current[operation.owner].origin
+        assert actual.strategy == operation.origin.strategy
+        if not actual.base:
+            assert actual.inputs == operation.origin.inputs + [
+                str(current[key].id) for key in operation.reads
+            ]
+    print(
+        "Inherited",
+        [str(key) for key in plan.inherit],
+        "selected",
+        [op.origin.strategy for op in plan.operations],
+    )
+
+
 def inspect(home: Path, folder: str) -> None:
     info = RECORD.validate_json((home / "maps" / folder / "map.json").read_bytes())
     ref: MapRef | None = MapRef.model_validate(info["reference"])
     store = Measure(Disk(home / "generation-resources" / ".geology"))
     seen: set[MapRef] = set()
+    child: Manifest | None = None
     while ref:
         if ref in seen:
             raise ValueError("Recursive map ancestry")
@@ -52,7 +90,12 @@ def inspect(home: Path, folder: str) -> None:
             length,
             "manifest bytes",
         )
+        if child:
+            verify_geology(child, manifest)
+        child = manifest
         ref = manifest.parent
+    if child:
+        verify_geology(child, None)
     print(
         store.reads, "reads", store.size, "bytes including indices and a surface chunk per revision"
     )

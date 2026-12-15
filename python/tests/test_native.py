@@ -54,6 +54,7 @@ def test_invalid_buffers() -> None:
 def test_installed_signatures(tmp_path: Path) -> None:
     stub = Path("native/atlas_native.pyi").read_text()
     functions = {
+        "process_seeds": atlas_native.process_seeds,
         "floor_shell": atlas_native.floor_shell,
         "mark_edit": atlas_native.mark_edit,
         "plan_edit": atlas_native.plan_edit,

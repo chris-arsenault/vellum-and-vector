@@ -18,6 +18,29 @@ fn vector(py: Python<'_>, data: PyBuffer<f64>) -> PyResult<Vec<f64>> {
     Ok(values)
 }
 
+/// Draw all owner streams for one candidate. A continental geology stream uses
+/// the world seed directly. Later groups also include the captured area identity.
+#[pyfunction]
+fn process_seeds(seed: i32, area: &[u8], streams: Vec<(String, u32)>) -> PyResult<Vec<u32>> {
+    if !matches!(area.len(), 0 | 16) || streams.iter().any(|(name, _)| name.is_empty()) {
+        return Err(PyValueError::new_err(
+            "Expected owner names and an optional area UUID",
+        ));
+    }
+    Ok(streams
+        .into_iter()
+        .map(|(purpose, roll)| {
+            let stream = Chance::named(seed, &purpose);
+            let stream = if area.is_empty() {
+                stream
+            } else {
+                stream.about(area)
+            };
+            stream.nth(roll as i32).seed() as u32
+        })
+        .collect())
+}
+
 #[pyfunction]
 fn noise_grid<'py>(
     py: Python<'py>,
@@ -97,6 +120,7 @@ fn structure_vocabulary() -> &'static str {
 #[pymodule]
 fn atlas_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("EditRejected", m.py().get_type::<vector::EditRejected>())?;
+    m.add_function(wrap_pyfunction!(process_seeds, m)?)?;
     m.add_function(wrap_pyfunction!(noise_grid, m)?)?;
     m.add_function(wrap_pyfunction!(profile_drops, m)?)?;
     m.add_function(wrap_pyfunction!(raster::raster_samples, m)?)?;
