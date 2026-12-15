@@ -159,6 +159,27 @@ fn standalone_refines_an_approach_into_accessible_farms_lots_buildings_and_servi
     assert_eq!(p.buildings.iter().map(Building::occupants).sum::<u64>(), 62);
     let works = run_works(&i, &a, &h, &p, 21, &Default::default()).unwrap();
     assert_supported_services(&works);
+    // Follow the public references used by the GIS reader after the draft is gone.
+    let roads = a.features();
+    let plots = h.features();
+    let buildings = p.features();
+    assert!(roads.iter().any(|road| road.layer == "roads"));
+    assert!(buildings.iter().any(|b| b.layer == "buildings"));
+    for b in &buildings {
+        assert!(plots.iter().any(|plot| {
+            plot.layer == "plots" && b.attributes["holding"] == serde_json::json!(plot.id)
+        }));
+    }
+    for site in works.features() {
+        assert_eq!(site.layer, "landmarks");
+        let premises = &site.attributes["premises"];
+        assert!(
+            premises.is_null()
+                || buildings
+                    .iter()
+                    .any(|b| *premises == serde_json::json!(b.id))
+        );
+    }
 }
 fn assert_supported_services(works: &LocalWorks) {
     assert!(!works.sites.is_empty());
