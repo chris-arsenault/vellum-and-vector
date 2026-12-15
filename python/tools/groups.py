@@ -45,11 +45,19 @@ def selection(parent: Descriptor, *, city: bool) -> Record:
 
 
 def generate(maps: Maps, packs: Disk, source: Record) -> Descriptor:
+    opened = perf_counter()
     session = Session(atlas_native.Drafts(), maps, packs)
     request: Record = {**source, "action": "start", "quality": "draft", "adaptive": 1}
     schedule = Schedule.resolve(packs, request)
     draft = Draft.model_validate(session.execute(request))
     assert draft.limit == schedule.limit == len(schedule.groups)
+    print(
+        "Opened",
+        schedule.local or "world",
+        round(perf_counter() - opened, 2),
+        "seconds",
+        flush=True,
+    )
     for through, name in enumerate(["Geology", *(group.name for group in schedule.groups)]):
         start = perf_counter()
         session.execute(
@@ -77,16 +85,25 @@ def generate(maps: Maps, packs: Disk, source: Record) -> Descriptor:
                 )
             )
         print(name, round(perf_counter() - start, 2), "seconds", flush=True)
+    publishing = perf_counter()
     result = MapRef.model_validate(
         session.execute(
             {"action": "publish", "candidate": str(draft.candidate), "name": "Stage groups"}
         )
     )
+    print("Publication", round(perf_counter() - publishing, 2), "seconds", flush=True)
     manifest = read(packs, result)
     assert manifest.settings.through == draft.limit and describe(maps, result)["layers"]
     seen = verify(manifest, read(packs, manifest.parent) if manifest.parent else None)
     assert seen == {owner for group in schedule.groups for owner in group.owners}
-    print("Published", len(seen), "later products and checked input revisions", flush=True)
+    print(
+        "Checked",
+        len(seen),
+        "later products and input revisions in",
+        round(perf_counter() - opened, 2),
+        "seconds overall",
+        flush=True,
+    )
 
     return Descriptor.model_validate(describe(maps, result))
 
