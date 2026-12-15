@@ -14,7 +14,7 @@ from atlas.contracts import Layers, MapRef, Open, decode_cbor
 from atlas.gis import assets, search, structures
 from atlas.gis import queries as q
 from atlas.gis import spatial as sp
-from atlas.gis.database import Maps
+from atlas.gis.database import Hosted, Maps
 from atlas.gis.description import describe
 from atlas.gis.editing import editing
 from atlas.gis.inspection import Inspect, inspect
@@ -166,6 +166,11 @@ def get_asset(maps: Maps, path: str, header: str | None, *, head: bool = False) 
                 return Reply(416, asset.media_type, b"", headers)
             headers["Content-Range"] = f"bytes {start}-{end}/{size}"
         length = end - start + 1
+        if head and isinstance(maps.access, Hosted):
+            headers.pop("Content-Range", None)
+            return Reply(200, asset.media_type, b"", {**headers, "Content-Length": str(size)})
+        if length > 512 * 1024 and (url := maps.storage.url(asset.location, 300)):
+            return Reply(307, asset.media_type, b"", {"Location": url, "Cache-Control": "no-store"})
         headers["Content-Length"] = str(length)
         body = b"" if head else asset.read(maps.storage, start, length)
         return Reply(206 if header is not None else 200, asset.media_type, body, headers)

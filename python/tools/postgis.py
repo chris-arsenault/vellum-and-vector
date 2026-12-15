@@ -66,9 +66,6 @@ def database(*, with_fixture: bool = True) -> Generator[Database]:
                 break
             sleep(0.25)
         scripts = sorted((ROOT / "db/migrations").glob("*.sql"))
-        scripts.extend(
-            sorted((ROOT / "crates/atlas-gis/src/postgres_maps/migration").glob("00[2-5]_*.sql"))
-        )
         if with_fixture:
             scripts.append(ROOT / "python/tests/published.sql")
         run(

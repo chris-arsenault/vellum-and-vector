@@ -25,7 +25,7 @@ class Storage(Protocol):
     def remove(self, name: str) -> None: ...
     def read(self, name: str, offset: int, length: int) -> bytes: ...
     def size(self, name: str) -> int: ...
-    def url(self, name: str) -> str | None: ...
+    def url(self, name: str, ttl: int = 900) -> str | None: ...
 
 
 @dataclass(frozen=True)
@@ -60,7 +60,7 @@ class Files:
             stream.seek(offset)
             return stream.read(length)
 
-    def url(self, name: str) -> None:
+    def url(self, name: str, ttl: int = 900) -> None:
         location(name)
 
 
@@ -98,9 +98,9 @@ class PrivateAssets:
         finally:
             stream.close()
 
-    def url(self, name: str) -> str:
+    def url(self, name: str, ttl: int = 900) -> str:
         return self.client.generate_presigned_url(
-            "get_object", Params={"Bucket": self.bucket, "Key": self.key(name)}, ExpiresIn=900
+            "get_object", Params={"Bucket": self.bucket, "Key": self.key(name)}, ExpiresIn=ttl
         )
 
 
@@ -131,8 +131,8 @@ class Staged:
     def size(self, name: str) -> int:
         return self.store.size(name)
 
-    def url(self, name: str) -> str | None:
-        return self.store.url(name)
+    def url(self, name: str, ttl: int = 900) -> str | None:
+        return self.store.url(name, ttl)
 
     def put(self, name: str, body: bytes, media_type: str) -> None:
         self.store.put(name, body, media_type)
