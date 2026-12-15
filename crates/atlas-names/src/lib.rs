@@ -13,6 +13,22 @@ use std::{
     sync::{LazyLock, OnceLock},
 };
 
+/// The naming vocabulary for a street or building added by a creator.
+pub fn work_name(culture: Option<&str>, work: &str, seed: &str) -> io::Result<String> {
+    let chosen = culture
+        .and_then(Culture::from_id)
+        .unwrap_or_else(|| Culture::KEYS[Random::new(seed).index(Culture::KEYS.len())]);
+    Names::atlas().generate(
+        chosen,
+        Request {
+            seed,
+            kind: "societyWork",
+            subkind: Some(work),
+            term: work,
+        },
+    )
+}
+
 /// A naming culture: a speech whose place names the atlas samples.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,

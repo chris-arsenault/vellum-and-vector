@@ -88,11 +88,16 @@ workflow waits for this check before building release artifacts.
 `make native-wheel` builds and installs the CPython extension into the same
 environment. `make check-python` runs it before type checking. Cargo tracks the
 native sources separately. Use `uv run --no-sync` from `python/` after the
-build so uv keeps the installed wheel. The two functions accept flat,
+build so uv keeps the installed wheel. The noise and profile kernels accept flat,
 contiguous, finite native doubles via `memoryview(array("d", ...))`. Inputs
 are copied before releasing the interpreter lock. The returned bytes own
 their storage. Read them with `memoryview(result).cast("d")`. Grid rows
 follow the y axis, columns the x axis. Profile queries use start/end pairs.
+
+The native extension shares the GEOS kernel, terrain codec and editing
+geometry with the Rust hosts. Terrain encoding takes a packed float32 grid.
+The wheel carries the PolyForm Noncommercial license for `atlas-names`.
+Linux builds use the locked Zig compiler to target glibc 2.34.
 
 Run `bash python/tools/check-wheel.sh` for offline execution inside Linux
 and Lambda Python images after Docker obtains them. Compare the same
@@ -110,3 +115,10 @@ loads published tables and fixtures without generation storage. It uses the
 existing TypeScript facades over HTTP. The Python service handles raw CBOR
 directly so the test exercises the same bytes a LAN or Lambda adapter receives.
 The test host injects a fixture subject. The deployed routes still use Rust.
+
+The PostGIS checks exercise versioned saves, incremental publication, stale
+and interrupted writers, job ownership, raster access and edit history.
+Run `make test-python-browser` for the real-scale authoring scenarios in
+Chromium. The Rust fixture builder exports the same supplied maps and assets
+used by the other browser tests. The Python host publishes them to disposable
+PostGIS and rolls back changes between scenarios. It serves only loopback.

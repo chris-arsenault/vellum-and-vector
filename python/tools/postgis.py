@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 @contextmanager
-def database() -> Generator[Database]:
+def database(*, with_fixture: bool = True) -> Generator[Database]:
     # Ephemeral loopback port, no password or deployed credentials.
     container = check_output(
         [
@@ -69,7 +69,8 @@ def database() -> Generator[Database]:
         scripts.extend(
             sorted((ROOT / "crates/atlas-gis/src/postgres_maps/migration").glob("00[2-5]_*.sql"))
         )
-        scripts.append(ROOT / "python/tests/published.sql")
+        if with_fixture:
+            scripts.append(ROOT / "python/tests/published.sql")
         run(
             [
                 "docker",

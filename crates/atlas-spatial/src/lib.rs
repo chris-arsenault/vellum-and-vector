@@ -1,4 +1,5 @@
 //! GEOS operations and spatial indices shared by the servers and Python.
+pub mod editing;
 pub mod geometry;
 mod geometry_bulk;
 mod geometry_sites;

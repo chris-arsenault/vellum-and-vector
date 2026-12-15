@@ -2,8 +2,8 @@
 //! building takes a name from its settlement's naming culture; then every street the change
 //! touches is renumbered and its buildings and plots readdressed, in the same undo step. A
 //! moved or new building fronts the street of the plot it stands in, else the nearest street.
-use super::{change::Scope, other, EditStore};
-use crate::map_store::FeatureQuery;
+use super::FeatureQuery;
+use super::{change::Scope, other, FeatureSource};
 use atlas_catalogue::Closed;
 use atlas_map::{
     authoring::{
@@ -37,8 +37,8 @@ impl TownNames for NoNames {
 const HOLDER_REACH: f64 = 100.0;
 
 /// What a town command reads: drawable surface features in the bounds, and every settlement.
-pub(super) fn around(
-    store: &dyn EditStore,
+pub fn around(
+    store: &dyn FeatureSource,
     map: &MapDescriptor,
     bounds: Bounds,
 ) -> io::Result<Vec<MapFeature>> {
@@ -60,7 +60,7 @@ pub(super) fn around(
 }
 
 /// Give unnamed new streets and buildings a name; the step's label names it too.
-pub(super) fn name(draft: &mut Draft, map_id: Id, names: &dyn TownNames) -> io::Result<()> {
+pub fn name(draft: &mut Draft, map_id: Id, names: &dyn TownNames) -> io::Result<()> {
     let existing: BTreeSet<Id> = draft.before.iter().map(|f| f.id).collect();
     let mut given = Vec::new();
     for feature in draft.after.iter_mut() {
@@ -104,7 +104,7 @@ fn keeper(building: &MapFeature) -> &'static str {
 }
 
 /// Readdress what the change moved, made or orphaned and renumber every street it touches.
-pub(super) fn complete(scope: &Scope<'_>, mut draft: Draft) -> io::Result<Draft> {
+pub fn complete(scope: &Scope<'_>, mut draft: Draft) -> io::Result<Draft> {
     let real = atlas_map::authoring::editable(scope.map).map_err(other)?;
     let mut town = Town {
         scope,

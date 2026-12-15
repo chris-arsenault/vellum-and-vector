@@ -6,6 +6,9 @@ publish.workspace = true
 
 [dependencies]
 atlas-map.workspace = true
+atlas-catalogue.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 geos = { version = "11", features = ["v3_11_0", "static"] }
 yoke = { version = "0.8", features = ["derive"] }
 rstar = "0.14"

@@ -1,26 +1,13 @@
 //! Names for the streets and buildings a creator adds to a town, from the same atlas naming
 //! vocabulary generation names a town's streets and households with. The map store asks for
 //! them; naming stays outside GIS storage.
-use atlas_catalogue::Closed;
 use atlas_gis::authoring::TownNames;
-use atlas_names::{random::Random, Culture, Names, Request};
 use std::io;
 
 pub struct AtlasNames;
 impl TownNames for AtlasNames {
     fn work(&self, culture: Option<&str>, work: &str, seed: &str) -> io::Result<String> {
-        let chosen = culture
-            .and_then(Culture::from_id)
-            .unwrap_or_else(|| Culture::KEYS[Random::new(seed).index(Culture::KEYS.len())]);
-        Names::atlas().generate(
-            chosen,
-            Request {
-                seed,
-                kind: "societyWork",
-                subkind: Some(work),
-                term: work,
-            },
-        )
+        atlas_names::work_name(culture, work, seed)
     }
 }
 

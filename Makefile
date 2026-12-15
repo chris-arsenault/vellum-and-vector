@@ -122,3 +122,8 @@ local-profile:
 .PHONY: test-python-gis
 test-python-gis: native-wheel
 	cd python && uv run --no-sync python -m tools.postgis
+
+.PHONY: test-python-browser
+test-python-browser: native-wheel
+	pnpm --dir frontend exec vite build --outDir .artifacts/test-postgis --mode browser
+	cd python && uv run --no-sync python -m tools.browser

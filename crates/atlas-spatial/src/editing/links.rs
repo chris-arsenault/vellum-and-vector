@@ -1,8 +1,8 @@
 //! A stair, ladder or trapdoor that goes (deleted, or with its level) lets go of the
 //! landings that led to it in the same step, so no link points at nothing and undo brings
 //! both ends back.
-use super::EditStore;
-use crate::map_store::FeatureQuery;
+use super::FeatureQuery;
+use super::FeatureSource;
 use atlas_map::{
     authoring::{family, unlinked, Draft},
     structure::is_connection,
@@ -10,8 +10,8 @@ use atlas_map::{
 };
 use std::io;
 
-pub(super) fn release(
-    store: &dyn EditStore,
+pub fn release(
+    store: &dyn FeatureSource,
     map: &MapDescriptor,
     draft: &mut Draft,
 ) -> io::Result<()> {

@@ -1,7 +1,7 @@
 //! A planned change completed against the map around it: footprints, the junctions a moved
 //! shape now makes, and the attached features that follow a moved or removed line.
-use super::{other, EditStore};
-use crate::map_store::FeatureQuery;
+use super::FeatureQuery;
+use super::{other, FeatureSource};
 use atlas_map::{
     authoring::{
         attach, crosses, editable, family, follow, footprint, is_junction, junctions, shape_of,
@@ -13,13 +13,13 @@ use atlas_map::{
 use std::{collections::BTreeSet, io};
 
 /// The store, map and geometry kernel one edit reads through.
-pub(super) struct Scope<'a> {
-    pub store: &'a dyn EditStore,
+pub struct Scope<'a> {
+    pub store: &'a dyn FeatureSource,
     pub map: &'a MapDescriptor,
     pub spatial: &'a dyn SpatialKernel,
 }
 
-pub(super) fn complete(scope: &Scope<'_>, mut draft: Draft) -> io::Result<Draft> {
+pub fn complete(scope: &Scope<'_>, mut draft: Draft) -> io::Result<Draft> {
     let tolerance = editable(scope.map).map_err(other)?.across_flats / 100.0;
     let planned = draft.after.len();
     for index in 0..planned {
@@ -242,7 +242,7 @@ fn ids(draft: &Draft) -> BTreeSet<atlas_map::Id> {
         .collect()
 }
 /// The descriptor after a change: one more edit, its creator layers and its kind counts.
-pub(super) fn descriptor(mut map: MapDescriptor, draft: &Draft) -> io::Result<MapDescriptor> {
+pub fn descriptor(mut map: MapDescriptor, draft: &Draft) -> io::Result<MapDescriptor> {
     let real = map
         .real_scale
         .as_mut()

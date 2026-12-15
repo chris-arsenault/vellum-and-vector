@@ -5,12 +5,16 @@ name = "atlas-native"
 version = "0.1.0"
 edition = "2021"
 publish = false
+license-file = "LICENSE.atlas-names"
 
 [lib]
 name = "atlas_native"
 crate-type = ["cdylib"]
 
 [dependencies]
+atlas-names = { path = "../../crates/atlas-names" }
+atlas-catalogue = { path = "../../crates/atlas-catalogue" }
+uuid = { version = "1", features = ["v4"] }
 ciborium = "0.2"
 atlas-spatial = { path = "../../crates/atlas-spatial" }
 serde_json = "1"

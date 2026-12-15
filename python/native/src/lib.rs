@@ -2,6 +2,7 @@
 mod authoring;
 mod raster;
 mod regions;
+mod vector;
 use atlas_chance::chance::Chance;
 use atlas_hpc::PrefixProfile;
 use pyo3::{buffer::PyBuffer, exceptions::PyValueError, prelude::*, types::PyBytes};
@@ -95,6 +96,7 @@ fn structure_vocabulary() -> &'static str {
 
 #[pymodule]
 fn atlas_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add("EditRejected", m.py().get_type::<vector::EditRejected>())?;
     m.add_function(wrap_pyfunction!(noise_grid, m)?)?;
     m.add_function(wrap_pyfunction!(profile_drops, m)?)?;
     m.add_function(wrap_pyfunction!(raster::raster_samples, m)?)?;
@@ -102,6 +104,9 @@ fn atlas_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(authoring::authoring_catalog, m)?)?;
     m.add_function(wrap_pyfunction!(authoring::paint_terrain, m)?)?;
     m.add_function(wrap_pyfunction!(authoring::restore_terrain, m)?)?;
+    m.add_function(wrap_pyfunction!(vector::floor_shell, m)?)?;
+    m.add_function(wrap_pyfunction!(vector::plan_edit, m)?)?;
+    m.add_function(wrap_pyfunction!(vector::mark_edit, m)?)?;
     m.add_function(wrap_pyfunction!(structure_vocabulary, m)?)?;
     m.add_function(wrap_pyfunction!(regions::check_regions, m)?)?;
     m.add_function(wrap_pyfunction!(regions::put_region, m)?)?;

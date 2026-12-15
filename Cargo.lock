@@ -279,9 +279,12 @@ dependencies = [
 name = "atlas-spatial"
 version = "0.1.0"
 dependencies = [
+ "atlas-catalogue",
  "atlas-map",
  "geos",
  "rstar",
+ "serde",
+ "serde_json",
  "yoke",
 ]
 

@@ -7,6 +7,7 @@ from urllib.parse import unquote
 
 import cbor2
 import psycopg
+from atlas_native import EditRejected
 from pydantic import Field, TypeAdapter
 
 from atlas.contracts import Layers, MapRef, Open, decode_cbor
@@ -17,6 +18,7 @@ from atlas.gis.database import Maps
 from atlas.gis.description import describe
 from atlas.gis.editing import editing
 from atlas.gis.inspection import Inspect, inspect
+from atlas.gis.inventory import index
 from atlas.gis.library import NAVIGATION, library, navigation
 from atlas.gis.navigation import Commit, commit
 from atlas.gis.regions import Choices, Draw, select
@@ -102,6 +104,8 @@ def dispatch(maps: Maps, path: str, body: bytes) -> bytes:
                     return cbor2.dumps(sp.areas(maps, *query.args))
                 case sp.SelectRegion():
                     return cbor2.dumps(sp.select_region(maps, *query.args))
+        case "/api/contexts":
+            return cbor2.dumps(index(maps, body))
         case "/api/maps/editing":
             return cbor2.dumps(editing(maps, body))
         case "/api/maps/library":
@@ -129,6 +133,8 @@ def request(maps: Maps, path: str, body: bytes) -> Reply:
         return error(403, "Map access is denied for this subject")
     except LookupError:
         return error(404, "Map was not found")
+    except EditRejected as exc:
+        return error(400, str(exc))
     except ValueError:
         return error(400, "Invalid map request")
     except (psycopg.Error, OSError):

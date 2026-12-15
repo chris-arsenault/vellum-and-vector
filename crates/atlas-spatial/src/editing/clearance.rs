@@ -2,8 +2,8 @@
 //! around it (`atlas_map::authoring::clearance`): a building keeps off water, ways, other
 //! buildings and plots but its own; a street keeps off buildings and crosses only water its
 //! settlement can bridge. A placed or moved building that would stand there is refused.
+use super::FeatureQuery;
 use super::{change::Scope, other};
-use crate::map_store::FeatureQuery;
 use atlas_catalogue::Closed;
 use atlas_map::{
     authoring::{building_clear, family, is_building, is_street, plot_under, street_clear, Draft},
@@ -17,7 +17,7 @@ use std::io;
 /// The families a building or street is checked against.
 const AROUND: [&str; 6] = ["rivers", "lakes", "oceans", "roads", "structures", "plots"];
 
-pub(super) fn check(scope: &Scope<'_>, draft: &Draft) -> io::Result<()> {
+pub fn check(scope: &Scope<'_>, draft: &Draft) -> io::Result<()> {
     for feature in draft.after.iter().filter(|f| moved(draft, f)) {
         if !(is_building(feature) || is_street(feature)) {
             continue;

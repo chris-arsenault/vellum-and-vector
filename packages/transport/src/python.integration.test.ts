@@ -288,3 +288,53 @@ test("creates and reopens authored ground across terrain edits and undo", async 
     editing.undoTerrain({ ...reference, mapId: reference.mapId.slice(0, -1) + "3" })
   ).rejects.toThrow(/denied/);
 }, 20000);
+
+test("records a coast, creator locks and branching undo history on the same map", async () => {
+  const editing = httpMapEditing(base);
+  const reader = httpMapReader(base);
+  const ref = await editing.newMap({ name: "Atoll", profile: "region", width: 1600, height: 100 });
+  const result = await editing.edit(ref, {
+    command: "create",
+    layerId: "vector:landmasses",
+    kind: "landmass",
+    name: "Shoal",
+    attributes: {},
+    creatorLayer: null,
+    geometry: {
+      type: "Polygon",
+      coordinates: [
+        [
+          [100, 10],
+          [500, 10],
+          [500, 85],
+          [100, 85],
+          [100, 10],
+        ],
+      ],
+    },
+  });
+  expect(result.created).toHaveLength(1);
+  const id = result.created[0];
+  const query = { spaceId: result.map.primarySpaceId, featureIds: [id] };
+  expect((await reader.features(ref, query)).items[0].name).toBe("Shoal");
+  expect((await editing.history(ref)).steps[0].label).toBeTruthy();
+  await editing.undo(ref);
+  expect((await reader.features(ref, query)).items).toHaveLength(0);
+  await editing.redo(ref);
+  const updated = await editing.edit(ref, {
+    command: "setAttributes",
+    ids: [id],
+    name: "Lagoon",
+    attributes: {},
+  });
+  expect((await reader.features(ref, query)).items[0].name).toBe("Lagoon");
+  await editing.undo(ref);
+  await editing.edit(ref, {
+    command: "lockLayer",
+    id: updated.map.realScale!.creatorLayers[0].id,
+    locked: true,
+  });
+  await expect(editing.edit(ref, { command: "delete", ids: [id] })).rejects.toThrow();
+  await expect(editing.redo(ref)).rejects.toThrow();
+  expect((await reader.features(ref, query)).items[0].name).toBe("Shoal");
+}, 20000);

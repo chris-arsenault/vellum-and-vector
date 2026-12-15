@@ -1,8 +1,8 @@
 //! Cave walls: drawing the first one opens the map's underground space, and every wall reads
 //! the rock and magic it cuts from the map's published rasters (ADR 0016), never from private
 //! generation resources.
-use super::{other, EditStore};
-use crate::{map_files::MapFiles, map_store::FeatureQuery, raster_values::MapRasters};
+use super::{other, FeatureQuery, FeatureSource};
+
 use atlas_map::{
     authoring::{context::wall_context, Draft, EditCommand},
     spatial::SpatialKernel,
@@ -15,13 +15,16 @@ use std::io;
 /// Readings along a wall stand at most this far apart, in metres; where the published
 /// rasters are finer than that, at half a pixel apart, so no pixel along the wall is missed.
 const READING_SPACING: f64 = 1.0;
+
+pub type RasterReader<'a> = dyn Fn(&[atlas_map::Position], &dyn Fn(&MapLayer) -> bool) -> io::Result<Vec<Vec<BandValue>>>
+    + 'a;
 /// How far from a wall, in hexes, a generated cave lends the wall its depth.
 const CAVE_REACH_HEXES: f64 = 10.0;
 
 /// The map a command plans against: a first cave wall opens the underground space, its wall
 /// layer and its hex grid, copied from the surface hexes.
-pub(super) fn opening(
-    store: &dyn EditStore,
+pub fn opening(
+    store: &dyn FeatureSource,
     map: MapDescriptor,
     command: &EditCommand,
 ) -> io::Result<(MapDescriptor, Vec<MapFeature>)> {
@@ -40,9 +43,9 @@ pub(super) fn opening(
 }
 /// Every wall the change draws, moves or sets at a new depth records the rock it now cuts
 /// and its special features.
-pub(super) fn read_walls(
-    store: &dyn EditStore,
-    files: &MapFiles,
+pub fn read_walls(
+    store: &dyn FeatureSource,
+    sample: &RasterReader<'_>,
     map: &MapDescriptor,
     draft: &mut Draft,
     spatial: &dyn SpatialKernel,
@@ -61,7 +64,7 @@ pub(super) fn read_walls(
             continue;
         }
         let depth = wall_depth(store, map, wall, spatial)?;
-        let readings = values_along(store, files, map, &wall.geometry, spatial)?;
+        let readings = values_along(sample, map, &wall.geometry, spatial)?;
         let context = wall_context(map, &readings, depth);
         let wall = &mut draft.after[index];
         wall.attributes.extend(context.attributes());
@@ -75,7 +78,7 @@ pub(super) fn read_walls(
 /// The depth below the ground a wall stands at: its own `depth` when the creator set one,
 /// else the depth of the nearest generated cave within reach; unknown otherwise.
 fn wall_depth(
-    store: &dyn EditStore,
+    store: &dyn FeatureSource,
     map: &MapDescriptor,
     wall: &MapFeature,
     spatial: &dyn SpatialKernel,
@@ -111,8 +114,7 @@ fn wall_depth(
 /// The rock and magic raster values under a wall, read at points along it from its start to
 /// its end, so the rock it meets comes in order.
 fn values_along(
-    store: &dyn EditStore,
-    files: &MapFiles,
+    sample: &RasterReader<'_>,
     map: &MapDescriptor,
     wall: &Geometry,
     spatial: &dyn SpatialKernel,
@@ -144,13 +146,12 @@ fn values_along(
         .max(1e-3);
     let length = spatial.length(wall).map_err(other)?;
     let count = (length / span).ceil().max(1.0) as usize;
-    let mut rasters = MapRasters::new(files);
-    (0..=count)
+    let points = (0..=count)
         .map(|k| {
-            let point = spatial
+            spatial
                 .line_at(wall, k as f64 / count as f64)
-                .map_err(other)?;
-            rasters.values(store, map, space, point, &ground)
+                .map_err(other)
         })
-        .collect()
+        .collect::<io::Result<Vec<_>>>()?;
+    sample(&points, &ground)
 }

@@ -1,5 +1,6 @@
 //! Static browser test fixture maps, published directly through `MapStore` and `atlas-publication`.
 //! No generation process runs.
+mod export;
 mod real_scale;
 mod records;
 mod server;
@@ -68,6 +69,10 @@ pub struct RasterSpec {
 }
 
 fn main() -> io::Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("export") {
+        let root = std::env::args().nth(2).expect("fixture directory");
+        return export::write(Path::new(&root));
+    }
     let root = std::env::temp_dir().join(format!("atlas-ui-fixture-{}", uuid::Uuid::new_v4()));
     fs::create_dir_all(root.join("map-assets"))?;
     let result = server::serve(&root);
@@ -78,6 +83,22 @@ fn main() -> io::Result<()> {
 fn build(root: &Path) -> io::Result<(MapStore, MapFiles, Value)> {
     let mut maps = MapStore::open_database(Rc::new(Database::open(root.join("maps.sqlite"))?))?;
     let files = MapFiles::new(root.join("map-assets"));
+    let (references, saved) = supply(&mut maps, &files)?;
+    for saved in &saved {
+        maps.save(
+            SaveRequest {
+                reference: saved.clone(),
+                expected_version: None,
+                navigation: maps.access().read_navigation(saved)?,
+                settings: Default::default(),
+            },
+            "2026-11-14T00:00:00Z".into(),
+        )?;
+    }
+    Ok((maps, files, references))
+}
+
+fn supply(maps: &mut dyn Publisher, files: &MapFiles) -> io::Result<(Value, Vec<MapRef>)> {
     let spatial = NativeGeos::new(1e-6).map_err(io::Error::other)?;
 
     let world_space = fixed(WORLD_ID);
@@ -99,26 +120,26 @@ fn build(root: &Path) -> io::Result<(MapStore, MapFiles, Value)> {
     };
 
     publish_spec(
-        &mut maps,
-        &files,
+        maps,
+        files,
         &spatial,
         records::island_spec(world_space, island_ref.clone()),
     )?;
     publish_spec(
-        &mut maps,
-        &files,
+        maps,
+        files,
         &spatial,
         records::coastal_spec(world_space, coastal_ref.clone(), island_ref.clone()),
     )?;
     publish_spec(
-        &mut maps,
-        &files,
+        maps,
+        files,
         &spatial,
         real_scale::glen_spec(world_space, glen_ref.clone(), island_ref.clone(), &spatial)?,
     )?;
     publish_spec(
-        &mut maps,
-        &files,
+        maps,
+        files,
         &spatial,
         town::village_spec(
             world_space,
@@ -128,21 +149,9 @@ fn build(root: &Path) -> io::Result<(MapStore, MapFiles, Value)> {
         )?,
     )?;
 
-    for saved in [&island_ref, &glen_ref, &village_ref] {
-        maps.save(
-            SaveRequest {
-                reference: saved.clone(),
-                expected_version: None,
-                navigation: maps.access().read_navigation(saved)?,
-                settings: Default::default(),
-            },
-            "2026-11-14T00:00:00Z".into(),
-        )?;
-    }
     Ok((
-        maps,
-        files,
-        json!({"reference": island_ref,"child":coastal_ref}),
+        json!({"reference":island_ref,"child":coastal_ref}),
+        vec![island_ref, glen_ref, village_ref],
     ))
 }
 
@@ -452,7 +461,7 @@ fn classify_features(
 }
 
 fn publish_spec(
-    store: &mut MapStore,
+    store: &mut dyn Publisher,
     files: &MapFiles,
     _spatial: &NativeGeos,
     mut spec: MapSpec,

@@ -5,12 +5,8 @@
 //! An authored map keeps its id and revision. An edit rewrites the features it touched, the
 //! features attached to them by snapped junctions and the hexes their old or new ground
 //! covers, and records the step so undo and redo write the other side through the same path.
-mod caves;
-mod change;
-mod clearance;
-mod links;
-mod marks;
-mod town;
+use atlas_spatial::editing::caves;
+use atlas_spatial::editing::{change, clearance, links, marks, town, FeatureSource};
 pub use town::{NoNames, TownNames};
 
 use crate::map_files::MapFiles;
@@ -69,22 +65,34 @@ impl dyn EditStore + '_ {
             .geometry()
             .spatial(space(&map, map.primary_space_id)?.precision)?;
         let before = atlas_map::authoring::SpaceLayout::of(&map);
-        let (map, cave_hexes) = caves::opening(self, map, command)?;
+        let (map, cave_hexes) = caves::opening(&self, map, command)?;
         let targets = self.targets(&map, command)?;
         // An authored feature takes a fresh random identity.
         let mut ids = || Id::from_bytes(*uuid::Uuid::new_v4().as_bytes());
         let mut draft = plan(&map, command, &targets, &mut ids, spatial.as_ref()).map_err(other)?;
         town::name(&mut draft, map.reference.map_id, names)?;
         let scope = change::Scope {
-            store: self,
+            store: &self,
             map: &map,
             spatial: spatial.as_ref(),
         };
         let mut draft = change::complete(&scope, draft)?;
         draft = town::complete(&scope, draft)?;
         clearance::check(&scope, &draft)?;
-        links::release(self, &map, &mut draft)?;
-        caves::read_walls(self, files, &map, &mut draft, spatial.as_ref())?;
+        links::release(&self, &map, &mut draft)?;
+        caves::read_walls(
+            &self,
+            &|points, ground| {
+                let mut rasters = crate::raster_values::MapRasters::new(files);
+                points
+                    .iter()
+                    .map(|p| rasters.values(self, &map, map.primary_space_id, *p, ground))
+                    .collect()
+            },
+            &map,
+            &mut draft,
+            spatial.as_ref(),
+        )?;
         // An underground space the change opened, with its layers and hexes, is part of the
         // step, so undoing the first cave wall closes it again.
         let opened: Vec<Id> = cave_hexes.iter().map(|hex| hex.id).collect();
@@ -222,7 +230,7 @@ impl dyn EditStore + '_ {
         step: StepWrite<'_>,
         spatial: &dyn atlas_map::spatial::SpatialKernel,
     ) -> io::Result<EditOutcome> {
-        let hexes = marks::remarked(self, &map, &draft, spatial)?;
+        let hexes = marks::remarked(&self, &map, &draft, spatial)?;
         let next = change::descriptor(map, &draft)?;
         let mut removed: Vec<Id> = draft
             .before
@@ -268,37 +276,7 @@ impl dyn EditStore + '_ {
         })
     }
     fn targets(&self, map: &MapDescriptor, command: &EditCommand) -> io::Result<Vec<MapFeature>> {
-        use atlas_map::authoring::EditTargets;
-        let query = match command.targets() {
-            EditTargets::Nothing => return Ok(Vec::new()),
-            // Generated places outside the drawable layers are not edited. Hexes are read so
-            // that planning can take their ground or cover class and refuse every other edit.
-            EditTargets::Ids(ids) => FeatureQuery {
-                feature_ids: Some(ids),
-                layer_ids: Some(authorable(map).into_iter().chain(hex_layers(map)).collect()),
-                ..Default::default()
-            },
-            EditTargets::Authorable => FeatureQuery {
-                layer_ids: Some(authorable(map)),
-                ..Default::default()
-            },
-            EditTargets::Around(bounds) => return town::around(self, map, bounds),
-            EditTargets::Space(space_id) => FeatureQuery {
-                space_id,
-                ..Default::default()
-            },
-            EditTargets::Family(family) => FeatureQuery {
-                layer_ids: Some(
-                    map.layers
-                        .iter()
-                        .filter(|layer| atlas_map::authoring::family(&layer.id) == family)
-                        .map(|layer| layer.id.clone())
-                        .collect(),
-                ),
-                ..Default::default()
-            },
-        };
-        let mut found = self.all(map, query)?;
+        let mut found = atlas_spatial::editing::targets(&self, map, command)?;
         found.extend(self.foreign_target(map, command)?);
         Ok(found)
     }
@@ -396,21 +374,12 @@ pub fn refuse_authored(current: &MapDescriptor) -> io::Result<()> {
     }
     Ok(())
 }
-/// Published layers whose features a creator edits.
-fn authorable(map: &MapDescriptor) -> Vec<String> {
-    map.layers
-        .iter()
-        .filter(|layer| atlas_map::authoring::shape_of(&layer.id).is_some())
-        .map(|layer| layer.id.clone())
-        .collect()
-}
-/// The map's hex grids: the surface's and, under it, the caves'.
-fn hex_layers(map: &MapDescriptor) -> impl Iterator<Item = String> + '_ {
-    map.layers
-        .iter()
-        .filter(|layer| atlas_map::authoring::is_hex_layer(&layer.id))
-        .map(|layer| layer.id.clone())
-}
 fn other(error: impl std::fmt::Display) -> io::Error {
     io::Error::other(error.to_string())
+}
+
+impl FeatureSource for &(dyn EditStore + '_) {
+    fn all(&self, map: &MapDescriptor, query: FeatureQuery) -> io::Result<Vec<MapFeature>> {
+        <dyn EditStore>::all(*self, map, query)
+    }
 }

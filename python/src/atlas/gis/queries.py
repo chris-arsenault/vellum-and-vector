@@ -3,7 +3,7 @@
 from typing import Annotated, Final, Literal
 from uuid import UUID
 
-from pydantic import BeforeValidator, Field
+from pydantic import BeforeValidator, Field, field_validator
 
 from atlas.contracts import Contract, MapRef, arguments, identifier, optional
 from atlas.gis.database import NIL, PAGE, RECORD, Maps, Record, first, page
@@ -58,6 +58,20 @@ class FeatureQuery(Contract):
     cursor: Identity | None = None
     footprints: bool = False
     text: str | None = None
+
+    @field_validator(
+        "bounds",
+        "geometry",
+        "layer_ids",
+        "type_ids",
+        "feature_ids",
+        "cursor",
+        "text",
+        mode="before",
+    )
+    @classmethod
+    def unset_filter(cls, value: object) -> object:
+        return optional(value)
 
 
 class Features(Contract):

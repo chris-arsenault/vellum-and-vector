@@ -1,7 +1,7 @@
 use super::{codec, description::key, MapStore};
 use crate::sql::{column, Row, Value};
 use atlas_map::{
-    spatial::Predicate, Bounds, Geometry, HistoryEntry, Id, MapEntity, MapFeature, MapRef,
+    spatial::Predicate, Bounds, HistoryEntry, Id, MapEntity, MapFeature, MapRef,
     PublishedAsset,
 };
 use serde::{Deserialize, Serialize};
@@ -9,21 +9,7 @@ use std::{collections::BTreeSet, io};
 
 pub(super) const PAGE_SIZE: usize = 256;
 pub(super) const WINDOW: &str = "b.max_x>=? AND b.min_x<=? AND b.max_y>=? AND b.min_y<=?";
-#[derive(Clone, Default, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FeatureQuery {
-    pub space_id: Id,
-    pub bounds: Option<Bounds>,
-    pub geometry: Option<Geometry>,
-    pub feature_ids: Option<Vec<Id>>,
-    pub layer_ids: Option<Vec<String>>,
-    pub type_ids: Option<Vec<String>>,
-    pub text: Option<String>,
-    pub cursor: Option<Id>,
-    /// Bounds meet a feature's footprint as well as its geometry, as hex marks do.
-    #[serde(default)]
-    pub footprints: bool,
-}
+pub use atlas_spatial::editing::FeatureQuery;
 #[derive(Serialize, Deserialize)]
 pub struct Page<T> {
     pub items: Vec<T>,

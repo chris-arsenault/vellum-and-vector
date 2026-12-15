@@ -1,0 +1,219 @@
+//! Map-local geometry planning. Database access and history remain on the calling host.
+use atlas_map::{
+    authoring::{self, Draft, EditCommand, EditRecord, EditSide, SpaceLayout},
+    Id, MapDescriptor, MapFeature,
+};
+use atlas_spatial::{
+    editing::{self, caves, change, clearance, links, marks, town, FeatureQuery, FeatureSource},
+    geometry::NativeGeos,
+};
+use pyo3::{exceptions::PyValueError, prelude::*};
+use serde::{de::DeserializeOwned, Serialize};
+use std::io;
+
+fn invalid(e: impl std::fmt::Display) -> PyErr {
+    PyValueError::new_err(e.to_string())
+}
+fn parse<T: DeserializeOwned>(raw: &str) -> PyResult<T> {
+    serde_json::from_str(raw).map_err(invalid)
+}
+fn dump(value: &impl Serialize) -> PyResult<String> {
+    serde_json::to_string(value).map_err(invalid)
+}
+struct Source(Py<PyAny>);
+impl Source {
+    fn call<T: DeserializeOwned>(&self, query: &impl Serialize) -> io::Result<T> {
+        let arg = serde_json::to_string(query)?;
+        let result = Python::attach(|py| self.0.call1(py, (arg,))?.extract::<String>(py))
+            .map_err(io::Error::other)?;
+        Ok(serde_json::from_str(&result)?)
+    }
+}
+impl FeatureSource for Source {
+    fn all(&self, _: &MapDescriptor, query: FeatureQuery) -> io::Result<Vec<MapFeature>> {
+        self.call(&query)
+    }
+}
+struct Names;
+impl town::TownNames for Names {
+    fn work(&self, culture: Option<&str>, work: &str, seed: &str) -> io::Result<String> {
+        atlas_names::work_name(culture, work, seed)
+    }
+}
+fn kernel(map: &MapDescriptor) -> PyResult<NativeGeos> {
+    let space = map
+        .spaces
+        .iter()
+        .find(|s| s.id == map.primary_space_id)
+        .ok_or_else(|| invalid("No primary space"))?;
+    NativeGeos::new(space.precision).map_err(invalid)
+}
+
+#[pyfunction]
+pub fn plan_edit(
+    py: Python<'_>,
+    descriptor: &str,
+    command: &str,
+    query: Py<PyAny>,
+    sample: Py<PyAny>,
+    external: &str,
+) -> PyResult<String> {
+    py.detach(|| {
+        let source = Source(query);
+        let rasters = Source(sample);
+        let map: MapDescriptor = parse(descriptor)?;
+        let command: EditCommand = parse(command)?;
+        let spatial = kernel(&map)?;
+        let before = SpaceLayout::of(&map);
+        let (map, hexes) = caves::opening(&source, map, &command).map_err(invalid)?;
+        let mut targets = editing::targets(&source, &map, &command).map_err(invalid)?;
+        targets.extend(parse::<Option<MapFeature>>(external)?);
+        let mut draft = authoring::plan(
+            &map,
+            &command,
+            &targets,
+            &mut || Id::from_bytes(*uuid::Uuid::new_v4().as_bytes()),
+            &spatial,
+        )
+        .map_err(EditRejected::new_err)?;
+        town::name(&mut draft, map.reference.map_id, &Names).map_err(invalid)?;
+        let scope = change::Scope {
+            store: &source,
+            map: &map,
+            spatial: &spatial,
+        };
+        let draft = change::complete(&scope, draft).map_err(invalid)?;
+        let mut draft = town::complete(&scope, draft).map_err(invalid)?;
+        clearance::check(&scope, &draft).map_err(invalid)?;
+        links::release(&source, &map, &mut draft).map_err(invalid)?;
+        caves::read_walls(
+            &source,
+            &|points, ground| {
+                let layers: Vec<_> = map
+                    .layers
+                    .iter()
+                    .filter(|layer| ground(layer))
+                    .map(|l| &l.id)
+                    .collect();
+                rasters.call(&(points, layers))
+            },
+            &map,
+            &mut draft,
+            &spatial,
+        )
+        .map_err(invalid)?;
+        if before.layers.len() != map.layers.len() {
+            draft.spaces = Some(SpaceLayout::of(&map));
+            draft.after.extend(hexes);
+        }
+        let original = authoring::editable(&map).map_err(invalid)?;
+        dump(&EditRecord {
+            label: draft.label,
+            before: EditSide {
+                features: draft.before,
+                layers: draft
+                    .layers
+                    .as_ref()
+                    .map(|_| original.creator_layers.clone()),
+                spaces: draft.spaces.as_ref().map(|_| before),
+            },
+            after: EditSide {
+                features: draft.after,
+                layers: draft.layers,
+                spaces: draft.spaces,
+            },
+        })
+    })
+}
+
+#[pyfunction]
+pub fn mark_edit(
+    py: Python<'_>,
+    descriptor: &str,
+    record: &str,
+    query: Py<PyAny>,
+    replay: bool,
+) -> PyResult<String> {
+    py.detach(|| {
+        let source = Source(query);
+        let map: MapDescriptor = parse(descriptor)?;
+        let change: EditRecord = parse(record)?;
+        let draft = Draft {
+            label: change.label,
+            before: change.before.features,
+            after: change.after.features,
+            layers: change.after.layers,
+            spaces: change.after.spaces,
+        };
+        if replay {
+            let real = authoring::editable(&map).map_err(invalid)?;
+            for f in draft.before.iter().chain(&draft.after) {
+                if draft.spaces.as_ref().is_none_or(|layout| {
+                    layout.layers.iter().any(|l| l.id == f.layer_id)
+                        && map.layers.iter().any(|l| l.id == f.layer_id)
+                }) && authoring::in_locked_layer(f, real)
+                {
+                    return Err(EditRejected::new_err("Unlock the feature's layer first"));
+                }
+            }
+        }
+        let remarked = marks::remarked(&source, &map, &draft, &kernel(&map)?).map_err(invalid)?;
+        let hexes: Vec<_> = draft
+            .after
+            .iter()
+            .filter(|f| authoring::is_hex_layer(&f.layer_id))
+            .map(|f| f.id)
+            .collect();
+        dump(&(remarked, hexes))
+    })
+}
+
+#[pyfunction]
+pub fn floor_shell(
+    py: Python<'_>,
+    parent: &str,
+    building: &str,
+    street: &str,
+    reference: &str,
+) -> PyResult<String> {
+    use atlas_catalogue::Closed;
+    use atlas_map::{
+        structure::{shell, HexChoice, ShellRequest},
+        MapRef,
+    };
+    use atlas_publication::HexSize;
+    py.detach(|| {
+        let map: MapDescriptor = parse(parent)?;
+        let building: MapFeature = parse(building)?;
+        let street: Option<MapFeature> = parse(street)?;
+        let reference: MapRef = parse(reference)?;
+        let hex: HexSize = serde_json::from_value(serde_json::json!(
+            atlas_map::structure::vocabulary().shell.hex_size
+        ))
+        .map_err(invalid)?;
+        let request = ShellRequest {
+            parent: &map,
+            building: &building,
+            street: street.as_ref(),
+            asset_id: format!("{}:shell", reference.map_id),
+            reference,
+            hex: HexChoice {
+                label: hex.item().entry.name.into(),
+                across_flats: hex.item().across_flats,
+                feet: hex.item().feet,
+            },
+        };
+        let space = map
+            .spaces
+            .iter()
+            .find(|s| s.id == building.space_id)
+            .ok_or_else(|| invalid("No building space"))?;
+        let built = shell(
+            &request,
+            &NativeGeos::new(space.precision).map_err(invalid)?,
+        )
+        .map_err(invalid)?;
+        dump(&(built.map, built.features))
+    })
+}
+pyo3::create_exception!(atlas_native, EditRejected, PyValueError);

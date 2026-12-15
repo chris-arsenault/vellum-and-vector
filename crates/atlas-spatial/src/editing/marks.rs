@@ -1,7 +1,7 @@
 //! Hexes take their play marks from the shapes over them; an edit re-marks every hex the
 //! changed shapes covered before or cover now, from all the shapes over those hexes.
-use super::{other, EditStore};
-use crate::map_store::FeatureQuery;
+use super::FeatureQuery;
+use super::{other, FeatureSource};
 use atlas_map::{
     authoring::{editable, is_hex_layer, Draft},
     hexes::{fill, mark_of, mark_shape, marks, Hex, MarkSource},
@@ -16,8 +16,8 @@ use std::io;
 /// Each located space keeps its own hex grid (the surface, the caves, each level of a
 /// building), so a changed shape re-marks the hexes of its own space only. A space the
 /// change removes, or whose hexes it removes, has nothing left to re-mark.
-pub(super) fn remarked(
-    store: &dyn EditStore,
+pub fn remarked(
+    store: &dyn FeatureSource,
     map: &MapDescriptor,
     draft: &Draft,
     spatial: &dyn SpatialKernel,
@@ -47,7 +47,7 @@ pub(super) fn remarked(
     Ok(all)
 }
 fn remarked_in(
-    store: &dyn EditStore,
+    store: &dyn FeatureSource,
     map: &MapDescriptor,
     layers: &[atlas_map::MapLayer],
     draft: &Draft,
