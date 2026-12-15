@@ -163,66 +163,169 @@ pub struct CoastContext<'a> {
     pub causes: &'a dyn CoastCauses,
 }
 
+/// Blended physical generator weights and shore orientation around a coastal point.
+#[derive(Clone, Copy, Debug)]
+pub struct ShoreMargin {
+    pub lowland: f64,
+    pub cliff: f64,
+    pub fjord: f64,
+    pub skerry: f64,
+    pub ria: f64,
+    pub dalmatian: f64,
+    pub barrier: f64,
+    pub reef: f64,
+    pub breach: f64,
+    pub tangent_rad: f64,
+}
+
+impl Default for ShoreMargin {
+    fn default() -> Self {
+        Self {
+            lowland: 1.0,
+            cliff: 0.0,
+            fjord: 0.0,
+            skerry: 0.0,
+            ria: 0.0,
+            dalmatian: 0.0,
+            barrier: 0.0,
+            reef: 0.0,
+            breach: 0.0,
+            tangent_rad: 0.0,
+        }
+    }
+}
+
 /// The reaches of a set of landmasses, indexed to find the form a point's shore takes.
 pub struct ShoreForms {
     index: LineIndex,
     lowland: Vec<f64>,
+    forms: Vec<CoastForm>,
+    strike_2x: Vec<[f64; 2]>,
 }
 impl ShoreForms {
     pub fn of(land: &Continents) -> Self {
         let reaches: Vec<&CoastReach> = land.land.iter().flat_map(|m| &m.reaches).collect();
         let mut lines = Vec::new();
+        let mut strike_2x = Vec::with_capacity(reaches.len());
         for (owner, r) in reaches.iter().enumerate() {
             let tag = Id(owner as u128);
+            let mut c2_acc = 0.0_f64;
+            let mut s2_acc = 0.0_f64;
             for w in r.course.windows(2) {
-                if (w[0][0] - w[1][0]).abs() + (w[0][1] - w[1][1]).abs() > 1e-6 {
+                let dx = w[1][0] - w[0][0];
+                let dy = w[1][1] - w[0][1];
+                let len = dx.hypot(dy);
+                if len > 1e-6 {
                     lines.push((tag, w[0], w[1]));
+                    let ang2 = 2.0 * dy.atan2(dx);
+                    c2_acc += len * ang2.cos();
+                    s2_acc += len * ang2.sin();
                 }
+            }
+            let norm = c2_acc.hypot(s2_acc);
+            if norm > 1e-6 {
+                strike_2x.push([c2_acc / norm, s2_acc / norm]);
+            } else {
+                strike_2x.push([1.0, 0.0]);
             }
         }
         Self {
             index: LineIndex::new(lines),
             lowland: reaches.iter().map(|r| r.form.item().lowland).collect(),
+            forms: reaches.iter().map(|r| r.form).collect(),
+            strike_2x,
         }
     }
     /// How far the lowland ramp of the shore near `p` reaches, smoothly blended across
     /// neighbouring reaches so transitions between cliffed/fjord shores and coastal plains
     /// never cast razor-sharp Voronoi bisector seams inland.
     pub fn lowland(&self, p: Point, start: f64, reach: f64) -> f64 {
+        self.margin_at(p, start, reach).lowland
+    }
+
+    /// Smoothly blended physical coastal-generator shares and shoreline tangent around `p`.
+    pub fn margin_at(&self, p: Point, start: f64, reach: f64) -> ShoreMargin {
         if self.lowland.is_empty() {
-            return 1.;
+            return ShoreMargin::default();
         }
         let Some((nearest_id, d0)) = self.index.nearest(p) else {
-            return 1.;
+            return ShoreMargin::default();
         };
         if d0 > reach {
-            return 1.;
+            return ShoreMargin::default();
         }
         let blend_r = (d0 * 1.55 + 0.38 * start).min(reach).max(d0 + 1.);
         let span_d = (blend_r - d0).max(1.);
-        let mut num = 0.0_f64;
+        let mut out = ShoreMargin {
+            lowland: 0.0,
+            ..ShoreMargin::default()
+        };
         let mut den = 0.0_f64;
+        let mut c2 = 0.0_f64;
+        let mut s2 = 0.0_f64;
+
+        let mut accum = |idx: usize, w: f64| {
+            out.lowland += w * self.lowland[idx];
+            let [sc, ss] = self.strike_2x[idx];
+            c2 += w * sc;
+            s2 += w * ss;
+            match self.forms[idx] {
+                CoastForm::Cliffed | CoastForm::Crystalline => out.cliff += w,
+                CoastForm::HeadlandAndBay | CoastForm::SteamFractured => {
+                    out.cliff += 0.55 * w;
+                    out.ria += 0.30 * w;
+                }
+                CoastForm::Fjord => out.fjord += w,
+                CoastForm::SkerryStrandflat => out.skerry += w,
+                CoastForm::Ria => out.ria += w,
+                CoastForm::Dalmatian => out.dalmatian += w,
+                CoastForm::BarrierAndLagoon => out.barrier += w,
+                CoastForm::ReefFringed => out.reef += w,
+                CoastForm::Breached => out.breach += w,
+            }
+            den += w;
+        };
+
+        let mut any_hit = false;
         for (id, d, _, _) in self.index.sections(p, blend_r) {
             let idx = id.0 as usize;
-            if let Some(&val) = self.lowland.get(idx) {
+            if idx < self.lowland.len() {
                 let w = smooth(1. - ((d.abs() - d0).max(0.) / span_d).clamp(0., 1.));
                 if w > 0. {
-                    num += w * val;
-                    den += w;
+                    accum(idx, w);
+                    any_hit = true;
                 }
             }
         }
-        let blended = if den > 1e-9 {
-            num / den
-        } else {
-            self.lowland.get(nearest_id.0 as usize).copied().unwrap_or(1.)
-        };
+        if !any_hit {
+            let idx = (nearest_id.0 as usize).min(self.lowland.len() - 1);
+            accum(idx, 1.0);
+        }
+        let inv = 1.0 / den.max(1e-9);
+        out.lowland *= inv;
+        out.cliff *= inv;
+        out.fjord *= inv;
+        out.skerry *= inv;
+        out.ria *= inv;
+        out.dalmatian *= inv;
+        out.barrier *= inv;
+        out.reef *= inv;
+        out.breach *= inv;
+        out.tangent_rad = 0.5 * s2.atan2(c2);
+
         if d0 > 0.7 * reach {
             let fade = smooth(((reach - d0) / (0.3 * reach).max(1.)).clamp(0., 1.));
-            1. + fade * (blended - 1.)
-        } else {
-            blended
+            out.lowland = 1. + fade * (out.lowland - 1.);
+            out.cliff *= fade;
+            out.fjord *= fade;
+            out.skerry *= fade;
+            out.ria *= fade;
+            out.dalmatian *= fade;
+            out.barrier *= fade;
+            out.reef *= fade;
+            out.breach *= fade;
         }
+        out
     }
 }
 
@@ -576,25 +679,33 @@ impl Continents {
             land: vec![mass.clone()],
             islands: Default::default(),
         };
-        let Some(first_ring) = polygons(&mass.geometry)?.first().and_then(|p| p.first()) else {
+        let mut lines = Vec::new();
+        for (part, poly) in polygons(&mass.geometry)?.iter().enumerate() {
+            for (ring, positions) in poly.iter().enumerate() {
+                let given = land_left(positions, ring == 0);
+                lines.push(line(
+                    Place {
+                        mass: 0,
+                        part,
+                        ring,
+                    },
+                    &given,
+                    near,
+                    spacing,
+                    &inside,
+                )?);
+            }
+        }
+        if lines.is_empty() {
             return Ok(mass);
-        };
-        let given = land_left(first_ring, true);
-        let island_line = line(
-            Place {
-                mass: 0,
-                part: 0,
-                ring: 0,
-            },
-            &given,
-            near,
-            spacing,
-            &inside,
-        )?;
-        let drawn = single.draw_reaches(&island_line, cx)?;
-        if cx.coarsest_m < 2. * finest || island_line.runs.is_empty() {
+        }
+        let mut drawn = Vec::with_capacity(lines.len());
+        for l in &lines {
+            drawn.push(single.draw_reaches(l, cx)?);
+        }
+        if cx.coarsest_m < 2. * finest || lines.iter().all(|l| l.runs.is_empty()) {
             return Ok(Arc::new(Landmass {
-                reaches: drawn.into_iter().map(|d| d.reach).collect(),
+                reaches: drawn.into_iter().flatten().map(|d| d.reach).collect(),
                 ..(*mass).clone()
             }));
         }
@@ -604,45 +715,45 @@ impl Continents {
             .map(|f| f.item().character(strength))
             .collect();
         let fences = fences(frame, boundary)?;
-        let lines = [island_line];
         let mut courses = Vec::new();
         let mut owners = Vec::new();
-        for (ri, &(first, count)) in lines[0].runs.iter().enumerate() {
-            let l = &lines[0];
-            let n = l.points.len();
-            let points: Vec<Point> = (0..count).map(|o| l.points[(first + o) % n]).collect();
-            let whole = l.closed_whole();
-            let start = l.arcs[first];
-            let length = if whole {
-                l.total
-            } else {
-                let end = l.arcs[(first + count - 1) % n];
-                (end - start).rem_euclid(l.total)
-            };
-            let mut stretches = Vec::new();
-            for d in &drawn {
-                for shift in [0., l.total, -l.total] {
-                    let (from, to) = (d.from + shift - start, d.to + shift - start);
-                    if to > 0. && from < length {
-                        stretches.push(Stretch {
-                            from,
-                            to,
-                            character: &characters[d.reach.form as usize],
-                            realization: Realization::new(
-                                Chance::for_seed(cx.world_seed, "coast.reach.character")
-                                    .about(&d.reach.id.to_bytes()),
-                            ),
-                            grain: d.grain,
-                        });
+        for (li, l) in lines.iter().enumerate() {
+            for (ri, &(first, count)) in l.runs.iter().enumerate() {
+                let n = l.points.len();
+                let points: Vec<Point> = (0..count).map(|o| l.points[(first + o) % n]).collect();
+                let whole = l.closed_whole();
+                let start = l.arcs[first];
+                let length = if whole {
+                    l.total
+                } else {
+                    let end = l.arcs[(first + count - 1) % n];
+                    (end - start).rem_euclid(l.total)
+                };
+                let mut stretches = Vec::new();
+                for d in &drawn[li] {
+                    for shift in [0., l.total, -l.total] {
+                        let (from, to) = (d.from + shift - start, d.to + shift - start);
+                        if to > 0. && from < length {
+                            stretches.push(Stretch {
+                                from,
+                                to,
+                                character: &characters[d.reach.form as usize],
+                                realization: Realization::new(
+                                    Chance::for_seed(cx.world_seed, "coast.reach.character")
+                                        .about(&d.reach.id.to_bytes()),
+                                ),
+                                grain: d.grain,
+                            });
+                        }
                     }
                 }
+                courses.push(Course {
+                    points,
+                    closed: whole,
+                    stretches,
+                });
+                owners.push((li, ri));
             }
-            courses.push(Course {
-                points,
-                closed: whole,
-                stretches,
-            });
-            owners.push((0, ri));
         }
         let setting = Setting {
             finest,
@@ -651,7 +762,7 @@ impl Continents {
             field: Chance::for_seed(seed, "coast.regional.field"),
         };
         let shaped = shape(&courses, &fences, &setting);
-        let mut assembled = single.assemble(kernel, &lines, vec![drawn], &owners, shaped)?;
+        let mut assembled = single.assemble(kernel, &lines, drawn, &owners, shaped)?;
         Ok(assembled.land.pop().unwrap_or(mass))
     }
 

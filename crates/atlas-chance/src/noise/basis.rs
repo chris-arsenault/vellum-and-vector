@@ -124,6 +124,12 @@ pub enum FractalShape {
     Fbm,
     Turbulence,
     Ridges,
+    /// Musgrave signal-weighted ridged multifractal: finer octaves are attenuated in valleys
+    /// and amplified along high crests (`weight = clamp(prev_signal * gain, 0, 1)`).
+    SignalRidges {
+        offset: f64,
+        gain: f64,
+    },
 }
 struct Octave {
     field: Gradient,
@@ -188,6 +194,7 @@ impl Fractal {
     pub fn sample(&self, point: [f64; 2], pixel_span: f64) -> f64 {
         let [x, y] = point;
         let mut sum = 0.;
+        let mut signal_weight = 1.;
         for o in &self.octaves {
             let pass = if pixel_span == 0. {
                 1.
@@ -206,6 +213,14 @@ impl Fractal {
                 FractalShape::Fbm => v,
                 FractalShape::Turbulence => v.abs(),
                 FractalShape::Ridges => (1. - v.abs()).max(0.).powi(2),
+                FractalShape::SignalRidges { offset, gain } => {
+                    let sig = (offset - (v * std::f64::consts::SQRT_2).abs())
+                        .max(0.)
+                        .powi(2)
+                        * signal_weight;
+                    signal_weight = (sig * gain).clamp(0., 1.);
+                    sig
+                }
             };
             sum += value * o.weight * pass * pass * (3. - 2. * pass);
         }
@@ -219,6 +234,7 @@ impl Fractal {
         }
         let [x, y] = point;
         let mut sum = 0.;
+        let mut signal_weight = 1.;
         for o in &self.octaves {
             let p_fine = if fine_span == 0. {
                 1.
@@ -231,7 +247,8 @@ impl Fractal {
             let p_coarse = (o.field.length / (2. * coarse_span) - 1.).clamp(0., 1.);
             let w_diff =
                 p_fine * p_fine * (3. - 2. * p_fine) - p_coarse * p_coarse * (3. - 2. * p_coarse);
-            if w_diff == 0. {
+            let is_signal = matches!(self.shape, FractalShape::SignalRidges { .. });
+            if w_diff == 0. && !is_signal {
                 continue;
             }
             let (s, c) = o.rotation;
@@ -243,6 +260,14 @@ impl Fractal {
                 FractalShape::Fbm => v,
                 FractalShape::Turbulence => v.abs(),
                 FractalShape::Ridges => (1. - v.abs()).max(0.).powi(2),
+                FractalShape::SignalRidges { offset, gain } => {
+                    let sig = (offset - (v * std::f64::consts::SQRT_2).abs())
+                        .max(0.)
+                        .powi(2)
+                        * signal_weight;
+                    signal_weight = (sig * gain).clamp(0., 1.);
+                    sig
+                }
             };
             sum += value * o.weight * w_diff;
         }

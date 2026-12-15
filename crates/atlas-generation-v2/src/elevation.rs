@@ -155,6 +155,29 @@ pub enum SurfaceChange {
     /// Localized dyadic resolution triggers contributed by downstream physical stages.
     Detail(Arc<[crate::detail::DetailTrigger]>),
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum IslandCrownKind {
+    CordilleranSpine,
+    MoraineOutwash,
+    VolcanicCone,
+    SteppedMesa,
+    CarbonateKey,
+}
+
+struct IndexedIsland {
+    mask: std::rc::Rc<dyn atlas_map::spatial::AreaMask>,
+    center: Point,
+    rx_m: f64,
+    ry_m: f64,
+    bearing_rad: f64,
+    width_m: f64,
+    crown: IslandCrownKind,
+    peak_m: f64,
+    shoal_reach_m: f64,
+    shoal_depth_m: f64,
+    breach_az: Option<f64>,
+    key_seed: u64,
+}
 enum AppliedSurface<'a> {
     Displacement(crate::hydrology::Earthworks<'a>),
     Reshaping(crate::hydrology::Reshaped<'a>),
@@ -561,7 +584,10 @@ pub struct Evaluator<'a> {
     source: Terrain,
     coasts: CoastIndex,
     shore_forms: crate::continents::ShoreForms,
-    small_islands: Vec<(Bounds, std::rc::Rc<dyn atlas_map::spatial::AreaMask>, f64)>,
+    small_islands: Vec<IndexedIsland>,
+    island_envelopes: BoundsIndex,
+    shoal_envelopes: BoundsIndex,
+    island_hits: RefCell<Vec<usize>>,
     belts: Option<BeltRelief>,
     province_field: ProvinceField,
     envelopes: BoundsIndex,
@@ -820,8 +846,8 @@ impl BeltRelief {
             let folds = terrain
                 .coordinates()
                 .sample(p, |q| self.folded_rock.sample(q, fidelity));
-            (collision + 0.45 * arc) * (145. + 265. * terrain.roughness * folds) + 240. * rift_flank
-                - 520. * rift_floor
+            (collision + 0.50 * arc) * (380. + 640. * terrain.roughness * folds) + 460. * rift_flank
+                - 760. * rift_floor
         }
     }
 }
@@ -1225,24 +1251,6 @@ impl Terrain {
     ) -> Result<Evaluator<'a>, String> {
         let coasts = self.continents.index_in(kernel, Some(self.coordinates()))?;
         let shore_forms = crate::continents::ShoreForms::of(&self.continents);
-        let small_limit = self.wavelength * 0.08;
-        let mut small_islands = Vec::new();
-        for mass in &self.continents.land {
-            for rings in crate::continents::polygons(&mass.geometry)? {
-                let part = atlas_map::Geometry::Polygon {
-                    coordinates: rings.clone(),
-                };
-                let b = kernel.bounds(&part)?;
-                let extent = (b.2 - b.0).max(b.3 - b.1);
-                if extent < small_limit {
-                    let width = kernel.area(&part)?.sqrt().max(1.);
-                    if width < small_limit {
-                        let mask = kernel.prepare_area(&part)?;
-                        small_islands.push((b, mask, width));
-                    }
-                }
-            }
-        }
         let seafloor = Seafloor::new(kernel, &self, &coasts)?;
         let provinces = crate::structure::ProvinceLocator::new(kernel, &self.structure.provinces)?;
         let wrap_x = if self.parent.is_none() {
@@ -1251,6 +1259,204 @@ impl Terrain {
             None
         };
         let province_field = ProvinceField::build(self.frame, wrap_x, &provinces, &self.structure)?;
+        let world_coords = self.coordinates();
+        let relief_mult = crate::landforms::generative::world_relief_scale(world_coords.bounds);
+        let island_subjects: Vec<_> = self
+            .continents
+            .island_subjects()
+            .into_iter()
+            .filter(|s| !s.is_distribution())
+            .collect();
+        let small_limit = (self.wavelength * 0.20).max(45_000.);
+        let mut small_islands = Vec::new();
+        let mut island_envelopes = BoundsIndex::default();
+        let mut shoal_envelopes = BoundsIndex::default();
+        for (m_idx, mass) in self.continents.land.iter().enumerate() {
+            let is_island_origin = matches!(
+                mass.origin,
+                crate::continents::LandOrigin::ShelfChain { .. }
+                    | crate::continents::LandOrigin::OceanicIsland { .. }
+            );
+            for (p_idx, rings) in crate::continents::polygons(&mass.geometry)?.iter().enumerate() {
+                let part = atlas_map::Geometry::Polygon {
+                    coordinates: rings.clone(),
+                };
+                let b = kernel.bounds(&part)?;
+                let dx_b = (b.2 - b.0).max(1.);
+                let dy_b = (b.3 - b.1).max(1.);
+                let extent = dx_b.max(dy_b);
+                if !is_island_origin && extent >= small_limit {
+                    continue;
+                }
+                let area = kernel.area(&part)?;
+                let width = area.sqrt().max(1.);
+                if !is_island_origin && width >= small_limit * 0.72 {
+                    continue;
+                }
+                let center = [0.5 * (b.0 + b.2), 0.5 * (b.1 + b.3)];
+                let matched_subj = island_subjects
+                    .iter()
+                    .find(|s| s.place_id == mass.id)
+                    .or_else(|| {
+                        island_subjects
+                            .iter()
+                            .filter(|s| {
+                                let lp = s.locus_point();
+                                (lp[0] - center[0]).hypot(lp[1] - center[1]) <= extent * 1.35 + 2_000.
+                            })
+                            .min_by(|a, b_s| {
+                                let da = {
+                                    let lp = a.locus_point();
+                                    (lp[0] - center[0]).hypot(lp[1] - center[1])
+                                };
+                                let db = {
+                                    let lp = b_s.locus_point();
+                                    (lp[0] - center[0]).hypot(lp[1] - center[1])
+                                };
+                                da.total_cmp(&db)
+                            })
+                    });
+
+                let (_rock_rel, crust, strike) = province_field.sample(center);
+                let sm = shore_forms.margin_at(center, width.max(1_000.), (width * 4.).max(20_000.));
+                let warm_lat = world_coords
+                    .geography
+                    .is_some_and(|g| g.latitude(world_coords.bounds, center[1]).abs() < 29.0);
+                let key_seed = self
+                    .seed
+                    .wrapping_add((mass.id.0 as u64).rotate_left(13))
+                    .wrapping_add((m_idx * 97 + p_idx * 31) as u64);
+                let roll = Chance::for_seed(key_seed, "island.3d.crown");
+
+                let bearing_rad = matched_subj
+                    .map(|s| s.domain.bearing_rad)
+                    .unwrap_or_else(|| {
+                        if dx_b > dy_b * 1.25 {
+                            0.0
+                        } else if dy_b > dx_b * 1.25 {
+                            std::f64::consts::FRAC_PI_2
+                        } else {
+                            strike
+                        }
+                    });
+                let elong_est = (extent / width).clamp(1.0, 6.5);
+                let ry_m = (0.56 * width / elong_est.sqrt()).max(20.);
+                let rx_m = (ry_m * elong_est).max(ry_m);
+
+                // Select among 5 distinct physical 3D island crown generators by IslandForm + physical context!
+                let crown = match matched_subj.map(|s| s.domain.form) {
+                    Some(crate::continents::IslandForm::CoralAtollIsle) => {
+                        IslandCrownKind::CarbonateKey
+                    }
+                    Some(crate::continents::IslandForm::VolcanicIsle) => {
+                        IslandCrownKind::VolcanicCone
+                    }
+                    Some(crate::continents::IslandForm::SoundForelandIsle) => {
+                        if sm.fjord + sm.cliff > 0.44 || crust == Crust::Metamorphic {
+                            IslandCrownKind::CordilleranSpine
+                        } else {
+                            IslandCrownKind::MoraineOutwash
+                        }
+                    }
+                    Some(crate::continents::IslandForm::PeninsulaKeyChain) => {
+                        if sm.reef > 0.25 || warm_lat {
+                            IslandCrownKind::CarbonateKey
+                        } else if sm.fjord + sm.cliff < 0.38 {
+                            IslandCrownKind::MoraineOutwash
+                        } else {
+                            IslandCrownKind::CordilleranSpine
+                        }
+                    }
+                    _ => {
+                        if sm.reef > 0.45 || (warm_lat && sm.barrier > 0.35 && width < 8_000.) {
+                            IslandCrownKind::CarbonateKey
+                        } else if matches!(
+                            mass.origin,
+                            crate::continents::LandOrigin::OceanicIsland { .. }
+                        ) || crust == Crust::Volcanic
+                        {
+                            if warm_lat && width < 4_500. && roll.happens([0., 0.], 0.40) {
+                                IslandCrownKind::CarbonateKey
+                            } else {
+                                IslandCrownKind::VolcanicCone
+                            }
+                        } else if sm.barrier > 0.48 && elong_est > 2.2 {
+                            IslandCrownKind::MoraineOutwash
+                        } else if crust == Crust::Sedimentary && roll.happens([0., 1.], 0.38) {
+                            IslandCrownKind::SteppedMesa
+                        } else if sm.skerry > 0.45 || (elong_est > 2.8 && sm.fjord < 0.2) {
+                            IslandCrownKind::MoraineOutwash
+                        } else {
+                            IslandCrownKind::CordilleranSpine
+                        }
+                    }
+                };
+
+                let size_km = (width / 1_000.).max(0.08);
+                let (peak_m, shoal_depth_m, shoal_mult) = match crown {
+                    IslandCrownKind::CarbonateKey => (
+                        roll.between([1., 0.], [4.0, 17.0]),
+                        -roll.between([1., 1.], [4.5, 14.0]),
+                        1.75,
+                    ),
+                    IslandCrownKind::MoraineOutwash => {
+                        let sandy_bar = sm.barrier > 0.48 && size_km < 6.0;
+                        let h = if sandy_bar {
+                            roll.between([2., 0.], [6.0, 22.0])
+                        } else {
+                            (34.0 + 36.0 * size_km.powf(0.55))
+                                .min(240.0)
+                                * roll.between([2., 0.], [0.75, 1.25])
+                        };
+                        (h, -roll.between([2., 1.], [10.0, 28.0]), 1.35)
+                    }
+                    IslandCrownKind::VolcanicCone => {
+                        let h = (120.0 + 185.0 * size_km.powf(0.66) * relief_mult)
+                            .min(2_650.0 * relief_mult)
+                            * roll.between([3., 0.], [0.80, 1.25]);
+                        (h, -roll.between([3., 1.], [28.0, 75.0]), 0.65)
+                    }
+                    IslandCrownKind::SteppedMesa => {
+                        let h = (65.0 + 78.0 * size_km.powf(0.56) * relief_mult)
+                            .min(720.0 * relief_mult)
+                            * roll.between([4., 0.], [0.80, 1.22]);
+                        (h, -roll.between([4., 1.], [16.0, 42.0]), 0.95)
+                    }
+                    IslandCrownKind::CordilleranSpine => {
+                        let h = (75.0 + 135.0 * size_km.powf(0.64) * relief_mult)
+                            .min(2_100.0 * relief_mult)
+                            * roll.between([5., 0.], [0.78, 1.26]);
+                        (h, -roll.between([5., 1.], [18.0, 48.0]), 1.15)
+                    }
+                };
+                let breach_az = (crown == IslandCrownKind::VolcanicCone
+                    && roll.happens([6., 0.], 0.36))
+                .then(|| roll.angle([6., 1.]));
+                let shoal_reach_m = (width * shoal_mult).clamp(350.0, 42_000.0);
+                let mask = kernel.prepare_area(&part)?;
+                island_envelopes.push(b);
+                shoal_envelopes.push(Bounds(
+                    b.0 - shoal_reach_m,
+                    b.1 - shoal_reach_m,
+                    b.2 + shoal_reach_m,
+                    b.3 + shoal_reach_m,
+                ));
+                small_islands.push(IndexedIsland {
+                    mask,
+                    center,
+                    rx_m,
+                    ry_m,
+                    bearing_rad,
+                    width_m: width,
+                    crown,
+                    peak_m,
+                    shoal_reach_m,
+                    shoal_depth_m,
+                    breach_az,
+                    key_seed,
+                });
+            }
+        }
         let relief = if wrap_x.is_none() && (self.parent.is_some() || self.baked_parent.is_some()) {
             relief::Relief::for_frame(self.seed, self.frame, |p| province_field.strike_at(p))?
         } else {
@@ -1266,11 +1472,22 @@ impl Terrain {
                 f.ridge_index()
             })
             .collect();
+        let finest_m = detail.finest_in(self.frame);
+        let patch_step_m = (self.reading_m() * 0.78).max(finest_m);
+        let local_parent_m = self
+            .local
+            .then(|| self.baked_parent.as_ref().map(|b| b.parent_resolved_m))
+            .flatten();
+        let world_coords = self.coordinates();
         let form_fields = crate::landforms::fields::LandformFields::new(
             kernel,
             self.seed,
+            world_coords,
             self.frame,
             &self.forms.forms,
+            self.roughness,
+            patch_step_m,
+            local_parent_m,
         )?;
         let parent_source = parent
             .as_ref()
@@ -1318,8 +1535,12 @@ impl Terrain {
                     replaced_fields = Some(crate::landforms::fields::LandformFields::new(
                         kernel,
                         self.seed,
+                        world_coords,
                         self.frame,
                         &baked.replaced_forms,
+                        self.roughness,
+                        baked.parent_resolved_m,
+                        None,
                     )?);
                 }
             }
@@ -1346,6 +1567,9 @@ impl Terrain {
             coasts,
             shore_forms,
             small_islands,
+            island_envelopes,
+            shoal_envelopes,
+            island_hits: RefCell::default(),
             province_field,
             envelopes,
             nearby: RefCell::default(),
@@ -1380,6 +1604,7 @@ impl Evaluator<'_> {
         let mut crest: f64 = 0.;
         let mut parasitic_crest: f64 = 0.;
         let mut excavation: f64 = 0.;
+        let mut collapse_override: Option<(f64, f64)> = None;
         let mut pin = None;
         let world = self.source.coordinates();
         for &i in nearby.iter() {
@@ -1422,12 +1647,19 @@ impl Evaluator<'_> {
             if f.pinned && h != 0. {
                 pin = Some(base + h);
             }
-            if matches!(f.kind, Shape::CinderCone | Shape::Crater | Shape::Outcrop) {
+            if matches!(f.kind, Shape::CinderCone | Shape::Outcrop) {
                 parasitic_crest = parasitic_crest.max(h);
             } else {
                 crest = crest.max(h);
+                let cw = self.form_fields.evaluate_collapse_weight(i, p);
+                if cw > 0.01 && collapse_override.is_none_or(|(best_w, _)| cw > best_w) {
+                    collapse_override = Some((cw, h.max(0.)));
+                }
             }
             excavation = excavation.min(h);
+        }
+        if let Some((cw, cal_h)) = collapse_override {
+            crest = mix(crest, cal_h, cw);
         }
         let bed = basins.iter().fold(platform, |h, &(w, target, _)| {
             h.min(target + (1. - w) * (platform - base))
@@ -1446,6 +1678,7 @@ impl Evaluator<'_> {
         let mut crest: f64 = 0.;
         let mut parasitic_crest: f64 = 0.;
         let mut excavation: f64 = 0.;
+        let mut collapse_override: Option<(f64, f64)> = None;
         for &i in nearby.iter() {
             if !selected[i] {
                 continue;
@@ -1462,12 +1695,19 @@ impl Evaluator<'_> {
                     .evaluate_relief(i, f, &self.ridges[i], world, p, fidelity)
                     .unwrap_or(0.)
             };
-            if matches!(f.kind, Shape::CinderCone | Shape::Crater | Shape::Outcrop) {
+            if matches!(f.kind, Shape::CinderCone | Shape::Outcrop) {
                 parasitic_crest = parasitic_crest.max(h);
             } else {
                 crest = crest.max(h);
+                let cw = self.form_fields.evaluate_collapse_weight(i, p);
+                if cw > 0.01 && collapse_override.is_none_or(|(best_w, _)| cw > best_w) {
+                    collapse_override = Some((cw, h.max(0.)));
+                }
             }
             excavation = excavation.min(h);
+        }
+        if let Some((cw, cal_h)) = collapse_override {
+            crest = mix(crest, cal_h, cw);
         }
         crest + parasitic_crest + excavation
     }
@@ -1484,6 +1724,7 @@ impl Evaluator<'_> {
         let world = self.source.coordinates();
         let mut crest: f64 = 0.;
         let mut excavation: f64 = 0.;
+        let mut collapse_override: Option<(f64, f64)> = None;
         for &i in nearby.iter() {
             let f = &baked.replaced_forms[i];
             let h = match &self.replaced_fields {
@@ -1492,15 +1733,41 @@ impl Evaluator<'_> {
                     .ok()
                     .flatten()
                     .map_or(0., |pe| pe.level),
-                Some(fields) => fields
-                    .evaluate_relief(i, f, &self.replaced_ridges[i], world, p, fidelity)
-                    .unwrap_or(0.),
+                Some(fields) => {
+                    let v = fields
+                        .evaluate_relief(i, f, &self.replaced_ridges[i], world, p, fidelity)
+                        .unwrap_or(0.);
+                    let cw = fields.evaluate_collapse_weight(i, p);
+                    if cw > 0.01 && collapse_override.is_none_or(|(best_w, _)| cw > best_w) {
+                        collapse_override = Some((cw, v.max(0.)));
+                    }
+                    v
+                }
                 None => f.sample_profile(p, &self.replaced_ridges[i], fidelity),
             };
             crest = crest.max(h);
             excavation = excavation.min(h);
         }
+        if let Some((cw, cal_h)) = collapse_override {
+            crest = mix(crest, cal_h, cw);
+        }
         crest + excavation
+    }
+    fn inherited_local_residual(&self, p: Point) -> f64 {
+        let mut nearby = self.nearby.borrow_mut();
+        self.envelopes
+            .query_into(Bounds(p[0], p[1], p[0], p[1]), &mut nearby);
+        let mut pos = 0.0_f64;
+        let mut neg = 0.0_f64;
+        for &i in nearby.iter() {
+            if self.changed_forms.get(i).copied().unwrap_or(false) {
+                continue;
+            }
+            let r = self.form_fields.evaluate_local_residual(i, p);
+            pos = pos.max(r);
+            neg = neg.min(r);
+        }
+        pos + neg
     }
     fn local_height(&self, p: Point, fidelity: f64) -> Result<f64, String> {
         let terrain = &self.source;
@@ -1580,6 +1847,7 @@ impl Evaluator<'_> {
             0.
         };
         let delta = self.selected_relief(p, &self.changed_forms, fidelity) - replaced_relief
+            + self.inherited_local_residual(p)
             + band_pass
             + grain;
         let radius_fraction = |a: &HeightAnchor| {
@@ -1628,6 +1896,151 @@ impl Evaluator<'_> {
     /// along the shore. Small coastal islands cap their ramp to their own width
     /// (strictly inside their exact polygon mask so no rectangular bounding-box seam
     /// appears).
+    fn covering_island(&self, p: Point) -> Result<Option<usize>, String> {
+        if self.small_islands.is_empty() {
+            return Ok(None);
+        }
+        let mut hits = self.island_hits.borrow_mut();
+        self.island_envelopes
+            .query_into(Bounds(p[0], p[1], p[0], p[1]), &mut hits);
+        if hits.is_empty() {
+            return Ok(None);
+        }
+        let pt_geom = atlas_map::Geometry::Point {
+            coordinates: Position::XY(p),
+        };
+        for &idx in hits.iter() {
+            if self.small_islands[idx].mask.covers(&pt_geom)? {
+                return Ok(Some(idx));
+            }
+        }
+        Ok(None)
+    }
+
+    fn evaluate_island_crown(
+        &self,
+        isle: &IndexedIsland,
+        p: Point,
+        distance: f64,
+        fidelity: f64,
+    ) -> f64 {
+        let terrain = &self.source;
+        let (sin_b, cos_b) = isle.bearing_rad.sin_cos();
+        let dx = terrain.coordinates().dx(p[0] - isle.center[0]);
+        let dy = p[1] - isle.center[1];
+        let u = (dx * cos_b + dy * sin_b) / isle.rx_m.max(1.);
+        let v = (-dx * sin_b + dy * cos_b) / isle.ry_m.max(1.);
+        let w1 = (isle.width_m * 0.42).max(120.);
+        let w2 = (isle.width_m * 0.14).max(45.);
+        let b1 = terrain.band(isle.key_seed ^ 0x151A, p, w1, fidelity);
+        let b2 = terrain.band(isle.key_seed ^ 0x2B9C, p, w2, fidelity);
+
+        match isle.crown {
+            IslandCrownKind::CarbonateKey => {
+                // Low flat coral-limestone / oolite key or atoll motu (3..18 m above turquoise shoals)
+                let shore_ramp = smooth((distance / (isle.ry_m * 0.30).max(35.)).clamp(0., 1.));
+                isle.peak_m * shore_ramp * (0.72 + 0.28 * (0.5 + 0.5 * b1) + 0.12 * b2.abs())
+            }
+            IslandCrownKind::MoraineOutwash => {
+                // Asymmetric Long-Island / Vineyard terminal-moraine spine (+v) + gentle outwash plain (-v)
+                let shore_ramp = smooth((distance / (isle.ry_m * 0.18).max(45.)).clamp(0., 1.));
+                let v_spine = 0.24 + 0.14 * (2.6 * u).sin() + 0.12 * b1;
+                let moraine = (-((v - v_spine) / 0.36).powi(2)).exp() * (0.76 + 0.34 * (1. - b2.abs()));
+                let outwash = smooth((distance / (isle.ry_m * 0.55).max(80.)).clamp(0., 1.))
+                    * (0.34 + 0.22 * (v + 0.6).clamp(0., 1.2));
+                isle.peak_m * shore_ramp * (0.70 * moraine + 0.42 * outwash).clamp(0.04, 1.25)
+            }
+            IslandCrownKind::VolcanicCone => {
+                // Concave volcanic cone/shield with radial barrancos & optional breached horseshoe crater bay!
+                let shore_ramp = (distance / (isle.ry_m * 0.48).max(80.)).clamp(0., 1.25);
+                let rad = (u * 0.88).hypot(v).min(1.35);
+                let cone = (1. - (rad * 0.72).min(1.)).powf(1.48).max(shore_ramp * 0.45);
+                let barrancos = 1. - 0.18 * b2.abs() * smooth((1. - rad).clamp(0., 1.));
+                let mut h = isle.peak_m * cone * barrancos * smooth((distance / (isle.ry_m * 0.10).max(25.)).clamp(0., 1.));
+                if let Some(az) = isle.breach_az {
+                    let (sa, ca) = az.sin_cos();
+                    let along = u * ca + v * sa;
+                    let across = -u * sa + v * ca;
+                    let chute = smooth(((along + 0.18) / 0.28).clamp(0., 1.))
+                        * (1. - smooth((across.abs() / (0.24 + 0.35 * along.max(0.))).clamp(0., 1.)));
+                    h *= 1. - 0.74 * chute;
+                } else {
+                    let pit = 1. - smooth((rad / 0.18).clamp(0., 1.));
+                    h *= 1. - 0.26 * pit;
+                }
+                h
+            }
+            IslandCrownKind::SteppedMesa => {
+                // Flat-topped / gently tilted caprock cliff island with 2-3 stratigraphic benches
+                let cliff = (distance / (isle.ry_m * 0.20).max(40.)).clamp(0., 1.).powf(0.36);
+                let raw = (cliff * (0.86 + 0.08 * u + 0.10 * b1)).clamp(0., 1.15);
+                let steps = 2.6;
+                let ph = raw * steps;
+                let fl = ph.floor();
+                let fr = ph - fl;
+                let stepped = (fl + 0.82 * smooth((fr / 0.35).clamp(0., 1.)) + 0.18 * fr) / steps;
+                isle.peak_m * mix(raw, stepped, 0.72) * (1. - 0.12 * b2.abs())
+            }
+            IslandCrownKind::CordilleranSpine => {
+                // Curving mini-orogen ridge spine with multi-peak modulation & gullied headland spurs
+                let shore_ramp = (distance / (isle.ry_m * 0.24).max(45.)).clamp(0., 1.).powf(0.58);
+                let v_axis = 0.16 * (2.8 * u).sin() + 0.14 * b1;
+                let spine = (1. - ((v - v_axis).abs() / 0.78).clamp(0., 1.)).powf(0.85);
+                let peaks = 0.66 + 0.42 * (3.8 * u + (isle.key_seed & 15) as f64 * 0.4).cos().abs();
+                let spurs = 0.78 + 0.32 * (1. - b2.abs());
+                isle.peak_m * shore_ramp * (0.35 + 0.72 * spine) * peaks * spurs
+            }
+        }
+    }
+
+    fn island_shoal_bathymetry(&self, p: Point, offshore: f64, depth: f64, fidelity: f64) -> f64 {
+        if self.small_islands.is_empty() {
+            return depth;
+        }
+        let mut hits = self.island_hits.borrow_mut();
+        self.shoal_envelopes
+            .query_into(Bounds(p[0], p[1], p[0], p[1]), &mut hits);
+        if hits.is_empty() {
+            return depth;
+        }
+        let terrain = &self.source;
+        let mut best_w = 0.0_f64;
+        let mut target_d = depth;
+        for &idx in hits.iter() {
+            let isle = &self.small_islands[idx];
+            let dx = terrain.coordinates().dx(p[0] - isle.center[0]);
+            let dy = p[1] - isle.center[1];
+            let (sb, cb) = isle.bearing_rad.sin_cos();
+            let lu = (dx * cb + dy * sb) / (isle.rx_m + isle.shoal_reach_m);
+            let lv = (-dx * sb + dy * cb) / (isle.ry_m + isle.shoal_reach_m);
+            let r_ell = lu.hypot(lv);
+            if r_ell >= 1.0 {
+                continue;
+            }
+            // Carbonate keys & atolls hold a broad flat lagoon/mudbank platform with a steep outer reef drop-off!
+            let w = if isle.crown == IslandCrownKind::CarbonateKey {
+                1.0 - smooth(((r_ell - 0.68) / 0.32).clamp(0., 1.))
+            } else {
+                (1.0 - smooth(r_ell)) * (1.0 - smooth((offshore / isle.shoal_reach_m).clamp(0., 1.)))
+            };
+            if w > best_w {
+                let mud_ripple = if isle.crown == IslandCrownKind::CarbonateKey {
+                    let b = terrain.band(isle.key_seed ^ 0x77A1, p, (isle.width_m * 0.35).max(180.), fidelity);
+                    2.6 * (1. - b.abs()) - 1.2
+                } else {
+                    0.0
+                };
+                best_w = w;
+                target_d = (isle.shoal_depth_m + mud_ripple).min(-1.6);
+            }
+        }
+        if best_w > 0.0 {
+            mix(depth, depth.max(target_d), best_w)
+        } else {
+            depth
+        }
+    }
+
     fn shore_reach(&self, p: Point, distance: f64, fidelity: f64) -> Result<f64, String> {
         let terrain = &self.source;
         let wander = terrain.band(
@@ -1641,18 +2054,10 @@ impl Evaluator<'_> {
             self.shore_forms
                 .lowland(p, distance.abs().max(plain), distance.abs() + 4. * plain);
         let mut reach = plain * lowland * (0.8 * wander).exp();
-        if distance > 0. && !self.small_islands.is_empty() {
-            let mut pt_geom = None;
-            for (b, mask, width) in &self.small_islands {
-                if crate::spatial::contains(*b, p) {
-                    let g = pt_geom.get_or_insert(atlas_map::Geometry::Point {
-                        coordinates: Position::XY(p),
-                    });
-                    if mask.covers(g)? {
-                        reach = reach.min((width * 0.35).max(150.));
-                        break;
-                    }
-                }
+        if distance > 0. {
+            if let Some(idx) = self.covering_island(p)? {
+                let width = self.small_islands[idx].width_m;
+                reach = reach.min((width * 0.35).max(150.));
             }
         }
         Ok(reach)
@@ -1661,22 +2066,84 @@ impl Evaluator<'_> {
         let terrain = &self.source;
         let scale = terrain.wavelength;
         let detail = |n, w| terrain.band(terrain.seed + n, p, scale * w, fidelity);
+        let plain = scale * 0.02;
+        let margin = self
+            .shore_forms
+            .margin_at(p, distance.abs().max(plain), distance.abs() + 4. * plain);
         let structural = self
             .belts
             .as_ref()
             .map(|belts| belts.height(p, distance, fidelity, terrain));
         Ok(if distance < 0. {
+            let offshore = -distance;
             let depth = structural.unwrap_or_else(|| {
-                -smooth(-distance / (scale * 0.08)) * 200.
-                    - smooth(-distance / (scale * 0.48)) * (2950. + 750. * detail(17, 0.28))
+                -smooth(offshore / (scale * 0.08)) * 200.
+                    - smooth(offshore / (scale * 0.48)) * (2950. + 750. * detail(17, 0.28))
             });
             if !terrain.constructed {
                 return Ok(depth);
             }
-            let depth = match &self.seafloor {
-                Some(floor) => floor.grade(p, -distance, terrain, fidelity)?,
+            let mut depth = match &self.seafloor {
+                Some(floor) => floor.grade(p, offshore, terrain, fidelity)?,
                 None => depth,
             };
+
+            // Multi-generator 3D coastal & inlet bathymetry (reef shelves, barrier lagoons, wave-cut benches,
+            // overdeepened glacial U-fjords + mouth sills, drowned ria channels, Dalmatian sounds, tidal gates)
+            if margin.reef > 0.02 {
+                let reef_w = (scale * 0.015).clamp(450., 12_000.);
+                let on_flat = 1. - smooth(((offshore - reef_w * 0.72) / (reef_w * 0.35)).clamp(0., 1.));
+                let patch_reef = 2.2 * (1. - terrain.band(terrain.seed ^ 0x8EEF, p, (reef_w * 0.32).max(90.), fidelity).abs());
+                let flat_d = (-3.2 - 5.5 * (offshore / reef_w).clamp(0., 1.) + patch_reef).min(-1.2);
+                depth = mix(depth, depth.max(flat_d), margin.reef * on_flat);
+            }
+            if margin.barrier > 0.02 {
+                let lag_w = (scale * 0.022).clamp(750., 18_000.);
+                let in_lag = 1. - smooth((offshore / lag_w).clamp(0., 1.));
+                let bar_wave = (offshore / (lag_w * 0.22).max(80.) * std::f64::consts::TAU).cos();
+                let lag_d = (-3.8 - 11.0 * (offshore / lag_w).clamp(0., 1.) + 1.8 * bar_wave).min(-1.4);
+                depth = mix(depth, depth.max(lag_d), margin.barrier * in_lag * 0.85);
+            }
+            if margin.cliff > 0.02 {
+                let bench_w = (scale * 0.0024).clamp(90., 1_400.);
+                let on_bench = 1. - smooth((offshore / bench_w).clamp(0., 1.));
+                depth = mix(depth, depth.max(-2.2 - 3.5 * (offshore / bench_w).min(1.)), margin.cliff * on_bench * 0.78);
+            }
+            if margin.fjord > 0.02 {
+                let fjord_w = (scale * 0.024).clamp(1_100., 22_000.);
+                let in_trough = smooth((offshore / (fjord_w * 0.14).max(60.)).clamp(0., 1.))
+                    * (1. - smooth(((offshore - fjord_w * 0.55) / (fjord_w * 0.65)).clamp(0., 1.)));
+                let sill_mod = 0.72 + 0.28 * terrain.band(terrain.seed ^ 0xF10D, p, (fjord_w * 0.85).max(400.), fidelity);
+                let trough_d = -265.0 * sill_mod * in_trough;
+                depth = mix(depth, depth.min(trough_d), margin.fjord * in_trough);
+            }
+            if margin.ria > 0.02 {
+                let ria_w = (scale * 0.018).clamp(800., 15_000.);
+                let in_ria = smooth((offshore / (ria_w * 0.18).max(60.)).clamp(0., 1.))
+                    * (1. - smooth((offshore / ria_w).clamp(0., 1.)));
+                depth = mix(depth, depth.min(-52.0 * in_ria), margin.ria * in_ria * 0.75);
+            }
+            if margin.dalmatian > 0.02 {
+                let (st, ct) = margin.tangent_rad.sin_cos();
+                let cross_shore = -p[0] * st + p[1] * ct;
+                let fold_wl = (scale * 0.014).clamp(900., 11_000.);
+                let fold = (cross_shore / fold_wl * std::f64::consts::TAU
+                    + 1.2 * terrain.band(terrain.seed ^ 0xDA1A, p, fold_wl * 2.2, fidelity))
+                .cos();
+                let env = 1. - smooth((offshore / (fold_wl * 3.2)).clamp(0., 1.));
+                depth += margin.dalmatian * env * 34.0 * fold;
+                depth = depth.min(-1.2);
+            }
+            if margin.breach > 0.02 {
+                let gate_w = (scale * 0.012).clamp(500., 9_000.);
+                let in_scour = smooth((offshore / (gate_w * 0.16).max(40.)).clamp(0., 1.))
+                    * (1. - smooth((offshore / gate_w).clamp(0., 1.)));
+                depth = mix(depth, depth.min(-115.0 * in_scour), margin.breach * in_scour);
+            }
+
+            // Shared archipelago shoal banks & turquoise carbonate key/atoll lagoons
+            depth = self.island_shoal_bathymetry(p, offshore, depth, fidelity);
+
             let level = self.terrain_forms(p, depth, true, fidelity)?;
             // Swell approaching an emerged summit fades into its accepted shoreline.
             let rise = level - depth;
@@ -1688,6 +2155,7 @@ impl Evaluator<'_> {
         } else {
             // The rock's own relief is part of the background.
             let base = self.background(p, fidelity)?;
+            let reach = self.shore_reach(p, distance, fidelity)?;
             if !terrain.constructed {
                 let mut nearby = self.nearby.borrow_mut();
                 self.envelopes
@@ -1702,15 +2170,77 @@ impl Evaluator<'_> {
                 } else {
                     base + delta
                 };
-                return Ok(smooth(distance / self.shore_reach(p, distance, fidelity)?) * ground);
+                return Ok(smooth(distance / reach) * ground);
             }
-            let level = self.terrain_forms(p, base + structural.unwrap_or(0.), false, fidelity)?;
+            let base_struct = base + structural.unwrap_or(0.);
+            let level = self.terrain_forms(p, base_struct, false, fidelity)?;
+            let has_major_form = (level - base_struct).abs() > 35.0;
             let inland = if level < 24. {
                 24. * 24. / (48. - level)
             } else {
                 level
             };
-            smooth(distance / self.shore_reach(p, distance, fidelity)?) * inland
+
+            // 1. Distinct 3D physical island crowns on offshore, sound-enclosing, and key-chain islands
+            if let Some(isle_idx) = self.covering_island(p)? {
+                let isle = &self.small_islands[isle_idx];
+                let crown_h = self.evaluate_island_crown(isle, p, distance, fidelity);
+                if !has_major_form
+                    && (isle.crown == IslandCrownKind::CarbonateKey || isle.peak_m < 28.0)
+                {
+                    return Ok(crown_h.max(0.4));
+                }
+                let base_isle = smooth(distance / reach) * inland;
+                return Ok(crown_h.max(base_isle * 0.62));
+            }
+
+            // 2. Multi-generator 3D mainland coastal margins (sea cliffs, fjord U-walls, strandflat rock shelves,
+            // Dalmatian plunging fold ridges, barrier foredunes, and emergent coral reef terraces)
+            let u_shore = (distance / reach.max(1.)).clamp(0., 1.);
+            let standard_ramp = smooth(u_shore);
+            let cliff_ramp = u_shore.powf(0.33);
+            let fjord_ramp = u_shore.powf(0.44);
+            let skerry_ramp = 0.18 * smooth((u_shore / 0.24).clamp(0., 1.))
+                + 0.82 * smooth(((u_shore - 0.28) / 0.72).clamp(0., 1.));
+            let barrier_ramp = u_shore.powf(1.28);
+            let reef_ramp = 0.14 * smooth((u_shore / 0.20).clamp(0., 1.))
+                + 0.86 * smooth(((u_shore - 0.34) / 0.66).clamp(0., 1.));
+
+            let shaped_w = (margin.cliff + margin.fjord + margin.skerry + margin.barrier + margin.reef)
+                .clamp(0., 1.);
+            let custom_ramp = if shaped_w > 1e-4 {
+                (margin.cliff * cliff_ramp
+                    + margin.fjord * fjord_ramp
+                    + margin.skerry * skerry_ramp
+                    + margin.barrier * barrier_ramp
+                    + margin.reef * reef_ramp)
+                    / shaped_w
+            } else {
+                standard_ramp
+            };
+            let ramp = mix(standard_ramp, custom_ramp, shaped_w);
+            let mut h_out = ramp * inland;
+
+            if margin.barrier > 0.05 {
+                let dune_band = 0.5 + 0.5 * terrain.band(terrain.seed ^ 0xD04E, p, 950., fidelity);
+                let foredune = (4.5 + 8.5 * dune_band)
+                    * (-((distance - 240.) / 280.).powi(2)).exp()
+                    * smooth((distance / 35.).clamp(0., 1.));
+                h_out += margin.barrier * foredune;
+            }
+            if margin.dalmatian > 0.05 {
+                let (st, ct) = margin.tangent_rad.sin_cos();
+                let cross_shore = -p[0] * st + p[1] * ct;
+                let fold_wl = (scale * 0.014).clamp(900., 11_000.);
+                let fold = (cross_shore / fold_wl * std::f64::consts::TAU
+                    + 1.2 * terrain.band(terrain.seed ^ 0xDA1A, p, fold_wl * 2.2, fidelity))
+                .cos();
+                let near_c = smooth((distance / 80.).clamp(0., 1.))
+                    * (1. - smooth((distance / (fold_wl * 2.8)).clamp(0., 1.)));
+                h_out = (h_out + margin.dalmatian * near_c * (38.0 + 82.0 * terrain.roughness) * fold)
+                    .max(0.5 * ramp);
+            }
+            h_out
         })
     }
     pub fn detail(&self) -> &crate::detail::DetailMap {

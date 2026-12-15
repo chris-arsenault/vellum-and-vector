@@ -271,45 +271,226 @@ pub(super) fn embayment(
     fragmentation: f64,
 ) -> Result<Geometry, String> {
     let roll = Chance::for_seed(seed, "marine depression");
-    if roll.indexed(0) > 0.28 + 0.65 * fragmentation {
+    if roll.indexed(0) > 0.42 + 0.55 * fragmentation {
         return Ok(shape.clone());
     }
-    let center = xy(k.interior_position(shape)?);
-    let shore = k.boundary(shape)?.ok_or("Missing shore")?;
-    let radius = k.distance(
-        &shore,
-        &Geometry::Point {
-            coordinates: Position::XY(center),
-        },
-    )?;
-    if radius <= 0. {
+    let area = k.area(shape)?;
+    if area <= 0. {
         return Ok(shape.clone());
     }
-    let enclosed = roll.indexed(1) < 0.59;
-    let mut axis = crate::chance::Walker {
-        point: center,
-        heading: roll.angle([2., 0.]),
+    let mass_span = area.sqrt();
+    // Pick the longest outer ring of the landmass and scan candidate coastal gate sites
+    // that have deep continental room behind the outer coastal ridge.
+    let mut longest_ring: Option<Vec<Point>> = None;
+    let mut best_perim = 0.0_f64;
+    for p in polygons(shape)? {
+        let ring: Vec<Point> = p[0].iter().map(|q| xy(*q)).collect();
+        let perim = perimeter(&ring);
+        if perim > best_perim {
+            best_perim = perim;
+            longest_ring = Some(ring);
+        }
+    }
+    let Some(ring) = longest_ring else {
+        return Ok(shape.clone());
     };
-    let mut pieces = vec![];
-    for j in 0..6 {
-        let r = roll.nth(j);
-        let width = radius * r.between([3., 0.], [0.13, 0.26]);
-        pieces.push(lobe(
-            axis.point,
-            [width * 1.65, width],
-            axis.heading,
-            seed.wrapping_add(j as u64),
-            0.37,
-        ));
-        axis.advance(
-            0.32 * r.signed([4., 0.]),
-            radius * if enclosed { 0.095 } else { 0.31 },
-        );
+    if best_perim <= 200. {
+        return Ok(shape.clone());
     }
-    let depression = k.union_all(&pieces)?.ok_or("Missing marine depression")?;
-    Ok(k.overlay(shape, &depression, Overlay::Difference)?
-        .and_then(polygon)
-        .unwrap_or_else(|| shape.clone()))
+    let mask = k.prepare_area(shape)?;
+    let covers_pt = |pt: Point| -> Result<bool, String> {
+        mask.covers(&Geometry::Point {
+            coordinates: Position::XY(pt),
+        })
+    };
+
+    let n_bays = if fragmentation > 0.45 && roll.happens([1., 0.], 0.55) {
+        2usize
+    } else {
+        1usize
+    };
+    let mut current = shape.clone();
+    let mut placed_gates: Vec<Point> = Vec::new();
+
+    for b_idx in 0..n_bays {
+        let br = roll.nth(20 + b_idx as i32);
+        let ridge_w = mass_span * br.between([0., 0.], [0.042, 0.072]);
+        let bay_hw = ridge_w * br.between([0., 1.], [0.85, 1.35]);
+        let throat_hw = (bay_hw * br.between([1., 0.], [0.22, 0.34])).max(mass_span * 0.011);
+
+        // Search 18 candidate gate stations around the perimeter for a clean outer shore
+        // backed by deep inland room (`d = 2.6 * ridge_w` inside land) and ocean outside (`d = -0.6 * ridge_w` in sea).
+        let mut chosen_site: Option<(Point, Point, Point)> = None;
+        for attempt in 0..18 {
+            let start = (br.unit([2., attempt as f64]) + 0.37 * b_idx as f64).rem_euclid(1.0);
+            let sample = walk_shore(&ring, start, ridge_w * 0.5, ridge_w * 0.25);
+            let Some(&(shore_pt, left_n)) = sample.get(sample.len() / 2) else {
+                continue;
+            };
+            if placed_gates
+                .iter()
+                .any(|g| (g[0] - shore_pt[0]).hypot(g[1] - shore_pt[1]) < mass_span * 0.38)
+            {
+                continue;
+            }
+            // Orient `inland` unit vector into the continent and `seaward = -inland` into open water
+            let in_pos = covers_pt([
+                shore_pt[0] + left_n[0] * ridge_w * 0.65,
+                shore_pt[1] + left_n[1] * ridge_w * 0.65,
+            ])?;
+            let in_neg = covers_pt([
+                shore_pt[0] - left_n[0] * ridge_w * 0.65,
+                shore_pt[1] - left_n[1] * ridge_w * 0.65,
+            ])?;
+            let inland = match (in_pos, in_neg) {
+                (true, false) => left_n,
+                (false, true) => [-left_n[0], -left_n[1]],
+                _ => continue,
+            };
+            let tangent = [-inland[1], inland[0]];
+            // Ensure deep inland room for the basin AND intact coastal barrier peninsulas flanking the gate!
+            let deep_ok = covers_pt([
+                shore_pt[0] + inland[0] * ridge_w * 2.5,
+                shore_pt[1] + inland[1] * ridge_w * 2.5,
+            ])?;
+            let flank_a = covers_pt([
+                shore_pt[0] + inland[0] * ridge_w * 0.85 + tangent[0] * bay_hw * 1.4,
+                shore_pt[1] + inland[1] * ridge_w * 0.85 + tangent[1] * bay_hw * 1.4,
+            ])?;
+            let flank_b = covers_pt([
+                shore_pt[0] + inland[0] * ridge_w * 0.85 - tangent[0] * bay_hw * 1.4,
+                shore_pt[1] + inland[1] * ridge_w * 0.85 - tangent[1] * bay_hw * 1.4,
+            ])?;
+            if deep_ok && flank_a && flank_b {
+                chosen_site = Some((shore_pt, inland, tangent));
+                break;
+            }
+        }
+
+        let Some((gate_pt, inland, tangent)) = chosen_site else {
+            continue;
+        };
+        placed_gates.push(gate_pt);
+        let in_ang = inland[1].atan2(inland[0]);
+        let tan_ang = tangent[1].atan2(tangent[0]);
+        let at_local = |u_tan: f64, d_in: f64| -> Point {
+            [
+                gate_pt[0] + tangent[0] * u_tan + inland[0] * d_in,
+                gate_pt[1] + tangent[1] * u_tan + inland[1] * d_in,
+            ]
+        };
+
+        let mut water_pieces = Vec::new();
+        // 1. Narrow Golden-Gate / Sill entrance throat punching orthogonally through the coastal ridge!
+        for step_g in 0..4 {
+            let d_g = (-0.25 + 0.52 * step_g as f64) * ridge_w;
+            let u_j = throat_hw * 0.22 * br.signed([3., step_g as f64]);
+            water_pieces.push(lobe(
+                at_local(u_j, d_g),
+                [ridge_w * 0.46, throat_hw],
+                in_ang + 0.14 * br.signed([4., step_g as f64]),
+                seed.wrapping_add(101 + step_g as u64 + b_idx as u64 * 37),
+                0.22,
+            ));
+        }
+
+        // 2. Select among 3 physical bottleneck-bay interior generators:
+        //    0 -> Fault-Trough Twin-Lobed Parallel Bay (San Francisco / San Pablo + South Bay)
+        //    1 -> Multi-Arm Branching Fjord-Sound (Puget Sound / Sydney Harbour)
+        //    2 -> Rounded Lowland Spit-Gate Lagoon Bay (Port Phillip / Galveston)
+        let generator = br.one_of([5., 0.], 3);
+        let mut bay_islands = Vec::new();
+        match generator {
+            0 => {
+                // Shore-parallel structural trough behind the coastal barrier ridge (North + South lobes + delta arm!)
+                let d_axis = ridge_w * 1.58;
+                let n_len = bay_hw * br.between([6., 0.], [1.45, 2.25]);
+                let s_len = bay_hw * br.between([6., 1.], [1.15, 1.95]);
+                for k_l in -3..=3 {
+                    let t = k_l as f64 / 3.0;
+                    let u_l = if t >= 0. { t * n_len } else { t * s_len };
+                    let pinch = 0.72 + 0.36 * (std::f64::consts::PI * t).cos().abs();
+                    let d_l = d_axis + ridge_w * 0.22 * br.signed([7., (k_l + 4) as f64]);
+                    water_pieces.push(lobe(
+                        at_local(u_l, d_l),
+                        [bay_hw * 0.92 * pinch, bay_hw * 0.72 * pinch],
+                        tan_ang + 0.18 * br.signed([8., (k_l + 4) as f64]),
+                        seed.wrapping_add(211 + (k_l + 4) as u64 + b_idx as u64 * 53),
+                        0.32,
+                    ));
+                }
+                // Inner delta strait arm reaching further inland (Carquinez / Suisun)
+                water_pieces.push(lobe(
+                    at_local(n_len * 0.48, d_axis + bay_hw * 0.92),
+                    [bay_hw * 0.88, bay_hw * 0.38],
+                    in_ang + 0.25,
+                    seed.wrapping_add(263 + b_idx as u64 * 53),
+                    0.30,
+                ));
+                // Rocky bay island (Angel Island) standing inside the central bay behind the gate!
+                let isle_r = (throat_hw * 0.62).max(mass_span * 0.006);
+                bay_islands.push(lobe(
+                    at_local(throat_hw * 0.75, ridge_w * 1.38),
+                    [isle_r * 1.35, isle_r * 0.92],
+                    tan_ang + 0.3,
+                    seed.wrapping_add(293 + b_idx as u64 * 53),
+                    0.28,
+                ));
+            }
+            1 => {
+                // Multi-fingered branching glacial fjord-sound behind a narrow entrance sill!
+                for arm_i in 0..3 {
+                    let ar = br.nth(30 + arm_i);
+                    let fan_ang = in_ang + (arm_i as f64 - 1.0) * 0.68 + 0.18 * ar.signed([0., 0.]);
+                    let mut cur = at_local(0., ridge_w * 1.25);
+                    for s_i in 0..3 {
+                        let w_a = bay_hw * (0.58 - 0.12 * s_i as f64);
+                        let step_a = bay_hw * 0.78;
+                        cur = [
+                            cur[0] + step_a * fan_ang.cos(),
+                            cur[1] + step_a * fan_ang.sin(),
+                        ];
+                        water_pieces.push(lobe(
+                            cur,
+                            [step_a * 0.88, w_a],
+                            fan_ang + 0.15 * ar.signed([1., s_i as f64]),
+                            seed.wrapping_add(317 + (arm_i * 7 + s_i) as u64),
+                            0.30,
+                        ));
+                    }
+                }
+            }
+            _ => {
+                // Broad rounded Port-Phillip / Galveston lagoon-bay behind converging spit jaws!
+                let c_bay = at_local(bay_hw * 0.15 * br.signed([9., 0.]), ridge_w * 1.72);
+                water_pieces.push(lobe(
+                    c_bay,
+                    [bay_hw * 1.65, bay_hw * 1.22],
+                    tan_ang + 0.25 * br.signed([9., 1.]),
+                    seed.wrapping_add(401 + b_idx as u64 * 41),
+                    0.34,
+                ));
+            }
+        }
+
+        let Some(mut bay_cut) = k.union_all(&water_pieces)? else {
+            continue;
+        };
+        if !bay_islands.is_empty() {
+            if let Some(isles) = k.union_all(&bay_islands)? {
+                if let Some(trimmed) = k.overlay(&bay_cut, &isles, Overlay::Difference)? {
+                    bay_cut = trimmed;
+                }
+            }
+        }
+        if let Some(carved) = k
+            .overlay(&current, &bay_cut, Overlay::Difference)?
+            .and_then(polygon)
+        {
+            current = carved;
+        }
+    }
+    Ok(current)
 }
 
 /// The island chains a world raises: off its mainlands where ribbons of their crust stand

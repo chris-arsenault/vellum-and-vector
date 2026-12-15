@@ -12,14 +12,16 @@ pub mod crater_form;
 pub mod edifice_form;
 mod escarpments;
 pub(crate) mod fields;
-mod generative;
+pub(crate) mod generative;
 mod impacts;
 mod local;
 pub mod mountain_form;
 mod orogens;
+pub(crate) mod physical_grid;
 pub mod rim_form;
 mod rims;
 mod skeletons;
+pub(crate) mod synthesizer;
 mod volcanics;
 
 pub use construction::{volcanic_state, Framework, Rim};
@@ -163,6 +165,8 @@ mod sections_test {
                 scale: ctx,
                 seed: 13,
                 controls,
+                roughness: 0.65,
+                cold_shift_c: 0.0,
                 has_parent: true,
             })
             .unwrap();
@@ -367,17 +371,49 @@ pub struct Form {
 impl Form {
     pub fn support(&self) -> Bounds {
         match &self.framework {
-            Some(Framework::Platform { bounds, .. }) => return *bounds,
+            Some(Framework::Platform {
+                bounds, shoulder, ..
+            }) => {
+                let pad = (0.35 * self.width).max(*shoulder * 0.6);
+                return Bounds(
+                    bounds.0 - pad,
+                    bounds.1 - pad,
+                    bounds.2 + pad,
+                    bounds.3 + pad,
+                );
+            }
             Some(Framework::Edifice {
                 bounds: Some(bounds),
                 ..
-            })
-            | Some(Framework::Impact {
+            }) => {
+                let pad = 0.20 * self.width.max(self.length);
+                return Bounds(
+                    bounds.0 - pad,
+                    bounds.1 - pad,
+                    bounds.2 + pad,
+                    bounds.3 + pad,
+                );
+            }
+            Some(Framework::Impact {
                 bounds: Some(bounds),
                 ..
-            }) => return *bounds,
+            }) => {
+                let pad = 0.85 * self.width.max(self.length);
+                return Bounds(
+                    bounds.0 - pad,
+                    bounds.1 - pad,
+                    bounds.2 + pad,
+                    bounds.3 + pad,
+                );
+            }
             Some(Framework::Orogen { bounds, .. }) if self.ridges.nodes.is_empty() => {
-                return *bounds;
+                let pad = 0.45 * self.width;
+                return Bounds(
+                    bounds.0 - pad,
+                    bounds.1 - pad,
+                    bounds.2 + pad,
+                    bounds.3 + pad,
+                );
             }
             _ => {}
         }
@@ -389,7 +425,7 @@ impl Form {
                 Bounds(x - radius, y - radius, x + radius, y + radius)
             }
         };
-        let pad = self.width * 1.45;
+        let pad = self.width * 0.92;
         for &[x, y] in self.ridges.nodes.values() {
             b = Bounds(
                 b.0.min(x - pad),
@@ -785,7 +821,7 @@ impl Form {
                 length: radius * elongation,
                 width: radius * site.between([4., 0.], [0.65, 1.]),
                 asymmetry: c.asymmetry,
-                height: c.prominence * site.between([5., 0.], [0.3, 1.25]),
+                height: c.prominence * site.between([5., 0.], [0.65, 1.95]),
                 ridges: Graph::default(),
                 pinned: false,
             });
@@ -793,7 +829,7 @@ impl Form {
         forms
     }
     /// The macro landform a province's setting and rock make on a coarse world map.
-    fn shape(crust: Crust, corridor: Option<Corridor>, seed: u64, rarity: f64) -> Shape {
+    fn shape(crust: Crust, corridor: Option<Corridor>, seed: u64, _rarity: f64) -> Shape {
         use Shape::*;
         let draw = Chance::for_seed(seed, "landform.kind");
         let roll = draw.indexed(0);
@@ -804,10 +840,9 @@ impl Form {
             (Some(Corridor::Rift), _) => &[(Valley, 0.45), (FaultBlocks, 0.55)],
             (Some(Corridor::Fault), _) => &[(Escarpment, 0.45), (FaultBlocks, 0.35), (Range, 0.2)],
             (None, Crust::Volcanic) => &[
-                (Caldera, 0.12 + 0.5 * rarity),
-                (Volcano, 0.35),
-                (ShieldVolcano, 0.25),
-                (LavaPlateau, 0.3),
+                (LavaPlateau, 0.58),
+                (Range, 0.24),
+                (Plateau, 0.18),
             ],
             (None, Crust::Sedimentary) => {
                 &[(Basin, 0.4), (Cuesta, 0.3), (Valley, 0.15), (Plateau, 0.15)]
@@ -848,7 +883,7 @@ impl Form {
         id: Id,
     ) -> Result<Self, String> {
         let mut form = Self::compose(p, seed, controls, kind, id);
-        construction::framework(k, &mut form, p, seed)?;
+        construction::framework(k, &mut form, p, seed, controls.branching)?;
         Ok(form)
     }
     fn compose(p: &Province, seed: u64, c: FormControls, kind: Shape, id: Id) -> Self {
@@ -858,6 +893,27 @@ impl Form {
             let b = p.corridors.nodes[&edge.to];
             (b[1] - a[1]).atan2(b[0] - a[0])
         });
+        let h_roll = Chance::for_seed(seed, "landform.height").indexed(0);
+        let relief_mult = match (corridor, kind) {
+            (Some(Corridor::Margin | Corridor::Suture), Shape::Range) => 1.85 + 2.45 * h_roll,
+            (_, Shape::FoldBelt | Shape::FaultBlocks) => 1.35 + 1.70 * h_roll,
+            (_, Shape::Plateau | Shape::LavaPlateau | Shape::Escarpment | Shape::Cuesta) => {
+                0.75 + 1.15 * h_roll
+            }
+            (_, Shape::Range) => 1.15 + 1.55 * h_roll,
+            _ => 0.80 + 1.20 * h_roll,
+        };
+        let w_roll = Chance::for_seed(seed, "landform.width")
+            .about(&id.to_bytes())
+            .unit([0., 0.]);
+        let width_mult = match (corridor, kind) {
+            (Some(Corridor::Suture), Shape::Range | Shape::FoldBelt) => 0.55 + 1.65 * w_roll * w_roll,
+            (Some(Corridor::Margin), Shape::Range) => 0.42 + 0.65 * w_roll,
+            (_, Shape::FaultBlocks) => 0.38 + 1.18 * w_roll,
+            (_, Shape::FoldBelt) => 0.65 + 1.40 * w_roll,
+            (_, Shape::Range) => 0.45 + 1.35 * w_roll * w_roll,
+            _ => 0.65 + 0.75 * w_roll,
+        };
         let mut form = Self {
             framework: None,
             id,
@@ -865,15 +921,15 @@ impl Form {
             center: p.center,
             bearing: axis,
             length: p.length * (0.55 + Chance::for_seed(seed, "landform.length").indexed(0)),
-            width: p.length * c.width,
+            width: p.length * c.width * width_mult,
             asymmetry: c.asymmetry,
-            height: c.prominence * (0.45 + Chance::for_seed(seed, "landform.height").indexed(0)),
+            height: c.prominence * relief_mult,
             ridges: Graph::default(),
             pinned: false,
         };
         if kind == Shape::StructuralDome {
             form.width = form.length * 0.8;
-            form.height *= 0.45;
+            form.height *= 0.55;
         }
         if kind.linear() {
             let root = Node {
@@ -1113,10 +1169,10 @@ impl Landforms {
                 continue;
             }
             let mut primary = Form::new(p, key, c);
-            construction::framework(kernel, &mut primary, p, key)?;
+            construction::framework(kernel, &mut primary, p, key, c.branching)?;
             for mut comp in primary.companions(p, key, c) {
                 let comp_key = key ^ comp.id.0 as u64;
-                construction::companion_framework(kernel, &mut comp, p, comp_key)?;
+                construction::companion_framework(kernel, &mut comp, p, comp_key, c.branching)?;
                 candidates.push(comp);
             }
             candidates.push(primary);

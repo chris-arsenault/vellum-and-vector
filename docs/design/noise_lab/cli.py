@@ -1,0 +1,151 @@
+"""CLI entry point for Vellum & Vector's Python noise and feature prototyping lab.
+
+Examples:
+  python3 -m docs.design.noise_lab.cli topo
+  python3 -m docs.design.noise_lab.cli topo --maps geo-world geo-country geo-province geo-city
+  python3 -m docs.design.noise_lab.cli mountains --seed 7
+  python3 -m docs.design.noise_lab.cli plateaus --seed 7
+  python3 -m docs.design.noise_lab.cli volcanics --seed 7
+  python3 -m docs.design.noise_lab.cli islands --seed 7
+  python3 -m docs.design.noise_lab.cli coasts --seed 7
+  python3 -m docs.design.noise_lab.cli impacts --seed 7
+  python3 -m docs.design.noise_lab.cli fields --seed 42
+  python3 -m docs.design.noise_lab.cli curves --seed 7
+"""
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+import time
+
+from . import curves, fields, native, topo
+from .features import coastal_systems, coasts, impacts, islands, mountains, plateaus, volcanics
+
+DEFAULT_OUT = native.REPO_ROOT / ".artifacts" / "noise-lab" / "out"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p_mtn = sub.add_parser("mountains", help="Render 9-type Latin-square mountain sheets + stages + 1x/5x/25x zoom")
+    p_mtn.add_argument("--seed", type=int, default=7)
+    p_mtn.add_argument("--out", type=Path, default=DEFAULT_OUT)
+    p_mtn.add_argument("--stages", type=int, nargs=2, metavar=("ROW", "COL"))
+    p_mtn.add_argument("--scales-only", action="store_true", help="Render only the 1x -> 5x -> 25x multi-scale sheet")
+    p_mtn.add_argument("--no-scales", action="store_true", help="Skip 1x -> 5x -> 25x multi-scale zoom sheet")
+    p_mtn.add_argument("--cube", action="store_true", help="Also render full 27-combination plan sheets")
+
+    p_plt = sub.add_parser("plateaus", help="Render 9-type Latin-square plateaus, escarpments, cuestas & mesas")
+    p_plt.add_argument("--seed", type=int, default=7)
+    p_plt.add_argument("--out", type=Path, default=DEFAULT_OUT)
+    p_plt.add_argument("--stages", type=int, nargs=2, metavar=("ROW", "COL"))
+
+    p_vlc = sub.add_parser("volcanics", help="Render 9-type Latin-square volcanoes, sector breaches & calderas")
+    p_vlc.add_argument("--seed", type=int, default=7)
+    p_vlc.add_argument("--out", type=Path, default=DEFAULT_OUT)
+    p_vlc.add_argument("--stages", type=int, nargs=2, metavar=("ROW", "COL"))
+
+    p_isl = sub.add_parser("islands", help="Render 9-type Latin-square islands, strait archipelagos & atolls + 1x/5x/25x zoom")
+    p_isl.add_argument("--seed", type=int, default=7)
+    p_isl.add_argument("--out", type=Path, default=DEFAULT_OUT)
+    p_isl.add_argument("--stages", type=int, nargs=2, metavar=("ROW", "COL"))
+    p_isl.add_argument("--no-scales", action="store_true")
+
+    p_cst = sub.add_parser("coasts", help="Render 9-type Latin-square 3D coastal margins, fjords, rias & barrier lagoons + 1x/5x/25x zoom")
+    p_cst.add_argument("--seed", type=int, default=7)
+    p_cst.add_argument("--out", type=Path, default=DEFAULT_OUT)
+    p_cst.add_argument("--stages", type=int, nargs=2, metavar=("ROW", "COL"))
+    p_cst.add_argument("--no-scales", action="store_true")
+
+    p_imp = sub.add_parser("impacts", help="Render 9-type Latin-square impact craters, terraced basins & astroblemes + 1x/5x/25x zoom")
+    p_imp.add_argument("--seed", type=int, default=7)
+    p_imp.add_argument("--out", type=Path, default=DEFAULT_OUT)
+    p_imp.add_argument("--stages", type=int, nargs=2, metavar=("ROW", "COL"))
+    p_imp.add_argument("--no-scales", action="store_true")
+
+    p_sys = sub.add_parser("systems", help="Render 9 coupled coast-bay-island systems (San Fran, Long Island, Florida Keys) + 1x/5x/25x zoom")
+    p_sys.add_argument("--seed", type=int, default=7)
+    p_sys.add_argument("--out", type=Path, default=DEFAULT_OUT)
+    p_sys.add_argument("--no-scales", action="store_true")
+
+    p_fld = sub.add_parser("fields", help="Render pure-Python/C spatial field, spectral, and GP conditioning sheets")
+    p_fld.add_argument("--seed", type=int, default=42)
+    p_fld.add_argument("--out", type=Path, default=DEFAULT_OUT)
+
+    p_crv = sub.add_parser("curves", help="Render pure-Python 1D/2D ScaleCurve shore/boundary shaper & descriptors")
+    p_crv.add_argument("--seed", type=int, default=7)
+    p_crv.add_argument("--out", type=Path, default=DEFAULT_OUT)
+
+    p_top = sub.add_parser(
+        "topo",
+        help="Render topographic contour, 3D surface & metric cross-section sheets from published local-atlas maps",
+    )
+    p_top.add_argument("--maps", nargs="+", help="Exported map folder names under .artifacts/local-atlas/maps/")
+    p_top.add_argument("--maps-dir", type=Path, default=topo.DEFAULT_MAPS_DIR)
+    p_top.add_argument("--out", type=Path, default=topo.DEFAULT_TOPO_OUT)
+    p_top.add_argument(
+        "--window",
+        action="append",
+        metavar="MAP:NAME:CX_KM,CY_KM,HALF_KM[:TX_KM,TY_KM]",
+        help="Render explicit coordinate window(s) instead of the automatic multi-family suite",
+    )
+
+    args = parser.parse_args()
+    t0 = time.time()
+    if args.cmd != "topo":
+        native.ensure_lib()
+
+    if args.cmd == "mountains":
+        if args.scales_only:
+            paths = [mountains.render_multiscale_sheet(args.out, seed=args.seed)]
+        else:
+            stages_cell = tuple(args.stages) if args.stages is not None else None
+            paths = mountains.render_all(
+                args.out, seed=args.seed, stages_cell=stages_cell,
+                include_scales=not args.no_scales, include_cube=args.cube,
+            )
+    elif args.cmd == "plateaus":
+        stages_cell = tuple(args.stages) if args.stages is not None else None
+        paths = plateaus.render_all(args.out, seed=args.seed, stages_cell=stages_cell)
+    elif args.cmd == "volcanics":
+        stages_cell = tuple(args.stages) if args.stages is not None else None
+        paths = volcanics.render_all(args.out, seed=args.seed, stages_cell=stages_cell)
+    elif args.cmd == "islands":
+        stages_cell = tuple(args.stages) if args.stages is not None else None
+        paths = islands.render_all(
+            args.out, seed=args.seed, stages_cell=stages_cell, include_scales=not args.no_scales,
+        )
+    elif args.cmd == "coasts":
+        stages_cell = tuple(args.stages) if args.stages is not None else None
+        paths = coasts.render_all(
+            args.out, seed=args.seed, stages_cell=stages_cell, include_scales=not args.no_scales,
+        )
+    elif args.cmd == "impacts":
+        stages_cell = tuple(args.stages) if args.stages is not None else None
+        paths = impacts.render_all(
+            args.out, seed=args.seed, stages_cell=stages_cell, include_scales=not args.no_scales,
+        )
+    elif args.cmd == "systems":
+        paths = coastal_systems.render_all(args.out, seed=args.seed, include_scales=not args.no_scales)
+    elif args.cmd == "fields":
+        paths = fields.render_field_gallery(args.out, seed=args.seed)
+    elif args.cmd == "curves":
+        paths = [curves.render_curve_gallery(args.out, seed=args.seed)]
+    elif args.cmd == "topo":
+        paths = topo.render_topo_suite(
+            map_names=args.maps,
+            out_dir=args.out,
+            maps_dir=args.maps_dir,
+            windows=args.window,
+        )
+    else:
+        raise ValueError(f"Unknown command {args.cmd}")
+
+    print(f"Completed in {time.time() - t0:.2f}s:")
+    for p in paths:
+        print(f"  {topo.rel_path(p)}")
+
+
+if __name__ == "__main__":
+    main()

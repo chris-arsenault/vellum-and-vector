@@ -20,3 +20,7 @@ coverage/
 target/
 target-lambda/
 .ahara-tf-patterns/
+__pycache__/
+*.pyc
+docs/design/**/*.so
+docs/design/**/out/

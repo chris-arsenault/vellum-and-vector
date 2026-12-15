@@ -59,6 +59,7 @@
 //! | branching growth through a guide field | [`Walker::step`] scores reachable directions, [`Walker::fork`] starts a branch |
 
 mod choice;
+mod dla;
 mod field;
 mod items;
 mod line;
@@ -77,6 +78,7 @@ pub use crate::noise::{CellSample, Cellular, Fractal, FractalShape, Gradient, Gr
 pub use crate::noise::{Gabor, GaborControl};
 pub use crate::noise::{GaussianField, GaussianSpectrum, Observation, PatchPrior};
 pub use choice::{best, cheapest, order, ticket};
+pub use dla::{dla_tree, DlaTree};
 pub use field::{ridged, Corridors, Noise, Patches, Warp};
 pub use line::wandering;
 pub use sampling::Draws;

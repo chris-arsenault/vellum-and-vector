@@ -383,11 +383,13 @@ impl Family for Impacts<'_> {
         let crater_form = facts.entry.key;
         let complex = matches!(
             crater_form,
-            CraterForm::TerracedComplex | CraterForm::ErodedAstrobleme
+            CraterForm::TerracedComplex | CraterForm::PeakRingBasin | CraterForm::ErodedAstrobleme
         ) && radius_m >= COMPLEX_TRANSITION_RADIUS_M;
         let elongation = match crater_form {
             CraterForm::FreshEjecta => roll.between([1., 0.], [1.0, 1.12]),
-            CraterForm::TerracedComplex => roll.between([1., 0.], [1.0, 1.16]),
+            CraterForm::TerracedComplex | CraterForm::PeakRingBasin => {
+                roll.between([1., 0.], [1.0, 1.16])
+            }
             CraterForm::ErodedAstrobleme => roll.between([1., 0.], [1.04, 1.26]),
         };
         let fill = if marine {
@@ -399,6 +401,7 @@ impl Family for Impacts<'_> {
         let relief_scale = match crater_form {
             CraterForm::FreshEjecta => 0.92,
             CraterForm::TerracedComplex => 0.78,
+            CraterForm::PeakRingBasin => 0.72,
             CraterForm::ErodedAstrobleme => 0.46,
         };
         let height_m = generative::physical_relief(radius_m, 0.82, self.prominence)
@@ -488,6 +491,7 @@ impl Family for Impacts<'_> {
                     form: super::mountain_form::MountainForm::WornMassif,
                     coarsest_m,
                     tilt: 0.,
+                    branching: 2,
                     stations: std::collections::BTreeMap::new(),
                 }),
                 id: subject.place_id,
@@ -513,7 +517,10 @@ impl Family for Impacts<'_> {
             d.bearing_rad,
             (finest_m * 0.5).max(4.),
         );
-        let coarsest_m = if d.crater_form == CraterForm::TerracedComplex {
+        let coarsest_m = if matches!(
+            d.crater_form,
+            CraterForm::TerracedComplex | CraterForm::PeakRingBasin
+        ) {
             (d.radius_m * 0.46).max(finest_m * 2.)
         } else {
             d.radius_m
@@ -614,6 +621,56 @@ impl Family for Impacts<'_> {
                     salience: Salience::Subordinate,
                     domain: dom,
                 });
+            }
+            CraterForm::PeakRingBasin => {
+                // Broken unequal inner peak-ring massifs at ~0.46 * R inside a peak-ring basin.
+                let count = 2 + roll.one_of([0., 0.], 3);
+                let base_az = roll.angle([0., 1.]);
+                for i in 0..count {
+                    let ir = roll.nth(20 + i as i32);
+                    let az = base_az
+                        + (i as f64 / count as f64) * PI * 1.75
+                        + ir.signed([0., 0.]) * 0.28;
+                    let radial_share = ir.between([1., 0.], [0.40, 0.52]);
+                    let at = [
+                        center[0] + d.radius_m * radial_share * az.cos(),
+                        center[1] + d.radius_m * radial_share * az.sin(),
+                    ];
+                    if !self.open_ground(at, d.radius_m * 0.14, d.marine)? {
+                        continue;
+                    }
+                    let ring_r = d.radius_m * ir.between([2., 0.], [0.12, 0.20]);
+                    let ring_h = d.height_m * ir.between([2., 1.], [0.38, 0.64]);
+                    let dom = ImpactDomain {
+                        crater_form: d.crater_form,
+                        shape: Shape::Outcrop,
+                        radius_m: ring_r,
+                        elongation: ir.between([3., 0.], [1.4, 2.2]),
+                        height_m: ring_h,
+                        bearing_rad: az + PI * 0.5,
+                        preservation: d.preservation,
+                        fill: 0.,
+                        complex: false,
+                        marine: d.marine,
+                    };
+                    parts.push(Occurrence {
+                        kind: dom.published_kind().into(),
+                        at,
+                        geometry: Geometry::Point {
+                            coordinates: Position::XY(at),
+                        },
+                        anchor: CarrierAnchor::OnBody {
+                            host_id: whole.place_id,
+                            zone: BodyZone::Interior,
+                            azimuth_rad: az,
+                            radial_share,
+                        },
+                        stretch: None,
+                        radii: Radii::of_extent(2. * ring_r),
+                        salience: Salience::Subordinate,
+                        domain: dom,
+                    });
+                }
             }
             CraterForm::ErodedAstrobleme => {
                 // Discontinuous surviving arc hills along an ancient astrobleme ring.

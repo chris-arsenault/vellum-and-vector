@@ -371,6 +371,7 @@ struct Escarpments<'a> {
     density: f64,
     width_bias: f64,
     asymmetry: f64,
+    rarity: f64,
     protected_points: &'a [(Point, f64)],
     has_parent: bool,
     faults: Vec<FaultLine>,
@@ -422,6 +423,7 @@ impl<'a> Escarpments<'a> {
             density: ctx.controls.density / usual.density.max(1e-3),
             width_bias: (0.68 + ctx.controls.width) / (0.68 + usual.width),
             asymmetry: ctx.controls.asymmetry,
+            rarity: ctx.controls.rarity,
             protected_points: ctx.protected_points,
             has_parent: ctx.has_parent,
             faults,
@@ -540,17 +542,37 @@ impl<'a> Escarpments<'a> {
         if facts.decomposes_rim {
             radii = radii.with_constituents(RIM_CONSTITUENT_SHARE * extent_m);
         }
-        let steps = if bedding >= 0.62 {
-            3
-        } else if bedding >= 0.30 {
-            2
-        } else {
-            0
-        };
-        let tilt = if facts.linear_rim {
-            sign * mix(0.55, 0.92, self.asymmetry.max(0.35))
-        } else {
-            sign * 0.22 * self.asymmetry
+        let (steps, tilt) = match self.lithology.at(at).ok().flatten() {
+            Some((crate::structure::Crust::Volcanic | crate::structure::Crust::Shield, _)) => (
+                1u8,
+                if facts.linear_rim {
+                    sign * mix(0.38, 0.78, self.asymmetry)
+                } else {
+                    sign * 0.12 * self.asymmetry
+                },
+            ),
+            _ => {
+                let st = if bedding >= 0.72 {
+                    4u8
+                } else if bedding >= 0.35 {
+                    3u8
+                } else if roll.unit([4., 0.]) < 0.35 + 0.35 * self.rarity {
+                    6u8
+                } else {
+                    1u8
+                };
+                let tl = if facts.linear_rim {
+                    let hogback_boost = if roll.unit([3., 0.]) < 0.25 + 0.55 * self.rarity {
+                        0.18
+                    } else {
+                        0.0
+                    };
+                    sign * (mix(0.36, 0.78, self.asymmetry) + hogback_boost).min(0.92)
+                } else {
+                    sign * 0.18 * self.asymmetry
+                };
+                (st, tl)
+            }
         };
         let geom = if rim_points.len() >= 2 {
             Geometry::LineString {

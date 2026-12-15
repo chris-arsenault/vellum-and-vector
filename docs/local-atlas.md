@@ -48,8 +48,16 @@ scripts/local-atlas.sh geology '{"action":"discard","candidates":["<candidate-id
 
 Accept a candidate with `{"action":"accept","candidate":"<candidate-id>","name":"Geology trial"}`.
 Read the result with `summary Geology-trial`, `history Geology-trial`,
-`raster Geology-trial terrain`, or `view Geology-trial`. The map descriptor and overview
-live in `.artifacts/local-atlas/maps/<folder>/`. Compare or reuse existing outputs
+`raster Geology-trial terrain`, `topo`, or `view Geology-trial`. The map descriptor and overview
+live in `.artifacts/local-atlas/maps/<folder>/`.
+
+To evaluate elevation and landforms visually, always run `make local-topo` (or
+`scripts/local-atlas.sh topo --maps <world> <country> <province> <city>`) after
+`rerun <map> --from geology --through geology`. It renders unclipped hypsometric hillshade,
+minor and labeled index topographic contour lines in metres, 3D oblique surface meshes,
+and metric cross-sections straight from the exported `terrain.tif` bundles into
+`.artifacts/local-atlas/topo/` (printing repo-root-relative paths without needing a
+running server or downstream climate/ecology stages). Compare or reuse existing outputs
 before making another map.
 
 For a geological child of a kept map, use the same selection command with

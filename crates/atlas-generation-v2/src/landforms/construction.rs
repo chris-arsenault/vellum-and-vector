@@ -60,6 +60,10 @@ pub(super) fn wear(last_eruption_years: f64) -> f64 {
     ((last_eruption_years.max(1.).log10() - fresh) / (worn - fresh)).clamp(0., 1.)
 }
 
+fn default_branching() -> u8 {
+    3
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Framework {
     Crests {
@@ -71,6 +75,8 @@ pub enum Framework {
         form: MountainForm,
         coarsest_m: f64,
         tilt: f64,
+        #[serde(default = "default_branching")]
+        branching: u8,
         #[serde(default)]
         stations: std::collections::BTreeMap<Id, [f64; 2]>,
     },
@@ -142,8 +148,9 @@ pub(super) fn framework(
     f: &mut Form,
     p: &Province,
     key: u64,
+    branching: u8,
 ) -> Result<(), String> {
-    framework_on(k, f, p, key, &p.geometry, p.length)
+    framework_on(k, f, p, key, &p.geometry, p.length, branching)
 }
 
 /// Build a companion's framework: a rift's basin or a suture's plateau stands on its own
@@ -153,10 +160,11 @@ pub(super) fn companion_framework(
     f: &mut Form,
     p: &Province,
     key: u64,
+    branching: u8,
 ) -> Result<(), String> {
     let own = f.geometry();
     let length = f.length;
-    framework_on(k, f, p, key, &own, length)
+    framework_on(k, f, p, key, &own, length, branching)
 }
 
 fn close_ring(points: Vec<Point>) -> Geometry {
@@ -170,6 +178,10 @@ fn close_ring(points: Vec<Point>) -> Geometry {
 }
 
 /// The framework of a landform whose platform follows `block`, a footprint `length` long.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Macro framework construction reads kernel, form, host province, seed key, block geometry, characteristic length, and branching control"
+)]
 fn framework_on(
     k: &dyn SpatialKernel,
     f: &mut Form,
@@ -177,6 +189,7 @@ fn framework_on(
     key: u64,
     block: &Geometry,
     length: f64,
+    branching: u8,
 ) -> Result<(), String> {
     let roll = Chance::for_seed(key, "formation profile").about(&f.id.to_bytes());
     match f.kind {
@@ -185,27 +198,6 @@ fn framework_on(
         | Shape::FoldBelt
         | Shape::FaultBlocks
         | Shape::StructuralDome => {
-            let field = roll.noise((f.length * 0.43).max(80.), 3);
-            let value = |id: Id| {
-                let pt = f.ridges.nodes[&id];
-                let saddle = if f.ridges.incident(id).count() > 2 {
-                    0.22
-                } else {
-                    0.
-                };
-                (0.92 + 0.44 * field.signed(pt) - saddle).max(0.26)
-            };
-            let stations = f
-                .ridges
-                .edges
-                .iter()
-                .map(|e| {
-                    (
-                        e.id,
-                        [value(e.from) * e.attribute, value(e.to) * e.attribute],
-                    )
-                })
-                .collect();
             let (comp, ext): (f64, f64) = match p.corridors.edges.first().map(|e| e.attribute) {
                 Some(Corridor::Margin) => (0.95, 0.05),
                 Some(Corridor::Suture) => (0.88, 0.08),
@@ -250,12 +242,65 @@ fn framework_on(
                     },
                     |item| item.entry.key,
                 );
-            let step_m = (f.width * 0.08).max(200.);
+            let tilt = if f.kind == Shape::FaultBlocks {
+                roll.signed([3., 0.]).signum() * (0.48 + 0.34 * f.asymmetry)
+            } else {
+                roll.signed([3., 0.]).signum() * 0.16 * f.asymmetry
+            };
             let spine_pts: Vec<Point> = trace_paths(&f.ridges.geometry())
                 .into_iter()
                 .max_by_key(|path| path.len())
                 .map(|path| path.into_iter().map(xy).collect())
                 .unwrap_or_default();
+            let stations = if !f.pinned {
+                let style = super::synthesizer::MountainStyle::from_orogen(
+                    f.kind,
+                    mf,
+                    tilt,
+                    f.asymmetry,
+                    branching,
+                    0.65,
+                );
+                let (draped_graph, draped_stations) =
+                    super::synthesizer::build_draped_orogen_graph(
+                        f.id,
+                        key,
+                        super::synthesizer::OrogenDims {
+                            center: f.center,
+                            bearing: f.bearing,
+                            half_len: f.length.max(f.width),
+                            half_wid: f.width,
+                            height_m: f.height,
+                        },
+                        &spine_pts,
+                        style,
+                        |_| Ok(true),
+                    )?;
+                f.ridges = draped_graph;
+                draped_stations
+            } else {
+                let field = roll.noise((f.length * 0.43).max(80.), 3);
+                let value = |id: Id| {
+                    let pt = f.ridges.nodes[&id];
+                    let saddle = if f.ridges.incident(id).count() > 2 {
+                        0.22
+                    } else {
+                        0.
+                    };
+                    (0.92 + 0.44 * field.signed(pt) - saddle).max(0.26)
+                };
+                f.ridges
+                    .edges
+                    .iter()
+                    .map(|e| {
+                        (
+                            e.id,
+                            [value(e.from) * e.attribute, value(e.to) * e.attribute],
+                        )
+                    })
+                    .collect()
+            };
+            let step_m = (f.width * 0.08).max(200.);
             let base_ring = if f.kind == Shape::StructuralDome || spine_pts.len() < 2 {
                 oval(f.center, (f.length, f.width), f.bearing, step_m)
             } else {
@@ -265,17 +310,13 @@ fn framework_on(
             };
             let outline = close_ring(base_ring);
             let bounds = k.bounds(&outline)?;
-            let tilt = if f.kind == Shape::FaultBlocks {
-                roll.signed([3., 0.]).signum() * 0.68
-            } else {
-                0.
-            };
             f.framework = Some(Framework::Orogen {
                 outline,
                 bounds,
                 form: mf,
                 coarsest_m: f.width * 0.85,
                 tilt,
+                branching,
                 stations,
             });
         }
@@ -367,14 +408,16 @@ fn framework_on(
                     outline,
                     bounds,
                     shoulder: area.sqrt() * roll.between([0., 0.], [0.055, 0.14]),
-                    tilt: roll.signed([1., 0.]) * 0.045,
+                    tilt: roll.signed([1., 0.]) * (0.04 + 0.08 * f.asymmetry),
                     fill_metres: roll.between([5., 1.], [42., 175.]),
                     steps: if f.kind == Shape::LavaPlateau {
-                        4. + roll.one_of([6., 0.], 4) as f64
+                        1.0
+                    } else if p.crust == Crust::Sedimentary {
+                        3.5 + roll.one_of([6., 0.], 2) as f64
                     } else if p.crust == Crust::Volcanic {
-                        3.
+                        1.0
                     } else {
-                        1.
+                        2.5
                     },
                     rim,
                 });
@@ -563,9 +606,9 @@ fn belt_edifice(
     let along = i as f64 / b.axis.len() as f64;
     let taper = if track { 1. - 0.63 * along } else { 1. };
     let radius = if track {
-        (width * local.between([1., 1.], [0.22, 0.45])).clamp(18_000., 85_000.)
+        width * local.between([1., 1.], [0.18, 0.36])
     } else {
-        width * local.between([1., 1.], [0.65, 1.3])
+        width * local.between([1., 1.], [0.16, 0.34])
     };
     let mut f = constituent(
         b,
@@ -573,7 +616,7 @@ fn belt_edifice(
         kind,
         a,
         radius,
-        c.prominence * local.between([2., 0.], [0.6, 1.65]) * taper,
+        c.prominence * local.between([2., 0.], [1.30, 2.65]) * taper,
     );
     f.length *= 1.22;
     f.bearing = heading;
@@ -676,7 +719,7 @@ fn platforms(
         } else {
             Shape::Plateau
         };
-        framework(k, &mut f, &host, key)?;
+        framework(k, &mut f, &host, key, c.branching)?;
         if f.framework.is_some() {
             forms.push(f);
         }
@@ -753,8 +796,10 @@ fn discrete_sites(
         let Some(center) = center.or((i == 0).then_some(p.center)) else {
             continue;
         };
-        let radius =
-            (area.sqrt() * site.between([2., 2.], [0.018, 0.075])).min(220_000.) * (0.7 + c.width);
+        let span = area.sqrt();
+        let radius = (span * site.between([2., 2.], [0.010, 0.032]))
+            / (1.0 + span / 1_300_000.0)
+            * (0.7 + c.width);
         let volcanic = matches!(p.crust, Crust::Volcanic)
             || p.corridors
                 .edges
@@ -823,7 +868,7 @@ impl Group<'_> {
                 _ => Shape::Volcano,
             };
             let width = radius * vent.between([2., 3.], [0.68, 1.]);
-            let height = c.prominence * (radius / 25_000.).sqrt().clamp(0.12, 1.3);
+            let height = c.prominence * (radius / 14_000.).sqrt() * 1.35;
             let mut f = self.form(j, kind, fissure.point, width, height);
             f.length = radius;
             f.bearing = fissure.heading;
@@ -832,7 +877,7 @@ impl Group<'_> {
                 f.length *= 1.6;
                 f.height *= 0.6;
             }
-            framework(self.k, &mut f, self.p, vent.seed() as u32 as u64)?;
+            framework(self.k, &mut f, self.p, vent.seed() as u32 as u64, c.branching)?;
             forms.push(f);
             fissure.advance(
                 0.5 * vent.signed([3., 3.]),
@@ -946,7 +991,7 @@ mod tests {
         };
         let mut companion = basin([300_000., 300_000.]);
         let footprint = k.area(&companion.geometry()).unwrap();
-        companion_framework(&k, &mut companion, &province, 11).unwrap();
+        companion_framework(&k, &mut companion, &province, 11, 3).unwrap();
         let Some(Framework::Platform { outline, rim, .. }) = &companion.framework else {
             panic!("the companion has no platform");
         };
@@ -959,7 +1004,7 @@ mod tests {
         let [x, y] = companion.center;
         assert!((x - 300_000.).hypot(y - 300_000.) < 72_000.);
         let mut primary = basin([500_000., 500_000.]);
-        framework(&k, &mut primary, &province, 11).unwrap();
+        framework(&k, &mut primary, &province, 11, 3).unwrap();
         let Some(Framework::Platform { outline, .. }) = &primary.framework else {
             panic!("the primary has no platform");
         };

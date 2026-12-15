@@ -44,6 +44,8 @@ use std::{f64::consts::PI, sync::Arc};
 #[serde(rename_all = "camelCase")]
 pub enum IslandForm {
     ContinentalIsle,
+    SoundForelandIsle,
+    PeninsulaKeyChain,
     VolcanicIsle,
     CoralAtollIsle,
     OuterIslet,
@@ -64,8 +66,10 @@ pub struct IslandFormFacts {
 }
 
 impl IslandForm {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 6] = [
         Self::ContinentalIsle,
+        Self::SoundForelandIsle,
+        Self::PeninsulaKeyChain,
         Self::VolcanicIsle,
         Self::CoralAtollIsle,
         Self::OuterIslet,
@@ -105,6 +109,9 @@ pub struct IslandSetting {
     pub warmth: f64,
     /// Normalized island size share `area / (area + GREAT_ISLAND_KM2)` in `[0, 1]`.
     pub great: f64,
+    /// Convexity of the adjacent mainland cape or peninsula tip in `[0, 1]`.
+    #[serde(default)]
+    pub cape_curvature: f64,
 }
 
 impl Inputs for IslandSetting {
@@ -115,6 +122,7 @@ impl Inputs for IslandSetting {
             volcanic_track: 0.15,
             warmth: 0.4,
             great: 0.45,
+            cape_curvature: 0.25,
         }
     }
 }
@@ -123,7 +131,22 @@ impl Weighed<IslandSetting> for IslandFormFacts {
     fn weight(&self, at: &IslandSetting) -> f64 {
         match self.entry.key {
             IslandForm::ContinentalIsle => {
-                at.great * (0.45 + 0.95 * at.ruggedness) * (1. - 0.55 * at.volcanic_track)
+                at.great
+                    * (0.35 + 0.65 * at.offshore_share)
+                    * (0.45 + 0.95 * at.ruggedness)
+                    * (1. - 0.55 * at.volcanic_track)
+            }
+            IslandForm::SoundForelandIsle => {
+                let near_sound = (1. - at.offshore_share * 1.15).clamp(0., 1.);
+                at.great
+                    * near_sound
+                    * (0.55 + 0.65 * (1. - at.cape_curvature))
+                    * (1. - 0.50 * at.volcanic_track)
+            }
+            IslandForm::PeninsulaKeyChain => {
+                let cape = ((at.cape_curvature - 0.18) / 0.82).clamp(0., 1.);
+                cape * (0.40 + 0.85 * at.great)
+                    * (0.45 + 0.85 * at.warmth + 0.35 * at.ruggedness)
             }
             IslandForm::VolcanicIsle => {
                 (0.12 * at.offshore_share + 0.88 * at.volcanic_track) * (0.35 + 1.15 * at.great)
@@ -145,8 +168,8 @@ impl Weighed<IslandSetting> for IslandFormFacts {
 pub static ISLAND_FORMS: Catalogue<IslandFormFacts> = Catalogue {
     id: "islandForms",
     name: "Island forms",
-    about: "Offshore continental shelf islands, volcanic islands, warm-water coral islands, \
-        and outer shelf islets standing seaward of the mainland nearshore skerry belt.",
+    about: "Offshore continental shelf islands, sound-enclosing foreland islands, peninsula-tip \
+        key chains, volcanic islands, warm-water coral islands, and outer shelf islets.",
     items: &[
         IslandFormFacts {
             entry: Entry::new(IslandForm::ContinentalIsle, "Continental shelf island").about(
@@ -157,8 +180,37 @@ pub static ISLAND_FORMS: Catalogue<IslandFormFacts> = Catalogue {
             landmark: true,
             oceanic_margin: false,
             satellite_chain: Some(ChainForm::DrownedArchipelago),
-            elongation: 1.68,
-            offshore_multiples: Span::new(2.6, 5.2),
+            elongation: 1.72,
+            offshore_multiples: Span::new(2.4, 5.0),
+        },
+        IslandFormFacts {
+            entry: Entry::new(
+                IslandForm::SoundForelandIsle,
+                "Sound-enclosing foreland island",
+            )
+            .about(
+                "An elongated shore-parallel moraine or cordilleran island hugging close off a \
+                 mainland bight to enclose a broad inland sound, with forked tail spits or \
+                 inner gulf islets and outer barrier bars.",
+            ),
+            stands_alone: true,
+            landmark: true,
+            oceanic_margin: false,
+            satellite_chain: Some(ChainForm::BarrierChain),
+            elongation: 4.85,
+            offshore_multiples: Span::new(0.28, 0.82),
+        },
+        IslandFormFacts {
+            entry: Entry::new(IslandForm::PeninsulaKeyChain, "Peninsula-tip key chain").about(
+                "A sweeping bowed arc of stepping-stone coral keys, moraine shoal islands, or \
+                 plunging ridge peaks trailing seaward off a mainland cape or peninsula tip.",
+            ),
+            stands_alone: true,
+            landmark: true,
+            oceanic_margin: false,
+            satellite_chain: Some(ChainForm::BarrierChain),
+            elongation: 3.60,
+            offshore_multiples: Span::new(0.45, 1.45),
         },
         IslandFormFacts {
             entry: Entry::new(IslandForm::VolcanicIsle, "Volcanic island").about(
@@ -275,6 +327,209 @@ fn closed_oval(center: Point, (rx, ry): (f64, f64), bearing: f64, step: f64) -> 
     Geometry::Polygon {
         coordinates: vec![ring],
     }
+}
+
+/// Organic Long-Island / Euboea sound-enclosing foreland polygon: gently bowed elongated
+/// spine that optionally splits at its eastern/distal end into twin North & South Forks
+/// enclosing an inner Peconic-style bay.
+fn sound_foreland_polygon(
+    center: Point,
+    (rx, ry): (f64, f64),
+    bearing: f64,
+    step: f64,
+    forked: bool,
+    roll: Chance,
+) -> Geometry {
+    let (sin_b, cos_b) = bearing.sin_cos();
+    let bend_amp = ry * roll.between([0., 0.], [0.14, 0.34]) * if roll.happens([0., 1.], 0.5) { 1. } else { -1. };
+    let fork_dir = if roll.happens([1., 0.], 0.5) { 1. } else { -1. };
+    let n_half = ((2.2 * rx / step.max(8.)).ceil() as usize).clamp(18, 96);
+    let to_world = |u: f64, v: f64| -> Position {
+        let bow = bend_amp * (1. - u * u);
+        let x = u * rx;
+        let y = v * ry + bow;
+        Position::xy(
+            center[0] + x * cos_b - y * sin_b,
+            center[1] + x * sin_b + y * cos_b,
+        )
+    };
+    let mut ring = Vec::with_capacity(n_half * 4 + 8);
+    // Upper (sound-facing) shore from -1.0 to +1.0
+    for i in 0..=n_half {
+        let u = -1.0 + 2.0 * (i as f64 / n_half as f64);
+        let env = (1. - u * u).max(0.).sqrt();
+        let taper = 1.0 - 0.18 * (u * fork_dir).max(0.);
+        ring.push(to_world(u, env * taper));
+    }
+    if forked {
+        // Indent an inner Peconic-style bay between North Fork and South Fork on the distal end!
+        let n_bay = (n_half / 3).max(8);
+        let bay_depth = roll.between([2., 0.], [0.34, 0.54]);
+        for j in 1..n_bay {
+            let s = j as f64 / n_bay as f64;
+            let ang = PI * s; // 0 (North Fork tip) -> pi/2 (bay head) -> pi (South Fork tip)
+            let u_fork = 1.0 - bay_depth * ang.sin();
+            let v_fork = 0.42 * ang.cos();
+            ring.push(to_world(u_fork * fork_dir, v_fork * fork_dir));
+        }
+    }
+    // Lower (ocean-facing) shore back from +1.0 to -1.0
+    for i in (0..=n_half).rev() {
+        let u = -1.0 + 2.0 * (i as f64 / n_half as f64);
+        let env = (1. - u * u).max(0.).sqrt();
+        let taper = 1.0 - 0.14 * (u * fork_dir).max(0.);
+        ring.push(to_world(u, -env * taper));
+    }
+    if let Some(&first) = ring.first() {
+        ring.push(first);
+    }
+    Geometry::Polygon {
+        coordinates: vec![ring],
+    }
+}
+
+/// Multi-generator peninsula-tip stepping-stone key chain (`Florida Keys` ribbon & cross-bar
+/// coral keys in warm seas, `Cape-Shoal` cuspate moraine islands in cool seas, or craggy
+/// fault-strait peak islands off rugged mountainous capes).
+fn peninsula_key_chain_geometry(
+    kernel: &dyn SpatialKernel,
+    center: Point,
+    (rx, ry): (f64, f64),
+    bearing: f64,
+    step: f64,
+    (warmth, ruggedness): (f64, f64),
+    roll: Chance,
+) -> Result<Option<Geometry>, String> {
+    let (sin_b, cos_b) = bearing.sin_cos();
+    let bow_sign = if roll.happens([0., 0.], 0.5) { 1. } else { -1. };
+    let bow_amp = rx * roll.between([0., 1.], [0.22, 0.42]) * bow_sign;
+    let mut parts = Vec::new();
+
+    if warmth > 0.52 && ruggedness < 0.62 {
+        // Warm-water Florida Keys habit: long shore-parallel Upper Key ribbons + tidal-pass
+        // Middle Keys + NW-SE cross-arc oolite Lower Keys!
+        let n_keys = 6 + roll.one_of([1., 0.], 5);
+        for k in 0..n_keys {
+            let kr = roll.nth(20 + k as i32);
+            let s = (k as f64 + 0.45) / n_keys as f64;
+            let u = -0.92 + 1.84 * s;
+            let v_arc = bow_amp * (1. - u * u) / ry.max(1.);
+            let tangent_ang = bearing + (-2. * bow_amp * u / rx.max(1.)).atan();
+            let cross_bar = s > 0.62;
+            let key_ang = if cross_bar {
+                tangent_ang + 0.5 * PI + kr.signed([0., 0.]) * 0.16
+            } else {
+                tangent_ang + kr.signed([0., 0.]) * 0.08
+            };
+            let c_pt = [
+                center[0] + (u * rx) * cos_b - (v_arc * ry) * sin_b,
+                center[1] + (u * rx) * sin_b + (v_arc * ry) * cos_b,
+            ];
+            let k_rx = if cross_bar {
+                (ry * kr.between([1., 0.], [0.42, 0.72])).max(step * 2.)
+            } else {
+                ((rx / n_keys as f64) * kr.between([1., 1.], [0.72, 1.12])).max(step * 2.4)
+            };
+            let k_ry = (ry * kr.between([2., 0.], [0.16, 0.28])).max(step * 1.4);
+            parts.push(closed_oval(c_pt, (k_rx, k_ry), key_ang, step));
+        }
+    } else if ruggedness < 0.52 {
+        // Glaciated / outwash Cape-Shoal habit (Martha's Vineyard, Nantucket & Elizabeth Isles)
+        let n_shoal = 3 + roll.one_of([3., 0.], 3);
+        for k in 0..n_shoal {
+            let kr = roll.nth(40 + k as i32);
+            let s = (k as f64 + 0.4) / n_shoal as f64;
+            let u = -0.85 + 1.70 * s;
+            let v_off = (bow_amp / ry.max(1.)) * (1. - u * u) + kr.signed([0., 0.]) * 0.35;
+            let c_pt = [
+                center[0] + (u * rx) * cos_b - (v_off * ry) * sin_b,
+                center[1] + (u * rx) * sin_b + (v_off * ry) * cos_b,
+            ];
+            let scale_k = if k + 2 >= n_shoal { 1.15 } else { 0.55 };
+            let k_rx = (ry * scale_k * kr.between([1., 0.], [0.75, 1.35])).max(step * 2.2);
+            let k_ry = (ry * scale_k * kr.between([1., 1.], [0.45, 0.82])).max(step * 1.6);
+            parts.push(closed_oval(
+                c_pt,
+                (k_rx, k_ry),
+                bearing + kr.signed([2., 0.]) * 0.45,
+                step,
+            ));
+        }
+    } else {
+        // Rugged Tectonic Cape & Fault-Strait Peak Chain (Peloponnese-Kythera / Aleutian cape tail)
+        let n_peaks = 4 + roll.one_of([5., 0.], 4);
+        for k in 0..n_peaks {
+            let kr = roll.nth(60 + k as i32);
+            let s = (k as f64 + 0.4) / n_peaks as f64;
+            let u = -0.88 + 1.76 * s;
+            let v_arc = (bow_amp / ry.max(1.)) * (1. - u * u);
+            let c_pt = [
+                center[0] + (u * rx) * cos_b - (v_arc * ry) * sin_b,
+                center[1] + (u * rx) * sin_b + (v_arc * ry) * cos_b,
+            ];
+            let taper = 1.12 - 0.52 * s;
+            let k_rx = ((rx / n_peaks as f64) * taper * kr.between([1., 0.], [0.62, 1.05])).max(step * 2.);
+            let k_ry = (ry * 0.48 * taper * kr.between([1., 1.], [0.65, 1.10])).max(step * 1.6);
+            parts.push(closed_oval(
+                c_pt,
+                (k_rx, k_ry),
+                bearing + kr.signed([2., 0.]) * 0.25,
+                step,
+            ));
+        }
+    }
+    kernel.union_all(&parts)
+}
+
+/// Channel-breached lagoon-ring coral atoll (`3..7` curved motu reef cays enclosing a lagoon).
+fn atoll_ring_geometry(
+    kernel: &dyn SpatialKernel,
+    center: Point,
+    (rx, ry): (f64, f64),
+    bearing: f64,
+    step: f64,
+    roll: Chance,
+) -> Result<Option<Geometry>, String> {
+    let (sin_b, cos_b) = bearing.sin_cos();
+    let n_motu = 4 + roll.one_of([0., 0.], 4);
+    let base_a = roll.angle([0., 1.]);
+    let mut parts = Vec::with_capacity(n_motu);
+    for k in 0..n_motu {
+        let mr = roll.nth(80 + k as i32);
+        let a_mid = base_a + 2. * PI * (k as f64 / n_motu as f64) + mr.signed([0., 0.]) * 0.16;
+        let span_a = (2. * PI / n_motu as f64) * mr.between([1., 0.], [0.44, 0.74]);
+        let rim_w = mr.between([1., 1.], [0.16, 0.26]);
+        let n_seg = 10usize;
+        let mut ring = Vec::with_capacity(n_seg * 2 + 3);
+        let to_world = |r_mult: f64, ang: f64| -> Position {
+            let lx = rx * r_mult * ang.cos();
+            let ly = ry * r_mult * ang.sin();
+            Position::xy(
+                center[0] + lx * cos_b - ly * sin_b,
+                center[1] + lx * sin_b + ly * cos_b,
+            )
+        };
+        for i in 0..=n_seg {
+            let f = i as f64 / n_seg as f64;
+            let ang = a_mid - 0.5 * span_a + f * span_a;
+            let pinch = 1.0 - 0.35 * (2. * f - 1.).powi(4);
+            ring.push(to_world(1.0 + 0.5 * rim_w * pinch, ang));
+        }
+        for i in (0..=n_seg).rev() {
+            let f = i as f64 / n_seg as f64;
+            let ang = a_mid - 0.5 * span_a + f * span_a;
+            let pinch = 1.0 - 0.35 * (2. * f - 1.).powi(4);
+            ring.push(to_world((1.0 - 0.5 * rim_w * pinch).max(0.55), ang));
+        }
+        if let Some(&first) = ring.first() {
+            ring.push(first);
+        }
+        parts.push(Geometry::Polygon {
+            coordinates: vec![ring],
+        });
+    }
+    let _ = step;
+    kernel.union_all(&parts)
 }
 
 struct Islands<'a> {
@@ -404,6 +659,53 @@ impl<'a> Islands<'a> {
             .map_or(0.35, |c| ((c + 18.) / 34.).clamp(0., 1.))
     }
 
+    /// Convexity in `[0, 1]` of the nearest mainland coastline around `p`, peaking where a
+    /// mainland peninsula or cape turns sharply with open sea around its tip.
+    fn cape_curvature_at(&self, p: Point) -> f64 {
+        let mut best = 0.0_f64;
+        for shore in &self.shores {
+            let pad = shore.shelf_width_m * 2.2;
+            let sb = Bounds(
+                shore.bounds.0 - pad,
+                shore.bounds.1 - pad,
+                shore.bounds.2 + pad,
+                shore.bounds.3 + pad,
+            );
+            if !contains(sb, p) {
+                continue;
+            }
+            let Some((_, frac, off_m)) = project_onto_line(&shore.line, p) else {
+                continue;
+            };
+            if off_m > pad {
+                continue;
+            }
+            let df = (shore.shelf_width_m * 0.55 / shore.length_m.max(1.)).clamp(0.01, 0.14);
+            let Some((p0, t0)) = sample_line_fraction(&shore.line, (frac - df).clamp(0., 1.)) else {
+                continue;
+            };
+            let Some((pm, _)) = sample_line_fraction(&shore.line, frac) else {
+                continue;
+            };
+            let Some((p1, t1)) = sample_line_fraction(&shore.line, (frac + df).clamp(0., 1.)) else {
+                continue;
+            };
+            let dot = (t0[0] * t1[0] + t0[1] * t1[1]).clamp(-1., 1.);
+            let turn = (0.5 * (1. - dot)).sqrt(); // sin(delta_theta / 2) in [0, 1]
+            // Verify convex peninsula (midpoint bulges seaward toward `p` relative to chord midpoint)
+            let chord_mid = [0.5 * (p0[0] + p1[0]), 0.5 * (p0[1] + p1[1])];
+            let bulge = [pm[0] - chord_mid[0], pm[1] - chord_mid[1]];
+            let bl = bulge[0].hypot(bulge[1]);
+            if bl > 1e-3 {
+                let to_sea = [p[0] - pm[0], p[1] - pm[1]];
+                if bulge[0] * to_sea[0] + bulge[1] * to_sea[1] > 0. {
+                    best = best.max((turn * 1.45).clamp(0., 1.));
+                }
+            }
+        }
+        best
+    }
+
     fn clear_water(&self, p: Point, clear_m: f64) -> Result<bool, String> {
         if let Some(edge) = self.boundary {
             if edge.inside_distance(p)? <= clear_m {
@@ -482,7 +784,12 @@ impl<'a> Islands<'a> {
         (rx_m, ry_m): (f64, f64),
     ) -> Occurrence<IslandDomain> {
         let roll = Chance::for_seed(self.world_seed, "island.occurrence").about(&id.to_bytes());
-        let jitter = roll.signed([0., 0.]) * 0.45;
+        let jitter_scale = match facts.entry.key {
+            IslandForm::SoundForelandIsle => 0.14,
+            IslandForm::PeninsulaKeyChain => 0.24,
+            _ => 0.45,
+        };
+        let jitter = roll.signed([0., 0.]) * jitter_scale;
         let extent_m = 2. * ry_m;
         let mut radii = Radii::of_extent(extent_m);
         if facts.satellite_chain.is_some() {
@@ -586,8 +893,8 @@ impl Family for Islands<'_> {
                 let normal = [-tangent[1], tangent[0]];
                 let rugged = self.coastal_ruggedness(shore_pt);
                 for side in [-1.0_f64, 1.0_f64] {
-                    // Outer shelf bands clear of the nearshore skerry zone.
-                    for mult in [0.42, 0.72, 1.02] {
+                    // Inner sound-enclosing band (`0.22`) plus outer shelf bands (`0.48..1.05`).
+                    for mult in [0.22, 0.48, 0.78, 1.06] {
                         let offset = shore.shelf_width_m * mult;
                         let pt = [
                             shore_pt[0] + side * normal[0] * offset,
@@ -640,16 +947,20 @@ impl Family for Islands<'_> {
         let volcanic_track = (0.5 + 0.5 * self.volcanic_noise.signed(site.point))
             .powi(2)
             .clamp(0., 1.);
+        let cape_curvature = self.cape_curvature_at(site.point);
         let setting = IslandSetting {
             ruggedness,
             offshore_share: (water_dist / shelf_ref).clamp(0., 1.),
             volcanic_track,
             warmth: self.warmth_at(site.point),
             great: magnitude / (magnitude + GREAT_ISLAND_KM2),
+            cape_curvature,
         };
         let facts = draw_weighed(&ISLAND_FORMS, self.world_seed, "island.form", id, &setting)
             .unwrap_or(IslandForm::OuterIslet.item());
-        let (rx_m, ry_m) = island_radii(magnitude, facts.elongation);
+        let var_roll = Chance::for_seed(self.world_seed, "island.elongation").about(&id.to_bytes());
+        let elong = facts.elongation * var_roll.between([0., 0.], [0.85, 1.24]);
+        let (rx_m, ry_m) = island_radii(magnitude, elong);
         Ok(self.build_occurrence(
             facts,
             id,
@@ -674,12 +985,55 @@ impl Family for Islands<'_> {
         let d = &subject.domain;
         let center = subject.locus_point();
         let max_r = d.rx_m.max(d.ry_m);
-        let clear_m = (max_r * 1.45).max(self.scale.finest_m * 2.0);
+        // Shore-parallel sound-enclosing islands and key chains check short-axis water clearance
+        // at their locus (plus full polygon intersection against all existing land below), allowing
+        // Long-Island / Florida-Keys standoff without overlapping mainland shores!
+        let clear_m = match d.form {
+            IslandForm::SoundForelandIsle | IslandForm::PeninsulaKeyChain => {
+                (d.ry_m * 1.18).max(self.scale.finest_m * 1.8)
+            }
+            _ => (max_r * 1.35).max(self.scale.finest_m * 2.0),
+        };
         if !self.clear_water(center, clear_m)? {
             return Ok(Articulation::default());
         }
-        let step = (self.scale.finest_m / 2.).max(8.).min(d.ry_m / 4.);
-        let base_oval = closed_oval(center, (d.rx_m, d.ry_m), d.bearing_rad, step.max(4.));
+        let step = (self.scale.finest_m / 2.).max(8.).min(d.ry_m / 4.).max(4.);
+        let roll =
+            Chance::for_seed(self.world_seed, "island.articulate").about(&subject.place_id.to_bytes());
+        let rugged = self.coastal_ruggedness(center);
+        let warmth = self.warmth_at(center);
+        let base_geom = match d.form {
+            IslandForm::SoundForelandIsle => {
+                let forked = rugged < 0.58 && roll.happens([0., 0.], 0.72);
+                sound_foreland_polygon(center, (d.rx_m, d.ry_m), d.bearing_rad, step, forked, roll.nth(1))
+            }
+            IslandForm::PeninsulaKeyChain => match peninsula_key_chain_geometry(
+                self.kernel,
+                center,
+                (d.rx_m, d.ry_m),
+                d.bearing_rad,
+                step,
+                (warmth, rugged),
+                roll.nth(2),
+            )? {
+                Some(g) => g,
+                None => closed_oval(center, (d.rx_m, d.ry_m), d.bearing_rad, step),
+            },
+            IslandForm::CoralAtollIsle if d.ry_m > self.scale.finest_m * 4.2 => {
+                match atoll_ring_geometry(
+                    self.kernel,
+                    center,
+                    (d.rx_m, d.ry_m),
+                    d.bearing_rad,
+                    step,
+                    roll.nth(3),
+                )? {
+                    Some(g) => g,
+                    None => closed_oval(center, (d.rx_m, d.ry_m), d.bearing_rad, step),
+                }
+            }
+            _ => closed_oval(center, (d.rx_m, d.ry_m), d.bearing_rad, step),
+        };
         let facts = d.form.item();
         let origin = if facts.oceanic_margin {
             let dir = [d.bearing_rad.cos(), d.bearing_rad.sin()];
@@ -698,7 +1052,7 @@ impl Family for Islands<'_> {
         let raw_mass = Arc::new(Landmass {
             id: subject.place_id,
             origin,
-            geometry: base_oval,
+            geometry: base_geom,
             pinned: subject.authority.locks_position(),
             reaches: Vec::new(),
         });
@@ -706,7 +1060,7 @@ impl Family for Islands<'_> {
             world_seed: self.world_seed,
             roughness: d.roughness,
             scale: self.scale,
-            coarsest_m: d.ry_m,
+            coarsest_m: max_r,
             causes: self.causes,
         };
         let shaped_mass = Continents::shape_island(
@@ -977,6 +1331,37 @@ mod tests {
         assert!(
             fine_land.land.len() > coarse_land.land.len(),
             "finer coast map refines island reaches and lays satellite islets via CHAIN_FORMS"
+        );
+    }
+
+    #[test]
+    fn physical_context_weighs_sound_foreland_and_peninsula_key_chain_generators() {
+        let w = |f: IslandForm, s: &IslandSetting| f.item().weight(s);
+        let near_sound = IslandSetting {
+            ruggedness: 0.42,
+            offshore_share: 0.12,
+            volcanic_track: 0.05,
+            warmth: 0.35,
+            great: 0.78,
+            cape_curvature: 0.08,
+        };
+        let warm_cape = IslandSetting {
+            ruggedness: 0.25,
+            offshore_share: 0.32,
+            volcanic_track: 0.05,
+            warmth: 0.88,
+            great: 0.65,
+            cape_curvature: 0.85,
+        };
+        assert!(
+            w(IslandForm::SoundForelandIsle, &near_sound)
+                > w(IslandForm::ContinentalIsle, &near_sound),
+            "near-mainland embayment setting favors Long-Island / Salish sound-enclosing foreland islands"
+        );
+        assert!(
+            w(IslandForm::PeninsulaKeyChain, &warm_cape)
+                > w(IslandForm::ContinentalIsle, &warm_cape),
+            "high-curvature warm peninsula tip favors Florida-Keys trailing key chains"
         );
     }
 }

@@ -24,7 +24,7 @@ use crate::{
         Radii, RoleSet, Salience, Search, SemanticRelation, Site, Subject, SubjectSet,
     },
     scale::{ScaleContext, WorldFrame},
-    spatial::{edge_distance, intersects, mix, trace_paths, xy, Boundary, Graph, Node, Point},
+    spatial::{edge_distance, intersects, mix, trace_paths, xy, Boundary, Point},
     store::geometry_bounds,
     structure::{BeltKind, Corridor, Crust, Lithology, Structure},
 };
@@ -32,7 +32,7 @@ use atlas_catalogue::{Catalogue, CatalogueItem, CatalogueKey, Closed, Entry, Inp
 use atlas_map::{regions::polygon, spatial::SpatialKernel, Bounds, Geometry, Id, Position};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, f64::consts::PI, sync::Arc};
+use std::{f64::consts::PI, sync::Arc};
 
 // ---------------------------------------------------------------------------
 // 1. Catalogue of Orogenic Forms (`OROGEN_FORMS`)
@@ -422,6 +422,8 @@ pub struct OrogenContext<'a> {
     pub scale: ScaleContext,
     pub seed: u64,
     pub controls: FormControls,
+    pub roughness: f64,
+    pub cold_shift_c: f64,
     pub has_parent: bool,
 }
 
@@ -527,668 +529,6 @@ fn trace_spine(
     pts
 }
 
-fn sample_spine_point_and_tangent(spine: &[Point], u: f64, fallback_bearing: f64) -> (Point, Point) {
-    if spine.is_empty() {
-        return ([0., 0.], [fallback_bearing.cos(), fallback_bearing.sin()]);
-    }
-    if spine.len() == 1 {
-        return (spine[0], [fallback_bearing.cos(), fallback_bearing.sin()]);
-    }
-    let seg_lens: Vec<f64> = spine
-        .windows(2)
-        .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
-        .collect();
-    let total: f64 = seg_lens.iter().sum();
-    if total <= 1e-6 {
-        return (spine[0], [fallback_bearing.cos(), fallback_bearing.sin()]);
-    }
-    let target = u.clamp(0., 1.) * total;
-    let mut acc = 0.0_f64;
-    for (w, &len) in spine.windows(2).zip(&seg_lens) {
-        if acc + len >= target || len <= 1e-9 {
-            let t = if len > 1e-9 {
-                ((target - acc) / len).clamp(0., 1.)
-            } else {
-                0.
-            };
-            let pt = [w[0][0] + t * (w[1][0] - w[0][0]), w[0][1] + t * (w[1][1] - w[0][1])];
-            let dir = if len > 1e-9 {
-                [(w[1][0] - w[0][0]) / len, (w[1][1] - w[0][1]) / len]
-            } else {
-                [fallback_bearing.cos(), fallback_bearing.sin()]
-            };
-            return (pt, dir);
-        }
-        acc += len;
-    }
-    let last = *spine.last().unwrap();
-    let prev = spine[spine.len() - 2];
-    let len = (last[0] - prev[0]).hypot(last[1] - prev[1]).max(1e-9);
-    (last, [(last[0] - prev[0]) / len, (last[1] - prev[1]) / len])
-}
-
-fn connect_polyline_nodes(
-    graph: &mut Graph<f64>,
-    stations: &mut BTreeMap<Id, [f64; 2]>,
-    tag: Id,
-    pts: &[Point],
-    weights: &[f64],
-    attr: f64,
-) -> Vec<Node> {
-    let mut nodes: Vec<Node> = Vec::with_capacity(pts.len());
-    for (i, &pt) in pts.iter().enumerate() {
-        if nodes
-            .last()
-            .is_some_and(|prev| (prev.position[0] - pt[0]).hypot(prev.position[1] - pt[1]) <= 1e-3)
-        {
-            continue;
-        }
-        nodes.push(Node {
-            id: Id::v5(tag, &(i as u64).to_be_bytes()),
-            position: pt,
-        });
-    }
-    for i in 0..nodes.len().saturating_sub(1) {
-        let a = nodes[i].clone();
-        let b = nodes[i + 1].clone();
-        let edge_id = Id::v5(a.id, &b.id.to_bytes());
-        let w0 = weights.get(i).copied().unwrap_or(0.75);
-        let w1 = weights.get(i + 1).copied().unwrap_or(w0);
-        graph.connect(a, b, attr);
-        stations.insert(edge_id, [w0, w1]);
-    }
-    nodes
-}
-
-fn connect_spur_from_node(
-    graph: &mut Graph<f64>,
-    stations: &mut BTreeMap<Id, [f64; 2]>,
-    root: Node,
-    root_weight: f64,
-    tag: Id,
-    pts: &[Point],
-    weights: &[f64],
-    attr: f64,
-) -> Vec<Node> {
-    let mut branch_nodes = vec![root];
-    let mut prev_w = root_weight;
-    for (i, &pt) in pts.iter().enumerate() {
-        let prev = branch_nodes.last().unwrap().clone();
-        if (prev.position[0] - pt[0]).hypot(prev.position[1] - pt[1]) <= 1e-3 {
-            continue;
-        }
-        let next = Node {
-            id: Id::v5(tag, &(i as u64).to_be_bytes()),
-            position: pt,
-        };
-        let next_w = weights.get(i).copied().unwrap_or(0.28);
-        let edge_id = Id::v5(prev.id, &next.id.to_bytes());
-        graph.connect(prev, next.clone(), attr);
-        stations.insert(edge_id, [prev_w, next_w]);
-        branch_nodes.push(next);
-        prev_w = next_w;
-    }
-    branch_nodes
-}
-
-/// Build habit-specific 2D/3D mountain ridge and trench spline networks (`Graph<f64>` + crest
-/// station weights) keyed by [`MountainForm`].
-pub(crate) fn build_mountain_ridge_splines<F>(
-    place_id: Id,
-    seed: u64,
-    center: Point,
-    active_spine: &[Point],
-    d: &OrogenDomain,
-    marine_ok: F,
-) -> Result<(Graph<f64>, BTreeMap<Id, [f64; 2]>), String>
-where
-    F: Fn(Point) -> Result<bool, String>,
-{
-    let mut graph = Graph::default();
-    let mut stations = BTreeMap::new();
-    let hw = d.half_width_m.max(12.);
-    let hl = d.half_length_m.max(hw);
-    let roll = Chance::for_seed(seed, "orogen.ridge.splines").about(&place_id.to_bytes());
-    let crest_noise = Chance::for_seed(seed, "orogen.crest.stations")
-        .about(&place_id.to_bytes())
-        .noise((hl * 0.55).max(80.), 3);
-    // Multi-massif + individual peak-and-pass (saddle/col) modulation along long divides.
-    let massif_wave = roll.nth(301).noise((hw * 1.65).max(60.), 2);
-    let peak_wave = roll.nth(302).noise((hw * 0.48).max(30.), 3);
-
-    match d.profile {
-        MountainForm::AlpineGlaciated => {
-            let n = ((2.1 * hl / hw).round() as usize).clamp(11, 27);
-            let mut trunk_pts = Vec::with_capacity(n);
-            let mut trunk_tan = Vec::with_capacity(n);
-            let mut trunk_w = Vec::with_capacity(n);
-            for i in 0..n {
-                let u = i as f64 / (n - 1) as f64;
-                let (mut pt, tan) = sample_spine_point_and_tangent(active_spine, u, d.bearing_rad);
-                let orth = [-tan[1], tan[0]];
-                let tip_env = (PI * u).sin().powf(0.36);
-                if i > 0 && i + 1 < n {
-                    let sign = if i % 2 == 0 { 1. } else { -1. };
-                    let cusp = sign * hw * (0.09 + 0.12 * roll.unit([i as f64, 0.])) * tip_env;
-                    pt[0] += cusp * orth[0];
-                    pt[1] += cusp * orth[1];
-                }
-                let massif = massif_wave.signed(pt);
-                let horn = peak_wave.signed(pt);
-                let h = (tip_env * (0.74 + 0.28 * massif + 0.26 * horn)).clamp(0.34, 1.24);
-                trunk_pts.push(pt);
-                trunk_tan.push(tan);
-                trunk_w.push(h);
-            }
-            // Boost summit horns where major arête spurs meet the main divide; leave cols open.
-            let mut spur_plan = Vec::new();
-            for i in 1..trunk_pts.len().saturating_sub(1) {
-                if trunk_w[i] < 0.50 && i % 2 == 1 {
-                    continue;
-                }
-                let both = trunk_w[i] > 0.88 || roll.unit([i as f64, 1.]) < 0.42;
-                trunk_w[i] = (trunk_w[i] + if both { 0.14 } else { 0.08 }).min(1.30);
-                spur_plan.push((i, both));
-            }
-            let nodes = connect_polyline_nodes(
-                &mut graph,
-                &mut stations,
-                Id::v5(place_id, b"alpine-divide"),
-                &trunk_pts,
-                &trunk_w,
-                1.0,
-            );
-            for (i, both) in spur_plan {
-                if i >= nodes.len().saturating_sub(1) {
-                    continue;
-                }
-                let tan = trunk_tan[i.min(trunk_tan.len() - 1)];
-                let base_ang = tan[1].atan2(tan[0]);
-                let primary_side = if i % 2 == 0 { 1. } else { -1. };
-                for (s_idx, side) in [primary_side, -primary_side].into_iter().enumerate() {
-                    if s_idx == 1 && !both {
-                        continue;
-                    }
-                    let sr = roll.nth((i * 4 + s_idx) as i32);
-                    let len = hw * sr.between([0., 0.], [0.62, 0.96]);
-                    let mut w = Walker {
-                        point: nodes[i].position,
-                        heading: base_ang + side * sr.between([1., 0.], [1.20, 1.52]),
-                    };
-                    let mut spur_pts = Vec::with_capacity(4);
-                    for step in 0..4 {
-                        w.advance(sr.signed([step as f64, 2.]) * 0.24, len * 0.25);
-                        spur_pts.push(w.point);
-                    }
-                    let hw0 = trunk_w[i];
-                    let spur_nodes = connect_spur_from_node(
-                        &mut graph,
-                        &mut stations,
-                        nodes[i].clone(),
-                        hw0 * 0.92,
-                        Id::v5(place_id, format!("alpine-spur-{i}-{s_idx}").as_bytes()),
-                        &spur_pts,
-                        &[hw0 * 0.74, hw0 * 0.54, hw0 * 0.34, 0.16],
-                        0.56,
-                    );
-                    if spur_nodes.len() >= 4 && sr.unit([8., 0.]) < 0.72 {
-                        let fork_root = spur_nodes[2].clone();
-                        let fork_side = if sr.unit([9., 0.]) < 0.5 { 1. } else { -1. };
-                        let sub_ang = w.heading + fork_side * sr.between([10., 0.], [0.62, 0.95]);
-                        let sub_len = len * sr.between([11., 0.], [0.30, 0.46]);
-                        let p1 = [
-                            fork_root.position[0] + 0.5 * sub_len * sub_ang.cos(),
-                            fork_root.position[1] + 0.5 * sub_len * sub_ang.sin(),
-                        ];
-                        let p2 = [
-                            fork_root.position[0] + sub_len * (sub_ang + 0.14 * fork_side).cos(),
-                            fork_root.position[1] + sub_len * (sub_ang + 0.14 * fork_side).sin(),
-                        ];
-                        connect_spur_from_node(
-                            &mut graph,
-                            &mut stations,
-                            fork_root,
-                            hw0 * 0.54,
-                            Id::v5(place_id, format!("alpine-sub-{i}-{s_idx}").as_bytes()),
-                            &[p1, p2],
-                            &[hw0 * 0.34, 0.14],
-                            0.34,
-                        );
-                    }
-                }
-            }
-        }
-        MountainForm::CordilleranDissected => {
-            let n = ((2.3 * hl / hw).round() as usize).clamp(13, 29);
-            let mut trunk_pts = Vec::with_capacity(n);
-            let mut trunk_tan = Vec::with_capacity(n);
-            let mut trunk_w = Vec::with_capacity(n);
-            for i in 0..n {
-                let u = i as f64 / (n - 1) as f64;
-                let (mut pt, tan) = sample_spine_point_and_tangent(active_spine, u, d.bearing_rad);
-                let orth = [-tan[1], tan[0]];
-                let tip_env = (PI * u).sin().powf(0.34);
-                if i > 0 && i + 1 < n {
-                    let sway = hw * 0.08 * roll.signed([i as f64, 15.]) * tip_env;
-                    pt[0] += sway * orth[0];
-                    pt[1] += sway * orth[1];
-                }
-                let massif = massif_wave.signed(pt);
-                let peak = peak_wave.signed(pt);
-                let h = (tip_env * (0.72 + 0.28 * massif + 0.25 * peak)).clamp(0.32, 1.22);
-                trunk_pts.push(pt);
-                trunk_tan.push(tan);
-                trunk_w.push(h);
-            }
-            let mut spur_plan = Vec::new();
-            for i in 1..trunk_pts.len().saturating_sub(1) {
-                let sr = roll.nth(20 + i as i32);
-                // Keep low passes/cols free of spurs so opposing valleys bite across the saddle.
-                if trunk_w[i] < 0.48 && sr.unit([0., 0.]) < 0.65 {
-                    continue;
-                }
-                let both = trunk_w[i] > 0.90 && sr.unit([12., 0.]) < 0.55;
-                trunk_w[i] = (trunk_w[i] + if both { 0.14 } else { 0.09 }).min(1.28);
-                spur_plan.push((i, both));
-            }
-            let nodes = connect_polyline_nodes(
-                &mut graph,
-                &mut stations,
-                Id::v5(place_id, b"cordillera-trunk"),
-                &trunk_pts,
-                &trunk_w,
-                1.0,
-            );
-            for (i, both) in spur_plan {
-                if i >= nodes.len().saturating_sub(1) {
-                    continue;
-                }
-                let tan = trunk_tan[i.min(trunk_tan.len() - 1)];
-                let base_ang = tan[1].atan2(tan[0]);
-                let primary_side = if i % 2 == 0 { 1. } else { -1. };
-                for (s_idx, side) in [primary_side, -primary_side].into_iter().enumerate() {
-                    if s_idx == 1 && !both {
-                        continue;
-                    }
-                    let sr = roll.nth(20 + (i * 3 + s_idx) as i32);
-                    let len = hw * sr.between([1., 0.], [0.74, 1.08]);
-                    let mut w = Walker {
-                        point: nodes[i].position,
-                        heading: base_ang + side * sr.between([2., 0.], [0.82, 1.18]),
-                    };
-                    let mut spur_pts = Vec::with_capacity(4);
-                    let mut spur_headings = Vec::with_capacity(4);
-                    for step in 0..4 {
-                        w.advance(sr.signed([step as f64, 3.]) * 0.20, len * 0.25);
-                        spur_pts.push(w.point);
-                        spur_headings.push(w.heading);
-                    }
-                    let hw0 = trunk_w[i];
-                    let spur_nodes = connect_spur_from_node(
-                        &mut graph,
-                        &mut stations,
-                        nodes[i].clone(),
-                        hw0 * 0.90,
-                        Id::v5(place_id, format!("cord-spur-{i}-{s_idx}").as_bytes()),
-                        &spur_pts,
-                        &[hw0 * 0.72, hw0 * 0.54, hw0 * 0.34, 0.16],
-                        0.58,
-                    );
-                    // 2nd-order dendritic forks from node 1 and node 2, plus 3rd-order ridgelet.
-                    for &(node_idx, fork_flip, w_share) in &[(1usize, 1.0_f64, 0.70_f64), (2usize, -1.0_f64, 0.52_f64)] {
-                        if spur_nodes.len() <= node_idx + 1 {
-                            continue;
-                        }
-                        if node_idx == 2 && sr.unit([14., 0.]) > 0.75 {
-                            continue;
-                        }
-                        let fork_root = spur_nodes[node_idx].clone();
-                        let base_f = if sr.unit([4., node_idx as f64]) < 0.5 { 1. } else { -1. } * fork_flip;
-                        let sub_heading = spur_headings[node_idx - 1]
-                            + base_f * sr.between([5., node_idx as f64], [0.54, 0.86]);
-                        let sub_len = len * sr.between([6., node_idx as f64], [0.34, 0.50]);
-                        let mut sw = Walker {
-                            point: fork_root.position,
-                            heading: sub_heading,
-                        };
-                        let mut sub_pts = Vec::with_capacity(2);
-                        for step in 0..2 {
-                            sw.advance(sr.signed([step as f64, 7. + node_idx as f64]) * 0.18, sub_len * 0.5);
-                            sub_pts.push(sw.point);
-                        }
-                        let sub_nodes = connect_spur_from_node(
-                            &mut graph,
-                            &mut stations,
-                            fork_root,
-                            hw0 * w_share,
-                            Id::v5(place_id, format!("cord-sub-{i}-{s_idx}-{node_idx}").as_bytes()),
-                            &sub_pts,
-                            &[hw0 * w_share * 0.62, 0.15],
-                            0.36,
-                        );
-                        if node_idx == 1 && sub_nodes.len() >= 2 && sr.unit([18., 0.]) < 0.68 {
-                            let twig_root = sub_nodes[1].clone();
-                            let twig_ang = sw.heading - base_f * sr.between([19., 0.], [0.52, 0.80]);
-                            let twig_len = sub_len * 0.52;
-                            let twig_tip = [
-                                twig_root.position[0] + twig_len * twig_ang.cos(),
-                                twig_root.position[1] + twig_len * twig_ang.sin(),
-                            ];
-                            connect_spur_from_node(
-                                &mut graph,
-                                &mut stations,
-                                twig_root,
-                                hw0 * w_share * 0.58,
-                                Id::v5(place_id, format!("cord-twig-{i}-{s_idx}").as_bytes()),
-                                &[twig_tip],
-                                &[0.13],
-                                0.24,
-                            );
-                        }
-                    }
-                }
-            }
-        }
-        MountainForm::FaultBlockFront => {
-            let scarp_side = if d.tilt >= 0. { 1. } else { -1. };
-            let n = 10usize;
-            let mut crest_pts = Vec::with_capacity(n);
-            let mut crest_tan = Vec::with_capacity(n);
-            let mut crest_w = Vec::with_capacity(n);
-            let relay_u = 0.52 + 0.08 * roll.signed([0., 0.]);
-            for i in 0..n {
-                let u = i as f64 / (n - 1) as f64;
-                let (mut pt, tan) = sample_spine_point_and_tangent(active_spine, u, d.bearing_rad);
-                let orth = [-tan[1], tan[0]];
-                let step_over = if u > relay_u { 0.12 * hw * scarp_side } else { 0. };
-                pt[0] += step_over * orth[0];
-                pt[1] += step_over * orth[1];
-                let h = ((0.70 + 0.30 * (PI * u).sin()) * (1. + 0.14 * crest_noise.signed(pt)))
-                    .clamp(0.42, 1.10);
-                crest_pts.push(pt);
-                crest_tan.push(tan);
-                crest_w.push(h);
-            }
-            let nodes = connect_polyline_nodes(
-                &mut graph,
-                &mut stations,
-                Id::v5(place_id, b"fault-front-crest"),
-                &crest_pts,
-                &crest_w,
-                1.0,
-            );
-            for i in 1..nodes.len().saturating_sub(1) {
-                let sr = roll.nth(40 + i as i32);
-                let tan = crest_tan[i.min(crest_tan.len() - 1)];
-                let base_ang = tan[1].atan2(tan[0]);
-                let dip_dir = base_ang - scarp_side * sr.between([0., 0.], [1.32, 1.56]);
-                let dip_len = hw * sr.between([1., 0.], [0.68, 1.06]);
-                let mut w = Walker {
-                    point: nodes[i].position,
-                    heading: dip_dir,
-                };
-                let mut dip_pts = Vec::with_capacity(3);
-                for step in 0..3 {
-                    w.advance(sr.signed([step as f64, 2.]) * 0.12, dip_len / 3.);
-                    dip_pts.push(w.point);
-                }
-                let hw0 = crest_w[i];
-                connect_spur_from_node(
-                    &mut graph,
-                    &mut stations,
-                    nodes[i].clone(),
-                    hw0 * 0.84,
-                    Id::v5(place_id, format!("fault-dip-spur-{i}").as_bytes()),
-                    &dip_pts,
-                    &[hw0 * 0.56, hw0 * 0.34, 0.18],
-                    0.52,
-                );
-                if i % 2 == 1 {
-                    let facet_ang = base_ang + scarp_side * (PI * 0.5 + sr.signed([3., 0.]) * 0.12);
-                    let facet_len = hw * sr.between([4., 0.], [0.16, 0.25]);
-                    let stub = [
-                        nodes[i].position[0] + facet_len * facet_ang.cos(),
-                        nodes[i].position[1] + facet_len * facet_ang.sin(),
-                    ];
-                    connect_spur_from_node(
-                        &mut graph,
-                        &mut stations,
-                        nodes[i].clone(),
-                        hw0 * 0.72,
-                        Id::v5(place_id, format!("fault-facet-{i}").as_bytes()),
-                        &[stub],
-                        &[0.22],
-                        0.34,
-                    );
-                }
-            }
-        }
-        MountainForm::FoldThrustBelt => {
-            // 3 staggered, overlapping en-echelon plunging anticlinal fold splines with a water gap
-            // (replacing single centerlines and replacing uniform parallel corduroy bars).
-            let fold_specs: [([f64; 2], f64, bool); 3] = [
-                ([0.03, 0.74], -0.46, false),
-                ([0.14, 0.92], 0.03, hl > 1.25 * hw),
-                ([0.26, 0.97], 0.48, false),
-            ];
-            for (f_idx, &(u_span, base_off, water_gap)) in fold_specs.iter().enumerate() {
-                let fr = roll.nth(60 + f_idx as i32);
-                let off_share = base_off + fr.signed([0., 0.]) * 0.08;
-                let bow_amp = hw * fr.between([1., 0.], [0.10, 0.20]) * if f_idx % 2 == 0 { 1. } else { -1. };
-                let sub_spans: Vec<[f64; 2]> = if water_gap {
-                    let gap_mid = 0.5 * (u_span[0] + u_span[1]) + fr.signed([2., 0.]) * 0.06;
-                    let half_gap = 0.055;
-                    vec![[u_span[0], gap_mid - half_gap], [gap_mid + half_gap, u_span[1]]]
-                } else {
-                    vec![u_span]
-                };
-                for (part_idx, span) in sub_spans.into_iter().enumerate() {
-                    let m = 7usize;
-                    let mut pts = Vec::with_capacity(m);
-                    let mut wts = Vec::with_capacity(m);
-                    for k in 0..m {
-                        let t = k as f64 / (m - 1) as f64;
-                        let u = span[0] + (span[1] - span[0]) * t;
-                        let (base_pt, tan) =
-                            sample_spine_point_and_tangent(active_spine, u, d.bearing_rad);
-                        let orth = [-tan[1], tan[0]];
-                        let s_curve = bow_amp * (PI * (2. * t - 0.5)).sin();
-                        let plunge_pinch = 0.72 + 0.28 * (PI * t).sin();
-                        let across = off_share * hw * plunge_pinch + s_curve;
-                        let pt = [base_pt[0] + across * orth[0], base_pt[1] + across * orth[1]];
-                        let plunge_h = (0.20 + 0.78 * (PI * t).sin().powf(0.75))
-                            * (1. + 0.16 * crest_noise.signed(pt));
-                        pts.push(pt);
-                        wts.push(plunge_h.clamp(0.18, 1.08));
-                    }
-                    connect_polyline_nodes(
-                        &mut graph,
-                        &mut stations,
-                        Id::v5(place_id, format!("fold-anticline-{f_idx}-{part_idx}").as_bytes()),
-                        &pts,
-                        &wts,
-                        0.72,
-                    );
-                }
-            }
-        }
-        MountainForm::WornMassif => {
-            if d.form.item().radial_dome || active_spine.len() < 2 || hl < 1.35 * hw {
-                let root = Node {
-                    id: Id::v5(place_id, b"dome-summit"),
-                    position: center,
-                };
-                let base_a = d.bearing_rad + roll.signed([0., 0.]) * 0.4;
-                for arm in 0..3 {
-                    let ar = roll.nth(80 + arm);
-                    let ang = base_a + (arm as f64) * (2. * PI / 3.) + ar.signed([1., 0.]) * 0.24;
-                    let len = hw * ar.between([2., 0.], [0.52, 0.74]);
-                    let mut w = Walker {
-                        point: center,
-                        heading: ang,
-                    };
-                    let mut arm_pts = Vec::with_capacity(3);
-                    for step in 0..3 {
-                        w.advance(ar.signed([step as f64, 3.]) * 0.18, len / 3.);
-                        arm_pts.push(w.point);
-                    }
-                    connect_spur_from_node(
-                        &mut graph,
-                        &mut stations,
-                        root.clone(),
-                        0.88,
-                        Id::v5(place_id, format!("dome-arm-{arm}").as_bytes()),
-                        &arm_pts,
-                        &[0.68, 0.46, 0.24],
-                        0.75,
-                    );
-                }
-            } else {
-                let n = 7usize;
-                let mut pts = Vec::with_capacity(n);
-                let mut tan_v = Vec::with_capacity(n);
-                let mut wts = Vec::with_capacity(n);
-                for i in 0..n {
-                    let u = i as f64 / (n - 1) as f64;
-                    let (pt, tan) = sample_spine_point_and_tangent(active_spine, u, d.bearing_rad);
-                    pts.push(pt);
-                    tan_v.push(tan);
-                    wts.push((0.56 + 0.34 * (PI * u).sin()).clamp(0.35, 0.96));
-                }
-                let nodes = connect_polyline_nodes(
-                    &mut graph,
-                    &mut stations,
-                    Id::v5(place_id, b"massif-swell"),
-                    &pts,
-                    &wts,
-                    1.0,
-                );
-                for i in [2usize, 4usize] {
-                    if i < nodes.len().saturating_sub(1) {
-                        let tan = tan_v[i];
-                        let side = if i == 2 { 1. } else { -1. };
-                        let ang = tan[1].atan2(tan[0]) + side * 1.25;
-                        let lobe_len = hw * 0.44;
-                        let p1 = [
-                            nodes[i].position[0] + 0.5 * lobe_len * ang.cos(),
-                            nodes[i].position[1] + 0.5 * lobe_len * ang.sin(),
-                        ];
-                        let p2 = [
-                            nodes[i].position[0] + lobe_len * (ang + 0.15 * side).cos(),
-                            nodes[i].position[1] + lobe_len * (ang + 0.15 * side).sin(),
-                        ];
-                        connect_spur_from_node(
-                            &mut graph,
-                            &mut stations,
-                            nodes[i].clone(),
-                            wts[i] * 0.80,
-                            Id::v5(place_id, format!("massif-lobe-{i}").as_bytes()),
-                            &[p1, p2],
-                            &[wts[i] * 0.52, 0.24],
-                            0.65,
-                        );
-                    }
-                }
-            }
-        }
-        MountainForm::SpreadingRidge => {
-            // Axial ocean-ridge segments stepped orthogonally across transform-fault offsets.
-            let n_segs = 3usize;
-            let mut prev_end: Option<Node> = None;
-            for s_idx in 0..n_segs {
-                let sr = roll.nth(100 + s_idx as i32);
-                let u0 = s_idx as f64 / n_segs as f64;
-                let u1 = (s_idx + 1) as f64 / n_segs as f64;
-                let sign = if s_idx % 2 == 0 { 1. } else { -1. };
-                let offset = if s_idx == 1 {
-                    sign * hw * sr.between([0., 0.], [0.22, 0.38])
-                } else {
-                    sign * hw * sr.between([0., 0.], [0.08, 0.22])
-                };
-                let mut seg_pts = Vec::with_capacity(4);
-                let mut seg_w = Vec::with_capacity(4);
-                for k in 0..4 {
-                    let u = u0 + (u1 - u0) * (k as f64 / 3.);
-                    let (base_pt, tan) =
-                        sample_spine_point_and_tangent(active_spine, u, d.bearing_rad);
-                    let orth = [-tan[1], tan[0]];
-                    let candidate = [
-                        base_pt[0] + offset * orth[0],
-                        base_pt[1] + offset * orth[1],
-                    ];
-                    let chosen = if marine_ok(candidate)? {
-                        candidate
-                    } else if marine_ok(base_pt)? {
-                        base_pt
-                    } else {
-                        continue;
-                    };
-                    seg_pts.push(chosen);
-                    seg_w.push((0.72 + 0.22 * (PI * u).sin()).clamp(0.50, 1.02));
-                }
-                if seg_pts.len() >= 2 {
-                    let nodes = connect_polyline_nodes(
-                        &mut graph,
-                        &mut stations,
-                        Id::v5(place_id, format!("spreading-seg-{s_idx}").as_bytes()),
-                        &seg_pts,
-                        &seg_w,
-                        0.90,
-                    );
-                    if let (Some(pe), Some(first)) = (prev_end.take(), nodes.first().cloned()) {
-                        let mid = [
-                            0.5 * (pe.position[0] + first.position[0]),
-                            0.5 * (pe.position[1] + first.position[1]),
-                        ];
-                        if marine_ok(mid)? {
-                            let eid = Id::v5(pe.id, &first.id.to_bytes());
-                            graph.connect(pe, first, 0.30);
-                            stations.insert(eid, [0.24, 0.24]);
-                        }
-                    }
-                    prev_end = nodes.last().cloned();
-                }
-            }
-        }
-        MountainForm::SubductionTrench => {
-            // Smooth sweeping arcuate deep-ocean trench spline strictly in ocean water.
-            let n = 11usize;
-            let arc_bow = hw * roll.between([0., 0.], [0.12, 0.26])
-                * if roll.unit([1., 0.]) < 0.5 { 1. } else { -1. };
-            let mut pts = Vec::with_capacity(n);
-            let mut wts = Vec::with_capacity(n);
-            for i in 0..n {
-                let u = i as f64 / (n - 1) as f64;
-                let (base_pt, tan) = sample_spine_point_and_tangent(active_spine, u, d.bearing_rad);
-                let orth = [-tan[1], tan[0]];
-                let bow = arc_bow * (PI * u).sin();
-                let candidate = [base_pt[0] + bow * orth[0], base_pt[1] + bow * orth[1]];
-                let chosen = if marine_ok(candidate)? {
-                    candidate
-                } else if marine_ok(base_pt)? {
-                    base_pt
-                } else {
-                    continue;
-                };
-                pts.push(chosen);
-                wts.push((0.62 + 0.42 * (PI * u).sin()).clamp(0.45, 1.08));
-            }
-            if pts.len() >= 2 {
-                connect_polyline_nodes(
-                    &mut graph,
-                    &mut stations,
-                    Id::v5(place_id, b"subduction-trench-arc"),
-                    &pts,
-                    &wts,
-                    1.0,
-                );
-            }
-        }
-    }
-
-    Ok((graph, stations))
-}
-
 fn spine_geometry(points: &[Point], fallback: Point) -> Geometry {
     if points.len() >= 2 {
         Geometry::LineString {
@@ -1292,6 +632,10 @@ struct Orogens<'a> {
     width_control: f64,
     density: f64,
     asymmetry: f64,
+    rarity: f64,
+    branching: u8,
+    roughness: f64,
+    cold_shift_c: f64,
     has_parent: bool,
     axes: Vec<StructuralAxis>,
 }
@@ -1334,23 +678,26 @@ impl<'a> Orogens<'a> {
             }
         };
         for p in &ctx.structure.provinces {
-            if p.crust.item().marine {
+            if p.crust.item().marine || p.corridors.edges.is_empty() {
                 continue;
             }
-            for edge in &p.corridors.edges {
-                let (Some(&a), Some(&b)) = (
-                    p.corridors.nodes.get(&edge.from),
-                    p.corridors.nodes.get(&edge.to),
-                ) else {
-                    continue;
-                };
-                let (favour, comp, ext) = match edge.attribute {
-                    Corridor::Margin => (1.35, 1.0, 0.0),
-                    Corridor::Suture => (1.20, 0.88, 0.0),
-                    Corridor::Fault => (1.05, 0.30, 0.78),
-                    Corridor::Rift => (0.95, 0.0, 0.95),
-                };
-                push_axis(edge.id, vec![a, b], p.length * 0.12, favour, comp, ext, None);
+            let setting = p.corridors.edges[0].attribute;
+            let (favour, comp, ext) = match setting {
+                Corridor::Margin => (1.30, 1.0, 0.0),
+                Corridor::Suture => (1.35, 0.95, 0.0),
+                Corridor::Fault => (1.05, 0.30, 0.78),
+                Corridor::Rift => (0.95, 0.0, 0.95),
+            };
+            for (i, path) in trace_paths(&p.corridors.geometry()).into_iter().enumerate() {
+                push_axis(
+                    Id::v5(p.id, &(i as u64).to_le_bytes()),
+                    path.into_iter().map(xy).collect(),
+                    p.length * 0.22,
+                    favour,
+                    comp,
+                    ext,
+                    None,
+                );
             }
         }
         for belt in &ctx.structure.belts {
@@ -1434,11 +781,17 @@ impl<'a> Orogens<'a> {
             boundary: ctx.boundary,
             scale: ctx.scale,
             seed: ctx.seed,
-            prominence: (ctx.controls.prominence / usual.prominence).max(0.).sqrt(),
-            raw_prominence_m: ctx.controls.prominence,
+            prominence: (ctx.controls.prominence / usual.prominence).max(0.).sqrt()
+                * generative::world_relief_scale(ctx.world.bounds),
+            raw_prominence_m: ctx.controls.prominence
+                * generative::world_relief_scale(ctx.world.bounds),
             width_control: ctx.controls.width,
             density: ctx.controls.density / usual.density.max(1e-3),
             asymmetry: ctx.controls.asymmetry,
+            rarity: ctx.controls.rarity,
+            branching: ctx.controls.branching,
+            roughness: ctx.roughness,
+            cold_shift_c: ctx.cold_shift_c,
             has_parent: ctx.has_parent,
             axes,
         })
@@ -1487,16 +840,16 @@ impl<'a> Orogens<'a> {
         Ok(true)
     }
 
-    /// Estimate ambient sea-level coldest-month temperature (°C) from world latitude when
-    /// geography is available, so high-latitude and high-relief mountains favour `AlpineGlaciated`.
+    /// Estimate ambient sea-level coldest-month temperature (°C) from world latitude and
+    /// `GreatCold` shift so high-latitude, glacial, and high-relief mountains favour `AlpineGlaciated`.
     fn sea_level_cold_c(&self, p: Point) -> Option<f64> {
         let wb = self.world.bounds;
         let h = (wb.3 - wb.1).abs();
         if h < 500_000. {
-            return None;
+            return (self.cold_shift_c.abs() > 0.5).then_some(12. + self.cold_shift_c);
         }
         let lat_frac = ((p[1] - 0.5 * (wb.1 + wb.3)).abs() / (0.5 * h)).clamp(0., 1.);
-        Some(24. - 48. * lat_frac * lat_frac)
+        Some(24. - 48. * lat_frac * lat_frac + self.cold_shift_c)
     }
 
     fn draw_profile(
@@ -1514,9 +867,9 @@ impl<'a> Orogens<'a> {
         };
         let ground = MountainGround {
             belt,
-            relief_m: height_m,
+            relief_m: height_m * (0.85 + 0.45 * self.rarity),
             compression: setting.compression,
-            extension: setting.extension,
+            extension: (setting.extension + 0.22 * self.rarity * self.asymmetry).clamp(0., 1.),
             bedding: setting.bedding,
             cold_c: self.sea_level_cold_c(p),
         };
@@ -1905,9 +1258,9 @@ impl Family for Orogens<'_> {
                 .min((0.5 * total_axis_m).max(half_wid_m * 1.8));
             let sliced = slice_polyline_around(&distribution.domain.spine, site.point, half_len_m);
             let factor = if marine_form == OrogenForm::SubductionTrench {
-                1.65
+                2.85
             } else {
-                1.12
+                1.45
             };
             let height_m = self.raw_prominence_m * factor;
             return Ok(self.build_occurrence(
@@ -1924,7 +1277,15 @@ impl Family for Orogens<'_> {
         let setting = self.setting_at(site.point, magnitude, None)?;
         let facts = draw_weighed(&OROGEN_FORMS, self.seed, "orogen.form", id, &setting)
             .unwrap_or(OrogenForm::FoothillSpur.item());
-        let (half_len_m, half_wid_m) = half_axes_of(magnitude, facts.elongation);
+        let elong_u = Chance::for_seed(self.seed, "orogen.elongation")
+            .about(&id.to_bytes())
+            .unit([0., 0.]);
+        let elongation = if facts.radial_dome {
+            facts.elongation * (0.85 + 0.35 * elong_u)
+        } else {
+            facts.elongation * (0.48 + 1.45 * elong_u * elong_u)
+        };
+        let (half_len_m, half_wid_m) = half_axes_of(magnitude, elongation);
         let height_m =
             generative::physical_relief(half_wid_m, facts.wall_steepness, self.prominence)
                 * facts.relief;
@@ -2036,12 +1397,26 @@ impl Family for Orogens<'_> {
         let bounds = self.kernel.bounds(&outline)?;
         let body = Some(Body::new(outline.clone(), d.half_width_m));
 
-        let (ridges, stations) = build_mountain_ridge_splines(
+        let style = super::synthesizer::MountainStyle::from_orogen(
+            d.shape,
+            d.profile,
+            d.tilt,
+            d.asymmetry,
+            self.branching,
+            self.roughness,
+        );
+        let (ridges, stations) = super::synthesizer::build_draped_orogen_graph(
             subject.place_id,
             self.seed,
-            center,
+            super::synthesizer::OrogenDims {
+                center,
+                bearing: d.bearing_rad,
+                half_len: d.half_length_m,
+                half_wid: d.half_width_m,
+                height_m: d.height_m,
+            },
             &active_spine,
-            d,
+            style,
             |pt| self.open_ground_for(pt, 0., true),
         )?;
         if facts.marine && ridges.edges.is_empty() {
@@ -2055,6 +1430,7 @@ impl Family for Orogens<'_> {
                 form: d.profile,
                 coarsest_m,
                 tilt: d.tilt,
+                branching: self.branching,
                 stations,
             }),
             id: subject.place_id,
@@ -2292,7 +1668,7 @@ mod tests {
     use super::*;
     use crate::{
         continents::{Continents, LandOrigin, Landmass},
-        spatial::Node,
+        spatial::{Graph, Node},
         structure::{Province, TectonicBelt},
     };
     use atlas_gis::geometry::NativeGeos;
@@ -2350,6 +1726,8 @@ mod tests {
                 scale: coarse,
                 seed: 23,
                 controls: FormControls::default(),
+                roughness: 0.65,
+                cold_shift_c: 0.0,
                 has_parent: false,
             })
             .unwrap();
@@ -2383,6 +1761,8 @@ mod tests {
                 scale: fine,
                 seed: 23,
                 controls: FormControls::default(),
+                roughness: 0.65,
+                cold_shift_c: 0.0,
                 has_parent: true,
             })
             .unwrap();
@@ -2445,6 +1825,8 @@ mod tests {
                 scale: map_of(frame, 4_000.),
                 seed: 19,
                 controls: FormControls::default(),
+                roughness: 0.65,
+                cold_shift_c: 0.0,
                 has_parent: false,
             })
             .unwrap();
@@ -2474,19 +1856,22 @@ mod tests {
             [18_000., 2_100.],
             [36_000., 0.],
         ];
-        let build = |profile: MountainForm| {
-            let mut d = OrogenDomain::belt(0.);
-            d.profile = profile;
-            d.half_length_m = 36_000.;
-            d.half_width_m = 14_000.;
-            d.tilt = 0.65;
-            d.spine = spine.clone();
-            build_mountain_ridge_splines(
+        let build = |shape: Shape, profile: MountainForm| {
+            let style = super::super::synthesizer::MountainStyle::from_orogen(
+                shape, profile, 0.65, 0.5, 3, 0.65,
+            );
+            super::super::synthesizer::build_draped_orogen_graph(
                 Id::from_name("spline-test"),
                 91,
-                [0., 0.],
+                super::super::synthesizer::OrogenDims {
+                    center: [0., 0.],
+                    bearing: 0.,
+                    half_len: 36_000.,
+                    half_wid: 14_000.,
+                    height_m: 3_200.,
+                },
                 &spine,
-                &d,
+                style,
                 |_| Ok(true),
             )
             .unwrap()
@@ -2499,17 +1884,17 @@ mod tests {
                 .count()
         };
 
-        let alpine = build(MountainForm::AlpineGlaciated);
-        let cordillera = build(MountainForm::CordilleranDissected);
-        let fault = build(MountainForm::FaultBlockFront);
-        let fold = build(MountainForm::FoldThrustBelt);
-        let trench = build(MountainForm::SubductionTrench);
+        let alpine = build(Shape::Range, MountainForm::AlpineGlaciated);
+        let massif = build(Shape::StructuralDome, MountainForm::WornMassif);
+        let fault = build(Shape::FaultBlocks, MountainForm::FaultBlockFront);
+        let fold = build(Shape::FoldBelt, MountainForm::FoldThrustBelt);
+        let trench = build(Shape::Trench, MountainForm::SubductionTrench);
 
         assert!(
-            junctions(&alpine) >= 5 && junctions(&cordillera) >= 8,
-            "alpine ({}) and dendritic cordillera ({}) must build branching ridge trees",
+            junctions(&alpine) >= 3 && junctions(&massif) >= 5,
+            "alpine ({}) and DLA massif ({}) must build branching ridge trees",
             junctions(&alpine),
-            junctions(&cordillera)
+            junctions(&massif)
         );
         assert_eq!(
             junctions(&fold),
@@ -2517,11 +1902,47 @@ mod tests {
             "fold-thrust belt builds staggered plunging anticlinal arcs rather than dendritic branches"
         );
         assert!(
-            fold.edges.len() >= 15 && trench.edges.len() <= 12 && junctions(&trench) == 0,
+            fold.edges.len() >= 15 && trench.edges.len() <= 16 && junctions(&trench) == 0,
             "fold belt has multi-fold edges ({}) while subduction trench is one smooth arc ({})",
             fold.edges.len(),
             trench.edges.len()
         );
-        assert!(junctions(&fault) >= 4);
+        assert!(junctions(&fault) >= 3);
+
+        // Wide continental cordilleras fill their extent with multiple sub-ranges and far more
+        // dendritic spurs than narrow single-ridge ranges of the same elevation!
+        let style_cord = super::super::synthesizer::MountainStyle::from_orogen(
+            Shape::Range,
+            MountainForm::AlpineGlaciated,
+            0.25,
+            0.35,
+            3,
+            0.65,
+        );
+        let wide_cord = super::super::synthesizer::build_draped_orogen_graph(
+            Id::from_name("wide-cordillera"),
+            91,
+            super::super::synthesizer::OrogenDims {
+                center: [0., 0.],
+                bearing: 0.,
+                half_len: 420_000.,
+                half_wid: 140_000.,
+                height_m: 7_500.,
+            },
+            &[],
+            style_cord,
+            |_| Ok(true),
+        )
+        .unwrap()
+        .0;
+        assert!(
+            wide_cord.edges.len() > alpine.edges.len() * 3
+                && junctions(&wide_cord) > junctions(&alpine) * 2,
+            "wide cordillera ({} edges, {} junctions) must fill its extent rather than stretch one ridge ({} edges, {} junctions)",
+            wide_cord.edges.len(),
+            junctions(&wide_cord),
+            alpine.edges.len(),
+            junctions(&alpine),
+        );
     }
 }

@@ -23,13 +23,15 @@ use serde::{Deserialize, Serialize};
 pub enum CraterForm {
     FreshEjecta,
     TerracedComplex,
+    PeakRingBasin,
     ErodedAstrobleme,
 }
 
 impl CraterForm {
-    pub const ALL: [Self; 3] = [
+    pub const ALL: [Self; 4] = [
         Self::FreshEjecta,
         Self::TerracedComplex,
+        Self::PeakRingBasin,
         Self::ErodedAstrobleme,
     ];
 }
@@ -261,6 +263,65 @@ pub static CRATER_FORMS: Catalogue<CraterFormFacts> = Catalogue {
             teachers: "Synthetic: arcuate listric slump scallops, radial rim gullies, and \
                 concentric terrace blocks (shape_forms teach); written after Bosumtwi, Ries, \
                 and Clearwater Lakes; fitted with shape_forms fit",
+        },
+        CraterFormFacts {
+            entry: Entry::new(CraterForm::PeakRingBasin, "Peak-ring impact basin").about(
+                "A great multi-ring or peak-ring impact basin whose central uplift collapsed \
+                 outward into a ragged inner ring of craggy massifs within a slump-terraced \
+                 outer wall.",
+            ),
+            roughness: RoughnessFigures {
+                amplitude: &[k(125., 0.05), k(2_000., 0.06), k(24_000., 0.04)],
+                cusp: &[k(1., 0.72)],
+                skew: NONE,
+                patchiness: &[k(1., 0.42)],
+                grain: ONE,
+                facet: NONE,
+                facets: &[],
+            },
+            inlets: MotifFigures {
+                rate: &[k(200., 0.18), k(2_500., 0.22), k(12_000., 0.08), k(32_000., 0.01)],
+                aspect: &[k(1., 0.42)],
+                spread: &[k(1., 0.30)],
+                taper: &[k(1., 0.88)],
+                wander: &[k(1., 0.08)],
+                lean: NONE,
+                grain: NONE,
+            },
+            capes: MotifFigures {
+                rate: &[k(200., 0.03), k(2_500., 0.04), k(20_000., 0.015), k(36_000., 0.)],
+                aspect: &[k(1., 0.48)],
+                spread: &[k(1., 0.28)],
+                taper: &[k(1., 0.72)],
+                wander: &[k(1., 0.08)],
+                lean: NONE,
+                grain: NONE,
+            },
+            outliers: IslandFigures {
+                rate: &[k(300., 0.04), k(4_000., 0.025), k(28_000., 0.006), k(48_000., 0.)],
+                members: &[k(1., 2.0)],
+                offset: &[k(1., 0.75)],
+                spread: &[k(1., 1.05)],
+                elongation: &[k(1., 2.3)],
+                parallel: &[k(1., 0.88)],
+                grain: NONE,
+            },
+            spread: 0.28,
+            coupling: 0.52,
+            favour: CraterFavour {
+                diameter: &[k(16_000., 0.), k(26_000., 0.75), k(48_000., 1.65), k(120_000., 1.9)],
+                preservation: &[
+                    k(0., 0.08),
+                    k(0.28, 0.45),
+                    k(0.60, 1.25),
+                    k(0.88, 1.20),
+                    k(1., 0.90),
+                ],
+                dry_weight: 1.,
+                marine_weight: 1.,
+            },
+            teachers: "Synthetic: terraced outer basin rim enclosing an inner broken peak-ring \
+                collar (Chicxulub, Schrödinger, Manicouagan)",
         },
         CraterFormFacts {
             entry: Entry::new(CraterForm::ErodedAstrobleme, "Eroded astrobleme ring").about(

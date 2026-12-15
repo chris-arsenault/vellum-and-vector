@@ -116,8 +116,11 @@ pub(super) fn crustal_trace(
             turn: draw.nth(arm as i32),
             drift: draw.nth(arm as i32 + 3),
         };
-        let steps = 3 + draw.one_of([arm as f64, 4.], 8);
-        for i in 0..steps {
+        let base_steps = match kind {
+            Corridor::Suture => 9 + draw.one_of([arm as f64, 4.], 13),
+            _ => 4 + draw.one_of([arm as f64, 4.], 9),
+        };
+        for i in 0..base_steps {
             let advanced = walker
                 .step(&stride, winds, arm as f64, reach * i as f64, reach, |p| {
                     let segment = Geometry::LineString {
@@ -245,7 +248,7 @@ impl Crust<'_> {
         if let (Some(inside), Some(_)) = (guide.as_ref(), interior) {
             for i in 0..2 {
                 let arc = draw.nth(i + 10);
-                let active = arc.unit([2., 0.]) < controls.activity * (1.2 - 0.45 * f64::from(i));
+                let active = arc.unit([2., 0.]) < controls.activity * (1.15 - 0.58 * f64::from(i));
                 let graph = arc_trace(
                     k,
                     inside,
@@ -254,8 +257,8 @@ impl Crust<'_> {
                     Id::v5(mass.id, &[i as u8, 1]),
                 )?;
                 let reach = ragged::Reach {
-                    base: width * 1.2,
-                    spread: 0.5,
+                    base: width * arc.between([5., 0.], [0.65, 1.55]),
+                    spread: 0.55,
                     detail_m,
                     chance: arc.nth(9),
                 };
@@ -310,9 +313,9 @@ impl Crust<'_> {
             let bounds = k.bounds(rock)?;
             let center = interior_site(k, rock, bounds, local)?;
             let strain = draw.noise(scale * 0.65, 2).signed(center) + local.signed([0., 3.]) * 0.65;
-            let (kind, material) = if strain > 0.15 {
+            let (kind, material) = if strain > 0.03 {
                 (Corridor::Suture, materials::Crust::Metamorphic)
-            } else if strain < -0.12 {
+            } else if strain < -0.18 {
                 (Corridor::Rift, materials::Crust::Sedimentary)
             } else {
                 (Corridor::Fault, materials::Crust::Shield)
@@ -322,15 +325,20 @@ impl Crust<'_> {
                 id: Id::v5(mass.id, &(i as u64 + 10).to_be_bytes()),
                 position: center,
             };
-            let reach = scale * controls.spacing.sqrt() * local.between([3., 2.], [0.045, 0.095]);
+            let reach = scale * controls.spacing.sqrt() * local.between([3., 2.], [0.038, 0.072]);
             let mask = k.prepare_area(rock)?;
             let graph = crustal_trace(&*mask, root, axis, reach, local, kind)?;
             if graph.edges.is_empty() {
                 continue;
             }
+            let width_factor = match kind {
+                Corridor::Suture => local.between([4., 2.], [0.85, 3.60]),
+                Corridor::Rift => local.between([4., 2.], [0.65, 2.10]),
+                _ => local.between([4., 2.], [0.50, 1.65]),
+            };
             let band = ragged::Reach {
-                base: reach * local.between([4., 2.], [0.7, 2.1]),
-                spread: 0.6,
+                base: reach * width_factor,
+                spread: 0.65,
                 detail_m,
                 chance: local.nth(9),
             };
@@ -341,7 +349,12 @@ impl Crust<'_> {
                     } else {
                         materials::Crust::Shield
                     };
-                    let active = local.indexed(21) < controls.activity;
+                    let active_prob = if kind == Corridor::Suture {
+                        (controls.activity * 1.60).min(0.88)
+                    } else {
+                        (controls.activity * 1.15).min(0.75)
+                    };
+                    let active = local.indexed(21) < active_prob;
                     provinces.push(self.province(
                         i as u64 + 10,
                         shape,

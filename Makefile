@@ -121,5 +121,9 @@ local-region:
 local-rerun:
 	@scripts/local-atlas.sh rerun "$(MAP)" --from "$(FROM)" $(if $(THROUGH),--through "$(THROUGH)") $(if $(PARENT),--parent "$(PARENT)")
 
+.PHONY: local-topo
+local-topo:
+	@scripts/local-atlas.sh topo $(if $(MAPS),--maps $(MAPS))
+
 local-profile:
 	scripts/local-atlas.sh profile $(or $(SECONDS),30)

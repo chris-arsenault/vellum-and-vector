@@ -243,6 +243,13 @@ require_v2_harness() {
 
 if [[ "${1:-}" == --built ]]; then shift; fi
 case "${1:-}" in
+  topo)
+    shift
+    maps_dir="$root/.artifacts/local-atlas/maps"
+    if [[ ! -d "$maps_dir" && -d "$home/maps" ]]; then maps_dir="$home/maps"; fi
+    OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 exec python3 -m docs.design.noise_lab.cli topo \
+      --maps-dir "$maps_dir" --out "$root/.artifacts/local-atlas/topo" "$@"
+    ;;
   view)
     shift
     require_v2_harness
@@ -283,7 +290,7 @@ case "${1:-}" in
     exec "$bin_dir/local_atlas" "$@"
     ;;
   ""|-h|--help|help)
-    echo "Local atlas V2: up, down, world, region, rerun, geology, summary, compare, history, raster, view, profile, sql, reset."
+    echo "Local atlas V2: up, down, world, region, rerun, geology, summary, compare, history, raster, topo, view, profile, sql, reset."
     if [[ -x "$bin_dir/local_atlas" ]] && require_v2_harness; then
       exec "$bin_dir/local_atlas" --help
     fi

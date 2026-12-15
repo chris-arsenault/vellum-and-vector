@@ -477,9 +477,12 @@ fn point_at(p: Point) -> Geometry {
     }
 }
 
-/// The radius of an edifice that stands on this much ground.
+/// The physical radius of an edifice standing on `ground_km2`, saturating smoothly at
+/// magma-chamber structural limits (~34 km radius) so regional volcanic belts build distinct
+/// steep edifices and calderas rather than continent-wide pancakes.
 fn radius_of(ground_km2: f64, elongation: f64) -> f64 {
-    (ground_km2.max(0.) * 1e6 / (PI * elongation)).sqrt()
+    let raw = (ground_km2.max(0.) * 1e6 / (PI * elongation)).sqrt();
+    raw / (1.0 + raw / 34_000.0)
 }
 
 /// A line of weakness a vent can open on.
@@ -504,6 +507,9 @@ struct Volcanics<'a> {
     /// How tall and how many the controls ask for, against their defaults.
     prominence: f64,
     density: f64,
+    width_bias: f64,
+    asymmetry: f64,
+    rarity: f64,
     fractures: Vec<Fracture>,
 }
 
@@ -580,6 +586,9 @@ impl<'a> Volcanics<'a> {
             seed: ctx.seed,
             prominence: (ctx.controls.prominence / usual.prominence).max(0.).sqrt(),
             density: ctx.controls.density / usual.density,
+            width_bias: (0.68 + ctx.controls.width) / (0.68 + usual.width),
+            asymmetry: ctx.controls.asymmetry,
+            rarity: ctx.controls.rarity,
             fractures,
         }
     }
@@ -693,7 +702,12 @@ impl<'a> Volcanics<'a> {
                 elongation: form.elongation,
                 height_m,
                 bearing_rad,
-                asymmetry: roll.signed([2., 0.]) * 0.25,
+                asymmetry: (0.14 + 0.68 * self.asymmetry * roll.unit([2., 0.]))
+                    + if roll.unit([3., 0.]) < 0.18 * self.rarity {
+                        0.28
+                    } else {
+                        0.0
+                    },
                 flat_floor_share: form.flat_floor_share,
                 wall_steepness: form.wall_steepness,
                 polarity: form.polarity,
@@ -967,10 +981,11 @@ impl Family for Volcanics<'_> {
         site: &Site,
     ) -> Result<Occurrence<VolcanicDomain>, String> {
         let submarine = distribution.domain.shape == Shape::Seamount;
-        let setting = self.setting_at(site.point, magnitude, submarine);
+        let mut setting = self.setting_at(site.point, magnitude, submarine);
+        setting.great = (setting.great + 0.18 * (self.rarity - 0.35)).clamp(0., 1.);
         let form = draw_weighed(&EDIFICES, self.seed, "volcanic.form", id, &setting)
             .unwrap_or(Edifice::CinderCone.item());
-        let radius_m = radius_of(magnitude, form.elongation);
+        let radius_m = radius_of(magnitude * self.width_bias, form.elongation);
         let height_m =
             generative::physical_relief(2. * radius_m, EDIFICE_WALL, self.prominence) * form.relief;
         let age = Chance::for_seed(self.seed, "volcanic age")

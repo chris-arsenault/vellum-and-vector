@@ -1,0 +1,43 @@
+# Python Noise & Feature Prototyping Lab (`docs/design/noise_lab/`)
+
+Fast (~1–6s on 1–2 CPU cores, zero Cargo builds) Python + C experimentation harness for designing and visually reviewing every Vellum & Vector feature profile **before** porting to Rust (`crates/atlas-chance` and `crates/atlas-generation-v2`).
+
+## Core Design Rule: Physically Motivated Compositions Over 3-Axis Style Spaces
+
+A feature profile is **never** just a fractal with tuned octave parameters, and a 3D landform is **never** a 2D shoreline cookie-cutter filled with noise. Every feature module follows the 5-stage physical pattern proven in `mountains`:
+
+1. **Base field (`B`):** Coarse physical potential (uplift, dipping strata, magma supply, shelf depth).
+2. **Draped structure (`K`):** Structural skeleton, rim, fracture set, lava channel, or chain **guided by `B`** (DLA, lane-draped branching walkers, headward sapping fronts, slump rings).
+3. **Discrete landmarks:** Multiple summits + sagging cols, mesa/butte caps, vents + collapse pits, barrier islands + passes.
+4. **Material resistance (`R`) vs. Weathering (`W`):** Structure sets hard vs. soft rock `R(x, y)` (e.g., crests hard, cols softer; caprock hard, shale soft) resisting an independent warped weathering field `W(x, y)`.
+5. **Coupled transport / erosion (`h2`):** Stream-power channel incision `A^m · S · (1 − cR)` + hillslope diffusion `D` (plus angle-of-repose talus relaxation where cliffs collapse).
+
+Each feature spans **3 orthogonal physical style axes**, reviewed as a **9-type (`3 × 3`) Latin square** on a shared absolute elevation scale across five standardized views:
+
+- `*_plan_s<seed>.png` — Plan-view shaded relief + minor/major topographic contour lines on shared height/bathymetry scale
+- `*_persp_s<seed>.png` — 3D oblique surface grid
+- `*_sections_s<seed>.png` — Perpendicular cross-section ensembles + mean curve
+- `*_stages_r<i>c<j>_s<seed>.png` — 6-panel intermediate causal breakdown (`B -> K -> R -> h1 -> h2 -> drainage`)
+- `*_multiscale_s<seed>.png` — `1× World -> 5× Country -> 25× Province` zoom handoff proof
+- `.artifacts/local-atlas/topo/*.png` — Published main-product topography sheets (unclipped hillshade + minor & labeled index contours in metres + 3D meshes + metric cross-sections)
+
+## Quick Commands
+
+```bash
+# 0. Published main-product topography sheets from exported local-atlas maps (prints repo-relative paths)
+make local-topo
+# or: scripts/local-atlas.sh topo --maps geo-world geo-country geo-province geo-city
+
+# 1. Mountains, Plateaus & Volcanics (9-type Latin squares + 6-stage breakdown + multi-scale zoom)
+python3 -m docs.design.noise_lab.cli mountains --seed 7
+python3 -m docs.design.noise_lab.cli plateaus --seed 7
+python3 -m docs.design.noise_lab.cli volcanics --seed 7
+
+# 2. Spatial field, spectral, Worley, Gabor & pathwise GP conditioning sheets (replaces Rust field_gallery)
+python3 -m docs.design.noise_lab.cli fields --seed 42
+
+# 3. 1D/2D ScaleCurve boundary profiles & Richardson descriptors (replaces Rust shape_forms / coast_descriptors)
+python3 -m docs.design.noise_lab.cli curves --seed 7
+```
+
+`native.py` auto-compiles `core.c` into `.artifacts/noise-lab/libnoiselab.so` (and `docs/design/mountains/mtn_core.c` into `docs/design/mountains/libmtn.so` so standalone `docs/design/mountains/mountains.py` runs directly as well).

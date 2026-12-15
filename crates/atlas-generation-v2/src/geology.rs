@@ -838,6 +838,9 @@ impl Stage<'_> {
                 } else {
                     FormControls::default().prominence
                 };
+                let great_cold = self.great_cold()?;
+                let cold_shift_c =
+                    great_cold.air_c(0.0) - crate::past::GreatCold::default().air_c(0.0);
                 forms.resolve_orogens(crate::landforms::OrogenContext {
                     kernel: k,
                     structure: effective_rock,
@@ -848,6 +851,8 @@ impl Stage<'_> {
                     scale: ctx,
                     seed,
                     controls: s.landforms,
+                    roughness: s.roughness,
+                    cold_shift_c,
                     has_parent: self.parent.is_some(),
                 })?;
                 forms.resolve_escarpments(crate::landforms::EscarpmentContext {

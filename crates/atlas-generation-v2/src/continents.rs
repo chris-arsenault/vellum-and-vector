@@ -18,7 +18,8 @@ pub mod coast_form;
 mod growth;
 mod islands;
 pub use coast::{
-    CoastCauses, CoastContext, CoastReach, CraftShores, ParentCauses, ShoreForms, WorldCauses,
+    CoastCauses, CoastContext, CoastReach, CraftShores, ParentCauses, ShoreForms, ShoreMargin,
+    WorldCauses,
 };
 pub use islands::{
     IslandContext, IslandDomain, IslandForm, IslandFormFacts, IslandSetting, ISLAND_FORMS,

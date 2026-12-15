@@ -156,15 +156,26 @@ mod tests {
             form: MountainForm::FoldThrustBelt,
             coarsest_m: 24_000.,
             tilt: 0.,
+            branching: 3,
             stations: std::collections::BTreeMap::new(),
         });
         let arc_f = Arc::new(folds);
         let spine = arc_f.ridge_index();
-        let fields = LandformFields::new(&k, 17, frame, std::slice::from_ref(&arc_f)).unwrap();
         let world = WorldFrame {
             bounds: frame,
             geography: None,
         };
+        let fields = LandformFields::new(
+            &k,
+            17,
+            world,
+            frame,
+            std::slice::from_ref(&arc_f),
+            0.65,
+            250.,
+            None,
+        )
+        .unwrap();
         let heights: Vec<f64> = (-30..=30)
             .map(|i| {
                 fields
