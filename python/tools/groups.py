@@ -3,6 +3,7 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
+from uuid import UUID
 
 import atlas_native
 
@@ -13,13 +14,39 @@ from atlas.generation.processes import Owner
 from atlas.generation.publication import Session
 from atlas.generation.schedule import Schedule
 from atlas.generation.workspace import Draft
+from atlas.gis.authored import NewMapRequest, create
+from atlas.gis.batches import CatalogValues, Feature, write_features
 from atlas.gis.database import Database, Lan, Maps, Record
 from atlas.gis.description import describe
 from atlas.gis.layout import Descriptor
+from atlas.gis.queries import Polygon
 from atlas.gis.storage import Files
-from tools.drafts import island
 from tools.postgis import database
 from tools.products import verify
+
+
+def island(maps: Maps) -> Record:
+    """Supply a named landmass with a consistent feature identity across runs."""
+    payload = create(maps, NewMapRequest(name="Island", profile="region", width=1200, height=800))
+    ref = MapRef.model_validate(payload)
+    land = Feature(
+        id=UUID("be6e43a3-4e9d-41d9-a338-2ce27932d720"),
+        space_id=ref.map_id,
+        name="Isle",
+        layer_id="vector:landmasses",
+        kind="landmass",
+        type_id='["landmasses","landmass",""]',
+        catalog=CatalogValues(origin="authored", map_only=True, values={}),
+        geometry=Polygon(
+            type="Polygon",
+            coordinates=[[[300, 150], [300, 650], [900, 650], [900, 150], [300, 150]]],
+        ),
+        attributes={},
+        relations=[],
+        causes=[],
+    )
+    write_features(maps, ref, [land])
+    return payload
 
 
 def selection(parent: Descriptor, *, city: bool) -> Record:
@@ -125,7 +152,7 @@ def publish(session: Session, draft: Draft, name: str) -> MapRef:
 def run(db: Database, root: Path) -> None:
     packs = Disk(root / "packs")
     maps = Maps(db, Lan(), Files(root / "assets"))
-    world = generate(maps, packs, {"adopt": island(maps, 1200, 800), "seed": 7})
+    world = generate(maps, packs, {"adopt": island(maps), "seed": 7})
     city = generate(maps, packs, selection(world, city=True))
     generate(maps, packs, selection(city, city=False))
 
