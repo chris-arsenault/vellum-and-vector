@@ -1,6 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./uiTest";
-import { canvas, exportMap, mapTree, openFixtureMap, openSavedFixture } from "./harness";
+import { canvas, exportMap, mapTree, openFixtureMap } from "./harness";
 
 type Point = [number, number];
 interface Exported {
@@ -166,12 +166,11 @@ test("saving the ground map keeps the inn's drawn floors across a reload", async
   );
   await (await mapTree(page)).getByRole("button", { name: /^Supplied glen/ }).click();
   await expect(page.locator(".app-header strong")).toHaveText("Supplied glen");
-  // The new, drawn floors are the glen's unsaved changes; its Save keeps them.
+  // Wait for the glen to persist the new floors.
   const status = page.locator(".map-storage [role=status]");
   await expect(status).toHaveText("Stored on server");
   await page.reload();
-  await openSavedFixture(page);
-  await openGlen(page);
+  await expect(page.locator(".app-header strong")).toHaveText("Supplied glen");
   await (await mapTree(page)).getByRole("button", { name: /^The Rowan Inn/ }).click();
   await expect(page.locator(".app-header strong")).toHaveText("The Rowan Inn");
   const floors = await exportMap(page);

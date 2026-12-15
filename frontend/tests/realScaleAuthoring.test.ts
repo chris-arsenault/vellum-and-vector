@@ -1,6 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./uiTest";
-import { canvas, exportMap, fixtureId, mapTree, openFixtureMap, openSavedFixture } from "./harness";
+import { canvas, exportMap, fixtureId, mapTree, openFixtureMap } from "./harness";
 
 type Point = [number, number];
 interface Exported {
@@ -118,8 +118,7 @@ test("dragging a river's vertex keeps the feature and its bridge, undoes and sur
 
   await expect(page.locator(".map-storage [role=status]")).toHaveText("Stored on server");
   await page.reload();
-  await openSavedFixture(page);
-  await openGlen(page);
+  await expect(page.locator(".app-header strong")).toHaveText("Supplied glen");
   const reloaded: Exported = await exportMap(page);
   expect(line(reloaded, "glen-stream")).toEqual(moved);
   expect(centre(reloaded, "glen-bridge")).toEqual(bridge);
