@@ -1,0 +1,70 @@
+from io import BytesIO
+from pathlib import Path
+from struct import pack
+from zlib import compress
+
+import pytest
+from botocore.response import StreamingBody
+from botocore.session import Session
+from botocore.stub import Stubber
+
+from atlas.generation.packs import Bucket, Disk, Pack
+from atlas.gis.storage import s3_client
+from tools.checkpoints import Measure
+
+
+def fixture() -> bytes:
+    blocks = (b"unused" * 12000, b"stored")
+    directory = pack("<II", 2, 0)
+    data = b""
+    for block in blocks:
+        chunk = compress(block, level=0, wbits=-15)
+        directory += pack("<QII16s", len(data), len(chunk), len(block), bytes(16))
+        data += chunk
+    header = compress(directory, wbits=-15)
+    return (
+        pack("<4sHHIIQ", b"AVPK", 1, 3, len(header), 2, 24 + len(header) + len(data))
+        + header
+        + data
+    )
+
+
+def test_lazy_ranges(tmp_path: Path) -> None:
+    root = tmp_path / "map"
+    root.mkdir()
+    file = root / "terrain.avpk"
+    file.write_bytes(fixture())
+    storage = Measure(Disk(tmp_path))
+    document = Pack.open(storage, "map/terrain.avpk", 3)
+    assert storage.reads == 1
+    assert document.chunk(1) == b"stored"
+    assert storage.reads == 2 and storage.size < file.stat().st_size
+    with pytest.raises(ValueError):
+        Pack.open(storage, "../map/terrain.avpk", 3)
+    with pytest.raises(ValueError):
+        Pack.open(storage, "map/terrain.avpk", 2)
+    file.write_bytes(b"AVPK")
+    with pytest.raises(ValueError):
+        Pack.open(storage, "map/terrain.avpk", 3)
+
+
+def test_private_s3_range() -> None:
+    client = s3_client(
+        Session().create_client(
+            "s3",
+            region_name="us-east-1",
+            aws_access_key_id="fixture",
+            aws_secret_access_key="fixture",
+            endpoint_url="https://storage.invalid",
+        )
+    )
+    storage = Bucket(client, "atlas", "generation")
+    stub = Stubber(client)
+    stub.add_response(
+        "get_object",
+        {"Body": StreamingBody(BytesIO(b"chunk"), 5)},
+        {"Bucket": "atlas", "Key": "generation/map/product.avpk", "Range": "bytes=14-18"},
+    )
+    with stub:
+        assert storage.read("map/product.avpk", 14, 5) == b"chunk"
+        stub.assert_no_pending_responses()
