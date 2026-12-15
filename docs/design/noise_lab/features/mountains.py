@@ -272,29 +272,6 @@ def build_skeleton(base: dict, seed: int) -> tuple[list[tuple], np.ndarray]:
     return g.segs, np.array(g.junctions).reshape(-1, 3) if g.junctions else np.zeros((0, 3))
 
 
-def ridge_and_hardness(w_crest: np.ndarray, peaks: np.ndarray, base: dict,
-                       r0: float = 40.0, rp0: float = 38.0, lam: float = 16.0) -> tuple[np.ndarray, np.ndarray]:
-    s, ar = base["st"].smooth, base["P"]["asym_r"]
-    nx, ny = base["nx"], base["ny"]
-    ridge = profile_max(
-        w_crest,
-        lambda d, w, c: w * profile_curve(d / (r0 * (0.3 + 0.7 * w) * (1.0 + ar * c)), s, 1.8),
-        nx, ny,
-    )
-    summit = profile_max(
-        peaks,
-        lambda d, h, c: h * profile_curve(d / (rp0 * (0.3 + 0.7 * h) * (1.0 + ar * c)), s, 1.5),
-        nx, ny,
-    )
-    S = np.maximum(ridge, summit)
-    Rh = profile_max(
-        np.maximum(w_crest, peaks),
-        lambda d, w, c: np.sqrt(w) * np.exp(-d / (lam * (0.4 + 0.6 * w))),
-        nx, ny,
-    )
-    return ndi.gaussian_filter(S, 1.2), Rh
-
-
 def run(st: MountainStyle, seed: int) -> dict:
     t0 = time.time()
     base = make_base(seed, st, n=N)
@@ -303,25 +280,8 @@ def run(st: MountainStyle, seed: int) -> dict:
     w_crest, peaks = skeletons.summits_and_cols(
         base["B"], segs, junc, seed, lam0=P["lam0"], col_delta=P["col_delta"], summit_f=P["summit_f"],
     )
-    S, Rh = ridge_and_hardness(w_crest, peaks, base)
 
-    X, Y = base["X"], base["Y"]
-    lith = native.fractal2d((X + 0.5) * 9.0, (Y + 0.5) * 9.0, seed + 4, wavelength=1.0, octaves=4, hurst=1.0, mode="fbm")
-    R = np.clip(Rh + 0.22 * lith, 0.0, 1.0)
-
-    uplift = P["relief"] * (0.5 * base["B"] + 0.85 * S)
-    Xn, Yn = X + 0.5, Y + 0.5
-    wx = native.fractal2d(Xn * 4.0, Yn * 4.0, seed + 5, wavelength=1.0, octaves=3, hurst=1.0, mode="fbm")
-    wy = native.fractal2d(Xn * 4.0 + 3.3, Yn * 4.0 + 7.7, seed + 5, wavelength=1.0, octaves=3, hurst=1.0, mode="fbm")
-    bill = native.fractal2d(Xn * 7.0 + 0.6 * wx, Yn * 7.0 + 0.6 * wy, seed + 6, wavelength=1.0, octaves=6, hurst=1.0, mode="billow")
-    W = 1.0 - norm01(bill, 1.0, 99.0)
-    h1 = uplift * (1.0 - P["weather_k"] * W * (1.0 - R))
-
-    h2, A = native.incise(h1, R, kappa=0.045 * P["relief"], diffusion=P["diffusion"])
-    h2 = ndi.gaussian_filter(h2, 0.6)
-
-    # Extract vector skeleton with crest-accordance & col-sag weights + vector summits in world coordinates
-    # so regional/local refinement is 100% generative (never resampling h2!).
+    # Evaluate the same weighted segments and summits that feed the zoom views.
     win = base["window"]
     w_span = win[2] - win[0]
     Bs = norm01(ndi.gaussian_filter(base["B"], 10.0))
@@ -347,6 +307,30 @@ def run(st: MountainStyle, seed: int) -> dict:
             wc0, wc1,
         ))
     segs_world = np.asarray(segs_world_list, dtype=np.float64) if segs_world_list else np.zeros((0, 6))
+
+    X, Y = base["X"], base["Y"]
+    # The native kernel samples both endpoints. The gallery grid uses cell centers.
+    bounds = (X[0, 0], Y[0, 0], X[-1, -1], Y[-1, -1])
+    step = w_span / N
+    ridge, Rh = native.vector_ridge_hardness(
+        X.shape, bounds, segs_world, peaks_world, base["nx"], base["ny"],
+        r0_world=40.0 * step, rp0_world=38.0 * step, lam_world=16.0 * step,
+        smooth_age=st.smooth, asym_r=P["asym_r"],
+    )
+    S = ndi.gaussian_filter(ridge, 1.2)
+    lith = native.fractal2d((X + 0.5) * 9.0, (Y + 0.5) * 9.0, seed + 4, wavelength=1.0, octaves=4, hurst=1.0, mode="fbm")
+    R = np.clip(Rh + 0.22 * lith, 0.0, 1.0)
+
+    uplift = P["relief"] * (0.5 * base["B"] + 0.85 * S)
+    Xn, Yn = X + 0.5, Y + 0.5
+    wx = native.fractal2d(Xn * 4.0, Yn * 4.0, seed + 5, wavelength=1.0, octaves=3, hurst=1.0, mode="fbm")
+    wy = native.fractal2d(Xn * 4.0 + 3.3, Yn * 4.0 + 7.7, seed + 5, wavelength=1.0, octaves=3, hurst=1.0, mode="fbm")
+    bill = native.fractal2d(Xn * 7.0 + 0.6 * wx, Yn * 7.0 + 0.6 * wy, seed + 6, wavelength=1.0, octaves=6, hurst=1.0, mode="billow")
+    W = 1.0 - norm01(bill, 1.0, 99.0)
+    h1 = uplift * (1.0 - P["weather_k"] * W * (1.0 - R))
+
+    h2, A = native.incise(h1, R, kappa=0.045 * P["relief"], diffusion=P["diffusion"])
+    h2 = ndi.gaussian_filter(h2, 0.6)
 
     print(f"  {st.label():40s} {time.time() - t0:.2f}s")
     return dict(
@@ -775,6 +759,13 @@ def render_all(out_dir: Path, seed: int = 7, stages_cell: tuple[int, int] | None
     written.append(
         sheets.save_stage_sheet(res[0][0], sq[0][0].label(), out_dir / f"mountains_stages_r0c0_s{seed}.png")
     )
+
+    archive = out_dir / f"types9_heights_s{seed}.npz"
+    np.savez_compressed(archive, **{
+        f"r{i}c{j}_{result['st'].plan}": result["h2"]
+        for i, row in enumerate(res) for j, result in enumerate(row)
+    })
+    written.append(archive)
 
     if include_scales:
         written.append(render_multiscale_sheet(out_dir, seed=seed))
