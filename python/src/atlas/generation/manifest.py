@@ -3,7 +3,7 @@
 from typing import Annotated, Literal, NewType
 from uuid import UUID
 
-from pydantic import BeforeValidator, Field, JsonValue, TypeAdapter
+from pydantic import BeforeValidator, Field, TypeAdapter
 
 from atlas.contracts import Contract, MapRef, decode_cbor, identifier
 from atlas.generation.packs import Pack, Store
@@ -22,6 +22,25 @@ class Scale(Contract):
     adaptive: int | None
 
 
+# Private CBOR includes packed geometry and UUID bytes in pins and declarations.
+# Keep their wire representation intact until the owning kernel decodes it.
+type StoredValue = (
+    bool | int | float | str | bytes | list[StoredValue] | dict[str, StoredValue] | None
+)
+type Pin = dict[str, StoredValue]
+
+
+class Instructions(Contract):
+    declarations: list[Pin]
+    inherited: list[Pin]
+    adopted_coasts: MapRef | None
+    adopted_region: bool
+    land: list[Pin]
+    provinces: list[Pin]
+    forms: list[Pin]
+    heights: list[Pin]
+
+
 class Settings(Contract):
     processes: Record
     scale: Scale
@@ -33,7 +52,7 @@ class Settings(Contract):
     structure: Structure
     landforms: Landforms
     roughness: float
-    instructions: Record
+    instructions: Instructions
     through: int = Field(ge=0)
 
 
@@ -72,7 +91,7 @@ class Manifest(Contract):
     space: str
     world: str
     parent: MapRef | None
-    footprint: JsonValue
+    footprint: StoredValue
     settings: Settings
     checkpoint: Checkpoint
     products: dict[str, Product]

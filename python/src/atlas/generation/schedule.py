@@ -78,7 +78,7 @@ class Schedule:
             return cls.build(
                 checkpoint.settings.local.kind if checkpoint.settings.local else None,
                 set(read(store, parent).products) if parent else None,
-                adopted_region=checkpoint.settings.instructions.get("adoptedRegion") is True,
+                adopted_region=checkpoint.settings.instructions.adopted_region,
             )
         if selection := request.get("selection"):
             ref = MapRef.model_validate(RECORD.validate_python(selection).get("parent"))
