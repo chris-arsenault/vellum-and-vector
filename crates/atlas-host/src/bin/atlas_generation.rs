@@ -4,7 +4,6 @@ use atlas_gis::{map_files::MapFiles, postgres_maps::PostgresMaps};
 use atlas_host::{
     catalogues::CatalogueCall,
     geology::{Action, Controls, Workspace},
-    hosted_jobs::GenerationJobSpec,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -18,9 +17,8 @@ use std::{
 enum Request {
     Ready,
     Catalogue(CatalogueCall),
-    Job(Box<GenerationJobSpec>),
     Defaults(Action),
-    Geology(Action),
+    Draft(Action),
 }
 
 struct Local {
@@ -55,10 +53,9 @@ fn answer(line: &str, host: Option<&mut Local>) -> io::Result<Value> {
     match request {
         Request::Ready => Ok(json!(true)),
         Request::Catalogue(call) => call.answer().map_err(io::Error::other),
-        Request::Job(spec) => Ok(json!({"kind":spec.kind(),"request":spec})),
         Request::Defaults(Action::Defaults { local }) => Ok(json!(Controls::for_scale(local))),
         Request::Defaults(_) => Err(io::Error::other("Expected defaults")),
-        Request::Geology(call) => {
+        Request::Draft(call) => {
             let local = host.ok_or_else(|| io::Error::other("Expected LAN host"))?;
             let root = local
                 .root

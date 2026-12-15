@@ -5,15 +5,14 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Final, Literal, Protocol
+from typing import TYPE_CHECKING, Final, Protocol
 from uuid import UUID, uuid4
 
 from botocore.exceptions import BotoCoreError, ClientError
 from psycopg.types.json import Jsonb
 
-from atlas.contracts import Contract, MapRef
-from atlas.gis.database import RECORD, Hosted, Maps, Record, first
-from atlas.hosts.generation import Generation
+from atlas.generation.requests import Job
+from atlas.gis.database import Hosted, Maps, Record, first
 
 if TYPE_CHECKING:
     from mypy_boto3_stepfunctions import SFNClient
@@ -40,11 +39,6 @@ class StateMachine:
         self.client.stop_execution(executionArn=arn, cause="Canceled by user")
 
 
-class Job(Contract):
-    kind: Literal["world", "refine", "advance", "adopt", "vary"]
-    request: Record
-
-
 FIELDS: Final = """jsonb_build_object('jobId',job_id,'subject',subject,'mapId',map_id,
     'parentMapId',parent_map_id,'parentRevision',parent_revision,'kind',kind,'status',status,
     'stageThrough',stage_through,'targetThrough',target_through,'publishedMapId',published_map_id,
@@ -55,7 +49,6 @@ FIELDS: Final = """jsonb_build_object('jobId',job_id,'subject',subject,'mapId',m
 @dataclass(frozen=True)
 class Jobs:
     maps: Maps
-    generation: Generation
     workflow: Orchestrator | None
 
     @property
@@ -67,20 +60,14 @@ class Jobs:
     def create(self, payload: Record) -> Record:
         if not self.workflow:
             raise NotImplementedError("Generation orchestrator is not configured")
-        job = Job.model_validate(self.generation.call("job", payload))
-        spec = job.request
-        name = spec["name"]
-        if not isinstance(name, str) or not name.strip():
+        job = Job.model_validate(payload)
+        spec = job.model_dump(mode="json")
+        if not job.name.strip():
             raise ValueError("Job request requires a map name")
         identity = uuid4()
-        target = MapRef.model_validate(spec["map"]) if spec["map"] else None
-        source = MapRef.model_validate(spec["adopt"]) if spec["adopt"] else None
-        selection = spec["selection"]
-        parent = (
-            MapRef.model_validate(RECORD.validate_python(selection)["parent"])
-            if selection
-            else None
-        )
+        target = job.map
+        source = job.adopt
+        parent = job.selection.parent if job.selection else None
         with self.maps.db.transaction():
             for ref in (target, source, parent):
                 if ref:
@@ -96,7 +83,7 @@ class Jobs:
                     parent.map_id if parent else None,
                     parent.revision if parent else None,
                     job.kind,
-                    spec["targetThrough"] or 0,
+                    job.target_through or 0,
                     Jsonb(spec),
                 )
             )

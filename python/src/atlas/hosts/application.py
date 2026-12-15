@@ -61,11 +61,13 @@ class Application:
 
     @property
     def jobs(self) -> Jobs:
-        return Jobs(self.maps, self.generation, self.workflow)
+        return Jobs(self.maps, self.workflow)
 
     def geology(self, action: Record) -> JsonValue:
         if isinstance(self.maps.access, Lan):
-            return self.generation.call("geology", action)
+            if not self.generation.workspace:
+                raise ValueError("Generation is not configured on this server")
+            return self.generation.workspace.execute(action)
         match action.get("action"):
             case "defaults":
                 return self.generation.call("defaults", action)

@@ -14,6 +14,7 @@ from pydantic import BeforeValidator
 from atlas.contracts import Contract, MapId, MapRef, RevisionId, identifier
 from atlas.generation.manifest import read
 from atlas.generation.packs import Bucket, Store
+from atlas.generation.schedule import Schedule
 from atlas.gis.database import Database, Record
 from atlas.gis.storage import s3_client
 from atlas.hosts.rds import connect
@@ -168,6 +169,12 @@ class Worker:
                 raise ValueError("Checkpoint and job progress differ")
             through = min(state.stage_through + 1, state.target_through)
             spec["edit"] = None
+        else:
+            schedule = Schedule.resolve(self.store, spec)
+            target = spec.get("targetThrough")
+            spec["targetThrough"] = (
+                min(target, schedule.limit) if isinstance(target, int) else schedule.limit
+            )
         return Stage(
             job_id=state.job_id,
             subject=state.subject,
@@ -177,6 +184,7 @@ class Worker:
             request=spec,
         )
 
+    # Arconis: docs/architecture/subsystems.arconis#item=j_aws_job
     def step(self, event: Event) -> Result:
         state = self.claim(event)
         if isinstance(state, Result):
@@ -203,6 +211,7 @@ class Worker:
         return result
 
 
+# Arconis: docs/architecture/subsystems.arconis#item=cloud_worker
 def handler(event: object, context: object) -> Record:
     request = Event.model_validate(event)
     store = Bucket(

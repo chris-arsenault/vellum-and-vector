@@ -42,14 +42,6 @@ pub(super) fn sampling_with(
     Ok((manifest.settings.scale, manifest.settings.local))
 }
 
-pub fn available(root: &Path, r: &MapRef) -> bool {
-    available_with(fs_store(root).as_ref(), r)
-}
-
-pub fn available_with(store: &dyn ByteStore, r: &MapRef) -> bool {
-    ledger::available(store, r).unwrap_or(false)
-}
-
 pub(super) fn write(root: &Path, r: &MapRef, d: &Draft) -> io::Result<()> {
     write_with(fs_store(root).as_ref(), r, d)
 }

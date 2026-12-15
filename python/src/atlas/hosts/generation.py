@@ -1,6 +1,7 @@
 """Private generation adapter. Only LAN opens the mutable candidate workspace."""
 
 import json
+import os
 from pathlib import Path
 from subprocess import PIPE, Popen
 from threading import Lock
@@ -9,9 +10,10 @@ from typing import Literal
 from pydantic import JsonValue, TypeAdapter
 
 from atlas.contracts import Contract
+from atlas.generation.workspace import Workspace
 from atlas.gis.database import Record
 
-type Operation = Literal["ready", "catalogue", "job", "defaults", "geology"]
+type Operation = Literal["ready", "catalogue", "defaults", "draft"]
 
 
 class Answer(Contract):
@@ -22,6 +24,8 @@ class Answer(Contract):
 class Generation:
     def __init__(self, executable: Path, *, lan: bool) -> None:
         self.lock = Lock()
+        resources = os.environ.get("ATLAS_GENERATION_RESOURCES") if lan else None
+        self.workspace = Workspace(self, Path(resources)) if resources else None
         self.process: Popen[bytes] = Popen(
             [executable, "lan" if lan else "hosted"], stdin=PIPE, stdout=PIPE
         )

@@ -226,11 +226,7 @@ pub enum Action {
         #[serde(default)]
         framing: SelectionFraming,
     },
-    Available {
-        map: MapRef,
-    },
     Start {
-        publish_as: Option<String>,
         controls: Option<Box<Controls>>,
         #[serde(default)]
         viewer: bool,
@@ -254,25 +250,26 @@ pub enum Action {
         #[serde(default)]
         copy: bool,
         selection: Option<Box<RegionSelection>>,
-        /// Run every stage of a new map instead of pausing after geology.
-        #[serde(default)]
-        all_stages: bool,
     },
-    /// With `publish_as` the changed geology becomes the map's next revision at once and the
-    /// reply's `published` names it; the candidate it came from closes.
+    Compute {
+        candidate: Id,
+        through: usize,
+    },
+    Preview {
+        candidate: Id,
+        published: Option<MapRef>,
+    },
+    Publish {
+        candidate: Id,
+        name: String,
+    },
     Vary {
         candidate: Id,
         change: Box<Edit>,
-        publish_as: Option<String>,
     },
     Earlier {
         candidate: Id,
         checkpoint: Id,
-        publish_as: Option<String>,
-    },
-    Accept {
-        candidate: Id,
-        name: String,
     },
     Discard {
         candidates: Vec<Id>,
@@ -372,12 +369,6 @@ pub enum Edit {
         height: f64,
         width: f64,
     },
-}
-/// Geology changed from the candidate `from`. Published under a name, it closes `from`.
-struct Changed {
-    draft: Draft,
-    from: Id,
-    publish_as: Option<String>,
 }
 fn selection_chart(
     selection: &RegionSelection,
@@ -658,9 +649,7 @@ impl Workspace {
                 ),
                 local,
             ),
-            Action::Available { map } => Ok(json!(storage::available(root, &map))),
             Action::Start {
-                publish_as,
                 controls,
                 viewer,
                 local,
@@ -676,7 +665,6 @@ impl Workspace {
                 parent,
                 copy,
                 selection,
-                all_stages,
             } => {
                 let adaptive = Scale::validate_adaptive(adaptive).map_err(error)?;
                 if parent.is_some() && map.is_none() {
@@ -695,7 +683,6 @@ impl Workspace {
                 {
                     return Err(error("Choose one geology source"));
                 }
-                let opened = map.is_some() && !copy;
                 let mut draft = if let Some(r) = map {
                     let map = store.open(&r)?;
                     if map.real_scale.is_some_and(|grid| grid.edits > 0) {
@@ -828,29 +815,40 @@ impl Workspace {
                 if let Some(source) = adopt {
                     adopt_coasts(&mut draft, store, source)?;
                 }
-                if all_stages && draft.geology.is_empty() {
-                    draft.settings.through = draft.stage().parent_stage_limit();
+                Ok(self.hold(draft))
+            }
+            Action::Compute { candidate, through } => {
+                let draft = self
+                    .drafts
+                    .get_mut(&candidate)
+                    .ok_or_else(|| error("This geology candidate has closed"))?;
+                if through > draft.stage().parent_stage_limit() {
+                    return Err(error("Run the requested stage on the parent first"));
                 }
+                draft.settings.through = through;
                 if draft.geology.is_empty() {
                     draft.regenerate(None)?;
                 } else {
-                    draft.settings.through = draft
-                        .settings
-                        .through
-                        .min(draft.stage().parent_stage_limit());
                     draft.update_processes()?;
                 }
-                if let Some(name) = publish_as {
-                    return Ok(json!(self.publish(&mut draft, &name, store, files, root)?));
-                }
-                let published = draft.base.clone().filter(|_| opened);
+                Ok(Value::Null)
+            }
+            Action::Preview {
+                candidate,
+                published,
+            } => {
+                let draft = self.get(candidate)?.clone();
                 self.preview(draft, published, root)
             }
-            Action::Vary {
-                candidate,
-                change,
-                publish_as,
-            } => {
+            Action::Publish { candidate, name } => {
+                let mut draft = self.get(candidate)?.clone();
+                let reference = self.publish(&mut draft, &name, store, files, root)?;
+                draft.base = Some(reference.clone());
+                draft.base_checkpoint = Some(draft.geology.id);
+                self.drafts.insert(candidate, draft);
+                Ok(json!(reference))
+            }
+            Action::Vary { candidate, change } => {
                 let mut draft = self.get(candidate)?.clone();
                 let previous_settings = draft.settings.clone();
                 let previous_id = draft.geology.id;
@@ -859,32 +857,15 @@ impl Workspace {
                 if previous_id != draft.geology.id {
                     draft.prior.push(previous_entry);
                 }
-                let change = Changed {
-                    draft,
-                    from: candidate,
-                    publish_as,
-                };
-                self.changed(change, store, files, root)
+                Ok(self.hold(draft))
             }
             Action::Earlier {
                 candidate,
                 checkpoint,
-                publish_as,
             } => {
                 let mut draft = self.get(candidate)?.clone();
                 draft.restore_prior(checkpoint, root)?;
-                let change = Changed {
-                    draft,
-                    from: candidate,
-                    publish_as,
-                };
-                self.changed(change, store, files, root)
-            }
-            Action::Accept { candidate, name } => {
-                let mut draft = self.get(candidate)?.clone();
-                let result = self.publish(&mut draft, &name, store, files, root)?;
-                self.drafts.remove(&candidate);
-                Ok(json!(result))
+                Ok(self.hold(draft))
             }
             Action::Discard { candidates } => {
                 for id in candidates {
@@ -894,28 +875,14 @@ impl Workspace {
             }
         }
     }
-    /// A change made under a name is the map's next revision; one made without stays a candidate.
-    fn changed(
-        &mut self,
-        change: Changed,
-        store: &mut dyn MapAccess,
-        files: &MapFiles,
-        root: &Path,
-    ) -> io::Result<Value> {
-        let Changed {
-            mut draft,
-            from,
-            publish_as,
-        } = change;
-        let Some(name) = publish_as else {
-            return self.preview(draft, None, root);
-        };
-        let reference = self.publish(&mut draft, &name, store, files, root)?;
-        draft.base = Some(reference.clone());
-        draft.base_checkpoint = Some(draft.geology.id);
-        let reply = self.preview(draft, Some(reference), root)?;
-        self.drafts.remove(&from);
-        Ok(reply)
+    // A temporary handle keeps large work buffers in-process while Python selects
+    // the eligible stage, publication target and lifetime of the visible candidate.
+    fn hold(&mut self, draft: Draft) -> Value {
+        let candidate = new_id();
+        let progress = json!({"candidate":candidate,"empty":draft.geology.is_empty(),
+            "through":draft.settings.through,"limit":draft.stage().parent_stage_limit()});
+        self.drafts.insert(candidate, draft);
+        progress
     }
     fn publish(
         &mut self,

@@ -1,0 +1,93 @@
+"""Select contiguous stage groups and cap them at the retained parent's products."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from itertools import groupby
+from typing import Final
+
+from pydantic import TypeAdapter
+
+from atlas.contracts import MapRef
+from atlas.generation.manifest import read
+from atlas.generation.packs import Store
+from atlas.generation.processes import PROCESSES, Local, Owner, Process
+from atlas.generation.requests import LocalScale
+from atlas.gis.database import RECORD, Record
+
+LOCAL = TypeAdapter(LocalScale)
+BY_OWNER: Final = {p.owner: p for p in PROCESSES}
+
+
+@dataclass(frozen=True)
+class Group:
+    name: str
+    owners: tuple[Owner, ...]
+
+    def parent_reads(self) -> set[Owner]:
+        if self.name in ("Urban composition", "Street composition"):
+            return {Owner.SETTLEMENTS}
+        return {
+            owner
+            for owner in self.owners
+            if BY_OWNER[owner].strategies.world or BY_OWNER[owner].strategies.region
+        }
+
+
+@dataclass(frozen=True)
+class Schedule:
+    local: Local | None
+    regional: bool
+    groups: tuple[Group, ...]
+    limit: int
+
+    @classmethod
+    def build(
+        cls, local: Local | None, parent: set[str] | None, *, adopted_region: bool = False
+    ) -> Schedule:
+        regional = parent is not None or adopted_region
+
+        def runs(p: Process) -> bool:
+            return any(
+                p.strategies.choose(local, regional=regional, district=d) for d in (False, True)
+            )
+
+        later = (p for p in PROCESSES if p.stage != "Geology" and runs(p))
+        groups = tuple(
+            Group(stage, tuple(p.owner for p in batch))
+            for stage, batch in groupby(later, key=lambda p: p.stage)
+        )
+        limit = len(groups)
+        if parent is not None:
+            for i, group in enumerate(groups):
+                if not group.parent_reads().issubset(parent):
+                    limit = i
+                    break
+        return cls(local, regional, groups, limit)
+
+    @classmethod
+    def resolve(cls, store: Store, request: Record, retained: MapRef | None = None) -> Schedule:
+        if retained or request.get("map"):
+            checkpoint = read(store, retained or MapRef.model_validate(request["map"]))
+            parent = checkpoint.parent
+            if request.get("parent"):
+                override = MapRef.model_validate(request["parent"])
+                if not parent or parent.map_id != override.map_id:
+                    raise ValueError("Choose another revision of the same parent")
+                parent = override
+            return cls.build(
+                checkpoint.settings.local.kind if checkpoint.settings.local else None,
+                set(read(store, parent).products) if parent else None,
+                adopted_region=checkpoint.settings.instructions.get("adoptedRegion") is True,
+            )
+        if selection := request.get("selection"):
+            ref = MapRef.model_validate(RECORD.validate_python(selection).get("parent"))
+            source = read(store, ref)
+            inherited = source.settings.local.kind if source.settings.local else None
+            child = (
+                LOCAL.validate_python(request["local"]).kind
+                if request.get("local")
+                else ("street" if inherited == "city" else inherited)
+            )
+            return cls.build(child, set(source.products))
+        return cls.build(None, None)

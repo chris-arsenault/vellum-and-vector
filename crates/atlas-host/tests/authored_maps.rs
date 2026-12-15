@@ -65,12 +65,55 @@ fn island(reference: &MapRef) -> serde_json::Value {
         "attributes":{},"creatorLayer":null}]})
 }
 
+// Exercise native draft primitives on the SQLite fixtures. The actual LAN
+// action lifecycle is covered through the Python host against PostGIS.
+#[derive(Default)]
+struct DraftFixture(atlas_host::geology::Workspace);
+
+impl DraftFixture {
+    fn execute(
+        &mut self,
+        action: serde_json::Value,
+        store: &mut MapStore,
+        files: &MapFiles,
+        root: &std::path::Path,
+    ) -> std::io::Result<serde_json::Value> {
+        let mut run = |value| {
+            self.0
+                .execute(serde_json::from_value(value)?, store, files, root)
+        };
+        let name = &action["publishAs"];
+        let kind = action["action"].as_str().unwrap();
+        if kind == "accept" {
+            return run(
+                json!({"action":"publish","candidate":action["candidate"],"name":action["name"]}),
+            );
+        }
+        let pending = run(action.clone())?;
+        if kind == "defaults" {
+            return Ok(pending);
+        }
+        let candidate = &pending["candidate"];
+        let mut published = action["map"].clone();
+        if kind == "start" {
+            run(json!({"action":"compute","candidate":candidate,"through":pending["through"]}))?;
+        }
+        if name.is_string() {
+            published = run(json!({"action":"publish","candidate":candidate,"name":name}))?;
+            if kind == "start" {
+                return Ok(published);
+            }
+        }
+        run(json!({"action":"preview","candidate":candidate,"published":published}))
+    }
+}
+
 #[test]
 fn the_geology_stage_adopts_the_actual_gis_coast_and_reopens_its_private_checkpoint() {
     let (mut store, source, files) = blank_profile(AuthoredProfile::Region);
     call(&store, &files, &TerrainHistory::default(), island(&source));
     let root = temporary("private-geology");
-    let mut stage = atlas_host::geology::Workspace::default();
+    let mut stage = DraftFixture::default();
     let mut execute = |action| {
         stage
             .execute(
@@ -100,7 +143,7 @@ fn the_geology_stage_adopts_the_actual_gis_coast_and_reopens_its_private_checkpo
     let r = serde_json::from_value(published.clone()).unwrap();
     assert_eq!(store.access().open(&r).unwrap().profile, "region");
     atlas_host::geology::copy_saved(&root, &saved, &r).unwrap();
-    let mut reopened = atlas_host::geology::Workspace::default();
+    let mut reopened = DraftFixture::default();
     let restored = reopened
         .execute(
             serde_json::from_value(json!({"action":"start","map":published,"viewer":true}))
@@ -143,8 +186,8 @@ fn check_restored_seafloor(before: &serde_json::Value, after: &serde_json::Value
 fn blank_map_declarations_publish_together_reopen_and_undo_as_one_edit() {
     let (mut store, source, files) = blank_profile(AuthoredProfile::World);
     let root = temporary("geographic-instructions");
-    let mut workspace = atlas_host::geology::Workspace::default();
-    let mut run = |w: &mut atlas_host::geology::Workspace, action: serde_json::Value| {
+    let mut workspace = DraftFixture::default();
+    let mut run = |w: &mut DraftFixture, action: serde_json::Value| {
         w.execute(
             serde_json::from_value(action).unwrap(),
             &mut store,
@@ -170,7 +213,7 @@ fn blank_map_declarations_publish_together_reopen_and_undo_as_one_edit() {
     ]});
     let applied=run(&mut workspace,json!({"action":"vary","candidate":before["candidate"],"publishAs":"Open water","change":declare})).unwrap();
     assert_eq!(applied["instructions"].as_array().unwrap().len(), 2);
-    let mut reopened = atlas_host::geology::Workspace::default();
+    let mut reopened = DraftFixture::default();
     let saved = run(
         &mut reopened,
         json!({"action":"start","map":applied["published"],"viewer":true}),
@@ -355,7 +398,7 @@ fn generation_pauses_after_each_stage_and_a_change_returns_later_stages_to_pendi
     let (mut store, source, files) = blank_profile(AuthoredProfile::World);
     call(&store, &files, &TerrainHistory::default(), island(&source));
     let root = temporary("staged-generation");
-    let mut workspace = atlas_host::geology::Workspace::default();
+    let mut workspace = DraftFixture::default();
     let mut run = |action: serde_json::Value| {
         workspace
             .execute(

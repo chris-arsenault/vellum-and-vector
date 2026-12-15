@@ -278,5 +278,5 @@ if __name__ == "__main__":
         with closing(Generation(BINARY, lan=False)) as gen:
             job_checks(db, Path(directory), gen)
             gateway_checks(db, Path(directory), gen)
-            retries(db, Path(directory), gen, Executions())
+            retries(db, Path(directory), Executions())
         local_checks(db, Path(directory))

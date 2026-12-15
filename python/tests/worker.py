@@ -1,18 +1,17 @@
 """Failure and retry boundaries using the same PostgreSQL job rows as the worker."""
 
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from atlas.generation.packs import Disk
 from atlas.generation.worker import Event, Native, Result, State, Worker
 from atlas.gis.database import Database, Hosted, Maps
 from atlas.gis.storage import Files
-from atlas.hosts.generation import Generation
 from atlas.hosts.jobs import Jobs, Orchestrator
 
 
-def retries(db: Database, root: Path, gen: Generation, executions: Orchestrator) -> None:
-    service = Jobs(Maps(db, Hosted("reader"), Files(root)), gen, executions)
+def retries(db: Database, root: Path, executions: Orchestrator) -> None:
+    service = Jobs(Maps(db, Hosted("reader"), Files(root)), executions)
     worker = Worker(db, Disk(root), Native(root / "no-stage-in-this-check"))
     for cancel in (True, False):
         queued = service.create({"name": "Pending"})
@@ -40,3 +39,21 @@ def retries(db: Database, root: Path, gen: Generation, executions: Orchestrator)
         Event(job_id=UUID(str(fresh["jobId"])), mark_failed=True, error="Start failed")
     )
     assert isinstance(terminal, Result) and terminal.status == "failed"
+
+    # A lost response can reach the failure handler after the stage committed.
+    # Never mark a newer checkpoint failed using the previous invocation's input.
+
+    resumed = service.create({"name": "Published", "targetThrough": 1})
+    identity = UUID(str(resumed["jobId"]))
+    revision = uuid4()
+    db.execute(
+        """UPDATE map.jobs SET status='running', published_map_id=%s, published_revision=%s,
+           attempt=1, stage_through=0 WHERE job_id=%s""",
+        (uuid4(), revision, identity),
+    )
+    duplicate = worker.step(Event(job_id=identity, published_revision=None, mark_failed=True))
+    assert duplicate.published_revision == revision and duplicate.status == "running"
+    assert not duplicate.done
+    service.read(identity, cancel=True)
+    stopped = worker.step(Event(job_id=identity))
+    assert stopped.done and stopped.status == "canceled" and stopped.published_revision == revision

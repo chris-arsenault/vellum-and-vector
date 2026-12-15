@@ -7,6 +7,7 @@ from pydantic import BeforeValidator, Field, JsonValue, TypeAdapter
 
 from atlas.contracts import Contract, MapRef, decode_cbor, identifier
 from atlas.generation.packs import Pack, Store
+from atlas.generation.requests import Coasts, Geography, Landforms, LocalScale, Structure
 from atlas.gis.database import Record
 
 ProductId = NewType("ProductId", UUID)
@@ -24,13 +25,13 @@ class Scale(Contract):
 class Settings(Contract):
     processes: Record
     scale: Scale
-    geography: Record | None
-    local: Record | None
+    geography: Geography | None
+    local: LocalScale | None
     seed: int
-    rolls: list[int]
-    coasts: Record
-    structure: Record
-    landforms: Record
+    rolls: list[int] = Field(min_length=4, max_length=4)
+    coasts: Coasts
+    structure: Structure
+    landforms: Landforms
     roughness: float
     instructions: Record
     through: int = Field(ge=0)
