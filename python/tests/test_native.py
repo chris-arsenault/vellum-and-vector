@@ -1,0 +1,65 @@
+import ast
+import inspect
+from array import array
+from pathlib import Path
+from subprocess import run
+
+import atlas_native
+import pytest
+
+
+def vector(*values: float) -> memoryview:
+    return memoryview(array("d", values))
+
+
+def test_grid() -> None:
+    axes = vector(1, 2, 3)
+    field = atlas_native.noise_grid(45, "terrain", 5.0, 3, axes, vector(1, 2))
+    axes.release()
+    samples = array("d", field)
+    assert len(samples) == 6
+    assert -1 <= min(samples) < max(samples) <= 1
+    row = atlas_native.noise_grid(45, "terrain", 5.0, 3, vector(1, 2, 3), vector(2))
+    assert samples[3:] == pytest.approx(array("d", row))
+
+
+def test_profile() -> None:
+    result = atlas_native.profile_drops(vector(0, 1, 2, 3), vector(8, 5, 7, 4), vector(0, 3, 0, 1))
+    whole, first = array("d", result)
+    assert whole > first > 0
+    assert whole == pytest.approx(6)
+
+
+def test_invalid_buffers() -> None:
+    v = vector(0, 1, 2, 3)
+    for bad in [
+        v[::2],
+        v.cast("B").cast("d", [2, 2]),
+        memoryview(array("i", [1, 3])),
+        vector(float("nan")),
+        vector(),
+    ]:
+        with pytest.raises((ValueError, BufferError)):
+            atlas_native.noise_grid(0, "terrain", 2, 2, bad, v)
+    for distances, heights, windows in [
+        (v, v[:2], v),
+        (v, v, v[:3]),
+        (v, v, vector(1, 0)),
+        (vector(2, 1), v[:2], v),
+    ]:
+        with pytest.raises(ValueError):
+            atlas_native.profile_drops(distances, heights, windows)
+
+
+def test_installed_signatures(tmp_path: Path) -> None:
+    stub = Path("native/atlas_native.pyi").read_text()
+    functions = {"noise_grid": atlas_native.noise_grid, "profile_drops": atlas_native.profile_drops}
+    for node in ast.parse(stub).body:
+        if isinstance(node, ast.FunctionDef):
+            parameters = inspect.signature(functions.pop(node.name)).parameters
+            assert list(parameters) == [arg.arg for arg in node.args.args]
+    assert not functions
+    source = tmp_path / "wrong.py"
+    source.write_text("from atlas_native import profile_drops\nprofile_drops('bad', [], 10)\n")
+    check = run(["pyright", "-p", ".", str(source)], capture_output=True, text=True, check=False)
+    assert check.returncode == 1 and "reportArgumentType" in check.stdout, check.stdout

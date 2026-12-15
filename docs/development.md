@@ -82,3 +82,23 @@ workflow waits for this check before building release artifacts.
 * `make contracts` updates TypeScript. Python owns the argument tuples for
   `open` and `layers`. The generated type checks the shared Rust `MapRef` in
   both directions. The Python check fails on stale output.
+
+### Native operations
+
+`make native-wheel` builds and installs the CPython extension into the same
+environment. `make check-python` runs it before type checking. Cargo tracks the
+native sources separately. Use `uv run --no-sync` from `python/` after the
+build so uv keeps the installed wheel. The two functions accept flat,
+contiguous, finite native doubles via `memoryview(array("d", ...))`. Inputs
+are copied before releasing the interpreter lock. The returned bytes own
+their storage. Read them with `memoryview(result).cast("d")`. Grid rows
+follow the y axis, columns the x axis. Profile queries use start/end pairs.
+
+Run `bash python/tools/check-wheel.sh` for offline execution inside Linux
+and Lambda Python images after Docker obtains them. Compare the same
+512-by-512 terrain field with these commands from `python/`.
+
+```sh
+cargo +stable run --manifest-path native/Cargo.toml --release --example grid
+uv run --no-sync python tools/grid.py
+```
