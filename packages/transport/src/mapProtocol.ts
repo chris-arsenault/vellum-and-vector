@@ -1,3 +1,4 @@
+import type { ReferenceReads } from "./generatedReads";
 import type {
   MapRef,
   MapReader,
@@ -11,9 +12,7 @@ import type {
   Geometry,
 } from "@atlas/map";
 
-export interface MapArguments {
-  open: [MapRef];
-  layers: [MapRef];
+export interface MapArguments extends ReferenceReads {
   entities: [MapRef, string[]];
   registry: [MapRef, MapRegistryRequest];
   settlement: [MapRef, string];

@@ -65,3 +65,20 @@ Chromium and WebKit keep their default headless execution.
 
 Browser tests own `test-results/`; local diagnostic output from node tests belongs in
 ignored `.artifacts/`.
+
+## Python backend
+
+Use uv 0.13.9 and CPython 3.12. Run `make check-python` from the repository
+root. It synchronizes the locked environment in `python/.venv`. The shared CI
+workflow waits for this check before building release artifacts.
+
+* Strict Pyright checks the package, tools and tests, including stub coverage,
+  swapped IDs, unknown types and incomplete matches. Basedpyright also checks
+  inferred and explicit `Any`, including values returned by dynamic decoders.
+* Ruff requires annotations and rejects casts. The boundary check rejects
+  inline checker overrides, bypassed validation and forbidden imports.
+* Pydantic validates incoming JSON and decoded CBOR separately. The tests
+  include malformed messages and programs that must fail static checking.
+* `make contracts` updates TypeScript. Python owns the argument tuples for
+  `open` and `layers`. The generated type checks the shared Rust `MapRef` in
+  both directions. The Python check fails on stale output.

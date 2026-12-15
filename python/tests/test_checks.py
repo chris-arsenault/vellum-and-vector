@@ -1,0 +1,66 @@
+from pathlib import Path
+from subprocess import run
+
+from tools.boundaries import violations
+
+
+def test_guardrails() -> None:
+    for source in [
+        "import atlas.generation",
+        "from ..generation import terrain",
+        "from docs.design import noise_lab",
+        "Model.model_construct()",
+        "x = 1  # pyright: ignore",
+        "# noqa",
+    ]:
+        assert list(violations(Path("src/atlas/gis/library.py"), source))
+
+
+def test_negative_type_cases(tmp_path: Path) -> None:
+    (tmp_path / "native.pyi").write_text("def grid(values): ...\n")
+    source = tmp_path / "bad.py"
+    source.write_text("""
+import native
+from atlas.contracts import MapRef, Read
+
+def swapped(r:MapRef)->MapRef:
+    return MapRef(map_id=r.revision, revision=r.map_id)
+
+def incomplete(r:Read)->None:
+    match r.method:
+        case 'open': print(r.args)
+
+def unsafe()->None:
+    print(native.grid([]))
+""")
+    result = run(
+        ["pyright", "--project", ".", str(source)], capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 1, result.stdout
+    for diagnostic in ("reportArgumentType", "reportMatchNotExhaustive", "reportUnknown"):
+        assert diagnostic in result.stdout, result.stdout
+
+
+def test_disallow_any_and_cast(tmp_path: Path) -> None:
+    source = tmp_path / "dynamic.py"
+    source.write_text(
+        "from typing import Any, cast\ndef leak(value: Any) -> int:\n    return cast(int,value)\n"
+    )
+    result = run(
+        ["ruff", "check", "--config", "pyproject.toml", str(source)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 1
+    assert "TID251" in result.stdout and "ANN401" in result.stdout
+
+
+def test_reject_inferred_any(tmp_path: Path) -> None:
+    source = tmp_path / "leak.py"
+    source.write_text("import json\ndef leak(raw: bytes) -> int:\n    return json.loads(raw)\n")
+    result = run(
+        ["basedpyright", "-p", "any.json", str(source)], capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 1
+    assert "reportAny" in result.stdout, result.stdout

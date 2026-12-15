@@ -1,8 +1,8 @@
-.PHONY: ci check-fast test-unit lint format format-check typecheck test test-architecture test-perf test-browser terraform-fmt-check build dev rust-check test-rust contracts build-lan test-postgis local-up local-down local-world local-region local-rerun local-profile
+.PHONY: ci check-python check-fast test-unit lint format format-check typecheck test test-architecture test-perf test-browser terraform-fmt-check build dev rust-check test-rust contracts build-lan test-postgis local-up local-down local-world local-region local-rerun local-profile
 
 NATIVE_RUST_TOOLCHAIN := stable
 
-ci: lint format-check typecheck test test-architecture rust-check terraform-fmt-check
+ci: check-python lint format-check typecheck test test-architecture rust-check terraform-fmt-check
 
 check-fast:
 	cargo +$(NATIVE_RUST_TOOLCHAIN) test --lib -p atlas-generation-v2
@@ -34,7 +34,18 @@ test-architecture:
 	cargo +$(NATIVE_RUST_TOOLCHAIN) clippy --workspace --lib -- -D clippy::disallowed_types
 	cargo +$(NATIVE_RUST_TOOLCHAIN) test --workspace --doc
 
+check-python:
+	cd python && uv sync --locked
+	cd python && uv run --no-sync ruff check src tests tools
+	cd python && uv run --no-sync ruff format --check src tests tools
+	cd python && uv run --no-sync pyright
+	cd python && uv run --no-sync basedpyright -p any.json
+	cd python && uv run --no-sync python tools/boundaries.py
+	cd python && uv run --no-sync python tools/contracts.py --check
+	cd python && uv run --no-sync python -m pytest
+
 contracts:
+	cd python && uv run --locked python tools/contracts.py
 	cargo +$(NATIVE_RUST_TOOLCHAIN) run -p atlas-host --bin export_contracts
 	pnpm exec prettier --write packages/map/src/generated.ts packages/map/src/generatedEditing.ts packages/map/src/generatedStructure.ts packages/map/src/generatedGeography.ts packages/map/src/generatedAuthoring.ts packages/map/src/generatedCatalogues.ts
 

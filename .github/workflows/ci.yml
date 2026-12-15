@@ -11,7 +11,22 @@ permissions:
   actions: read
   packages: write
 jobs:
+  python:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version-file: python/.python-version
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .node-version
+      - run: python -m pip install uv==0.13.9
+      - run: make check-python
   ci:
+    needs: python
     uses: chris-arsenault/ahara/.github/workflows/ci.yml@main
     with:
       rust_result_inputs: |

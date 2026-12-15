@@ -24,3 +24,7 @@ __pycache__/
 *.pyc
 docs/design/**/*.so
 docs/design/**/out/
+
+.venv/
+.pytest_cache/
+.ruff_cache/

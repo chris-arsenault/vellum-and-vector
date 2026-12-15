@@ -1,0 +1,87 @@
+"""Public map commands. JSON and CBOR use the same camel-case wire keys."""
+
+from io import BytesIO
+from typing import Annotated, Literal, NewType, TypeGuard
+from uuid import UUID
+
+import cbor2
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, TypeAdapter
+from pydantic.alias_generators import to_camel
+
+MapId = NewType("MapId", UUID)
+RevisionId = NewType("RevisionId", UUID)
+
+
+class Contract(BaseModel):
+    model_config = ConfigDict(
+        strict=True,
+        extra="forbid",
+        frozen=True,
+        alias_generator=to_camel,
+        validate_by_name=True,
+        serialize_by_alias=True,
+        allow_inf_nan=False,
+    )
+
+
+def _identifier(value: object) -> UUID:
+    if isinstance(value, UUID):
+        identity = value
+    elif isinstance(value, bytes):
+        identity = UUID(bytes=value)
+    elif isinstance(value, str) and len(value.replace("-", "")) == 32:
+        identity = UUID(hex=value)
+    else:
+        raise ValueError("Expected a UUID")
+    if not identity.int:
+        raise ValueError("Choose a map revision")
+    return identity
+
+
+class MapRef(Contract):
+    map_id: Annotated[MapId, BeforeValidator(_identifier)]
+    revision: Annotated[RevisionId, BeforeValidator(_identifier)]
+
+
+def _array(value: object) -> TypeGuard[list[object]]:
+    return isinstance(value, list)
+
+
+def _arguments(value: object) -> object:
+    # CBOR arrays decode as lists. Keep tuple arity checks and strict field types.
+    if _array(value):
+        return tuple(value)
+    return value
+
+
+class ReferenceRead(Contract):
+    args: Annotated[tuple[MapRef], BeforeValidator(_arguments)]
+
+
+class Open(ReferenceRead):
+    method: Literal["open"]
+
+
+class Layers(ReferenceRead):
+    method: Literal["layers"]
+
+
+type Read = Open | Layers
+READ = TypeAdapter(Annotated[Read, Field(discriminator="method")])
+
+
+def decode_cbor[T](payload: bytes, contract: TypeAdapter[T]) -> T:
+    stream = BytesIO(payload)
+    try:
+        result = contract.validate_python(
+            cbor2.load(stream, allow_duplicate_keys=False), by_alias=True, by_name=False
+        )
+    except cbor2.CBORDecodeError as exc:
+        raise ValueError("Invalid CBOR") from exc
+    if stream.read(1):
+        raise ValueError("Unexpected data after CBOR command")
+    return result
+
+
+def decode_json[T](payload: bytes, contract: TypeAdapter[T]) -> T:
+    return contract.validate_json(payload, by_alias=True, by_name=False)
