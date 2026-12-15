@@ -259,7 +259,7 @@ case "${1:-}" in
     shift
     maps_dir="$root/.artifacts/local-atlas/maps"
     if [[ ! -d "$maps_dir" && -d "$home/maps" ]]; then maps_dir="$home/maps"; fi
-    OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 exec python3 -m docs.design.noise_lab.cli topo \
+    exec "$root/scripts/science" topo \
       --maps-dir "$maps_dir" --out "$root/.artifacts/local-atlas/topo" "$@"
     ;;
   view)

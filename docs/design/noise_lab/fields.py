@@ -1,7 +1,4 @@
-"""Python equivalents of atlas-chance spatial field, spectral, cascade, and conditioning primitives.
-
-Replaces compiling `cargo run -p atlas-chance --example field_gallery` for noise experimentation.
-"""
+"""Spatial field galleries and experimental spectra."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -45,42 +42,6 @@ def lognormal_cascade(mean_field: np.ndarray, loadings: list[np.ndarray | float]
         s = np.broadcast_to(s_spec, (H, W))
         out *= np.exp(s * z - 0.5 * s * s)
     return out
-
-
-def gaussian_conditioned(xs: np.ndarray, ys: np.ndarray, corr_lengths: tuple[float, float],
-                         bearing: float, pin_xy: np.ndarray, pin_val: np.ndarray,
-                         pin_err: np.ndarray, seed: int, modes: int = 128) -> np.ndarray:
-    """Anisotropic squared-exponential GP via Random Fourier Features + pathwise Cholesky conditioning."""
-    rng = np.random.default_rng(seed)
-    lx, ly = corr_lengths
-    c, s = np.cos(bearing), np.sin(bearing)
-    w_local = rng.standard_normal((modes, 2)) / np.array([lx, ly])[None, :]
-    wx = c * w_local[:, 0] - s * w_local[:, 1]
-    wy = s * w_local[:, 0] + c * w_local[:, 1]
-    phases = rng.uniform(0.0, 2.0 * np.pi, modes)
-    weights = rng.standard_normal(modes) * np.sqrt(2.0 / modes)
-
-    def eval_prior(px: np.ndarray, py: np.ndarray) -> np.ndarray:
-        proj = px[..., None] * wx + py[..., None] * wy + phases
-        return np.cos(proj) @ weights
-
-    def kernel(ax: np.ndarray, ay: np.ndarray, bx: np.ndarray, by: np.ndarray) -> np.ndarray:
-        dx = ax[:, None] - bx[None, :]
-        dy = ay[:, None] - by[None, :]
-        # Exact covariance of the finite RFF basis: mean_m cos(w_m . (x - y))
-        proj = dx[..., None] * wx + dy[..., None] * wy
-        return np.cos(proj).mean(axis=-1)
-
-    prior = eval_prior(xs, ys)
-    if len(pin_xy) == 0:
-        return prior
-    px, py = pin_xy[:, 0], pin_xy[:, 1]
-    Kxx = kernel(px, py, px, py) + np.diag(np.maximum(pin_err ** 2, 1e-9))
-    eps = rng.standard_normal(len(pin_val)) * pin_err
-    residual = pin_val - eval_prior(px, py) - eps
-    alpha = np.linalg.solve(Kxx, residual)
-    Kqx = kernel(xs.ravel(), ys.ravel(), px, py)
-    return prior + (Kqx @ alpha).reshape(xs.shape)
 
 
 def poisson_thin_points(intensity: np.ndarray, bounds: tuple[float, float, float, float],
@@ -161,8 +122,8 @@ def render_field_gallery(out_dir: Path, seed: int = 42) -> list[Path]:
     pin_xy = np.c_[X.ravel()[pin_idx], Y.ravel()[pin_idx]]
     pin_val = truth.ravel()[pin_idx]
     pin_err = np.full(len(pin_val), 0.03)
-    draw_a = gaussian_conditioned(X, Y, (18.0, 9.0), 0.35, pin_xy, pin_val, pin_err, seed + 40)
-    draw_b = gaussian_conditioned(X, Y, (18.0, 9.0), 0.35, pin_xy, pin_val, pin_err, seed + 41)
+    draw_a = native.conditioned(X, Y, (18.0, 9.0), 0.35, pin_xy, pin_val, pin_err, seed + 40)
+    draw_b = native.conditioned(X, Y, (18.0, 9.0), 0.35, pin_xy, pin_val, pin_err, seed + 41)
     vmin, vmax = float(truth.min()), float(truth.max())
     for j, (arr, lbl) in enumerate([(truth, "Held-out reference + 28 pins"),
                                     (draw_a, "Conditioned GP draw A"),

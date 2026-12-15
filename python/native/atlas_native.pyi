@@ -67,3 +67,12 @@ class _Packs(Protocol):
 
 class Drafts:
     def execute(self, request: Mapping[str, object], maps: _Maps, packs: _Packs) -> object: ...
+
+def conditioned(
+    seed: int,
+    lengths: tuple[float, float],
+    bearing: float,
+    modes: int,
+    points: memoryview[float],
+    pins: memoryview[float],
+) -> bytes: ...

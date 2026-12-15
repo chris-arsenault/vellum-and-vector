@@ -216,3 +216,23 @@ def gabor2d(shape: tuple[int, int], bounds: tuple[float, float, float, float], s
         b_arr, w_arr, a_arr, out,
     )
     return out
+
+
+def _buffer(a: np.ndarray) -> memoryview:
+    return memoryview(np.ascontiguousarray(a, dtype=np.float64).reshape(-1))
+
+
+def _points(x: np.ndarray, y: np.ndarray) -> memoryview:
+    return _buffer(np.stack((x, y), axis=-1))
+
+
+def conditioned(x: np.ndarray, y: np.ndarray, lengths: tuple[float, float],
+                bearing: float, pin_xy: np.ndarray, pin_val: np.ndarray,
+                pin_err: np.ndarray, seed: int, modes: int = 128) -> np.ndarray:
+    """Evaluate paired coordinates in the same units as lengths and pins."""
+    import atlas_native
+    if pin_val.ndim != 1 or pin_err.shape != pin_val.shape or pin_xy.shape != (pin_val.size, 2):
+        raise ValueError("Expected two coordinates, value and uncertainty per pin")
+    pins = np.column_stack((pin_xy, pin_val, pin_err))
+    data = atlas_native.conditioned(seed, lengths, bearing, modes, _points(x, y), _buffer(pins))
+    return np.frombuffer(data, dtype=np.float64).reshape(x.shape)

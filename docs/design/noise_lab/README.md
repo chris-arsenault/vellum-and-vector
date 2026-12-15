@@ -1,6 +1,8 @@
 # Python Noise & Feature Prototyping Lab (`docs/design/noise_lab/`)
 
-Fast (~1–6s on 1–2 CPU cores, zero Cargo builds) Python + C experimentation harness for designing and visually reviewing every Vellum & Vector feature profile **before** porting to Rust (`crates/atlas-chance` and `crates/atlas-generation-v2`).
+Run `make science` from the repository root to install the locked science group and build the shared native wheel. Repeat after Rust changes. Use `scripts/science` for subsequent runs and `make test-science` for lab tests. The science group is separate from server packages.
+
+The field gallery uses atlas-chance for Gaussian conditioning. Its random streams change seeded draws relative to the original prototype. Zero uncertainty now means an exact constraint. The native solver combines observation weights once before evaluating points.
 
 ## Core Design Rule: Physically Motivated Compositions Over 3-Axis Style Spaces
 
@@ -29,15 +31,15 @@ make local-topo
 # or: scripts/local-atlas.sh topo --maps geo-world geo-country geo-province geo-city
 
 # 1. Mountains, Plateaus & Volcanics (9-type Latin squares + 6-stage breakdown + multi-scale zoom)
-python3 -m docs.design.noise_lab.cli mountains --seed 7
-python3 -m docs.design.noise_lab.cli plateaus --seed 7
-python3 -m docs.design.noise_lab.cli volcanics --seed 7
+scripts/science mountains --seed 7
+scripts/science plateaus --seed 7
+scripts/science volcanics --seed 7
 
 # 2. Spatial field, spectral, Worley, Gabor & pathwise GP conditioning sheets (replaces Rust field_gallery)
-python3 -m docs.design.noise_lab.cli fields --seed 42
+scripts/science fields --seed 42
 
 # 3. 1D/2D ScaleCurve boundary profiles & Richardson descriptors (replaces Rust shape_forms / coast_descriptors)
-python3 -m docs.design.noise_lab.cli curves --seed 7
+scripts/science curves --seed 7
 ```
 
 `native.py` auto-compiles `core.c` into `.artifacts/noise-lab/libnoiselab.so` (and `docs/design/mountains/mtn_core.c` into `docs/design/mountains/libmtn.so` so standalone `docs/design/mountains/mountains.py` runs directly as well).

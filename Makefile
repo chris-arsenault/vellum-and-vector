@@ -34,6 +34,13 @@ test-architecture:
 	cargo +$(NATIVE_RUST_TOOLCHAIN) clippy --workspace --lib -- -D clippy::disallowed_types
 	cargo +$(NATIVE_RUST_TOOLCHAIN) test --workspace --doc
 
+.PHONY: science test-science
+science: native-wheel
+	cd python && uv sync --locked --inexact --group science
+
+test-science:
+	uv run --project python --locked --inexact --group science python -m pytest -q docs/design/noise_lab
+
 native-wheel:
 	cd python && uv sync --locked
 	bash python/tools/build-wheel.sh

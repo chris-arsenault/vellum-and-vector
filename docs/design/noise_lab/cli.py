@@ -1,16 +1,16 @@
 """CLI entry point for Vellum & Vector's Python noise and feature prototyping lab.
 
 Examples:
-  python3 -m docs.design.noise_lab.cli topo
-  python3 -m docs.design.noise_lab.cli topo --maps geo-world geo-country geo-province geo-city
-  python3 -m docs.design.noise_lab.cli mountains --seed 7
-  python3 -m docs.design.noise_lab.cli plateaus --seed 7
-  python3 -m docs.design.noise_lab.cli volcanics --seed 7
-  python3 -m docs.design.noise_lab.cli islands --seed 7
-  python3 -m docs.design.noise_lab.cli coasts --seed 7
-  python3 -m docs.design.noise_lab.cli impacts --seed 7
-  python3 -m docs.design.noise_lab.cli fields --seed 42
-  python3 -m docs.design.noise_lab.cli curves --seed 7
+  scripts/science topo
+  scripts/science topo --maps geo-world geo-country geo-province geo-city
+  scripts/science mountains --seed 7
+  scripts/science plateaus --seed 7
+  scripts/science volcanics --seed 7
+  scripts/science islands --seed 7
+  scripts/science coasts --seed 7
+  scripts/science impacts --seed 7
+  scripts/science fields --seed 42
+  scripts/science curves --seed 7
 """
 from __future__ import annotations
 
@@ -69,7 +69,7 @@ def main():
     p_sys.add_argument("--out", type=Path, default=DEFAULT_OUT)
     p_sys.add_argument("--no-scales", action="store_true")
 
-    p_fld = sub.add_parser("fields", help="Render pure-Python/C spatial field, spectral, and GP conditioning sheets")
+    p_fld = sub.add_parser("fields", help="Render native and experimental spatial field, spectral, and GP conditioning sheets")
     p_fld.add_argument("--seed", type=int, default=42)
     p_fld.add_argument("--out", type=Path, default=DEFAULT_OUT)
 

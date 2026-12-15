@@ -5,6 +5,7 @@ mod planning;
 mod publication;
 mod raster;
 mod regions;
+mod science;
 mod vector;
 use atlas_chance::chance::Chance;
 use atlas_hpc::PrefixProfile;
@@ -127,6 +128,7 @@ fn structure_vocabulary() -> &'static str {
 
 #[pymodule]
 fn atlas_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    science::register(m)?;
     m.add_class::<drafts::Drafts>()?;
     m.add_function(wrap_pyfunction!(publication::geometry_wkb, m)?)?;
     m.add_function(wrap_pyfunction!(drafts::catalogue_items, m)?)?;
