@@ -35,6 +35,32 @@ mechanisms live in the documents below.
 
 ## Critical rules
 
+### Choosing Python or Rust
+
+**Extend the existing owner of a rule or algorithm. Default to Python for new
+backend behavior.** Share one implementation across both servers and their
+editor and MCP clients. TypeScript owns the UI, drawing and HTTP clients.
+
+| When changing | Python owns | Rust owns |
+| --- | --- | --- |
+| Generation | Controls, dependencies, strategy selection and which operations run | Computing the selected products over packed data, chance and scale resolution |
+| GIS and editing | Permissions, revision checks, indexed PostGIS queries, transactions and undo | In-memory geometry, spatial indexes and computing edit results |
+| Publication | Validating batches, writing assets and committing map and job state | Extracting features from native products and encoding rasters and packs |
+
+- Extend existing Rust domain libraries in place, including naming and catalogue
+  functions. Keep a catalogue's facts and behavior together.
+- Use Rust for new computation over packed grids, meshes or graphs, or when
+  extending a native algorithm. If speed is the only reason to move Python code,
+  measure the bottleneck and move just the expensive operation. Use Pydantic and
+  strict Pyright for application type safety.
+- Keep algorithms in their crates and use `python/native` for bindings.
+  Expose a whole operation or batch through PyO3,
+  update `python/native/atlas_native.pyi` and test it through its Python caller.
+  Keep packed state in Rust. Avoid a language crossing per cell or feature.
+- For example, select intersecting stored features in PostGIS from Python.
+  To reshape them, pass the edit to the Rust geometry kernel and commit the
+  result in Python. See [map requests and edits](docs/architecture.md#map-requests-and-edits).
+
 ### Generation
 
 - Generation plans and controls live in `python/src/atlas/generation`. Native product algorithms live
@@ -58,14 +84,13 @@ mechanisms live in the documents below.
 - Do not introduce arbitrary hard caps, fixed floors, or scale-specific magic clamps in
   generation processes; derive dimensions, amplitudes, counts, and thresholds continuously
   from physical extent (`ScaleContext`) and domain parameters.
-- Geometry questions such as nearest, clipping, containment and distance go through the
+- In-memory geometry questions such as nearest, clipping, containment and distance go through the
   spatial contracts in `atlas-map`, implemented with GEOS and R-trees in `atlas-spatial`.
 
 ### Boundaries
 
-- Python owns HTTP, MCP, jobs, authoring, GIS, stage scheduling, process selection and publication.
-  Rust supplies spatial and numerical algorithms, packed draft operations and catalogue functions.
-  TypeScript holds the UI, view code and the HTTP facades.
+- Keep HTTP, MCP, job coordination and storage adapters in `python/src/atlas`.
+  `atlas-host` supports native drafts, publication batches and catalogues.
 - Viewing, inspection and export read published GIS storage only and work with
   generation resources absent.
 - Python GIS, `atlas-map`, `atlas-spatial` and `atlas-raster` stay independent of generation and host code.
@@ -119,7 +144,7 @@ mechanisms live in the documents below.
 | `frontend/tests`                         | Browser scenarios on supplied maps                                    |
 | `packages/map`, `packages/atlas-context` | Map and generation contracts for the frontend                         |
 | `packages/transport`                     | HTTP GIS and generation facades                           |
-| `crates/atlas-generation-v2`             | Current generator: stage, products, spatial queries, adaptive terrain |
+| `crates/atlas-generation-v2`             | Native product algorithms, spatial queries and adaptive terrain      |
 | `crates/atlas-chance`                    | Chance, noise, fractals, branching and walks                          |
 | `crates/atlas-hpc`                       | Packed collections and numerical work buffers                         |
 | `crates/atlas-publication`               | Feature records, kind catalogue, raster writer, lineage               |
@@ -140,6 +165,8 @@ mechanisms live in the documents below.
 | ----------------------------------------------------------- | ----------------------------------------------------------------- |
 | `pnpm dev`                                                  | Frontend dev server                                               |
 | `make ci`                                                   | Lint, format, typecheck, unit tests, architecture and Rust checks |
+| `make check-python`                                         | Native wheel, Python static checks, contracts and pytest         |
+| `make test-postgis`                                         | Published map and editing checks on disposable PostGIS           |
 | `make build`                                                | Production frontend build                                         |
 | `make test-unit`                                            | Fast `--lib` Rust unit tests (skips slow integration tests)       |
 | `cargo +stable test -p atlas-chance -p atlas-generation-v2` | Fast generation tests on explicit inputs                          |
