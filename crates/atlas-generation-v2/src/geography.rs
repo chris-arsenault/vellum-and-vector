@@ -1,6 +1,5 @@
 //! Later outcome owners share the candidate, lineage and parent revisions used by geology.
 use crate::{
-    chance::Chance,
     civilization::{
         ChronicleControls, CultureControls, Cultures, Economy, EconomyControls, LandUseControls,
         PlaceControls, RealmControls, Realms, RegionalPlaces, RegionalWays, SettlementControls,
@@ -39,6 +38,7 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::Arc;
 mod amendments;
+pub mod batch;
 mod crafts;
 mod living;
 mod local;
@@ -186,14 +186,6 @@ macro_rules! outcomes {
                 _ => Err(format!("{} has no authoring controls", owner.owner())),
             }
         }
-        pub fn canonical_controls(owner: ProcessId, value: Value) -> Result<Value, String> {
-            match owner {
-                $(ProcessId::$id => serde_json::from_value::<$controls>(value)
-                    .and_then(serde_json::to_value)
-                    .map_err(|e| format!("{} settings: {e}", owner.owner())),)+
-                _ => Err(format!("{} has no authoring controls", owner.owner())),
-            }
-        }
     };
 }
 outcomes! {
@@ -286,65 +278,6 @@ impl Outcome {
     }
 }
 impl Stage<'_> {
-    pub fn inherited_magic_settings(
-        &self,
-    ) -> Result<std::collections::BTreeMap<ProcessId, crate::processes::ProcessSettings>, String>
-    {
-        let mut child = std::collections::BTreeMap::new();
-        if self
-            .settings
-            .processes
-            .get(&MagicSources::ID)
-            .and_then(|s| s.controls.as_ref())
-            .is_some()
-        {
-            let mut sources = self.controls::<MagicSources>()?;
-            sources.requests.clear();
-            sources.pins.clear();
-            child.insert(
-                MagicSources::ID,
-                crate::processes::ProcessSettings {
-                    roll: 0,
-                    controls: Some(serde_json::to_value(sources).map_err(|e| e.to_string())?),
-                },
-            );
-        }
-        // A refined region keeps each craft's strength and extent, not the parent's
-        // protected ground or requests.
-        for craft in [
-            FireCraft::ID,
-            AuroraCraft::ID,
-            PressureCraft::ID,
-            SaltCraft::ID,
-            GreenwoodCraft::ID,
-            VeilCraft::ID,
-            BarrowCraft::ID,
-            HallowedCraft::ID,
-        ] {
-            let Some(value) = self
-                .settings
-                .processes
-                .get(&craft)
-                .and_then(|s| s.controls.clone())
-            else {
-                continue;
-            };
-            let parent: CraftControls = serde_json::from_value(value).map_err(|e| e.to_string())?;
-            let inherited = CraftControls {
-                strength: parent.strength,
-                extent: parent.extent,
-                ..Default::default()
-            };
-            child.insert(
-                craft,
-                crate::processes::ProcessSettings {
-                    roll: 0,
-                    controls: Some(serde_json::to_value(inherited).map_err(|e| e.to_string())?),
-                },
-            );
-        }
-        Ok(child)
-    }
     /// The stages after geology this map runs, in order, each with the owners it runs.
     pub fn process_stages(&self) -> Vec<(&'static str, Vec<ProcessId>)> {
         let mut stages: Vec<(&'static str, Vec<ProcessId>)> = vec![];
@@ -467,122 +400,6 @@ impl Stage<'_> {
                 .map_err(|e| format!("{} controls: {e}", T::ID.owner())),
             None => Ok(Default::default()),
         }
-    }
-    /// Reuse each accepted product while its selected strategy, inputs, settings and roll agree.
-    /// A scale without a strategy can still read the corresponding pinned parent revision.
-    pub fn generate_processes(
-        &self,
-        k: &dyn SpatialKernel,
-        candidate: &mut Candidate<Product>,
-    ) -> Result<(), String> {
-        let lineage = Lineage::of_world(self.settings.seed).refined(
-            &serde_json::to_vec(&(self.frame, self.footprint)).map_err(|e| e.to_string())?,
-        );
-        let mut run = CandidateInputs {
-            lineage,
-            climate: None,
-            ecology: None,
-        };
-        let mut effective_height = None;
-        let district = self.captured_district(k)?;
-        let stages = self.process_stages();
-        for spec in ProcessId::after_geology() {
-            let id = spec.entry.key;
-            let stage = stages.iter().position(|(name, _)| *name == spec.stage);
-            let parent_id = self.parent.and_then(|g| g.revision_id(id));
-            let Some(strategy) = self.strategy(spec, district) else {
-                if let Some(parent) = self.parent {
-                    inherit_parent_product(parent, candidate, id);
-                }
-                continue;
-            };
-            // Generation pauses after each stage; a stage not yet run has no products.
-            if stage.is_none_or(|i| i >= self.settings.through) {
-                candidate.withdraw(id);
-                continue;
-            }
-            if spec.on_worked_ground {
-                effective_height = ensure_effective_height(k, &mut candidate.checkpoint, id)?;
-            }
-            let settings = self.settings.processes.get(&id);
-            let seed = Chance::named(self.settings.seed, id.owner())
-                .about(&lineage.area.to_bytes())
-                .nth(settings.map_or(0, |s| s.roll) as i32)
-                .seed() as u32;
-            let mut instructions = lineage.made(
-                id.owner().as_bytes(),
-                &serde_json::to_vec(&(
-                    self.settings.scale,
-                    self.settings.geography,
-                    self.settings.local,
-                    settings.and_then(|s| s.controls.as_ref()),
-                ))
-                .map_err(|e| e.to_string())?,
-            );
-            let declarations: Vec<_> = self
-                .settings
-                .instructions
-                .declarations
-                .iter()
-                .filter(|d| d.outcome.owner() == id)
-                .collect();
-            if !declarations.is_empty() {
-                let bytes = serde_json::to_vec(&declarations).map_err(|e| e.to_string())?;
-                instructions = atlas_map::Id::v5(instructions, &bytes);
-            }
-            let inherited_working_land = (id == Cover::ID && self.settings.local.is_some())
-                .then(|| self.parent?.revision_id(WorkingLand::ID))
-                .flatten();
-            let inputs: Vec<_> = parent_id
-                .into_iter()
-                .chain(inherited_working_land)
-                .chain(
-                    spec.reads
-                        .iter()
-                        .filter_map(|&owner| match (owner, effective_height) {
-                            (ProcessId::Elevation, Some(id)) => Some(id),
-                            _ => candidate.checkpoint.revision_id(owner),
-                        }),
-                )
-                .collect();
-            if candidate.checkpoint.origin_of(id).is_some_and(|o| {
-                o.strategy == strategy
-                    && o.seed == u64::from(seed)
-                    && o.instructions == instructions
-                    && o.inputs == inputs
-            }) {
-                continue;
-            }
-            // Fault in ONLY the upstream products this process declares among its reads.
-            candidate.checkpoint.ensure_reads_for(id)?;
-            if matches!(id, Thermal::ID | Ocean::ID | Wind::ID | Moisture::ID) {
-                candidate.checkpoint.ensure_geology_loaded()?;
-            }
-            let outcome = self
-                .produce_outcome(k, &candidate.checkpoint, id, u64::from(seed), &mut run)
-                .map_err(|err| format!("{} ({strategy}): {err}", spec.entry.name))?;
-            let notices = outcome_notices(&outcome);
-            let origin = Origin {
-                owner: id.owner().into(),
-                producer: id.owner().into(),
-                strategy: strategy.into(),
-                seed: u64::from(seed),
-                instructions,
-                inputs,
-                notices,
-                change: Change::Whole,
-                base: None,
-                cause: None,
-            };
-            candidate.install(
-                vec![Revision::create(
-                    origin,
-                    Product::Geography(Arc::new(outcome)),
-                )?],
-                |_| Ok(()),
-            )?;
-        }
-        Ok(())
     }
     fn produce_outcome(
         &self,

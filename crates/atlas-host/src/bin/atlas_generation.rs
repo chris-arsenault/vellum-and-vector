@@ -42,7 +42,7 @@ impl Local {
             db,
             assets,
             root,
-            workspace: Workspace::new(atlas_host::planning::geology),
+            workspace: Workspace::new(atlas_host::planning::HOST),
         })
     }
 }

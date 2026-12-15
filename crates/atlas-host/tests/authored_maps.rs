@@ -72,7 +72,28 @@ mod plans;
 struct DraftFixture(atlas_host::geology::Workspace);
 impl Default for DraftFixture {
     fn default() -> Self {
-        Self(atlas_host::geology::Workspace::new(plans::fixture))
+        use atlas_generation_v2::{geography::batch::Plan, processes::ProcessId};
+        Self(atlas_host::geology::Workspace::new(
+            atlas_host::planning::Planner {
+                geology: plans::fixture,
+                geography: |inputs| {
+                    // These fixtures advance at most once. Test the primitive with a fixed source stream.
+                    let key = ProcessId::MagicSources;
+                    let operation = if inputs.through == 0 {
+                        json!({"kind":"withdraw","owner":key})
+                    } else {
+                        json!({"kind":"run","owner":key,"origin":{"owner":key,"producer":key,
+                    "instructions":inputs.instructions[&key],"inputs":[],"seed":1,"strategy":"world-source-composition",
+                    "change":"Whole","cause":null,"base":null},"controls":{},"workedGround":false,
+                    "loadGeology":false,"reads":ProcessId::GEOLOGY})
+                    };
+                    serde_json::from_value::<Plan>(json!({"operations":[operation]}))
+                        .map_err(|e| e.to_string())
+                },
+                controls: |_, value| Ok(value),
+                child: |_| Ok(Default::default()),
+            },
+        ))
     }
 }
 

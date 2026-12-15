@@ -55,7 +55,7 @@ pub(super) fn apply(
     }
     d.settings.through = requested.min(limit);
     if matches!(edit, Edit::Advance) {
-        return d.update_processes();
+        return d.update_processes(planner);
     }
     if let Edit::Rerun {
         from,
@@ -98,10 +98,9 @@ pub(super) fn apply(
             if !controls.is_object() {
                 return Err(error("Process settings must be an object"));
             }
-            let controls = atlas_generation_v2::geography::canonical_controls(owner, controls)
-                .map_err(error)?;
+            let controls = (planner.controls)(owner, controls).map_err(error)?;
             d.settings.processes.entry(owner).or_default().controls = Some(controls);
-            return d.update_processes();
+            return d.update_processes(planner);
         }
         Edit::RerollStage { stage } if resolve_stage(&stages, &stage).is_none() => {
             // The geology stage: every geology step rolls again.
@@ -135,7 +134,7 @@ pub(super) fn apply(
                     .checked_add(1)
                     .ok_or_else(|| error("Reroll index exhausted"))?;
             }
-            return d.update_processes();
+            return d.update_processes(planner);
         }
         Edit::Reroll { owner } => {
             let owner = named_process(&owner)?;
@@ -146,7 +145,7 @@ pub(super) fn apply(
                     .roll
                     .checked_add(1)
                     .ok_or_else(|| error("Reroll index exhausted"))?;
-                return d.update_processes();
+                return d.update_processes(planner);
             }
             let i = owner.ordinal();
             s.rolls[i] = s.rolls[i]
@@ -282,7 +281,7 @@ pub(super) fn apply(
             for surface in [&mut d.surface, &mut d.published].into_iter().flatten() {
                 surface.invalidate(anchor.support());
             }
-            return d.update_processes();
+            return d.update_processes(planner);
         }
         Edit::Landform {
             points,
@@ -348,7 +347,7 @@ pub(super) fn apply(
             for surface in [&mut d.surface, &mut d.published].into_iter().flatten() {
                 surface.invalidate(support);
             }
-            return d.update_processes();
+            return d.update_processes(planner);
         }
     }
     if editing_intent {
@@ -541,7 +540,7 @@ fn rerun_from(
         candidate.withdraw(owner);
     }
     d.geology.accept(candidate).map_err(error)?;
-    d.update_processes()
+    d.update_processes(planner)
 }
 /// With coasts, substrate and detail seeds fixed, only changed formation supports and grades
 /// contribute different heights. Keep materialized terrain outside those extents.

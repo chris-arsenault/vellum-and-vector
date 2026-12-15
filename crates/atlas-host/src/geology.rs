@@ -1,13 +1,14 @@
 //! Interactive geology candidates are private to the execution host. Accept publishes the
 //! selected checkpoint through the ordinary GIS writer. Viewing only needs that publication.
 mod edits;
+use crate::planning::{Planner, HOST};
 mod naming;
 mod publication;
 mod storage;
 use atlas_generation_v2::{
     continents::CoastControls,
     elevation::HeightAnchor,
-    geology::{amend_form, Geology, LocalScale, Planner, Settings, Stage},
+    geology::{amend_form, Geology, LocalScale, Settings, Stage},
     intent::GeographicIntent,
     landforms::FormControls,
     processes::ProcessId,
@@ -99,7 +100,7 @@ impl Draft {
         }
         Ok(())
     }
-    fn restore_prior(&mut self, checkpoint: Id, root: &Path) -> io::Result<()> {
+    fn restore_prior(&mut self, checkpoint: Id, root: &Path, planner: Planner) -> io::Result<()> {
         let i = self
             .prior
             .iter()
@@ -121,7 +122,7 @@ impl Draft {
         self.base_checkpoint = None;
         self.surface = None;
         self.published = None;
-        self.update_processes()
+        self.update_processes(planner)
     }
     fn stage(&self) -> Stage<'_> {
         Stage {
@@ -131,11 +132,11 @@ impl Draft {
             settings: &self.settings,
         }
     }
-    fn update_processes(&mut self) -> io::Result<()> {
+    fn update_processes(&mut self, planner: Planner) -> io::Result<()> {
         let previous = self.geology.clone();
         let mut candidate = self.geology.branch();
         self.stage()
-            .generate_processes(&self.kernel()?, &mut candidate)
+            .generate_processes(&self.kernel()?, &mut candidate, planner.geography)
             .map_err(error)?;
         self.geology.accept(candidate).map_err(error)?;
         self.invalidate_earthworks(&previous)
@@ -179,7 +180,7 @@ impl Draft {
         let stage = self.stage();
         let kernel = self.kernel()?;
         let mut next = stage
-            .generate(&kernel, &self.geology, previous_settings, planner)
+            .generate(&kernel, &self.geology, previous_settings, planner.geology)
             .map_err(error)?;
         if self.geology.revision_id(ProcessId::Elevation)
             != next.checkpoint.revision_id(ProcessId::Elevation)
@@ -189,7 +190,7 @@ impl Draft {
             self.surface_key = None;
         }
         self.stage()
-            .generate_processes(&kernel, &mut next)
+            .generate_processes(&kernel, &mut next, planner.geography)
             .map_err(error)?;
         self.geology.accept(next).map_err(error)?;
         self.invalidate_earthworks(&previous)
@@ -714,7 +715,7 @@ impl Workspace {
                         return Err(error("Region belongs to another map space"));
                     }
                     let mut ancestor = storage::read(root, &selection.parent)?;
-                    ancestor.update_processes()?;
+                    ancestor.update_processes(self.planner)?;
                     let local = child_local(ancestor.settings.local, local);
                     let kernel = ancestor.kernel()?;
                     let shape = selection_chart(
@@ -751,9 +752,7 @@ impl Workspace {
                         parent: Some(selection.parent),
                         footprint: Some(selection.geometry),
                         settings: Settings {
-                            processes: ancestor
-                                .stage()
-                                .inherited_magic_settings()
+                            processes: (self.planner.child)(&ancestor.settings.processes)
                                 .map_err(error)?,
                             local,
                             scale,
@@ -840,7 +839,7 @@ impl Workspace {
                 if draft.geology.is_empty() {
                     draft.regenerate(None, self.planner)?;
                 } else {
-                    draft.update_processes()?;
+                    draft.update_processes(self.planner)?;
                 }
                 Ok(Value::Null)
             }
@@ -875,7 +874,7 @@ impl Workspace {
                 checkpoint,
             } => {
                 let mut draft = self.get(candidate)?.clone();
-                draft.restore_prior(checkpoint, root)?;
+                draft.restore_prior(checkpoint, root, self.planner)?;
                 Ok(self.hold(draft))
             }
             Action::Discard { candidates } => {
@@ -1262,7 +1261,7 @@ pub(crate) fn run_hosted_stage_step(
             return Err(error("Unexpected next stage for retained checkpoint"));
         }
         draft.settings.through = next;
-        draft.update_processes()?;
+        draft.update_processes(HOST)?;
     } else {
         advance_hosted_draft(&mut draft, resumed, input.edit, target_through)?;
     }
@@ -1309,7 +1308,7 @@ fn advance_hosted_draft(
         let prev_settings = draft.settings.clone();
         let prev_id = draft.geology.id;
         let prev_entry = draft.prior_entry();
-        edits::apply(draft, change, &prev_settings, crate::planning::geology)?;
+        edits::apply(draft, change, &prev_settings, HOST)?;
         if prev_id != draft.geology.id {
             draft.prior.push(prev_entry);
         }
@@ -1317,10 +1316,10 @@ fn advance_hosted_draft(
     }
     if !resumed && draft.geology.is_empty() {
         draft.settings.through = 0;
-        return draft.regenerate(None, crate::planning::geology);
+        return draft.regenerate(None, HOST);
     }
     draft.settings.through = (draft.settings.through + 1).min(target_through);
-    draft.update_processes()
+    draft.update_processes(HOST)
 }
 
 fn commit_hosted_stage(
@@ -1432,7 +1431,7 @@ fn build_hosted_refinement_draft(
         return Err(error("Region belongs to another map space"));
     }
     let mut ancestor = storage::read_with(byte_store, &selection.parent)?;
-    ancestor.update_processes()?;
+    ancestor.update_processes(HOST)?;
     let local = child_local(ancestor.settings.local, init.local);
     let kernel = ancestor.kernel()?;
     let shape = selection_chart(
@@ -1471,7 +1470,7 @@ fn build_hosted_refinement_draft(
         parent: Some(selection.parent),
         footprint: Some(selection.geometry),
         settings: Settings {
-            processes: ancestor.stage().inherited_magic_settings().map_err(error)?,
+            processes: (HOST.child)(&ancestor.settings.processes).map_err(error)?,
             local,
             scale,
             geography: Some(ancestor.settings.geography.unwrap_or(Geography {
