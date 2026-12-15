@@ -130,8 +130,11 @@ retry, refinement and the LAN workspace. From `python/`, run
 to inspect saved strategies and input revisions without loading the products.
 `uv run --no-sync python -m tools.retained ../.artifacts/local-atlas` copies a
 kept province into temporary storage and generates a city there.
-`uv run --no-sync python -m tools.groups` exercises a small world, city and
-street selection through publication. This is a longer integration run.
+`uv run --no-sync python -m tools.groups` adopts a small island, edits its
+source controls and publishes a city and a street selection with 30-metre
+hexes. The test checks parent revision links at hydrology and the final
+publication, then checks that the street manifest contains all 43 owners.
+It reports opening, computation and publication times separately.
 
 Edit the ordered process catalogue in `python/src/atlas/generation/processes.py`.
 Run `cd python && uv run --no-sync python -m tools.processes` to regenerate

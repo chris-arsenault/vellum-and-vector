@@ -747,8 +747,10 @@ impl Workspace {
                     if selection.space_id != parent.primary_space_id {
                         return Err(error("Region belongs to another map space"));
                     }
+                    // The selection names an immutable publication. Resolve its stored
+                    // revisions in the child window below. Replanning the parent here
+                    // can give the child inputs that were never published.
                     let mut ancestor = storage::read_with(root, &selection.parent)?;
-                    ancestor.update_processes(self.planner)?;
                     let local = child_local(ancestor.settings.local, local);
                     let kernel = ancestor.kernel()?;
                     let shape = selection_chart(

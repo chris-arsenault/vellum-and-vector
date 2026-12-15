@@ -9,6 +9,7 @@ import atlas_native
 from atlas.contracts import MapRef
 from atlas.generation.manifest import read
 from atlas.generation.packs import Disk
+from atlas.generation.processes import Owner
 from atlas.generation.publication import Session
 from atlas.generation.schedule import Schedule
 from atlas.generation.workspace import Draft
@@ -22,12 +23,12 @@ from tools.products import verify
 
 
 def selection(parent: Descriptor, *, city: bool) -> Record:
-    width = 2200.0 if city else 240.0
-    height = 1800.0 if city else 180.0
+    width = 1100.0 if city else 960.0
+    height = 700.0 if city else 620.0
     x = (parent.bounds[0] + parent.bounds[2] - width) / 2
     y = (parent.bounds[1] + parent.bounds[3] - height) / 2
     return {
-        "local": {"kind": "city"} if city else {"kind": "street", "hexSize": "3m"},
+        "local": {"kind": "city"} if city else {"kind": "street", "hexSize": "30m"},
         "framing": "outline",
         "selection": {
             "parent": parent.reference.model_dump(mode="json"),
@@ -85,17 +86,24 @@ def generate(maps: Maps, packs: Disk, source: Record) -> Descriptor:
                 )
             )
         print(name, round(perf_counter() - start, 2), "seconds", flush=True)
+        if schedule.local and name == "Hydrology":
+            # Catch a parent being recomputed when the child opens, before
+            # later landscape changes can introduce additional revisions.
+            checkpoint = publish(session, draft, "Hydrology handoff")
+            state = read(packs, checkpoint)
+            assert state.parent
+            assert verify(state, read(packs, state.parent)) == {
+                owner for group in schedule.groups[:through] for owner in group.owners
+            }
     publishing = perf_counter()
-    result = MapRef.model_validate(
-        session.execute(
-            {"action": "publish", "candidate": str(draft.candidate), "name": "Stage groups"}
-        )
-    )
+    result = publish(session, draft, "Stage groups")
     print("Publication", round(perf_counter() - publishing, 2), "seconds", flush=True)
     manifest = read(packs, result)
     assert manifest.settings.through == draft.limit and describe(maps, result)["layers"]
     seen = verify(manifest, read(packs, manifest.parent) if manifest.parent else None)
     assert seen == {owner for group in schedule.groups for owner in group.owners}
+    if schedule.local == "street":
+        assert set(manifest.products) == set(Owner)
     print(
         "Checked",
         len(seen),
@@ -108,10 +116,16 @@ def generate(maps: Maps, packs: Disk, source: Record) -> Descriptor:
     return Descriptor.model_validate(describe(maps, result))
 
 
+def publish(session: Session, draft: Draft, name: str) -> MapRef:
+    return MapRef.model_validate(
+        session.execute({"action": "publish", "candidate": str(draft.candidate), "name": name})
+    )
+
+
 def run(db: Database, root: Path) -> None:
     packs = Disk(root / "packs")
     maps = Maps(db, Lan(), Files(root / "assets"))
-    world = generate(maps, packs, {"adopt": island(maps, 4000, 3000), "seed": 7})
+    world = generate(maps, packs, {"adopt": island(maps, 1200, 800), "seed": 7})
     city = generate(maps, packs, selection(world, city=True))
     generate(maps, packs, selection(city, city=False))
 
