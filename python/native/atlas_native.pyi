@@ -66,11 +66,13 @@ class _Packs(Protocol):
     def delete(self, key: str, /) -> None: ...
 
 class Drafts:
+    def climate_at(self, candidate: str, points: memoryview[float]) -> bytes | None: ...
+    def river_paths(self, candidate: str) -> tuple[bytes, bytes] | None: ...
     def heights(self, candidate: str, points: memoryview[float], fidelity: float) -> bytes: ...
     def execute(self, request: Mapping[str, object], maps: _Maps, packs: _Packs) -> object: ...
 
 def conditioned(
-    seed: int,
+    seeds: tuple[int, int],
     lengths: tuple[float, float],
     bearing: float,
     modes: int,
@@ -126,3 +128,22 @@ def ridge(
     normals: tuple[memoryview[float], memoryview[float]],
     controls: tuple[float, float, float, float, float],
 ) -> tuple[bytes, bytes]: ...
+def spectrum(seed: int, side: int, beta: float) -> bytes: ...
+def cascade(
+    seed: int, shape: tuple[int, int], mean: memoryview[float], loadings: memoryview[float]
+) -> bytes: ...
+def events(
+    seed: int,
+    shape: tuple[int, int],
+    bounds: tuple[float, float, float, float],
+    intensity: memoryview[float],
+) -> bytes: ...
+def patch_draw(
+    seed: int,
+    width: int,
+    exemplar: memoryview[float],
+    target: memoryview[float],
+    mask: memoryview[float],
+    settings: tuple[int, int, int, int],
+    sigmas: memoryview[float],
+) -> bytes: ...

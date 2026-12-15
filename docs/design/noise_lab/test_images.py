@@ -1,15 +1,15 @@
-from contextlib import ExitStack
 import json
+from contextlib import ExitStack
 from unittest.mock import Mock
 
 import numpy as np
-from PIL import Image
 import pytest
 import rasterio
+from PIL import Image
 from rasterio.windows import Window
 
-from .images import inspect_image, diagnose
-from .topo import load_map_bundle, crop_window, overview
+from .images import diagnose, inspect_image
+from .topo import crop_window, load_map_bundle, overview
 
 
 def test_registered_rgba(tmp_path):

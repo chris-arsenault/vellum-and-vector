@@ -528,6 +528,14 @@ fn child_local(parent: Option<LocalScale>, requested: Option<LocalScale>) -> Opt
     })
 }
 
+/// Packed line parts. Each row indexes a reach, its downstream reach (or -1),
+/// and a half-open slice of vertices in the original flow direction.
+#[derive(Default)]
+pub struct RiverPaths {
+    pub parts: Vec<[i64; 4]>,
+    pub points: Vec<Point>,
+}
+
 /// The ground an estimate is for: a selection of a parent map, a map adopted whole,
 /// or a new world of the given frame.
 enum EstimateGround<'a> {
@@ -997,6 +1005,66 @@ impl Workspace {
             .map(|&p| evaluator.height(p, fidelity).map_err(error))
             .collect()
     }
+    /// Original hydrology product, before downstream amendments.
+    pub fn river_paths(&self, id: Id) -> io::Result<Option<RiverPaths>> {
+        use atlas_generation_v2::{
+            geography::Owned,
+            hydrology::WaterNetwork,
+            spatial::{trace_paths, xy},
+        };
+        let Some(water) = WaterNetwork::get(&self.get(id)?.geology) else {
+            return Ok(None);
+        };
+        let ids: BTreeMap<_, _> = water
+            .reaches
+            .iter()
+            .enumerate()
+            .map(|(i, r)| (r.id, i as i64))
+            .collect();
+        let mut paths = RiverPaths::default();
+        for (i, r) in water.reaches.iter().enumerate() {
+            let next = r
+                .downstream
+                .and_then(|d| ids.get(&d).copied())
+                .unwrap_or(-1);
+            for line in trace_paths(&r.geometry) {
+                let start = paths.points.len() as i64;
+                paths.points.extend(line.into_iter().map(xy));
+                paths
+                    .parts
+                    .push([i as i64, next, start, paths.points.len() as i64]);
+            }
+        }
+        Ok(Some(paths))
+    }
+
+    /// Native climate samples in degrees Celsius and millimetres per year.
+    pub fn climate_at(&self, id: Id, points: &[Point]) -> io::Result<Option<Vec<[f64; 2]>>> {
+        use atlas_generation_v2::{
+            climate::{Moisture, Thermal},
+            geography::Owned,
+        };
+        let draft = self.get(id)?;
+        let (Some(t), Some(m)) = (Thermal::get(&draft.geology), Moisture::get(&draft.geology))
+        else {
+            return Ok(None);
+        };
+        let values = points
+            .iter()
+            .map(|&p| {
+                let missing = || error("Point outside climate field");
+                if !contains_point(draft.frame, p) {
+                    return Err(missing());
+                }
+                Ok([
+                    t.sample(p).ok_or_else(missing)?.mean_c,
+                    m.sample(p).ok_or_else(missing)?.annual_mm,
+                ])
+            })
+            .collect::<io::Result<_>>()?;
+        Ok(Some(values))
+    }
+
     fn get(&self, id: Id) -> io::Result<&Draft> {
         self.drafts
             .get(&id)

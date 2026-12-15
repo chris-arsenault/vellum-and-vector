@@ -26,9 +26,7 @@ from matplotlib.colors import LightSource, LinearSegmentedColormap
 from matplotlib.patches import Rectangle
 import numpy as np
 
-from . import native
-
-REPO_ROOT = native.REPO_ROOT
+REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_MAPS_DIR = REPO_ROOT / ".artifacts" / "local-atlas" / "maps"
 DEFAULT_TOPO_OUT = REPO_ROOT / ".artifacts" / "local-atlas" / "topo"
 

@@ -1,4 +1,5 @@
-use super::Result;
+//! Fixed public API examples for the lab dynamics comparison.
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 use atlas_chance::chance::*;
 use serde_json::{json, Value};
 
@@ -38,7 +39,7 @@ fn cubic(inputs: &FieldInputs<'_>, mask: [f64; 3]) -> Result<Vec<f64>> {
         orbit(p, coordinate(p)).unwrap().unwrap_or(65) as f64
     }))
 }
-pub(super) fn panels() -> Result<Value> {
+fn panels() -> Result<Value> {
     let seed = Chance::named(42, "conditional gallery");
     let height = dataset(|[x, y]| 24. * ((x + 0.35 * y) / 24.).sin())?;
     let inputs = FieldInputs::new([
@@ -113,4 +114,9 @@ pub(super) fn panels() -> Result<Value> {
         json!({"controls":controls,"cubics":cubics,"cascade":grid(|p|cascade.sample(p)),
             "mandelbrot":mandelbrot,"fern":points,"curve":curve,"spectra":spectra,"schedule":schedule.indices()}),
     )
+}
+
+fn main() -> Result<()> {
+    serde_json::to_writer(std::io::stdout().lock(), &panels()?)?;
+    Ok(())
 }

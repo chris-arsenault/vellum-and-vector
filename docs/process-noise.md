@@ -139,8 +139,11 @@ The gallery includes a three-raster cubic Julia example. It removes each input i
 
 ```sh
 cargo +stable test -p atlas-chance -p atlas-generation-v2
-python scripts/noise-gallery.py
-python scripts/noise-gallery.py --terrain path/to/terrain.tif --reference 288 136 --exemplar 152 136
+make science
+scripts/science fields
+scripts/science dynamics
+scripts/science conditioning
+scripts/science conditioning --terrain path/to/terrain.tif --reference 288 136 --exemplar 152 136
 ```
 
-The plotting command runs the Rust example, then uses NumPy and Matplotlib for display. The TIFF option also requires tifffile. The two pixel origins select disjoint 40 × 40 windows of a published elevation raster. The example reveals 36 point heights to the Gaussian sampler and only the side portions of the reference to the patch sampler. In the figures the two draws share their constraints and colour scale. The default uses a constructed folded band without a database or map generation. PNGs go in `.artifacts/noise-gallery/`.
+The lab uses the native wheel for spatial fields and conditioning. The dynamics command runs the standalone Rust tutorial on fixed inputs. Rasterio reads two disjoint 40 × 40 windows of band 1 from a local terrain export for the conditioning comparison. The example reveals 36 point heights to the Gaussian sampler and only the side portions of the reference to the patch sampler. The two draws share their constraints and colour scale. The default uses a constructed folded band without a database or map generation. PNGs go in `.artifacts/noise-lab/out/`.

@@ -35,8 +35,11 @@ scripts/science mountains --seed 7
 scripts/science plateaus --seed 7
 scripts/science volcanics --seed 7
 
-# 2. Spatial field, spectral, Worley, Gabor & pathwise GP conditioning sheets (replaces Rust field_gallery)
+# 2. Spatial field, spectral, Worley, Gabor & pathwise GP conditioning sheets
 scripts/science fields --seed 42
+scripts/science conditioning --terrain .artifacts/local-atlas/maps/geo-world/terrain.tif
+# Standalone Rust tutorial on fixed input fields (requires Cargo)
+scripts/science dynamics
 
 # 3. 1D/2D ScaleCurve boundary profiles & Richardson descriptors (replaces Rust shape_forms / coast_descriptors)
 scripts/science curves --seed 7
@@ -57,3 +60,11 @@ Use `scripts/science topo --maps geo-world --window geo-world:Ridge:3000,1500,25
 The galleries call the generation library for vector ridge resistance, multidirectional drainage, incision with diffusion, and talus. Pass matching 2D arrays with uniform cell spacing. Heights, incision coefficient and talus height per cell use the same vertical units. Resistance is dimensionless. Contributing area counts cells. The incision result reports drainage after the last erosion iteration, before subsequent talus or display smoothing.
 
 Stream power now uses the native sampled percentile over active cells and native boundary conditions. A flat margin can still affect drainage. Compare sections from the same inputs when interpreting changes across revisions.
+
+## Controlled studies
+
+Run `scripts/science study --revision "$(git rev-parse --short HEAD)" --seeds 7 42 73 --samples 12 --out .artifacts/science/study`. The design seed controls Latin hypercube sampling only. Each formation uses the same design points. Adjust the intervals with `--hardness 0 1 --diffusion 0 .08 --incision-m 1 8`. Use a separate output directory and revision label for each comparison.
+
+The JSON includes run settings, the mean and maximum height loss, relief, the strongest along-ridge wavelength and Spearman associations for each seed. Matched pairs vary hardness while holding incision and diffusion at their midpoints. The reported effect is mean loss on soft rock minus mean loss on hard rock. The first seed supplies a section and aligned loss panels. These are diagnostics for a constructed ridge.
+
+From Python, call `docs.design.noise_lab.study.products(drafts, candidate, xy, fidelity_m)` on a held candidate. Supply an ordered N by 2 array of metre coordinates and a fidelity in metres. The report includes the terrain profile, native temperature and annual rainfall samples, reach connectivity, and a profile along the longest continuous part of the original hydrology network. River elevations describe the effective ground under the path. An unavailable product returns `None`. A computed network with no lines reports zero reaches. The call neither invokes a generation step nor reads published assets.

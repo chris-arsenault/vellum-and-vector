@@ -2,13 +2,8 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import atlas_native
 import numpy as np
-
-HERE = Path(__file__).resolve().parent
-REPO_ROOT = HERE.parents[2]
 
 
 def branches(
@@ -177,6 +172,7 @@ def conditioned(
     pin_err: np.ndarray,
     seed: int,
     modes: int = 128,
+    basis_seed: int | None = None,
 ) -> np.ndarray:
     """Evaluate paired coordinates in the same units as lengths and pins."""
     if (
@@ -187,6 +183,43 @@ def conditioned(
         raise ValueError("Expected two coordinates, value and uncertainty per pin")
     pins = np.column_stack((pin_xy, pin_val, pin_err))
     data = atlas_native.conditioned(
-        seed, lengths, bearing, modes, _points(x, y), _buffer(pins)
+        (seed if basis_seed is None else basis_seed, seed),
+        lengths,
+        bearing,
+        modes,
+        _points(x, y),
+        _buffer(pins),
     )
     return np.frombuffer(data, dtype=np.float64).reshape(x.shape)
+
+
+def spectrum(n, beta, seed):
+    return np.frombuffer(atlas_native.spectrum(seed, n, beta)).reshape(n, n)
+
+
+def cascade(mean, loadings, seed):
+    data = atlas_native.cascade(
+        seed, mean.shape, _buffer(mean), _buffer(np.asarray(loadings))
+    )
+    return np.frombuffer(data).reshape(mean.shape)
+
+
+def events(intensity, bounds, seed):
+    data = atlas_native.events(seed, intensity.shape, bounds, _buffer(intensity))
+    return np.frombuffer(data).reshape(-1, 2)
+
+
+def patch_draw(exemplar, target, mask, seed, levels):
+    if exemplar.shape != target.shape or mask.shape != target.shape or target.ndim != 2:
+        raise ValueError("Expected matching exemplar, target and mask grids")
+    sigmas = np.array([1.1, 0.65, 0.36, 0.2, 0.1, 0.05])
+    data = atlas_native.patch_draw(
+        seed,
+        target.shape[1],
+        _buffer(exemplar),
+        _buffer(target),
+        _buffer(mask),
+        (5, 4, levels, 12),
+        _buffer(sigmas),
+    )
+    return np.frombuffer(data).reshape(target.shape)

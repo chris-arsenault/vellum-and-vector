@@ -189,6 +189,44 @@ impl Drafts {
         crate::science::samples(py, &values)
     }
 
+    fn river_paths<'py>(
+        &self,
+        py: Python<'py>,
+        candidate: &str,
+    ) -> PyResult<Option<(Bound<'py, PyBytes>, Bound<'py, PyBytes>)>> {
+        let id = candidate.parse::<Id>().map_err(invalid)?;
+        let paths = py.detach(|| {
+            let workspace = self.0.lock().map_err(|_| invalid("Draft unavailable"))?;
+            workspace.river_paths(id).map_err(invalid)
+        })?;
+        paths
+            .map(|p| {
+                Ok((
+                    PyBytes::new(py, bytemuck::cast_slice(&p.parts)),
+                    crate::science::samples(py, p.points.as_flattened())?,
+                ))
+            })
+            .transpose()
+    }
+
+    fn climate_at<'py>(
+        &self,
+        py: Python<'py>,
+        candidate: &str,
+        points: pyo3::buffer::PyBuffer<f64>,
+    ) -> PyResult<Option<Bound<'py, PyBytes>>> {
+        let id = candidate.parse::<Id>().map_err(invalid)?;
+        let points = crate::vector(py, points)?;
+        let points = crate::science::records::<2>(&points)?;
+        let values = py.detach(|| {
+            let workspace = self.0.lock().map_err(|_| invalid("Draft unavailable"))?;
+            workspace.climate_at(id, points).map_err(invalid)
+        })?;
+        values
+            .map(|v| crate::science::samples(py, v.as_flattened()))
+            .transpose()
+    }
+
     fn execute<'py>(
         &self,
         py: Python<'py>,

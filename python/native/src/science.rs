@@ -23,7 +23,7 @@ pub(super) fn records<const N: usize>(data: &[f64]) -> PyResult<&[[f64; N]]> {
 #[pyfunction]
 fn conditioned<'py>(
     py: Python<'py>,
-    seed: i32,
+    seeds: [i32; 2],
     lengths: [f64; 2],
     bearing: f64,
     modes: u16,
@@ -44,12 +44,12 @@ fn conditioned<'py>(
     let result = py
         .detach(|| -> Result<Vec<_>, &'static str> {
             let basis = GaussianSpectrum::new(
-                Chance::named(seed, "relief.spectrum"),
+                Chance::named(seeds[0], "relief.spectrum"),
                 lengths,
                 bearing,
                 usize::from(modes),
             )?;
-            let field = basis.draw(Chance::named(seed, "relief.realization"), &observations)?;
+            let field = basis.draw(Chance::named(seeds[1], "relief.realization"), &observations)?;
             Ok(points.iter().map(|&p| field.sample(p)).collect())
         })
         .map_err(PyValueError::new_err)?;
@@ -62,6 +62,10 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(cellular, m)?)?;
     m.add_function(wrap_pyfunction!(gabor, m)?)?;
     m.add_function(wrap_pyfunction!(branches, m)?)?;
+    m.add_function(wrap_pyfunction!(spectrum, m)?)?;
+    m.add_function(wrap_pyfunction!(cascade, m)?)?;
+    m.add_function(wrap_pyfunction!(events, m)?)?;
+    m.add_function(wrap_pyfunction!(patch_draw, m)?)?;
     Ok(())
 }
 
@@ -261,4 +265,131 @@ pub(super) fn optional_vector(py: Python<'_>, data: PyBuffer<f64>) -> PyResult<V
     } else {
         vector(py, data)
     }
+}
+
+use atlas_chance::chance::{Field, LognormalCascade, PatchPyramid, PowerSpectrum};
+
+#[pyfunction]
+fn spectrum<'py>(
+    py: Python<'py>,
+    seed: i32,
+    side: u16,
+    beta: f64,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let tile = py
+        .detach(|| {
+            PowerSpectrum(beta).tile(
+                Chance::named(seed, "lab.spectrum"),
+                [usize::from(side); 2],
+                [1.; 2],
+            )
+        })
+        .map_err(PyValueError::new_err)?;
+    samples(py, &tile)
+}
+
+#[pyfunction]
+fn cascade<'py>(
+    py: Python<'py>,
+    seed: i32,
+    shape: [usize; 2],
+    mean: PyBuffer<f64>,
+    loadings: PyBuffer<f64>,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let base = vector(py, mean)?;
+    dimensions(shape, base.len())?;
+    let [rows, cols] = shape;
+    let gains = vector(py, loadings)?;
+    let field = LognormalCascade::field(
+        Chance::named(seed, "lab.cascade"),
+        [0.; 2],
+        0.5,
+        1_f64.into(),
+        gains.into_iter().map(Field::from),
+    )
+    .map_err(PyValueError::new_err)?;
+    let values = py.detach(|| {
+        base.iter()
+            .enumerate()
+            .map(|(i, v)| {
+                let location = [
+                    ((i % cols) as f64 + 0.5) / cols as f64,
+                    ((i / cols) as f64 + 0.5) / rows as f64,
+                ];
+                v * field.sample(location)
+            })
+            .collect::<Vec<_>>()
+    });
+    samples(py, &values)
+}
+
+#[pyfunction]
+fn events<'py>(
+    py: Python<'py>,
+    seed: i32,
+    shape: [usize; 2],
+    bounds: [f64; 4],
+    intensity: PyBuffer<f64>,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let rates = vector(py, intensity)?;
+    dimensions(shape, rates.len())?;
+    if rates.iter().any(|&v| v < 0.) {
+        return Err(PyValueError::new_err("Expected nonnegative intensities"));
+    }
+    let [rows, cols] = shape;
+    let [w, s, e, n] = bounds;
+    let upper = rates.iter().copied().fold(0., f64::max);
+    let points = py
+        .detach(|| {
+            Chance::named(seed, "lab.events").poisson_points(
+                0,
+                Bounds(w, s, e, n),
+                upper,
+                |[x, y]| {
+                    let ix =
+                        (((x - w) / (e - w) * (cols - 1) as f64).round() as usize).min(cols - 1);
+                    let iy =
+                        (((y - s) / (n - s) * (rows - 1) as f64).round() as usize).min(rows - 1);
+                    rates[iy * cols + ix]
+                },
+            )
+        })
+        .map_err(PyValueError::new_err)?;
+    samples(py, points.as_flattened())
+}
+
+#[pyfunction]
+fn patch_draw<'py>(
+    py: Python<'py>,
+    seed: i32,
+    width: usize,
+    exemplar: PyBuffer<f64>,
+    target: PyBuffer<f64>,
+    mask: PyBuffer<f64>,
+    settings: (usize, usize, usize, usize),
+    sigmas: PyBuffer<f64>,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let exemplar = vector(py, exemplar)?;
+    let target = vector(py, target)?;
+    let mask = vector(py, mask)?;
+    let sigmas = vector(py, sigmas)?;
+    if mask.len() != target.len() || mask.iter().any(|&m| m != 0. && m != 1.) {
+        return Err(PyValueError::new_err(
+            "Expected a binary mask covering the target",
+        ));
+    }
+    let (side, stride, levels, sweeps) = settings;
+    let values = py
+        .detach(|| {
+            let stream = Chance::named(seed, "terrain realization");
+            let known = target
+                .iter()
+                .zip(mask)
+                .map(|(&v, m)| (m == 1.).then_some(v))
+                .collect::<Vec<_>>();
+            PatchPyramid::from_exemplar(&exemplar, width, side, stride, levels)?
+                .inpaint(stream, width, &known, &sigmas, sweeps)
+        })
+        .map_err(PyValueError::new_err)?;
+    samples(py, &values)
 }

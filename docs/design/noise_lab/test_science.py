@@ -92,3 +92,18 @@ def test_ridge_segment():
         0.0,
     )
     assert ridge[6, 8] > ridge[0, 8] and rock[6, 8] > rock[0, 8]
+
+
+def test_exemplar_and_spectral_fields():
+    texture = native.spectrum(20, 1, 7)
+    assert np.std(texture) > 0.1
+    intensity = native.cascade(np.ones_like(texture), [0.1, 0.2], 8)
+    points = native.events(intensity, (0.0, 0.0, 20.0, 20.0), 9)
+    assert len(points) > 10 and points.shape[1] == 2
+    mask = np.ones_like(texture, dtype=bool)
+    mask[:, 6:14] = False
+    result = native.patch_draw(texture, texture, mask, 7, 2)
+    assert np.std(result[~mask]) > 0.01
+    assert np.mean(abs(result[mask] - texture[mask])) < np.mean(
+        abs(result[~mask] - texture[~mask])
+    )

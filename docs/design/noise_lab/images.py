@@ -1,7 +1,7 @@
 """Local rendered-image diagnostics. All geometric measurements use source pixels."""
 
-from pathlib import Path
 import json
+from pathlib import Path
 
 import matplotlib
 
@@ -42,20 +42,20 @@ def diagnose(rgba, channel, threshold, origin):
     for region in measure.regionprops(labels):
         row, col = region.centroid
         regions.append(
-            dict(
-                area_px=int(region.area),
-                perimeter_px=float(region.perimeter),
-                centroid_xy=[col + origin[0], row + origin[1]],
-                eccentricity=float(region.eccentricity),
-                solidity=float(region.solidity),
-            )
+            {
+                "area_px": int(region.area),
+                "perimeter_px": float(region.perimeter),
+                "centroid_xy": [col + origin[0], row + origin[1]],
+                "eccentricity": float(region.eccentricity),
+                "solidity": float(region.solidity),
+            }
         )
-    return overlay, dict(
-        regions=regions,
-        components=len(regions),
-        foreground_px=int(mask.sum()),
-        skeleton_px=int(skeleton.sum()),
-    )
+    return overlay, {
+        "regions": regions,
+        "components": len(regions),
+        "foreground_px": int(mask.sum()),
+        "skeleton_px": int(skeleton.sum()),
+    }
 
 
 def differences(a, b):
@@ -93,15 +93,15 @@ def inspect_image(
         raise ValueError("Threshold must be between zero and one")
     source, size = load(path, crop)
     origin = list(crop[:2]) if crop else [0, 0]
-    report = dict(
-        origin_xy=origin,
-        source_size=size,
-        size=source.shape[1::-1],
-        channel=channel,
-        threshold=threshold,
-        units="pixels from top left",
-        inputs=[],
-    )
+    report = {
+        "origin_xy": origin,
+        "source_size": size,
+        "size": source.shape[1::-1],
+        "channel": channel,
+        "threshold": threshold,
+        "units": "pixels from top left",
+        "inputs": [],
+    }
     images = [(path, source)]
     if compare:
         other, other_size = load(compare, crop)
@@ -144,7 +144,7 @@ def inspect_image(
             xlabel="Reduction factor",
             ylabel="Mean absolute change (0–1)",
         )
-        axes[1, 2].set_ylim(bottom=0)
+        axes[1, 2].set_ylim(0, max(scores.values()) * 1.15 or 1)
     fig.suptitle(
         f"{channel} ≥ {threshold:g}   ·   origin {origin}   ·   {source.shape[1]} × {source.shape[0]} px"
     )

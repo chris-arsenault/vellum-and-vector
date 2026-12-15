@@ -18,10 +18,9 @@ import argparse
 from pathlib import Path
 import time
 
-from . import curves, fields, native, topo
-from .features import coastal_systems, coasts, impacts, islands, mountains, plateaus, volcanics
+from . import topo
 
-DEFAULT_OUT = native.REPO_ROOT / ".artifacts" / "noise-lab" / "out"
+DEFAULT_OUT = topo.REPO_ROOT / ".artifacts" / "noise-lab" / "out"
 
 
 def main():
@@ -99,15 +98,45 @@ def main():
     image.add_argument("--threshold", type=float, default=0.5)
     image.add_argument("--out", type=Path, default=DEFAULT_OUT)
 
+    sweep = sub.add_parser("study", help="Measure incision on matched ridges across seeds")
+    sweep.add_argument("--out", type=Path, default=DEFAULT_OUT / "study")
+    sweep.add_argument("--revision", required=True)
+    sweep.add_argument("--seeds", nargs="+", type=int, default=[7, 42, 73])
+    sweep.add_argument("--samples", type=int, default=12)
+    sweep.add_argument("--design-seed", type=int, default=1)
+    sweep.add_argument("--hardness", type=float, nargs=2, default=[0., 1.])
+    sweep.add_argument("--diffusion", type=float, nargs=2, default=[0., .08])
+    sweep.add_argument("--incision-m", type=float, nargs=2, default=[1., 8.])
+
+    compare = sub.add_parser("conditioning", help="Compare sparse points and patch conditioning")
+    compare.add_argument("--terrain", type=Path)
+    compare.add_argument("--reference", type=int, nargs=2, default=(288,136))
+    compare.add_argument("--exemplar", type=int, nargs=2, default=(152,136))
+    compare.add_argument("--out", type=Path, default=DEFAULT_OUT)
+    sub.add_parser("dynamics",help="Run the Rust dynamics example").add_argument("--out", type=Path,default=DEFAULT_OUT)
     args = parser.parse_args()
     t0 = time.time()
-    if args.cmd == "image":
+    if args.cmd == "conditioning":
+        from .comparisons import render
+        paths=render(args)
+    elif args.cmd=="dynamics":
+        from .comparisons import dynamics
+        paths=dynamics(args.out)
+    elif args.cmd == "study":
+        from .study import study
+        try:
+            paths = study(args.out, args.revision, args.seeds, args.samples, args.design_seed,
+                          [args.hardness, args.diffusion, args.incision_m])
+        except ValueError as error:
+            parser.error(str(error))
+    elif args.cmd == "image":
         from .images import inspect_image
         try:
             paths = inspect_image(args.path, args.out, args.compare, args.crop, args.channel, args.threshold)
         except (OSError, ValueError) as error:
             parser.error(str(error))
     elif args.cmd == "mountains":
+        from .features import mountains
         if args.scales_only:
             paths = [mountains.render_multiscale_sheet(args.out, seed=args.seed)]
         else:
@@ -117,31 +146,39 @@ def main():
                 include_scales=not args.no_scales, include_cube=args.cube,
             )
     elif args.cmd == "plateaus":
+        from .features import plateaus
         stages_cell = tuple(args.stages) if args.stages is not None else None
         paths = plateaus.render_all(args.out, seed=args.seed, stages_cell=stages_cell)
     elif args.cmd == "volcanics":
+        from .features import volcanics
         stages_cell = tuple(args.stages) if args.stages is not None else None
         paths = volcanics.render_all(args.out, seed=args.seed, stages_cell=stages_cell)
     elif args.cmd == "islands":
+        from .features import islands
         stages_cell = tuple(args.stages) if args.stages is not None else None
         paths = islands.render_all(
             args.out, seed=args.seed, stages_cell=stages_cell, include_scales=not args.no_scales,
         )
     elif args.cmd == "coasts":
+        from .features import coasts
         stages_cell = tuple(args.stages) if args.stages is not None else None
         paths = coasts.render_all(
             args.out, seed=args.seed, stages_cell=stages_cell, include_scales=not args.no_scales,
         )
     elif args.cmd == "impacts":
+        from .features import impacts
         stages_cell = tuple(args.stages) if args.stages is not None else None
         paths = impacts.render_all(
             args.out, seed=args.seed, stages_cell=stages_cell, include_scales=not args.no_scales,
         )
     elif args.cmd == "systems":
+        from .features import coastal_systems
         paths = coastal_systems.render_all(args.out, seed=args.seed, include_scales=not args.no_scales)
     elif args.cmd == "fields":
+        from . import fields
         paths = fields.render_field_gallery(args.out, seed=args.seed)
     elif args.cmd == "curves":
+        from . import curves
         paths = [curves.render_curve_gallery(args.out, seed=args.seed)]
     elif args.cmd == "topo":
         paths = topo.render_topo_suite(

@@ -40,7 +40,7 @@ impl Boundary {
 
 /// A clipped ordered trace may contain adjacent sublines or isolated tangent
 /// points. Join consecutive stations before assigning a formation identity.
-pub(crate) fn trace_paths(g: &Geometry) -> Vec<Vec<Position>> {
+pub fn trace_paths(g: &Geometry) -> Vec<Vec<Position>> {
     fn append(g: &Geometry, out: &mut Vec<Vec<Position>>) {
         match g {
             Geometry::GeometryCollection { geometries } => {
