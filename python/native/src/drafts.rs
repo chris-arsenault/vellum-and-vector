@@ -172,6 +172,23 @@ impl Drafts {
         Self(Mutex::new(Workspace::new(HOST)))
     }
 
+    fn heights<'py>(
+        &self,
+        py: Python<'py>,
+        candidate: &str,
+        points: pyo3::buffer::PyBuffer<f64>,
+        fidelity: f64,
+    ) -> PyResult<Bound<'py, PyBytes>> {
+        let id = candidate.parse::<Id>().map_err(invalid)?;
+        let points = crate::vector(py, points)?;
+        let points = crate::science::records::<2>(&points)?;
+        let values = py.detach(|| {
+            let workspace = self.0.lock().map_err(|_| invalid("Draft unavailable"))?;
+            workspace.heights(id, points, fidelity).map_err(invalid)
+        })?;
+        crate::science::samples(py, &values)
+    }
+
     fn execute<'py>(
         &self,
         py: Python<'py>,

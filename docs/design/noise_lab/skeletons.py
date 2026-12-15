@@ -74,50 +74,12 @@ def dla_skeleton(base_field: np.ndarray, envelope: np.ndarray, root_mask: np.nda
     Rc = root_mask.reshape(nc, sc, nc, sc).mean((1, 3)) > 0.25
     stickp = 0.04 + 0.96 * np.clip(Bc, 0.0, 1.0) ** stick_exp
     spawn = np.clip(Mc, 0.0, None) ** 1.5
-    spawn_sum = spawn.sum()
-    if spawn_sum <= 1e-12:
-        spawn = np.ones_like(spawn)
-        spawn_sum = spawn.sum()
-    cdf = np.cumsum(spawn.ravel()) / spawn_sum
     root = int(np.argmax(np.where(Rc, Bc, -1.0)))
-    parent, order = native.dla(nc, stickp, cdf, np.array([root], dtype=np.int32),
-                               particles, 40000, seed * 7919 + 1)
-    cnt = len(order)
-    Lleaf = np.zeros(nc * nc, dtype=np.float64)
-    for i in order[::-1]:
-        p = parent[i]
-        if p >= 0:
-            Lleaf[p] = max(Lleaf[p], Lleaf[i] + 1.0)
-
-    rng = np.random.default_rng(seed)
-    nid = -np.ones(nc * nc, dtype=int)
-    nid[order] = np.arange(cnt)
-    pos = np.stack([(order % nc + 0.5) * sc, (order // nc + 0.5) * sc], -1).astype(float) - 0.5
-    pos += rng.uniform(-0.35 * sc, 0.35 * sc, pos.shape)
-    par = np.array([nid[parent[i]] if parent[i] >= 0 else -1 for i in order])
-    has = par >= 0
-    for _ in range(4):
-        acc = pos.copy()
-        cntn = np.ones(cnt, dtype=np.float64)
-        np.add.at(acc, np.where(has)[0], pos[par[has]])
-        np.add.at(cntn, np.where(has)[0], 1.0)
-        np.add.at(acc, par[has], pos[has])
-        np.add.at(cntn, par[has], 1.0)
-        pos = 0.5 * pos + 0.5 * acc / cntn[:, None]
-
-    L = Lleaf[order]
-    lmax = max(float(L.max()), 1.0)
-    hier = 0.06 + 0.94 * np.minimum(1.0, L / (0.3 * lmax)) ** 0.6
-    segs = [
-        (pos[par[k], 0], pos[par[k], 1], pos[k, 0], pos[k, 1], hier[par[k]], hier[k])
-        for k in range(cnt) if par[k] >= 0
-    ]
-    sig = has & (L >= 3)
-    nsig = np.zeros(cnt, dtype=int)
-    np.add.at(nsig, par[sig], 1)
-    jn = np.where(nsig >= 2)[0]
-    junctions = np.c_[pos[jn], hier[jn]] if len(jn) else np.zeros((0, 3))
-    return segs, junctions
+    edges, nodes = native.branches(stickp, spawn, root, particles, 40000, seed)
+    # Tree coordinates are normalized. The gallery uses zero-based cell centers.
+    segs = np.column_stack((edges[:, :4] * n - .5, edges[:, 4:]))
+    junctions = np.column_stack((nodes[:, :2] * n - .5, nodes[:, 2]))
+    return [tuple(row) for row in segs], junctions
 
 
 def summits_and_cols(base_field: np.ndarray, segs: list[tuple], junctions: np.ndarray,

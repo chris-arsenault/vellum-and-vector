@@ -1,10 +1,11 @@
-"""Auto-compiling ctypes wrapper around core.c (and mtn_core.c compatibility)."""
+"""Packed Python calls to Vellum & Vector numerical operations."""
 from __future__ import annotations
 
 import ctypes
 import subprocess
 from pathlib import Path
 
+import atlas_native
 import numpy as np
 from scipy import ndimage as ndi
 
@@ -33,17 +34,7 @@ def ensure_lib() -> ctypes.CDLL:
     if _LIB is not None:
         return _LIB
     so_path = _compile_if_needed(HERE / "core.c", BUILD_DIR / "libnoiselab.so")
-    # Keep docs/design/mountains/libmtn.so built from mtn_core.c as well so standalone mountains.py works.
-    mtn_src = HERE.parent / "mountains" / "mtn_core.c"
-    if mtn_src.exists():
-        _compile_if_needed(mtn_src, mtn_src.parent / "libmtn.so")
-
     lib = ctypes.CDLL(str(so_path))
-    lib.dla.argtypes = [
-        ctypes.c_int, _DPTR, _DPTR, ctypes.c_int, _IPTR,
-        ctypes.c_int, ctypes.c_int, ctypes.c_uint64, _IPTR, _IPTR,
-    ]
-    lib.dla.restype = ctypes.c_int
     lib.priority_flood.argtypes = [
         ctypes.c_int, ctypes.c_int, _DPTR, ctypes.c_double, _DPTR, _IPTR, _DPTR,
     ]
@@ -65,38 +56,15 @@ def ensure_lib() -> ctypes.CDLL:
         ctypes.c_double, ctypes.c_double,
         _DPTR, _DPTR,
     ]
-    lib.fractal_grid.argtypes = [
-        ctypes.c_int, _DPTR, _DPTR, ctypes.c_uint64,
-        ctypes.c_double, ctypes.c_int, ctypes.c_double, ctypes.c_double,
-        ctypes.c_double, ctypes.c_double, ctypes.c_int, ctypes.c_double, _DPTR,
-    ]
-    lib.worley_grid.argtypes = [
-        ctypes.c_int, _DPTR, _DPTR, ctypes.c_uint64, ctypes.c_double, _DPTR, _DPTR,
-    ]
-    lib.gabor_grid.argtypes = [
-        ctypes.c_int, ctypes.c_int,
-        ctypes.c_double, ctypes.c_double, ctypes.c_double, ctypes.c_double,
-        ctypes.c_uint64, ctypes.c_double, ctypes.c_double,
-        _DPTR, _DPTR, _DPTR, _DPTR,
-    ]
     _LIB = lib
     return lib
 
 
-def dla(n: int, stickp: np.ndarray, spawn_cdf: np.ndarray, seeds: np.ndarray,
-        particles: int, max_steps: int, seed: int) -> tuple[np.ndarray, np.ndarray]:
-    lib = ensure_lib()
-    stick_c = np.ascontiguousarray(stickp, dtype=np.float64)
-    cdf_c = np.ascontiguousarray(spawn_cdf, dtype=np.float64)
-    seeds_c = np.ascontiguousarray(seeds, dtype=np.int32)
-    parent = np.empty(n * n, dtype=np.int32)
-    order = np.empty(n * n, dtype=np.int32)
-    cnt = lib.dla(
-        int(n), stick_c, cdf_c, len(seeds_c), seeds_c,
-        int(particles), int(max_steps), ctypes.c_uint64(seed & 0xFFFFFFFFFFFFFFFF),
-        parent, order,
-    )
-    return parent, order[:cnt]
+def branches(stick: np.ndarray, spawn: np.ndarray, root: int, particles: int, steps: int, seed: int):
+    if stick.shape != spawn.shape or stick.ndim != 2 or stick.shape[0] != stick.shape[1]:
+        raise ValueError("Expected square stick and spawn fields of equal shape")
+    seg, junc = atlas_native.branches(seed, len(stick), _buffer(stick), _buffer(spawn), root, (particles,steps))
+    return np.frombuffer(seg).reshape(-1,6), np.frombuffer(junc).reshape(-1,3)
 
 
 def flow(h: np.ndarray, eps: float = 1e-7, mfd: bool = True, p_exp: float = 1.25) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -178,44 +146,30 @@ def fractal2d(x: np.ndarray, y: np.ndarray, seed: int, wavelength: float = 1.0,
               octaves: int = 6, lacunarity: float = 2.0, hurst: float = 0.85,
               mode: str = "fbm", ridge_offset: float = 1.0, ridge_gain: float = 1.6,
               pixel_span: float = 0.0) -> np.ndarray:
-    lib = ensure_lib()
-    mode_id = {"fbm": 0, "billow": 1, "ridged": 2}[mode]
-    xs = np.ascontiguousarray(x, dtype=np.float64).ravel()
-    ys = np.ascontiguousarray(y, dtype=np.float64).ravel()
-    out = np.empty_like(xs)
-    lib.fractal_grid(
-        xs.size, xs, ys, ctypes.c_uint64(seed & 0xFFFFFFFFFFFFFFFF),
-        float(wavelength), int(octaves), float(lacunarity), float(hurst),
-        float(ridge_offset), float(ridge_gain), mode_id, float(pixel_span), out,
-    )
-    return out.reshape(x.shape)
+    data = atlas_native.fractal(seed, _points(x,y), (wavelength, octaves, lacunarity, hurst),
+                                mode, (ridge_offset,ridge_gain), pixel_span)
+    return np.frombuffer(data).reshape(x.shape)
 
 
 def worley2d(x: np.ndarray, y: np.ndarray, seed: int, spacing: float = 1.0) -> tuple[np.ndarray, np.ndarray]:
-    lib = ensure_lib()
-    xs = np.ascontiguousarray(x, dtype=np.float64).ravel()
-    ys = np.ascontiguousarray(y, dtype=np.float64).ravel()
-    f1 = np.empty_like(xs)
-    f2 = np.empty_like(xs)
-    lib.worley_grid(xs.size, xs, ys, ctypes.c_uint64(seed & 0xFFFFFFFFFFFFFFFF), float(spacing), f1, f2)
-    return f1.reshape(x.shape), f2.reshape(x.shape)
+    data = atlas_native.cellular(seed, _points(x,y), spacing)
+    values = np.frombuffer(data).reshape(*x.shape,2)
+    return values[...,0], values[...,1]
 
 
 def gabor2d(shape: tuple[int, int], bounds: tuple[float, float, float, float], seed: int,
             sigma: float, bearing: np.ndarray | float, wavelength: np.ndarray | float,
             amplitude: np.ndarray | float = 1.0, impulses_per_kernel: float = 6.0) -> np.ndarray:
-    lib = ensure_lib()
-    H, W = shape
-    b_arr = np.ascontiguousarray(np.broadcast_to(bearing, (H, W)), dtype=np.float64)
-    w_arr = np.ascontiguousarray(np.broadcast_to(wavelength, (H, W)), dtype=np.float64)
-    a_arr = np.ascontiguousarray(np.broadcast_to(amplitude, (H, W)), dtype=np.float64)
-    out = np.empty((H, W), dtype=np.float64)
-    lib.gabor_grid(
-        H, W, float(bounds[0]), float(bounds[1]), float(bounds[2]), float(bounds[3]),
-        ctypes.c_uint64(seed & 0xFFFFFFFFFFFFFFFF), float(sigma), float(impulses_per_kernel),
-        b_arr, w_arr, a_arr, out,
-    )
-    return out
+    controls = np.stack([np.broadcast_to(v,shape) for v in (bearing,wavelength,amplitude)], axis=-1)
+    data = atlas_native.gabor(seed, shape, bounds, sigma, impulses_per_kernel, _buffer(controls))
+    return np.frombuffer(data).reshape(shape)
+
+
+def heights(drafts: atlas_native.Drafts, candidate: str, xy: np.ndarray, fidelity_m: float = 0.0):
+    """Sample an ordered transect on an existing computed candidate. All lengths in metres."""
+    if xy.ndim != 2 or xy.shape[1] != 2:
+        raise ValueError("Expected x,y pairs")
+    return np.frombuffer(drafts.heights(candidate,_buffer(xy),fidelity_m))
 
 
 def _buffer(a: np.ndarray) -> memoryview:
@@ -230,7 +184,6 @@ def conditioned(x: np.ndarray, y: np.ndarray, lengths: tuple[float, float],
                 bearing: float, pin_xy: np.ndarray, pin_val: np.ndarray,
                 pin_err: np.ndarray, seed: int, modes: int = 128) -> np.ndarray:
     """Evaluate paired coordinates in the same units as lengths and pins."""
-    import atlas_native
     if pin_val.ndim != 1 or pin_err.shape != pin_val.shape or pin_xy.shape != (pin_val.size, 2):
         raise ValueError("Expected two coordinates, value and uncertainty per pin")
     pins = np.column_stack((pin_xy, pin_val, pin_err))

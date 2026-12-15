@@ -66,6 +66,7 @@ class _Packs(Protocol):
     def delete(self, key: str, /) -> None: ...
 
 class Drafts:
+    def heights(self, candidate: str, points: memoryview[float], fidelity: float) -> bytes: ...
     def execute(self, request: Mapping[str, object], maps: _Maps, packs: _Packs) -> object: ...
 
 def conditioned(
@@ -76,3 +77,28 @@ def conditioned(
     points: memoryview[float],
     pins: memoryview[float],
 ) -> bytes: ...
+def fractal(
+    seed: int,
+    points: memoryview[float],
+    spectrum: tuple[float, int, float, float],
+    mode: str,
+    ridge: tuple[float, float],
+    pixel_span: float,
+) -> bytes: ...
+def cellular(seed: int, points: memoryview[float], spacing: float) -> bytes: ...
+def gabor(
+    seed: int,
+    shape: tuple[int, int],
+    bounds: tuple[float, float, float, float],
+    sigma: float,
+    impulses: float,
+    controls: memoryview[float],
+) -> bytes: ...
+def branches(
+    seed: int,
+    n: int,
+    stick: memoryview[float],
+    spawn: memoryview[float],
+    root: int,
+    limits: tuple[int, int],
+) -> tuple[bytes, bytes]: ...

@@ -42,7 +42,9 @@ scripts/science fields --seed 42
 scripts/science curves --seed 7
 ```
 
-`native.py` auto-compiles `core.c` into `.artifacts/noise-lab/libnoiselab.so` (and `docs/design/mountains/mtn_core.c` into `docs/design/mountains/libmtn.so` so standalone `docs/design/mountains/mountains.py` runs directly as well).
+Use `scripts/science mountains --seed 7 --cube --stages 0 0` for the full style cube and stage sheet. Shared fractal, cellular, Gabor and branching operations use atlas-chance. Branch spawn arrays contain weights. Native trees supply positions, junctions and hierarchy.
+
+For a computed local candidate, `native.heights(drafts, candidate, xy, fidelity_m)` accepts ordered coordinate pairs in metres and returns heights in metres in that order. This reads the held terrain without publishing, reloading or closing it.
 
 ## Local inspection
 

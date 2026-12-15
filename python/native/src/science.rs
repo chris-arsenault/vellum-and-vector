@@ -3,14 +3,14 @@ use super::vector;
 use atlas_chance::chance::{Chance, GaussianSpectrum, Observation};
 use pyo3::{buffer::PyBuffer, exceptions::PyValueError, prelude::*, types::PyBytes};
 
-fn samples<'py>(py: Python<'py>, values: &[f64]) -> PyResult<Bound<'py, PyBytes>> {
+pub(super) fn samples<'py>(py: Python<'py>, values: &[f64]) -> PyResult<Bound<'py, PyBytes>> {
     if !values.iter().all(|v| v.is_finite()) {
         return Err(PyValueError::new_err("Non-finite numerical result"));
     }
     Ok(PyBytes::new(py, bytemuck::cast_slice(values)))
 }
 
-fn records<const N: usize>(data: &[f64]) -> PyResult<&[[f64; N]]> {
+pub(super) fn records<const N: usize>(data: &[f64]) -> PyResult<&[[f64; N]]> {
     let (rows, tail) = data.as_chunks();
     if !tail.is_empty() {
         return Err(PyValueError::new_err(format!(
@@ -62,5 +62,199 @@ fn conditioned<'py>(
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(conditioned, m)?)?;
+    m.add_function(wrap_pyfunction!(fractal, m)?)?;
+    m.add_function(wrap_pyfunction!(cellular, m)?)?;
+    m.add_function(wrap_pyfunction!(gabor, m)?)?;
+    m.add_function(wrap_pyfunction!(branches, m)?)?;
     Ok(())
+}
+
+use atlas_chance::chance::{dla_tree, Cellular, Fractal, FractalShape, Gabor, GaborControl};
+use atlas_map::Bounds;
+
+#[pyfunction]
+fn fractal<'py>(
+    py: Python<'py>,
+    seed: i32,
+    points: PyBuffer<f64>,
+    spectrum: (f64, u16, f64, f64),
+    mode: &str,
+    ridge: [f64; 2],
+    pixel_span: f64,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let [offset, gain] = ridge;
+    let shape = match mode {
+        "fbm" => FractalShape::Fbm,
+        "billow" => FractalShape::Turbulence,
+        "ridged" if offset.is_finite() && gain.is_finite() => {
+            FractalShape::SignalRidges { offset, gain }
+        }
+        _ => {
+            return Err(PyValueError::new_err(
+                "Invalid fractal mode or ridge controls",
+            ))
+        }
+    };
+    if !pixel_span.is_finite() || pixel_span < 0. {
+        return Err(PyValueError::new_err("Invalid pixel span"));
+    }
+    let points = vector(py, points)?;
+    let points = records::<2>(&points)?;
+    let (length, count, lacunarity, hurst) = spectrum;
+    let field = Fractal::new(
+        Chance::named(seed, "lab.fractal"),
+        length,
+        usize::from(count),
+        lacunarity,
+        hurst,
+        shape,
+    )
+    .map_err(PyValueError::new_err)?;
+    let values = py.detach(|| {
+        points
+            .iter()
+            .map(|&p| field.sample(p, pixel_span))
+            .collect::<Vec<_>>()
+    });
+    samples(py, &values)
+}
+
+#[pyfunction]
+fn cellular<'py>(
+    py: Python<'py>,
+    seed: i32,
+    points: PyBuffer<f64>,
+    spacing: f64,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let points = vector(py, points)?;
+    let points = records::<2>(&points)?;
+    let field = Cellular::new(Chance::named(seed, "lab.cellular"), spacing)
+        .map_err(PyValueError::new_err)?;
+    let values = py.detach(|| {
+        points
+            .iter()
+            .flat_map(|&p| {
+                let s = field.sample(p);
+                [s.nearest, s.second]
+            })
+            .collect::<Vec<_>>()
+    });
+    samples(py, &values)
+}
+
+fn dimensions([rows, cols]: [usize; 2], n: usize) -> PyResult<()> {
+    if rows < 2 || cols < 2 || rows.checked_mul(cols) != Some(n) {
+        return Err(PyValueError::new_err(
+            "Expected a matching grid of at least 2 by 2",
+        ));
+    }
+    Ok(())
+}
+
+#[pyfunction]
+fn gabor<'py>(
+    py: Python<'py>,
+    seed: i32,
+    shape: [usize; 2],
+    bounds: [f64; 4],
+    sigma: f64,
+    impulses: f64,
+    controls: PyBuffer<f64>,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let values = vector(py, controls)?;
+    let guides = records::<3>(&values)?;
+    dimensions(shape, guides.len())?;
+    let [rows, cols] = shape;
+    let [w, s, e, n] = bounds;
+    let dx = (e - w) / (cols - 1) as f64;
+    let dy = (n - s) / (rows - 1) as f64;
+    if !dx.is_finite() || !dy.is_finite() || guides.iter().any(|g| g[1] <= 0.) {
+        return Err(PyValueError::new_err("Invalid window or wavelength"));
+    }
+    let result = py
+        .detach(|| -> Result<Vec<_>, &'static str> {
+            // A kernel occupies a cell of side 3 sigma. Extend edge controls into the halo.
+            let field = Gabor::window(
+                Chance::named(seed, "lab.gabor"),
+                Bounds(w, s, e, n),
+                sigma,
+                impulses / (9. * sigma * sigma),
+                |[x, y]| {
+                    let col = (((x - w) / dx).round() as usize).min(cols - 1);
+                    let row = (((y - s) / dy).round() as usize).min(rows - 1);
+                    let [bearing, wavelength, amplitude] = guides[row * cols + col];
+                    GaborControl {
+                        bearing,
+                        wavelength,
+                        amplitude,
+                    }
+                },
+            )?;
+            (0..guides.len())
+                .map(|i| {
+                    field
+                        .sample([
+                            (w + (i % cols) as f64 * dx).min(e),
+                            (s + (i / cols) as f64 * dy).min(n),
+                        ])
+                        .ok_or("Point outside Gabor window")
+                })
+                .collect()
+        })
+        .map_err(PyValueError::new_err)?;
+    samples(py, &result)
+}
+
+#[pyfunction]
+fn branches<'py>(
+    py: Python<'py>,
+    seed: i32,
+    n: usize,
+    stick: PyBuffer<f64>,
+    spawn: PyBuffer<f64>,
+    root: usize,
+    limits: [usize; 2],
+) -> PyResult<(Bound<'py, PyBytes>, Bound<'py, PyBytes>)> {
+    let stick = vector(py, stick)?;
+    let spawn = vector(py, spawn)?;
+    dimensions([n, n], stick.len())?;
+    if limits[0] >= stick.len()
+        || root >= stick.len()
+        || spawn.len() != stick.len()
+        || spawn.iter().any(|v| *v < 0.)
+    {
+        return Err(PyValueError::new_err(
+            "Invalid particle count, branch root or spawn weights",
+        ));
+    }
+    let tree = py
+        .detach(|| {
+            dla_tree(
+                Chance::named(seed, "lab.branches"),
+                n,
+                &stick,
+                &spawn,
+                &[root],
+                limits[0],
+                limits[1],
+            )
+        })
+        .map_err(PyValueError::new_err)?;
+    let mut segments = Vec::new();
+    for (k, p) in tree.parent.iter().enumerate() {
+        if let Some(j) = *p {
+            segments.extend(tree.positions[j]);
+            segments.extend(tree.positions[k]);
+            segments.extend([tree.hierarchy[j], tree.hierarchy[k]]);
+        }
+    }
+    let junctions: Vec<_> = tree
+        .junctions
+        .iter()
+        .flat_map(|&j| {
+            let [x, y] = tree.positions[j];
+            [x, y, tree.hierarchy[j]]
+        })
+        .collect();
+    Ok((samples(py, &segments)?, samples(py, &junctions)?))
 }

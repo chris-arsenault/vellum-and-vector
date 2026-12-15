@@ -977,6 +977,26 @@ impl Workspace {
         }
         Ok(reference)
     }
+    /// Ordered samples in map metres. The caller must hold a computed candidate.
+    pub fn heights(&self, id: Id, points: &[Point], fidelity: f64) -> io::Result<Vec<f64>> {
+        let draft = self.get(id)?;
+        if draft.geology.is_empty() {
+            return Err(error("Compute the draft before sampling terrain"));
+        }
+        if !fidelity.is_finite()
+            || fidelity < 0.
+            || points.iter().any(|&p| !contains_point(draft.frame, p))
+        {
+            return Err(error("Invalid fidelity or point outside the draft"));
+        }
+        let kernel = draft.kernel()?;
+        let terrain = draft.geology.effective_terrain(&kernel).map_err(error)?;
+        let evaluator = terrain.evaluator(&kernel).map_err(error)?;
+        points
+            .iter()
+            .map(|&p| evaluator.height(p, fidelity).map_err(error))
+            .collect()
+    }
     fn get(&self, id: Id) -> io::Result<&Draft> {
         self.drafts
             .get(&id)

@@ -71,6 +71,11 @@ def test_installed_signatures(tmp_path: Path) -> None:
         "check_regions": atlas_native.check_regions,
         "raster_samples": atlas_native.raster_samples,
         "noise_grid": atlas_native.noise_grid,
+        "conditioned": atlas_native.conditioned,
+        "fractal": atlas_native.fractal,
+        "cellular": atlas_native.cellular,
+        "gabor": atlas_native.gabor,
+        "branches": atlas_native.branches,
         "structure_vocabulary": atlas_native.structure_vocabulary,
         "profile_drops": atlas_native.profile_drops,
     }
