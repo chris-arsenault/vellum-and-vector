@@ -9,8 +9,11 @@ from subprocess import check_output, run
 from tempfile import TemporaryDirectory
 from threading import Thread
 from time import sleep
+from uuid import UUID
 
+from atlas.contracts import MapId
 from atlas.gis.database import Database, Hosted, Maps
+from atlas.gis.library import delete_map, find
 from atlas.gis.service import Reply, get_asset, request
 from atlas.gis.storage import Files
 from tests.raster import fixture
@@ -92,6 +95,7 @@ def database() -> Generator[Database]:
 
 def test_client(db: Database, root: Path) -> None:
     (root / "dem.tif").write_bytes(fixture())
+    (root / "sea.geojson").write_bytes(b'{"features":[]}')
     maps = Maps(db, Hosted("reader"), Files(root))
 
     class Handler(BaseHTTPRequestHandler):
@@ -135,6 +139,25 @@ def test_client(db: Database, root: Path) -> None:
             thread.join()
 
 
+def check_removal(db: Database, root: Path) -> None:
+    maps = Maps(db, Hosted("reader"), Files(root))
+    parent, child = MapId(UUID(int=1)), MapId(UUID(int=2))
+    current = find(maps, parent)
+    assert current and current.navigation.regions[0].child
+    with db.transaction(force_rollback=True):
+        delete_map(maps, child)
+        saved = find(maps, parent)
+        assert saved and saved.version == current.version + 1
+        assert saved.navigation.version == current.navigation.version + 1
+        assert saved.navigation.regions[0].child is None
+        assert find(maps, child) is None
+    with db.transaction(force_rollback=True):
+        delete_map(maps, parent)
+        assert find(maps, parent) is None
+        assert find(maps, child) is not None
+
+
 if __name__ == "__main__":
     with database() as connection, TemporaryDirectory() as directory:
         test_client(connection, Path(directory))
+        check_removal(connection, Path(directory))

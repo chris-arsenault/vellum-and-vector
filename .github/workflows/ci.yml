@@ -26,8 +26,10 @@ jobs:
       - run: python -m pip install uv==0.13.9
       - uses: actions/cache@v5
         with:
-          path: python/native/target/release
-          key: atlas-native-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('python/native/Cargo.*', 'python/native/src/**', 'crates/atlas-raster/**', 'crates/atlas-hpc/**', 'crates/atlas-chance/**', 'crates/atlas-map/**', 'crates/atlas-catalogue/**', 'Cargo.toml') }}
+          path: |
+            python/native/target/release
+            python/native/target/x86_64-unknown-linux-gnu/release
+          key: atlas-native-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('python/uv.lock', 'python/tools/build-wheel.sh', 'python/native/Cargo.*', 'python/native/src/**', 'crates/atlas-spatial/**', 'crates/atlas-raster/**', 'crates/atlas-hpc/**', 'crates/atlas-chance/**', 'crates/atlas-map/**', 'crates/atlas-catalogue/**', 'Cargo.toml') }}
       - run: make check-python
       - run: bash python/tools/check-wheel.sh
       - uses: pnpm/action-setup@v4

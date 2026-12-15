@@ -36,8 +36,7 @@ test-architecture:
 
 native-wheel:
 	cd python && uv sync --locked
-	cd python && uv run --no-sync maturin build --manifest-path native/Cargo.toml --locked --release -i .venv/bin/python
-	cd python && uv pip install --no-deps --reinstall native/target/wheels/atlas_native-*.whl
+	bash python/tools/build-wheel.sh
 
 check-python: native-wheel
 	cargo +$(NATIVE_RUST_TOOLCHAIN) fmt --manifest-path python/native/Cargo.toml --check

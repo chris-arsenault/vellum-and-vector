@@ -163,17 +163,15 @@ dependencies = [
  "atlas-catalogue",
  "atlas-map",
  "atlas-raster",
+ "atlas-spatial",
  "bytes",
  "ciborium",
- "geos",
  "percent-encoding",
  "postgres",
- "rstar",
  "rusqlite",
  "serde",
  "serde_json",
  "uuid",
- "yoke",
 ]
 
 [[package]]
@@ -275,6 +273,16 @@ name = "atlas-raster"
 version = "0.1.0"
 dependencies = [
  "tiff",
+]
+
+[[package]]
+name = "atlas-spatial"
+version = "0.1.0"
+dependencies = [
+ "atlas-map",
+ "geos",
+ "rstar",
+ "yoke",
 ]
 
 [[package]]

@@ -17,6 +17,8 @@ from atlas.gis.database import Maps
 from atlas.gis.description import describe
 from atlas.gis.inspection import Inspect, inspect
 from atlas.gis.library import NAVIGATION, library, navigation
+from atlas.gis.navigation import Commit, commit
+from atlas.gis.regions import Choices, Draw, select
 from atlas.gis.registry import Registry, registry
 
 COMMAND = TypeAdapter(
@@ -101,7 +103,12 @@ def dispatch(maps: Maps, path: str, body: bytes) -> bytes:
         case "/api/maps/library":
             return cbor2.dumps(library(maps, body))
         case "/api/maps/navigation":
-            return cbor2.dumps(navigation(maps, decode_cbor(body, NAVIGATION).args[0]))
+            operation = decode_cbor(body, NAVIGATION)
+            if isinstance(operation, (Choices, Draw)):
+                return cbor2.dumps(select(maps, *operation.args))
+            if isinstance(operation, Commit):
+                return cbor2.dumps(commit(maps, *operation.args))
+            return cbor2.dumps(navigation(maps, operation.args[0]))
         case _:
             raise LookupError("Unknown map operation")
 

@@ -1,6 +1,7 @@
+import json
+from datetime import UTC, datetime
 from typing import Annotated, Final, Literal
 
-import cbor2
 from pydantic import BeforeValidator, Field, JsonValue, TypeAdapter
 
 from atlas.contracts import (
@@ -11,14 +12,14 @@ from atlas.contracts import (
     arguments,
     decode_cbor,
     identifier,
+    optional,
 )
-from atlas.gis.database import NIL, PAGE, Hosted, Maps, Record, first
+from atlas.gis.database import NIL, PAGE, Hosted, Maps, Record, first, lock
+from atlas.gis.description import describe
+from atlas.gis.navigation import Commit, State, validate
+from atlas.gis.regions import Choices, Draw
 
 type Identity = Annotated[MapId, BeforeValidator(identifier)]
-
-
-def optional(value: object) -> object:
-    return None if value is cbor2.undefined else value
 
 
 class ListMaps(Contract):
@@ -41,20 +42,28 @@ class Navigation(ReferenceRead):
     method: Literal["read"]
 
 
-LIBRARY = TypeAdapter(Annotated[ListMaps | FindMap | Related, Field(discriminator="method")])
-NAVIGATION = TypeAdapter(Navigation)
+class SaveRequest(Contract):
+    reference: MapRef
+    expected_version: int | None = Field(ge=0)
+    navigation: State
+    settings: Record
+
+
+class Save(Contract):
+    method: Literal["save"]
+    args: Annotated[tuple[SaveRequest], BeforeValidator(arguments)]
+
+
+LIBRARY = TypeAdapter(Annotated[ListMaps | FindMap | Related | Save, Field(discriminator="method")])
+NAVIGATION = TypeAdapter(
+    Annotated[Navigation | Commit | Choices | Draw, Field(discriminator="method")]
+)
 
 
 class ViewFormat(Contract):
     kind: Literal["view"]
     semantics: Literal["map-owned-navigation"]
     revision: int
-
-
-class State(Contract):
-    version: int = 0
-    regions: list[Record] = Field(default_factory=list[Record])
-    views: list[Record] = Field(default_factory=list[Record])
 
 
 class Summary(Contract):
@@ -167,6 +176,8 @@ def library(maps: Maps, payload: bytes) -> Record | None:
                 exclude_unset=False,
                 exclude={"problem"} if saved.problem is None else set(),
             )
+        case Save():
+            return save(maps, call.args[0])
         case Related():
             return related(maps, call.args[0])
 
@@ -179,3 +190,78 @@ def navigation(maps: Maps, ref: MapRef) -> Record:
     saved = find(maps, ref.map_id)
     state = saved.navigation if saved and saved.reference == ref else State()
     return state.model_dump(mode="json")
+
+
+def store(maps: Maps, doc: Document) -> Record:
+    wire: Record = doc.model_dump(mode="json", exclude={"problem"})
+    data = {
+        **wire,
+        "_atlasFormat": ViewFormat(
+            kind="view", semantics="map-owned-navigation", revision=1
+        ).model_dump(),
+    }
+    maps.db.execute(
+        """INSERT INTO map.saved VALUES(%s,%s,%s,%s::jsonb)
+        ON CONFLICT(map_id) DO UPDATE SET revision=excluded.revision,
+        version=excluded.version,data=excluded.data""",
+        (doc.reference.map_id, doc.reference.revision, doc.version, json.dumps(data)),
+    )
+    return wire
+
+
+def save(maps: Maps, request: SaveRequest) -> Record:
+    ref = request.reference
+    maps.require(ref.map_id)
+    with maps.db.transaction():
+        lock(maps, ref.map_id)
+        previous = maps.db.execute(
+            "SELECT version FROM map.saved WHERE map_id=%s FOR UPDATE", (ref.map_id,)
+        ).fetchone()
+        if (previous[0] if previous else None) != (request.expected_version or None):
+            raise ValueError("The saved map changed. Reopen it before saving")
+        descriptor = describe(maps, ref)
+        name = descriptor["name"]
+        if descriptor["state"] != "complete" or not isinstance(name, str):
+            raise ValueError("Complete the map before saving it")
+        validate(maps, ref, request.navigation, json.dumps(descriptor))
+        doc = Document(
+            reference=ref,
+            name=name,
+            saved_at=datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+            version=(request.expected_version or 0) + 1,
+            navigation=request.navigation,
+            settings=request.settings,
+        )
+        result = store(maps, doc)
+        maps.db.execute(
+            "UPDATE map.revisions SET updated_at=now() WHERE map_id=%s AND revision=%s",
+            (ref.map_id, ref.revision),
+        )
+        return result
+
+
+def delete_map(maps: Maps, map_id: MapId) -> None:
+    """Drop the chosen geography. Pinned descendants remain independently openable."""
+    maps.require(map_id)
+    with maps.db.transaction():
+        lock(maps, map_id)
+        for row in maps.records(
+            """SELECT data FROM map.saved WHERE map_id<>%s
+            AND data->'navigation'->'regions' @> jsonb_build_array(jsonb_build_object(
+            'child',jsonb_build_object('mapId',%s::uuid))) ORDER BY map_id FOR UPDATE""",
+            map_id,
+            map_id,
+        ):
+            doc = Document.model_validate(row)
+            maps.require(doc.reference.map_id)
+            regions = [
+                r.model_copy(update={"child": None}) if r.child and r.child.map_id == map_id else r
+                for r in doc.navigation.regions
+            ]
+            state = State(
+                version=doc.navigation.version + 1, regions=regions, views=doc.navigation.views
+            )
+            store(maps, doc.model_copy(update={"version": doc.version + 1, "navigation": state}))
+        maps.db.execute("DELETE FROM map.saved WHERE map_id=%s", (map_id,))
+        maps.db.execute("DELETE FROM map.heads WHERE map_id=%s", (map_id,))
+        maps.db.execute("DELETE FROM map.revisions WHERE map_id=%s", (map_id,))

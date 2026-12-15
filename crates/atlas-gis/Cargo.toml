@@ -13,9 +13,7 @@ ciborium = "0.2"
 percent-encoding = "2"
 uuid = { version = "1", features = ["v4"] }
 rusqlite = { version = "0.37", features = ["bundled"] }
-geos = { version = "11", features = ["v3_11_0", "static"] }
-yoke = { version = "0.8", features = ["derive"] }
-rstar = "0.14"
+atlas-spatial.workspace = true
 atlas-raster.workspace = true
 
 postgres = { version = "0.19", features = ["with-serde_json-1", "with-uuid-1"] }

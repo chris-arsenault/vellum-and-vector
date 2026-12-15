@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/atlas-raster", "crates/atlas-hpc", "crates/atlas-chance", "crates/atlas-map", "crates/atlas-gis", "crates/atlas-publication", "crates/atlas-generation-v2", "crates/atlas-host", "crates/atlas-names", "crates/atlas-materials", "crates/atlas-catalogue"]
+members = ["crates/atlas-spatial", "crates/atlas-raster", "crates/atlas-hpc", "crates/atlas-chance", "crates/atlas-map", "crates/atlas-gis", "crates/atlas-publication", "crates/atlas-generation-v2", "crates/atlas-host", "crates/atlas-names", "crates/atlas-materials", "crates/atlas-catalogue"]
 resolver = "2"
 
 [workspace.package]
@@ -8,6 +8,7 @@ edition = "2021"
 publish = false
 
 [workspace.dependencies]
+atlas-spatial = { path = "crates/atlas-spatial" }
 atlas-raster = { path = "crates/atlas-raster" }
 allocation-counter = "0.8.1"
 atlas-hpc = { path = "crates/atlas-hpc" }

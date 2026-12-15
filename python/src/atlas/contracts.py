@@ -85,3 +85,7 @@ def decode_cbor[T](payload: bytes, contract: TypeAdapter[T]) -> T:
 
 def decode_json[T](payload: bytes, contract: TypeAdapter[T]) -> T:
     return contract.validate_json(payload, by_alias=True, by_name=False)
+
+
+def optional(value: object) -> object:
+    return None if value is cbor2.undefined else value

@@ -17,6 +17,7 @@ dev = [
     "maturin>=1.9,<2",
     "basedpyright>=1.40.2",
     "boto3-stubs-lite[s3]>=1.40,<2",
+    "ziglang==0.15.2 ; sys_platform == 'linux'",
 ]
 
 [build-system]

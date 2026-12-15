@@ -70,3 +70,9 @@ def page(items: list[Record]) -> Record:
         "items": list[JsonValue](items[:PAGE]),
         "next": items[PAGE - 1]["id"] if len(items) > PAGE else None,
     }
+
+
+def lock(maps: Maps, identity: MapId) -> None:
+    # Shared with PostgresMaps::lock while Rust still publishes to the same database.
+    key = int.from_bytes(identity.bytes[:8], "big", signed=True)
+    maps.db.execute("SELECT pg_advisory_xact_lock(%s::bigint)", (key,))

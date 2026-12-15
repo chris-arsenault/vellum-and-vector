@@ -22,7 +22,7 @@ mod settlements;
 use crate::native_map_geometry::NativeMapGeometry;
 use crate::sql::{column, Database};
 pub use access::MapAccess;
-use atlas_map::{Bounds, Id, MapDescriptor, MapRef, MapSpace};
+use atlas_map::{Id, MapDescriptor, MapRef, MapSpace};
 pub use interactions::{InspectionRequest, SelectionRequest};
 pub use inventory::MapEntry;
 pub use library::{RelatedMaps, SaveRequest, SavedMap, SavedMapDocument};
@@ -36,10 +36,7 @@ pub use registry_query::RegistryQuery;
 pub use settlements::Settlement;
 use std::{io, rc::Rc};
 
-pub struct EncodedGeometry {
-    pub bytes: Vec<u8>,
-    pub bounds: Bounds,
-}
+pub use atlas_spatial::EncodedGeometry;
 #[derive(Clone)]
 pub struct MapStore {
     db: Rc<Database>,

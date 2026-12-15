@@ -29,7 +29,7 @@ INSERT INTO map.history SELECT map_id,revision,md5('event')::uuid,jsonb_build_ob
 INSERT INTO map.entities SELECT map_id,revision,md5('event')::uuid,jsonb_build_object(
  'id',md5('event')::uuid,'name','Otter','kind','town','places',NULL,'people',20) FROM map.revisions;
 
-INSERT INTO map.assets SELECT map_id,revision,'elevation','image/tiff','dem.tif',1194,true FROM map.revisions;
+INSERT INTO map.assets SELECT map_id,revision,'elevation','image/tiff','dem.tif',1194,false FROM map.revisions;
 INSERT INTO map.layers SELECT map_id,revision,1,'raster:height',primary_space_id,'Height',bounds,'{}',0,
  'elevation','image/tiff',16,16,0.625,'{}',ARRAY[1],ARRAY['Height'],true,NULL,'{}','{}','{}' FROM map.revisions;
 INSERT INTO map.bands SELECT map_id,revision,1,0,'value','Height','m','m',1,NULL,0,255 FROM map.revisions;
@@ -53,3 +53,4 @@ SELECT map_id,revision,md5('stairs')::uuid,primary_space_id,'vector:structures',
 INSERT INTO map.features(map_id,revision,id,space_id,layer_id,type_id,kind,name,origin,map_only,geometry,attributes,catalog,causes)
 SELECT map_id,revision,md5('cave')::uuid,primary_space_id,'vector:caves','cave','cave','Grotto',
  'authored',true,ST_Point(6,5),'{}','{"values":{}}','{}' FROM map.revisions WHERE name='Island 1';
+INSERT INTO map.assets SELECT map_id,revision,'ocean','application/geo+json','sea.geojson',15,true FROM map.revisions;

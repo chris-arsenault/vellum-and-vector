@@ -81,7 +81,7 @@ test("reads source bytes, ranges, illustrations and export through public map st
   expect((await fetch(url, { method: "HEAD" })).headers.get("content-length")).toBe("1194");
   const image = await reader.asset(reference, "elevation");
   expect(image.bytes.byteLength).toBe(1194);
-  expect((await reader.illustration(reference))[0].mediaType).toBe("image/tiff");
+  expect((await reader.illustration(reference))[0].mediaType).toBe("application/geo+json");
   const exported = await reader.export(reference, "geojson");
   expect(JSON.parse(new TextDecoder().decode(exported.bytes)).features).toHaveLength(259);
 });
@@ -134,4 +134,116 @@ test("an interior reads its place and connections from published parent geograph
   const candidates = await reader.connections(child, steps.id);
   expect(candidates[0].mapId).toBe(reference.mapId);
   expect(candidates[0].label).toContain("Grotto");
+});
+
+test("keeps region topology, child references, views and version conflicts through a save", async () => {
+  const library = httpMapLibrary(base);
+  const navigation = httpMapNavigation(base);
+  const { primarySpaceId: spaceId } = await httpMapReader(base).open(reference);
+  const initial = await navigation.read(reference);
+  const outline = await navigation.commit(reference, initial, {
+    kind: "putRegion",
+    data: {
+      id: "shore",
+      name: "Shore",
+      spaceId,
+      parentId: null,
+      child: null,
+      geometry: {
+        type: "Polygon",
+        coordinates: [
+          [
+            [1, 1],
+            [6, 1],
+            [6, 6],
+            [1, 6],
+            [1, 1],
+          ],
+        ],
+      },
+    },
+  });
+  await expect(
+    navigation.commit(reference, outline, {
+      kind: "putRegion",
+      data: { ...outline.regions[0], id: "overlap" },
+    })
+  ).rejects.toThrow();
+  const focused = await navigation.commit(reference, outline, {
+    kind: "putView",
+    data: { id: "dock", name: "Dock", regionId: "shore", settings: { zoom: 5 } },
+  });
+  await expect(
+    navigation.commit(reference, focused, { kind: "removeRegion", data: "shore" })
+  ).rejects.toThrow();
+  const [child] = (await library.related(reference)).children;
+  const denied = { ...child, mapId: child.mapId.slice(0, -1) + "3" };
+  await expect(
+    navigation.commit(reference, focused, {
+      kind: "attachChild",
+      data: { region_id: "shore", child: denied },
+    })
+  ).rejects.toThrow(/denied/);
+  const attached = await navigation.commit(reference, focused, {
+    kind: "attachChild",
+    data: { region_id: "shore", child },
+  });
+  const request = {
+    reference,
+    expectedVersion: 0,
+    navigation: attached,
+    settings: { visible: true },
+  };
+  await expect(library.save({ ...request, reference: denied })).rejects.toThrow(/denied/);
+  const stored = await library.save(request);
+  expect(stored.version).toBe(1);
+  await expect(library.save(request)).rejects.toThrow();
+  expect(await library.open(reference.mapId)).toEqual(stored);
+  expect(await navigation.read(reference)).toEqual(attached);
+});
+
+test("snaps a drawing and locates an existing region", async () => {
+  const map = await httpMapReader(base).open(reference);
+  const nav = httpMapNavigation(base);
+  const initial = { version: 0, regions: [], views: [] };
+  const query = {
+    spaceId: map.primarySpaceId,
+    parentId: null,
+    editingId: null,
+    position: null,
+    viewport: map.bounds,
+    cuts: [],
+  };
+  const result = await nav.draw(reference, initial, {
+    query,
+    geometry: {
+      type: "Polygon",
+      coordinates: [
+        [
+          [1, 1],
+          [6, 1],
+          [6, 6],
+          [1, 6],
+          [1, 1],
+        ],
+      ],
+    },
+    tolerance: 0.1,
+  });
+  const region = {
+    ...result.candidate!,
+    id: "region",
+    spaceId: query.spaceId,
+    parentId: null,
+    child: null,
+  };
+  expect(
+    (
+      await nav.choices(
+        reference,
+        { ...initial, regions: [region] },
+        { ...query, position: [4, 4] }
+      )
+    ).childId
+  ).toBe("region");
 });

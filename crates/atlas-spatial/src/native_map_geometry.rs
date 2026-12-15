@@ -1,4 +1,4 @@
-use crate::{geometry::NativeGeos, map_store::EncodedGeometry};
+use crate::{geometry::NativeGeos, EncodedGeometry};
 use atlas_map::{spatial::SpatialKernel, Geometry};
 use geos::{Geom, Geometry as Native};
 use std::io;

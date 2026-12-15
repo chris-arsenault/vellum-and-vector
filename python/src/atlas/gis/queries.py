@@ -5,9 +5,8 @@ from uuid import UUID
 
 from pydantic import BeforeValidator, Field
 
-from atlas.contracts import Contract, MapRef, arguments, identifier
+from atlas.contracts import Contract, MapRef, arguments, identifier, optional
 from atlas.gis.database import NIL, PAGE, RECORD, Maps, Record, first, page
-from atlas.gis.library import optional
 
 type Identity = Annotated[UUID, BeforeValidator(identifier)]
 type Position = Annotated[list[float], Field(min_length=2, max_length=3)]
