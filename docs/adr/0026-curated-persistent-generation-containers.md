@@ -1,5 +1,9 @@
 # ADR 0026: Curated persistent containers and range-readable pack storage for generation products
 
+[ADR 0033](0033-server-execution.md) replaces the browser storage adapter and
+host assignments below. Python supplies LAN file and hosted S3 range reads
+to the Rust pack readers. The container formats remain in use.
+
 **Status:** Accepted  
 **Date:** 2026-12-10  
 **Governs:** Generation (`atlas-generation-v2`), Host storage (`atlas-host`)

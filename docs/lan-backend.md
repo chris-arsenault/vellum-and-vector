@@ -1,9 +1,9 @@
 # LAN backend
 
-The backend runs the Python hosts and shared Rust extension and stores both completed generation inputs
-and published maps on TrueNAS. The browser reads published GIS products through the
-HTTP facade. The same service serves the backend-mode frontend, so other home devices
-open `http://<private-TrueNAS-name>:4123/` without a separate frontend origin.
+The Python LAN service serves the editor and its HTTP API on one origin.
+It uses the shared Rust extension for computation and stores published
+maps and private generation inputs on TrueNAS. Open
+`http://<private-TrueNAS-name>:4123/` from another device on the LAN.
 
 The Compose `database` service uses the custom image in `database/`, based on
 PostgreSQL 18 with PostGIS. Its first-start initializer creates `vellum_maps` with
@@ -61,13 +61,13 @@ later refinement. Scratch is disposable. Stopping the service ends in-flight wor
 completed published stage revisions remain available. Presentation and navigation
 preferences save automatically.
 
-The saved-map dialog also lists the server's generation jobs. Another device can open
-the same job to see progress, cancel it, or open its completed map. This list lasts for
-the server process; it is not a saved execution queue.
+Use **Server maps** to open published maps from another device. Interactive
+candidates live in the running LAN process. The hosted job queue and its
+progress banner belong to the hosted deployment.
 
-For local database-only development, `compose.database.yaml` supplies an isolated PostGIS
-instance. `make test-postgis` uses its own temporary testcontainer instead. Neither command
-contacts the TrueNAS database.
+For local database development, `compose.database.yaml` supplies an isolated
+PostGIS instance. `make test-postgis` starts its own disposable PostGIS
+container on loopback. Neither command contacts the TrueNAS database.
 
 ## Agent authoring over MCP
 

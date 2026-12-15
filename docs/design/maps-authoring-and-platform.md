@@ -15,7 +15,8 @@ Read these first. This file adds only what none of them holds.
 
 | Document | What it holds |
 | --- | --- |
-| [ADR 0015](../adr/0015-finished-maps-and-execution-hosts.md) | A finished map is a GIS product; browser or LAN host; the surface raster mechanism; checkpoints; deletion |
+| [ADR 0015](../adr/0015-finished-maps-and-execution-hosts.md) | Finished maps, surface rasters, checkpoints and deletion |
+| [ADR 0033](../adr/0033-server-execution.md) | Hosted and LAN execution, Python GIS and native Rust operations |
 | [ADR 0016](../adr/0016-real-scale-maps.md) | Real-scale kinds; hexes built from triangles; free shapes; authoring on the 2D map |
 | [ADR 0017](../adr/0017-gis-native-storage-and-rust-native-data.md) | Identities, map rows, feature columns, rasters, generation records, capture, previews, town state |
 | [ADR 0019](../adr/0019-authored-maps.md) | Authored maps: blank ocean, coasts, the height raster, one command set, placeable kinds |
@@ -35,18 +36,16 @@ and UI tests on small supplied maps.
   are preserved at commit `4ed62500` ([ADR 0021](../adr/0021-historical-generator-removed.md)).
 - **True sizes and the map key.** Built. Never judged on a generated map.
 - **Editing on real-scale maps** (the switch at the first edit, creator layers, undo,
-  junctions). Built, reviewed in code and tested. The PostGIS side of the edit store
-  compiles and has never had an integration run.
+  junctions). The browser scenarios and GIS integration checks exercise the Python
+  editing service against disposable PostGIS.
 - **Land and cave tools.** Built and tested on a supplied map. Never tried on a generated
   map, which is where their two examples live: moving a generated river, and a drawn cave
   wall that shows the rock it cuts.
 - **Town tools.** Built and tested. No building art is shipped.
 - **Structure maps and interior tools.** Built and tested, including save and reload.
-- **Authored maps and their editor.** Built, with unit tests. The editor has never been
-  opened in a browser. No test clicks through the mounted editor. Its looks were reasoned
-  about and never viewed. Terrain editing in the pure-browser mode is not confirmed.
-  Whether the authored terrain raster reaches the viewer through publication was an
-  assumption that no note records as checked.
+- **Authored maps and their editor.** The HTTP integration tests create and reopen
+  authored maps, edit terrain and exercise undo. A visual review of the authored-map
+  editor remains a separate task.
 - **The agent (MCP) server.** Built. Its tests run against a stand-in backend. It has
   never run against a live backend.
 - **The surface raster reconstruction.** Built, in normal publication on both hosts,
@@ -55,8 +54,8 @@ and UI tests on small supplied maps.
   was to close the work has no recorded result.
 - **Overlays for rock and people.** Recorded as built in a commit message. The code was
   not checked for this file.
-- **Browser suite.** After the 2026-11-30 clean slate, ten of twelve scenarios in four
-  files fail. Shared CI does not run browser scenarios.
+- **Browser suite.** [Browser scenarios](../../frontend/tests/README.md) use
+  supplied maps published by Python to disposable PostGIS.
 
 ## Real-scale map kinds and how they are drawn
 
@@ -178,8 +177,7 @@ and new shapes touch, and stores an undo step holding the before and after. A co
 edits above zero is the switch: from then on publication refuses to replace the map and
 Regenerate is disabled. A regeneration that finishes while the map is being edited does
 not replace it. An edit must name the map's current revision, so a client holding an old
-revision cannot overwrite newer work. In the browser, Save replaces the saved copy of
-every authored map it copies.
+revision cannot overwrite newer work. The server commits edits to the map.
 
 **Creator layers.** A creator makes named collections, such as "GM secrets" or "Phase two
 of the castle". Each can be shown or hidden per viewer and locked for everyone. One layer
@@ -249,8 +247,8 @@ crossings makes them read their junctions again.
 - The outside context shown inside is the parent's record of the building, the average of
   each magic system's published coverage under the footprint, and the magic features
   near it.
-- Saving a ground map keeps its floor maps, and the reverse. In the browser a new or
-  edited floor prompts a Save.
+- The server stores floor maps with a reference to the ground map and its revision.
+  Opening the same building again returns its existing floor map.
 - Editing reads and marks the space being edited: the surface, an underground level or a
   floor.
 
@@ -322,20 +320,10 @@ documents leave out:
 - **Editor.** Toolbar groups; a browser of kinds with search, categories and favourites;
   one undo across terrain and shapes; the New map dialog. A city map adds a "Streets &
   parcels" group: street with a class, building with a use, plot, and address search.
-- **Where terrain edits are handled.** Terrain commands sit in the application layer
-  beside the structure-map calls, because the GIS store must not depend on generation and
-  writing the raster needed generation's codec. On 2026-11-30 the catalogue of feature
-  kinds, the feature records and the raster writer moved into their own crate,
-  `atlas-publication`, which depends on the map contracts only. The authored-terrain
-  codec still sits in the v1 generation crate. It depends only on that raster writer and
-  reads no generation state.
-
-### What went wrong and why
-
-- **Terrain undo is lost on restart.** Shape edits store their undo steps with the map.
-  Terrain edits keep theirs in a separate list in memory, so a restart of the host
-  forgets them. The design was to keep terrain steps in the same stored step table, each
-  holding the rectangle of heights from before the edit. That is not built.
+- **Terrain editing.** `atlas.gis.painting` reads the published raster and coast
+  polygons, calls the Rust terrain codec through `atlas_native` and writes the
+  replacement raster. It stores the undo patch in `map.terrain_history` alongside
+  the revision. Terrain editing requires no private generation inputs.
 
 ### What the design chose not to build
 
@@ -349,8 +337,6 @@ documents leave out:
 
 - **Generation on an authored map.** Later work, when generation joins authoring
   (ADR 0019).
-- **Terrain editing in the pure-browser mode.** Designed to work through the same file
-  boundary as the LAN host. Not recorded as built or tested.
 - **Multi-user editing and image overlays.** Later work (ADR 0019).
 
 ### Refining an authored map
@@ -368,9 +354,9 @@ requirements, which remain future scope beyond authoring.
 
 ### How it works now
 
-- Shape edits are one command family, handled by the GIS store. Terrain edits are a
-  second family, handled by the application layer. An edit that touches both a coast and
-  the terrain applies as one step.
+- `atlas.gis.editing` routes vector, terrain and structure commands from the
+  editor and MCP clients. A coast edit and the resulting terrain update share
+  a transaction.
 - The agent server is a separate small program that an agent starts. It turns each tool
   call into the same backend map call the editor makes, and keeps no state of its own.
 - The list of placeable kinds an agent sees is read from the catalogue of feature kinds,
@@ -381,7 +367,7 @@ requirements, which remain future scope beyond authoring.
 
 - A shape edit stores a step with its before and after, in the map's store. Steps survive
   a restart.
-- A terrain edit stores its step in memory only (see [Authored maps](#authored-maps)).
+- Terrain undo and redo read the patches stored in PostGIS (see [Authored maps](#authored-maps)).
 - The editor shows one undo and redo across both.
 - Undoing the first cave wall closes the underground space it opened; redo reopens it and
   marks its hexes again.
@@ -535,15 +521,14 @@ publication.
 
 ### How it works now
 
-- **One crate for what every generator hands over.** Since 2026-11-30 `atlas-publication`
-  holds the catalogue of feature kinds and layer styles, the feature records, the raster
-  writer with the paged arrays it writes through, lineage and the map type with its hex
-  sizes. It depends on the map contracts only (AGENTS.md). Extraction of features from
-  v1's numerical state stays in the v1 generation crate. ADR 0015 and ADR 0019 still
-  describe the earlier arrangement.
+- **Publication.** `atlas-publication` holds the catalogue of feature kinds and
+  layer styles, feature records, the raster writer, lineage and hex sizes.
+  `atlas.generation.publication` passes generated batches and assets to
+  `atlas.gis.publication`, which also publishes authored maps.
 - **Creating a child map** crops each of the parent's raster files once. It does not
   sample every channel again.
-- **The local atlas harness** is Rust. It uses no JavaScript and no GeoJSON.
+- **The local atlas harness** is a Rust HTTP client of the Python LAN service.
+  It reads published GIS records for reports and rendering.
 - **What stays text or JSON by decision.** ADR 0017 lists the text keys it keeps. The
   closed plan adds: magic point keys, fault keys, naming seeds and languages, the
   creator-layer id on a feature, and the place keys a way carries for its ends. A

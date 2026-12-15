@@ -12,8 +12,7 @@ A finished map is a GIS store: vector layers plus one terrain raster that the vi
 (`terrainBands` in `packages/map/src/terrain.ts`: height, coverage, water class, ice, surface
 class, gradients and paint). Presentation, inspection, export and saving read only that store
 ([ADR 0015](0015-finished-maps-and-execution-hosts.md)). Real-scale authoring already rewrites
-vector features through one command path (`atlas-map` `EditCommand`, `atlas-gis` `EditStore`)
-with undo. What was missing is a map that starts without generation and a way to author the
+vector features through one command path with undo. What was missing is a map that starts without generation and a way to author the
 terrain raster.
 
 ## Decision
@@ -34,11 +33,11 @@ that carry height. Every other terrain band (relative height, water class, gradi
 display height) is derived from the height and the coasts when the raster is written.
 Rivers are plain line features and never change height. No other raster is authored.
 
-**One command set.** Vector edits stay `EditCommand` in `atlas-map`/`atlas-gis`. Terrain
-edits are a second command family handled in `atlas-host` beside structure-map calls, because
-writing the raster needs the publication codec in `atlas-generation` that `atlas-gis` must not
-depend on. An edit that touches both a coast and the terrain applies as one undoable step.
-The UI and the MCP server both call that surface; MCP adds no domain logic.
+**One command set.** Under [ADR 0033](0033-server-execution.md), the editor and
+MCP clients submit the same vector and terrain commands to `atlas.gis.editing`.
+Python validates the commands and stores edits in PostGIS. Rust computes
+geometry changes and terrain patches through the native extension. A coast
+edit updates the terrain in the same transaction.
 
 **Places.** Every feature kind in the publication catalogue is placeable. The catalogue is the
 only list of kinds; palettes and the MCP kind listing read it.

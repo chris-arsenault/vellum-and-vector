@@ -3,12 +3,19 @@
 A web atlas for creating fictional worlds for tabletop roleplaying, from continents and
 regions to settlements, caves and interiors. Creators generate geography, refine regions
 into independent maps that share coordinates, and draw real-scale and authored maps by
-hand. Generation and storage run together on the hosted or LAN backend.
+hand. The browser displays and edits maps. The hosted service or a LAN server
+runs generation and stores the maps.
+
+The [Python backend](docs/architecture.md#native-boundary) handles map requests,
+editing and publication. It calls Rust libraries for computation through PyO3.
+Earlier browser-only saves [stay in their original browser profile](docs/using-the-atlas.md#saving-the-library-and-jobs).
 
 ## Quickstart
 
 Use the Node version in `.node-version` and the pnpm version pinned in
-`frontend/package.json`. From the repository root:
+`frontend/package.json`. To run the backend locally, install the
+[server toolchains](docs/development.md#toolchains) and start Docker.
+Run the following from the repository root.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -16,7 +23,9 @@ ATLAS_LOCAL_HOST=127.0.0.1 ATLAS_LOCAL_PORT=44138 make local-up
 pnpm dev
 ```
 
-Vite prints the local URL. The local atlas uses Docker and a Python server with a Rust extension. Vite proxies /api to 127.0.0.1 on port 44138 by default. Set ATLAS_DEV_SERVER to use a different running backend. Check a change with:
+Vite prints the local URL and proxies `/api` to `127.0.0.1:44138`. If you
+already have a running LAN backend, skip `make local-up` and set
+`ATLAS_DEV_SERVER` to its URL before starting Vite. To check a change, run
 
 ```sh
 make ci

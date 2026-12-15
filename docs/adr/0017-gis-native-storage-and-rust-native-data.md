@@ -1,5 +1,9 @@
 # 0017 — GIS-native storage and Rust-native data
 
+[ADR 0033](0033-server-execution.md) supersedes the browser storage and
+Rust service assignments below. Both servers use Python and PostGIS for
+map storage. The typed map records and spatial identity rules still apply.
+
 The owner's 2026-11-19 direction: numbers stay numbers and are not converted to text and
 back; strings and JSON are avoided wherever a schema exists; maps are stored as GIS
 layers, not as JSON documents of layers. These were artefacts of the original TypeScript

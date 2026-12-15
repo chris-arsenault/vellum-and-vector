@@ -1,7 +1,7 @@
 # Product backlog
 
-Planned work that is not built. The product today is a self-contained browser with
-explicit saves and a private LAN backend that retains completed maps automatically.
+The editor uses the hosted or LAN backend for generation and storage.
+[ADR 0033](adr/0033-server-execution.md) defines the execution boundary.
 Real-scale maps and authored maps are edited by hand and by agents over the local MCP
 server; generated World and Region maps are read-only under the
 [current product scope](product-spec.md), and an entry that involves editing them
@@ -77,18 +77,16 @@ The reasons and findings behind platform and authoring entries live in
       art in development and ship it with the app; the product has no tool that
       generates art.
 
-- [ ] **71. Keep terrain undo across a restart and finish labels and properties.**
-      Terrain edits on an authored map undo from a stack held in memory, apart from
-      the stored steps that undo everything else, so they are lost on a restart. Store
-      them with the other steps. Two tools asked for are not recorded as built:
-      labels, and editing a placed feature's properties.
+- [ ] **71. Check terrain undo after restart and finish labels and properties.**
+      The Python GIS service stores terrain patches in PostGIS. Verify undo
+      after restarting the service. Check the remaining work on labels
+      and editing the properties of placed features.
 
-- [ ] **72. Exercise authoring end to end.** Authoring of world, region and city maps
-      passed its unit and store tests and was never used as a whole. Use the
-      authored-map editor in a browser and judge its finish against the rest of the
-      interface. Run the agent server against a live backend. Run the PostGIS edit
-      store against a real database. Confirm terrain authoring in the pure-browser
-      mode, and that an authored terrain raster is published as a generated one is.
+- [ ] **72. Exercise authoring end to end.** Use the authored-map editor for
+      world, region and city maps and judge its finish against the rest of the
+      interface. Run the agent server against a live backend. Check published
+      terrain in the editor. The server integration tests cover terrain editing
+      and undo against disposable PostGIS.
       Add interaction tests for the width handles on a river and for opening the
       underground by drawing a first cave wall.
 
@@ -230,10 +228,6 @@ ADR superseded in full becomes a tombstone.
       through `Band.get` and `Band.set` evict first-in, first-out. Set the flag on
       reads at a cost the resident path does not notice, and compare with
       `make test-perf`.
-- [ ] **23. Send generated records to the catalog as one encoding.** Carry the
-      stored form (value text plus WKB geometry bytes) across the worker port
-      instead of a structured clone, and compare in-progress records, protection
-      and identity against the source in that form.
 - [ ] **24. Count features without a per-commit scan.** Catalog commits recount
       a world's features with a full count on every commit; maintain the count
       with the commit.
@@ -262,7 +256,7 @@ ADR superseded in full becomes a tombstone.
     private data.
   - A Draft world several thousand kilometres across fails natively at river
     publication, where a river's line collapses at the precision it is stored at.
-    The same world publishes in the browser. It was not investigated.
+    The retired browser engine published the same world. The cause was not investigated.
 
 - [ ] **93. Settle the generation data still held as text or JSON.**
       [ADR 0017](adr/0017-gis-native-storage-and-rust-native-data.md) records which
@@ -279,10 +273,6 @@ ADR superseded in full becomes a tombstone.
       `@deferred-authoring` into the standard Playwright run with the editing tools
       they exercise.
 
-- [ ] **100. Run the wasm-bindgen test binaries.** The standalone wasm-bindgen runner's
-      Emscripten test binaries carry duplicate closure exports. Build them so the
-      runner executes and can gate CI.
-
 ## Hosted workspace
 
 - [ ] **26. Add a hosted workspace with agent operations.** Private persistent
@@ -292,19 +282,16 @@ ADR superseded in full becomes a tombstone.
   - Requirements: separate domain logic from the browser implementation;
     preserve geographic identity, representation precedence, authored
     protection, scoped spaces, semantic profiles, completed history and
-    map-only editing. The local browser product stays usable without an
-    account, and nothing uploads automatically.
+    map-only editing. The LAN service keeps its existing access policy.
+    Earlier browser-only data stays in the original browser profile.
   - Owner decisions: hosted job lifetime and save semantics (how Save map and
     named versions appear in hosted mode), paid access and billing scope,
     authorization of any data upload or production cutover, and Fine
     generation.
-  - Boundaries: build on the `SpatialStore` and `ResourceStore` ports with a
-    PostGIS adapter that is its own query implementation, not a SQL
-    translation of SQLite or a second copy of the authoring rules. Use scoped
-    SQL, indexed predicates and bulk transactions, never per-cell RPC or whole
-    `World` rebuilds. Keep binary formats and partition ids identical across
-    OPFS and S3 per [ADR 0026](adr/0026-curated-persistent-generation-containers.md)
-    (`ByteStore` range-readable packs and curated persistent containers), with
+  - Keep the shared Python GIS service and use scoped SQL, indexed predicates
+    and bulk transactions. Avoid per-cell RPC and whole-world rebuilds.
+    Preserve pack formats and partition IDs in LAN files and S3 under
+    [ADR 0026](adr/0026-curated-persistent-generation-containers.md), with
     short-lived scoped resource access and a private bucket.
     Authorize at the service boundary: the shared load balancer validates the
     token issuer and signature, the service checks the token's purpose and
@@ -319,13 +306,13 @@ ADR superseded in full becomes a tombstone.
   - Platform: use the shared Ahara load balancer, VPC, RDS, Cognito and state
     bucket, with no NAT gateway or remote-state reads, and reconcile the
     existing Ahara registrations for this project.
-  - LAN backend work follows ADR 0015
+  - LAN backend work follows [ADR 0033](adr/0033-server-execution.md)
     and stands apart from this item's public hosting and execution recovery
     proposals. For any hosted transition,
     inspect the applied migration history before choosing a transition and
     never rewrite an applied migration.
 
 The [product contract](product-spec.md) supplies the geographic and authoring
-requirements. [ADR 0003](adr/0003-frontend-session.md) defines the execution and
+requirements. [ADR 0033](adr/0033-server-execution.md) defines the execution and
 session boundary, and the [generation guide](generation.md) describes
 the generation processes.

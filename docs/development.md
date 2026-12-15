@@ -5,7 +5,7 @@
 Use the Node version in `.node-version`, the pinned pnpm version in
 `frontend/package.json`, and the
 [Ahara TypeScript standards](https://github.com/chris-arsenault/ahara-standards/blob/main/standards/typescript.md).
-From the repository root:
+Run these commands from the repository root.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -13,12 +13,18 @@ ATLAS_LOCAL_HOST=127.0.0.1 ATLAS_LOCAL_PORT=44138 make local-up
 pnpm dev
 ```
 
-Vite serves the frontend on its printed local URL. The local atlas uses Docker and a native server. Vite proxies /api to 127.0.0.1 on port 44138 by default. Set ATLAS_DEV_SERVER to use a different running backend.
+Vite prints the editor URL and proxies `/api` to `127.0.0.1:44138`.
+Set `ATLAS_DEV_SERVER` to use an existing LAN backend instead.
 
 ## Toolchains
 
-Native development needs a C/C++ toolchain and CMake for bundled GEOS. `make rust-check`
-uses upstream stable Rust and Clippy for the native gates.
+For a local server, use CPython 3.12, uv 0.13.9, stable Rust, a C/C++ compiler,
+CMake for bundled GEOS and Docker for PostGIS. `make local-up` builds the
+Rust command-line client and the Python wheel, then starts the Python LAN
+service. See [local atlas](local-atlas.md#local-services) for ports and storage.
+
+The frontend build needs Node and pnpm. It produces the server-backed editor
+without a WASM build or a browser generation worker.
 
 ## Checks
 
@@ -29,11 +35,15 @@ pnpm --dir frontend exec playwright install chromium
 make test-browser
 ```
 
-The production build is `frontend/dist/` and contains only the server-backed editor and assets.
+The production build writes the editor and assets to `frontend/dist/`.
 
 | Check                                                       | Covers                                                                       |
 | ----------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| `make ci`                                                   | Lint, format, typecheck, unit tests, architecture suite, Rust and Terraform  |
+| `make ci`                                                   | Python, lint, format, typecheck, unit tests, architecture, Rust and Terraform |
+| `make check-python`                                         | Native wheel, Ruff, Pyright, Basedpyright, boundaries, generated contracts and pytest |
+| `make test-postgis`                                         | Map transport, publication and authoring against disposable PostGIS |
+| `make test-python-hosts`                                    | LAN, hosted API, MCP, account isolation and job control |
+| `make test-python-stages`                                   | Hosted stage retries and refinement, LAN drafts and reopening |
 | `pnpm --dir frontend test <file>`                           | One Vitest file: functions, data structures, contracts and publication rules |
 | `cargo +stable test -p atlas-chance -p atlas-generation-v2` | Chance, noise and current-generator processes on explicit inputs             |
 | `make test-rust`                                            | Native explicit-input contracts and compile-fail architecture examples       |
@@ -46,8 +56,8 @@ The unit suite generates no world. The unit test setup, ESLint restricted import
 The [process sampling guide](process-noise.md) covers noise, chance, input conditioning
 and the local comparison gallery.
 
-Checks that need a generated map use the [local atlas](local-atlas.md): the native
-server and its database, with a kept world and regional selections. Run `make local-up`,
+For checks that need generated geography, reuse the kept world and regional
+selections in the [local atlas](local-atlas.md). Run `make local-up`,
 `make local-world`, then `make local-region AT=3000000,1500000 WIDTH=600000 NAME=Interior`.
 
 ## Browser scenarios
@@ -55,11 +65,12 @@ server and its database, with a kept world and regional selections. Run `make lo
 The [browser scenarios](../frontend/tests/README.md) run the built web client against
 the Python application on loopback. Docker supplies a temporary PostGIS database.
 Run `make test-browser` to build the native extension and run the scenarios.
-CI runs the unit, architecture and Rust checks; run browser scenarios locally.
+CI runs the Python, PostGIS, frontend unit, architecture and Rust checks.
+Run browser scenarios locally.
 
 The standard Playwright configuration excludes scenarios tagged `@deferred-authoring`.
 
-Use `BROWSER=firefox pnpm --dir frontend test:browser` to run Firefox. On Linux, the
+Use `BROWSER=firefox make test-browser` to run Firefox. On Linux, the
 command uses headed Firefox under Xvfb because headless Firefox cannot create the WebGL
 context required for raster layers. Install `xvfb` and `xauth` for local Linux runs.
 Chromium and WebKit keep their default headless execution.
@@ -80,9 +91,15 @@ workflow waits for this check before building release artifacts.
   inline checker overrides, bypassed validation and forbidden imports.
 - Pydantic validates incoming JSON and decoded CBOR separately. The tests
   include malformed messages and programs that must fail static checking.
-- `make contracts` updates TypeScript. Python owns the argument tuples for
-  all map reader methods and the new-map and terrain editing types. The generated
-  reader types check the shared Rust `MapRef` in both directions. The Python check fails on stale output.
+- `make contracts` regenerates the TypeScript contracts. For map reads, new maps
+  and terrain edits, change the Pydantic models and run the generator in
+  `python/tools/contracts.py` through that target. The generated reader types
+  check the shared Rust `MapRef` in both directions. `make check-python` rejects
+  stale Python-generated contracts and a stale Rust process catalogue.
+- The Rust exporter in `crates/atlas-host/src/bin/export_contracts.rs` generates
+  the map, vector editing, structure, geography and catalogue declarations.
+  Keep native binding signatures in `python/native/atlas_native.pyi` in sync
+  with the PyO3 functions.
 
 ### Native operations
 
@@ -111,13 +128,15 @@ uv run --no-sync python tools/grid.py
 
 ### Published map protocol
 
-`make test-python-gis` starts a disposable loopback PostGIS database and
-loads published tables and fixtures without generation storage. It uses the
-existing TypeScript facades over HTTP. The Python service handles raw CBOR
-directly so the test exercises the same bytes a LAN or Lambda adapter receives.
-The test host injects a fixture subject. `make test-python-hosts` exercises the
-LAN client, hosted gateway, MCP tools, private workspace and job control with
-a disposable PostGIS instance. It does not contact a hosted atlas.
+`make test-postgis` runs `make test-python-gis` against disposable PostGIS
+on loopback. The TypeScript clients send CBOR over HTTP to a Python service
+with a fixture identity. The checks cover versioned saves, publication,
+interrupted writers, job ownership, raster access and edit history.
+The GIS checks and browser scenarios share supplied maps for placement,
+feature spacing, floor connections and undo. Neither suite generates a world.
+
+`make test-python-hosts` exercises the LAN client, hosted gateway, MCP tools,
+private workspace and job control with a disposable PostGIS instance. It does not contact a hosted atlas.
 
 `make build-hosts` uses uv, the locked Zig package and zip on Linux. Run
 `bash python/tools/check-package.sh` to exercise both Lambda handlers and
@@ -137,11 +156,8 @@ hexes. The test checks parent revision links at hydrology and the final
 publication, then checks that the street manifest contains all 43 owners.
 It reports opening, computation and publication times separately.
 
+### Process catalogue
+
 Edit the ordered process catalogue in `python/src/atlas/generation/processes.py`.
 Run `cd python && uv run --no-sync python -m tools.processes` to regenerate
 the Rust projection used by native kernels. The Python check rejects drift.
-
-The PostGIS checks exercise versioned saves, incremental publication, stale
-and interrupted writers, job ownership, raster access and edit history.
-The GIS checks and browser scenarios share supplied maps for placement, feature
-spacing, floor connections and undo. Neither suite generates a world.

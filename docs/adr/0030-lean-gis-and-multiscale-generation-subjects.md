@@ -1,5 +1,9 @@
 # 0030 — Lean finished-map GIS and multiscale generation subjects in ByteStore
 
+[ADR 0033](0033-server-execution.md) replaces the GIS implementation named
+below. Python owns PostGIS storage and queries. The lean published map
+contract still applies.
+
 - Status: Accepted. [ADR 0031](0031-library-owned-scale-resolution.md) replaces the record
   roles named here (`Influence`, `DistributionRole`, `parent_baked`) and the runner
   (`refine_subjects`); the lean GIS contract, `SubjectSet<D>` storage, organizers, shapers

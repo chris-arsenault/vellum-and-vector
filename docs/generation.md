@@ -13,9 +13,11 @@ owner's inputs, outputs and controls. The
 [strategy catalogue](design/generation-v2/strategies.dataset.json) records how it works
 at each map scale. The
 [product catalogue](design/generation-v2/numerical-representation.dataset.json) records
-units, representation, spatial access and revision semantics. Python selects the implemented
-strategies from the process catalogue. Rows marked **In development** describe work to come. Read
-rows with `sulion dataset read <path>`.
+units, representation, spatial access and revision semantics. These datasets are
+design references. Read rows with `sulion dataset read <path>`. Rows marked
+**In development** describe work to come. The running generator uses the
+implemented catalogue in `python/src/atlas/generation/processes.py`.
+[Regenerate its Rust projection](development.md#process-catalogue) after edits.
 
 ## Process ownership
 
@@ -908,10 +910,10 @@ starts from the map's current geology and reruns the affected owners. Drawing a 
 anchor changes terrain within its radius. Redrawing a ridge revises both the landform
 and the terrain it supports. The editor publishes each change as the map's next revision
 and redraws the open map in place; undoing a change publishes the checkpoint before it.
-The native harness can also hold unpublished candidates and accept one. Publication
-writes the effective features and terrain raster to GIS through the same finished-map
-contract in the browser and backend. The host retains the generator checkpoint
-separately for later authoring.
+The local atlas client can keep candidates unpublished in the LAN workspace
+and accept one later. The Python publisher writes the effective features and
+terrain raster to the same finished-map format on both servers. The host retains
+the generator checkpoint separately for later authoring.
 
 A regional candidate captures the selected parent revision and polygon. It inherits
 identifiable features, adds detail inside the selection and meets the parent relief at

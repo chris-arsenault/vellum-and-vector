@@ -1,8 +1,9 @@
 # Local atlas
 
-The native harness generates V2 world, regional and local maps. The harness
-creates and accepts candidates. **Generate** in the editor publishes the initial
-map directly. Both paths use the same Rust processes and GIS publication.
+The Rust `local_atlas` command sends requests to the Python LAN service over
+HTTP. It can create candidates and accept one for publication. **Generate**
+in the LAN editor publishes the initial map directly. Both clients use the
+same Python process selection, Rust computation and PostGIS publication path.
 The [process sampling guide](process-noise.md) describes field and event algorithms
 and how to compare them on a saved terrain raster. Start with the focused tests.
 
@@ -22,9 +23,10 @@ scripts/local-atlas.sh summary Interior
 scripts/local-atlas.sh compare Continental Interior
 ```
 
-The launcher builds the native server and harness during `up` using the repository's pinned
-stable Rust toolchain (`ATLAS_RUST_TOOLCHAIN`, default `stable`). Each subsequent command
-uses that build. The default `world` reopens the kept map. To check changed generation code
+During `up` the launcher builds the Rust client with `ATLAS_RUST_TOOLCHAIN`
+(default `stable`) and runs `make native-wheel` to install `atlas_native`
+in `python/.venv`. It starts `atlas.hosts.lan` with the local PostGIS database.
+Subsequent commands use that client and server. The default `world` reopens the kept map. To check changed generation code
 on an existing map without regenerating earlier stages (such as Geology), run
 `scripts/local-atlas.sh rerun NAME --from <stage-or-process> [--through <stage>]` (or
 `make local-rerun`). Stage names are case- and separator-insensitive, and rerunning a child
@@ -72,7 +74,7 @@ settlement and farm geography directly.
 
 ## Local services
 
-The harness uses the native atlas server and local PostGIS. The default is loopback
+The harness connects to the Python LAN service. The default is loopback
 port 44138, or the development node's LAN address and port 26010 in a managed Sulion
 terminal. Run `make local-down` to stop the listener. An additional listener can use
 `ATLAS_LOCAL_HOST=127.0.0.1 ATLAS_LOCAL_PORT=44139 scripts/local-atlas.sh up --built`.

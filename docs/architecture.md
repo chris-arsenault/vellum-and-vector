@@ -1,15 +1,17 @@
 # Architecture
 
-React and OpenLayers provide the TypeScript UI and map views. The LAN and hosted backends own
-configuration, generation, naming, publication and storage. Both publish self-contained GIS maps through the same facade. Viewing, inspection and
-export read published GIS storage and work with private generation resources absent.
+The React and OpenLayers editor uses the same HTTP map operations on the
+LAN and hosted deployments. Each backend keeps published maps separate from
+private generation inputs. A viewer can inspect or export a published map
+even when the generation inputs are unavailable.
 
-| Responsibility | Direction                                                                                      |
-| -------------- | ---------------------------------------------------------------------------------------------- |
-| Editor         | React, OpenLayers, geographic selection, refinement and inspection                             |
-| Domain         | Rust spatial identity, constraints and operations; generated TypeScript contracts              |
-| Generation     | Python plans and publishes each batch. Rust computes the products through PyO3. |
-| Storage        | PostGIS and assets on both hosts, separate generation packs      |
+| Responsibility | Implementation |
+| --- | --- |
+| Editor | TypeScript renders maps, manages interaction and calls the server. |
+| Application | Python validates requests, handles HTTP and MCP, and manages jobs and edits. |
+| Generation | Python selects processes and schedules batches. Rust executes the selected operations through PyO3. |
+| Publication | Rust encodes generated features and rasters. Python validates batches, writes assets and commits revisions. |
+| Storage | PostGIS holds map records. LAN files or private S3 objects hold published assets and separate generation packs. |
 
 Every area has a geographic parent, footprint and coordinate frame. Features keep their
 identity as finer representations are authored. Layer views compose the same geography.
@@ -22,6 +24,8 @@ The decisions behind this structure are in the [ADR index](adr/README.md):
 [real-scale maps](adr/0016-real-scale-maps.md), [authored maps](adr/0019-authored-maps.md),
 [current generation](adr/0020-current-generation-outcome-owning-processes.md) and
 [persistent generation containers](adr/0026-curated-persistent-generation-containers.md).
+[ADR 0033](adr/0033-server-execution.md) defines the current execution hosts
+and the division between Python, Rust and the editor.
 Diagrams are in the [architecture canvas](architecture/subsystems.arconis).
 
 ## Components
@@ -48,10 +52,24 @@ Diagrams are in the [architecture canvas](architecture/subsystems.arconis).
 | `packages/transport`         | HTTP GIS and context facades                                                       |
 | `frontend/src`               | The editor and backend client                                                      |
 
-The viewer and a generator are separate clients of storage. A generator's publication
-step reads its numerical outputs and writes GIS layers and rasters through
-`atlas-publication`; the viewer reads those layers through the data-storage facade.
-Computational TypeScript values are generated from Rust and Python with `make contracts`.
+## Map requests and edits
+
+The editor uses the HTTP clients in `packages/transport`. The Python application
+routes CBOR map commands to `atlas.gis` and serves published assets through
+HTTP GET and HEAD, including byte ranges. The MCP adapters expose the same
+map operations. The GIS package can use the native extension without importing
+the host or generation packages.
+
+For a vector edit, Python checks the map revision and supplies indexed feature queries
+to the native geometry routines. Python applies the resulting changes in a
+PostGIS transaction, stages asset writes and records undo history. Vector edits
+and terrain patches have separate histories. Both authored maps and generated
+maps use the same Python publisher.
+
+`make contracts` regenerates TypeScript from the owning schemas. Python supplies
+map read arguments, new-map requests and terrain editing types. Rust supplies
+published map values, vector editing types, geography and catalogue contracts.
+See [development](development.md#python-backend) for the checks.
 
 ## Native boundary
 
@@ -69,8 +87,10 @@ writing them to PostGIS. GIS-only requests can run without the private store.
 
 The [generation ownership table](generation.md#process-ownership) lists the
 retained domain algorithms. `atlas-spatial` provides GEOS geometry and
-`atlas-raster` decodes tiled rasters. The native GIS stores and fixture tools
-remain available for Rust tests, supplied browser scenarios and local rendering.
+`atlas-raster` decodes tiled rasters. The Rust `browser_fixture` example exports
+supplied maps and assets. The [browser scenarios](../frontend/tests/README.md)
+run the Python application against disposable PostGIS. The Rust local atlas
+client also reads published maps through HTTP to produce its reports and images.
 
 ## Catalogues
 
@@ -106,8 +126,10 @@ module that declares a catalogue.
 
 ## Execution hosts
 
-The web client uses HTTP for both deployments. The LAN server uses PostGIS and
-local files. On AWS the authenticated API uses PostGIS and private S3 storage.
+The LAN editor sends interactive generation commands to `/api/maps/editing`.
+The Python LAN service uses PostGIS and local files. On AWS the authenticated
+API accepts generation requests at `POST /api/jobs` and uses PostGIS and
+private S3 storage.
 Step Functions invokes the Python worker once per generation stage group.
 Each request names the previous published revision. Python claims the attempt
 and selects the next eligible group. The Python publisher commits the map head

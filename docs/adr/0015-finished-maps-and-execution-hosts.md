@@ -1,5 +1,9 @@
 # 0015 — Finished maps and two execution hosts
 
+[ADR 0033](0033-server-execution.md) replaces the execution hosts, component
+assignments, browser saves and job lifecycle described below. The finished-map
+boundary still applies. See the [current components](../architecture.md#components).
+
 The owner's 2026-11-12 direction, resumed on 2026-11-13 after the water refactor,
 replaces the browser-only restriction and preservation of the old backend prototypes.
 

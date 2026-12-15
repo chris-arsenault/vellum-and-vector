@@ -1,8 +1,9 @@
 # 0003 — Build the atlas in the browser first
 
-The browser-only restriction and backend-preservation instruction are superseded by
-[ADR 0015](0015-finished-maps-and-execution-hosts.md). Browser session, save and
-interruption behavior remain applicable to the browser execution context.
+[ADR 0033](0033-server-execution.md) supersedes the browser workspace,
+session, save and interruption rules. The implementation details below
+describe the retired browser engine. The spatial model and lattice design
+remain separate from that execution decision.
 
 User direction recorded 2026-10-18. Supersedes the backend, persistence, MCP and
 execution-lifecycle requirements in the product specification and ADRs 0001–0002

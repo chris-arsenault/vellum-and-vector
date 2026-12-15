@@ -43,14 +43,15 @@ maps view, inspect, save and export like any published map. See
 [ADR 0019](adr/0019-authored-maps.md).
 
 **Generated maps.** Generated World and Region maps are read-only. Generation, regional
-selection and refinement, inspection, presentation, explicit local saves and export
+selection and refinement, inspection, presentation, server saves and export
 apply to them. Completed causal generation history is separate from undo.
 
 **Execution and storage.** The web editor uses the hosted service or a LAN backend.
 Each server owns its jobs, published maps and separate generation inputs.
-Server maps and view preferences save automatically. Closing the browser does
-not cancel a server job. Retained inputs support refinement and resumption. The library groups
-worlds, regions and jobs, and exposes unattached or incompatible records for deletion.
+Maps and view preferences save on the server. Closing the browser does
+not cancel a hosted job. Retained inputs support refinement and resumption.
+The library groups worlds and regions and exposes unattached or incompatible
+records for deletion.
 Real-scale maps and authored maps are edited through one command set that MCP shares.
 See [ADR 0033](adr/0033-server-execution.md).
 
@@ -273,8 +274,8 @@ footprint in `world.views`. Saved layer compositions can reference that identity
 as their subject. Selection frames the map and shows region outlines while reads
 continue to use the source map. Cartographic presentation consumes the selected
 identity, footprint and ancestor path; it owns illustration, clipping, typography
-and sheet layout. Explicit local Save map retains committed regions and view
-references, and GIS exports include region metadata.
+and sheet layout. The server retains committed regions and view
+references. GIS exports include region metadata.
 
 ### 4.6 Refine a selected geographic region
 
@@ -474,7 +475,7 @@ woodland features and cover fields, with room around inhabited places.
 Composition-specific finishing moves labels, draws their courses, chooses symbols
 and suppresses illustrations while preserving geographic feature identity and
 position. Saved views retain those settings through existing view commands,
-history, undo and explicit local map saves. Multiple compositions may reference
+history, undo and server saves. Multiple compositions may reference
 the same geographic region. Optional sheet furniture and local PNG export use
 the same drawing, with no hosted renderer or new geographic data source.
 
@@ -631,7 +632,7 @@ moves its attached mapped route endpoints in the same operation.
 Reads, selection, rendering and GIS downloads compose mapped geometry. Surface
 overlays stay scoped to their map; a child drawing does not appear on its parent,
 and later parent painting preserves existing child detail. Undo restores each
-mapped operation together. Local saves retain these representations and overlays.
+mapped operation together. The server retains these representations and overlays.
 
 Generation excludes map-only edits from its inputs and retains their drawings at
 publication. Replaced fine procedural representations remain available underneath
@@ -964,16 +965,23 @@ Whether later edits to a template propagate to existing instances is **not accep
 
 A generation request exposes: area, domains, inherited constraints, proposed boundary contract, seed/reproducibility, quality/detail preset, estimated complexity if known, and expected resource/time category. Generation can take minutes or **up to an hour**; that is acceptable as a stated product constraint.
 
-The UI shows host job state, stage progress, cancellation and failure diagnostics.
-Server logs record job start, terminal outcome and elapsed duration, plus completed
-epoch durations. Closing progress does not cancel a job; Cancel generation does.
-Epoch previews are separate from published map revisions. In backend mode, the library
-lists server jobs so another client can observe them after the original browser closes.
-Job requests and one replaced checkpoint remain on their execution host. A service
-restart can interrupt execution. Resume continues from the
-latest supported completed boundary. Before the first checkpoint, the UI offers
-Restart from beginning. Jobs never resume automatically. Successful publication
-retires the checkpoint; deleting a job leaves its completed map accessible.
+The hosted UI shows job state, stage progress, cancellation and failure
+diagnostics. Closing a tab leaves the job running. The same account can
+check progress from another client. Publication commits the map revision
+and stage progress together. A retry starts from the latest completed stage
+group with retained inputs. An interrupted attempt cannot replace the
+published map or advance the job.
+
+Server logs must record the job start, terminal outcome, elapsed time and
+completed epoch durations. Previews remain separate from published revisions.
+Keep job requests and recovery data on the execution host. User-initiated
+recovery must offer a restart from the beginning before the first checkpoint.
+After a checkpoint, offer to resume from the latest supported boundary.
+Deleting a job must leave its completed map accessible.
+
+The LAN service keeps interactive candidates in memory. Published maps and
+their retained generation inputs survive a restart. Unpublished candidates
+are lost when the service stops.
 
 The library shows worlds with their regions and work, including incomplete maps,
 abandoned refinements and unattached records. Deleting a parent alone preserves its

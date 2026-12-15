@@ -24,10 +24,9 @@ Active readers stop at the map's ownership boundary. Parent links locate maps
 and record provenance; they do not supply live fallback geography. Opening an
 older saved region captures its existing composed geography before detaching it.
 
-Current runtime and authority are governed by [ADR 0003](0003-frontend-session.md):
-the browser GIS workspace and shared TypeScript validation. The PostGIS, service and
-hosted persistence provisions here are deferred; spatial identity and authoring rules
-remain applicable.
+[ADR 0033](0033-server-execution.md) governs runtime and storage. The hosted
+and LAN services use PostGIS and share Python validation and Rust spatial
+operations. The spatial identity and authoring rules here still apply.
 
 ## Context
 

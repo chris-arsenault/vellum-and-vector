@@ -13,7 +13,7 @@
 
 | Document                                                                         | Contents                                                                          |
 | -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| [Architecture](architecture.md)                                                  | Components, storage and execution hosts                                           |
+| [Architecture](architecture.md)                                                  | Python services, native Rust libraries, storage and execution hosts                                           |
 | [Generation](generation.md)                                                      | The current generator: design catalogues, the geology stage, libraries, checks    |
 | [Generation design catalogues](design/generation-v2/)                            | Processes, strategies and products of the current generator                       |
 | [Design directions](design/generation-v2/directions.md)                          | How ecology and civilization processes are built: outcomes, chance, catalogues    |
@@ -25,8 +25,8 @@
 | [Catalogue census](design/catalogue-census.md)                                   | Role, readers, dead facts and overlaps of every catalogue; deferred restructuring |
 | [Development](development.md)                                                    | Setup, toolchains, checks and browser scenarios                                   |
 | [Browser scenarios](../frontend/tests/README.md)                                 | Fixture maps, tags and rules for browser tests                                    |
-| [Local atlas](local-atlas.md)                                                    | Native server, database and kept world for checks that need a generated map       |
-| [Deployment](deployment.md)                                                      | CI, public frontend hosting and the LAN package                                   |
+| [Local atlas](local-atlas.md)                                                    | Python LAN service, Rust client, PostGIS and the kept world       |
+| [Deployment](deployment.md)                                                      | CI, hosted API and worker, frontend hosting and the LAN package                                   |
 | [LAN backend](lan-backend.md)                                                    | Build, database roles, private HTTPS and persistent storage                       |
 | [Architecture canvas](architecture/subsystems.arconis)                           | Source-linked Arconis diagrams on layers                                          |
 

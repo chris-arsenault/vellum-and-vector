@@ -2,8 +2,21 @@
 
 ## Creating a map
 
-**New world** opens map setup. Choose dimensions, a seed, the latitude range and projection, and whether longitude wraps. **Resolution** shows the physical cell area and estimated cell count for Draft, Standard or Fine. A refined region inherits its parent's resolution unless you select another. Choose the geology settings and a name, then click **Generate**. Generate runs the
-first stage, geology, and opens the map with the **Generation** sidebar.
+**New world** opens map setup. Choose dimensions, a seed, the latitude range
+and projection, and whether longitude wraps. **Resolution** shows the physical
+cell area and estimated cell count for Draft, Standard or Fine. A refined region
+inherits its parent's resolution unless you select another. Choose the geology
+settings and a name, then click **Generate**.
+
+- In the hosted workspace, follow the [generation job](#saving-the-library-and-jobs)
+  and choose **Open map** once a revision is available.
+- On the LAN, the server publishes the initial map and the editor opens the
+  **Generation** sidebar.
+
+For hand drawing and GIS editing, choose **New map** to create an empty
+authored map on either server.
+
+### Working through stages on the LAN
 
 The sidebar lists the map's stages in the order they run: geology, then magic
 foundations, climate, hydrology, magical landscapes, ecology and civilization, or urban
@@ -48,8 +61,6 @@ A step reroll varies generated detail. **Reroll placement** searches again for a
 flexibly placed feature. For an existing range, valley or plateau, **Keep height through
 rerolls** preserves its height while its shape can vary. Use **Keep through rerolls**
 to retain the whole feature.
-
-Select **New map** to create an empty authored map for hand drawing and GIS editing.
 
 ## Sidebar
 
@@ -191,25 +202,24 @@ symbol rules. GIS and map-image exports download local files.
 
 ## Saving, the library and jobs
 
-Use **My maps** in the hosted workspace or **Server maps** on the LAN.
-View preferences save automatically. Server jobs can continue after closing the tab.
-The editor reads published maps independently of private generation inputs.
-Earlier browser-only saves remain in the original browser profile. The server
-cannot open them and the editor does not upload or delete them.
+Open **My maps** in the hosted workspace or **Server maps** on the LAN.
+The library groups worlds with their refined regions. View preferences save
+automatically on the server. You can open, inspect and export a published
+map even when the inputs needed to continue generation are unavailable.
 
-The library lists worlds and the regions refined from them as a
-one-line-per-map tree. Each row shows the map's area in square kilometres, when the map
-was created and when it was last published, edited or saved; maps stored before these
-times were recorded show a dash. A map's generation shows on its row; running, stopped or failed
-generations sit under the map they refine, including server jobs started on another
-device. **Cancel generation** stops a running job. A stopped or failed job keeps its
-latest checkpoint, and **Resume generation** continues from it; stopping the backend
-ends running jobs. Deleting asks for confirmation in a modal over the library.
+**Earlier browser-only saves** stay in the browser profile that created them.
+The editor no longer opens those saves. It does not upload, convert or delete
+them. Maps already stored on a server remain available there.
 
-The map library shows the current stage of each generation; a failed job retains that
-stage and the error. Generation logs its inputs and elapsed stage messages to the
-browser console; server logs include start, stop, elapsed duration and completed epoch
-durations.
+**Hosted generation** continues when you close the tab. The **Generation jobs**
+banner shows recent jobs, their progress and any failure message. Choose
+**Cancel** to stop a queued or running job. **Open map** appears when a
+published revision is available. If a later stage fails, the last published
+revision remains available.
+
+**LAN generation** uses an interactive workspace on the server. Restarting
+the service discards unpublished candidates. Reopen a published map to
+continue from its saved generation inputs.
 
 ## Catalogues
 

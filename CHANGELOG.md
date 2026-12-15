@@ -4,6 +4,12 @@ All notable user-visible changes are recorded here.
 
 ## Unreleased
 
+- The editor now uses the hosted service or a LAN server for generation and
+  storage. Existing server maps remain available. Earlier browser-only saves
+  stay in their original browser profile. The editor can no longer open them
+  and does not upload, convert or delete them. Hosted sign-in and LAN access
+  are unchanged. [Saving and jobs](docs/using-the-atlas.md#saving-the-library-and-jobs)
+
 - Waterfalls, cataracts and rapids are made where a river spends descent beyond grade,
   instead of being picked out of breaks in its bed. A steep stretch of a coarse river
   holds an aggregate budget of descent; a map localizes a fall, cataract or run of rapids
