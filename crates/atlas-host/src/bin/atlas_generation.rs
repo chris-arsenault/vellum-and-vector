@@ -3,13 +3,13 @@
 use atlas_gis::{map_files::MapFiles, postgres_maps::PostgresMaps};
 use atlas_host::{
     catalogues::CatalogueCall,
-    geology::{Action, Controls, Workspace},
+    geology::{Action, Workspace},
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
     env,
-    io::{self, BufRead, Write},
+    io::{self, Write},
 };
 
 #[derive(Deserialize)]
@@ -17,7 +17,6 @@ use std::{
 enum Request {
     Ready,
     Catalogue(CatalogueCall),
-    Defaults(Action),
     Draft(Action),
 }
 
@@ -43,7 +42,7 @@ impl Local {
             db,
             assets,
             root,
-            workspace: Workspace::default(),
+            workspace: Workspace::new(atlas_host::planning::geology),
         })
     }
 }
@@ -53,8 +52,6 @@ fn answer(line: &str, host: Option<&mut Local>) -> io::Result<Value> {
     match request {
         Request::Ready => Ok(json!(true)),
         Request::Catalogue(call) => call.answer().map_err(io::Error::other),
-        Request::Defaults(Action::Defaults { local }) => Ok(json!(Controls::for_scale(local))),
-        Request::Defaults(_) => Err(io::Error::other("Expected defaults")),
         Request::Draft(call) => {
             let local = host.ok_or_else(|| io::Error::other("Expected LAN host"))?;
             let root = local
@@ -72,8 +69,12 @@ fn main() -> io::Result<()> {
     let mut host = (env::args().nth(1).as_deref() == Some("lan"))
         .then(Local::open)
         .transpose()?;
-    for line in io::stdin().lock().lines() {
-        let reply = match answer(&line?, host.as_mut()) {
+    loop {
+        let mut line = String::new();
+        if io::stdin().read_line(&mut line)? == 0 {
+            break;
+        }
+        let reply = match answer(&line, host.as_mut()) {
             Ok(value) => json!({"result":value}),
             Err(error) => json!({"error":error.to_string()}),
         };

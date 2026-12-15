@@ -99,7 +99,7 @@ fn crossing_the_longitude_seam_keeps_the_terrain_profile_and_polar_land_has_no_e
         parent: None,
         settings: &settings,
     }
-    .generate(&k, &Geology::default(), None)
+    .generate(&k, &Geology::default(), None, plans::fixture)
     .unwrap()
     .checkpoint;
     let terrain = world.terrain().unwrap();
@@ -120,3 +120,6 @@ fn crossing_the_longitude_seam_keeps_the_terrain_profile_and_polar_land_has_no_e
     let coast = mass.coastline(&k, terrain.coordinates()).unwrap().unwrap();
     assert!((k.length(&coast).unwrap() - 180_000.).abs() < 1.);
 }
+
+#[path = "support/plans.rs"]
+mod plans;

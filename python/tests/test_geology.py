@@ -18,6 +18,8 @@ HEIGHT = Owner.ELEVATION
 
 def world() -> Inputs:
     return Inputs(
+        frame=[0.0, 0.0, 100.0, 50.0],
+        world_frame=[0.0, 0.0, 1200.0, 600.0],
         seed=-54,
         rolls=[0] * 4,
         old_seed=None,

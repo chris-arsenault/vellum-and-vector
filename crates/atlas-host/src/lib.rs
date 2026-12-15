@@ -5,6 +5,7 @@ pub mod catalogues;
 pub mod context_inventory;
 pub mod geology;
 pub mod hosted_jobs;
+pub mod planning;
 pub mod store_fs;
 pub mod store_s3;
 pub mod structure_maps;

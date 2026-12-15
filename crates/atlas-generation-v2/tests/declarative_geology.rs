@@ -27,7 +27,7 @@ fn generate(s: &Settings, base: &Geology) -> Result<Geology, String> {
         parent: None,
         footprint: None,
     }
-    .generate(&k, base, None)
+    .generate(&k, base, None, plans::fixture)
     .map(|c| c.checkpoint)
 }
 fn blank() -> Settings {
@@ -112,7 +112,7 @@ fn declared_geography_supports_other_owners_and_varies_around_fixed_facts() {
         parent: Some(&next),
         settings: &region_settings,
     }
-    .generate(&k, &Geology::default(), None)
+    .generate(&k, &Geology::default(), None, plans::fixture)
     .unwrap()
     .checkpoint;
     let refined = formation(&region);
@@ -275,7 +275,7 @@ fn a_region_can_supply_the_island_named_by_an_unresolved_parent_instruction() {
         footprint: None,
         settings: &child,
     }
-    .generate(&k, &Geology::default(), None)
+    .generate(&k, &Geology::default(), None, plans::fixture)
     .unwrap()
     .checkpoint;
     let mountains = region.revision(range.outcome.owner()).unwrap();
@@ -291,3 +291,6 @@ fn a_region_can_supply_the_island_named_by_an_unresolved_parent_instruction() {
     assert!(!mountains.origin.notices.contains_key(&range.id));
     assert!(world.land().unwrap().land.is_empty());
 }
+
+#[path = "support/plans.rs"]
+mod plans;

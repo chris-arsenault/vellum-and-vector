@@ -7,7 +7,7 @@ mod storage;
 use atlas_generation_v2::{
     continents::CoastControls,
     elevation::HeightAnchor,
-    geology::{amend_form, Geology, LocalScale, Settings, Stage},
+    geology::{amend_form, Geology, LocalScale, Planner, Settings, Stage},
     intent::GeographicIntent,
     landforms::FormControls,
     processes::ProcessId,
@@ -170,12 +170,16 @@ impl Draft {
     fn kernel(&self) -> io::Result<NativeGeos> {
         NativeGeos::new(self.precision()).map_err(error)
     }
-    fn regenerate(&mut self, previous_settings: Option<&Settings>) -> io::Result<()> {
+    fn regenerate(
+        &mut self,
+        previous_settings: Option<&Settings>,
+        planner: Planner,
+    ) -> io::Result<()> {
         let previous = self.geology.clone();
         let stage = self.stage();
         let kernel = self.kernel()?;
         let mut next = stage
-            .generate(&kernel, &self.geology, previous_settings)
+            .generate(&kernel, &self.geology, previous_settings, planner)
             .map_err(error)?;
         if self.geology.revision_id(ProcessId::Elevation)
             != next.checkpoint.revision_id(ProcessId::Elevation)
@@ -611,12 +615,19 @@ fn sampling_estimate(
         "cells": measure.cells_in(area),
     }))
 }
-#[derive(Default)]
 pub struct Workspace {
+    planner: Planner,
     drafts: BTreeMap<Id, Draft>,
     scratch: publication::Scratch,
 }
 impl Workspace {
+    pub fn new(planner: Planner) -> Self {
+        Self {
+            planner,
+            drafts: BTreeMap::new(),
+            scratch: Default::default(),
+        }
+    }
     pub fn execute(
         &mut self,
         action: Action,
@@ -827,7 +838,7 @@ impl Workspace {
                 }
                 draft.settings.through = through;
                 if draft.geology.is_empty() {
-                    draft.regenerate(None)?;
+                    draft.regenerate(None, self.planner)?;
                 } else {
                     draft.update_processes()?;
                 }
@@ -853,7 +864,7 @@ impl Workspace {
                 let previous_settings = draft.settings.clone();
                 let previous_id = draft.geology.id;
                 let previous_entry = draft.prior_entry();
-                edits::apply(&mut draft, *change, &previous_settings)?;
+                edits::apply(&mut draft, *change, &previous_settings, self.planner)?;
                 if previous_id != draft.geology.id {
                     draft.prior.push(previous_entry);
                 }
@@ -1298,7 +1309,7 @@ fn advance_hosted_draft(
         let prev_settings = draft.settings.clone();
         let prev_id = draft.geology.id;
         let prev_entry = draft.prior_entry();
-        edits::apply(draft, change, &prev_settings)?;
+        edits::apply(draft, change, &prev_settings, crate::planning::geology)?;
         if prev_id != draft.geology.id {
             draft.prior.push(prev_entry);
         }
@@ -1306,7 +1317,7 @@ fn advance_hosted_draft(
     }
     if !resumed && draft.geology.is_empty() {
         draft.settings.through = 0;
-        return draft.regenerate(None);
+        return draft.regenerate(None, crate::planning::geology);
     }
     draft.settings.through = (draft.settings.through + 1).min(target_through);
     draft.update_processes()

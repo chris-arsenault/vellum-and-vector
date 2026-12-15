@@ -121,8 +121,8 @@ a disposable PostGIS instance. It does not contact a hosted atlas.
 `make build-hosts` uses cargo-lambda, Zig and zip on Linux. Run
 `bash python/tools/check-package.sh` to exercise the assembled package in
 both Python runtime images. The generation process uses an internal pipe to
-retain numerical drafts on LAN. The API Lambda uses it for catalogue lookups
-and generation defaults. Python validates job requests, selects eligible
+retain numerical drafts on LAN. The API Lambda uses it for catalogue lookups.
+Python validates job requests, supplies generation defaults, selects eligible
 stages and manages LAN candidate lifetimes. The Step Functions worker claims a job attempt and reads
 the last published manifest before running one native stage. Rust still
 publishes its outputs and advances the map head with the matching job attempt

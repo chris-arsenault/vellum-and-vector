@@ -2,9 +2,9 @@ use crate::{
     continents::{CoastControls, Continents, Landmass},
     elevation::{HeightAnchor, Terrain},
     landforms::{Form, FormControls, Landforms},
-    processes::{ProcessId, PROCESSES},
+    processes::ProcessId,
     spatial::valid,
-    stage::{schedule, Candidate, Change, Checkpoint, Origin, Revision},
+    stage::{Candidate, Change, Checkpoint, Origin, Revision},
     structure::{Province, Structure, StructureControls},
 };
 use atlas_catalogue::Closed;
@@ -328,6 +328,72 @@ fn wonder_grounds<'a>(
     grounds
 }
 
+/// Compact planning data. No geometry or numerical buffers leave this process.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Inputs {
+    pub frame: Bounds,
+    pub world_frame: Bounds,
+    pub seed: i32,
+    pub rolls: [u32; 4],
+    pub old_seed: Option<i32>,
+    pub old_rolls: Option<[u32; 4]>,
+    pub local: Option<&'static str>,
+    pub parent: Option<std::collections::BTreeMap<ProcessId, Id>>,
+    pub adopted_region: bool,
+    pub adopted_revision: Option<Id>,
+    pub instructions: std::collections::BTreeMap<ProcessId, Id>,
+    pub base: std::collections::BTreeMap<ProcessId, Origin>,
+}
+
+#[derive(Deserialize, Clone, Copy, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Source {
+    World,
+    Regional,
+    Local,
+    Adopted,
+}
+
+#[derive(Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum Kernel {
+    Coast,
+    Provinces,
+    Forms {
+        reference_prominence: f64,
+        families: Vec<crate::resolution::FamilyKey>,
+    },
+    Relief {
+        wavelength: f64,
+        belt_width: Option<f64>,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Operation {
+    pub kernel: Kernel,
+    pub owner: ProcessId,
+    pub source: Source,
+    pub reads: Vec<ProcessId>,
+    pub origin: Origin,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Plan {
+    pub inherit: Vec<ProcessId>,
+    pub operations: Vec<Operation>,
+}
+
+pub type Planner = fn(Inputs) -> Result<Plan, String>;
+
 pub struct Stage<'a> {
     pub frame: Bounds,
     pub footprint: Option<&'a atlas_map::RegionGeometry>,
@@ -373,6 +439,7 @@ impl Stage<'_> {
         kernel: &dyn SpatialKernel,
         base: &Geology,
         previous_settings: Option<&Settings>,
+        planner: Planner,
     ) -> Result<Candidate<Product>, String> {
         if !valid(self.frame) {
             return Err("Invalid geology frame".into());
@@ -405,101 +472,74 @@ impl Stage<'_> {
             pin.validate()?;
         }
         let mut candidate = base.branch();
-        let regional = self.parent.is_some() || s.instructions.adopted_region;
-        let run: Vec<_> = PROCESSES
-            .iter()
-            .filter(|p| p.entry.key.is_geology())
-            .filter_map(|p| Some((p, p.strategy(s.local, regional, false)?)))
-            .collect();
-        if s.local.is_some() {
-            let parent = self
+        let mut instructions = std::collections::BTreeMap::new();
+        let mut prior = std::collections::BTreeMap::new();
+        for owner in ProcessId::GEOLOGY {
+            instructions.insert(owner, self.instruction(owner)?);
+            if let Some(origin) = base.origin_of(owner) {
+                prior.insert(owner, origin.clone());
+            }
+        }
+        let plan = planner(Inputs {
+            frame: self.frame,
+            world_frame: self.world_frame()?,
+            seed: s.seed,
+            rolls: s.rolls,
+            old_seed: previous_settings.map(|old| old.seed),
+            old_rolls: previous_settings.map(|old| old.rolls),
+            local: s.local.map(|kind| match kind {
+                LocalScale::City => "city",
+                LocalScale::Street { .. } => "street",
+                LocalScale::Ground { .. } => "ground",
+            }),
+            parent: self.parent.map(|g| {
+                ProcessId::ALL
+                    .iter()
+                    .filter_map(|&p| g.revision_id(p).map(|id| (p, id)))
+                    .collect()
+            }),
+            adopted_region: s.instructions.adopted_region,
+            adopted_revision: s.instructions.adopted_coasts.as_ref().map(|m| m.revision),
+            instructions,
+            base: prior,
+        })?;
+        for owner in plan.inherit {
+            let revision = self
                 .parent
-                .ok_or("Local geology needs an accepted parent")?;
-            // A local map inherits the geology processes that do not run at its scale.
-            for owner in ProcessId::GEOLOGY {
-                if run.iter().any(|(p, _)| p.entry.key == owner) {
-                    continue;
-                }
-                let revision = parent.revision(owner).ok_or("Missing inherited geology")?;
-                candidate
-                    .checkpoint
-                    .products
-                    .insert(owner.owner().into(), revision.clone());
-            }
+                .and_then(|p| p.revision(owner))
+                .ok_or("Missing inherited geology")?;
+            candidate
+                .checkpoint
+                .products
+                .insert(owner.owner().into(), revision.clone());
         }
-        let mut origins = std::collections::BTreeMap::new();
-        let mut changed = vec![];
-        for &(p, strategy) in &run {
-            let process = p.entry.key;
-            let i = process.ordinal();
-            // An unchanged roll keeps the actual seed pinned in the accepted product.
-            let seed = previous_settings
-                .filter(|old| old.seed == s.seed && old.rolls[i] == s.rolls[i])
-                .and_then(|_| base.origin_of(process))
-                .map_or_else(
-                    || {
-                        u64::from(
-                            crate::chance::Chance::named(s.seed, process.owner())
-                                .nth(s.rolls[i] as i32)
-                                .seed() as u32,
-                        )
-                    },
-                    |o| o.seed,
-                );
-            let origin = Origin {
-                notices: Default::default(),
-                owner: process.owner().into(),
-                producer: process.owner().into(),
-                strategy: strategy.into(),
-                seed,
-                instructions: self.instruction(process)?,
-                inputs: self.parent.map_or_else(Vec::new, |parent| {
-                    // A region's coasts also read where the parent's crafts remake them.
-                    let crafts: &[ProcessId] = if process == LandmassTopology {
-                        &[ProcessId::MagicPressure, ProcessId::MagicAurora]
-                    } else {
-                        &[]
-                    };
-                    std::iter::once(process)
-                        .chain(crafts.iter().copied())
-                        .filter_map(|p| parent.revision_id(p))
-                        .collect()
-                }),
-                base: None,
-                cause: if process == LandmassTopology {
-                    s.instructions.adopted_coasts.as_ref().map(|m| m.revision)
-                } else {
-                    None
-                },
-                change: Change::Whole,
-            };
-            if base.origin_of(process).is_none_or(|o| {
-                o.seed != seed
-                    || o.instructions != origin.instructions
-                    || o.strategy != origin.strategy
-                    || !o.inputs.starts_with(&origin.inputs)
-            }) {
-                changed.push(process);
+        for Operation {
+            kernel: operation,
+            owner,
+            source,
+            reads,
+            mut origin,
+        } in plan.operations
+        {
+            if !owner.is_geology() || origin.owner != owner.owner() || reads != owner.item().reads {
+                return Err("Invalid geological operation".into());
             }
-            origins.insert(process, origin);
-        }
-        let available: Vec<ProcessId> = candidate
-            .checkpoint
-            .products
-            .keys()
-            .chain(candidate.checkpoint.stored.keys())
-            .filter_map(|owner| ProcessId::of(owner))
-            .collect();
-        let processes: Vec<_> = run.iter().map(|&(p, _)| p).collect();
-        for owner in schedule(&processes, &available, &changed)? {
-            let mut origin = origins[&owner].clone();
-            for &input in owner.item().reads {
+            for input in reads {
                 candidate.checkpoint.ensure_loaded(input)?;
-                origin
-                    .inputs
-                    .push(candidate.checkpoint.products[input.owner()].id);
+                origin.inputs.push(
+                    candidate
+                        .checkpoint
+                        .revision_id(input)
+                        .ok_or("Missing geology input")?,
+                );
             }
-            let mut value = self.produce(kernel, &candidate.checkpoint, owner, origin.seed)?;
+            let mut value = self.produce(
+                kernel,
+                &candidate.checkpoint,
+                operation,
+                source,
+                origin.seed,
+            )?;
             origin.notices = self.realize_declarations(
                 kernel,
                 &candidate.checkpoint,
@@ -510,17 +550,6 @@ impl Stage<'_> {
             candidate.install(vec![Revision::create(origin, value)?], |_| Ok(()))?;
         }
         Ok(candidate)
-    }
-    /// The relief wavelength and the lateral reach of tectonic belts. A region reads
-    /// the same relief as its world at a finer sampling distance, so its hills are the
-    /// parent's hills with more detail; local maps scale relief to their own ground.
-    fn relief_scales(&self) -> Result<(f64, Option<f64>), String> {
-        let s = self.settings;
-        if s.local.is_some() {
-            return Ok((s.scale.measures(self.frame, s.local).length(0.55), None));
-        }
-        let world = s.scale.measures(self.world_frame()?, None);
-        Ok((world.length(0.55), Some(world.length(0.045).min(135_000.))))
     }
     /// The frame of the whole world this map belongs to.
     fn world_frame(&self) -> Result<Bounds, String> {
@@ -584,13 +613,19 @@ impl Stage<'_> {
             thermal: read(self.settings, ProcessId::Temperature)?,
         })
     }
-    fn continents(&self, k: &dyn SpatialKernel, seed: u64) -> Result<Product, String> {
+    fn continents(
+        &self,
+        k: &dyn SpatialKernel,
+        source: Source,
+        seed: u64,
+    ) -> Result<Product, String> {
         let s = self.settings;
         let pins = &s.instructions;
         let great_cold = self.great_cold()?;
-        let mut continents = if pins.adopted_coasts.is_some() {
+        let mut continents = if source == Source::Adopted {
             Continents::default()
-        } else if let Some(p) = self.parent {
+        } else if source == Source::Regional {
+            let p = self.parent.ok_or("Expected a coast parent")?;
             let parent = p.land()?;
             let world = self.coordinates()?;
             let terrain = p.terrain()?;
@@ -634,7 +669,7 @@ impl Stage<'_> {
                 &great_cold,
             )?
         };
-        if self.parent.is_some() || pins.adopted_coasts.is_some() {
+        if matches!(source, Source::Regional | Source::Adopted) {
             continents.adopt_in(k, &pins.land, self.coordinates()?.width())?;
         }
         if !pins.heights.is_empty() || !pins.forms.is_empty() {
@@ -658,7 +693,8 @@ impl Stage<'_> {
         &self,
         k: &dyn SpatialKernel,
         g: &Geology,
-        process: ProcessId,
+        operation: Kernel,
+        source: Source,
         seed: u64,
     ) -> Result<Product, String> {
         let s = self.settings;
@@ -668,10 +704,11 @@ impl Stage<'_> {
                 .map(|f| crate::spatial::Boundary::new(k, f))
                 .transpose()
         };
-        Ok(match process {
-            LandmassTopology => self.continents(k, seed)?,
-            GeologicalProvinces => {
-                let mut rock = if let Some(p) = self.parent {
+        Ok(match operation {
+            Kernel::Coast => self.continents(k, source, seed)?,
+            Kernel::Provinces => {
+                let mut rock = if source == Source::Regional {
+                    let p = self.parent.ok_or("Expected a province parent")?;
                     let parent = p.rock()?;
                     let ctx = self.scale_context()?;
                     let images = self
@@ -699,18 +736,22 @@ impl Stage<'_> {
                         s.scale,
                     )?
                 };
-                if self.parent.is_some() {
+                if source == Source::Regional {
                     rock.regional_islands(k, g.land()?, seed, s)?;
                 }
                 rock.adopt(k, &pins.provinces, g.land()?)?;
                 Product::Rock(Arc::new(rock))
             }
-            LandformDefinitions => {
+            Kernel::Forms {
+                reference_prominence,
+                families,
+            } => {
                 let ctx = self.scale_context()?;
-                let mut forms = if s.local.is_some() {
+                let mut forms = if source == Source::Local {
                     let p = self.parent.ok_or("Local landforms need a parent")?;
                     Landforms::local(k, self.frame, edge()?.as_ref(), p, seed, s)?
-                } else if let Some(p) = self.parent {
+                } else if source == Source::Regional {
+                    let p = self.parent.ok_or("Expected a landform parent")?;
                     let world = self.coordinates()?;
                     let parent = p.forms()?;
                     let images = world.width().map(|w| parent.in_chart(self.frame, w, false));
@@ -728,7 +769,7 @@ impl Stage<'_> {
                 } else {
                     Landforms::world(k, g.rock()?, seed, s.landforms, &pins.forms)?
                 };
-                if s.local.is_none() {
+                if source != Source::Local {
                     if self.parent.is_some() {
                         forms.resolve_in_frame(self.frame, ctx.spacing_m);
                     } else {
@@ -749,13 +790,13 @@ impl Stage<'_> {
                 }
                 let world_coords = self.coordinates()?;
                 let boundary = edge()?;
-                let land_src = if s.local.is_some() {
+                let land_src = if source == Source::Local {
                     self.parent.ok_or("Local landforms need a parent")?.land()?
                 } else {
                     g.land()?
                 };
                 let coasts = land_src.index_for(k, world_coords, self.frame)?;
-                let rock_src = if s.local.is_some() {
+                let rock_src = if source == Source::Local {
                     self.parent.ok_or("Local landforms need a parent")?.rock()?
                 } else {
                     g.rock()?
@@ -766,7 +807,7 @@ impl Stage<'_> {
                     .map(|w| rock_src.in_chart(k, self.frame, w, false))
                     .transpose()?;
                 let active_rock = rock_shifted.as_ref().unwrap_or(rock_src);
-                let local_clipped_rock = if s.local.is_some() {
+                let local_clipped_rock = if source == Source::Local {
                     let tile_m = 16_000.0_f64;
                     let tx0 = (self.frame.0 / tile_m).floor() * tile_m;
                     let ty0 = (self.frame.1 / tile_m).floor() * tile_m;
@@ -833,67 +874,79 @@ impl Stage<'_> {
                     .into_iter()
                     .chain(pins.heights.iter().map(|a| (a.point, a.radius)))
                     .collect();
-                let ref_prom = if s.local.is_some() {
-                    4.0
-                } else {
-                    FormControls::default().prominence
-                };
                 let great_cold = self.great_cold()?;
                 let cold_shift_c =
                     great_cold.air_c(0.0) - crate::past::GreatCold::default().air_c(0.0);
-                forms.resolve_orogens(crate::landforms::OrogenContext {
-                    kernel: k,
-                    structure: effective_rock,
-                    world: world_coords,
-                    coasts: Some(&coasts),
-                    boundary: boundary.as_ref(),
-                    parent: parent_forms_shifted.as_ref().map(|pf| &pf.orogens),
-                    scale: ctx,
-                    seed,
-                    controls: s.landforms,
-                    roughness: s.roughness,
-                    cold_shift_c,
-                    has_parent: self.parent.is_some(),
-                })?;
-                forms.resolve_escarpments(crate::landforms::EscarpmentContext {
-                    kernel: k,
-                    structure: effective_rock,
-                    world: world_coords,
-                    coasts: Some(&coasts),
-                    boundary: boundary.as_ref(),
-                    parent: parent_forms_shifted.as_ref().map(|pf| &pf.escarpments),
-                    scale: ctx,
-                    seed,
-                    controls: s.landforms,
-                    reference_prominence: ref_prom,
-                    protected_points: &protected,
-                    has_parent: self.parent.is_some(),
-                })?;
-                forms.resolve_volcanics(crate::landforms::VolcanicContext {
-                    kernel: k,
-                    structure: effective_rock,
-                    coasts: Some(&coasts),
-                    boundary: boundary.as_ref(),
-                    parent: parent_forms_shifted.as_ref().map(|pf| &pf.volcanics),
-                    scale: ctx,
-                    seed,
-                    controls: s.landforms,
-                })?;
-                forms.resolve_impacts(crate::landforms::ImpactContext {
-                    kernel: k,
-                    structure: effective_rock,
-                    coasts: Some(&coasts),
-                    boundary: boundary.as_ref(),
-                    parent: parent_forms_shifted.as_ref().map(|pf| &pf.impacts),
-                    scale: ctx,
-                    seed,
-                    controls: s.landforms,
-                    has_parent: self.parent.is_some(),
-                })?;
+                use crate::resolution::FamilyKey;
+                for family in families {
+                    match family {
+                        FamilyKey::Orogens => {
+                            forms.resolve_orogens(crate::landforms::OrogenContext {
+                                kernel: k,
+                                structure: effective_rock,
+                                world: world_coords,
+                                coasts: Some(&coasts),
+                                boundary: boundary.as_ref(),
+                                parent: parent_forms_shifted.as_ref().map(|pf| &pf.orogens),
+                                scale: ctx,
+                                seed,
+                                controls: s.landforms,
+                                roughness: s.roughness,
+                                cold_shift_c,
+                                has_parent: self.parent.is_some(),
+                            })?
+                        }
+                        FamilyKey::Escarpments => {
+                            forms.resolve_escarpments(crate::landforms::EscarpmentContext {
+                                kernel: k,
+                                structure: effective_rock,
+                                world: world_coords,
+                                coasts: Some(&coasts),
+                                boundary: boundary.as_ref(),
+                                parent: parent_forms_shifted.as_ref().map(|pf| &pf.escarpments),
+                                scale: ctx,
+                                seed,
+                                controls: s.landforms,
+                                reference_prominence,
+                                protected_points: &protected,
+                                has_parent: self.parent.is_some(),
+                            })?
+                        }
+                        FamilyKey::Volcanics => {
+                            forms.resolve_volcanics(crate::landforms::VolcanicContext {
+                                kernel: k,
+                                structure: effective_rock,
+                                coasts: Some(&coasts),
+                                boundary: boundary.as_ref(),
+                                parent: parent_forms_shifted.as_ref().map(|pf| &pf.volcanics),
+                                scale: ctx,
+                                seed,
+                                controls: s.landforms,
+                            })?
+                        }
+                        FamilyKey::Impacts => {
+                            forms.resolve_impacts(crate::landforms::ImpactContext {
+                                kernel: k,
+                                structure: effective_rock,
+                                coasts: Some(&coasts),
+                                boundary: boundary.as_ref(),
+                                parent: parent_forms_shifted.as_ref().map(|pf| &pf.impacts),
+                                scale: ctx,
+                                seed,
+                                controls: s.landforms,
+                                has_parent: self.parent.is_some(),
+                            })?
+                        }
+                        _ => return Err("Unsupported geological family".into()),
+                    }
+                }
                 forms.sync_subject_outlines();
                 Product::Forms(Arc::new(forms))
             }
-            _ => {
+            Kernel::Relief {
+                wavelength,
+                belt_width,
+            } => {
                 let forms = g.forms()?.clone();
                 let baked_parent = self
                     .parent
@@ -905,7 +958,7 @@ impl Stage<'_> {
                                 self.frame,
                                 self.footprint,
                                 &forms,
-                                s.local.is_some(),
+                                source == Source::Local,
                             )
                             .map(Arc::new)
                     })
@@ -916,17 +969,17 @@ impl Stage<'_> {
                     adaptive_multiplier: Some(s.scale.adaptive_multiplier(s.local)),
                     geography: s.geography,
                     constructed: true,
-                    local: s.local.is_some(),
+                    local: source == Source::Local,
                     frame: self.frame,
                     footprint: self.footprint.cloned(),
-                    wavelength: self.relief_scales()?.0,
-                    belt_width: self.relief_scales()?.1,
+                    wavelength,
+                    belt_width,
                     seed,
                     roughness: s.roughness,
                     continents: g.land()?.clone(),
                     structure: g.rock()?.clone(),
                     forms,
-                    grades: if s.local.is_some() {
+                    grades: if source == Source::Local {
                         vec![]
                     } else {
                         self.parent

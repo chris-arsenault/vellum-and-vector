@@ -11,7 +11,7 @@ from pydantic import BeforeValidator, Field, JsonValue, TypeAdapter
 
 from atlas.contracts import Contract, MapRef, identifier
 from atlas.generation.packs import Disk
-from atlas.generation.requests import Ground, LocalScale, Source
+from atlas.generation.requests import Ground, Source
 from atlas.generation.schedule import Schedule
 from atlas.gis.database import RECORD, Record
 
@@ -19,11 +19,6 @@ if TYPE_CHECKING:
     from atlas.hosts.generation import Generation
 
 type Candidate = Annotated[UUID, BeforeValidator(identifier)]
-
-
-class Defaults(Contract):
-    action: Literal["defaults"]
-    local: LocalScale | None = None
 
 
 class Available(Contract):
@@ -89,7 +84,7 @@ class Stage(Contract):
 
 ACTION = TypeAdapter(
     Annotated[
-        Defaults | Available | Start | Estimate | Vary | Earlier | Discard | Accept,
+        Available | Start | Estimate | Vary | Earlier | Discard | Accept,
         Field(discriminator="action"),
     ]
 )
@@ -129,8 +124,6 @@ class Workspace:
                     / "manifests"
                     / f"{action.map.revision}.avpk"
                 ).is_file()
-            if isinstance(action, Defaults):
-                return self.native.call("defaults", payload)
             if isinstance(action, Estimate):
                 return self.draft(payload)
             if isinstance(action, Discard):

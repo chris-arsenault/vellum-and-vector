@@ -67,8 +67,14 @@ fn island(reference: &MapRef) -> serde_json::Value {
 
 // Exercise native draft primitives on the SQLite fixtures. The actual LAN
 // action lifecycle is covered through the Python host against PostGIS.
-#[derive(Default)]
+#[path = "../../atlas-generation-v2/tests/support/plans.rs"]
+mod plans;
 struct DraftFixture(atlas_host::geology::Workspace);
+impl Default for DraftFixture {
+    fn default() -> Self {
+        Self(atlas_host::geology::Workspace::new(plans::fixture))
+    }
+}
 
 impl DraftFixture {
     fn execute(

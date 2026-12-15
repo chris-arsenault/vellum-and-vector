@@ -60,7 +60,7 @@ fn local_exposures_respond_to_substrate_and_add_to_the_accepted_surface() {
         footprint: None,
         settings: &settings,
     }
-    .generate(&k, &Geology::default(), None)
+    .generate(&k, &Geology::default(), None, plans::fixture)
     .unwrap()
     .checkpoint;
     let ground = parent.terrain().unwrap().evaluator(&k).unwrap();
@@ -72,7 +72,7 @@ fn local_exposures_respond_to_substrate_and_add_to_the_accepted_surface() {
             footprint: None,
             settings: s,
         }
-        .generate(&k, previous, old)
+        .generate(&k, previous, old, plans::fixture)
         .unwrap()
         .checkpoint
     };
@@ -152,3 +152,6 @@ fn local_exposures_respond_to_substrate_and_add_to_the_accepted_surface() {
     }
     assert!(positions.windows(2).all(|p| p[0] != p[1]));
 }
+
+#[path = "support/plans.rs"]
+mod plans;

@@ -12,7 +12,9 @@ fn required(key: &str) -> io::Result<String> {
 }
 
 fn main() -> io::Result<()> {
-    let stage: ClaimedStage = serde_json::from_reader(io::stdin().lock())?;
+    let mut request = String::new();
+    io::stdin().read_line(&mut request)?;
+    let stage: ClaimedStage = serde_json::from_str(&request)?;
     if env::args().nth(1).as_deref() == Some("local") {
         let mut db = PostgresMaps::connect(&required("ATLAS_MAP_DATABASE_URL")?)?;
         let files = MapFiles::new(required("ATLAS_MAP_ASSETS")?);

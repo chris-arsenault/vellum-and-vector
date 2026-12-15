@@ -7,13 +7,14 @@ from subprocess import PIPE, Popen
 from threading import Lock
 from typing import Literal
 
-from pydantic import JsonValue, TypeAdapter
+from pydantic import JsonValue
 
 from atlas.contracts import Contract
+from atlas.generation.bridge import exchange
 from atlas.generation.workspace import Workspace
 from atlas.gis.database import Record
 
-type Operation = Literal["ready", "catalogue", "defaults", "draft"]
+type Operation = Literal["ready", "catalogue", "draft"]
 
 
 class Answer(Contract):
@@ -38,14 +39,7 @@ class Generation:
             request if payload is None else {**request, "payload": payload}, allow_nan=False
         )
         with self.lock:
-            source, sink = self.process.stdout, self.process.stdin
-            if not source or not sink:
-                raise OSError("Generation process unavailable")
-            sink.write(line.encode() + b"\n")
-            sink.flush()
-            reply = TypeAdapter(bytes).validate_python(source.readline(), strict=True)
-        if not reply:
-            raise OSError("Generation process exited")
+            reply = exchange(self.process, line.encode())
         answer = Answer.model_validate_json(reply)
         if answer.error:
             raise ValueError(answer.error)

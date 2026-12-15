@@ -24,7 +24,7 @@ assert hosted.handler({"httpMethod":"GET","path":"/health","headers":{}}, None)[
 assert hosted.handler({"httpMethod":"GET","path":"/api/jobs","headers":{}}, None)["statusCode"]==401
 assert len(mcp.TOOLS)==14
 with closing(Generation(Path("/var/task/atlas_generation"),lan=False)) as gen:
-    assert gen.call("defaults",{"action":"defaults"})["coasts"]
+    assert any(entry["id"]=="process" for entry in gen.call("catalogue",{"method":"list"}))
 print("Atlas host package OK")
 PY
 done

@@ -21,7 +21,7 @@ fn irregular_regions_inherit_the_edge_profile_and_only_sample_the_requested_wind
         footprint: None,
         settings: &settings,
     }
-    .generate(&k, &Geology::default(), None)
+    .generate(&k, &Geology::default(), None, plans::fixture)
     .unwrap()
     .checkpoint;
     let child_frame = Bounds(125_000., 60_000., 340_000., 235_000.);
@@ -36,7 +36,7 @@ fn irregular_regions_inherit_the_edge_profile_and_only_sample_the_requested_wind
         footprint: Some(&outline),
         settings: &settings,
     }
-    .generate(&k, &Geology::default(), None)
+    .generate(&k, &Geology::default(), None, plans::fixture)
     .unwrap()
     .checkpoint;
     let child = region.terrain().unwrap().evaluator(&k).unwrap();
@@ -84,7 +84,7 @@ fn land_fraction_and_shape_amendments_reach_the_real_terrain() {
             parent: None,
             settings,
         }
-        .generate(&kernel, base, None)
+        .generate(&kernel, base, None, plans::fixture)
         .unwrap()
     };
     let candidate = make(&settings, &base);
@@ -155,3 +155,6 @@ fn land_fraction_and_shape_amendments_reach_the_real_terrain() {
             < -1000.
     );
 }
+
+#[path = "support/plans.rs"]
+mod plans;

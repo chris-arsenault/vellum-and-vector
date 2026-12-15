@@ -1,7 +1,12 @@
 use super::*;
 use atlas_catalogue::Closed;
 use atlas_generation_v2::processes::ProcessId as P;
-pub(super) fn apply(d: &mut Draft, edit: Edit, previous_settings: &Settings) -> io::Result<()> {
+pub(super) fn apply(
+    d: &mut Draft,
+    edit: Edit,
+    previous_settings: &Settings,
+    planner: Planner,
+) -> io::Result<()> {
     if d.settings.local.is_some() {
         let inherited = match &edit {
             Edit::Reroll { owner } => matches!(
@@ -58,7 +63,7 @@ pub(super) fn apply(d: &mut Draft, edit: Edit, previous_settings: &Settings) -> 
         through,
     } = edit
     {
-        return rerun_from(d, &from, reroll, through.as_deref());
+        return rerun_from(d, &from, reroll, through.as_deref(), planner);
     }
     d.geology.ensure_geology_loaded().map_err(error)?;
     let kernel = d.kernel()?;
@@ -68,7 +73,7 @@ pub(super) fn apply(d: &mut Draft, edit: Edit, previous_settings: &Settings) -> 
         Edit::Advance | Edit::Rerun { .. } => unreachable!("handled above"),
         Edit::KeepHeight { feature, height } => {
             keep_height(d, feature, height)?;
-            return redraw_instruction(d, previous_settings);
+            return redraw_instruction(d, previous_settings, planner);
         }
         Edit::Declare { instructions } => declare(d, instructions)?,
         Edit::Forget { instruction } => {
@@ -321,7 +326,7 @@ pub(super) fn apply(d: &mut Draft, edit: Edit, previous_settings: &Settings) -> 
             s.instructions.forms.retain(|p| p.id != feature);
             s.instructions.forms.push(Arc::new(f.clone()));
             if !s.instructions.declarations.is_empty() || !s.instructions.inherited.is_empty() {
-                return redraw_instruction(d, previous_settings);
+                return redraw_instruction(d, previous_settings, planner);
             }
             let instructions = Stage {
                 frame: d.frame,
@@ -347,9 +352,9 @@ pub(super) fn apply(d: &mut Draft, edit: Edit, previous_settings: &Settings) -> 
         }
     }
     if editing_intent {
-        return redraw_instruction(d, previous_settings);
+        return redraw_instruction(d, previous_settings, planner);
     }
-    d.regenerate(Some(previous_settings))
+    d.regenerate(Some(previous_settings), planner)
 }
 /// How many stages after geology stay run after `edit`. Geology edits leave none; a
 /// process edit keeps its own stage; running the next stage adds one.
@@ -447,7 +452,13 @@ fn check_process(d: &Draft, owner: P) -> io::Result<()> {
 /// Re-run from any named stage (`geology`, `climate`, `hydrology`, `ecology`, `civilization`,
 /// `urban`, `street`) or process ID (`elevation`, `street-layout`, `local-holdings`, etc.)
 /// onward while keeping every earlier product container intact.
-fn rerun_from(d: &mut Draft, from: &str, reroll: bool, through: Option<&str>) -> io::Result<()> {
+fn rerun_from(
+    d: &mut Draft,
+    from: &str,
+    reroll: bool,
+    through: Option<&str>,
+    planner: Planner,
+) -> io::Result<()> {
     let stages = d.stage().process_stages();
     if let Some(target) = through {
         if !is_geology_stage_name(target) && resolve_stage(&stages, target).is_none() {
@@ -478,7 +489,7 @@ fn rerun_from(d: &mut Draft, from: &str, reroll: bool, through: Option<&str>) ->
             candidate.withdraw(owner);
         }
         d.geology.accept(candidate).map_err(error)?;
-        return d.regenerate(None);
+        return d.regenerate(None, planner);
     }
 
     // 2. Process stage name (case- and hyphen-insensitive) or individual process ID.
@@ -534,10 +545,10 @@ fn rerun_from(d: &mut Draft, from: &str, reroll: bool, through: Option<&str>) ->
 }
 /// With coasts, substrate and detail seeds fixed, only changed formation supports and grades
 /// contribute different heights. Keep materialized terrain outside those extents.
-fn redraw_instruction(d: &mut Draft, previous: &Settings) -> io::Result<()> {
+fn redraw_instruction(d: &mut Draft, previous: &Settings, planner: Planner) -> io::Result<()> {
     let old = d.geology.clone();
     let mut surfaces = [d.surface.take(), d.published.take()];
-    d.regenerate(Some(previous))?;
+    d.regenerate(Some(previous), planner)?;
     if [P::LandmassTopology, P::GeologicalProvinces]
         .into_iter()
         .any(|owner| old.revision_id(owner) != d.geology.revision_id(owner))

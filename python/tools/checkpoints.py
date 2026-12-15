@@ -26,10 +26,12 @@ class Measure:
         return result
 
 
-def verify_geology(manifest: Manifest, parent: Manifest | None) -> None:
+def verify_geology(manifest: Manifest, parent: Manifest | None, world: Manifest) -> None:
     settings = manifest.settings
     current = {p.owner: manifest.products[p.owner] for p in GEOLOGY}
     source = Inputs(
+        frame=manifest.frame,
+        world_frame=world.frame,
         seed=settings.seed,
         rolls=settings.rolls,
         old_seed=None,
@@ -66,7 +68,7 @@ def inspect(home: Path, folder: str) -> None:
     ref: MapRef | None = MapRef.model_validate(info["reference"])
     store = Measure(Disk(home / "generation-resources" / ".geology"))
     seen: set[MapRef] = set()
-    child: Manifest | None = None
+    chain: list[Manifest] = []
     while ref:
         if ref in seen:
             raise ValueError("Recursive map ancestry")
@@ -90,12 +92,10 @@ def inspect(home: Path, folder: str) -> None:
             length,
             "manifest bytes",
         )
-        if child:
-            verify_geology(child, manifest)
-        child = manifest
+        chain.append(manifest)
         ref = manifest.parent
-    if child:
-        verify_geology(child, None)
+    for i, child in enumerate(chain):
+        verify_geology(child, chain[i + 1] if i + 1 < len(chain) else None, chain[-1])
     print(
         store.reads, "reads", store.size, "bytes including indices and a surface chunk per revision"
     )

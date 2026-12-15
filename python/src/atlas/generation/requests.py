@@ -61,6 +61,15 @@ class Controls(Contract):
     roughness: float
 
 
+class Defaults(Contract):
+    action: Literal["defaults"]
+    local: LocalScale | None = None
+
+    def controls(self) -> Controls:
+        forms = Landforms(prominence=4.0) if self.local else Landforms()
+        return Controls(coasts=Coasts(), structure=Structure(), landforms=forms, roughness=0.65)
+
+
 class Selection(Contract):
     parent: MapRef
     space_id: Identity

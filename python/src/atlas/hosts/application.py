@@ -11,6 +11,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 from pydantic import JsonValue, TypeAdapter
 
 from atlas.contracts import MapRef, decode_cbor
+from atlas.generation.requests import Defaults
 from atlas.gis.database import RECORD, Hosted, Lan, Maps, Record
 from atlas.gis.service import Reply, error, get_asset, request
 from atlas.hosts.contexts import Contexts
@@ -64,13 +65,13 @@ class Application:
         return Jobs(self.maps, self.workflow)
 
     def geology(self, action: Record) -> JsonValue:
+        if action.get("action") == "defaults":
+            return Defaults.model_validate(action).controls().model_dump(mode="json")
         if isinstance(self.maps.access, Lan):
             if not self.generation.workspace:
                 raise ValueError("Generation is not configured on this server")
             return self.generation.workspace.execute(action)
         match action.get("action"):
-            case "defaults":
-                return self.generation.call("defaults", action)
             case "available":
                 ref = MapRef.model_validate(action.get("map"))
                 self.maps.require(ref.map_id)

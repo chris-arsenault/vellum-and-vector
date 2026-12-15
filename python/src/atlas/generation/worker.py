@@ -3,7 +3,7 @@
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from subprocess import PIPE, run
+from subprocess import PIPE, Popen
 from time import perf_counter
 from typing import Annotated, Final, Literal
 from uuid import UUID
@@ -12,6 +12,7 @@ from botocore.session import Session
 from pydantic import BeforeValidator
 
 from atlas.contracts import Contract, MapId, MapRef, RevisionId, identifier
+from atlas.generation.bridge import exchange
 from atlas.generation.manifest import read
 from atlas.generation.packs import Bucket, Store
 from atlas.generation.schedule import Schedule
@@ -99,10 +100,11 @@ class Native:
         cmd = [str(self.executable)]
         if self.local is not None:
             cmd.append("local")
-        call = run(
-            cmd, input=stage.model_dump_json().encode(), stdout=PIPE, env=self.local, check=True
-        )
-        return Outcome.model_validate_json(call.stdout)
+        with Popen(cmd, stdin=PIPE, stdout=PIPE, env=self.local) as process:
+            payload = exchange(process, stage.model_dump_json().encode())
+        if process.returncode:
+            raise OSError("Native generation stage failed")
+        return Outcome.model_validate_json(payload)
 
 
 ROW: Final = """jsonb_build_object('jobId',job_id,'subject',subject,'attempt',attempt,
