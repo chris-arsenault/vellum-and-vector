@@ -84,6 +84,7 @@ build-lan:
 	pnpm --dir frontend run build
 
 test-postgis:
+	$(MAKE) test-python-gis
 	cargo +$(NATIVE_RUST_TOOLCHAIN) test -p atlas-host --features integration-tests --test postgres_maps
 
 dev:
@@ -118,3 +119,7 @@ local-topo:
 
 local-profile:
 	scripts/local-atlas.sh profile $(or $(SECONDS),30)
+
+.PHONY: test-python-gis
+test-python-gis: native-wheel
+	cd python && uv run --no-sync python tools/postgis.py

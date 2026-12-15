@@ -24,7 +24,7 @@ class Contract(BaseModel):
     )
 
 
-def _identifier(value: object) -> UUID:
+def identifier(value: object) -> UUID:
     if isinstance(value, UUID):
         identity = value
     elif isinstance(value, bytes):
@@ -39,15 +39,15 @@ def _identifier(value: object) -> UUID:
 
 
 class MapRef(Contract):
-    map_id: Annotated[MapId, BeforeValidator(_identifier)]
-    revision: Annotated[RevisionId, BeforeValidator(_identifier)]
+    map_id: Annotated[MapId, BeforeValidator(identifier)]
+    revision: Annotated[RevisionId, BeforeValidator(identifier)]
 
 
 def _array(value: object) -> TypeGuard[list[object]]:
     return isinstance(value, list)
 
 
-def _arguments(value: object) -> object:
+def arguments(value: object) -> object:
     # CBOR arrays decode as lists. Keep tuple arity checks and strict field types.
     if _array(value):
         return tuple(value)
@@ -55,7 +55,7 @@ def _arguments(value: object) -> object:
 
 
 class ReferenceRead(Contract):
-    args: Annotated[tuple[MapRef], BeforeValidator(_arguments)]
+    args: Annotated[tuple[MapRef], BeforeValidator(arguments)]
 
 
 class Open(ReferenceRead):

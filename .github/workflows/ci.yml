@@ -30,6 +30,9 @@ jobs:
           key: atlas-native-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('python/native/Cargo.*', 'python/native/src/**', 'crates/atlas-hpc/**', 'crates/atlas-chance/**', 'crates/atlas-map/**', 'crates/atlas-catalogue/**', 'Cargo.toml') }}
       - run: make check-python
       - run: bash python/tools/check-wheel.sh
+      - uses: pnpm/action-setup@v4
+      - run: pnpm install --frozen-lockfile
+      - run: cd python && uv run --no-sync python tools/postgis.py
   ci:
     needs: python
     uses: chris-arsenault/ahara/.github/workflows/ci.yml@main

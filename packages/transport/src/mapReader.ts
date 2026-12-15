@@ -12,7 +12,7 @@ import type {
 } from "@atlas/map";
 import type { MapCall, MapTransport, MapMethod, MapArguments } from "./mapProtocol";
 
-/** One typed facade works over a browser-worker call or the selected backend's HTTP transport. */
+/** Typed reader facade for the selected server. */
 export class RpcMapReader implements MapReader {
   constructor(private send: MapTransport) {}
   private call<M extends MapMethod>(method: M, args: MapArguments[M], options?: ReadOptions) {

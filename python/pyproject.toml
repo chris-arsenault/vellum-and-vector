@@ -2,7 +2,11 @@
 name = "vellum-atlas"
 version = "0.1.0"
 requires-python = ">=3.12,<3.13"
-dependencies = ["pydantic>=2.11,<3", "cbor2>=6.1,<7"]
+dependencies = [
+    "pydantic>=2.11,<3",
+    "cbor2>=6.1,<7",
+    "psycopg[binary]>=3.2,<4",
+]
 
 [dependency-groups]
 dev = [

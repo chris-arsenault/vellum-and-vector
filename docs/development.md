@@ -102,3 +102,11 @@ and Lambda Python images after Docker obtains them. Compare the same
 cargo +stable run --manifest-path native/Cargo.toml --release --example grid
 uv run --no-sync python tools/grid.py
 ```
+
+### Published map protocol
+
+`make test-python-gis` starts a disposable loopback PostGIS database and
+loads published tables and fixtures without generation storage. It uses the
+existing TypeScript facades over HTTP. The Python service handles raw CBOR
+directly so the test exercises the same bytes a LAN or Lambda adapter receives.
+The test host injects a fixture subject. The deployed routes still use Rust.
