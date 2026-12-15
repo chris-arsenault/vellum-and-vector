@@ -20,6 +20,43 @@ from atlas.hosts.results import rows
 from tools.postgis import database
 
 
+def island(maps: Maps, width: int, height: int) -> Record:
+    ref = create(maps, NewMapRequest(name="Setup", profile="region", width=width, height=height))
+    edit = editing(
+        maps,
+        cbor2.dumps(
+            {
+                "method": "edit",
+                "args": [
+                    ref,
+                    {
+                        "command": "create",
+                        "layerId": "vector:landmasses",
+                        "kind": "landmass",
+                        "name": "Isle",
+                        "geometry": {
+                            "type": "Polygon",
+                            "coordinates": [
+                                [
+                                    [300, 150],
+                                    [width - 300, 150],
+                                    [width - 300, height - 150],
+                                    [300, height - 150],
+                                    [300, 150],
+                                ]
+                            ],
+                        },
+                        "attributes": {},
+                        "creatorLayer": None,
+                    },
+                ],
+            }
+        ),
+    )
+    assert edit["created"]
+    return ref
+
+
 def drafts(db: Database, root: Path, saved: MapRef | None = None) -> None:
     settings = {
         "ATLAS_MAP_DATABASE_URL": f"postgresql://postgres@127.0.0.1:{db.info.port}/postgres",
@@ -38,35 +75,7 @@ def drafts(db: Database, root: Path, saved: MapRef | None = None) -> None:
             first = call({"action": "start", "map": ref})
             assert first["published"] == ref
         else:
-            ref = create(
-                app.maps, NewMapRequest(name="Setup", profile="region", width=1000, height=500)
-            )
-            edit = editing(
-                app.maps,
-                cbor2.dumps(
-                    {
-                        "method": "edit",
-                        "args": [
-                            ref,
-                            {
-                                "command": "create",
-                                "layerId": "vector:landmasses",
-                                "kind": "landmass",
-                                "name": "Isle",
-                                "geometry": {
-                                    "type": "Polygon",
-                                    "coordinates": [
-                                        [[300, 150], [700, 150], [700, 350], [300, 350], [300, 150]]
-                                    ],
-                                },
-                                "attributes": {},
-                                "creatorLayer": None,
-                            },
-                        ],
-                    }
-                ),
-            )
-            assert edit["created"]
+            ref = island(app.maps, 1000, 500)
             first = call(
                 {"action": "start", "adopt": ref, "adaptive": 1, "quality": "draft", "seed": 7}
             )

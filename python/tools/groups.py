@@ -16,6 +16,7 @@ from atlas.gis.database import Database, Lan, Maps, Record
 from atlas.gis.description import describe
 from atlas.gis.layout import Descriptor
 from atlas.gis.storage import Files
+from tools.drafts import island
 from tools.postgis import database
 from tools.products import verify
 
@@ -54,6 +55,27 @@ def generate(maps: Maps, packs: Disk, source: Record) -> Descriptor:
         session.execute(
             {"action": "compute", "candidate": str(draft.candidate), "through": through}
         )
+        if through == 1 and "adopt" in source:
+            # Exercise a revision before climate and keep the fixture focused on
+            # downstream handoffs. The craft tests cover active source responses.
+            draft = Draft.model_validate(
+                session.execute(
+                    {
+                        "action": "vary",
+                        "candidate": str(draft.candidate),
+                        "change": {
+                            "kind": "processControls",
+                            "owner": "magic-sources",
+                            "controls": {
+                                "fire": 0.0,
+                                "pressure": 0.0,
+                                "fallenCores": 0.0,
+                                "aurora": 0.0,
+                            },
+                        },
+                    }
+                )
+            )
         print(name, round(perf_counter() - start, 2), "seconds", flush=True)
     result = MapRef.model_validate(
         session.execute(
@@ -72,7 +94,7 @@ def generate(maps: Maps, packs: Disk, source: Record) -> Descriptor:
 def run(db: Database, root: Path) -> None:
     packs = Disk(root / "packs")
     maps = Maps(db, Lan(), Files(root / "assets"))
-    world = generate(maps, packs, {"frame": [0.0, 0.0, 24000.0, 12000.0], "seed": 7})
+    world = generate(maps, packs, {"adopt": island(maps, 4000, 3000), "seed": 7})
     city = generate(maps, packs, selection(world, city=True))
     generate(maps, packs, selection(city, city=False))
 
