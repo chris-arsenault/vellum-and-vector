@@ -37,3 +37,19 @@ INSERT INTO map.samples SELECT map_id,revision,'cell',primary_space_id,footprint
  1,5,5,NULL,100,true,NULL FROM map.revisions;
 INSERT INTO map.history_features SELECT map_id,revision,md5('event')::uuid,md5('polygon')::uuid
  FROM map.revisions WHERE name='Island 1';
+INSERT INTO map.feature_types(map_id,revision,layer,ordinal,id,kind,label,path,count,geometries,footprints)
+SELECT map_id,revision,0,0,'stream','stream','Stream',ARRAY['Water','Stream'],257,ARRAY[2],false FROM map.revisions;
+UPDATE map.features SET catalog=jsonb_build_object('values',jsonb_build_object('status','open','height',10)) WHERE type_id='stream';
+INSERT INTO map.registry_columns SELECT map_id,revision,'height','Height',true,0 FROM map.revisions;
+
+UPDATE map.revisions SET real_scale=jsonb_build_object('kind','structure','hexSize','1.5m','acrossFlats',1.5,
+ 'feet',5,'origin',ARRAY[0,0],'trianglesPerEdge',1,'creatorLayers','[]'::jsonb,'edits',0,
+ 'authoring','{"groundClasses":[],"coverClasses":[],"latentLayers":[]}'::jsonb,
+ 'site',jsonb_build_object('buildingId',md5('inn')::uuid,'name','Old Inn','use','inn','address',NULL))
+ WHERE name='Island 2';
+INSERT INTO map.features(map_id,revision,id,space_id,layer_id,type_id,kind,name,origin,map_only,geometry,attributes,catalog,causes)
+SELECT map_id,revision,md5('stairs')::uuid,primary_space_id,'vector:structures','stair','stair','Steps',
+ 'authored',true,ST_Point(5,5),'{}','{"values":{}}','{}' FROM map.revisions WHERE name='Island 2';
+INSERT INTO map.features(map_id,revision,id,space_id,layer_id,type_id,kind,name,origin,map_only,geometry,attributes,catalog,causes)
+SELECT map_id,revision,md5('cave')::uuid,primary_space_id,'vector:caves','cave','cave','Grotto',
+ 'authored',true,ST_Point(6,5),'{}','{"values":{}}','{}' FROM map.revisions WHERE name='Island 1';

@@ -80,7 +80,7 @@ workflow waits for this check before building release artifacts.
 * Pydantic validates incoming JSON and decoded CBOR separately. The tests
   include malformed messages and programs that must fail static checking.
 * `make contracts` updates TypeScript. Python owns the argument tuples for
-  `open` and `layers`. The generated type checks the shared Rust `MapRef` in
+  all map reader methods. The generated type checks the shared Rust `MapRef` in
   both directions. The Python check fails on stale output.
 
 ### Native operations

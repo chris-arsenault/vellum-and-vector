@@ -1,36 +1,7 @@
-import type { ReferenceReads } from "./generatedReads";
-import type {
-  MapRef,
-  MapReader,
-  FeatureQuery,
-  InspectionRequest,
-  SelectionRequest,
-  MapRegistryRequest,
-  ReadOptions,
-  GeometryQuery,
-  CoverageRequest,
-  Geometry,
-} from "@atlas/map";
+import type { MapArguments } from "./generatedReads";
+import type { MapRef, MapReader, ReadOptions } from "@atlas/map";
 
-export interface MapArguments extends ReferenceReads {
-  entities: [MapRef, string[]];
-  registry: [MapRef, MapRegistryRequest];
-  settlement: [MapRef, string];
-  features: [MapRef, FeatureQuery];
-  inspect: [MapRef, InspectionRequest];
-  history: [MapRef, string | undefined];
-  selectRegion: [MapRef, SelectionRequest];
-  illustration: [MapRef];
-  geometries: [MapRef, string, GeometryQuery[]];
-  coverage: [MapRef, CoverageRequest];
-  areas: [MapRef, string, Geometry[]];
-  asset: [MapRef, string];
-  source: [MapRef, string];
-  export: [MapRef, string];
-  findAddress: [MapRef, string];
-  site: [MapRef];
-  connections: [MapRef, string];
-}
+export type { MapArguments };
 export type MapMethod = keyof MapArguments;
 export type MapCall = { [M in MapMethod]: { method: M; args: MapArguments[M] } }[MapMethod];
 export type MapTransport = (call: MapCall, options?: ReadOptions) => Promise<unknown>;

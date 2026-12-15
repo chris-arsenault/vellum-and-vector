@@ -9,19 +9,26 @@ import cbor2
 import psycopg
 from pydantic import Field, TypeAdapter
 
-from atlas.contracts import Layers, MapRef, Open, Read, decode_cbor
-from atlas.gis import assets
+from atlas.contracts import Layers, MapRef, Open, decode_cbor
+from atlas.gis import assets, search, structures
 from atlas.gis import queries as q
 from atlas.gis import spatial as sp
 from atlas.gis.database import Maps
 from atlas.gis.description import describe
 from atlas.gis.inspection import Inspect, inspect
 from atlas.gis.library import NAVIGATION, library, navigation
+from atlas.gis.registry import Registry, registry
 
 COMMAND = TypeAdapter(
     Annotated[
-        Read
+        Open
+        | Layers
+        | Registry
+        | search.Settlement
+        | search.FindAddress
         | q.Features
+        | structures.Site
+        | structures.Connections
         | Inspect
         | q.Entities
         | q.History
@@ -67,6 +74,16 @@ def dispatch(maps: Maps, path: str, body: bytes) -> bytes:
                     return cbor2.dumps(describe(maps, query.args[0])["layers"])
                 case Inspect():
                     return cbor2.dumps(inspect(maps, *query.args))
+                case Registry():
+                    return cbor2.dumps(registry(maps, *query.args))
+                case search.Settlement():
+                    return cbor2.dumps(search.settlement(maps, *query.args))
+                case search.FindAddress():
+                    return cbor2.dumps(search.find_address(maps, *query.args))
+                case structures.Site():
+                    return cbor2.dumps(structures.site(maps, *query.args))
+                case structures.Connections():
+                    return cbor2.dumps(structures.connections(maps, *query.args))
                 case q.Features():
                     return cbor2.dumps(q.features(maps, *query.args))
                 case q.Entities():

@@ -56,6 +56,7 @@ def test_installed_signatures(tmp_path: Path) -> None:
     functions = {
         "raster_samples": atlas_native.raster_samples,
         "noise_grid": atlas_native.noise_grid,
+        "structure_vocabulary": atlas_native.structure_vocabulary,
         "profile_drops": atlas_native.profile_drops,
     }
     for node in ast.parse(stub).body:

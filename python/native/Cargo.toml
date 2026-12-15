@@ -12,6 +12,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 atlas-raster = { path = "../../crates/atlas-raster" }
+atlas-map = { path = "../../crates/atlas-map" }
 atlas-hpc = { path = "../../crates/atlas-hpc" }
 atlas-chance = { path = "../../crates/atlas-chance" }
 pyo3 = "0.30.1"

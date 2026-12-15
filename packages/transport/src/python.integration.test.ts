@@ -83,7 +83,7 @@ test("reads source bytes, ranges, illustrations and export through public map st
   expect(image.bytes.byteLength).toBe(1194);
   expect((await reader.illustration(reference))[0].mediaType).toBe("image/tiff");
   const exported = await reader.export(reference, "geojson");
-  expect(JSON.parse(new TextDecoder().decode(exported.bytes)).features).toHaveLength(258);
+  expect(JSON.parse(new TextDecoder().decode(exported.bytes)).features).toHaveLength(259);
 });
 
 test("inspection reads the tile below the selected polygon and its history", async () => {
@@ -94,4 +94,44 @@ test("inspection reads the tile below the selected polygon and its history", asy
   expect(result.values[0].value).toBe(150);
   expect(result.samples[0].id).toBe("cell");
   expect(result.causes[0].title).toBe("Flood");
+});
+
+test("registry search returns ordered scoped rows, facets and filterable columns", async () => {
+  const reader = httpMapReader(base);
+  const page = await reader.registry(reference, {
+    scope: "world",
+    page: 90,
+    limit: 10,
+    sort: { key: "height", descending: true },
+    query: {
+      search: "water",
+      type: "stream",
+      named: true,
+      protectedOnly: false,
+      status: "open",
+      state: "",
+      profile: "",
+      space: "",
+      attributes: [{ key: "height", min: "7", max: "", text: "" }],
+    },
+  });
+  expect(page.page).toBe(25);
+  expect(page.rows).toHaveLength(7);
+  expect(page.matching).toBe(257);
+  expect(page.rows[0].type.label).toBe("Stream");
+  expect(page.facets.categories.status).toEqual(["open"]);
+  expect(page.columns[0].label).toBe("Height");
+  expect(await reader.settlement(reference, page.rows[0].feature.id)).toBeNull();
+  expect(await reader.findAddress(reference, "Mill Lane")).toEqual([]);
+});
+
+test("an interior reads its place and connections from published parent geography", async () => {
+  const reader = httpMapReader(base);
+  const child = (await httpMapLibrary(base).related(reference)).children[0];
+  const { primarySpaceId: spaceId } = await reader.open(child);
+  const steps = (await reader.features(child, { spaceId, text: "Steps" })).items[0];
+  expect((await reader.site(child)).place.name).toBe("Old Inn");
+  const candidates = await reader.connections(child, steps.id);
+  expect(candidates[0].mapId).toBe(reference.mapId);
+  expect(candidates[0].label).toContain("Grotto");
 });

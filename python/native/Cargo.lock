@@ -48,6 +48,7 @@ version = "0.1.0"
 dependencies = [
  "atlas-chance",
  "atlas-hpc",
+ "atlas-map",
  "atlas-raster",
  "bytemuck",
  "pyo3",

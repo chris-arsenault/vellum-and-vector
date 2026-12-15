@@ -101,12 +101,7 @@ def space(maps: Maps, ref: MapRef, space_id: UUID) -> Space:
     return Space.model_validate(row)
 
 
-FEATURES: Final = """
-WITH window_bounds AS (SELECT %s::double precision[] AS b),
-q AS (SELECT ST_MakeEnvelope(b[1],b[2],b[3],b[4],0) AS envelope, %s::bool AS footprints,
- ST_ReducePrecision(ST_SetSRID(ST_GeomFromGeoJSON(%s::text),0),%s) AS shape,
- %s::text[] AS layers, %s::text[] AS types, %s::uuid[] AS ids, %s::text AS search FROM window_bounds)
-SELECT jsonb_build_object(
+FEATURE: Final = """jsonb_build_object(
  'id',f.id,'spaceId',space_id,'layerId',layer_id,'name',name,'entityId',entity_id,
  'typeId',type_id,'kind',kind,'attributes',attributes,'causes',causes,
  'catalog',catalog||jsonb_build_object('origin',origin,'mapOnly',map_only),
@@ -114,7 +109,17 @@ SELECT jsonb_build_object(
  'relations',ARRAY(SELECT jsonb_strip_nulls(jsonb_build_object('kind',r.kind,'targetId',target_id,
   'targetName',target_name,'targetMapId',target_map_id)) FROM map.relations r
   WHERE (r.map_id,r.revision,r.feature_id)=(f.map_id,f.revision,f.id) ORDER BY r.ordinal))
- || CASE WHEN place_id IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('placeId',place_id) END
+ || CASE WHEN place_id IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('placeId',place_id) END"""
+
+FEATURES: Final = (
+    """
+WITH window_bounds AS (SELECT %s::double precision[] AS b),
+q AS (SELECT ST_MakeEnvelope(b[1],b[2],b[3],b[4],0) AS envelope, %s::bool AS footprints,
+ ST_ReducePrecision(ST_SetSRID(ST_GeomFromGeoJSON(%s::text),0),%s) AS shape,
+ %s::text[] AS layers, %s::text[] AS types, %s::uuid[] AS ids, %s::text AS search FROM window_bounds)
+SELECT """
+    + FEATURE
+    + """
 FROM map.features f CROSS JOIN q
 WHERE map_id=%s AND revision=%s AND space_id=%s AND f.id>%s
  AND (q.envelope IS NULL OR f.geometry && q.envelope OR (q.footprints AND f.footprint && q.envelope))
@@ -125,6 +130,7 @@ WHERE map_id=%s AND revision=%s AND space_id=%s AND f.id>%s
  AND (search IS NULL OR strpos(lower(coalesce(f.name,'')),lower(search))>0)
 ORDER BY f.id LIMIT %s
 """
+)
 
 
 def features(maps: Maps, ref: MapRef, q: FeatureQuery) -> Record:

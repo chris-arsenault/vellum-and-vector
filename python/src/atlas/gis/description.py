@@ -28,7 +28,16 @@ SELECT jsonb_build_object('id',id,'parentSpaceId',parent_space_id,'bounds',bound
 FROM map.spaces WHERE map_id=%s AND revision=%s ORDER BY ordinal
 """
 
-LAYERS: Final = """
+FEATURE_TYPE: Final = """jsonb_build_object('id',t.id,'kind',t.kind,'label',t.label,'path',t.path,
+        'magicDepiction',(ARRAY['site','course','area'])[magic_depiction+1],
+        'count',t.count,'geometries',ARRAY(SELECT shapes[n+1] FROM unnest(t.geometries) n),
+        'footprints',footprints) ||
+        CASE WHEN size_least IS NULL THEN '{}'::jsonb ELSE jsonb_build_object(
+          'trueSize',jsonb_build_object('least',size_least,'typical',size_typical,
+          'largest',size_largest,'elongation',size_elongation,'round',size_round)) END"""
+
+LAYERS: Final = (
+    """
 WITH vocab AS (
  SELECT ARRAY['Point','MultiPoint','LineString','MultiLineString','Polygon',
               'MultiPolygon','GeometryCollection'] AS shapes
@@ -60,17 +69,14 @@ SELECT jsonb_build_object(
       FROM map.layer_properties p WHERE (p.map_id,p.revision,p.layer)=(l.map_id,l.revision,l.ordinal)),
       '{}'::jsonb),
     'featureTypes',ARRAY(
-      SELECT jsonb_build_object('id',t.id,'kind',t.kind,'label',t.label,'path',t.path,
-        'magicDepiction',(ARRAY['site','course','area'])[magic_depiction+1],
-        'count',t.count,'geometries',ARRAY(SELECT shapes[n+1] FROM unnest(t.geometries) n),
-        'footprints',footprints) ||
-        CASE WHEN size_least IS NULL THEN '{}'::jsonb ELSE jsonb_build_object(
-          'trueSize',jsonb_build_object('least',size_least,'typical',size_typical,
-          'largest',size_largest,'elongation',size_elongation,'round',size_round)) END
+      SELECT """
+    + FEATURE_TYPE
+    + """
       FROM map.feature_types t WHERE (t.map_id,t.revision,t.layer)=(l.map_id,l.revision,l.ordinal)
       ORDER BY t.ordinal)))
 FROM map.layers l CROSS JOIN vocab WHERE map_id=%s AND revision=%s ORDER BY l.ordinal
 """
+)
 
 
 def describe(maps: Maps, ref: MapRef) -> Record:

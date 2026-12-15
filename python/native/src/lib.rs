@@ -86,10 +86,16 @@ fn profile_drops<'py>(
     Ok(PyBytes::new(py, bytemuck::cast_slice(&values)))
 }
 
+#[pyfunction]
+fn structure_vocabulary() -> &'static str {
+    atlas_map::structure::VOCABULARY
+}
+
 #[pymodule]
 fn atlas_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(noise_grid, m)?)?;
     m.add_function(wrap_pyfunction!(profile_drops, m)?)?;
     m.add_function(wrap_pyfunction!(raster::raster_samples, m)?)?;
+    m.add_function(wrap_pyfunction!(structure_vocabulary, m)?)?;
     Ok(())
 }
