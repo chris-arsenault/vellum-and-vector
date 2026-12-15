@@ -19,6 +19,7 @@ from atlas.gis.storage import Files
 from atlas.hosts.application import Application, Request
 from atlas.hosts.contexts import Contexts
 from atlas.hosts.generation import Generation
+from atlas.hosts.schema import initialize
 
 PRIVATE = tuple(map(ip_network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7")))
 
@@ -124,8 +125,9 @@ def main() -> None:
     if comm.exists():
         comm.write_text("atlas_server")
     address(os.environ.get("ATLAS_BIND", "127.0.0.1:4123"))
-    executable = Path(os.environ.get("ATLAS_GENERATION_BIN", "/usr/local/bin/atlas_generation"))
-    with closing(Generation(executable, lan=True)) as gen, server(gen) as http:
+    with Database.connect(os.environ["ATLAS_MAP_DATABASE_URL"], autocommit=True) as db:
+        initialize(db)
+    with closing(Generation(lan=True)) as gen, server(gen) as http:
         scheme = "https" if isinstance(http.socket, ssl.SSLSocket) else "http"
         print(f"{scheme}://{http.server_address[0]}:{http.server_port}/", flush=True)
         http.serve_forever()

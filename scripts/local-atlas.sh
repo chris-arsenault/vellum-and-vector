@@ -156,13 +156,13 @@ supervise() {
 
 server_up() {
   if [[ "${1:-}" == --built ]]; then
-    if [[ ! -x "$bin_dir/atlas_generation" || ! -x "$root/python/.venv/bin/python" || ! -x "$bin_dir/local_atlas" ]]; then
+    if [[ ! -x "$root/python/.venv/bin/python" || ! -x "$bin_dir/local_atlas" ]]; then
       echo "Run make local-up to build the native server and harness first." >&2
       return 1
     fi
   else
     command -v cmake >/dev/null || { echo "Put CMake on PATH to build the native server" >&2; exit 1; }
-    (cd "$root" && cargo +"$rust_toolchain" build --profile "$build_profile" -p atlas-host --bin atlas_generation --bin local_atlas && make native-wheel)
+    (cd "$root" && cargo +"$rust_toolchain" build --profile "$build_profile" -p atlas-host --bin local_atlas && make native-wheel)
   fi
   require_v2_harness
   local pid
@@ -188,7 +188,6 @@ server_up() {
     ATLAS_MAP_ASSETS="$home/map-assets" \
     ATLAS_GENERATION_RESOURCES="$home/generation-resources" \
     ATLAS_FRONTEND="$root/frontend/dist" \
-    ATLAS_GENERATION_BIN="$bin_dir/atlas_generation" \
     RUST_BACKTRACE=1 \
     setsid bash -c "$(declare -f kib ending supervise)"$'\nruntime=$ATLAS_SERVER_RUNTIME; supervise "$@"' \
     atlas-supervisor "$root/python/.venv/bin/python" -m atlas.hosts.lan </dev/null >>"$runtime/server.log" 2>&1 &

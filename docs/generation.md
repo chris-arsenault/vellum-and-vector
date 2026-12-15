@@ -1,6 +1,7 @@
 # Generation
 
-The current generator is `crates/atlas-generation-v2`.
+Python plans each generation batch in `python/src/atlas/generation`. The Rust libraries
+compute its products and hold their spatial indexes in `crates/atlas-generation-v2`.
 [ADR 0020](adr/0020-current-generation-outcome-owning-processes.md) records its
 architecture: each process owns one geographic outcome, products are immutable
 revisions, and each affected process runs once per candidate.
@@ -12,15 +13,53 @@ owner's inputs, outputs and controls. The
 [strategy catalogue](design/generation-v2/strategies.dataset.json) records how it works
 at each map scale. The
 [product catalogue](design/generation-v2/numerical-representation.dataset.json) records
-units, representation, spatial access and revision semantics. The stage in Rust selects
-the implemented strategies. Rows marked **In development** describe work to come. Read
+units, representation, spatial access and revision semantics. Python selects the implemented
+strategies from the process catalogue. Rows marked **In development** describe work to come. Read
 rows with `sulion dataset read <path>`.
+
+## Process ownership
+
+The Python package `atlas.generation` owns process order, strategy selection,
+controls, seed streams, dependencies and the initial revision lineage. See
+`processes.py` for the individual records and `schedule.py` for the eligible
+groups. `geology.py` selects the first four operations. `geography.py` selects
+inherit, withdraw or run for every later owner, using the models in
+`controls.py`. Both selectors use `atlas_native.process_seeds` with the existing
+`atlas-chance` streams. Storage identifiers never enter these draws.
+
+The old Rust stage selectors and per-host generation job runners have been
+removed. `atlas_native.Drafts` holds the working set between operations.
+The native batch resolves changed upstream revisions before deciding reuse,
+loads the declared products, applies amendments and attaches any resulting
+notices. `atlas.generation.publication` hands the encoded assets, layers,
+feature batches and history to the same Python publisher used for authored maps.
+
+The table lists the native work retained for each Python plan. All source paths
+in the third column are relative to `crates/atlas-generation-v2/src/`.
+
+| Stage | Owners in execution order | Native operations | Inputs and consumers |
+| --- | --- | --- | --- |
+| Geology | landmass-topology, geological-provinces, landform-definitions, elevation | `geology.rs`, `resolution/`, `elevation.rs` compute coasts, substrate, forms and adaptive terrain | A local selection inherits coast and province identities. Height and forms feed sources and climate. |
+| Magic foundations | magic-sources | `magic_foundations/` places sources and reports unresolved requests | Terrain and parent sources feed wind, currents and crafts. Local requests and pins stay with their map. |
+| Climate | world-past, wind, ocean-circulation, temperature, moisture | `past.rs`, `geography/physical.rs` draw history and sample a shared climate domain | Wind drives currents. Both feed temperature and moisture for ice, drainage and ecology. |
+| Hydrology | ice, rivers-lakes | `geography/physical.rs`, `hydrology/` trace ice and water, reshape terrain and record emergence | Climate and elevation supply ice and drainage. Languages, soils and settlements consume water. |
+| Languages | language-families | `geography/crafts.rs`, `languages.rs` resolve voices and language geography | Source, water and terrain context feed species, chronicle, culture and naming. |
+| Magical landscapes | magic-fire, magic-aurora, magic-pressure, magic-salt | `geography/crafts.rs`, `crafts/` compute fields and physical changes | Source lineage and climate shape craft effects on terrain, water, coasts and later habitat. |
+| Ecology | natural-regions, soils, magic-greenwood, magic-veil, biomes, biogeography, surface-cover, fauna, resources | `geography/living.rs`, `geography/crafts.rs` compute overlays, species, cover and resources | Soils use reshaped ground. Local cover also reads parent productive land. The results inform settlement and economy. |
+| Civilization | world-chronicle, cultures, settlements, productive-land, economy, realms, regional-ways, regional-places, magic-barrows, magic-hallowed, notables | `geography/society.rs`, `geography/crafts.rs` simulate settlement, networks, works and their effects | Language, habitat and resources feed peoples, settlement and trade. Urban composition consumes settlements, ways and places. |
+| Urban composition | city-program, city-layout | `geography/local.rs`, `urban/` resolve districts and principal routes | Parent settlement context and worked terrain feed the city program. District intersections inform street strategy. |
+| Street composition | street-layout, local-holdings, premises, local-works | `geography/local.rs`, `street/` trace access, holdings, buildings, service coverage and grading | A street selection can capture a district. Ground uses standalone access. Buildings and works enter the final map. |
+
+Material and naming catalogues remain beside the native code that evaluates
+their functions. The Python catalogue service validates listings and odds
+requests against those same definitions. The wheel carries the
+`atlas-names` PolyForm Noncommercial license.
 
 ## Stages after geology
 
 The candidate selects a strategy for each outcome at the map's scale.
 Every process, geology's four included, is an item of the `PROCESSES` catalogue
-(`processes.rs`), keyed by `ProcessId` in run order. An item's `reads` supplies the
+(`python/src/atlas/generation/processes.py`), projected into `processes.rs` in run order. An item's `reads` supplies the
 dependency order, revision lineage and allowed upstream reads. An undeclared read
 returns an error.
 

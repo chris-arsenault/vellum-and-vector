@@ -25,10 +25,9 @@ from atlas.hosts.generation import Generation
 from atlas.hosts.hosted import Gateway
 from atlas.hosts.identity import Identity
 from atlas.hosts.results import rows
+from atlas.hosts.schema import initialize
 from tests.worker import retries
 from tools.postgis import ROOT, database
-
-BINARY = Path(os.environ.get("ATLAS_GENERATION_BIN", ROOT / "target/debug/atlas_generation"))
 
 
 @dataclass
@@ -242,7 +241,8 @@ def local_checks(db: Database, root: Path) -> None:
         ATLAS_FRONTEND=str(root),
     )
     (root / "index.html").write_text("editor")
-    with patch.dict("os.environ", settings), closing(Generation(BINARY, lan=True)) as gen:
+    initialize(db)
+    with patch.dict("os.environ", settings), closing(Generation(lan=True)) as gen:
         harness(gen, root)
         app = Application(
             Maps(db, Lan(), Files(root / "maps")), gen, contexts=Contexts(root / "resources")
@@ -275,7 +275,7 @@ def local_checks(db: Database, root: Path) -> None:
 
 if __name__ == "__main__":
     with database() as db, TemporaryDirectory() as directory:
-        with closing(Generation(BINARY, lan=False)) as gen:
+        with closing(Generation(lan=False)) as gen:
             job_checks(db, Path(directory), gen)
             gateway_checks(db, Path(directory), gen)
             retries(db, Path(directory), Executions())

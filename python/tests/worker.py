@@ -4,7 +4,7 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 from atlas.generation.packs import Disk
-from atlas.generation.worker import Event, Native, Result, State, Worker
+from atlas.generation.worker import Event, Result, State, Worker
 from atlas.gis.database import Database, Hosted, Maps
 from atlas.gis.storage import Files
 from atlas.hosts.jobs import Jobs, Orchestrator
@@ -12,7 +12,7 @@ from atlas.hosts.jobs import Jobs, Orchestrator
 
 def retries(db: Database, root: Path, executions: Orchestrator) -> None:
     service = Jobs(Maps(db, Hosted("reader"), Files(root)), executions)
-    worker = Worker(db, Disk(root), Native(root / "no-stage-in-this-check"))
+    worker = Worker(db, Disk(root), Files(root))
     for cancel in (True, False):
         queued = service.create({"name": "Pending"})
         job_id = UUID(str(queued["jobId"]))

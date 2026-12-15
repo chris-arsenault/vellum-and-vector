@@ -65,6 +65,35 @@ def test_private_s3_range() -> None:
         {"Body": StreamingBody(BytesIO(b"chunk"), 5)},
         {"Bucket": "atlas", "Key": "generation/map/product.avpk", "Range": "bytes=14-18"},
     )
+    key = "map/products/landmass-topology/revision.avpk.islands"
+    params = {"Bucket": "atlas", "Key": "generation/" + key}
+    stub.add_client_error("head_object", "404", http_status_code=404, expected_params=params)
+    stub.add_response(
+        "put_object", {}, {**params, "Body": b"saved", "ContentType": "application/octet-stream"}
+    )
+    stub.add_response("head_object", {"ContentLength": 5}, params)
+    stub.add_response("get_object", {"Body": StreamingBody(BytesIO(b"saved"), 5)}, params)
+    stub.add_response("delete_object", {}, params)
     with stub:
         assert storage.read("map/product.avpk", 14, 5) == b"chunk"
+        assert not storage.exists(key)
+        storage.put(key, b"saved")
+        assert storage.exists(key)
+        assert storage.get(key) == b"saved"
+        storage.delete(key)
         stub.assert_no_pending_responses()
+
+
+def test_family_sidecars_and_invalid_paths(tmp_path: Path) -> None:
+    store = Disk(tmp_path)
+    key = "map/products/rivers-lakes/revision.avpk.cascades"
+    assert not store.exists(key)
+    store.put(key, b"first")
+    assert store.read(key, 1, 3) == b"irs"
+    store.put(key, b"replacement")
+    assert store.get(key) == b"replacement"
+    store.delete(key)
+    assert not store.exists(key)
+    for bad in ("../map/revision.avpk", "map/any.avpk..", "map/rev.avpk.cascades/../x"):
+        with pytest.raises(ValueError):
+            store.put(bad, b"bad")

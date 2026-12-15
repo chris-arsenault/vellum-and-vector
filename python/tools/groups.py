@@ -1,0 +1,82 @@
+"""Exercise contiguous stage groups on a small draft, then a city and a street selection."""
+
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from time import perf_counter
+
+import atlas_native
+
+from atlas.contracts import MapRef
+from atlas.generation.manifest import read
+from atlas.generation.packs import Disk
+from atlas.generation.publication import Session
+from atlas.generation.schedule import Schedule
+from atlas.generation.workspace import Draft
+from atlas.gis.database import Database, Lan, Maps, Record
+from atlas.gis.description import describe
+from atlas.gis.layout import Descriptor
+from atlas.gis.storage import Files
+from tools.postgis import database
+from tools.products import verify
+
+
+def selection(parent: Descriptor, *, city: bool) -> Record:
+    width = 2200.0 if city else 240.0
+    height = 1800.0 if city else 180.0
+    x = (parent.bounds[0] + parent.bounds[2] - width) / 2
+    y = (parent.bounds[1] + parent.bounds[3] - height) / 2
+    return {
+        "local": {"kind": "city"} if city else {"kind": "street", "hexSize": "3m"},
+        "framing": "outline",
+        "selection": {
+            "parent": parent.reference.model_dump(mode="json"),
+            "spaceId": str(parent.primary_space_id),
+            "featureIds": [],
+            "regionPath": [],
+            "geometry": {
+                "type": "Polygon",
+                "coordinates": [
+                    [[x, y], [x + width, y], [x + width, y + height], [x, y + height], [x, y]]
+                ],
+            },
+        },
+    }
+
+
+def generate(maps: Maps, packs: Disk, source: Record) -> Descriptor:
+    session = Session(atlas_native.Drafts(), maps, packs)
+    request: Record = {**source, "action": "start", "quality": "draft", "adaptive": 1}
+    schedule = Schedule.resolve(packs, request)
+    draft = Draft.model_validate(session.execute(request))
+    assert draft.limit == schedule.limit == len(schedule.groups)
+    for through, name in enumerate(["Geology", *(group.name for group in schedule.groups)]):
+        start = perf_counter()
+        session.execute(
+            {"action": "compute", "candidate": str(draft.candidate), "through": through}
+        )
+        print(name, round(perf_counter() - start, 2), "seconds", flush=True)
+    result = MapRef.model_validate(
+        session.execute(
+            {"action": "publish", "candidate": str(draft.candidate), "name": "Stage groups"}
+        )
+    )
+    manifest = read(packs, result)
+    assert manifest.settings.through == draft.limit and describe(maps, result)["layers"]
+    seen = verify(manifest, read(packs, manifest.parent) if manifest.parent else None)
+    assert seen == {owner for group in schedule.groups for owner in group.owners}
+    print("Published", len(seen), "later products and checked input revisions", flush=True)
+
+    return Descriptor.model_validate(describe(maps, result))
+
+
+def run(db: Database, root: Path) -> None:
+    packs = Disk(root / "packs")
+    maps = Maps(db, Lan(), Files(root / "assets"))
+    world = generate(maps, packs, {"frame": [0.0, 0.0, 24000.0, 12000.0], "seed": 7})
+    city = generate(maps, packs, selection(world, city=True))
+    generate(maps, packs, selection(city, city=False))
+
+
+if __name__ == "__main__":
+    with database(with_fixture=False) as db, TemporaryDirectory() as root:
+        run(db, Path(root))

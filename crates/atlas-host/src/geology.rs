@@ -1,10 +1,11 @@
 //! Interactive geology candidates are private to the execution host. Accept publishes the
 //! selected checkpoint through the ordinary GIS writer. Viewing only needs that publication.
 mod edits;
-use crate::planning::{Planner, HOST};
+use crate::planning::Planner;
 mod naming;
 mod publication;
 mod storage;
+use atlas_generation_v2::store::ByteStore;
 use atlas_generation_v2::{
     continents::CoastControls,
     elevation::HeightAnchor,
@@ -17,13 +18,39 @@ use atlas_generation_v2::{
     structure::StructureControls,
     surface::Surface,
 };
-use atlas_gis::{geometry::NativeGeos, map_files::MapFiles, map_store::MapAccess};
+use atlas_gis::{
+    geometry::NativeGeos,
+    map_store::{FeatureQuery, Page},
+};
+use atlas_map::{MapDescriptor, MapFeature, Publisher};
+
+pub trait GenerationMaps: Publisher {
+    fn open(&self, reference: &MapRef) -> io::Result<MapDescriptor>;
+    fn features(&self, reference: &MapRef, query: &FeatureQuery) -> io::Result<Page<MapFeature>>;
+}
+impl<T: atlas_gis::map_store::MapAccess> GenerationMaps for T {
+    fn open(&self, reference: &MapRef) -> io::Result<MapDescriptor> {
+        atlas_gis::map_store::MapAccess::open(self, reference)
+    }
+    fn features(&self, reference: &MapRef, query: &FeatureQuery) -> io::Result<Page<MapFeature>> {
+        atlas_gis::map_store::MapAccess::features(self, reference, query)
+    }
+}
+pub trait AssetWriter {
+    fn write(&self, location: &str, bytes: &[u8]) -> io::Result<()>;
+}
+impl AssetWriter for atlas_gis::map_files::MapFiles {
+    fn write(&self, location: &str, bytes: &[u8]) -> io::Result<()> {
+        self.write(location, bytes)
+    }
+}
+
 use atlas_map::{
     spatial::SpatialKernel, Bounds, Geometry, Id, MapRef, RegionGeometry, RegionSelection,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{collections::BTreeMap, io, path::Path, sync::Arc};
+use std::{collections::BTreeMap, io, sync::Arc};
 
 fn error(e: impl std::fmt::Display) -> io::Error {
     io::Error::other(e.to_string())
@@ -74,7 +101,7 @@ struct Draft {
     surface_key: Option<String>,
 }
 impl Draft {
-    fn prepare_preview(&mut self, root: &Path) -> io::Result<()> {
+    fn prepare_preview(&mut self, root: Arc<dyn ByteStore>) -> io::Result<()> {
         self.geology.ensure_all_loaded().map_err(error)?;
         if self.viewer {
             self.ensure_published_surface(root)?;
@@ -92,15 +119,20 @@ impl Draft {
             _ => PriorEntry::InMemory(Arc::new((self.geology.clone(), self.settings.clone()))),
         }
     }
-    fn ensure_published_surface(&mut self, root: &Path) -> io::Result<()> {
+    fn ensure_published_surface(&mut self, root: Arc<dyn ByteStore>) -> io::Result<()> {
         if self.published.is_none() {
             if let Some(key) = &self.surface_key {
-                self.published = Some(storage::load_surface(root, key)?);
+                self.published = Some(storage::load_surface_with(root, key)?);
             }
         }
         Ok(())
     }
-    fn restore_prior(&mut self, checkpoint: Id, root: &Path, planner: Planner) -> io::Result<()> {
+    fn restore_prior(
+        &mut self,
+        checkpoint: Id,
+        root: Arc<dyn ByteStore>,
+        planner: Planner,
+    ) -> io::Result<()> {
         let i = self
             .prior
             .iter()
@@ -112,7 +144,7 @@ impl Draft {
                 self.surface_key = None;
             }
             PriorEntry::Stored(prior_ref) => {
-                let restored = storage::read(root, &prior_ref.reference)?;
+                let restored = storage::read_with(root, &prior_ref.reference)?;
                 self.geology = restored.geology;
                 self.settings = restored.settings;
                 self.surface_key = restored.surface_key;
@@ -539,8 +571,8 @@ impl<'a> EstimateGround<'a> {
     }
 }
 fn sampling_estimate(
-    store: &dyn MapAccess,
-    root: &Path,
+    store: &dyn GenerationMaps,
+    root: Arc<dyn ByteStore>,
     quality: Option<Quality>,
     adaptive: Option<u8>,
     ground: EstimateGround<'_>,
@@ -555,7 +587,7 @@ fn sampling_estimate(
         } => {
             let parent = store.open(&selection.parent)?;
             let kernel = NativeGeos::new(parent.spaces[0].precision).map_err(error)?;
-            let (prior, parent_local) = storage::sampling(root, &selection.parent)?;
+            let (prior, parent_local) = storage::sampling_with(root, &selection.parent)?;
             let local = child_local(parent_local, local);
             let shape =
                 selection_chart(selection, &parent, &kernel, centered_width, local, framing)?;
@@ -616,6 +648,7 @@ fn sampling_estimate(
         "cells": measure.cells_in(area),
     }))
 }
+// Arconis: docs/architecture/subsystems.arconis#item=j_run — native candidate handles.
 pub struct Workspace {
     planner: Planner,
     drafts: BTreeMap<Id, Draft>,
@@ -632,9 +665,9 @@ impl Workspace {
     pub fn execute(
         &mut self,
         action: Action,
-        store: &mut dyn MapAccess,
-        files: &MapFiles,
-        root: &Path,
+        store: &mut dyn GenerationMaps,
+        files: &dyn AssetWriter,
+        root: Arc<dyn ByteStore>,
     ) -> io::Result<Value> {
         match action {
             Action::Defaults { local } => Ok(json!(Controls::for_scale(local))),
@@ -700,7 +733,7 @@ impl Workspace {
                     if map.real_scale.is_some_and(|grid| grid.edits > 0) {
                         return Err(error("This local map has authored ground edits"));
                     }
-                    let mut d = storage::read_with_parent(root, &r, parent.as_ref())?;
+                    let mut d = storage::read_with_store_and_parent(root, &r, parent.as_ref())?;
                     if copy {
                         d.base = None;
                         d.base_checkpoint = None;
@@ -714,7 +747,7 @@ impl Workspace {
                     if selection.space_id != parent.primary_space_id {
                         return Err(error("Region belongs to another map space"));
                     }
-                    let mut ancestor = storage::read(root, &selection.parent)?;
+                    let mut ancestor = storage::read_with(root, &selection.parent)?;
                     ancestor.update_processes(self.planner)?;
                     let local = child_local(ancestor.settings.local, local);
                     let kernel = ancestor.kernel()?;
@@ -898,15 +931,15 @@ impl Workspace {
         &mut self,
         draft: &mut Draft,
         name: &str,
-        store: &mut dyn MapAccess,
-        files: &MapFiles,
-        root: &Path,
+        store: &mut dyn GenerationMaps,
+        files: &dyn AssetWriter,
+        root: Arc<dyn ByteStore>,
     ) -> io::Result<MapRef> {
         if name.trim().is_empty() {
             return Err(error("Name this map"));
         }
         draft.geology.ensure_all_loaded().map_err(error)?;
-        draft.ensure_published_surface(root)?;
+        draft.ensure_published_surface(root.clone())?;
         let kernel = draft.kernel()?;
         let grid = publication::output_grid(draft.frame, &draft.settings, draft.parent.is_some());
         let fidelity = grid.pixel_span().into_iter().fold(f64::INFINITY, f64::min);
@@ -938,10 +971,10 @@ impl Workspace {
             map_id: draft.base.as_ref().map_or_else(new_id, |m| m.map_id),
             revision: new_id(),
         };
-        storage::write(root, &reference, draft)?;
+        storage::write_with(root.as_ref(), &reference, draft)?;
         let result = publication::publish(store, files, draft, &mut self.scratch, &reference, name);
         if let Err(e) = result {
-            storage::remove_revision(root, &reference)?;
+            storage::remove_revision_with(root.as_ref(), &reference)?;
             return Err(e);
         }
         Ok(reference)
@@ -956,7 +989,7 @@ impl Workspace {
         &mut self,
         mut d: Draft,
         published: Option<MapRef>,
-        root: &Path,
+        root: Arc<dyn ByteStore>,
     ) -> io::Result<Value> {
         d.prepare_preview(root)?;
         let (size, tolerance) = if d.viewer { (512, 12.) } else { (144, 20.) };
@@ -1126,415 +1159,6 @@ impl Workspace {
         Ok(result)
     }
 }
-/// Build a new `Draft` from a hosted job specification (world, refinement, or adopt)
-/// against an arbitrary ADR 0026 [`ByteStore`].
-pub(crate) struct HostedJobInit {
-    pub controls: Option<Controls>,
-    pub local: Option<LocalScale>,
-    pub centered_width: Option<f64>,
-    pub framing: SelectionFraming,
-    pub quality: Option<Quality>,
-    pub adaptive: Option<u8>,
-    pub geography: Option<Geography>,
-    pub seed: Option<i32>,
-    pub adopt: Option<MapRef>,
-    pub frame: Option<Bounds>,
-    pub map: Option<MapRef>,
-    pub selection: Option<RegionSelection>,
-}
-
-/// Result of running one stage group on a hosted worker Lambda.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct HostedStageOutcome {
-    pub published: MapRef,
-    pub stage_through: usize,
-    pub total_stages: usize,
-    pub restore_ms: u64,
-    pub compute_ms: u64,
-    pub publish_ms: u64,
-    pub committed: bool,
-}
-
-impl Draft {
-    fn ensure_published_surface_with(
-        &mut self,
-        store: Arc<dyn atlas_generation_v2::store::ByteStore>,
-    ) -> io::Result<()> {
-        if self.published.is_none() {
-            if let Some(key) = &self.surface_key {
-                self.published = Some(storage::load_surface_with(store, key)?);
-            }
-        }
-        Ok(())
-    }
-
-    fn materialize_surface(
-        &mut self,
-        store: Arc<dyn atlas_generation_v2::store::ByteStore>,
-    ) -> io::Result<()> {
-        self.geology.ensure_all_loaded().map_err(error)?;
-        self.ensure_published_surface_with(store)?;
-        let kernel = self.kernel()?;
-        let grid = publication::output_grid(self.frame, &self.settings, self.parent.is_some());
-        let fidelity = grid.pixel_span().into_iter().fold(f64::INFINITY, f64::min);
-        let surface_fidelity = adaptive_surface_fidelity(self.frame, &self.settings, fidelity);
-        if self
-            .published
-            .as_ref()
-            .is_some_and(|s| (s.fidelity() - surface_fidelity).abs() > surface_fidelity * 0.01)
-        {
-            self.published = None;
-        }
-        let high = self.published.get_or_insert(
-            Surface::new(
-                self.frame,
-                surface_fidelity,
-                publication::tolerance(&self.settings, fidelity, 12.),
-            )
-            .map_err(error)?,
-        );
-        let result = self
-            .geology
-            .effective_terrain(&kernel)
-            .map_err(error)?
-            .evaluator(&kernel)
-            .map_err(error)?
-            .fill(high, self.frame, fidelity)
-            .map_err(error);
-        result
-    }
-}
-
-/// Input bundle for [`run_hosted_stage_step`] keeping the call boundary concise.
-pub(crate) struct HostedStageInput<'a> {
-    pub init: HostedJobInit,
-    pub name: &'a str,
-    pub previous: Option<&'a MapRef>,
-    pub next_through: Option<usize>,
-    pub edit: Option<Edit>,
-    pub requested_target: Option<usize>,
-    pub job_id: Id,
-    pub subject: &'a str,
-    pub attempt: i32,
-}
-
-/// Execute exactly one stage group of a hosted generation job:
-/// - Before the first published boundary (`previous` is `None`), builds the initial draft and
-///   runs stage group `0` (geology + terrain).
-/// - After a completed boundary (`previous` is `Some(prev)`), restores `prev` lazily from
-///   `byte_store` and advances to `next_through = (prev.through + 1).min(target)`.
-/// - Optionally applies a `Vary` edit when `edit` is supplied on an existing `map`.
-/// - Writes ADR 0026 packs to `byte_store`, writes pending GIS layers + assets, and commits
-///   atomically via `PostgresMaps::finish_for_job` (refusing canceled/superseded attempts).
-pub(crate) fn run_hosted_stage_step(
-    db: &mut atlas_gis::postgres_maps::PostgresMaps,
-    files: &MapFiles,
-    byte_store: Arc<dyn atlas_generation_v2::store::ByteStore>,
-    input: HostedStageInput<'_>,
-) -> io::Result<HostedStageOutcome> {
-    use std::time::Instant;
-
-    if input.name.trim().is_empty() {
-        return Err(error("Name this map"));
-    }
-
-    let t_restore = Instant::now();
-    let (mut draft, resumed) = match input.previous {
-        Some(prev_ref) => (storage::read_with(byte_store.clone(), prev_ref)?, true),
-        None => (
-            build_hosted_initial_draft(db, byte_store.clone(), input.init)?,
-            false,
-        ),
-    };
-    let restore_ms = t_restore.elapsed().as_millis() as u64;
-
-    let total_stages = draft.stage().parent_stage_limit();
-    let target_through = input
-        .requested_target
-        .map(|t| t.min(total_stages))
-        .unwrap_or(total_stages);
-
-    let t_compute = Instant::now();
-    if let Some(next) = input.next_through {
-        if !resumed || next != (draft.settings.through + 1).min(target_through) {
-            return Err(error("Unexpected next stage for retained checkpoint"));
-        }
-        draft.settings.through = next;
-        draft.update_processes(HOST)?;
-    } else {
-        advance_hosted_draft(&mut draft, resumed, input.edit, target_through)?;
-    }
-    let stage_through = draft.settings.through;
-    let done = stage_through >= target_through;
-    let compute_ms = t_compute.elapsed().as_millis() as u64;
-
-    let t_publish = Instant::now();
-    let (reference, committed) = commit_hosted_stage(
-        db,
-        files,
-        byte_store,
-        &mut draft,
-        input.name,
-        atlas_gis::postgres_maps::JobCommitGuard {
-            job_id: input.job_id,
-            subject: input.subject.to_owned(),
-            attempt: input.attempt,
-            stage_through: stage_through as i32,
-            target_through: target_through as i32,
-            done,
-        },
-    )?;
-    let publish_ms = t_publish.elapsed().as_millis() as u64;
-
-    Ok(HostedStageOutcome {
-        published: reference,
-        stage_through,
-        total_stages: target_through,
-        restore_ms,
-        compute_ms,
-        publish_ms,
-        committed,
-    })
-}
-
-fn advance_hosted_draft(
-    draft: &mut Draft,
-    resumed: bool,
-    edit: Option<Edit>,
-    target_through: usize,
-) -> io::Result<()> {
-    if let Some(change) = edit {
-        let prev_settings = draft.settings.clone();
-        let prev_id = draft.geology.id;
-        let prev_entry = draft.prior_entry();
-        edits::apply(draft, change, &prev_settings, HOST)?;
-        if prev_id != draft.geology.id {
-            draft.prior.push(prev_entry);
-        }
-        return Ok(());
-    }
-    if !resumed && draft.geology.is_empty() {
-        draft.settings.through = 0;
-        return draft.regenerate(None, HOST);
-    }
-    draft.settings.through = (draft.settings.through + 1).min(target_through);
-    draft.update_processes(HOST)
-}
-
-fn commit_hosted_stage(
-    db: &mut atlas_gis::postgres_maps::PostgresMaps,
-    files: &MapFiles,
-    byte_store: Arc<dyn atlas_generation_v2::store::ByteStore>,
-    draft: &mut Draft,
-    name: &str,
-    guard: atlas_gis::postgres_maps::JobCommitGuard,
-) -> io::Result<(MapRef, bool)> {
-    draft.materialize_surface(byte_store.clone())?;
-    let reference = MapRef {
-        map_id: draft.base.as_ref().map_or_else(new_id, |m| m.map_id),
-        revision: new_id(),
-    };
-    storage::write_with(byte_store.as_ref(), &reference, draft)?;
-
-    let mut scratch = publication::Scratch::default();
-    if let Err(err) = publication::write_pending(db, files, draft, &mut scratch, &reference, name) {
-        let _ = storage::remove_revision_with(byte_store.as_ref(), &reference);
-        return Err(err);
-    }
-
-    match db.finish_for_job(&reference, &guard) {
-        Ok(true) => Ok((reference, true)),
-        Ok(false) => {
-            let _ = atlas_map::Publisher::discard(db, &reference);
-            let _ = storage::remove_revision_with(byte_store.as_ref(), &reference);
-            Ok((reference, false))
-        }
-        Err(err) => {
-            let _ = atlas_map::Publisher::discard(db, &reference);
-            let _ = storage::remove_revision_with(byte_store.as_ref(), &reference);
-            Err(err)
-        }
-    }
-}
-
-fn build_hosted_initial_draft(
-    store: &dyn MapAccess,
-    byte_store: Arc<dyn atlas_generation_v2::store::ByteStore>,
-    mut init: HostedJobInit,
-) -> io::Result<Draft> {
-    let adaptive = Scale::validate_adaptive(init.adaptive).map_err(error)?;
-    validate_hosted_init(&init)?;
-    let mut draft = if let Some(r) = init.map.take() {
-        open_hosted_existing(store, byte_store, r)?
-    } else if let Some(selection) = init.selection.take() {
-        build_hosted_refinement_draft(store, byte_store, selection, &init, adaptive)?
-    } else {
-        build_hosted_world_draft(&init, adaptive)?
-    };
-    if let Some(controls) = init.controls {
-        if !draft.geology.is_empty() {
-            return Err(error("Use a stage change to edit an existing map"));
-        }
-        controls.install(&mut draft.settings);
-    }
-    if let Some(source) = init.adopt {
-        adopt_coasts(&mut draft, store, source)?;
-    }
-    Ok(draft)
-}
-
-fn validate_hosted_init(init: &HostedJobInit) -> io::Result<()> {
-    if init.local.is_some() && init.selection.is_none()
-        || init.centered_width.is_some() && init.local.is_none()
-    {
-        return Err(error("Choose a parent selection for local geology"));
-    }
-    let sources = [
-        init.map.is_some(),
-        init.selection.is_some(),
-        init.adopt.is_some(),
-    ]
-    .into_iter()
-    .filter(|v| *v)
-    .count();
-    if sources > 1 {
-        return Err(error("Choose one geology source"));
-    }
-    Ok(())
-}
-
-fn open_hosted_existing(
-    store: &dyn MapAccess,
-    byte_store: Arc<dyn atlas_generation_v2::store::ByteStore>,
-    r: MapRef,
-) -> io::Result<Draft> {
-    let map = store.open(&r)?;
-    if map.real_scale.is_some_and(|grid| grid.edits > 0) {
-        return Err(error("This local map has authored ground edits"));
-    }
-    let mut d = storage::read_with(byte_store, &r)?;
-    d.base = Some(r);
-    d.base_checkpoint = Some(d.geology.id);
-    Ok(d)
-}
-
-fn build_hosted_refinement_draft(
-    store: &dyn MapAccess,
-    byte_store: Arc<dyn atlas_generation_v2::store::ByteStore>,
-    mut selection: RegionSelection,
-    init: &HostedJobInit,
-    adaptive: Option<u8>,
-) -> io::Result<Draft> {
-    let parent = store.open(&selection.parent)?;
-    if selection.space_id != parent.primary_space_id {
-        return Err(error("Region belongs to another map space"));
-    }
-    let mut ancestor = storage::read_with(byte_store, &selection.parent)?;
-    ancestor.update_processes(HOST)?;
-    let local = child_local(ancestor.settings.local, init.local);
-    let kernel = ancestor.kernel()?;
-    let shape = selection_chart(
-        &selection,
-        &parent,
-        &kernel,
-        init.centered_width,
-        local,
-        init.framing,
-    )?;
-    let scale = child_scale(
-        ancestor.settings.scale,
-        kernel.area(&shape).map_err(error)?,
-        selection.region_path.len(),
-        init.quality,
-        adaptive,
-        local,
-    );
-    selection.geometry = atlas_map::regions::as_region(shape).map_err(error)?;
-    let frame = kernel
-        .bounds(&atlas_map::regions::as_geometry(&selection.geometry))
-        .map_err(error)?;
-    ancestor
-        .geology
-        .set_slice_bounds(atlas_generation_v2::store::ledger::refinement_slice_bounds(
-            frame,
-        ));
-    ancestor.geology.ensure_all_loaded().map_err(error)?;
-    Ok(Draft {
-        viewer: false,
-        frame,
-        space: ancestor.space,
-        world: ancestor.world,
-        base: None,
-        base_checkpoint: None,
-        parent: Some(selection.parent),
-        footprint: Some(selection.geometry),
-        settings: Settings {
-            processes: (HOST.child)(&ancestor.settings.processes).map_err(error)?,
-            local,
-            scale,
-            geography: Some(ancestor.settings.geography.unwrap_or(Geography {
-                cylindrical: false,
-                ..Default::default()
-            })),
-            instructions: atlas_generation_v2::geology::Instructions {
-                inherited: ancestor
-                    .settings
-                    .instructions
-                    .inherited
-                    .into_iter()
-                    .chain(ancestor.settings.instructions.declarations)
-                    .collect(),
-                ..Default::default()
-            },
-            landforms: Controls::for_scale(local).landforms,
-            seed: init.seed.unwrap_or(ancestor.settings.seed),
-            ..Default::default()
-        },
-        ancestor: Some(Arc::new(ancestor.geology)),
-        geology: Default::default(),
-        prior: vec![],
-        surface: None,
-        published: None,
-        surface_key: None,
-    })
-}
-
-fn build_hosted_world_draft(init: &HostedJobInit, adaptive: Option<u8>) -> io::Result<Draft> {
-    let frame = init.frame.unwrap_or(Bounds(0., 0., 6_000_000., 3_000_000.));
-    if !valid(frame) {
-        return Err(error("Invalid world bounds"));
-    }
-    let geography = init.geography.unwrap_or_default();
-    geography.validate().map_err(error)?;
-    Ok(Draft {
-        viewer: false,
-        frame,
-        space: new_id(),
-        world: new_id(),
-        base: None,
-        base_checkpoint: None,
-        parent: None,
-        footprint: None,
-        ancestor: None,
-        settings: Settings {
-            seed: init.seed.unwrap_or(42),
-            geography: Some(geography),
-            scale: Scale {
-                quality: init.quality.unwrap_or_default(),
-                level: 0,
-                adaptive,
-            },
-            ..Default::default()
-        },
-        geology: Default::default(),
-        prior: vec![],
-        surface: None,
-        published: None,
-        surface_key: None,
-    })
-}
-
 pub use storage::{copy_saved, delete_map};
 
 /// Each later process's features as it made them, so one stage's contribution can be
@@ -1552,7 +1176,7 @@ fn process_features(g: &Geology) -> Vec<(&str, atlas_generation_v2::stage::Proce
         .collect()
 }
 
-fn adopt_coasts(d: &mut Draft, store: &dyn MapAccess, source: MapRef) -> io::Result<()> {
+fn adopt_coasts(d: &mut Draft, store: &dyn GenerationMaps, source: MapRef) -> io::Result<()> {
     let map = store.open(&source)?;
     if map
         .real_scale

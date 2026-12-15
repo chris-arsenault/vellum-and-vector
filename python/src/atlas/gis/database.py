@@ -73,6 +73,6 @@ def page(items: list[Record]) -> Record:
 
 
 def lock(maps: Maps, identity: MapId) -> None:
-    # Shared with PostgresMaps::lock while Rust still publishes to the same database.
+    # Preserve the map lock key shared with the native atlas tools.
     key = int.from_bytes(identity.bytes[:8], "big", signed=True)
     maps.db.execute("SELECT pg_advisory_xact_lock(%s::bigint)", (key,))

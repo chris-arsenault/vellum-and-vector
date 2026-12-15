@@ -16,7 +16,7 @@ ATLAS_LOCAL_HOST=127.0.0.1 ATLAS_LOCAL_PORT=44138 make local-up
 pnpm dev
 ```
 
-Vite prints the local URL. The local atlas uses Docker and a native server. Vite proxies /api to 127.0.0.1 on port 44138 by default. Set ATLAS_DEV_SERVER to use a different running backend. Check a change with:
+Vite prints the local URL. The local atlas uses Docker and a Python server with a Rust extension. Vite proxies /api to 127.0.0.1 on port 44138 by default. Set ATLAS_DEV_SERVER to use a different running backend. Check a change with:
 
 ```sh
 make ci

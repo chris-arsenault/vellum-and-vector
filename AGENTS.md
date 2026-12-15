@@ -37,7 +37,8 @@ mechanisms live in the documents below.
 
 ### Generation
 
-- Generation work goes in `crates/atlas-generation-v2`. Its design authority is the three
+- Generation plans and controls live in `python/src/atlas/generation`. Native product algorithms live
+  in `crates/atlas-generation-v2`. The design authority is the three
   catalogues in `docs/design/generation-v2/`; read rows with `sulion dataset read <path>`.
   Code, builds and tests never read them.
 - The historical generator (`crates/atlas-generation`) is retired; [ADR 0021](docs/adr/0021-historical-generator-removed.md)
@@ -62,8 +63,8 @@ mechanisms live in the documents below.
 
 ### Boundaries
 
-- Python owns HTTP, MCP, job submission, authoring and published GIS services.
-  Rust runs the current generation stages and supplies typed native kernels.
+- Python owns HTTP, MCP, jobs, authoring, GIS, stage scheduling, process selection and publication.
+  Rust supplies spatial and numerical algorithms, packed draft operations and catalogue functions.
   TypeScript holds the UI, view code and the HTTP facades.
 - Viewing, inspection and export read published GIS storage only and work with
   generation resources absent.
@@ -117,15 +118,15 @@ mechanisms live in the documents below.
 | `frontend/src`                           | React and OpenLayers editor, server workspace client                  |
 | `frontend/tests`                         | Browser scenarios on supplied maps                                    |
 | `packages/map`, `packages/atlas-context` | Map and generation contracts for the frontend                         |
-| `packages/transport`                     | Local and remote GIS and generation facades                           |
+| `packages/transport`                     | HTTP GIS and generation facades                           |
 | `crates/atlas-generation-v2`             | Current generator: stage, products, spatial queries, adaptive terrain |
 | `crates/atlas-chance`                    | Chance, noise, fractals, branching and walks                          |
 | `crates/atlas-hpc`                       | Packed collections and numerical work buffers                         |
 | `crates/atlas-publication`               | Feature records, kind catalogue, raster writer, lineage               |
 | `crates/atlas-map`                       | Published-map values and spatial contracts                            |
 | `crates/atlas-gis`                       | SQLite and PostGIS storage, GIS queries, map files                    |
-| `crates/atlas-host`                      | Generation bridge, AWS worker and catalogue registry                  |
-| `python/src/atlas`                       | HTTP, MCP, jobs, editing, publication and GIS                         |
+| `crates/atlas-host`                      | Draft handles, native publication batches and catalogues                  |
+| `python/src/atlas`                       | HTTP, MCP, jobs, process plans, editing, publication and GIS                         |
 | `python/native`                          | Typed Rust bindings for numerical and spatial kernels                 |
 | `crates/atlas-names`                     | Name generation (PolyForm Noncommercial license)                      |
 | `crates/atlas-materials`                 | Craft, commodity, rock, crust, deposit and soil catalogues            |

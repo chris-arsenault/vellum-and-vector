@@ -17,7 +17,6 @@ from atlas.gis.storage import Files
 from atlas.hosts.application import Application
 from atlas.hosts.generation import Generation
 from atlas.hosts.results import rows
-from tools.hosts import BINARY
 from tools.postgis import database
 
 
@@ -27,7 +26,7 @@ def drafts(db: Database, root: Path, saved: MapRef | None = None) -> None:
         "ATLAS_MAP_ASSETS": str(root / "assets"),
         "ATLAS_GENERATION_RESOURCES": str(root),
     }
-    with patch.dict("os.environ", settings), closing(Generation(BINARY, lan=True)) as gen:
+    with patch.dict("os.environ", settings), closing(Generation(lan=True)) as gen:
         app = Application(Maps(db, Lan(), Files(root / "assets")), gen)
 
         def call(request: Record) -> Record:
@@ -83,6 +82,20 @@ def drafts(db: Database, root: Path, saved: MapRef | None = None) -> None:
         )
         assert STAGES.validate_python(varied["stages"])[1].run
         print("Advanced", varied["candidate"], flush=True)
+        revised = call(
+            {
+                "action": "vary",
+                "candidate": varied["candidate"],
+                "change": {
+                    "kind": "processControls",
+                    "owner": "magic-sources",
+                    "controls": {"pressure": 0.7},
+                },
+            }
+        )
+        panel = next(p for p in rows(revised, "processes") if p["owner"] == "magic-sources")
+        assert RECORD.validate_python(panel["controls"])["pressure"] == 0.7
+        assert app.geology({"action": "discard", "candidates": [revised["candidate"]]}) is None
         prior = TypeAdapter(list[str]).validate_python(varied["prior"])
         earlier = call(
             {"action": "earlier", "candidate": varied["candidate"], "checkpoint": prior[-1]}

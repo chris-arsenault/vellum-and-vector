@@ -79,19 +79,17 @@ build:
 
 .PHONY: build-hosts test-python-hosts
 build-hosts: native-wheel
-	RUSTFLAGS="-Ctarget-cpu=x86-64" cargo lambda build --release --bin atlas_generation --bin atlas_stage
-	bash python/tools/package.sh target/lambda/atlas_generation/bootstrap target/lambda/atlas_stage/bootstrap
+	bash python/tools/package.sh
 
 build-lan: build-hosts
 	pnpm --dir frontend run build
 
 test-python-hosts: native-wheel
-	cargo +$(NATIVE_RUST_TOOLCHAIN) build -p atlas-host --bin atlas_generation --bin local_atlas
+	cargo +$(NATIVE_RUST_TOOLCHAIN) build -p atlas-host --bin local_atlas
 	cd python && uv run --no-sync python -m tools.hosts
 
 .PHONY: test-python-stages
 test-python-stages: native-wheel
-	cargo +$(NATIVE_RUST_TOOLCHAIN) build -p atlas-host --bin atlas_generation --bin atlas_stage
 	cd python && uv run --no-sync python -m tools.stages
 	cd python && uv run --no-sync python -m tools.drafts
 

@@ -1,32 +1,23 @@
-"""Run one small job through fresh native stage processes on disposable storage."""
+"""Run one small job through fresh native workspaces on disposable storage."""
 
-import os
 import resource
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import UUID
 
 from atlas.generation.packs import Disk
-from atlas.generation.worker import Event, Native, State, Worker
+from atlas.generation.worker import Event, State, Worker
 from atlas.gis.database import Database, Hosted, Maps
 from atlas.gis.description import describe
 from atlas.gis.storage import Files
 from atlas.hosts.jobs import Jobs
 from tools.hosts import Executions
-from tools.postgis import ROOT, database
+from tools.postgis import database
 
 
 def stages(db: Database, root: Path) -> None:
-    local = {
-        "ATLAS_MAP_DATABASE_URL": f"postgresql://postgres@127.0.0.1:{db.info.port}/postgres",
-        "ATLAS_MAP_ASSETS": str(root / "assets"),
-        "ATLAS_PACK_ROOT": str(root / "packs"),
-    }
-    service = Native(
-        Path(os.environ.get("ATLAS_STAGE_BIN", ROOT / "target/debug/atlas_stage")), local
-    )
-    worker = Worker(db, Disk(root / "packs"), service)
-    # Each invocation opens a fresh native process. The only shared state is on disk and in PostGIS.
+    worker = Worker(db, Disk(root / "packs"), Files(root / "assets"))
+    # A new workspace is created from only the committed boundary at each step.
     jobs = Jobs(Maps(db, Hosted("reader"), Files(root / "assets")), Executions())
     job = jobs.create(
         {

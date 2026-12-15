@@ -8,7 +8,6 @@ from collections.abc import Callable, Generator
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from functools import cache
-from pathlib import Path
 from typing import TYPE_CHECKING, TypeGuard
 
 import psycopg
@@ -112,7 +111,7 @@ def runtime() -> tuple[PrivateAssets, Generation, StateMachine | None]:
     )
     return (
         storage,
-        Generation(Path(os.environ["LAMBDA_TASK_ROOT"]) / "atlas_generation", lan=False),
+        Generation(lan=False),
         machine,
     )
 

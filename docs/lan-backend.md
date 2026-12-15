@@ -1,6 +1,6 @@
 # LAN backend
 
-The backend runs the shared Rust generator and stores both completed generation inputs
+The backend runs the Python hosts and shared Rust extension and stores both completed generation inputs
 and published maps on TrueNAS. The browser reads published GIS products through the
 HTTP facade. The same service serves the backend-mode frontend, so other home devices
 open `http://<private-TrueNAS-name>:4123/` without a separate frontend origin.
@@ -25,11 +25,11 @@ deploying this Compose stack; the removal does not delete previously created dat
 `.env.example` supplies placeholders for local configuration checks and optional address
 and port overrides; deployed credentials come from the platform.
 
-CI packages the Python server, native wheel and `atlas_generation` in `atlas/dist/python/`. The frontend build
+CI packages the Python server, SQL migrations and native wheel in `atlas/dist/python/`. The frontend build
 also stages its output in `atlas/frontend/dist/`. `atlas/Dockerfile` packages those outputs.
 The editor uses same-origin HTTP. Backend failures stay visible.
 
-For a local packaging check on Linux with uv, cargo-lambda, Zig, zip and the native toolchain installed
+For a local packaging check on Linux with uv, zip and the native toolchain installed
 
 ```sh
 make build-lan
@@ -37,8 +37,8 @@ docker build -t vellum-and-vector:local atlas
 docker build -t vellum-database:local database
 ```
 
-Build the executable for the container architecture and Ubuntu 26.04 runtime,
-matching the shared CI job's native build environment.
+The build uses the locked Zig package for the x86-64 CPython 3.12 wheel.
+At startup the writer applies the current SQL in `db/migrations` to the LAN database.
 Deployment uses the existing Ahara CI image publication and Komodo stack workflow.
 Compose consumes both GHCR images at `IMAGE_TAG`; it does not compile Rust on TrueNAS.
 For a local database-only check, supply temporary credentials through environment variables

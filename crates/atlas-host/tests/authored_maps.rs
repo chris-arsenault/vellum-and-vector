@@ -106,8 +106,12 @@ impl DraftFixture {
         root: &std::path::Path,
     ) -> std::io::Result<serde_json::Value> {
         let mut run = |value| {
-            self.0
-                .execute(serde_json::from_value(value)?, store, files, root)
+            self.0.execute(
+                serde_json::from_value(value)?,
+                store,
+                files,
+                std::sync::Arc::new(atlas_host::store_fs::FsByteStore::new(root)),
+            )
         };
         let name = &action["publishAs"];
         let kind = action["action"].as_str().unwrap();

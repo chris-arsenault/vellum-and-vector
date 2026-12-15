@@ -95,7 +95,7 @@ their storage. Read them with `memoryview(result).cast("d")`. Grid rows
 follow the y axis, columns the x axis. Profile queries use start/end pairs.
 
 The native extension shares the GEOS kernel, terrain codec and editing
-geometry with the Rust hosts. Terrain encoding takes a packed float32 grid.
+geometry with native tools. Terrain encoding takes a packed float32 grid.
 The wheel carries the PolyForm Noncommercial license for `atlas-names`.
 Linux builds use the locked Zig compiler to target glibc 2.34.
 
@@ -118,20 +118,24 @@ The test host injects a fixture subject. `make test-python-hosts` exercises the
 LAN client, hosted gateway, MCP tools, private workspace and job control with
 a disposable PostGIS instance. It does not contact a hosted atlas.
 
-`make build-hosts` uses cargo-lambda, Zig and zip on Linux. Run
-`bash python/tools/check-package.sh` to exercise the assembled package in
-both Python runtime images. The generation process uses an internal pipe to
-retain numerical drafts on LAN. The API Lambda uses it for catalogue lookups.
-Python validates job requests, supplies generation defaults, selects eligible
-stages and manages LAN candidate lifetimes. The Step Functions worker claims a job attempt and reads
-the last published manifest before running one native stage. Rust still
-publishes its outputs and advances the map head with the matching job attempt
-in one transaction. Run `make test-python-stages` for disposable PostGIS
-checks of publication, retry, refinement and the LAN workspace.
+`make build-hosts` uses uv, the locked Zig package and zip on Linux. Run
+`bash python/tools/check-package.sh` to exercise both Lambda handlers and
+the LAN imports in offline Python images. The Python worker and LAN server
+each use `atlas_native.Drafts` to hold packed products in process. They use the
+same Python publication and storage code. See [architecture](architecture.md#native-boundary).
+
+Run `make test-python-stages` for disposable PostGIS checks of publication,
+retry, refinement and the LAN workspace. From `python/`, run
+`uv run --no-sync python -m tools.products ../.artifacts/local-atlas climate-world volcano-city`
+to inspect saved strategies and input revisions without loading the products.
+`uv run --no-sync python -m tools.retained ../.artifacts/local-atlas` copies a
+kept province into temporary storage and generates a city there.
+`uv run --no-sync python -m tools.groups` exercises a small world, city and
+street selection through publication. This is a longer integration run.
 
 Edit the ordered process catalogue in `python/src/atlas/generation/processes.py`.
 Run `cd python && uv run --no-sync python -m tools.processes` to regenerate
-the temporary Rust table used by native stages. The Python check rejects drift.
+the Rust projection used by native kernels. The Python check rejects drift.
 
 The PostGIS checks exercise versioned saves, incremental publication, stale
 and interrupted writers, job ownership, raster access and edit history.

@@ -1,23 +1,25 @@
-"""Claim an attempt, resolve its published boundary and run exactly one native stage."""
+"""Claim an attempt, resolve its published boundary and run exactly one published group."""
 
 import os
 from dataclasses import dataclass
-from pathlib import Path
-from subprocess import PIPE, Popen
 from time import perf_counter
 from typing import Annotated, Final, Literal
 from uuid import UUID
 
-from botocore.session import Session
+import atlas_native
+from botocore.session import Session as AwsSession
 from pydantic import BeforeValidator
 
 from atlas.contracts import Contract, MapId, MapRef, RevisionId, identifier
-from atlas.generation.bridge import exchange
 from atlas.generation.manifest import read
-from atlas.generation.packs import Bucket, Store
+from atlas.generation.packs import Bucket, Disk
+from atlas.generation.publication import Session, Superseded
+from atlas.generation.requests import Job
 from atlas.generation.schedule import Schedule
-from atlas.gis.database import Database, Record
-from atlas.gis.storage import s3_client
+from atlas.generation.workspace import Draft
+from atlas.gis.database import Database, Hosted, Maps, Record
+from atlas.gis.publication import JobGuard
+from atlas.gis.storage import PrivateAssets, Storage, s3_client
 from atlas.hosts.rds import connect
 
 type JobId = Annotated[UUID, BeforeValidator(identifier)]
@@ -88,23 +90,6 @@ class Outcome(Contract):
     restore_ms: int
     compute_ms: int
     publish_ms: int
-    committed: bool
-
-
-@dataclass(frozen=True)
-class Native:
-    executable: Path
-    local: dict[str, str] | None = None
-
-    def run(self, stage: Stage) -> Outcome:
-        cmd = [str(self.executable)]
-        if self.local is not None:
-            cmd.append("local")
-        with Popen(cmd, stdin=PIPE, stdout=PIPE, env=self.local) as process:
-            payload = exchange(process, stage.model_dump_json().encode())
-        if process.returncode:
-            raise OSError("Native generation stage failed")
-        return Outcome.model_validate_json(payload)
 
 
 ROW: Final = """jsonb_build_object('jobId',job_id,'subject',subject,'attempt',attempt,
@@ -116,8 +101,8 @@ ROW: Final = """jsonb_build_object('jobId',job_id,'subject',subject,'attempt',at
 @dataclass(frozen=True)
 class Worker:
     db: Database
-    store: Store
-    native: Native
+    store: Disk | Bucket
+    assets: Storage
 
     def current(self, job_id: UUID) -> State | None:
         row = self.db.execute(
@@ -171,6 +156,7 @@ class Worker:
                 raise ValueError("Checkpoint and job progress differ")
             through = min(state.stage_through + 1, state.target_through)
             spec["edit"] = None
+            spec["targetThrough"] = state.target_through
         else:
             schedule = Schedule.resolve(self.store, spec)
             target = spec.get("targetThrough")
@@ -186,6 +172,59 @@ class Worker:
             request=spec,
         )
 
+    def run(self, stage: Stage) -> Outcome:
+        start = perf_counter()
+        session = Session(
+            atlas_native.Drafts(), Maps(self.db, Hosted(stage.subject), self.assets), self.store
+        )
+        job = Job.model_validate(stage.request)
+        request: Record = {"action": "start"}
+        if stage.previous:
+            request["map"] = stage.previous.model_dump(mode="json")
+        else:
+            request.update(job.model_dump(mode="json", exclude={"edit", "target_through", "name"}))
+        draft = Draft.model_validate(session.execute(request))
+        target = (
+            min(job.target_through, draft.limit) if job.target_through is not None else draft.limit
+        )
+        loaded = perf_counter()
+        if job.edit is not None:
+            draft = Draft.model_validate(
+                session.execute(
+                    {"action": "vary", "candidate": str(draft.candidate), "change": job.edit}
+                )
+            )
+            through = draft.through
+        else:
+            through = 0 if draft.empty else min(draft.through + 1, target)
+            if stage.next_through is not None and through != stage.next_through:
+                raise ValueError("Unexpected next stage for retained checkpoint")
+            session.execute(
+                {"action": "compute", "candidate": str(draft.candidate), "through": through}
+            )
+        computed = perf_counter()
+        guard = JobGuard(
+            job_id=stage.job_id,
+            subject=stage.subject,
+            attempt=stage.attempt,
+            stage_through=through,
+            target_through=target,
+            done=through >= target,
+        )
+        published = MapRef.model_validate(
+            session.execute(
+                {"action": "publish", "candidate": str(draft.candidate), "name": job.name}, guard
+            )
+        )
+        return Outcome(
+            published=published,
+            stage_through=through,
+            total_stages=target,
+            restore_ms=int((loaded - start) * 1000),
+            compute_ms=int((computed - loaded) * 1000),
+            publish_ms=int((perf_counter() - computed) * 1000),
+        )
+
     # Arconis: docs/architecture/subsystems.arconis#item=j_aws_job
     def step(self, event: Event) -> Result:
         state = self.claim(event)
@@ -194,9 +233,14 @@ class Worker:
         start = perf_counter()
         stage = self.select(state)
         restore = int(1000 * (perf_counter() - start))
-        outcome = self.native.run(stage)
-        # The native publisher holds the only transaction that advances both the map
-        # head and the job. Re-read it for the winning attempt, including cancellation.
+        try:
+            outcome = self.run(stage)
+        except Superseded:
+            current = self.current(event.job_id)
+            if current is None:
+                raise LookupError("Generation job disappeared") from None
+            return current.result().model_copy(update={"done": True})
+        # Only the Python publisher advances the map head and job in one transaction.
         current = self.current(event.job_id)
         if current is None:
             raise LookupError("Generation job disappeared")
@@ -206,7 +250,7 @@ class Worker:
             publish=outcome.publish_ms,
         )
         result = current.result(timings)
-        if not outcome.committed or current.attempt != state.attempt:
+        if current.attempt != state.attempt:
             return result.model_copy(update={"done": True})
         if current.previous != outcome.published or current.stage_through != outcome.stage_through:
             raise ValueError("Committed checkpoint and stage result differ")
@@ -217,12 +261,12 @@ class Worker:
 def handler(event: object, context: object) -> Record:
     request = Event.model_validate(event)
     store = Bucket(
-        s3_client(Session().create_client("s3")),
+        s3_client(AwsSession().create_client("s3")),
         os.environ["STORAGE_BUCKET"],
         os.environ["GENERATION_PREFIX"],
     )
-    native = Native(Path(os.environ["LAMBDA_TASK_ROOT"]) / "atlas_stage")
+    assets = PrivateAssets(store.client, store.bucket, os.environ["ASSETS_PREFIX"])
     with connect() as db:
-        result = Worker(db, store, native).step(request)
+        result = Worker(db, store, assets).step(request)
     print(result.model_dump_json(), flush=True)
     return result.model_dump(mode="json")

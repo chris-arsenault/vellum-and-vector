@@ -1,4 +1,5 @@
 use super::{error, Draft};
+use super::{AssetWriter, GenerationMaps};
 use crate::authored_maps::{
     catalogue_of, descriptor, publish_terrain, vocabulary, AuthoredProfile, NewMapRequest,
 };
@@ -9,7 +10,6 @@ use atlas_generation_v2::{
     spatial::{at, Sample},
     summits::SummitWorkspace,
 };
-use atlas_gis::{map_files::MapFiles, map_store::MapAccess};
 use atlas_map::{
     spatial::SpatialKernel, Bounds, Geometry, Id, LayerCatalog, LayerSource, MapDescriptor,
     MapFeature, MapFeatureCatalog, MapLayer, MapRef, Position, PublicationBatch, PublishedAsset,
@@ -745,8 +745,8 @@ fn map_descriptor(
     (map, profile)
 }
 pub fn publish(
-    store: &mut dyn MapAccess,
-    files: &MapFiles,
+    store: &mut dyn GenerationMaps,
+    files: &dyn AssetWriter,
     draft: &Draft,
     scratch: &mut Scratch,
     reference: &MapRef,
@@ -764,8 +764,8 @@ pub fn publish(
 /// committing `map.heads`. Caller commits via `store.finish(reference)` or a guarded
 /// `PostgresMaps::finish_for_job(reference, &guard)` (and discards on refusal).
 pub fn write_pending(
-    store: &mut dyn MapAccess,
-    files: &MapFiles,
+    store: &mut dyn GenerationMaps,
+    files: &dyn AssetWriter,
     draft: &Draft,
     scratch: &mut Scratch,
     reference: &MapRef,
@@ -942,8 +942,8 @@ pub fn write_pending(
 }
 
 fn publish_climate(
-    store: &mut dyn MapAccess,
-    files: &MapFiles,
+    store: &mut dyn GenerationMaps,
+    files: &dyn AssetWriter,
     map: &MapDescriptor,
     g: &Geology,
     grid: RasterGrid,
@@ -996,8 +996,8 @@ fn publish_climate(
 /// bands) whenever any magical craft has run, so magic is immediately inspectable as an overlay
 /// at World, Country, Province, and City scale.
 fn publish_magic(
-    store: &mut dyn MapAccess,
-    files: &MapFiles,
+    store: &mut dyn GenerationMaps,
+    files: &dyn AssetWriter,
     map: &MapDescriptor,
     g: &Geology,
     grid: RasterGrid,

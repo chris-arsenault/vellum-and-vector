@@ -121,6 +121,7 @@ class Publisher:
     maps: Maps
     _opened: Descriptor | None = field(init=False, default=None)
 
+    # Arconis: docs/architecture/subsystems.arconis#item=j_be_store
     def begin(self, m: Descriptor, expected: MapRef | None, progressive: bool) -> None:
         r = m.reference
         if self._opened or m.state != "incomplete" or (expected and expected.map_id != r.map_id):

@@ -1,6 +1,5 @@
 """Refine a retained parent without connecting to, or writing into, the kept atlas."""
 
-import os
 import shutil
 import sys
 from pathlib import Path
@@ -9,7 +8,7 @@ from uuid import UUID
 
 from atlas.generation.manifest import read
 from atlas.generation.packs import Disk
-from atlas.generation.worker import Event, Native, Worker
+from atlas.generation.worker import Event, Worker
 from atlas.gis.database import Database, Hosted, Maps
 from atlas.gis.description import describe
 from atlas.gis.layout import Descriptor
@@ -17,7 +16,7 @@ from atlas.gis.publication import Publisher
 from atlas.gis.storage import Files
 from atlas.hosts.jobs import Jobs
 from tools.hosts import Executions
-from tools.postgis import ROOT, database
+from tools.postgis import database
 
 
 def refine(db: Database, home: Path, root: Path) -> None:
@@ -41,18 +40,7 @@ def refine(db: Database, home: Path, root: Path) -> None:
     assert child.parent
     parent = read(packs, child.parent)
     descriptor_parent = describe(maps, child.parent)
-    worker = Worker(
-        db,
-        packs,
-        Native(
-            Path(os.environ.get("ATLAS_STAGE_BIN", ROOT / "target/debug/atlas_stage")),
-            {
-                "ATLAS_MAP_DATABASE_URL": f"postgresql://postgres@127.0.0.1:{db.info.port}/postgres",
-                "ATLAS_MAP_ASSETS": str(root / "assets"),
-                "ATLAS_PACK_ROOT": str(packs.root),
-            },
-        ),
-    )
+    worker = Worker(db, packs, assets)
     request = Jobs(maps, Executions()).create(
         {
             "name": "Retained refinement",

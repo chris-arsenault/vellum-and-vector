@@ -44,17 +44,17 @@ frame r_platform "Platform: map data boundary" region z 13 jump in-layer platfor
     node numerical "Generation containers" / "range-readable packs" database store z 17 source "crates/atlas-generation-v2/src/store/" at 550,460 size 230,140 edited "CLI (agent)" at 1794725354416
     node gis "GIS layers and rasters" / "map schema and map files" database store z 18 source "crates/atlas-gis/src/map_files.rs" anchor "MapFiles" source "crates/atlas-map/src/" at 820,460 size 230,140 edited "CLI (agent)" at 1794725354416
   }
-  card generation "Generation" / "outcome-owning processes" phys icon lucide:Cpu z 19 source "crates/atlas-generation-v2/src/" at 520,730 size 250,80 edited "CLI (agent)" at 1794725354416
+  card generation "Generation" / "outcome-owning processes" phys icon lucide:Cpu z 19 source "python/src/atlas/generation/processes.py" source "crates/atlas-generation-v2/src/" at 520,730 size 250,80 edited "CLI (agent)" at 1794725354416
   card extraction "Publication" / "layers, catalogue and rasters" phys icon lucide:Layers z 20 source "crates/atlas-publication/src/" at 830,730 size 250,80 edited "CLI (agent)" at 1794725354416
   text platform_note "The facade has no route to private generation checkpoints. Publication runs during map production, never on a view request." caption z 21 align center at 470,860 size 660,70 edited "CLI (agent)" at 1794725354416
 }
 frame backend "LAN backend on TrueNAS" hostframe z 22 in-layer hosts at 60,330 size 400,520 edited "CLI (agent)" at 1794725354416 {
-  card postgis "PostGIS" / "map schema" host icon brand:postgresql z 23 source "crates/atlas-gis/src/postgres_maps/" source "database/Dockerfile" at 90,400 size 340,80 edited "CLI (agent)" at 1794725354416
-  card native_generator "Native host" / "atlas_server" host icon lucide:ServerCog z 24 source "python/src/atlas/hosts/lan.py" anchor "main" at 90,560 size 340,80 edited "CLI (agent)" at 1794725354416
+  card postgis "PostGIS" / "map schema" host icon brand:postgresql z 23 source "python/src/atlas/hosts/schema.py" source "database/Dockerfile" at 90,400 size 340,80 edited "CLI (agent)" at 1794725354416
+  card native_generator "Python LAN host" / "atlas.hosts.lan" host icon lucide:ServerCog z 24 source "python/src/atlas/hosts/lan.py" anchor "main" at 90,560 size 340,80 edited "CLI (agent)" at 1794725354416
   text backend_note "The map reader role sees only the map schema." caption z 25 at 90,700 size 340,70 edited "CLI (agent)" at 1794725354416
 }
 frame cloud "AWS" hostframe z 26 in-layer hosts at 1140,330 size 400,520 edited "CLI (agent)" at 1794725354416 {
-  card cloud_store "PostGIS and private S3" / "map schema and assets" host icon lucide:Database z 27 source "crates/atlas-host/src/store_s3.rs" at 1170,400 size 340,80 edited "CLI (agent)" at 1794725354416
+  card cloud_store "PostGIS and private S3" / "map schema and assets" host icon lucide:Database z 27 source "python/src/atlas/gis/storage.py" at 1170,400 size 340,80 edited "CLI (agent)" at 1794725354416
   card cloud_worker "Lambda worker" / "Step Functions stage group" host icon lucide:Cpu z 28 source "python/src/atlas/generation/worker.py" at 1170,560 size 340,80 edited "CLI (agent)" at 1794725354416
   text cloud_note "The authenticated API reads published maps. Jobs retain their private inputs." caption z 29 at 1170,700 size 340,70 edited "CLI (agent)" at 1794725354416
 }
@@ -71,13 +71,13 @@ frame r_job "Generation across both hosts" region z 43 jump in-layer job badge l
     card j_aws_job "Generation job" / "Step Functions and Lambda" host icon lucide:Cpu z 53 source "python/src/atlas/generation/worker.py" anchor "step" at 2440,240 size 260,70 edited "CLI (agent)" at 1794725392478
     node j_aws_store "PostGIS and S3" / "published revision" database store z 56 source "python/src/atlas/gis/service.py" anchor "dispatch" at 2440,620 size 260,100 edited "CLI (agent)" at 1794725392478
   }
-  frame lane_core "Shared Rust core" lane z 57 at 2756,80 size 308,820 edited "CLI (agent)" at 1794725392478 {
-    card j_run "Geology workspace" / "one core on both hosts" phys icon lucide:Cpu z 59 source "crates/atlas-host/src/geology.rs" anchor "Workspace" at 2780,380 size 260,70 edited "CLI (agent)" at 1794725392478
-    card j_publish "Publish the map" / "rasters, vectors, records" phys icon lucide:Layers z 60 source "crates/atlas-host/src/geology/publication.rs" anchor "publish" at 2780,620 size 260,70 edited "CLI (agent)" at 1794725392478
+  frame lane_core "Shared Python and Rust" lane z 57 at 2756,80 size 308,820 edited "CLI (agent)" at 1794725392478 {
+    card j_run "Native drafts" / "packed products and geometry" phys icon lucide:Cpu z 59 source "crates/atlas-host/src/geology.rs" anchor "Workspace" at 2780,380 size 260,70 edited "CLI (agent)" at 1794725392478
+    card j_publish "Publish the map" / "rasters, vectors, records" phys icon lucide:Layers z 60 source "python/src/atlas/generation/publication.py" anchor "Publication" at 2780,620 size 260,70 edited "CLI (agent)" at 1794725392478
   }
   frame lane_be "Backend host" lane z 62 at 3096,80 size 348,820 edited "CLI (agent)" at 1794725392478 {
     card j_be_http "HTTP endpoint" / "POST api/maps/editing, CBOR" host icon lucide:Server z 63 source "python/src/atlas/hosts/application.py" anchor "handle" at 3120,240 size 300,70 edited "CLI (agent)" at 1794725392478
-    node j_be_store "map schema" / "PostGIS map store, row lock" database store z 66 source "crates/atlas-gis/src/postgres_maps/publication.rs" anchor "begin" at 3120,620 size 300,100 edited "CLI (agent)" at 1794725392478
+    node j_be_store "map schema" / "PostGIS map store, row lock" database store z 66 source "python/src/atlas/gis/publication.py" anchor "begin" at 3120,620 size 300,100 edited "CLI (agent)" at 1794725392478
   }
 }
 frame r_schema "Map schema" region z 331 jump in-layer schema source "crates/atlas-gis/src/map_store/schema.sql" source "crates/atlas-gis/src/postgres_maps/schema.sql" badge lucide:Database at 0,1150 size 1600,720 edited "CLI (agent)" at 1794725631725 {

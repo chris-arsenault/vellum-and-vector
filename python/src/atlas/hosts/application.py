@@ -70,7 +70,7 @@ class Application:
         if isinstance(self.maps.access, Lan):
             if not self.generation.workspace:
                 raise ValueError("Generation is not configured on this server")
-            return self.generation.workspace.execute(action)
+            return self.generation.workspace.execute(self.maps, action)
         match action.get("action"):
             case "available":
                 ref = MapRef.model_validate(action.get("map"))
@@ -88,7 +88,7 @@ class Application:
 
     def binary(self, path: str, body: bytes) -> Reply:
         if path == "/api/catalogues":
-            return encoded(self.generation.call("catalogue", decode_cbor(body, RECORD)))
+            return encoded(self.generation.catalogue(decode_cbor(body, RECORD)))
         if path == "/api/contexts":
             command = decode_cbor(body, RECORD)
             if command.get("method") != "maps":

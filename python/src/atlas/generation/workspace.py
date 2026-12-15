@@ -4,19 +4,18 @@ from __future__ import annotations
 
 from pathlib import Path
 from threading import Lock
-from typing import TYPE_CHECKING, Annotated, Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
+import atlas_native
 from pydantic import BeforeValidator, Field, JsonValue, TypeAdapter
 
 from atlas.contracts import Contract, MapRef, identifier
 from atlas.generation.packs import Disk
+from atlas.generation.publication import Session
 from atlas.generation.requests import Ground, Source
 from atlas.generation.schedule import Schedule
-from atlas.gis.database import RECORD, Record
-
-if TYPE_CHECKING:
-    from atlas.hosts.generation import Generation
+from atlas.gis.database import RECORD, Maps, Record
 
 type Candidate = Annotated[UUID, BeforeValidator(identifier)]
 
@@ -92,14 +91,26 @@ STAGES = TypeAdapter(list[Stage])
 
 
 class Workspace:
-    def __init__(self, native: Generation, resources: Path) -> None:
-        self.native = native
+    def __init__(self, resources: Path) -> None:
+        self.drafts = atlas_native.Drafts()
         self.store = Disk(resources / ".geology")
         self.active: dict[UUID, Schedule] = {}
         self.lock = Lock()
 
+    def execute(self, maps: Maps, payload: Record) -> JsonValue:
+        with self.lock:
+            return Interaction(Session(self.drafts, maps, self.store), self.active).execute(payload)
+
+
+class Interaction:
+    def __init__(self, session: Session, active: dict[UUID, Schedule]) -> None:
+        self.session = session
+        self.active = active
+        assert isinstance(session.packs, Disk)
+        self.store = session.packs
+
     def draft(self, payload: Record) -> JsonValue:
-        return self.native.call("draft", payload)
+        return self.session.execute(payload)
 
     def close(self, candidates: list[UUID]) -> None:
         self.draft({"action": "discard", "candidates": [str(key) for key in candidates]})
@@ -116,26 +127,25 @@ class Workspace:
 
     def execute(self, payload: Record) -> JsonValue:
         action = ACTION.validate_python(payload)
-        with self.lock:
-            if isinstance(action, Available):
-                return (
-                    self.store.root
-                    / str(action.map.map_id)
-                    / "manifests"
-                    / f"{action.map.revision}.avpk"
-                ).is_file()
-            if isinstance(action, Estimate):
-                return self.draft(payload)
-            if isinstance(action, Discard):
-                self.close(action.candidates)
-                return None
-            if not isinstance(action, Start) and action.candidate not in self.active:
-                raise ValueError("This geology candidate has closed")
-            if isinstance(action, Accept):
-                ref = self.publish(action.candidate, action.name)
-                self.close([action.candidate])
-                return ref
-            return self.change(action)
+        if isinstance(action, Available):
+            return (
+                self.store.root
+                / str(action.map.map_id)
+                / "manifests"
+                / f"{action.map.revision}.avpk"
+            ).is_file()
+        if isinstance(action, Estimate):
+            return self.draft(payload)
+        if isinstance(action, Discard):
+            self.close(action.candidates)
+            return None
+        if not isinstance(action, Start) and action.candidate not in self.active:
+            raise ValueError("This geology candidate has closed")
+        if isinstance(action, Accept):
+            ref = self.publish(action.candidate, action.name)
+            self.close([action.candidate])
+            return ref
+        return self.change(action)
 
     def change(self, action: Start | Vary | Earlier) -> Record:
         request = action.model_dump(mode="json", exclude={"publish_as", "all_stages"})

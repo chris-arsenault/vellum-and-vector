@@ -65,6 +65,7 @@ class Files:
 
 
 @dataclass(frozen=True)
+# Arconis: docs/architecture/subsystems.arconis#item=cloud_store — Published private assets.
 class PrivateAssets:
     client: S3Client
     bucket: str

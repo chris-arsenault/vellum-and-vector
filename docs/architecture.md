@@ -8,8 +8,8 @@ export read published GIS storage and work with private generation resources abs
 | -------------- | ---------------------------------------------------------------------------------------------- |
 | Editor         | React, OpenLayers, geographic selection, refinement and inspection                             |
 | Domain         | Rust spatial identity, constraints and operations; generated TypeScript contracts              |
-| Generation     | Rust generators on the chosen host that publish finished maps through one publication contract |
-| Storage        | Published GIS maps in SQLite or PostGIS; private generation resources in a separate store      |
+| Generation     | Python plans and publishes each batch. Rust computes the products through PyO3. |
+| Storage        | PostGIS and assets on both hosts, separate generation packs, SQLite for native tools      |
 
 Every area has a geographic parent, footprint and coordinate frame. Features keep their
 identity as finer representations are authored. Layer views compose the same geography.
@@ -37,7 +37,7 @@ Diagrams are in the [architecture canvas](architecture/subsystems.arconis).
 | `crates/atlas-hpc`           | Packed collections and reusable numerical work buffers                             |
 | `crates/atlas-materials`     | Craft, commodity, rock, crust, deposit and soil catalogues                         |
 | `crates/atlas-names`         | Naming                                                                             |
-| `crates/atlas-host`          | Native draft operations, stage computation and publication                        |
+| `crates/atlas-host`          | Packed draft operations, catalogue functions and batch encoding                        |
 | `python/src/atlas/generation` | Process catalogue, LAN candidates, private manifests, stage selection and worker   |
 | `python/src/atlas/hosts`     | LAN, hosted API, job submission and MCP transports                                 |
 | `python/src/atlas/gis`       | Published reads, authoring, PostGIS transactions and asset storage                 |
@@ -51,6 +51,25 @@ The viewer and a generator are separate clients of storage. A generator's public
 step reads its numerical outputs and writes GIS layers and rasters through
 `atlas-publication`; the viewer reads those layers through the data-storage facade.
 Computational TypeScript values are generated from Rust and Python with `make contracts`.
+
+## Native boundary
+
+Both hosts import `atlas_native` from the same locked wheel. A LAN session keeps
+draft handles between edits. A hosted invocation opens a new handle from the
+last committed checkpoint. Python calls start, compute, vary and publish
+separately. Rust returns compact planning inputs to the Python selectors and
+executes their ordered operations with the GIL released. It resolves dependencies
+against the revisions installed so far, including changes to the terrain.
+
+`atlas.generation.publication` adapts the map reader and writer to each call.
+The handle keeps only the pack reader for lazy data. Python sends individual
+assets to disk or S3 and validates batches of layers, features and history before
+writing them to PostGIS. GIS-only requests can run without the private store.
+
+The [generation ownership table](generation.md#process-ownership) lists the
+retained domain algorithms. `atlas-spatial` provides GEOS geometry and
+`atlas-raster` decodes tiled rasters. The native GIS stores and fixture tools
+remain available for Rust tests, supplied browser scenarios and local rendering.
 
 ## Catalogues
 
@@ -90,7 +109,8 @@ The web client uses HTTP for both deployments. The LAN server uses PostGIS and
 local files. On AWS the authenticated API uses PostGIS and private S3 storage.
 Step Functions invokes the Python worker once per generation stage group.
 Each request names the previous published revision. Python claims the attempt
-and the native publisher commits the map head and job progress together. See
+and selects the next eligible group. The Python publisher commits the map head
+and job progress together after checking ownership, status and attempt. See
 [ADR 0033](adr/0033-server-execution.md).
 
 Refinement creates an independent child from the parent's published geography and retained

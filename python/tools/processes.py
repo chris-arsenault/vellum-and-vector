@@ -1,4 +1,4 @@
-"""Emit the temporary Rust projection of the process catalogue from Python."""
+"""Emit the Rust projection of the process catalogue from Python."""
 
 import argparse
 import json

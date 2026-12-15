@@ -7,6 +7,9 @@ import zlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
+from uuid import uuid4
+
+from botocore.exceptions import ClientError
 
 if TYPE_CHECKING:
     from mypy_boto3_s3 import S3Client
@@ -17,10 +20,11 @@ class Store(Protocol):
 
 
 def check(key: str, offset: int, length: int) -> None:
+    # Scale families persist alongside their product, e.g. <revision>.avpk.islands.
     if (
         offset < 0
         or length <= 0
-        or not re.fullmatch(r"[a-zA-Z0-9_-]+(?:/[a-zA-Z0-9_-]+)+\.avpk", key)
+        or not re.fullmatch(r"[a-zA-Z0-9_-]+(?:/[a-zA-Z0-9_-]+)+\.avpk(?:\.[a-z][a-z0-9-]*)?", key)
     ):
         raise ValueError("Invalid generation range")
 
@@ -29,12 +33,35 @@ def check(key: str, offset: int, length: int) -> None:
 class Disk:
     root: Path
 
-    def read(self, key: str, offset: int, length: int) -> bytes:
-        check(key, offset, length)
+    def path(self, key: str) -> Path:
+        check(key, 0, 1)
         path = (self.root / key).resolve()
         if not path.is_relative_to(self.root.resolve()):
             raise ValueError("Invalid generation path")
-        with path.open("rb") as file:
+        return path
+
+    def put(self, key: str, body: bytes) -> None:
+        path = self.path(key)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temp = path.with_suffix(f".tmp-{uuid4()}")
+        try:
+            temp.write_bytes(body)
+            temp.replace(path)
+        finally:
+            temp.unlink(missing_ok=True)
+
+    def delete(self, key: str) -> None:
+        self.path(key).unlink(missing_ok=True)
+
+    def exists(self, key: str) -> bool:
+        return self.path(key).is_file()
+
+    def get(self, key: str) -> bytes:
+        return self.path(key).read_bytes()
+
+    def read(self, key: str, offset: int, length: int) -> bytes:
+        check(key, offset, length)
+        with self.path(key).open("rb") as file:
             file.seek(offset)
             return file.read(length)
 
@@ -45,11 +72,42 @@ class Bucket:
     bucket: str
     prefix: str
 
+    def name(self, key: str) -> str:
+        check(key, 0, 1)
+        return f"{self.prefix.rstrip('/')}/{key}" if self.prefix else key
+
+    def put(self, key: str, body: bytes) -> None:
+        self.client.put_object(
+            Bucket=self.bucket,
+            Key=self.name(key),
+            Body=body,
+            ContentType="application/octet-stream",
+        )
+
+    def delete(self, key: str) -> None:
+        self.client.delete_object(Bucket=self.bucket, Key=self.name(key))
+
+    def exists(self, key: str) -> bool:
+        try:
+            self.client.head_object(Bucket=self.bucket, Key=self.name(key))
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") in {"NoSuchKey", "404", "NotFound"}:
+                return False
+            raise
+        return True
+
+    def get(self, key: str) -> bytes:
+        body = self.client.get_object(Bucket=self.bucket, Key=self.name(key))["Body"]
+        try:
+            return body.read()
+        finally:
+            body.close()
+
     def read(self, key: str, offset: int, length: int) -> bytes:
         check(key, offset, length)
         response = self.client.get_object(
             Bucket=self.bucket,
-            Key=f"{self.prefix.rstrip('/')}/{key}",
+            Key=self.name(key),
             Range=f"bytes={offset}-{offset + length - 1}",
         )
         body = response["Body"]

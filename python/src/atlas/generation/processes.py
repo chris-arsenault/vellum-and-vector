@@ -85,6 +85,7 @@ class Process:
     on_worked_ground: bool = False
 
 
+# Arconis: docs/architecture/subsystems.arconis#item=generation
 PROCESSES: Final = (
     Process(
         Owner.LANDMASS_TOPOLOGY,

@@ -268,9 +268,9 @@ fn publish<S: MapAccess + ?Sized>(
     publish_terrain(store, files, map, terrain.encode()?)?;
     store.finish(reference)
 }
-pub(crate) fn publish_terrain<S: MapAccess + ?Sized>(
+pub(crate) fn publish_terrain<S: atlas_map::Publisher + ?Sized>(
     store: &mut S,
-    files: &MapFiles,
+    files: &dyn crate::geology::AssetWriter,
     map: &MapDescriptor,
     encoded: atlas_publication::heightmap::Encoded,
 ) -> io::Result<()> {
@@ -288,9 +288,9 @@ pub(crate) fn publish_terrain<S: MapAccess + ?Sized>(
     clippy::too_many_arguments,
     reason = "A raster layer is written to the map's files and store from its encoding, id, display name and catalogue group; none derives from another"
 )]
-pub(crate) fn publish_raster<S: MapAccess + ?Sized>(
+pub(crate) fn publish_raster<S: atlas_map::Publisher + ?Sized>(
     store: &mut S,
-    files: &MapFiles,
+    files: &dyn crate::geology::AssetWriter,
     map: &MapDescriptor,
     mut encoded: atlas_publication::heightmap::Encoded,
     layer_id: &str,

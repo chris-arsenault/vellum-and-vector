@@ -21,16 +21,6 @@ fn fs_store(root: &Path) -> Arc<dyn ByteStore> {
     Arc::new(FsByteStore::new(root))
 }
 
-pub(super) fn sampling(
-    root: &Path,
-    r: &MapRef,
-) -> io::Result<(
-    atlas_generation_v2::scale::Scale,
-    Option<atlas_generation_v2::geology::LocalScale>,
-)> {
-    sampling_with(fs_store(root), r)
-}
-
 pub(super) fn sampling_with(
     store: Arc<dyn ByteStore>,
     r: &MapRef,
@@ -40,10 +30,6 @@ pub(super) fn sampling_with(
 )> {
     let manifest = ledger::read_manifest(store, r).map_err(error)?;
     Ok((manifest.settings.scale, manifest.settings.local))
-}
-
-pub(super) fn write(root: &Path, r: &MapRef, d: &Draft) -> io::Result<()> {
-    write_with(fs_store(root).as_ref(), r, d)
 }
 
 pub(super) fn write_with(store: &dyn ByteStore, r: &MapRef, d: &Draft) -> io::Result<()> {
@@ -125,23 +111,11 @@ fn read_ancestor(
     Ok(geo)
 }
 
-pub(super) fn read(root: &Path, r: &MapRef) -> io::Result<Draft> {
-    read_with_parent(root, r, None)
-}
-
-pub(super) fn read_with_parent(
-    root: &Path,
-    r: &MapRef,
-    parent_override: Option<&MapRef>,
-) -> io::Result<Draft> {
-    read_with_store_and_parent(fs_store(root), r, parent_override)
-}
-
 pub(super) fn read_with(store: Arc<dyn ByteStore>, r: &MapRef) -> io::Result<Draft> {
     read_with_store_and_parent(store, r, None)
 }
 
-fn read_with_store_and_parent(
+pub(super) fn read_with_store_and_parent(
     store: Arc<dyn ByteStore>,
     r: &MapRef,
     parent_override: Option<&MapRef>,
@@ -191,22 +165,11 @@ fn read_with_store_and_parent(
     })
 }
 
-pub(super) fn load_surface(
-    root: &Path,
-    key: &str,
-) -> io::Result<atlas_generation_v2::surface::Surface> {
-    load_surface_with(fs_store(root), key)
-}
-
 pub(super) fn load_surface_with(
     store: Arc<dyn ByteStore>,
     key: &str,
 ) -> io::Result<atlas_generation_v2::surface::Surface> {
     ledger::load_surface(store, key.to_owned(), None).map_err(error)
-}
-
-pub(super) fn remove_revision(root: &Path, r: &MapRef) -> io::Result<()> {
-    remove_revision_with(fs_store(root).as_ref(), r)
 }
 
 pub(super) fn remove_revision_with(store: &dyn ByteStore, r: &MapRef) -> io::Result<()> {
