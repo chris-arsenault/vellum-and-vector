@@ -11,12 +11,15 @@ DIRECTIVE = re.compile(r"#\s*(?:pyright\s*:|type:\s*ignore|(?:ruff:\s*)?noqa\b)"
 
 
 def violations(path: Path, source: str) -> Iterator[str]:
+    generation = "src" in path.parts and "generation" in path.parts
     for token in tokenize.generate_tokens(io.StringIO(source).readline):
         if token.type == tokenize.COMMENT and DIRECTIVE.search(token.string):
             yield f"{path}:{token.start[0]}: inline checker override"
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.Attribute) and node.attr in {"model_construct", "construct"}:
             yield f"{path}:{node.lineno}: bypassed model validation"
+        if generation and isinstance(node, ast.Attribute) and node.attr in {"urandom", "random"}:
+            yield f"{path}:{node.lineno}: use atlas-chance for generation draws"
         if isinstance(node, ast.Import):
             modules = [item.name for item in node.names]
         elif isinstance(node, ast.ImportFrom):
@@ -29,13 +32,17 @@ def violations(path: Path, source: str) -> Iterator[str]:
                 yield f"{path}:{node.lineno}: experimental lab dependency"
             if "gis" in path.parts and "generation" in parts:
                 yield f"{path}:{node.lineno}: GIS depends on generation"
+            if generation and {"random", "secrets", "urandom"}.intersection(parts):
+                yield f"{path}:{node.lineno}: use atlas-chance for generation draws"
 
 
 def main() -> None:
     errors = [
         error
-        for root in ("src", "tests", "tools")
-        for path in Path(root).rglob("*.py*")
+        for path in [
+            Path("native/atlas_native.pyi"),
+            *(p for root in ("src", "tests", "tools") for p in Path(root).rglob("*.py*")),
+        ]
         if path.suffix in {".py", ".pyi"}
         for error in violations(path, path.read_text())
     ]

@@ -29,7 +29,7 @@ build-backend = "uv_build"
 module-name = "atlas"
 
 [tool.pyright]
-include = ["src", "tests", "tools"]
+include = ["src", "tests", "tools", "native/atlas_native.pyi"]
 typeCheckingMode = "strict"
 pythonVersion = "3.12"
 venvPath = "."

@@ -16,6 +16,19 @@ def test_guardrails() -> None:
         assert list(violations(Path("src/atlas/gis/library.py"), source))
 
 
+def test_generation_draws_come_from_atlas_chance() -> None:
+    path = Path("src/atlas/generation/geography.py")
+    for source in [
+        "import random as draws",
+        "from secrets import randbelow",
+        "from os import urandom",
+        "import os as system; system.urandom(8)",
+        "import numpy as np; np.random.default_rng(42)",
+    ]:
+        assert list(violations(path, source))
+    assert not list(violations(path, "from atlas_native import process_seeds"))
+
+
 def test_negative_type_cases(tmp_path: Path) -> None:
     (tmp_path / "native.pyi").write_text("def grid(values): ...\n")
     source = tmp_path / "bad.py"
