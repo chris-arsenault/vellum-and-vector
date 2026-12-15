@@ -1,0 +1,223 @@
+"""One producer per open revision. Postgres locks arbitrate across workers and edits."""
+
+from dataclasses import dataclass, field
+from typing import Literal
+from uuid import UUID
+
+from atlas.contracts import Contract, MapId, MapRef, RevisionId
+from atlas.gis.batches import Asset, Batch, write_asset, write_batch
+from atlas.gis.database import Hosted, Maps, lock
+from atlas.gis.layout import Descriptor, Layer, write_layers, write_revision
+from atlas.gis.queries import Identity
+
+
+class JobGuard(Contract):
+    job_id: Identity
+    subject: str
+    attempt: int
+    stage_through: int
+    target_through: int
+    done: bool
+
+
+def head(maps: Maps, identity: MapId) -> RevisionId | None:
+    row = maps.db.execute("SELECT revision FROM map.heads WHERE map_id=%s", (identity,)).fetchone()
+    if not row:
+        return None
+    if not isinstance(row[0], UUID):
+        raise ValueError("Invalid revision")
+    return RevisionId(row[0])
+
+
+def set_head(maps: Maps, r: MapRef) -> None:
+    maps.db.execute(
+        """INSERT INTO map.heads VALUES(%s,%s)
+        ON CONFLICT(map_id) DO UPDATE SET revision=excluded.revision""",
+        (r.map_id, r.revision),
+    )
+
+
+def refuse_authored(maps: Maps, identity: MapId, revision: RevisionId) -> None:
+    row = maps.db.execute(
+        """SELECT coalesce((real_scale->>'edits')::bigint,0)
+        FROM map.revisions WHERE map_id=%s AND revision=%s FOR UPDATE""",
+        (identity, revision),
+    ).fetchone()
+    if not row or row[0] != 0:
+        raise ValueError("Cannot replace missing or hand-edited geography")
+
+
+def pending(maps: Maps, r: MapRef) -> RevisionId | None:
+    row = maps.db.execute(
+        """SELECT expected_revision FROM map.revisions
+        WHERE map_id=%s AND revision=%s AND NOT complete FOR UPDATE""",
+        (r.map_id, r.revision),
+    ).fetchone()
+    if not row:
+        raise ValueError("Map publication is not open")
+    if row[0] is None:
+        return None
+    if not isinstance(row[0], UUID):
+        raise ValueError("Invalid expected revision")
+    return RevisionId(row[0])
+
+
+def require_assets(maps: Maps, r: MapRef) -> None:
+    missing = maps.db.execute(
+        """SELECT id FROM (
+        SELECT unnest(array_prepend(asset_id,overviews)) id FROM map.layers
+        WHERE map_id=%s AND revision=%s
+        EXCEPT SELECT id FROM map.assets WHERE map_id=%s AND revision=%s
+        ) required LIMIT 1""",
+        (r.map_id, r.revision, r.map_id, r.revision),
+    ).fetchone()
+    if missing:
+        raise ValueError(f"Missing map asset {missing[0]}")
+
+
+def guard_job(maps: Maps, guard: JobGuard) -> bool:
+    if not isinstance(maps.access, Hosted) or guard.subject != maps.access.subject:
+        raise PermissionError("Invalid publication subject")
+    row = maps.db.execute(
+        """SELECT status,attempt FROM map.jobs WHERE job_id=%s
+        AND subject=%s FOR UPDATE""",
+        (guard.job_id, guard.subject),
+    ).fetchone()
+    return row == ("running", guard.attempt)
+
+
+def advance_job(maps: Maps, r: MapRef, guard: JobGuard) -> None:
+    maps.db.execute(
+        """UPDATE map.jobs SET map_id=%s,published_map_id=%s,published_revision=%s,
+        stage_through=%s,target_through=%s,status=%s,error=NULL,updated_at=now() WHERE job_id=%s""",
+        (
+            r.map_id,
+            r.map_id,
+            r.revision,
+            guard.stage_through,
+            guard.target_through,
+            "succeeded" if guard.done else "running",
+            guard.job_id,
+        ),
+    )
+
+
+def remove_pending(maps: Maps, r: MapRef, mode: Literal["discard", "restart"]) -> None:
+    lock(maps, r.map_id)
+    expected = pending(maps, r)
+    streamed = head(maps, r.map_id) == r.revision
+    if mode == "discard" and streamed and expected is None:
+        return
+    key = (r.map_id, r.revision)
+    maps.db.execute("DELETE FROM map.saved WHERE map_id=%s AND revision=%s", key)
+    maps.db.execute("DELETE FROM map.heads WHERE map_id=%s AND revision=%s", key)
+    maps.db.execute("DELETE FROM map.revisions WHERE map_id=%s AND revision=%s", key)
+    if streamed and expected:
+        set_head(maps, MapRef(map_id=r.map_id, revision=expected))
+
+
+@dataclass
+class Publisher:
+    maps: Maps
+    _opened: Descriptor | None = field(init=False, default=None)
+
+    def begin(self, m: Descriptor, expected: MapRef | None, progressive: bool) -> None:
+        r = m.reference
+        if self._opened or m.state != "incomplete" or (expected and expected.map_id != r.map_id):
+            raise ValueError("Begin with a new incomplete revision of the expected map")
+        maps = self.maps
+        with maps.db.transaction():
+            lock(maps, r.map_id)
+            if m.parent:
+                maps.require(m.parent.map_id)
+            previous = expected.revision if expected else None
+            if previous:
+                maps.require(r.map_id)
+            elif (
+                isinstance(maps.access, Hosted)
+                and maps.db.execute(
+                    """SELECT 1 FROM map.owners WHERE map_id=%s
+                UNION ALL SELECT 1 FROM map.revisions WHERE map_id=%s LIMIT 1""",
+                    (r.map_id, r.map_id),
+                ).fetchone()
+            ):
+                raise PermissionError("New maps must use a fresh identity")
+            if head(maps, r.map_id) != previous:
+                raise ValueError("The map revision changed")
+            if previous:
+                refuse_authored(maps, r.map_id, previous)
+            write_revision(maps, m, previous)
+            if progressive:
+                set_head(maps, r)
+        self._opened = m
+
+    def _require(self, r: MapRef) -> Descriptor:
+        if not self._opened or self._opened.reference != r:
+            raise ValueError("Map publication is not open on this producer")
+        return self._opened
+
+    def append(self, r: MapRef, batch: Batch) -> None:
+        self._require(r)
+        with self.maps.db.transaction():
+            pending(self.maps, r)
+            write_batch(self.maps, r, batch)
+
+    def add_layers(self, r: MapRef, layers: list[Layer], asset: Asset) -> None:
+        m = self._require(r)
+        if any(layer.source.data.asset_id != asset.id for layer in layers):
+            raise ValueError("Layer and asset identities differ")
+        extended = Descriptor.model_validate(m.model_copy(update={"layers": [*m.layers, *layers]}))
+        with self.maps.db.transaction():
+            pending(self.maps, r)
+            write_layers(self.maps, r, layers, len(m.layers))
+            write_asset(self.maps, r, asset)
+        self._opened = extended
+
+    def finish(self, r: MapRef, guard: JobGuard | None = None) -> bool:
+        self._require(r)
+        maps = self.maps
+        with maps.db.transaction():
+            if guard and not guard_job(maps, guard):
+                return False
+            lock(maps, r.map_id)
+            expected = pending(maps, r)
+            if head(maps, r.map_id) not in (r.revision, expected):
+                raise ValueError("The map changed during publication")
+            if expected:
+                maps.require(r.map_id)
+                refuse_authored(maps, r.map_id, expected)
+            require_assets(maps, r)
+            maps.db.execute(
+                """UPDATE map.revisions SET complete=true,updated_at=now()
+                WHERE map_id=%s AND revision=%s""",
+                (r.map_id, r.revision),
+            )
+            set_head(maps, r)
+            if isinstance(maps.access, Hosted):
+                maps.db.execute(
+                    "INSERT INTO map.owners(map_id,subject) VALUES(%s,%s) ON CONFLICT DO NOTHING",
+                    (r.map_id, maps.access.subject),
+                )
+                maps.require(r.map_id)
+            if guard:
+                advance_job(maps, r, guard)
+        self._opened = None
+        return True
+
+    def discard(self, r: MapRef) -> None:
+        self._require(r)
+        with self.maps.db.transaction():
+            remove_pending(self.maps, r, "discard")
+        self._opened = None
+
+    def restart(self, r: MapRef) -> None:
+        self.maps.require(r.map_id)
+        with self.maps.db.transaction():
+            lock(self.maps, r.map_id)
+            if self.maps.db.execute(
+                "SELECT 1 FROM map.revisions WHERE map_id=%s AND revision=%s",
+                (r.map_id, r.revision),
+            ).fetchone():
+                remove_pending(self.maps, r, "restart")
+        if self._opened and self._opened.reference == r:
+            self._opened = None

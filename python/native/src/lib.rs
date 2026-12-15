@@ -97,6 +97,7 @@ fn atlas_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(noise_grid, m)?)?;
     m.add_function(wrap_pyfunction!(profile_drops, m)?)?;
     m.add_function(wrap_pyfunction!(raster::raster_samples, m)?)?;
+    m.add_function(wrap_pyfunction!(raster::terrain_raster, m)?)?;
     m.add_function(wrap_pyfunction!(structure_vocabulary, m)?)?;
     m.add_function(wrap_pyfunction!(regions::check_regions, m)?)?;
     m.add_function(wrap_pyfunction!(regions::put_region, m)?)?;

@@ -62,3 +62,34 @@ pub fn raster_samples(
         .map(|(band, x, y)| Ok(raster.sample(band, (x, y))?))
         .collect()
 }
+
+/// The shared terrain writer emits one GeoTIFF including all display bands and overviews.
+#[pyfunction]
+pub fn terrain_raster<'py>(
+    py: Python<'py>,
+    grid: &str,
+    heights: pyo3::buffer::PyBuffer<f32>,
+    wraps: bool,
+    coverage: Option<&[u8]>,
+) -> PyResult<(String, Bound<'py, PyBytes>)> {
+    use atlas_publication::{geotiff::Seam, heightmap, raster::RasterGrid};
+    use pyo3::exceptions::PyValueError;
+    let grid: RasterGrid =
+        serde_json::from_str(grid).map_err(|e| PyValueError::new_err(e.to_string()))?;
+    if heights.dimensions() != 1 || !heights.is_c_contiguous() {
+        return Err(PyValueError::new_err(
+            "Expected a contiguous elevation grid",
+        ));
+    }
+    let values = heights.to_vec(py)?;
+    let seam = if wraps { Seam::Wraps } else { Seam::Open };
+    let encoded = py
+        .detach(|| {
+            let mask = coverage.map(|v| v.iter().map(|n| *n != 0).collect::<Vec<_>>());
+            heightmap::encode_with(grid, &values, mask.as_deref(), seam)
+        })
+        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+    let source =
+        serde_json::to_string(&encoded.source).map_err(|e| PyValueError::new_err(e.to_string()))?;
+    Ok((source, PyBytes::new(py, &encoded.bytes)))
+}

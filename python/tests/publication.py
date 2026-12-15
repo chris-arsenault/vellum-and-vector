@@ -1,0 +1,229 @@
+"""Integration scenarios called from tools.postgis against its disposable database."""
+
+from pathlib import Path
+from uuid import UUID, uuid4
+
+import pytest
+
+from atlas.contracts import MapId, MapRef, RevisionId
+from atlas.gis.batches import Asset, Batch
+from atlas.gis.database import Database, Hosted, Lan, Maps
+from atlas.gis.description import describe
+from atlas.gis.layout import Descriptor, write_revision
+from atlas.gis.publication import JobGuard, Publisher, head
+from atlas.gis.queries import FeatureQuery, features, history
+from atlas.gis.storage import Files
+
+
+def revision(identity: MapId) -> MapRef:
+    return MapRef(map_id=identity, revision=RevisionId(uuid4()))
+
+
+def staged(m: Descriptor, r: MapRef) -> Descriptor:
+    return m.model_copy(update={"reference": r, "state": "incomplete"})
+
+
+def product_roundtrip(db: Database, path: Path) -> None:
+    m = Descriptor.model_validate_json(path.read_bytes())
+    maps = Maps(db, Lan(), Files(path.parent))
+    with db.transaction(force_rollback=True):
+        write_revision(maps, m, None)
+        result = Descriptor.model_validate(describe(maps, m.reference))
+        assert result.layers == m.layers and result.spaces == m.spaces
+        assert result.region_scale == m.region_scale and result.parent == m.parent
+        print(f"Round-tripped {m.name} with {len(m.layers)} generated layers")
+
+
+def publication(db: Database, root: Path) -> None:
+    maps = Maps(db, Lan(), Files(root))
+    original = MapRef(map_id=MapId(UUID(int=1)), revision=RevisionId(UUID(int=16)))
+    template = Descriptor.model_validate(describe(maps, original))
+    publisher = Publisher(maps)
+    r = revision(MapId(uuid4()))
+    draft = staged(template, r)
+    publisher.begin(draft, None, True)
+    assert head(maps, r.map_id) == r.revision
+    assert describe(maps, r)["state"] == "incomplete"
+    publisher.discard(r)
+    assert describe(maps, r)["state"] == "incomplete"
+    publisher.restart(r)
+    assert head(maps, r.map_id) is None
+    publisher.begin(draft.model_copy(update={"layers": [draft.layers[0]]}), None, False)
+    with pytest.raises(ValueError, match="Missing map asset"):
+        publisher.finish(r)
+    assert head(maps, r.map_id) is None
+    raster = Asset(
+        id="elevation",
+        location="dem.tif",
+        media_type="image/tiff",
+        byte_length=1194,
+        illustration=False,
+    )
+    with pytest.raises(ValueError, match="length"):
+        publisher.add_layers(r, draft.layers[1:], raster.model_copy(update={"byte_length": 1}))
+    assert len(Descriptor.model_validate(describe(maps, r)).layers) == 1
+    publisher.add_layers(r, draft.layers[1:], raster)
+    feature_id = str(uuid4())
+    entity_id = str(uuid4())
+    batch = Batch.model_validate(
+        {
+            "features": [
+                {
+                    "id": feature_id,
+                    "spaceId": str(template.primary_space_id),
+                    "layerId": "rivers",
+                    "typeId": "stream",
+                    "kind": "stream",
+                    "name": "Beck",
+                    "entityId": entity_id,
+                    "placeId": str(uuid4()),
+                    "catalog": {"values": {"depth": 3}, "origin": "natural", "mapOnly": False},
+                    "geometry": {"type": "LineString", "coordinates": [[1, 1], [2, 2]]},
+                    "attributes": {},
+                    "relations": [{"targetId": entity_id, "targetName": "Otter", "kind": "feeds"}],
+                    "causes": [],
+                }
+            ],
+            "columns": [{"key": "depth", "label": "Depth", "numeric": True}],
+            "entities": [
+                {"id": entity_id, "name": "Otter", "kind": "town", "people": 20, "places": None}
+            ],
+            "history": [
+                {
+                    "id": str(uuid4()),
+                    "title": "First flood",
+                    "description": "Rain",
+                    "epoch": None,
+                    "featureIds": [feature_id, feature_id],
+                    "attributes": {},
+                }
+            ],
+            "samples": [
+                {
+                    "id": "cell",
+                    "spaceId": str(template.primary_space_id),
+                    "footprint": template.footprint,
+                    "window": {"bounds": template.bounds, "closedEast": True, "closedNorth": True},
+                    "cellSpan": 1,
+                    "center": [5, 5],
+                    "measure": 100,
+                    "active": True,
+                    "sections": [],
+                }
+            ],
+            "assets": [
+                {
+                    "id": "water",
+                    "mediaType": "application/geo+json",
+                    "location": "sea.geojson",
+                    "byteLength": 15,
+                    "illustration": False,
+                }
+            ],
+        }
+    )
+    with pytest.raises(ValueError, match="published vector"):
+        publisher.append(
+            r,
+            batch.model_copy(
+                update={"features": [batch.features[0].model_copy(update={"layer_id": "absent"})]}
+            ),
+        )
+    assert not maps.revision(
+        "SELECT '{}'::jsonb FROM map.registry_columns WHERE map_id=%s AND revision=%s", r
+    )
+    publisher.append(r, batch)
+    assert publisher.finish(r)
+    assert Descriptor.model_validate(describe(maps, r)).layers == template.layers
+    assert features(maps, r, FeatureQuery(space_id=template.primary_space_id))["items"] == [
+        batch.features[0].model_dump(
+            mode="json", exclude_unset=False, exclude={"relations": {"__all__": {"target_map_id"}}}
+        )
+    ]
+    assert history(maps, r, None)["items"] == [batch.history[0].model_dump(mode="json")]
+    second = revision(r.map_id)
+    publisher.begin(staged(template, second), r, True)
+    assert head(maps, r.map_id) == second.revision
+    publisher.discard(second)
+    assert head(maps, r.map_id) == r.revision
+    publisher.begin(staged(template, second), r, False)
+    rival = Publisher(maps)
+    third = revision(r.map_id)
+    rival.begin(staged(template, third).model_copy(update={"layers": []}), r, False)
+    assert rival.finish(third)
+    with pytest.raises(ValueError, match="changed"):
+        publisher.finish(second)
+    publisher.discard(second)
+    assert head(maps, r.map_id) == third.revision
+    assert describe(maps, r)["state"] == "complete"
+    with pytest.raises(ValueError, match="changed"):
+        publisher.begin(staged(template, second), r, False)
+    publisher.begin(staged(template, second), third, False)
+    db.execute(
+        """UPDATE map.revisions SET real_scale='{"edits":1}' WHERE map_id=%s AND revision=%s""",
+        (third.map_id, third.revision),
+    )
+    with pytest.raises(ValueError, match="hand-edited"):
+        publisher.finish(second)
+    publisher.discard(second)
+    assert head(maps, r.map_id) == third.revision
+    generated_terrain(maps, template)
+    hosted_jobs(db, root, template, original)
+
+
+def hosted_jobs(db: Database, root: Path, m: Descriptor, current: MapRef) -> None:
+    publisher = Publisher(Maps(db, Hosted("reader"), Files(root)))
+    other = Publisher(Maps(db, Hosted("other"), Files(root)))
+    r = revision(current.map_id)
+    target = staged(m, r).model_copy(update={"layers": []})
+    with pytest.raises(PermissionError):
+        other.begin(target, current, False)
+    guard = JobGuard(
+        job_id=uuid4(), subject="reader", attempt=2, stage_through=1, target_through=1, done=True
+    )
+    db.execute(
+        """INSERT INTO map.jobs(job_id,subject,map_id,kind,status,request,attempt)
+        VALUES(%s,'reader',%s,'generate','canceled','{}',2)""",
+        (guard.job_id, current.map_id),
+    )
+    publisher.begin(target, current, False)
+    assert not publisher.finish(r, guard)
+    db.execute("UPDATE map.jobs SET status='running' WHERE job_id=%s", (guard.job_id,))
+    assert not publisher.finish(r, guard.model_copy(update={"attempt": 1}))
+    assert head(publisher.maps, r.map_id) == current.revision
+    assert publisher.finish(r, guard)
+    assert db.execute(
+        "SELECT status,published_revision FROM map.jobs WHERE job_id=%s", (guard.job_id,)
+    ).fetchone() == ("succeeded", r.revision)
+    assert head(publisher.maps, r.map_id) == r.revision
+
+
+def generated_terrain(maps: Maps, template: Descriptor) -> None:
+    from array import array
+
+    import atlas_native
+
+    from atlas.gis.assets import lookup
+    from atlas.gis.layout import Raster
+    from atlas.gis.terrain import publish_terrain
+
+    publisher = Publisher(maps)
+    r = revision(MapId(uuid4()))
+    m = staged(template, r).model_copy(update={"layers": []})
+    publisher.begin(m, None, False)
+    axis = memoryview(array("d", range(16)))
+    field = atlas_native.noise_grid(123, "surface", 4.0, 3, axis, axis)
+    heights = array("f", memoryview(field).cast("d"))
+    publish_terrain(publisher, m, 16, 16, memoryview(heights))
+    assert publisher.finish(r)
+    reopened = Descriptor.model_validate(describe(maps, r))
+    raster = reopened.layers[0].source
+    assert isinstance(raster, Raster)
+    assert len(raster.data.bands) == 16
+    asset = lookup(maps, r, raster.data.asset_id)
+    samples = atlas_native.raster_samples(
+        asset.byte_length,
+        lambda start, n: asset.read(maps.storage, start, n),
+        [(1, 0, 0), (1, 2, 3)],
+    )
+    assert samples == pytest.approx([heights[0], heights[50]])

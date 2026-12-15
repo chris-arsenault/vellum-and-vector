@@ -1,4 +1,4 @@
-"""Read-only access to published assets, distinct from generation packs."""
+"""Storage for published assets, distinct from generation packs."""
 
 from __future__ import annotations
 
@@ -18,6 +18,8 @@ def location(name: str) -> str:
 
 
 class Storage(Protocol):
+    def put(self, name: str, body: bytes, media_type: str) -> None: ...
+    def remove(self, name: str) -> None: ...
     def read(self, name: str, offset: int, length: int) -> bytes: ...
     def size(self, name: str) -> int: ...
     def url(self, name: str) -> str | None: ...
@@ -26,6 +28,20 @@ class Storage(Protocol):
 @dataclass(frozen=True)
 class Files:
     root: Path
+
+    def put(self, name: str, body: bytes, media_type: str) -> None:
+        self.root.mkdir(parents=True, exist_ok=True)
+        path = self.path(name)
+        stream = path.open("xb")
+        try:
+            with stream:
+                stream.write(body)
+        except OSError:
+            path.unlink(missing_ok=True)
+            raise
+
+    def remove(self, name: str) -> None:
+        self.path(name).unlink(missing_ok=True)
 
     def path(self, name: str) -> Path:
         path = self.root / location(name)
@@ -50,6 +66,18 @@ class PrivateAssets:
     client: S3Client
     bucket: str
     prefix: str
+
+    def put(self, name: str, body: bytes, media_type: str) -> None:
+        self.client.put_object(
+            Bucket=self.bucket,
+            Key=self.key(name),
+            Body=body,
+            ContentType=media_type,
+            IfNoneMatch="*",
+        )
+
+    def remove(self, name: str) -> None:
+        self.client.delete_object(Bucket=self.bucket, Key=self.key(name))
 
     def key(self, name: str) -> str:
         return f"{self.prefix.rstrip('/')}/{location(name)}" if self.prefix else location(name)

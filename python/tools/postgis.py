@@ -16,6 +16,7 @@ from atlas.gis.database import Database, Hosted, Maps
 from atlas.gis.library import delete_map, find
 from atlas.gis.service import Reply, get_asset, request
 from atlas.gis.storage import Files
+from tests.publication import publication
 from tests.raster import fixture
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -161,3 +162,4 @@ if __name__ == "__main__":
     with database() as connection, TemporaryDirectory() as directory:
         test_client(connection, Path(directory))
         check_removal(connection, Path(directory))
+        publication(connection, Path(directory))

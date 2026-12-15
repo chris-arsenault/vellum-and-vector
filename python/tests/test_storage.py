@@ -41,8 +41,16 @@ def test_private_storage() -> None:
     stub.add_response(
         "get_object", {"Body": StreamingBody(BytesIO(b"tile"), 4)}, {**params, "Range": "bytes=2-5"}
     )
+    stub.add_response(
+        "put_object",
+        {},
+        {**params, "ContentType": "image/tiff", "Body": b"data", "IfNoneMatch": "*"},
+    )
+    stub.add_response("delete_object", {}, params)
     with stub:
         assert store.size("map.tif") == 40
         assert store.read("map.tif", 2, 4) == b"tile"
         assert "/assets/map.tif?" in store.url("map.tif")
+        store.put("map.tif", b"data", "image/tiff")
+        store.remove("map.tif")
         stub.assert_no_pending_responses()
